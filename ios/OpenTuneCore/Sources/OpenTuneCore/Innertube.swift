@@ -90,11 +90,26 @@ public actor Innertube {
 
     private let session: URLSession
     private var visitorData: String?
+    private var solver: WebClientSolver?
+    private var solverRestsUntil = Date.distantPast
     public var language = "en"
     public var region = "US"
 
     public init(session: URLSession = .shared) {
         self.session = session
+    }
+
+    public var sessionVisitorData: String? { visitorData }
+
+    public func setSolver(_ solver: WebClientSolver?) {
+        self.solver = solver
+    }
+
+    public func ensureVisitorData() async throws -> String {
+        if let visitorData { return visitorData }
+        _ = try await postMusic("browse", ["browseId": "FEmusic_home"])
+        guard let visitorData else { throw Failure.badResponse(0) }
+        return visitorData
     }
 
     /// Only a language and country YouTube Music takes; any other is answered 400 on every request.
@@ -149,6 +164,10 @@ public actor Innertube {
      * AVPlayer can't play WebM/Opus, so files are AAC (`audio/mp4`). HLS plays
      * its audio group alone (see [HLS]). [filesOnly] is for downloads, which
      * save a single file.
+     *
+     * With a solver (see [WebClientSolver]), the WEB_REMIX client goes first:
+     * its URLs carry a proof-of-origin token, so on networks YouTube is wary of
+     * they play past the first megabyte where the device clients' don't.
      */
     public func stream(_ videoId: String, skipping: Set<String> = [], filesOnly: Bool = false) async throws -> Stream {
         // The reason shown if nothing plays: a refusal of the audio itself says most, then the first
@@ -160,6 +179,19 @@ public actor Innertube {
             case (_, Failure.refused): lastError = error
             case (Failure.noStream, _): lastError = error
             default: return
+            }
+        }
+        if let solver, Date() >= solverRestsUntil, !skipping.contains(Self.webRemixSource) {
+            do {
+                return try await verified(webRemixStream(videoId, solver: solver))
+            } catch Failure.unplayable(let reason) {
+                // About this video, not the solver.
+                keep(Failure.unplayable(reason))
+            } catch {
+                keep(error)
+                // A refused URL may mean a stale player or token: start afresh next time.
+                if case Failure.refused = error { await solver.reset() }
+                solverRestsUntil = Date().addingTimeInterval(120)
             }
         }
         for client in [PlayerClient.ios, .androidVR, .androidVRLegacy, .iosRecent] {
@@ -181,6 +213,70 @@ public actor Innertube {
             }
         }
         throw lastError
+    }
+
+    static let webRemixSource = "WEB_REMIX pot"
+    static let webRemixPlayerUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+
+    /**
+     * WEB_REMIX's stream, as the Android app's InnerTubeX makes it: the player request carries
+     * the player's signature timestamp; the chosen format's signature and `n` are unscrambled
+     * by the player itself, and the URL gets the video-bound token as `pot` and a playback nonce.
+     */
+    func webRemixStream(_ videoId: String, solver: WebClientSolver) async throws -> Stream {
+        let visitor = try await ensureVisitorData()
+        let sts = try await solver.signatureTimestamp()
+        let origin = "https://music.youtube.com"
+        let ua = Self.webRemixPlayerUserAgent
+        let client: [String: Any] = ["clientName": "WEB_REMIX", "clientVersion": Self.webRemixVersion, "hl": language, "gl": region, "visitorData": visitor]
+        let body: [String: Any] = [
+            "context": ["client": client],
+            "videoId": videoId,
+            "playbackContext": ["contentPlaybackContext": ["signatureTimestamp": sts]],
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+        ]
+        let headers = [
+            "User-Agent": ua, "Origin": origin, "X-Origin": origin, "Referer": origin + "/",
+            "X-YouTube-Client-Name": "67", "X-YouTube-Client-Version": Self.webRemixVersion,
+            "X-Goog-Visitor-Id": visitor, "X-Goog-Api-Format-Version": "1",
+        ]
+        let response = try await post("\(Self.musicBase)/player", body: body, headers: headers, query: [:], timeout: 10)
+        let status = response.o("playabilityStatus").s("status")
+        if let status, status != "OK" {
+            throw Failure.unplayable(response.o("playabilityStatus").s("reason") ?? status)
+        }
+        let audio = (response.o("streamingData").a("adaptiveFormats") ?? []).filter { (Optional($0).s("mimeType") ?? "").hasPrefix("audio/mp4") }
+        guard let best = audio.max(by: { ($0["bitrate"]?.doubleValue ?? 0) < ($1["bitrate"]?.doubleValue ?? 0) }) else { throw Failure.noStream }
+
+        var base: String
+        if let plain = Optional(best).s("url") {
+            base = plain
+        } else if let cipher = Optional(best).s("signatureCipher").flatMap(StreamCipherData.signatureCipher) {
+            let sig = try await solver.signature(cipher.s)
+            guard let signed = StreamCipherData.url(cipher.url, setting: [(cipher.sp, sig)]) else { throw Failure.noStream }
+            base = signed.absoluteString
+        } else {
+            throw Failure.noStream
+        }
+        var params: [(String, String)] = []
+        if let n = StreamCipherData.nValue(in: base) { params.append(("n", try await solver.n(n))) }
+        params.append(("pot", try await solver.videoToken(videoId: videoId, visitorData: visitor)))
+        params.append(("cpn", StreamCipherData.playbackNonce()))
+        guard let url = StreamCipherData.url(base, setting: params) else { throw Failure.noStream }
+        let mediaHeaders = ["User-Agent": ua, "Accept": "*/*", "Origin": origin, "Referer": origin + "/"]
+        let length = Optional(best).s("contentLength").flatMap { Int64($0) }
+
+        return Stream(
+            url: url,
+            headers: mediaHeaders,
+            isHLS: false, mimeType: Optional(best).s("mimeType"),
+            bitrate: best["bitrate"]?.doubleValue.map { Int($0) },
+            loudnessDb: response.o("playerConfig").o("audioConfig")?["loudnessDb"]?.doubleValue,
+            durationMs: response.o("videoDetails").s("lengthSeconds").flatMap { Int64($0) }.map { $0 * 1000 },
+            contentLength: length,
+            source: Self.webRemixSource
+        )
     }
 
     /** The streams a player response offers, best first: the best AAC file with a plain URL, then the HLS manifest. */
