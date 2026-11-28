@@ -238,6 +238,12 @@ object DiscordRpc {
         return asset
     }
 
+    /** "Paused · 3:39 / 8:27": where a paused song stands, and its length when known. */
+    internal fun pausedState(now: NowPlaying): String {
+        val at = com.opentune.data.connect.lengthText(now.positionMs.coerceAtLeast(0))
+        return if (now.durationMs > 0) "Paused · $at / ${com.opentune.data.connect.lengthText(now.durationMs)}" else "Paused · $at"
+    }
+
     internal fun presence(token: String, now: NowPlaying): JSONObject {
         val wall = System.currentTimeMillis()
         val rate = if (now.rate > 0f) now.rate else 1f
@@ -255,11 +261,12 @@ object DiscordRpc {
             .put("type", 2)
             .put("details", fit(if (rate != 1f) "${now.title} [${"%.2f".format(rate)}x]" else now.title, TEXT_MAX))
             // The artist, with the stream's quality after them when it's known —
-            // or, while the song stands still, simply that it is paused.
+            // or, while the song stands still, that it is paused and where:
+            // "Paused · 3:39 / 8:27", the place it will go on from.
             .put("state", fit(
                 if (now.playing) listOfNotNull(now.artist.ifBlank { "Unknown artist" }, now.quality?.takeIf { it.isNotBlank() })
                     .joinToString(" · ")
-                else "Paused",
+                else pausedState(now),
                 TEXT_MAX,
             ))
             // 0 names the activity itself: the status line reads the name,
