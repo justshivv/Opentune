@@ -56,8 +56,9 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
         com.opentune.data.spotify.SpotifyWebPlayer.account = {
             if (com.opentune.ui.spotify.SpotifyConnection.connected.value) com.opentune.ui.spotify.SpotifyConnection.cookie() else null
         }
-        // Last session's Home, shown at once and refreshed in the background.
-        MusicRepository.init(this)?.let { ScreenCache.put("home:${com.opentune.data.settings.AppSettings.playback.value.recommender.name}", it, at = 0L) }
+        // Last session's Home, shown at once and refreshed in the background once it's old enough to
+        // need it: stamped with when it was fetched, where it used to be stamped as always stale.
+        MusicRepository.init(this)?.let { ScreenCache.put("home:${com.opentune.data.settings.AppSettings.playback.value.recommender.name}", it, at = MusicRepository.homeSavedAt) }
         // After history, library, downloads and account: they tell an existing user from a new one.
         com.opentune.data.Welcome.settle(this)
     }

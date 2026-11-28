@@ -148,13 +148,29 @@ fun HomeScreen(
     val newestListen = records.firstOrNull()?.playedAt
     var shownListen by remember { mutableStateOf(newestListen) }
     var lastListeningRefresh by remember { mutableStateOf(0L) }
+    // When the whole page was last fetched because of a listen, as apart from just its picks.
+    var lastListeningReload by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(newestListen, covered) {
         if (!covered && newestListen != shownListen) {
             val wait = (60_000L - (android.os.SystemClock.elapsedRealtime() - lastListeningRefresh)).coerceAtLeast(0)
             kotlinx.coroutines.delay(wait)
             shownListen = newestListen
-            lastListeningRefresh = android.os.SystemClock.elapsedRealtime()
-            refreshHome()
+            val now = android.os.SystemClock.elapsedRealtime()
+            lastListeningRefresh = now
+            // Each song heard used to fetch all of Home again, some 200 KB a song with Home on
+            // screen (measured, issue #48). On a metered connection only the picks, which are what
+            // the song just heard changes, are made anew; the whole page at most every half hour.
+            if (com.opentune.data.DataPolicy.saving() && now - lastListeningReload < HOME_RELOAD_ON_LISTEN_SAVING_MS) {
+                freshPicks = null
+                picksPending = true
+                val picks = MusicRepository.refreshPicks()
+                pickScope.launch {
+                    try { picks.await().firstOrNull()?.let { freshPicks = it } } finally { picksPending = false }
+                }
+            } else {
+                lastListeningReload = now
+                refreshHome()
+            }
         }
     }
     val recents = remember(records, hideExplicit) { ContentFilter.songs(History.recents(records, 100), hideExplicit) }
@@ -551,6 +567,8 @@ internal data class HomeSections(val quickPicks: HomeShelf?, val cards: List<Hom
 
 /** Fewer picks than this and Speed dial isn't shown: there's too little to go on yet. */
 private const val SPEED_DIAL_MIN = 3
+/** On a metered connection, how long between whole-page reloads of Home set off by a song being heard. */
+private const val HOME_RELOAD_ON_LISTEN_SAVING_MS = 30 * 60 * 1000L
 
 /**
  * One track list, then collections and varied card shelves. Keep every recommendation.

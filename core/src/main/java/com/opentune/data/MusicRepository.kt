@@ -105,6 +105,7 @@ object MusicRepository {
     fun init(context: Context): List<HomeShelf>? {
         val f = File(context.filesDir, "home.json")
         homeFile = f
+        homeSavedAt = runCatching { f.lastModified() }.getOrDefault(0L)
         val text = runCatching { f.readText() }.getOrNull() ?: return null
         val saved = runCatching { json.decodeFromString(SavedHome.serializer(), text) }.getOrNull()
         // Copies saved before Home had more pages were a bare list.
@@ -113,6 +114,14 @@ object MusicRepository {
         _homeMore.value = saved.more
         return saved.first
     }
+
+    /**
+     * When the Home saved on the phone was fetched (0 when there's none), so the app can tell
+     * a page from a minute ago from one from last week, instead of taking every saved page
+     * for stale and fetching Home again at each start.
+     */
+    @Volatile var homeSavedAt: Long = 0L
+        private set
 
     private val homeRefreshRequested = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -716,6 +725,10 @@ object MusicRepository {
                 for (item in it) {
                     val id = item.browseId ?: continue
                     if (com.opentune.data.library.LibraryCache.owner() != owner) break
+                    // A page per playlist, for playlists nobody has opened: not on a metered
+                    // connection. Each still loads when it's opened, and they're all filled in
+                    // the next time the library is read on Wi-Fi.
+                    if (DataPolicy.saving()) break
                     if (!com.opentune.data.library.LibraryCache.fresh(id, owner)) {
                         try { collection(id) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
                     }

@@ -382,7 +382,12 @@ object StreamResolver {
         if (upgrades[videoId]?.let { SystemClock.elapsedRealtime() - it.at < URL_TTL_MS } == true) return@withContext true
         val maxKbps = AppSettings.effectiveAudioQuality.maxKbps
         val candidates = buildList {
-            runCatching { authenticatedWebRemixStream(videoId, ::rankForPlayback) }.getOrNull()?.let { add(it to "YouTube Music · your account") }
+            // Asked for by hand, the account is always asked; on its own, not while it's resting.
+            if (Innertube.cookie != null && (force || !accountLookupResting())) {
+                val own = runCatching { authenticatedWebRemixStream(videoId, ::rankForPlayback) }.getOrNull()
+                accountLookupAnswered(own != null && own.kbps <= maxKbps && own.score() - current.score() >= UPGRADE_MIN_GAIN)
+                own?.let { add(it to "YouTube Music · your account") }
+            }
             if ("opus" !in current.mimeType.lowercase(Locale.ROOT)) innerTubeXStream(videoId, maxKbps)?.let { add(it to "YouTube Music") }
         }.filter { it.first.kbps <= maxKbps && it.first.url != current.url }
         val selected = candidates.maxByOrNull { it.first.score() } ?: return@withContext false
@@ -395,6 +400,37 @@ object StreamResolver {
         UpgradedTracks.add(videoId)
         true
     }
+
+    /**
+     * How many songs in a row the signed-in account had nothing clearly better
+     * for, and until when it's left unasked because of that.
+     *
+     * The account's own formats are how Premium's 256 kbps arrives, so every
+     * song asked for them: a `player` request of some fifty kilobytes and the
+     * start of a stream read to prove it plays (measured, issue #48). An
+     * account without Premium answers the same every time, with nothing
+     * better than what's playing. After [ACCOUNT_MISSES_BEFORE_REST] such
+     * answers running, it's asked again only every [ACCOUNT_REST_MS]; one
+     * better answer and it's back to every song. Asking by hand (Upgrade, in
+     * the player) always asks.
+     */
+    @Volatile private var accountMisses = 0
+    @Volatile private var accountRestUntil = 0L
+
+    private fun accountLookupResting(): Boolean = SystemClock.elapsedRealtime() < accountRestUntil
+
+    private fun accountLookupAnswered(better: Boolean) {
+        if (better) {
+            accountMisses = 0
+            accountRestUntil = 0L
+            return
+        }
+        accountMisses++
+        if (accountMisses >= ACCOUNT_MISSES_BEFORE_REST) accountRestUntil = SystemClock.elapsedRealtime() + ACCOUNT_REST_MS
+    }
+
+    private const val ACCOUNT_MISSES_BEFORE_REST = 3
+    private const val ACCOUNT_REST_MS = 30 * 60 * 1000L
 
     /**
      * The URL for an upgraded track: the pinned one while it's fresh,
@@ -482,6 +518,9 @@ object StreamResolver {
      * that there is a session to send.
      */
     fun onSessionChanged() {
+        // A different account may well have what the last one didn't.
+        accountMisses = 0
+        accountRestUntil = 0L
         unplayable.clear()
         standDownUntil.clear()
         refusalsByClient.clear()
