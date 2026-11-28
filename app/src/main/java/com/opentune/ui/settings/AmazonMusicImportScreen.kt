@@ -244,7 +244,7 @@ private fun ImportSummary(summary: AmazonMusicImport.Summary, onOpenMatches: () 
         add(songs(summary.likes) + " added to liked songs" + missed(summary.likesMissed))
         add((if (summary.playlists == 1) "1 playlist" else "${summary.playlists} playlists") + " with " + songs(summary.playlistSongs) + missed(summary.playlistMissed))
         add((if (summary.artists == 1) "1 artist followed" else "${summary.artists} artists followed") + missed(summary.artistsMissed))
-        add(songs(summary.plays) + " plays from your listening history" + missed(summary.playsMissed))
+        add(number(summary.plays) + (if (summary.plays == 1) " play" else " plays") + " from your listening history" + missed(summary.playsMissed))
     }
     lines.forEachIndexed { i, line ->
         Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = if (i == 0) 10.dp else 6.dp))
