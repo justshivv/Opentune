@@ -1,5 +1,6 @@
 package com.opentune.ui.podcasts
 
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -60,7 +61,7 @@ import com.opentune.ui.theme.AppIcons
 internal fun AudiobooksEntry(onOpen: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(AppShapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onOpen).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -105,7 +106,7 @@ fun AudiobooksScreen(contentPadding: PaddingValues, onBack: () -> Unit, onOpenBo
                 leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Search), null) },
                 trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") } },
                 singleLine = true,
-                shape = RoundedCornerShape(28.dp),
+                shape = AppShapes.extraLarge,
                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
@@ -145,7 +146,7 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun BookCard(book: Audiobooks.Book, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(modifier.clickable(onClick = onClick)) {
-        Artwork(book.coverUrl, Modifier.fillMaxWidth().height(132.dp), RoundedCornerShape(12.dp))
+        Artwork(book.coverUrl, Modifier.fillMaxWidth().height(132.dp), AppShapes.small)
         Text(book.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(book.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -154,7 +155,7 @@ private fun BookCard(book: Audiobooks.Book, modifier: Modifier = Modifier, onCli
 @Composable
 private fun BookRow(book: Audiobooks.Book, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(book.coverUrl, Modifier.size(64.dp), RoundedCornerShape(10.dp))
+        Artwork(book.coverUrl, Modifier.size(64.dp), AppShapes.small)
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(book.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOfNotNull(book.author, book.runtime?.let { com.opentune.i18n.Tr.f("{0} long", it) }).joinToString(" · "),
@@ -196,7 +197,7 @@ fun AudiobookScreen(id: String, contentPadding: PaddingValues, actions: SongActi
         val resumeIndex = at?.let { a -> p.chapters.indexOfFirst { it.id == a.chapterId } }?.takeIf { it >= 0 }
         item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Artwork(p.book.coverUrl, Modifier.size(200.dp), RoundedCornerShape(16.dp))
+                Artwork(p.book.coverUrl, Modifier.size(200.dp), AppShapes.medium)
                 Spacer(Modifier.height(14.dp))
                 Text(p.book.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 Text(listOfNotNull(p.book.author, p.book.runtime).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

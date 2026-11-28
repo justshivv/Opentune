@@ -1,5 +1,6 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
@@ -273,7 +274,7 @@ private fun <T> Options(
         }
     }
     // The options sit together in one rimmed tray; the choice is a filled lens inside it.
-    val tray = RoundedCornerShape(28.dp)
+    val tray = AppShapes.extraLarge
     Box(
         Modifier
             .padding(horizontal = 14.dp)

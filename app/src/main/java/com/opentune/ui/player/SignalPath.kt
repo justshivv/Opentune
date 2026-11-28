@@ -1,5 +1,6 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.AppShapes
 import android.media.AudioManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -263,7 +264,7 @@ private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picke
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.onSurface,
                         modifier = Modifier
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                            .clip(AppShapes.extraSmall)
                             .background(colors.onSurface.copy(alpha = 0.08f))
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     )
@@ -285,7 +286,7 @@ private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picke
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                    .clip(AppShapes.medium)
                     .background(colors.onSurface.copy(alpha = 0.05f))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),

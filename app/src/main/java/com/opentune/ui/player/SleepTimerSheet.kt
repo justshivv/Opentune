@@ -1,5 +1,7 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.tabular
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -111,7 +113,7 @@ fun SleepTimerDialog(onDismiss: () -> Unit) {
 
         val playback by AppSettings.playback.collectAsState()
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(18.dp)).clickable {
+            Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(AppShapes.medium).clickable {
                 haptics.tick()
                 AppSettings.updatePlayback { it.copy(sleepWindDown = !it.sleepWindDown) }
             }.padding(horizontal = 6.dp, vertical = 4.dp),
@@ -175,9 +177,9 @@ private fun Running(state: SleepTimer.State, still: Boolean, onAdd: () -> Unit, 
     val fraction by animateFloatAsState(target, if (still) snap() else spring(stiffness = 120f), label = "left")
     val scheme = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(24.dp))
+        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(AppShapes.large)
             .background(scheme.primary.copy(alpha = 0.14f))
-            .border(1.dp, scheme.primary.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+            .border(1.dp, scheme.primary.copy(alpha = 0.35f), AppShapes.large)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -195,7 +197,7 @@ private fun Running(state: SleepTimer.State, still: Boolean, onAdd: () -> Unit, 
                 val left = ((at.endsAtMs - now) / 1000).coerceAtLeast(0)
                 Text(
                     if (left >= 3600) "%d:%02d".format(left / 3600, left / 60 % 60) else "%d:%02d".format(left / 60, left % 60),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.tabular,
                     fontWeight = FontWeight.SemiBold,
                 )
             } else {
@@ -231,7 +233,7 @@ private fun Tile(index: Int, still: Boolean, lit: Boolean, modifier: Modifier, o
         appear.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 320f))
     }
     val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(22.dp)
+    val shape = AppShapes.large
     Column(
         modifier
             .aspectRatio(1.05f)

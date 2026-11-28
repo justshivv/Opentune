@@ -1,5 +1,6 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -217,7 +218,7 @@ internal fun ReplayCards(
 @Composable
 private fun ExperienceCard(face: CardFace, index: Int, name: String, since: String, onClick: () -> Unit, modifier: Modifier) {
     val (top, bottom) = CardColors[index.coerceIn(0, CardColors.lastIndex)]
-    val shape = RoundedCornerShape(28.dp)
+    val shape = AppShapes.extraLarge
     val lift = Shadow(Color.Black.copy(alpha = 0.45f), blurRadius = 18f)
     Column(
         modifier.height(200.dp).clip(shape)
@@ -382,7 +383,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.Hero(entry: TopEntry,
         // Room under the picture for the name and the figures.
         val side = minOf(maxWidth * 0.78f, maxHeight - 132.dp).coerceAtLeast(96.dp)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Artwork(entry.thumbnailUrl.artworkAt(com.opentune.data.model.PLAYER_ART_PX), Modifier.size(side), if (round) CircleShape else RoundedCornerShape(14.dp))
+            Artwork(entry.thumbnailUrl.artworkAt(com.opentune.data.model.PLAYER_ART_PX), Modifier.size(side), if (round) CircleShape else AppShapes.medium)
             Text(entry.title, Modifier.padding(top = 16.dp), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 30.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             if (!round && entry.subtitle.isNotBlank()) Text(entry.subtitle, color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp,
@@ -405,13 +406,13 @@ private fun Chip(text: String) {
 @Composable
 private fun RunnersUp(list: List<TopEntry>, round: Boolean) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.18f)).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().clip(AppShapes.medium).background(Color.Black.copy(alpha = 0.18f)).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         list.drop(1).take(4).forEachIndexed { i, e ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${i + 2}", Modifier.width(22.dp), color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Artwork(e.thumbnailUrl.artworkAt(CARD_ART_PX), Modifier.size(40.dp), if (round) CircleShape else RoundedCornerShape(8.dp))
+                Artwork(e.thumbnailUrl.artworkAt(CARD_ART_PX), Modifier.size(40.dp), if (round) CircleShape else AppShapes.extraSmall)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(e.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!round && e.subtitle.isNotBlank()) Text(e.subtitle, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -438,7 +439,7 @@ private fun Figures(vararg items: Pair<String, String>) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items.forEach { (value, label) ->
             Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.12f)).padding(vertical = 14.dp, horizontal = 10.dp),
+                Modifier.weight(1f).clip(AppShapes.medium).background(Color.White.copy(alpha = 0.12f)).padding(vertical = 14.dp, horizontal = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(value, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
@@ -453,7 +454,7 @@ private fun Figures(vararg items: Pair<String, String>) {
 private fun Bars(title: String, values: List<Long>, labels: List<String>, labelEvery: Int = 1) {
     val top = values.maxOrNull()?.takeIf { it > 0 } ?: 1L
     val peak = values.indexOf(values.maxOrNull())
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.18f)).padding(14.dp)) {
+    Column(Modifier.fillMaxWidth().clip(AppShapes.medium).background(Color.Black.copy(alpha = 0.18f)).padding(14.dp)) {
         Text(title, color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Row(Modifier.fillMaxWidth().height(72.dp).padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
             values.forEachIndexed { i, v ->
@@ -491,7 +492,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.Collage(summary: Repl
             val (at, share, turn) = spots[i]
             val round = i >= 3
             Artwork(url.artworkAt(CARD_ART_PX), Modifier.offset(maxWidth * at.first, maxHeight * at.second).size(unit * share).rotate(turn),
-                if (round) CircleShape else RoundedCornerShape(8.dp))
+                if (round) CircleShape else AppShapes.extraSmall)
         }
     }
 }
@@ -577,15 +578,15 @@ private fun storyPages(s: ReplaySummary, range: ReplayRange): List<StoryPage> = 
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
             val side = minOf(maxWidth * 0.8f, maxHeight)
             if (covers.size >= 4) {
-                Column(Modifier.size(side).clip(RoundedCornerShape(16.dp))) {
+                Column(Modifier.size(side).clip(AppShapes.medium)) {
                     covers.chunked(2).forEach { row ->
                         Row(Modifier.weight(1f)) { row.forEach { Artwork(it.artworkAt(CARD_ART_PX), Modifier.weight(1f).fillMaxHeight(), RoundedCornerShape(0.dp)) } }
                     }
                 }
-            } else covers.firstOrNull()?.let { Artwork(it.artworkAt(CARD_ART_PX), Modifier.size(side), RoundedCornerShape(16.dp)) }
+            } else covers.firstOrNull()?.let { Artwork(it.artworkAt(CARD_ART_PX), Modifier.size(side), AppShapes.medium) }
         }
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.18f)).padding(16.dp),
+            Modifier.fillMaxWidth().clip(AppShapes.medium).background(Color.Black.copy(alpha = 0.18f)).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             SummaryLine("Minutes", "${minutes(s.listenedMs)}")

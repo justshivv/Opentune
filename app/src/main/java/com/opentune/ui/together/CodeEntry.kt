@@ -1,5 +1,6 @@
 package com.opentune.ui.together
 
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -237,4 +238,4 @@ internal fun CodeField(
     )
 }
 
-private val CELL_SHAPE = RoundedCornerShape(10.dp)
+private val CELL_SHAPE = AppShapes.small

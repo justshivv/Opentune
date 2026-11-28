@@ -1,5 +1,6 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
@@ -125,8 +126,8 @@ fun AccountMenu(nav: AccountMenuNav, anchor: androidx.compose.ui.geometry.Rect? 
                             .widthIn(max = 420.dp)
                             .fillMaxWidth()
                             .heightIn(max = cardMaxHeight)
-                            .shadow(24.dp, RoundedCornerShape(30.dp))
-                            .clip(RoundedCornerShape(30.dp))
+                            .shadow(24.dp, AppShapes.extraLarge)
+                            .clip(AppShapes.extraLarge)
                             .background(card)
                             // Taps on the card stay on the card.
                             .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}

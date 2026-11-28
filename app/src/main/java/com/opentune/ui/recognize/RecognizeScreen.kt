@@ -1,5 +1,6 @@
 package com.opentune.ui.recognize
 
+import com.opentune.ui.theme.AppShapes
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -215,7 +216,7 @@ fun RecognizeScreen(contentPadding: PaddingValues, onPlay: (Song) -> Unit, onBac
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Artwork(song.coverUrl, Modifier.size(52.dp), RoundedCornerShape(12.dp))
+                    Artwork(song.coverUrl, Modifier.size(52.dp), AppShapes.small)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(song.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -259,8 +260,8 @@ private fun FoundCard(song: Recognized, finding: Boolean, onPlay: () -> Unit, on
                     scaleY = s
                     rotationZ = -6f * (1f - rise.value)
                 }
-                .shadow(24.dp, RoundedCornerShape(28.dp)),
-            RoundedCornerShape(28.dp),
+                .shadow(24.dp, AppShapes.extraLarge),
+            AppShapes.extraLarge,
         )
     }
     Spacer(Modifier.height(20.dp))

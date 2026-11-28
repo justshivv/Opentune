@@ -1,5 +1,6 @@
 package com.opentune.ui
 
+import com.opentune.ui.theme.AppShapes
 import com.opentune.ui.components.tipAnchor
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.mutableIntStateOf
@@ -130,8 +131,8 @@ private val SINK_ROOM = 32.dp
 /** How far into a sink the dock has gone from sight. */
 private const val SINK_GONE = 0.7f
 
-internal val DOCK_SHAPE = RoundedCornerShape(32.dp)
-internal val LENS_SHAPE = RoundedCornerShape(26.dp)
+internal val DOCK_SHAPE = AppShapes.extraLarge
+internal val LENS_SHAPE = AppShapes.large
 internal val DOCK_INSET = 6.dp
 
 /**

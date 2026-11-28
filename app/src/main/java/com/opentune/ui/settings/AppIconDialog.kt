@@ -1,5 +1,6 @@
 package com.opentune.ui.settings
 
+import com.opentune.ui.theme.AppShapes
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
@@ -92,7 +93,7 @@ internal fun AppIconDialog(onDismiss: () -> Unit) {
                         val ring by animateColorAsState(if (chosen) MaterialTheme.colorScheme.primary else Color.Transparent, label = "iconRing")
                         val scale by animateFloatAsState(if (chosen) 1f else 0.92f, spring(dampingRatio = 0.7f, stiffness = 500f), label = "iconScale")
                         Column(
-                            Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).semantics { this.selected = chosen }
+                            Modifier.weight(1f).clip(AppShapes.large).semantics { this.selected = chosen }
                                 .clickable(role = Role.RadioButton) {
                                     runCatching { selectAppIcon(context, icon) }.onSuccess { selected = icon; error = null }
                                         .onFailure { error = "Couldn't change the launcher icon. Try again." }
@@ -100,8 +101,8 @@ internal fun AppIconDialog(onDismiss: () -> Unit) {
                                 .padding(vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Box(Modifier.size(84.dp).border(2.5.dp, ring, RoundedCornerShape(26.dp)).padding(6.dp), contentAlignment = Alignment.Center) {
-                                Image(bitmap, icon.title, Modifier.fillMaxSize().then(if (chosen) Modifier.clip(RoundedCornerShape(20.dp)) else Modifier).graphicsLayer { scaleX = scale; scaleY = scale })
+                            Box(Modifier.size(84.dp).border(2.5.dp, ring, AppShapes.large).padding(6.dp), contentAlignment = Alignment.Center) {
+                                Image(bitmap, icon.title, Modifier.fillMaxSize().then(if (chosen) Modifier.clip(AppShapes.large) else Modifier).graphicsLayer { scaleX = scale; scaleY = scale })
                                 if (chosen) Box(
                                     Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 6.dp).size(24.dp).clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary),

@@ -16,10 +16,25 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
 
+/**
+ * The one banner Home shows of those not closed: the first in the dashboard's order, but an
+ * invitation to Discord only once nothing else is waiting, since the welcome pages already
+ * offered it.
+ */
+internal fun homeBanner(banners: List<RemoteBanner>, discord: String): RemoteBanner? =
+    banners.firstOrNull { !isDiscord(it.url, discord) } ?: banners.firstOrNull()
+
+internal fun isDiscord(url: String, discord: String): Boolean {
+    if (url == discord) return true
+    val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase()?.removePrefix("www.") ?: return false
+    return host == "discord.gg" || host == "discord.com" || host.endsWith(".discord.com")
+}
+
 @Composable
 internal fun RemoteBannerCard(banner: RemoteBanner) {
     val links = LocalUriHandler.current
-    Card(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+    // Same width and corners as the festival card, which can sit in this place instead.
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = com.opentune.ui.theme.AppShapes.large) {
         Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 20.dp)) {
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text(banner.title, Modifier.weight(1f).padding(top = 12.dp), style = MaterialTheme.typography.titleLarge)

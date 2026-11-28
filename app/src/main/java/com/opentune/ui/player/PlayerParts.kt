@@ -1,5 +1,6 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.AppShapes
 import com.opentune.ui.components.tipAnchor
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.onFocusChanged
@@ -973,7 +974,7 @@ internal fun SeekTaps(
         content()
         val p = ripple.value
         if (p < 1f && side != 0) {
-            val shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)
+            val shape = AppShapes.extraLarge
             Canvas(Modifier.matchParentSize().graphicsLayer { scaleX = scale; scaleY = scale; clip = true; this.shape = shape }) {
                 // Only the half that was tapped.
                 val left = if (side < 0) 0f else size.width / 2f
@@ -1575,7 +1576,7 @@ fun MiniPlayer(
     }
 
     // One card in every page layout, like the one dock it sits on.
-    val shape = RoundedCornerShape(22.dp)
+    val shape = AppShapes.large
     // Its swipes, pointed out once; not by the still copy inside the player card.
     val miniTip = com.opentune.ui.components.rememberTipTarget(
         com.opentune.data.tips.Tip.MINI_PLAYER,
@@ -1692,7 +1693,7 @@ private fun MiniRow(
     Row(Modifier.fillMaxSize().padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         AnimatedContent(song, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "mini", modifier = Modifier.weight(1f)) { s ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Artwork(s.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(44.dp).then(landing), RoundedCornerShape(12.dp))
+                Artwork(s.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(44.dp).then(landing), AppShapes.small)
                 Column(Modifier.padding(start = 12.dp)) {
                     Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     com.opentune.ui.components.SubtitleLine(s.artist, explicit = s.isExplicit == true, style = MaterialTheme.typography.bodySmall)
@@ -1926,7 +1927,7 @@ internal fun OutputVolumeBar(receiver: com.opentune.cast.Receiver?, modifier: Mo
     val step = if (receiver != null) 0.05f else 1f / max
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(ImageVector.vectorResource(AppIcons.VolumeDown), "Volume down", tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp).clickable { adjust(-step) })
+            modifier = Modifier.size(40.dp).clip(CircleShape).clickable { adjust(-step) }.padding(10.dp))
         val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
         val fill = MaterialTheme.colorScheme.onSurface
         fun preview(x: Float, width: Int) {
@@ -1937,7 +1938,6 @@ internal fun OutputVolumeBar(receiver: com.opentune.cast.Receiver?, modifier: Mo
         Canvas(
             Modifier
                 .weight(1f)
-                .padding(horizontal = 10.dp)
                 .height(28.dp)
                 .onFocusChanged { focused = it.isFocused }
                 .onKeyEvent { e ->
@@ -1975,7 +1975,7 @@ internal fun OutputVolumeBar(receiver: com.opentune.cast.Receiver?, modifier: Mo
             drawRoundRect(fill, Offset(0f, y), Size(size.width * f, h), CornerRadius(h / 2))
         }
         Icon(ImageVector.vectorResource(AppIcons.VolumeUp), "Volume up", tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp).clickable { adjust(step) })
+            modifier = Modifier.size(40.dp).clip(CircleShape).clickable { adjust(step) }.padding(10.dp))
     }
 }
 
@@ -2051,7 +2051,7 @@ fun VinylPane(
                     .fillMaxWidth(0.92f)
                     .aspectRatio(16f / 9f)
                     .align(Alignment.Center)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+                    .clip(AppShapes.large)
             ) { videoSurface() }
         } else Box(
             Modifier
@@ -2125,7 +2125,7 @@ private fun BoxScope.ScrubLyric(dragFraction: Float?, durationMs: Long, lyricAt:
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
                 translationY = (1f - shown) * 8.dp.toPx()
             }
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .clip(AppShapes.medium)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f))
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {

@@ -302,6 +302,9 @@ val LyricsTextStyle = TextStyle(
     letterSpacing = (-0.6).sp,
 )
 
+/** Figures of one width, for numbers that change while they're on screen (times, percentages), so they don't jiggle. */
+val TextStyle.tabular: TextStyle get() = copy(fontFeatureSettings = "tnum")
+
 val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),

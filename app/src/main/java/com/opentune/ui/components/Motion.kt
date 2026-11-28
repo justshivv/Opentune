@@ -1,5 +1,6 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
@@ -24,19 +25,25 @@ fun systemAnimationsRemoved(): Boolean = !android.animation.ValueAnimator.areAni
 /**
  * A click that sinks a little under the finger and springs back, the way
  * iOS tiles do. Use on cards and tiles; list rows keep their ripple.
+ * [shape] is the tile's own, so a remote's focus ring follows its outline.
  */
 @Composable
-fun Modifier.pressable(onClick: () -> Unit, pressedScale: Float = 0.95f): Modifier {
+fun Modifier.pressable(
+    onClick: () -> Unit,
+    pressedScale: Float = 0.97f,
+    shape: androidx.compose.ui.graphics.Shape = com.opentune.ui.theme.AppShapes.medium,
+): Modifier {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         if (pressed) pressedScale else 1f,
-        spring(dampingRatio = 0.55f, stiffness = 600f),
+        // Damped enough that it settles without a wobble.
+        spring(dampingRatio = 0.8f, stiffness = 600f),
         label = "press",
     )
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .clickable(interactionSource = interaction, indication = FocusRing(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)), onClick = onClick)
+        .clickable(interactionSource = interaction, indication = FocusRing(shape), onClick = onClick)
 }
 
 /**

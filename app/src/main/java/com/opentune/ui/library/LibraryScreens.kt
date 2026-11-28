@@ -1,5 +1,6 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.theme.AppShapes
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -318,8 +319,8 @@ private fun LocalMusicSkeleton(band: com.opentune.ui.components.RubberBandOversc
             com.opentune.ui.components.Placeholder(Modifier.width(200.dp).height(26.dp))
             com.opentune.ui.components.Placeholder(Modifier.padding(top = 10.dp).width(140.dp).height(16.dp))
             Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                com.opentune.ui.components.Placeholder(Modifier.weight(1f).height(52.dp), RoundedCornerShape(26.dp))
-                com.opentune.ui.components.Placeholder(Modifier.weight(1f).height(52.dp), RoundedCornerShape(26.dp))
+                com.opentune.ui.components.Placeholder(Modifier.weight(1f).height(52.dp), CircleShape)
+                com.opentune.ui.components.Placeholder(Modifier.weight(1f).height(52.dp), CircleShape)
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -401,7 +402,7 @@ private fun LocalMusicMoreSheet(
         fullFraction = 1f,
         header = {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Artwork(heroSong?.thumbnailUrl?.takeIf { it.isNotBlank() }, Modifier.size(56.dp), shape = RoundedCornerShape(14.dp), placeholder = ImageVector.vectorResource(AppIcons.Album))
+                Artwork(heroSong?.thumbnailUrl?.takeIf { it.isNotBlank() }, Modifier.size(56.dp), shape = AppShapes.medium, placeholder = ImageVector.vectorResource(AppIcons.Album))
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text("On this device", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -481,7 +482,7 @@ fun ReplayScreen(contentPadding: PaddingValues, actions: SongActions, onBack: ()
         }
         item {
             Row(
-                Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(18.dp))
+                Modifier.fillMaxWidth().padding(16.dp).clip(AppShapes.medium)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f))
                     .clickable { story = true }.padding(horizontal = 18.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -524,7 +525,7 @@ private fun ReplayRankRow(index: Int, entry: com.opentune.data.history.TopEntry,
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("${index + 1}", Modifier.width(32.dp), color = if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        Artwork(entry.thumbnailUrl, Modifier.size(56.dp), if (round) CircleShape else RoundedCornerShape(12.dp))
+        Artwork(entry.thumbnailUrl, Modifier.size(56.dp), if (round) CircleShape else AppShapes.small)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(entry.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(com.opentune.i18n.Tr.f("{0} min", TimeUnit.MILLISECONDS.toMinutes(entry.listenedMs)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -536,7 +537,7 @@ private fun ReplayRankRow(index: Int, entry: com.opentune.data.history.TopEntry,
 @Composable
 private fun StatTile(value: String, label: String, modifier: Modifier = Modifier) {
     Column(
-        modifier.clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(vertical = 18.dp, horizontal = 14.dp),
+        modifier.clip(AppShapes.large).background(MaterialTheme.colorScheme.surfaceContainer).padding(vertical = 18.dp, horizontal = 14.dp),
     ) {
         Text(value, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

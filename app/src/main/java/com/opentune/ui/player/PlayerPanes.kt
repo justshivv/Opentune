@@ -1,5 +1,6 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.AppShapes
 import com.opentune.ui.components.posterGlass
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.positionInParent
@@ -175,7 +176,7 @@ fun QueuePane(
         if (played.isNotEmpty()) {
             item(key = "played-label") {
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    Modifier.fillMaxWidth().clip(AppShapes.small)
                         .clickable(onClickLabel = if (playedOpen) "Hide played songs" else "Show played songs") { playedOpen = !playedOpen }
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -329,12 +330,12 @@ private fun PaneLabel(text: String) {
 @Composable
 private fun QueueRow(song: Song, isCurrent: Boolean, isPlaying: Boolean, handle: Boolean, onClick: () -> Unit, onRemove: (() -> Unit)?) {
     Row(
-        Modifier.fillMaxWidth().height(QUEUE_ROW).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+        Modifier.fillMaxWidth().height(QUEUE_ROW).clip(AppShapes.small).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (handle) Icon(ImageVector.vectorResource(AppIcons.DragHandle), "Drag to reorder", Modifier.padding(end = 10.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(Modifier.size(50.dp)) {
-            Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.fillMaxHeight().width(50.dp), RoundedCornerShape(8.dp))
+            Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.fillMaxHeight().width(50.dp), AppShapes.extraSmall)
         }
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -394,7 +395,7 @@ fun LyricPreview(
         }
     }
     val alpha by androidx.compose.animation.core.animateFloatAsState(if (resting) 0.5f else 1f, label = "previewRest")
-    Row(modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onOpen).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.clip(AppShapes.small).clickable(onClick = onOpen).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         // Each new line flips in: up from below while the last one goes up and out.
         androidx.compose.animation.AnimatedContent(
             current,
@@ -739,7 +740,7 @@ fun ModesPill(
     val autoplay = AppSettings.playback.collectAsState().value.autoplay
     val haptics = com.opentune.ui.components.rememberHaptics()
     val context = LocalContext.current
-    val shape = RoundedCornerShape(30.dp)
+    val shape = AppShapes.extraLarge
     Row(
         // In a morphing pill the pill's own outline does the rounding, so the lit end segments can reach it.
         Modifier.height(52.dp).then(if (filled) Modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh) else Modifier),

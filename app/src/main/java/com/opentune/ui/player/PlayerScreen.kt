@@ -1,5 +1,6 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.AppShapes
 import com.opentune.ui.components.tipAnchor
 import com.opentune.data.connect.meant
 import androidx.compose.runtime.mutableFloatStateOf
@@ -1429,7 +1430,7 @@ fun PlayerLayout(
                                         Box(
                                             Modifier.height(84.dp)
                                                 .aspectRatio(shape.coerceIn(0.5f, PictureInPicture.MAX_ASPECT))
-                                                .clip(RoundedCornerShape(14.dp))
+                                                .clip(AppShapes.medium)
                                                 .testTag("video-cover-box"),
                                         ) {
                                             Artwork(current.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.matchParentSize(), androidx.compose.ui.graphics.RectangleShape)
@@ -1438,7 +1439,7 @@ fun PlayerLayout(
                                     } else Artwork(
                                         current.thumbnailUrl.artworkAt(ROW_ART_PX),
                                         Modifier.size(84.dp),
-                                        RoundedCornerShape(14.dp)
+                                        AppShapes.medium
                                     )
                                     Spacer(Modifier.width(16.dp))
                                     TitleRow(
@@ -1722,9 +1723,9 @@ fun PlayerLayout(
                                                 }
                                             }
                                             .graphicsLayer { alpha = if (flight.active) 0f else 1f }
-                                            .clip(RoundedCornerShape(10.dp))
+                                            .clip(AppShapes.small)
                                             .clickable(onClickLabel = "Show the cover") { expandCover() },
-                                        RoundedCornerShape(10.dp),
+                                        AppShapes.small,
                                     )
                                     Spacer(Modifier.width(14.dp))
                                     Row(

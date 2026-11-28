@@ -1,5 +1,6 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -34,7 +35,7 @@ import com.opentune.ui.theme.AppIcons
 
 /** YouTube does not always return an image for its special LM playlist. */
 @Composable
-fun LikedPlaylistCover(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(14.dp)) {
+fun LikedPlaylistCover(modifier: Modifier = Modifier, shape: Shape = AppShapes.medium) {
     Box(modifier.clip(shape).background(Brush.verticalGradient(listOf(Color(0xFF8C6AF0), Color(0xFFF95AAE)))),
         contentAlignment = Alignment.Center) {
         androidx.compose.material3.Icon(ImageVector.vectorResource(AppIcons.ThumbUp), "Liked Music artwork",
@@ -55,7 +56,7 @@ fun PlaylistCover(
     name: String,
     covers: List<String?>,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(14.dp),
+    shape: Shape = AppShapes.medium,
     /** False where the name is written just below anyway (a page's full-width cover). */
     named: Boolean = true,
 ) {

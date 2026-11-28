@@ -1,5 +1,7 @@
 package com.opentune.ui.settings
 
+import com.opentune.ui.theme.tabular
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -61,13 +63,13 @@ fun UpdateRequiredScreen(found: UpdateCheck.Release, behind: Int) {
                 }
                 progress?.let { p ->
                     LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                    Text(com.opentune.i18n.Tr.f("Downloading · {0}%", (p * 100).toInt()), style = MaterialTheme.typography.labelMedium)
+                    Text(com.opentune.i18n.Tr.f("Downloading · {0}%", (p * 100).toInt()), style = MaterialTheme.typography.labelMedium.tabular)
                     TextButton(onClick = install::cancel, modifier = Modifier.fillMaxWidth()) { Text("Cancel download") }
                 }
                 install.error?.let {
                     Text(
                         it, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(16.dp),
+                        modifier = Modifier.fillMaxWidth().clip(AppShapes.medium).background(MaterialTheme.colorScheme.errorContainer).padding(16.dp),
                     )
                 }
                 if (progress == null && release.apk != null) {

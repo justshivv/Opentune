@@ -1,5 +1,7 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.tabular
+import com.opentune.ui.theme.AppShapes
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -135,7 +137,7 @@ internal fun LandscapePlayer(
             ArtworkSwipeArea(
                 onSwipeNext = actions.next,
                 onSwipePrevious = actions.previous,
-                modifier = Modifier.weight(1.1f).fillMaxHeight().clip(RoundedCornerShape(16.dp)),
+                modifier = Modifier.weight(1.1f).fillMaxHeight().clip(AppShapes.medium),
             ) {
                 videoSurface()
                 if (onFullScreen != null) FullScreenButton(
@@ -159,8 +161,8 @@ internal fun LandscapePlayer(
             ) {
                 Artwork(
                     song.thumbnailUrl.artworkAt(1080),
-                    Modifier.fillMaxSize().shadow(18.dp, RoundedCornerShape(16.dp)),
-                    RoundedCornerShape(16.dp),
+                    Modifier.fillMaxSize().shadow(18.dp, AppShapes.medium),
+                    AppShapes.medium,
                 )
             }
         }
@@ -178,7 +180,7 @@ internal fun LandscapePlayer(
                         Artwork(
                             song.thumbnailUrl.artworkAt(com.opentune.data.model.ROW_ART_PX),
                             Modifier.padding(top = 4.dp, end = 14.dp).size(64.dp),
-                            RoundedCornerShape(10.dp),
+                            AppShapes.small,
                         )
                     }
                     Column(Modifier.weight(1f)) {
@@ -311,7 +313,7 @@ private fun LyricsPeek(lines: PeekLines, next: Boolean, animate: Boolean, onClic
         label = "peek",
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(AppShapes.small)
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
     ) { shown ->
@@ -342,7 +344,7 @@ private fun TimeBar(position: () -> Long, durationMs: Long, onSeek: (Long) -> Un
     fun fraction(): Float = drag ?: if (durationMs > 0) (now().toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val shownMs by remember(durationMs) { derivedStateOf { (fraction() * durationMs).toLong() / 1000 * 1000 } }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(formatTime(shownMs), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+        Text(formatTime(shownMs), style = MaterialTheme.typography.labelLarge.tabular, color = scheme.primary)
         Box(
             Modifier
                 .weight(1f)
@@ -365,7 +367,7 @@ private fun TimeBar(position: () -> Long, durationMs: Long, onSeek: (Long) -> Un
                     drawRoundRect(scheme.onSurface.copy(alpha = 0.85f), Offset(0f, top), Size(size.width * fraction(), h), CornerRadius(h / 2f))
                 },
         )
-        Text("-" + formatTime((durationMs - shownMs).coerceAtLeast(0)), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+        Text("-" + formatTime((durationMs - shownMs).coerceAtLeast(0)), style = MaterialTheme.typography.labelLarge.tabular, color = scheme.primary)
     }
 }
 

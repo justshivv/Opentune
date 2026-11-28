@@ -1,5 +1,6 @@
 package com.opentune.ui.remote
 
+import com.opentune.ui.theme.AppShapes
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
@@ -206,15 +207,16 @@ private fun TvPicker(vm: TvRemoteViewModel, contentPadding: PaddingValues, onBac
 @Composable
 private fun Notice(text: String, isError: Boolean = false, working: Boolean = false, onDismiss: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(AppShapes.medium)
             .background(if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(14.dp),
+            // The close button's 40dp hit area reaches into the right padding, so its cross sits where it did.
+            .padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = if (onDismiss != null) 4.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (working) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp).also { Spacer(Modifier.width(12.dp)) }
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
             color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface)
-        if (onDismiss != null) Icon(ImageVector.vectorResource(AppIcons.Close), "Dismiss", Modifier.size(20.dp).clickable(onClick = onDismiss))
+        if (onDismiss != null) Icon(ImageVector.vectorResource(AppIcons.Close), "Dismiss", Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onDismiss).padding(10.dp))
     }
 }
 
@@ -324,11 +326,11 @@ private fun NowStrip(now: RemoteMessage.Now?) {
     var tick by remember { mutableLongStateOf(received) }
     LaunchedEffect(now?.playing) { while (now?.playing == true) { tick = SystemClock.elapsedRealtime(); delay(250) } }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(AppShapes.medium)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(now?.artworkUrl, Modifier.size(44.dp), RoundedCornerShape(8.dp))
+        Artwork(now?.artworkUrl, Modifier.size(44.dp), AppShapes.extraSmall)
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Text(now?.title ?: "Nothing playing", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(now?.artist.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -375,9 +377,9 @@ private fun Trackpad(send: (RemoteMessage) -> Unit, config: TrackpadConfig, hapt
     // Where each finger is, drawn as a soft dot, so the pad answers the touch.
     val fingers = remember { mutableStateListOf<Offset>() }
     Box(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp))
+        Modifier.fillMaxSize().clip(AppShapes.extraLarge)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(32.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppShapes.extraLarge)
             .semantics { contentDescription = "Trackpad" }
             .pointerInput(engine) {
                 awaitEachGesture {
@@ -546,7 +548,7 @@ internal fun LiveTyping(state: RemoteKeyboard.State, onType: (String) -> Unit, o
     val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() }; ime?.show() }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(20.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(AppShapes.large)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

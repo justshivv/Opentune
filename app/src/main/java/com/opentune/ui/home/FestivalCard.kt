@@ -1,5 +1,6 @@
 package com.opentune.ui.home
 
+import com.opentune.ui.theme.AppShapes
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,23 +47,44 @@ import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
 
 /**
+ * What Home's festival corner has to show: the question about the country, today's festival,
+ * or nothing. Kept by Home, which shows its other cards only while this one shows none.
+ */
+@androidx.compose.runtime.Stable
+internal class FestivalPrompt(asking: Boolean) {
+    var asking by mutableStateOf(asking)
+    var festival by mutableStateOf<Festivals.Festival?>(null)
+    /** Today's festival has been looked up, so an empty corner is known to stay empty. */
+    var loaded by mutableStateOf(false)
+    val showing: Boolean get() = asking || festival != null
+}
+
+@Composable
+internal fun rememberFestivalPrompt(): FestivalPrompt {
+    val context = LocalContext.current
+    val prompt = remember { FestivalPrompt(asking = !Festivals.asked(context)) }
+    LaunchedEffect(Unit) {
+        // Location allowed since (in the phone's settings, or for Radio): the country is read without asking.
+        if (Festivals.country(context) == null && ApproxLocation.granted(context)) {
+            prompt.asking = false
+            Festivals.answered(context, true)
+        }
+        prompt.festival = Festivals.today(context)
+        prompt.loaded = true
+    }
+    return prompt
+}
+
+/**
  * Home's festival corner: once, a question about using the phone's rough location
  * to know the country; after that, on a festival day there, a greeting for it.
  */
 @Composable
-internal fun FestivalCard() {
+internal fun FestivalCard(prompt: FestivalPrompt) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var asking by remember { mutableStateOf(!Festivals.asked(context)) }
-    var festival by remember { mutableStateOf<Festivals.Festival?>(null) }
-    LaunchedEffect(Unit) {
-        // Location allowed since (in the phone's settings, or for Radio): the country is read without asking.
-        if (Festivals.country(context) == null && ApproxLocation.granted(context)) {
-            asking = false
-            Festivals.answered(context, true)
-        }
-        festival = Festivals.today(context)
-    }
+    var asking by prompt::asking
+    var festival by prompt::festival
     fun answer(allowed: Boolean) {
         asking = false
         scope.launch {
@@ -126,7 +148,7 @@ private fun Banner(content: @Composable androidx.compose.foundation.layout.RowSc
         Modifier
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(AppShapes.large)
             .background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer)))
             .padding(start = 18.dp, end = 6.dp, top = 16.dp, bottom = 16.dp),
         verticalAlignment = Alignment.Top,

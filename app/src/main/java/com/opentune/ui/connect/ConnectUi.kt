@@ -1,5 +1,6 @@
 package com.opentune.ui.connect
 
+import com.opentune.ui.theme.AppShapes
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -171,7 +172,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                 group?.let { g ->
                     Spacer(Modifier.height(12.dp))
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)).padding(16.dp),
+                        Modifier.fillMaxWidth().clip(AppShapes.large).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)).padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
@@ -180,7 +181,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                             SheetButton("Copy link", onClick = { copy(context, g.webLink) }, icon = ImageVector.vectorResource(AppIcons.ContentCopy))
                         }
                         Spacer(Modifier.width(12.dp))
-                        Box(Modifier.size(120.dp).clip(RoundedCornerShape(20.dp)).background(Color.White).padding(10.dp)) {
+                        Box(Modifier.size(120.dp).clip(AppShapes.large).background(Color.White).padding(10.dp)) {
                             QrCode(g.appLink, Modifier.fillMaxSize())
                         }
                     }

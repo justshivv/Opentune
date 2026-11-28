@@ -1,5 +1,6 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -93,8 +94,8 @@ fun rememberSongSelection(): SongSelection = remember { SongSelection() }
 internal fun SelectionTick(picked: Boolean) {
     val scheme = MaterialTheme.colorScheme
     Box(
-        Modifier.padding(horizontal = 12.dp).size(26.dp).clip(RoundedCornerShape(8.dp))
-            .then(if (picked) Modifier.background(scheme.primary) else Modifier.border(2.dp, scheme.onSurfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(8.dp))),
+        Modifier.padding(horizontal = 12.dp).size(26.dp).clip(AppShapes.extraSmall)
+            .then(if (picked) Modifier.background(scheme.primary) else Modifier.border(2.dp, scheme.onSurfaceVariant.copy(alpha = 0.5f), AppShapes.extraSmall)),
         Alignment.Center,
     ) {
         if (picked) Icon(ImageVector.vectorResource(AppIcons.Check), null, Modifier.size(18.dp), tint = scheme.onPrimary)
@@ -185,7 +186,7 @@ fun SongSelectionBar(
 private fun androidx.compose.foundation.layout.RowScope.BarAction(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(
-        Modifier.weight(1f).fillMaxHeight().heightIn(min = 64.dp).clip(RoundedCornerShape(18.dp))
+        Modifier.weight(1f).fillMaxHeight().heightIn(min = 64.dp).clip(AppShapes.medium)
             .background(scheme.onSurface.copy(alpha = 0.06f))
             .menuClickable(onClick = { if (enabled) onClick() }, onLongClick = null)
             .padding(vertical = 10.dp, horizontal = 2.dp),

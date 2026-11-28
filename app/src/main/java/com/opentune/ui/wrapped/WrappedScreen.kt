@@ -1,5 +1,6 @@
 package com.opentune.ui.wrapped
 
+import com.opentune.ui.theme.AppShapes
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -715,8 +716,8 @@ private fun CoverCollage(covers: List<String>, still: Boolean, modifier: Modifie
                         rotationZ = turn * v + sin(phase) * 1.2f
                         translationY = (1f - v) * -40.dp.toPx() + cos(phase) * 3.dp.toPx()
                     }
-                    .shadow(14.dp, RoundedCornerShape(6.dp)),
-                RoundedCornerShape(6.dp),
+                    .shadow(14.dp, AppShapes.extraSmall),
+                AppShapes.extraSmall,
             )
         }
     }
@@ -798,7 +799,7 @@ private fun BoxScope.RankSlide(heading: String, line: String, list: List<Wrapped
             Column(Modifier.rise(v)) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${i + 1}", style = display(26.sp, if (i == 0) look.shape else look.ink.copy(alpha = 0.5f)), modifier = Modifier.width(36.dp))
-                    Artwork(hiRes(e.thumbnailUrl), Modifier.size(52.dp), if (round) CircleShape else RoundedCornerShape(8.dp))
+                    Artwork(hiRes(e.thumbnailUrl), Modifier.size(52.dp), if (round) CircleShape else AppShapes.extraSmall)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(e.title, style = strong(look.ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -830,8 +831,8 @@ private fun BoxScope.TopSongSlide(e: Wrapped.Entry, look: Look, still: Boolean, 
                 .aspectRatio(1f)
                 .rise(b)
                 .graphicsLayer { translationY = float * 6.dp.toPx() }
-                .shadow(24.dp, RoundedCornerShape(14.dp)),
-            RoundedCornerShape(14.dp),
+                .shadow(24.dp, AppShapes.medium),
+            AppShapes.medium,
         )
         Spacer(Modifier.height(34.dp))
         Text(e.title, style = display(38.sp, look.ink), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.wipe(c))
@@ -939,7 +940,7 @@ private fun BoxScope.RepeatSlide(s: Wrapped.Summary, look: Look, still: Boolean)
                 Eyebrow("On repeat", look)
                 Spacer(Modifier.height(18.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Artwork(hiRes(e.thumbnailUrl), Modifier.size(120.dp).shadow(16.dp, RoundedCornerShape(10.dp)), RoundedCornerShape(10.dp))
+                    Artwork(hiRes(e.thumbnailUrl), Modifier.size(120.dp).shadow(16.dp, AppShapes.small), AppShapes.small)
                     Spacer(Modifier.width(18.dp))
                     Column {
                         Text(com.opentune.i18n.Tr.f("{0} times", e.plays), style = display(44.sp, look.shape))
@@ -980,9 +981,9 @@ private fun BoxScope.SummarySlide(title: String, s: Wrapped.Summary, look: Look,
             Modifier
                 .fillMaxWidth()
                 .rise(a)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(AppShapes.large)
                 .background(look.field.copy(alpha = 0.92f))
-                .border(1.dp, look.ink.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                .border(1.dp, look.ink.copy(alpha = 0.16f), AppShapes.large)
                 .padding(22.dp),
         ) {
             Eyebrow("NepTune", look)
@@ -1037,7 +1038,7 @@ fun WrappedBanner(heading: String, line: String, onClick: () -> Unit, modifier: 
     Box(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(AppShapes.large)
             .background(look.field)
             .clickable(onClick = onClick)
             .semantics { role = Role.Button },

@@ -1,5 +1,7 @@
 package com.opentune.ui.library
 
+import androidx.compose.foundation.shape.CircleShape
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
@@ -582,7 +584,7 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
             }
             if (problem != null) item(key = "tab-yt-problem") {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp))
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(AppShapes.medium)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 16.dp, top = 6.dp, bottom = 6.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -764,7 +766,7 @@ private fun TabWash(rows: List<LibraryPlaylistRow>, listState: androidx.compose.
 private fun SortPill(order: PlaylistOrder, sorting: Boolean, onSorting: (Boolean) -> Unit, onOrder: (PlaylistOrder) -> Unit) {
     Box {
         IconButton(onClick = { onSorting(true) }) { Icon(ImageVector.vectorResource(AppIcons.Sort), "Sort playlists") }
-        androidx.compose.material3.DropdownMenu(sorting, { onSorting(false) }, shape = RoundedCornerShape(20.dp)) {
+        androidx.compose.material3.DropdownMenu(sorting, { onSorting(false) }, shape = AppShapes.large) {
             PlaylistOrder.entries.forEach { o ->
                 androidx.compose.material3.DropdownMenuItem(
                     text = { Text(o.label, fontWeight = if (o == order) FontWeight.SemiBold else null) },
@@ -781,7 +783,7 @@ private fun SortPill(order: PlaylistOrder, sorting: Boolean, onSorting: (Boolean
 private fun SmartSortPill(order: SmartOrder, sorting: Boolean, onSorting: (Boolean) -> Unit, onOrder: (SmartOrder) -> Unit) {
     Box {
         IconButton(onClick = { onSorting(true) }) { Icon(ImageVector.vectorResource(AppIcons.Sort), "Sort smart playlists") }
-        androidx.compose.material3.DropdownMenu(sorting, { onSorting(false) }, shape = RoundedCornerShape(20.dp)) {
+        androidx.compose.material3.DropdownMenu(sorting, { onSorting(false) }, shape = AppShapes.large) {
             SmartOrder.entries.forEach { o ->
                 androidx.compose.material3.DropdownMenuItem(
                     text = { Text(o.label, fontWeight = if (o == order) FontWeight.SemiBold else null) },
@@ -969,8 +971,8 @@ private fun Shortcut(icon: ImageVector, title: String, subtitle: String, onClick
     Row(
         modifier
             .height(72.dp)
-            .pressable(onClick, 0.96f)
-            .clip(RoundedCornerShape(20.dp))
+            .pressable(onClick, shape = AppShapes.large)
+            .clip(AppShapes.large)
             .background(androidx.compose.ui.graphics.Brush.linearGradient(gradient))
             .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.08f), Color.Black.copy(alpha = 0.50f))))
             .padding(horizontal = 14.dp),
@@ -1006,9 +1008,9 @@ private fun PlaylistRow(
         if (cover != null) {
             cover()
         } else if (art != null) {
-            Artwork(art.artworkAt(CARD_ART_PX), Modifier.size(56.dp), RoundedCornerShape(14.dp))
+            Artwork(art.artworkAt(CARD_ART_PX), Modifier.size(56.dp), AppShapes.medium)
         } else {
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), Alignment.Center) {
+            Box(Modifier.size(56.dp).clip(AppShapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHigh), Alignment.Center) {
                 Icon(ImageVector.vectorResource(AppIcons.QueueMusic), null)
             }
         }
@@ -1041,7 +1043,7 @@ private fun PlaylistLine(row: LibraryPlaylistRow, modifier: Modifier = Modifier)
 @Composable
 private fun ActionLine(icon: ImageVector?, title: String, subtitle: String, picture: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     PlaylistRow(null, title, subtitle, onClick, cover = {
-        Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), Alignment.Center) {
+        Box(Modifier.size(56.dp).clip(AppShapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHigh), Alignment.Center) {
             if (picture != null) picture() else if (icon != null) Icon(icon, null, Modifier.size(26.dp))
         }
     })
@@ -1134,7 +1136,7 @@ private fun PinnableRow(pin: String, modifier: Modifier = Modifier, content: @Co
     val pinned = AppSettings.ui.collectAsState().value.pinnedPlaylists.contains(pin)
     Box(modifier) {
         content { menu = true }
-        androidx.compose.material3.DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(20.dp)) {
+        androidx.compose.material3.DropdownMenu(menu, { menu = false }, shape = AppShapes.large) {
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text(if (pinned) "Unpin" else "Pin to the top") },
                 leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.PushPin), null) },
@@ -1156,7 +1158,7 @@ internal fun SourceTag(name: String, modifier: Modifier = Modifier) {
         color = SpotifyGreen,
         maxLines = 1,
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(AppShapes.extraSmall)
             .background(SpotifyGreen.copy(alpha = 0.16f))
             .padding(horizontal = 6.dp, vertical = 1.dp),
     )
@@ -1255,7 +1257,7 @@ fun DownloadedListScreen(id: String, contentPadding: PaddingValues, actions: Son
                 }
                 item {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Artwork(saved.thumbnailUrl, Modifier.size(96.dp), RoundedCornerShape(16.dp))
+                        Artwork(saved.thumbnailUrl, Modifier.size(96.dp), AppShapes.medium)
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
                             if (saved.subtitle.isNotBlank()) Text(saved.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
@@ -1862,8 +1864,8 @@ private fun LikedSkeleton(band: com.opentune.ui.components.RubberBandOverscroll?
             com.opentune.ui.components.Placeholder(Modifier.width(200.dp).height(26.dp))
             com.opentune.ui.components.Placeholder(Modifier.padding(top = 10.dp).width(140.dp).height(16.dp))
             Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                com.opentune.ui.components.Placeholder(Modifier.weight(1f).height(52.dp), androidx.compose.foundation.shape.RoundedCornerShape(26.dp))
-                com.opentune.ui.components.Placeholder(Modifier.weight(1f).height(52.dp), androidx.compose.foundation.shape.RoundedCornerShape(26.dp))
+                com.opentune.ui.components.Placeholder(Modifier.weight(1f).height(52.dp), CircleShape)
+                com.opentune.ui.components.Placeholder(Modifier.weight(1f).height(52.dp), CircleShape)
             }
             Spacer(Modifier.height(16.dp))
         }

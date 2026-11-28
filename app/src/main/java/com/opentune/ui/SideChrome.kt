@@ -1,5 +1,6 @@
 package com.opentune.ui
 
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -164,7 +165,7 @@ fun NavRail(
  */
 @Composable
 fun PlayerPaneFrame(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(28.dp)
+    val shape = AppShapes.extraLarge
     Box(
         modifier
             .fillMaxHeight()

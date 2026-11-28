@@ -1,5 +1,6 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -84,7 +85,7 @@ fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
         modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .clip(AppShapes.extraLarge)
             .background(MaterialTheme.colorScheme.surfaceContainer),
         content = content,
     )
@@ -265,7 +266,7 @@ fun BetaTag(modifier: Modifier = Modifier) {
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.tertiary,
         modifier = modifier
-            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f), AppShapes.extraSmall)
             .padding(horizontal = 6.dp, vertical = 1.dp),
     )
 }
@@ -310,10 +311,10 @@ fun <T> PillSegmented(options: List<T>, selected: T, label: (T) -> String, onSel
         val height = maxOf(58.dp, with(density) { labelHeight.toDp() } + 26.dp)
         // The Poster layout's: a clear glass capsule with a capsule picking the choice.
         val poster = posterLayout()
-        val inner = if (poster) RoundedCornerShape(percent = 50) else RoundedCornerShape(12.dp)
+        val inner = if (poster) RoundedCornerShape(percent = 50) else AppShapes.small
         Box(Modifier.fillMaxWidth().height(height)
             .then(if (poster) Modifier.posterGlass(RoundedCornerShape(percent = 50))
-            else Modifier.clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHighest.copy(alpha = 0.7f)))
+            else Modifier.clip(AppShapes.medium).background(c.surfaceContainerHighest.copy(alpha = 0.7f)))
             .padding(5.dp)) {
             val index = options.indexOf(selected).coerceAtLeast(0)
             val x by animateDpAsState(segment * index, if (reduced) snap() else spring(dampingRatio = 1f, stiffness = 500f), label = "pill")

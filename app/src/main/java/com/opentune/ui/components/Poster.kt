@@ -1,5 +1,6 @@
 package com.opentune.ui.components
 
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -77,7 +78,7 @@ internal fun Modifier.posterGlass(shape: androidx.compose.ui.graphics.Shape): Mo
 /** The Poster layout's Play: a wide glass pill with the word in it (or an accent one, as Settings › Page buttons asks). */
 @Composable
 internal fun PosterPill(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)
+    val shape = CircleShape
     val ink = pageButtonInk()
     Row(
         modifier.height(56.dp).graphicsLayer { alpha = if (enabled) 1f else 0.4f }

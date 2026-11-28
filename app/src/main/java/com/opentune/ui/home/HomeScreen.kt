@@ -1,5 +1,6 @@
 package com.opentune.ui.home
 
+import com.opentune.ui.theme.AppShapes
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -117,6 +118,7 @@ fun HomeScreen(
     val platform = "android"
     val runtime by com.opentune.data.config.RemoteConfig.state.collectAsState()
     val closedBanners by com.opentune.data.config.HomeDismissals.banners.collectAsState()
+    val festival = rememberFestivalPrompt()
     val closedPlaylists by com.opentune.data.config.HomeDismissals.playlists.collectAsState()
     val playback by AppSettings.playback.collectAsState()
     val loader = rememberLoader(homeCacheKey(playback.recommender)) { MusicRepository.home() }
@@ -431,10 +433,12 @@ fun HomeScreen(
                 }
             }
             if (ui.homeStreaks && badges.isNotEmpty()) item(key = "streaks") { StreakPills(badges) }
-            item(key = "festival") { FestivalCard() }
-            itemsIndexed(runtime.banners.filter { platform in it.platforms && it.id !in closedBanners }, key = { _, banner -> "remote-banner:${banner.id}" }) { _, banner ->
-                RemoteBannerCard(banner)
-            }
+            // One card at a time above the music, so it starts on the first screen: the festival
+            // corner first, then the dashboard's banners (Discord's last), once the corner is known empty.
+            item(key = "festival") { FestivalCard(festival) }
+            val banner = if (festival.showing || !festival.loaded) null
+                else homeBanner(runtime.banners.filter { platform in it.platforms && it.id !in closedBanners }, runtime.discord)
+            if (banner != null) item(key = "remote-banner:${banner.id}") { RemoteBannerCard(banner) }
             // Home's top stays put: Speed dial, the daylist, Quick picks. Under it, the rows made
             // for you and YouTube Music's shelves in an order of their own (see HomeLayout).
             if ("speed-dial" in on && ui.speedDial && speedDial.size >= SPEED_DIAL_MIN) item(key = "speed-dial") {
@@ -767,7 +771,7 @@ private fun homeOrder(personal: List<com.opentune.data.reco.HomeLayout.Personal>
 @Composable
 internal fun DaylistHero(mix: com.opentune.data.history.DailyMixes.Mix, onPlay: () -> Unit) {
     val covers = mix.covers
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)
+    val shape = AppShapes.extraLarge
     val blurs = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && !com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceBlur
     val white = androidx.compose.ui.graphics.Color.White
     Box(
@@ -825,7 +829,7 @@ internal fun DaylistHero(mix: com.opentune.data.history.DailyMixes.Mix, onPlay: 
                 }
             }
             Spacer(Modifier.width(14.dp))
-            Box(Modifier.size(112.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))) {
+            Box(Modifier.size(112.dp).clip(AppShapes.medium)) {
                 if (covers.size >= 4) {
                     Column { for (row in 0..1) Row { for (col in 0..1) Artwork(covers[row * 2 + col], Modifier.size(56.dp), androidx.compose.ui.graphics.RectangleShape) } }
                 } else {
@@ -902,10 +906,10 @@ internal fun MixesShelf(
 
 @Composable
 private fun MixCard(mix: com.opentune.data.history.DailyMixes.Mix, onClick: () -> Unit) {
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
+    val shape = AppShapes.large
     // Only the art is cut to the rounded shape: cutting the whole card took the corners
     // off the first letters of the artists' second line under it.
-    Column(Modifier.width(156.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
+    Column(Modifier.width(156.dp).clip(AppShapes.small).clickable(onClick = onClick)) {
         Box(Modifier.size(156.dp).clip(shape)) {
             val covers = mix.covers
             if (covers.size >= 4) {

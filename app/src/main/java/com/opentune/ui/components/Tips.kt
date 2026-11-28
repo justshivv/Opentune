@@ -1,5 +1,6 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -268,7 +269,7 @@ private fun TipBubble(text: String, arrow: Boolean?, arrowX: () -> Float, onClos
     Column(Modifier.width(IntrinsicSize.Max).semantics { liveRegion = LiveRegionMode.Polite }) {
         if (arrow == true) Arrow(up = true, fill, arrowX)
         Row(
-            Modifier.background(fill, RoundedCornerShape(16.dp)).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            Modifier.background(fill, AppShapes.medium).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(text, Modifier.weight(1f, fill = false).padding(vertical = 8.dp), color = ink, style = MaterialTheme.typography.bodyMedium)

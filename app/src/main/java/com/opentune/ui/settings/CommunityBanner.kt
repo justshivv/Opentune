@@ -1,5 +1,6 @@
 package com.opentune.ui.settings
 
+import com.opentune.ui.theme.AppShapes
 import android.content.Intent
 import androidx.core.net.toUri
 import androidx.compose.foundation.background
@@ -43,7 +44,7 @@ internal fun CommunityBanner(modifier: Modifier = Modifier) {
             // The Poster layout's groups have no card to shape it, so it rounds itself.
             .then(
                 if (com.opentune.ui.components.posterLayout()) Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(22.dp))
+                    .clip(AppShapes.large)
                 else Modifier,
             )
             .background(DISCORD_BLURPLE)
