@@ -114,11 +114,16 @@ object PlaylistImport {
     }
 
     /** The YouTube Music song for [track], or null when nothing is close enough. */
-    suspend fun match(track: Spotify.Track, exactLength: Boolean = false): Song? {
+    suspend fun match(track: Spotify.Track, exactLength: Boolean = false, titleOnly: Boolean = false): Song? {
         val artist = track.artists.firstOrNull().orEmpty()
-        val rows = MusicRepository.search("${track.title} $artist".trim(), SearchFilter.SONGS)
+        // The shop's label on a title is no help to the search, and can keep the song off the first page.
+        val query = "${track.title.replace(PACKAGING, "")} $artist".trim()
+        val rows = MusicRepository.search(query, SearchFilter.SONGS)
         val candidates = rows.mapNotNull { (it as? SearchResult.Track)?.song ?: (it as? SearchResult.TopTrack)?.song }
-        return best(track, candidates, exactLength)
+        val pick = best(track, candidates, exactLength, titleOnly)
+        // What the search answered with, so a song that didn't come over can be looked at.
+        if (pick == null) Log.d(TAG, "no match for \"$query\": " + candidates.take(6).joinToString("; ") { "${it.title} · ${it.artist} · ${it.durationText}" })
+        return pick
     }
 
     /**
@@ -128,7 +133,9 @@ object PlaylistImport {
      * within 3 s of it counts, so a live, sped-up or cover version isn't
      * taken for the studio one.
      */
-    internal fun best(track: Spotify.Track, candidates: List<Song>, exactLength: Boolean = false): Song? {
+    internal fun best(track: Spotify.Track, candidates: List<Song>, exactLength: Boolean = false, titleOnly: Boolean = false): Song? {
+        // Neither artist nor length to go on: the first result of exactly that name is the song.
+        if (titleOnly) return candidates.firstOrNull { key(it.title) == key(track.title) }
         val strict = exactLength && track.durationMs > 0
         val wantTitle = key(track.title)
         val wantArtists = track.artists.map(::key).filter { it.isNotEmpty() }
@@ -163,9 +170,16 @@ object PlaylistImport {
     internal fun placeholder(artistKey: String) =
         com.opentune.data.model.isPlaceholderArtist(artistKey)
 
-    /** Lower-case letters and digits, with "(feat. …)", "- Remastered 2011" and similar taken off. */
+    /**
+     * "[Explicit]", "[Clean]", "(Album Version (Edited))": the shop's label on a
+     * song rather than its name, so it's no part of a name two catalogues share.
+     */
+    private val PACKAGING = Regex("""\s*[(\[]\s*(?:explicit|clean|edited|album version|parental advisory)[^)\]]*[)\]]""", RegexOption.IGNORE_CASE)
+
+    /** Lower-case letters and digits, with "(feat. …)", "- Remastered 2011", "[Explicit]" and similar taken off. */
     internal fun key(s: String): String =
-        s.lowercase(Locale.ROOT)
+        s.replace(PACKAGING, "")
+            .lowercase(Locale.ROOT)
             .replace(Regex("""\s*[(\[](?:feat|ft|with|from|remaster|live|radio edit|mono|stereo)[^)\]]*[)\]]"""), "")
             .replace(Regex("""\s+-\s+.*(?:remaster|version|edit|mix|live|mono|stereo).*$"""), "")
             .filter { it.isLetterOrDigit() }

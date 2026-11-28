@@ -78,8 +78,12 @@ object AmazonMusicBackup {
         // A history row names the song and nothing else, so the library says who sings it.
         val byAsin = library.mapNotNull { t -> t.asin?.let { it to t } }.toMap()
         val byTitle = library.associateBy { key(it.title) }
+        // A history row names its artist only by Amazon's id, which the library also carries.
+        val singers = singersByArtistAsin(texts[SAVED].orEmpty())
         return Backup(
-            history = parseHistory(texts[HISTORY].orEmpty()) { asin, title -> byAsin[asin] ?: byTitle[key(title)] },
+            history = parseHistory(texts[HISTORY].orEmpty()) { asin, artistAsin, title ->
+                byAsin[asin] ?: byTitle[key(title)] ?: singers[artistAsin]?.let { Track(title, artist = it) }
+            },
             saved = saved,
             playlists = playlists,
             artists = followed.first,
@@ -91,17 +95,35 @@ object AmazonMusicBackup {
     /** A title as it finds itself: no case, punctuation or spacing to get in the way. */
     internal fun key(title: String): String = title.lowercase().filter { it.isLetterOrDigit() }
 
-    internal fun parseHistory(text: String, fill: (asin: String, title: String) -> Track? = { _, _ -> null }): List<Play> {
+    /**
+     * Who sings it, by Amazon's artist id: Saved Music names the artist and
+     * carries the same id, and every other row by that id is by that artist.
+     */
+    private fun singersByArtistAsin(saved: String): Map<String, String> {
+        val rows = table(saved)
+        val id = rows.column("artist asin") ?: return emptyMap()
+        val name = rows.column("artist name") ?: return emptyMap()
+        val out = HashMap<String, String>()
+        rows.rows.forEach { r ->
+            val asin = r[id]
+            val singer = r[name].clean() ?: return@forEach
+            if (asin.isNotEmpty() && asin != "Not Available") out.putIfAbsent(asin, singer)
+        }
+        return out
+    }
+
+    internal fun parseHistory(text: String, fill: (asin: String, artistAsin: String, title: String) -> Track? = { _, _, _ -> null }): List<Play> {
         val rows = table(text)
         val asin = rows.column("asin")
+        val artistAsin = rows.column("artist asin")
         val title = rows.column("product name") ?: return emptyList()
         val date = rows.column("date")
         val listened = rows.column("listen duration in milliseconds")
         val length = rows.column("track length in milliseconds")
         return rows.rows.mapNotNull { r ->
-            val name = r[title].takeIf { it.isNotEmpty() && it != "Not Available" } ?: return@mapNotNull null
+            val name = r[title].takeIf { it.isNotEmpty() && it != "Not Available" }?.repaired() ?: return@mapNotNull null
             val playedAt = millis(r[date]) ?: return@mapNotNull null
-            val known = fill(r[asin], name)
+            val known = fill(r[asin], r[artistAsin], name)
             val lengthMs = r[length].toLongOrNull() ?: 0
             Play(
                 track = (known ?: Track(name, asin = r[asin].ifEmpty { null })).copy(durationMs = lengthMs.takeIf { it > 0 } ?: known?.durationMs ?: 0),
@@ -121,7 +143,7 @@ object AmazonMusicBackup {
         val created = rows.column("creation date")
         return rows.rows
             .mapNotNull { r ->
-                val name = r[title].takeIf { it.isNotEmpty() && it != "Not Available" } ?: return@mapNotNull null
+                val name = r[title].takeIf { it.isNotEmpty() && it != "Not Available" }?.repaired() ?: return@mapNotNull null
                 r to Track(
                     title = name,
                     artist = r[artist].clean(),
@@ -153,7 +175,7 @@ object AmazonMusicBackup {
         val out = LinkedHashMap<String, MutableList<Track>>()
         rows.rows.forEach { r ->
             val playlist = r[name].takeIf { it.isNotEmpty() } ?: return@forEach
-            val song = r[title].takeIf { it.isNotEmpty() && it != "Not Available" } ?: return@forEach
+            val song = r[title].takeIf { it.isNotEmpty() && it != "Not Available" }?.repaired() ?: return@forEach
             out.getOrPut(playlist) { mutableListOf() } += Track(
                 title = song,
                 artist = r[artist].clean(),
@@ -173,7 +195,7 @@ object AmazonMusicBackup {
         val artists = mutableListOf<String>()
         val albums = mutableListOf<String>()
         rows.rows.forEach { r ->
-            val name = r[product].takeIf { it.isNotEmpty() && it != "Not Available" } ?: return@forEach
+            val name = r[product].takeIf { it.isNotEmpty() && it != "Not Available" }?.repaired() ?: return@forEach
             when (r[type].uppercase()) {
                 "ARTIST", "CREATOR" -> if (name !in artists) artists += name
                 "ALBUM" -> if (name !in albums) albums += name
@@ -208,7 +230,17 @@ object AmazonMusicBackup {
     }
 
     /** "Not Available" is Amazon's empty. */
-    private fun String.clean(): String? = takeIf { it.isNotEmpty() && it != "Not Available" }
+    private fun String.clean(): String? = takeIf { it.isNotEmpty() && it != "Not Available" }?.repaired()
+
+    /**
+     * Some names in the export are UTF-8 bytes that were read back as Latin-1 —
+     * "BeyoncÃ©" for "Beyoncé" — so put them back, when the bytes still read as text.
+     */
+    internal fun String.repaired(): String {
+        if (none { it == 'Ã' || it == 'Â' || it == 'Å' } || any { it.code > 0xFF }) return this
+        val fixed = String(toByteArray(Charsets.ISO_8859_1), Charsets.UTF_8)
+        return if (fixed.contains('\uFFFD')) this else fixed
+    }
 
     /** An ISO instant in milliseconds; null when it reads as nothing. */
     private fun millis(text: String): Long? = runCatching { Instant.parse(text).toEpochMilli() }.getOrNull()
