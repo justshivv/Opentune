@@ -92,6 +92,7 @@ import androidx.compose.material.icons.rounded.LineWeight
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicOff
+import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.NetworkCell
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
@@ -904,8 +905,22 @@ private fun settingsSections(
                 Entry("On Wi-Fi", "stream quality bitrate") {
                     NavRow("On Wi-Fi", { qualityDialog = true }, summary = if (!metered) "In use now" else null, icon = Icons.Rounded.Wifi, value = pb.wifiQuality.label)
                 },
-                Entry("On mobile data", "stream quality bitrate cellular") {
-                    NavRow("On mobile data", { qualityDialog = false }, summary = if (metered) "In use now" else null, icon = Icons.Rounded.NetworkCell, value = pb.mobileQuality.label)
+                Entry("On mobile data", "stream quality bitrate cellular metered hotspot") {
+                    // "Mobile data" is every connection the phone counts as metered, a hotspot's Wi-Fi included.
+                    NavRow("On mobile data", { qualityDialog = false }, summary = if (metered) "In use now" else "Also used on metered Wi-Fi, such as another phone's hotspot", icon = Icons.Rounded.NetworkCell, value = pb.mobileQuality.label)
+                },
+                Entry("Data saver", "data usage mobile metered hotspot buffer preload save internet megabytes") {
+                    ToggleRow(
+                        "Data saver",
+                        pb.dataSaver,
+                        { v -> AppSettings.updatePlayback { it.copy(dataSaver = v) }; com.opentune.data.DataPolicy.refresh() },
+                        summary = when {
+                            pb.dataSaver -> "On for every connection: a couple of minutes of the song are fetched ahead rather than all of it, and less is fetched before it's needed"
+                            metered -> "In use now, as this connection is metered. Turn on to use less data on every Wi-Fi too"
+                            else -> "Always in use on mobile data and metered Wi-Fi. Turn on to use less data on every Wi-Fi too"
+                        },
+                        icon = Icons.Rounded.DataSaverOn,
+                    )
                 },
                 Entry("Output precision", "16-bit 32-bit float sample rate") {
                     SettingRow("Output precision", summary = outputSummary(context, pb.floatOutput), icon = Icons.Rounded.GraphicEq, beta = true, below = {

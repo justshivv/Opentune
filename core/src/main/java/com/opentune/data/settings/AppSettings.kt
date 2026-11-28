@@ -324,6 +324,12 @@ data class PlaybackSettings(
     val wifiQuality: AudioQuality = AudioQuality.MAX,
     val mobileQuality: AudioQuality = AudioQuality.MAX,
     /**
+     * Spend data as carefully on Wi-Fi as on mobile data (see [com.opentune.data.DataPolicy]):
+     * buffer a couple of minutes ahead rather than the whole song, and fetch less ahead of need.
+     * Metered networks are always treated this way; this is for a Wi-Fi the phone can't tell is limited.
+     */
+    val dataSaver: Boolean = false,
+    /**
      * Carry the signal to the output as 32-bit float. With float output on, the
      * decoder is asked for high-res PCM rather than 16-bit (Android 12+ FLAC
      * decoders oblige), so a 24-bit source keeps its precision to the mixer
