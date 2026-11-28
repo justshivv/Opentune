@@ -25,9 +25,9 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * That sharing has a cost the defaults don't budget for. Every request the
  * app makes — [Innertube]'s player/browse calls, NewPipe's own signature and
- * `next`-endpoint fetches, [ChunkedDataSource][com.opentune.playback.ChunkedDataSource]
- * and [AudioCache][com.opentune.playback.AudioCache]'s multi-megabyte
- * chunk downloads, and every [StreamResolver] probe — funnels through this
+ * `next`-endpoint fetches, the player's ranged audio requests
+ * ([ChunkedDataSource][com.opentune.playback.ChunkedDataSource]), the
+ * downloads, and every [StreamResolver] probe — funnels through this
  * one client, and OkHttp's stock [Dispatcher] allows only 5 requests in
  * flight to a single host at a time. A track streaming while its successor
  * pre-caches is two or three of those requests already; a resolve running

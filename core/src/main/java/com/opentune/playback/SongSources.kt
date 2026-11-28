@@ -42,10 +42,17 @@ internal class SongSources(context: Context) {
         RenewingDataSource(refusing.createDataSource(), renew = ExternalStreams::refreshLinkFor, patient = ExternalStreams::isAddonLink)
     }
     private val resolving = ResolvingDataSource.Factory(http, ::resolveTrack)
+    // YouTube's audio is asked for a bounded range at a time, so pausing, skipping or a full
+    // buffer leaves at most the rest of one range arriving rather than the rest of the song
+    // (see [ChunkedDataSource]). Add-on and JioSaavn files are left as they were: their
+    // servers aren't all known to serve ranges.
+    private val ranged = ChunkedDataSource.Factory(resolving) { spec ->
+        videoIdOf(spec.uri) != null && externalStreamKeyOf(spec.uri) == null
+    }
 
     val cached: CacheDataSource.Factory = CacheDataSource.Factory()
         .setCache(AudioCache.get(context))
-        .setUpstreamDataSourceFactory(resolving)
+        .setUpstreamDataSourceFactory(ranged)
         .setCacheKeyFactory { spec -> cacheKeyOf(spec.uri) ?: spec.key ?: spec.uri.toString() }
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 

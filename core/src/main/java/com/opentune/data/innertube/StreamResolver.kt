@@ -1518,8 +1518,8 @@ object StreamResolver {
      * one. A URL minted for a session Google has reservations about serves
      * small ranges to anybody — enough to pass a small probe — and then refuses
      * the multi-megabyte ranges actual listening is made of with a 403.
-     * [PROBE_RANGE_BYTES] matches the chunk size the player and read-ahead
-     * fetch with, so a grudging URL fails here instead of on the playback path.
+     * [PROBE_RANGE_BYTES] matches the range the player fetches with, so a
+     * grudging URL fails here instead of on the playback path.
      * Sixteen kilobytes of the answer still have to actually arrive, so a
      * response that stalls after its headers is a failure too.
      *
@@ -1577,12 +1577,18 @@ object StreamResolver {
     /**
      * How much the probe asks for, in one range.
      *
-     * Has to match what the real fetch asks for ([ChunkedDataSource] and
-     * [AudioCache] both fetch two-megabyte ranges), or a URL that grudges real
+     * Has to match what the real fetch asks for (the player reads a song
+     * through [ChunkedDataSource][com.opentune.playback.ChunkedDataSource], a
+     * range of this size at a time), or a URL that grudges real
      * listening-sized requests — while still serving token ones — sails through
      * the probe and dies on the playback path instead.
+     *
+     * It was two megabytes while the player asked for whole files. Only
+     * [PROBE_READ_BYTES] of the answer is read, but the server sends until it
+     * hears the request was dropped, so the rest of the range is data spent
+     * for nothing: the smaller the range, the less of it there is.
      */
-    private const val PROBE_RANGE_BYTES = 2L * 1024 * 1024
+    private const val PROBE_RANGE_BYTES = com.opentune.playback.ChunkedDataSource.CHUNK_BYTES
 
     /** How much of the answer must actually arrive, to catch a stalled body. */
     private const val PROBE_READ_BYTES = 16L * 1024
@@ -1703,8 +1709,8 @@ object StreamResolver {
      * that track, and give up the preference so the next resolve starts from
      * the top of [CLIENTS] rather than from the client that just failed.
      *
-     * Called from the playback path — see
-     * [ChunkedDataSource][com.opentune.playback.ChunkedDataSource].
+     * Called from the playback path — see `RefusalReportingDataSource` in
+     * `SongSources`.
      */
     fun onPlaybackRefused(url: String, responseCode: Int) {
         if (responseCode !in REFUSAL_CODES) return

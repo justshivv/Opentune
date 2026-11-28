@@ -313,18 +313,23 @@ class PlaybackService : MediaLibraryService() {
         // Start as soon as a little audio is in: the defaults wait for 2.5 s,
         // which is video-sized caution. A stream starts after half a second buffered
         // and a local file after a quarter second.
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMsForStreaming(30_000, FAR_BUFFER_MS, 500, 2_000)
-            .setBufferDurationsMsForLocalPlayback(5_000, FAR_BUFFER_MS, 250, 500)
-            // The byte ceiling decides, not the time one: a whole song at CD
-            // quality, a couple of minutes at 24-bit/96 kHz, so a fetched track is
-            // fetched once and seeks within it are instant. 8 MB held only about
-            // 15 s of hi-res FLAC, and any dip in the connection stalled it.
-            .setTargetBufferBytes(FAR_BUFFER_BYTES)
-            // However heavy the stream, at least the minimum time ahead is held.
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .setBackBuffer(BACK_BUFFER_MS, true)
-            .build()
+        // These are the ceilings. How far the player really fetches ahead is decided by the
+        // network on top of them: the song playing and no further, and a couple of minutes
+        // of it on a metered connection (see [DataAwareLoadControl]).
+        val loadControl = DataAwareLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMsForStreaming(30_000, FAR_BUFFER_MS, 500, 2_000)
+                .setBufferDurationsMsForLocalPlayback(5_000, FAR_BUFFER_MS, 250, 500)
+                // The byte ceiling decides, not the time one: a whole song at CD
+                // quality, a couple of minutes at 24-bit/96 kHz, so a fetched track is
+                // fetched once and seeks within it are instant. 8 MB held only about
+                // 15 s of hi-res FLAC, and any dip in the connection stalled it.
+                .setTargetBufferBytes(FAR_BUFFER_BYTES)
+                // However heavy the stream, at least the minimum time ahead is held.
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .setBackBuffer(BACK_BUFFER_MS, true)
+                .build(),
+        )
 
         val player = ExoPlayer.Builder(context, renderers)
             .setMediaSourceFactory(qualitySources)
@@ -1659,6 +1664,7 @@ class PlaybackService : MediaLibraryService() {
         val saavn = ExternalStreams.allowed(false)
         if (!lossless && !saavn) return
         val player = mediaSession?.player as? ExoPlayer ?: return
+        if (!settledOn(player)) { aheadOnceSettled(); return }
         val from = player.currentMediaItemIndex
         val ahead = (1..PREFETCH_AHEAD).mapNotNull { i -> (from + i).takeIf { it in 0 until player.mediaItemCount } }
             .map { player.getMediaItemAt(it) }
@@ -2216,6 +2222,36 @@ class PlaybackService : MediaLibraryService() {
 
     private var warmJob: Job? = null
 
+    /**
+     * Whether the listener is staying with this song: it's sounding and has been for a
+     * moment. The songs around it are only got ready ([warmNeighbours], [prefetchAhead])
+     * from then on. Before, they were looked up the moment a song became current, playing
+     * or not: at launch with last night's queue restored and nothing playing, and for
+     * every song passed through on the way to the one wanted. Each lookup is a few
+     * YouTube requests and the start of a stream read to prove it plays (issue #48).
+     */
+    private fun settledOn(player: Player): Boolean = player.isPlaying && player.currentPosition >= AHEAD_AFTER_MS
+
+    private var aheadWait: Job? = null
+
+    /** Gets the songs ahead ready once this one has settled, rather than now. */
+    private fun aheadOnceSettled() {
+        if (aheadWait?.isActive == true) return
+        aheadWait = scope.launch {
+            while (true) {
+                delay(AHEAD_CHECK_MS)
+                val player = mediaSession?.player ?: return@launch
+                if (player.mediaItemCount == 0) return@launch
+                if (settledOn(player)) break
+                // Paused, stopped, failed or finished: playing again comes back through the player's events.
+                if (!player.playWhenReady || player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) return@launch
+            }
+            aheadWait = null
+            warmNeighbours()
+            prefetchAhead()
+        }
+    }
+
     /** Video ids whose stream URL was warmed, and when; StreamResolver holds them 20 minutes. */
     private val warmedAt = ConcurrentHashMap<String, Long>()
 
@@ -2234,6 +2270,7 @@ class PlaybackService : MediaLibraryService() {
         val player = mediaSession?.player ?: return
         val timeline = player.currentTimeline
         if (timeline.isEmpty) return
+        if (!settledOn(player)) { aheadOnceSettled(); return }
         val current = player.currentMediaItemIndex
         val previous = timeline.getPreviousWindowIndex(current, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
         val indices = player.upcomingPlayOrder().drop(1).take(WARM_AHEAD) +
@@ -2949,6 +2986,9 @@ class PlaybackService : MediaLibraryService() {
 
         /** Tracks ahead of the current one whose stream URLs are resolved early. */
         const val WARM_AHEAD = 2
+        /** How long a song has to have been sounding before the ones around it are got ready. */
+        const val AHEAD_AFTER_MS = 5_000L
+        const val AHEAD_CHECK_MS = 1_000L
 
         /** A little under StreamResolver's 20-minute URL lifetime. */
         const val WARM_TTL_MS = 15 * 60 * 1000L
