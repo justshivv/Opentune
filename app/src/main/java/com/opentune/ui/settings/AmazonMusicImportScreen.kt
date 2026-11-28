@@ -14,13 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -28,6 +27,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.opentune.data.amazon.AmazonMusicImport
 import com.opentune.ui.components.GroupCard
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.PageHeader
@@ -36,7 +36,7 @@ import com.opentune.ui.theme.Text
 
 /*
  * What Amazon Music's Personal Data backup is, how to ask Amazon for it, and what of it
- * OpenTune would bring over, with the archive picker and a way back to the account page.
+ * OpenTune brings over, with the archive picker, the import's progress and a way back.
  */
 
 /** How to ask Amazon for the archive. Each step: what you do, then what it means. */
@@ -66,16 +66,17 @@ private val IMPORTED = listOf(
 
 /**
  * Amazon Music's instructions page: how to request the backup from Amazon, what the export
- * holds, what an import would take from it, and the buttons that leave or start it.
+ * holds, what an import takes from it, and the buttons that leave or start it. While an
+ * import runs, its progress and then its result take the buttons' place.
  */
 @Composable
 internal fun AmazonMusicImportScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
-    var chosen by remember { mutableStateOf<String?>(null) }
+    val progress by AmazonMusicImport.progress.collectAsState()
     val archive = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        chosen = uri.lastPathSegment?.substringAfterLast('/') ?: uri.toString()
+        AmazonMusicImport.start(context, uri)
     }
     LazyColumn(contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
         item { PageHeader("Amazon Music", onBack = onBack) }
@@ -90,48 +91,115 @@ internal fun AmazonMusicImportScreen(contentPadding: PaddingValues, onBack: () -
                 )
             }
         }
-        item { GroupLabel("Steps to Request Your Data") }
-        item { GroupCard { NoteColumn { REQUEST_STEPS.forEach { (lead, text) -> Bullet(lead, text) } } } }
-        item { GroupLabel("What to Expect in the Export") }
-        item { GroupCard { NoteColumn { EXPORT_NOTES.forEach { (lead, text) -> Bullet(lead, text) } } } }
-        item { GroupLabel("What's imported") }
-        item {
-            GroupCard {
-                NoteColumn {
-                    Text(
-                        "Your personal information is not imported. Only these come over:",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    IMPORTED.forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
+        val state = progress
+        if (state != null) {
+            item { GroupLabel(if (state.finished) "Imported" else "Importing") }
+            item { GroupCard { ImportState(state, onCancel = AmazonMusicImport::cancel, onDone = AmazonMusicImport::dismiss) } }
+            if (!state.finished) {
+                // The reference below the progress is worth reading while the lookup runs.
+                item { GroupLabel("While it runs") }
+                item { GroupCard { NoteColumn { Bullet("Each song", "is looked up on YouTube Music by its name, and by its length where Amazon names no artist. Amazon's own identifiers don't exist on YouTube Music, so this takes a few minutes.") } } }
+            }
+        } else {
+            item { GroupLabel("Steps to Request Your Data") }
+            item { GroupCard { NoteColumn { REQUEST_STEPS.forEach { (lead, text) -> Bullet(lead, text) } } } }
+            item { GroupLabel("What to Expect in the Export") }
+            item { GroupCard { NoteColumn { EXPORT_NOTES.forEach { (lead, text) -> Bullet(lead, text) } } } }
+            item { GroupLabel("What's imported") }
+            item {
+                GroupCard {
+                    NoteColumn {
+                        Text(
+                            "Your personal information is not imported. Only these come over:",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        IMPORTED.forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
+                    }
                 }
             }
-        }
-        item {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f)) { Text("Back") }
-                Button(
-                    onClick = { archive.launchSafely(context, arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
-                    modifier = Modifier.weight(1f),
-                ) { Text("Import metadata") }
-            }
-        }
-        chosen?.let { name ->
             item {
-                Text(
-                    "Chosen: $name. Nothing is read from it yet: the import itself isn't built.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f)) { Text("Back") }
+                    Button(
+                        onClick = { archive.launchSafely(context, arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Import metadata") }
+                }
             }
         }
     }
 }
+
+/** Where the import is, then what it brought over. */
+@Composable
+private fun ImportState(
+    state: AmazonMusicImport.Progress,
+    onCancel: () -> Unit,
+    onDone: () -> Unit,
+) {
+    NoteColumn {
+        Text(state.phase, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+        val failure = state.error
+        val summary = state.summary
+        when {
+            failure != null -> Text(failure, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+            summary != null -> ImportSummary(summary)
+            else -> {
+                val fraction = if (state.total > 0) state.done.toFloat() / state.total else null
+                if (fraction != null) {
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                }
+                Text(
+                    if (state.total > 0) "${number(state.done)} of ${number(state.total)} · ${number(state.found)} found" else "Reading the archive…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (state.finished) {
+                Button(onClick = onDone, modifier = Modifier.weight(1f)) { Text("Done") }
+            } else {
+                OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) { Text("Cancel") }
+            }
+        }
+    }
+}
+
+/** What came over, line by line, with what Amazon had that YouTube Music didn't. */
+@Composable
+private fun ImportSummary(summary: AmazonMusicImport.Summary) {
+    val lines = buildList {
+        add(songs(summary.likes) + " added to liked songs" + missed(summary.likesMissed))
+        add((if (summary.playlists == 1) "1 playlist" else "${summary.playlists} playlists") + " with " + songs(summary.playlistSongs) + missed(summary.playlistMissed))
+        add((if (summary.artists == 1) "1 artist followed" else "${summary.artists} artists followed") + missed(summary.artistsMissed))
+        add(songs(summary.plays) + " plays from your listening history" + missed(summary.playsMissed))
+    }
+    lines.forEachIndexed { i, line ->
+        Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = if (i == 0) 10.dp else 6.dp))
+    }
+    if (summary.albums > 0) {
+        Text(
+            if (summary.albums == 1) "The followed album stayed behind: artists can be followed, albums can't."
+            else "The ${summary.albums} followed albums stayed behind: artists can be followed, albums can't.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+}
+
+private fun number(n: Int): String = java.text.NumberFormat.getIntegerInstance().format(n)
+private fun songs(n: Int): String = if (n == 1) "1 song" else "${number(n)} songs"
+private fun missed(n: Int): String = if (n == 0) "" else " (${number(n)} not found)"
 
 /** The inside of one card: a column with air around the prose. */
 @Composable

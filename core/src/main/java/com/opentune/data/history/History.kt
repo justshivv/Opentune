@@ -201,6 +201,20 @@ object History {
         _records.update { records -> records.map { if (it.playedAt == playedAt) it.copy(listenedMs = listenedMs) else it } }
     }
 
+    /**
+     * Brings in plays that happened elsewhere, with the times they happened:
+     * an imported Amazon Music history. A play already here at that moment
+     * isn't added again, so importing the same backup twice changes nothing,
+     * while a song heard twice in a day keeps both plays.
+     */
+    fun addImported(records: List<PlayRecord>) {
+        if (records.isEmpty()) return
+        val seen = _records.value.mapTo(HashSet()) { it.videoId to it.playedAt }
+        val fresh = records.filter { seen.add(it.videoId to it.playedAt) }
+        if (fresh.isEmpty()) return
+        _records.value = (_records.value + fresh).sortedByDescending { it.playedAt }.take(MAX_RECORDS)
+    }
+
     fun clear() {
         _records.value = emptyList()
     }
