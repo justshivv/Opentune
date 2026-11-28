@@ -203,7 +203,8 @@ abstract class TabletLayoutScreenshotTest(private val size: String) {
 
     private val playlist = Collection(
         "VLPLnightferries", "Night Ferries", "Playlist • Ode Lark", cover(2),
-        albumSongs.mapIndexed { i, s -> s.copy(videoId = "pl$i", artist = listOf("Ode Lark", "Tavi Rune", "Mira Solen")[i % 3], thumbnailUrl = cover(i % 8)) },
+        // Long enough to scroll beside its header on a tablet held sideways.
+        (albumSongs + albumSongs.reversed()).mapIndexed { i, s -> s.copy(videoId = "pl$i", artist = listOf("Ode Lark", "Tavi Rune", "Mira Solen")[i % 3], thumbnailUrl = cover(i % 8)) },
     )
 
     /** A playlist with Settings › Full-screen playlist covers on: its cover across the top of the page. */
