@@ -53,6 +53,8 @@ object AmazonMusicImport {
         val playsMissed: Int = 0,
         val albums: Int = 0,
         val mixes: Int = 0,
+        /** What YouTube Music didn't have, as "Title — Artist", in the order they were looked up. */
+        val missed: List<String> = emptyList(),
     )
 
     data class Progress(
@@ -128,17 +130,27 @@ object AmazonMusicImport {
     /**
      * The YouTube Music song for an Amazon track. With no artist named (a
      * history row), only a song of that title and Amazon's length will do, so a
-     * cover or a live take isn't taken for it.
+     * cover or a live take isn't taken for it — and when Amazon didn't record a
+     * length either, only a song of exactly that name.
      */
-    private suspend fun match(track: AmazonMusicBackup.Track): Song? =
-        PlaylistImport.match(
+    private suspend fun match(track: AmazonMusicBackup.Track): Song? {
+        val singerless = track.artist.isNullOrBlank()
+        return PlaylistImport.match(
             Spotify.Track(track.title, listOfNotNull(track.artist), track.album, track.durationMs),
-            exactLength = track.artist.isNullOrBlank() && track.durationMs > 0,
+            exactLength = singerless && track.durationMs > 0,
+            titleOnly = singerless && track.durationMs <= 0,
         )
+    }
 
     private suspend fun run(app: Context, backup: AmazonMusicBackup.Backup) {
         val finder = Finder()
         var summary = Summary(albums = backup.albums.size, mixes = backup.onDemand.size)
+        // A song looked up once for several lists is reported once.
+        val missed = LinkedHashSet<String>()
+        fun noteMiss(track: AmazonMusicBackup.Track) {
+            val label = listOfNotNull(track.title, track.artist).joinToString(" — ")
+            if (missed.add(label)) Log.d(TAG, "not found: $label (${track.durationMs} ms)")
+        }
 
         // Who sings it, by name: 49 lookups, no songs involved.
         val followed = mutableListOf<String>()
@@ -157,6 +169,7 @@ object AmazonMusicImport {
             _progress.update { it?.copy(done = index, found = followed.size) }
         }
         summary = summary.copy(artists = followed.size, artistsMissed = artistsMissed)
+        Log.d(TAG, "artists: ${followed.size} of ${backup.artists.size}")
 
         // Liked songs: Amazon's Saved Music.
         val likes = mutableListOf<Song>()
@@ -165,12 +178,13 @@ object AmazonMusicImport {
         index = 0
         for (track in backup.saved) {
             val song = finder.find(track)
-            if (song != null) likes += song else likesMissed++
+            if (song != null) likes += song else { likesMissed++; noteMiss(track) }
             index++
             _progress.update { it?.copy(done = index, found = likes.size) }
         }
         LibraryStore.addLiked(likes)
         summary = summary.copy(likes = likes.size, likesMissed = likesMissed)
+        Log.d(TAG, "likes: ${likes.size} of ${backup.saved.size}")
 
         // Playlists, each with its songs in Amazon's order.
         val rows = backup.playlists.sumOf { it.tracks.size }
@@ -181,7 +195,7 @@ object AmazonMusicImport {
         for (playlist in backup.playlists) {
             val found = playlist.tracks.map { track ->
                 val song = finder.find(track)
-                if (song != null) songsAdded++ else playlistMissed++
+                if (song != null) songsAdded++ else { playlistMissed++; noteMiss(track) }
                 playlistIndex++
                 _progress.update { it?.copy(done = playlistIndex, found = songsAdded) }
                 song
@@ -191,6 +205,7 @@ object AmazonMusicImport {
             LibraryStore.addAllToPlaylist(id, found)
         }
         summary = summary.copy(playlists = backup.playlists.size, playlistSongs = songsAdded, playlistMissed = playlistMissed)
+        Log.d(TAG, "playlists: $songsAdded of $rows songs in ${backup.playlists.size} playlists")
 
         // Listening history last: 947 songs over a year, each play dated as it was.
         val tracks = backup.history.map { it.track }.distinctBy { it.asin ?: AmazonMusicBackup.key(it.title) }
@@ -207,6 +222,7 @@ object AmazonMusicImport {
             val song = played[play.track.asin ?: AmazonMusicBackup.key(play.track.title)]
             if (song == null) {
                 misses++
+                noteMiss(play.track)
                 return@mapNotNull null
             }
             PlayRecord(
@@ -225,8 +241,9 @@ object AmazonMusicImport {
         }
         History.addImported(records)
         summary = summary.copy(plays = records.size, playsMissed = misses)
+        Log.d(TAG, "plays: ${records.size} of ${backup.history.size}")
 
-        _progress.value = Progress("Done", finished = true, summary = summary)
+        _progress.value = Progress("Done", finished = true, summary = summary.copy(missed = missed.toList()))
     }
 
     /** The artist's YouTube Music page, from their name. */

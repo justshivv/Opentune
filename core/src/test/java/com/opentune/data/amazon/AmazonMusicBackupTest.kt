@@ -20,12 +20,16 @@ class AmazonMusicBackupTest {
     private val history = "\uFEFFASIN,\"Artist ASIN\",Date,\"Device Type\",\"Listen Duration in Milliseconds\",\"Music Territory\",\"Playback from Shuffle\",\"Product Name\",\"Reason for Stopped Playback\",\"Selection Source Artist ASIN\",\"Title Set ASIN\",\"Track Length in Milliseconds\"\r\n" +
         "B001,AX1,2026-11-06T21:24:23.353Z,Android,65000,Canada,No,\"Voltes V No Uta\",userPrev,\"Not Available\",B001,189000\r\n" +
         "B002,AX2,2025-11-17T01:34:19.065Z,Android,65000,Canada,No,\"Raining Tacos\",systemStop,AX2,B002,92000\r\n" +
-        "B003,AX3,2026-01-02T10:00:00.000Z,Android,1000,Canada,Yes,\"Not Available\",systemStop,AX3,B003,1\r\n"
+        "B003,AX3,2026-01-02T10:00:00.000Z,Android,1000,Canada,Yes,\"Not Available\",systemStop,AX3,B003,1\r\n" +
+        // Not saved, so the library has no row for it — but its artist id is the one AX1 names.
+        "B009,AX1,2026-02-02T10:00:00.000Z,Android,1000,Canada,No,\"The Theme\",systemStop,AX1,B009,0\r\n"
 
     private val saved = "\uFEFFASIN,\"Album ASIN\",\"Album Artist Name\",\"Album Name\",\"Artist ASIN\",\"Artist Name\",Duration,Title,\"Creation Date\",Status\r\n" +
         "B001,AL1,\"VARIOUS ARTISTS\",\"Voltes V\",AX1,\"Danny Elfman\",186,\"Voltes V No Uta\",\"2024-11-10T16:41:33.658Z\",MIGRATED_LIKE\r\n" +
         "B002,AL2,\"VARIOUS ARTISTS\",\"Tacos\",AX2,\"Parry Gripp\",92,\"Raining Tacos\",\"2025-01-10T16:41:33.658Z\",MIGRATED_LIKE\r\n" +
-        "B004,AL4,\"Various\",\"Not Available\",AX4,\"Not Available\",200,\"Hey, Soul Sister\",\"2023-01-10T16:41:33.658Z\",AVAILABLE\r\n"
+        "B004,AL4,\"Various\",\"Not Available\",AX4,\"Not Available\",200,\"Hey, Soul Sister\",\"2023-01-10T16:41:33.658Z\",AVAILABLE\r\n" +
+        // Amazon writes some names as UTF-8 read back as Latin-1.
+        "B005,AL5,\"VARIOUS ARTISTS\",\"Hits\",AX5,\"BeyoncÃ©\",240,\"SeÃ±orita\",\"2025-06-10T16:41:33.658Z\",MIGRATED_LIKE\r\n"
 
     private val playlists = "\uFEFF\"Number of Followers\",\"Playlist Title\",\"Track Album Name\",\"Track Artist Name\",\"Track Name\"\r\n" +
         "0,\"My Likes\",\"Hits\",\"Train\",\"Hey, Soul Sister\"\r\n" +
@@ -59,7 +63,7 @@ class AmazonMusicBackupTest {
 
     @Test fun historyKeepsItsTimesAndLengths() {
         val plays = backup().history
-        assertEquals(2, plays.size) // the "Not Available" row is not a song
+        assertEquals(3, plays.size) // the "Not Available" row is not a song
         val first = plays.first()
         assertEquals(Instant.parse("2026-11-06T21:24:23.353Z").toEpochMilli(), first.playedAt)
         assertEquals(65_000, first.listenedMs)
@@ -73,8 +77,22 @@ class AmazonMusicBackupTest {
         assertEquals("Tacos", backup().history[1].track.album)
     }
 
+    @Test fun historyRowTakesItsSingerFromTheArtistIdWhenTheLibraryHasNoSuchSong() {
+        // "The Theme" isn't saved, but AX1 is Danny Elfman everywhere else.
+        assertEquals("Danny Elfman", backup().history.last().track.artist)
+        // And a row Amazon gives no length for keeps none, so it can be matched on its name alone.
+        assertEquals(0, backup().history.last().track.durationMs)
+    }
+
+    @Test fun namesWrittenAsLatin1ArePutBack() {
+        val beyonce = backup().saved.first { it.title == "Señorita" }
+        assertEquals("Beyoncé", beyonce.artist)
+        assertEquals("Señorita", AmazonMusicBackup.run { "SeÃ±orita".repaired() })
+        assertEquals("Sigur Rós", AmazonMusicBackup.run { "Sigur Rós".repaired() }) // already right, left alone
+    }
+
     @Test fun savedMusicIsOldestFirstSoLikingLeavesTheNewestOnTop() {
-        assertEquals(listOf("Hey, Soul Sister", "Voltes V No Uta", "Raining Tacos"), backup().saved.map { it.title })
+        assertEquals(listOf("Hey, Soul Sister", "Voltes V No Uta", "Raining Tacos", "Señorita"), backup().saved.map { it.title })
         val soul = backup().saved.first()
         assertEquals(200_000, soul.durationMs) // whole seconds in this file
         // Amazon's "Not Available" is nothing, whoever the playlist says it is.
@@ -114,8 +132,8 @@ class AmazonMusicBackupTest {
             }
         }.toByteArray()
         val b = AmazonMusicBackup.read(ByteArrayInputStream(bytes))
-        assertEquals(2, b.history.size)
-        assertEquals(3, b.saved.size)
+        assertEquals(3, b.history.size)
+        assertEquals(4, b.saved.size)
         assertTrue(b.playlists.isEmpty())
         // Nothing personal is read, and a backup with a library isn't empty.
         assertTrue(!b.isEmpty)

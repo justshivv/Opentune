@@ -17,9 +17,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -177,6 +181,7 @@ private fun ImportState(
 /** What came over, line by line, with what Amazon had that YouTube Music didn't. */
 @Composable
 private fun ImportSummary(summary: AmazonMusicImport.Summary) {
+    var showMissed by remember { mutableStateOf(false) }
     val lines = buildList {
         add(songs(summary.likes) + " added to liked songs" + missed(summary.likesMissed))
         add((if (summary.playlists == 1) "1 playlist" else "${summary.playlists} playlists") + " with " + songs(summary.playlistSongs) + missed(summary.playlistMissed))
@@ -194,6 +199,20 @@ private fun ImportSummary(summary: AmazonMusicImport.Summary) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 10.dp),
         )
+    }
+    // Which songs stayed behind, so a wrong or missing match can be seen rather than guessed at.
+    if (summary.missed.isNotEmpty()) {
+        TextButton(onClick = { showMissed = !showMissed }, contentPadding = PaddingValues(start = 0.dp, top = 8.dp, end = 0.dp, bottom = 0.dp)) {
+            Text(if (showMissed) "Hide what wasn't found" else "See the ${number(summary.missed.size)} that weren't found")
+        }
+        if (showMissed) {
+            summary.missed.take(200).forEach {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
+            }
+            if (summary.missed.size > 200) {
+                Text("…and ${number(summary.missed.size - 200)} more", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
     }
 }
 
