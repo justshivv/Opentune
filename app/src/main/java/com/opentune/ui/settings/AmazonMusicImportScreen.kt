@@ -249,6 +249,15 @@ private fun ImportSummary(summary: AmazonMusicImport.Summary, onOpenMatches: () 
     lines.forEachIndexed { i, line ->
         Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = if (i == 0) 10.dp else 6.dp))
     }
+    if (summary.skipped > 0) {
+        Text(
+            if (summary.skipped == 1) "1 one-word title was left alone: on its own it finds covers, not the song."
+            else "${number(summary.skipped)} one-word titles were left alone: on their own they find covers, not the song.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
     if (summary.albums > 0) {
         Text(
             if (summary.albums == 1) "The followed album stayed behind: artists can be followed, albums can't."

@@ -55,6 +55,8 @@ object AmazonMusicImport {
         val playsMissed: Int = 0,
         val albums: Int = 0,
         val mixes: Int = 0,
+        /** Songs left alone because a one-word title on its own can't be searched for. */
+        val skipped: Int = 0,
         /** What YouTube Music didn't have, as "Title — Artist", in the order they were looked up. */
         val missed: List<String> = emptyList(),
     )
@@ -149,8 +151,24 @@ object AmazonMusicImport {
         return if (plain.isNotEmpty() && plain != track.title) look(plain) else null
     }
 
+    /**
+     * A title of one word with nobody named to go with it — "Fantasy", "Toxicity"
+     * — finds covers and karaoke on YouTube Music's search, never the song, so
+     * it is left alone rather than guessed at.
+     */
+    internal fun searchable(track: AmazonMusicBackup.Track): Boolean =
+        !track.artist.isNullOrBlank() || track.title.trim().contains(' ')
+
     private suspend fun run(app: Context, backup: AmazonMusicBackup.Backup) {
         val finder = Finder()
+        // The songs too thin to search for, by the same key the misses are kept under.
+        fun keyOf(track: AmazonMusicBackup.Track) = track.title.lowercase() + "|" + track.artist.orEmpty().lowercase()
+        val skipped = LinkedHashSet<String>()
+        fun skip(track: AmazonMusicBackup.Track): Boolean {
+            if (searchable(track)) return false
+            skipped += keyOf(track)
+            return true
+        }
         var summary = Summary(albums = backup.albums.size, mixes = backup.onDemand.size)
         // A song looked up once for several lists is reported once, keeping every list it was in
         // so a song picked for it by hand later lands in all of them.
@@ -203,8 +221,10 @@ object AmazonMusicImport {
         _progress.value = Progress("Liked songs", total = backup.saved.size)
         index = 0
         for (track in backup.saved) {
-            val song = finder.find(track)
-            if (song != null) likes += song else { likesMissed++; noteMiss(track, liked = true) }
+            if (!skip(track)) {
+                val song = finder.find(track)
+                if (song != null) likes += song else { likesMissed++; noteMiss(track, liked = true) }
+            }
             index++
             _progress.update { it?.copy(done = index, found = likes.size) }
         }
@@ -220,8 +240,9 @@ object AmazonMusicImport {
         _progress.value = Progress("Playlists", total = rows)
         for (playlist in backup.playlists) {
             val found = playlist.tracks.map { track ->
-                val song = finder.find(track)
-                if (song != null) songsAdded++ else { playlistMissed++; noteMiss(track, playlist = playlist.name) }
+                val ignored = skip(track)
+                val song = if (ignored) null else finder.find(track)
+                if (song != null) songsAdded++ else if (!ignored) { playlistMissed++; noteMiss(track, playlist = playlist.name) }
                 playlistIndex++
                 _progress.update { it?.copy(done = playlistIndex, found = songsAdded) }
                 song
@@ -240,7 +261,7 @@ object AmazonMusicImport {
         _progress.value = Progress("Listening history", total = tracks.size)
         index = 0
         for (track in tracks) {
-            played[track.asin ?: AmazonMusicBackup.key(track.title)] = finder.find(track)
+            played[track.asin ?: AmazonMusicBackup.key(track.title)] = if (skip(track)) null else finder.find(track)
             index++
             _progress.update { it?.copy(done = index, found = played.count { it.value != null }) }
         }
@@ -248,8 +269,11 @@ object AmazonMusicImport {
         val records = backup.history.mapNotNull { play ->
             val song = played[play.track.asin ?: AmazonMusicBackup.key(play.track.title)]
             if (song == null) {
-                misses++
-                noteMiss(play.track, play = play)
+                // A song left alone isn't one that wasn't found, so it isn't counted or listed.
+                if (keyOf(play.track) !in skipped) {
+                    misses++
+                    noteMiss(play.track, play = play)
+                }
                 return@mapNotNull null
             }
             PlayRecord(
@@ -273,8 +297,9 @@ object AmazonMusicImport {
         // Kept for the review page: what wasn't found can still be matched by hand.
         AmazonMusicUnmatched.save(app, missed.values.toList())
         Log.d(TAG, "left to match: ${missed.size}")
+        Log.d(TAG, "skipped ${skipped.size} titles too thin to search")
 
-        _progress.value = Progress("Done", finished = true, summary = summary.copy(missed = missed.values.map { listOfNotNull(it.title, it.artist).joinToString(" — ") }))
+        _progress.value = Progress("Done", finished = true, summary = summary.copy(skipped = skipped.size, missed = missed.values.map { listOfNotNull(it.title, it.artist).joinToString(" — ") }))
     }
 
     /** The artist's YouTube Music page, from their name. */
