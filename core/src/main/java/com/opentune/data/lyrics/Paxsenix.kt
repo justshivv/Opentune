@@ -60,12 +60,14 @@ internal object Paxsenix {
             .addQueryParameter("types", "songs")
             .addQueryParameter("limit", "10")
             .build().toString()
-        val body = get(url, bearer)
-        if (body == null) {
-            // A token Apple has since turned over: read a fresh one next time.
-            AppleWebToken.forget()
-            return null
+        val (code, answer) = runInterruptible(Dispatchers.IO) {
+            Http.client.newCall(AppleWebToken.request(url, bearer)).execute().use { it.code to it.body?.string() }
         }
+        // A token Apple has since turned over: read a fresh one next time. Only then: the token is
+        // kept between launches now and costs a megabyte to take again, which a busy or
+        // rate-limiting answer is no reason to spend.
+        if (code == 401 || code == 403) AppleWebToken.forget()
+        val body = answer?.takeIf { code in 200..299 } ?: return null
         val songs = appleSongs(body)
         val hit = LrcRed.best(songs.map { it.second }, title, artist, durationMs) ?: return null
         return songs.firstOrNull { it.second === hit }?.first

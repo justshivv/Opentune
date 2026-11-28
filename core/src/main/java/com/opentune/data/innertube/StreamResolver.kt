@@ -154,6 +154,14 @@ object StreamResolver {
             if (NEXT_ENDPOINT in request.url()) {
                 return Response(200, "OK", emptyMap(), EMPTY_NEXT_RESPONSE, request.url())
             }
+            // YouTube's player script, close to a megabyte, from the copy kept on the phone
+            // when this version of it has been downloaded before (see [PlayerScripts]).
+            if (request.httpMethod() == "GET") {
+                PlayerScripts.read(request.url())?.let { kept ->
+                    TrackLog.d(TAG, "extractor fetch 0ms GET ${request.url()} (kept copy)")
+                    return Response(200, "OK", emptyMap(), kept, request.url())
+                }
+            }
             val builder = okhttp3.Request.Builder()
                 .method(request.httpMethod(), request.dataToSend()?.toRequestBody())
                 .url(request.url())
@@ -218,11 +226,13 @@ object StreamResolver {
                 response.close()
                 throw ReCaptchaException("reCaptcha Challenge requested", request.url())
             }
+            val body = response.body?.string()
+            if (response.code == 200 && body != null && request.httpMethod() == "GET") PlayerScripts.write(request.url(), body)
             return Response(
                 response.code,
                 response.message,
                 response.headers.toMultimap(),
-                response.body?.string(),
+                body,
                 response.request.url.toString(),
             )
         }

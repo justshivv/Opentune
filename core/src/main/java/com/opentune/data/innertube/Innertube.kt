@@ -372,6 +372,17 @@ object Innertube {
         if (scope != null) return
         scopeLock.withLock {
             if (scope != null || cookie != session) return
+            // Read for this same cookie on an earlier launch: used again rather than fetching
+            // the page, which is over a hundred kilobytes, every time the app starts.
+            SessionScopeStore.read(session)?.let { kept ->
+                scope = SessionScope(kept.dataSyncId, kept.pageId, kept.authUser, kept.clientVersion)
+                kept.visitorData?.let {
+                    visitorData = it
+                    visitorDataIsSessionBound = true
+                }
+                Log.d(TAG, "session scope: kept from an earlier launch, authUser=${kept.authUser} pageId=${kept.pageId ?: "none"} cver=${kept.clientVersion ?: WEB_REMIX_VERSION}")
+                return
+            }
             runCatching { fetchSessionScope(session) }
                 .onFailure { Log.w(TAG, "could not read the session scope: ${it.message}") }
                 .getOrNull()
@@ -385,6 +396,13 @@ object Innertube {
                         return@let
                     }
                     scope = fresh
+                    // Only a scope the page vouched for as signed in is worth keeping.
+                    fresh.dataSyncId?.let { id ->
+                        SessionScopeStore.write(
+                            session,
+                            SessionScopeStore.Kept(id, fresh.pageId, fresh.authUser, fresh.clientVersion, visitorData.takeIf { visitorDataIsSessionBound }),
+                        )
+                    }
                     channelOverride?.let { selected ->
                         if (selected.pageId != fresh.pageId || selected.dataSyncId != fresh.dataSyncId) {
                             Log.w(TAG, "server shell identity differs from selected profile; retaining override")
@@ -404,7 +422,11 @@ object Innertube {
     /** Re-read request context once after an authenticated rejection. */
     suspend fun refreshSessionScope() {
         if (cookie == null) return
-        scopeLock.withLock { scope = null }
+        scopeLock.withLock {
+            scope = null
+            // The one kept from an earlier launch is what was just refused.
+            SessionScopeStore.clear()
+        }
         ensureSessionScope()
     }
 

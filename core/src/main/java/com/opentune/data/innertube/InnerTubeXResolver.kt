@@ -77,7 +77,10 @@ object InnerTubeXResolver {
         playerDir = File(app.filesDir, "innertubex_players").apply { mkdirs() }
         scope.launch {
             cipherService.setPreprocessedPlayerCache(::readPlayer, ::writePlayer)
-            warm(WARM_DELAY_MS)
+            // Warming is a head start for the first song, paid for whether or not one is ever
+            // played: the BotGuard exchange and whatever of the config isn't kept. On a metered
+            // connection the first song pays for it instead, and an app opened only to look pays nothing.
+            if (!com.opentune.data.DataPolicy.saving()) warm(WARM_DELAY_MS)
         }
     }
 
@@ -188,8 +191,15 @@ object InnerTubeXResolver {
     private val innerTube = InnerTube(http, logger = logger)
     private val remoteStore = RemotePlayerConfigStore(http, repository, logger)
     private val cipherService = YouTubeCipherService(http, remoteStore, logger)
+    // The watch page InnerTubeX reads its config from is kept between launches rather than
+    // downloaded, twice, at every start (see [KeptYtConfigParser]).
+    private val pageConfig = KeptYtConfigParser(
+        YtConfigParserImpl(http, innerTube, remoteStore, logger, cipherService),
+        prefs = { prefs },
+        cookie = { Innertube.cookie },
+    )
     private val extractor = InnerTubeExtractor(
-        configParser = YtConfigParserImpl(http, innerTube, remoteStore, logger, cipherService),
+        configParser = pageConfig,
         cipherService = cipherService,
         innerTube = innerTube,
         tokenProvider = tokenProvider,
@@ -258,6 +268,8 @@ object InnerTubeXResolver {
     fun onRefused(url: String): String? {
         val refused = minted.remove(url) ?: return null
         exclude(refused.videoId, refused.profileId)
+        // It can equally mean YouTube has moved to a new player since the page config was kept.
+        pageConfig.forget()
         // A refused ciphered URL can mean the remote cipher config is stale; it has its own cooldown.
         scope.launch { runCatching { cipherService.refreshAfterStreamRejection() } }
         return refused.videoId
@@ -272,7 +284,8 @@ object InnerTubeXResolver {
         excluded.clear()
         minted.clear()
         // A new cookie or visitor means a new player config and PoToken binding.
-        if (prefs != null) warm(0)
+        pageConfig.forget()
+        if (prefs != null && !com.opentune.data.DataPolicy.saving()) warm(0)
     }
 
     private fun excludedFor(videoId: String): Set<String> {

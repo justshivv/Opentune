@@ -27,6 +27,8 @@ val coreSources = rootProject.file("core/src/main/java")
 val sharedFromCore = listOf(
     "com/opentune/data/model/**",
     "com/opentune/data/innertube/Innertube.kt",
+    // What Innertube keeps of the signed-in page between launches.
+    "com/opentune/data/innertube/SessionScopeStore.kt",
     "com/opentune/data/innertube/InnertubeParser.kt",
     "com/opentune/data/innertube/PlayerClient.kt",
     "com/opentune/data/podcasts/PodcastParser.kt",
