@@ -575,12 +575,16 @@ internal fun VideoCoverPane(
                 // way there is one smooth move, never a swap of how it is drawn at
                 // the end. Until the cover has loaded its shape is unknown and it
                 // lands in the box's square, as it always did.
+                // It lands covering the box, cut to it, never fitted inside it: a
+                // square cover fitted in a 16:9 box left the box's rounded corners
+                // empty and showed the cover's own square, sharp corners in the
+                // middle of it until the picture's first frame came.
                 val intr = coverPainter.intrinsicSize
                 val artAspect = if (intr.width.isFinite() && intr.height.isFinite() && intr.width > 0f && intr.height > 0f) {
                     intr.width / intr.height
                 } else 0f
                 val filled = if (artAspect > 0f) {
-                    val fw = minOf(target.width, target.height * artAspect)
+                    val fw = maxOf(target.width, target.height * artAspect)
                     Rect(Offset(target.center.x - fw / 2f, target.center.y - fw / artAspect / 2f), Size(fw, fw / artAspect))
                 } else null
                 // The cover's end of the way, in the same shape: the art at its own
