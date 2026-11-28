@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -146,10 +148,26 @@ fun PodcastsScreen(contentPadding: PaddingValues, actions: SongActions, onOpenSh
         onRefresh = { refreshGeneration++; attempt++; loader.reload(keepContent = true) },
         modifier = Modifier.fillMaxSize(),
     ) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        // A wide page lays its episodes out two to a row, and its two entries side by side.
+        val columns = if (maxWidth >= TWO_COLUMNS_FROM) 2 else 1
         LazyColumn(contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
             item { PageHeader(com.opentune.ui.theme.tr("Podcasts"), actions = onOpenSettings?.let { open -> { com.opentune.ui.components.GlassPill { com.opentune.ui.components.AccountButton(open, plain = true) } } }) }
-            if (onOpenLibrary != null) item(key = "library") { PodcastLibraryEntry(subscriptions.size, onOpenLibrary) }
-            if (onOpenAudiobooks != null) item(key = "audiobooks") { AudiobooksEntry(onOpenAudiobooks) }
+            if (columns > 1 && onOpenLibrary != null && onOpenAudiobooks != null) {
+                item(key = "entries") {
+                    // Both as tall as the taller, whichever one's line runs to two.
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(androidx.compose.foundation.layout.IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        PodcastLibraryEntry(subscriptions.size, onOpenLibrary, Modifier.weight(1f).fillMaxHeight())
+                        AudiobooksEntry(onOpenAudiobooks, Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
+            } else {
+                if (onOpenLibrary != null) item(key = "library") { PodcastLibraryEntry(subscriptions.size, onOpenLibrary, ENTRY_PADDING) }
+                if (onOpenAudiobooks != null) item(key = "audiobooks") { AudiobooksEntry(onOpenAudiobooks, ENTRY_PADDING) }
+            }
             item {
                 TextField(
                     value = query,
@@ -210,7 +228,7 @@ fun PodcastsScreen(contentPadding: PaddingValues, actions: SongActions, onOpenSh
                         val e = episodes
                         if (e == null) items(6) { SongRowPlaceholder() }
                         else if (e.isEmpty()) item { MessageState(ImageVector.vectorResource(AppIcons.Podcasts), "No episodes found") }
-                        else items(e, key = { it.videoId }) { ep ->
+                        else episodeItems(e, "", columns) { ep ->
                             EpisodeRow(ep, actions, showShow = true, onOpenShow = onOpenShow) { actions.playEpisodes(listOf(ep), 0, ep.showTitle) }
                         }
                     }
@@ -233,7 +251,7 @@ fun PodcastsScreen(contentPadding: PaddingValues, actions: SongActions, onOpenSh
                 item { ShowCarousel(subscriptions, onOpenShow) }
                 if (latest.isNotEmpty()) {
                     item { SectionHeader("New from your shows") }
-                    items(latest.take(8), key = { "new:${it.videoId}" }) { ep ->
+                    episodeItems(latest.take(8), "new:", columns) { ep ->
                         EpisodeRow(ep, actions, showShow = true, onOpenShow = onOpenShow) { actions.playEpisodes(listOf(ep), 0, ep.showTitle) }
                     }
                 }
@@ -252,7 +270,7 @@ fun PodcastsScreen(contentPadding: PaddingValues, actions: SongActions, onOpenSh
                     }
                     if (home.suggested.isNotEmpty()) {
                         item(key = "suggestedHeader") { SectionHeader("Episodes you might like") }
-                        items(home.suggested, key = { "sug:${it.videoId}" }) { ep ->
+                        episodeItems(home.suggested, "sug:", columns) { ep ->
                             EpisodeRow(ep, actions, showShow = true, onOpenShow = onOpenShow) { actions.playEpisodes(listOf(ep), 0, ep.showTitle) }
                         }
                     }
@@ -262,7 +280,7 @@ fun PodcastsScreen(contentPadding: PaddingValues, actions: SongActions, onOpenSh
                     }
                     if (home.popular.isNotEmpty()) {
                         item { SectionHeader("Popular episodes") }
-                        items(home.popular, key = { "pop:${it.videoId}" }) { ep ->
+                        episodeItems(home.popular, "pop:", columns) { ep ->
                             EpisodeRow(ep, actions, showShow = true, onOpenShow = onOpenShow) { actions.playEpisodes(listOf(ep), 0, "Popular episodes") }
                         }
                     }
@@ -273,36 +291,65 @@ fun PodcastsScreen(contentPadding: PaddingValues, actions: SongActions, onOpenSh
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ShowCarousel(shows: List<PodcastShow>, onOpenShow: (String) -> Unit) {
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(shows, key = { it.browseId }) { show ->
-            Column(Modifier.width(140.dp).pressable({ onOpenShow(show.browseId) })) {
-                Artwork(show.thumbnailUrl.artworkAt(360), Modifier.size(140.dp), RoundedCornerShape(18.dp), placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
-                Text(show.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-                if (show.author.isNotBlank()) {
-                    Text(show.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
         }
     }
 }
+
+/** The page's width from which episodes sit two to a row. */
+private val TWO_COLUMNS_FROM = 720.dp
+
+/** One of the tab's two entries (the library, Audiobooks) on its own line. */
+private val ENTRY_PADDING = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+
+/**
+ * [list] as rows of [columns] episodes each, keyed by [keyPrefix] and the (first) episode's
+ * id; a short last row keeps its episodes at the same width as the rest.
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.episodeItems(
+    list: List<PodcastEpisode>,
+    keyPrefix: String,
+    columns: Int,
+    row: @Composable (PodcastEpisode) -> Unit,
+) {
+    if (columns <= 1) {
+        items(list, key = { keyPrefix + it.videoId }) { row(it) }
+        return
+    }
+    items(list.chunked(columns), key = { keyPrefix + it.first().videoId }) { group ->
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.Top) {
+            group.forEach { ep -> Box(Modifier.weight(1f)) { row(ep) } }
+            repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+/** A row of shows as cards, the same cards and spacing as Home's shelves. */
+@Composable
+private fun ShowCarousel(shows: List<PodcastShow>, onOpenShow: (String) -> Unit) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        items(shows, key = { it.browseId }) { show ->
+            com.opentune.ui.components.ItemCard(show.title, show.author, show.thumbnailUrl, null, onClick = { onOpenShow(show.browseId) }, width = SHOW_CARD_WIDTH)
+        }
+    }
+}
+
+private val SHOW_CARD_WIDTH = 148.dp
+
+/** The corner of every episode picture on these pages, in a row or on a card. */
+private val EPISODE_ART_SHAPE = RoundedCornerShape(12.dp)
 
 @Composable
 private fun ContinueCard(p: Podcasts.Progress, onPlay: () -> Unit) {
     Column(Modifier.width(240.dp).pressable(onPlay)) {
         Box {
-            Artwork(p.episode.thumbnailUrl, Modifier.fillMaxWidth().aspectRatio(16f / 9f), RoundedCornerShape(16.dp), placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
+            Artwork(p.episode.thumbnailUrl, Modifier.fillMaxWidth().aspectRatio(16f / 9f), EPISODE_ART_SHAPE, placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
             LinearProgressIndicator(
                 progress = { p.fraction },
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).height(4.dp),
                 trackColor = Color.White.copy(alpha = 0.35f),
             )
         }
-        Text(p.episode.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+        Text(EpisodeText.title(p.episode.title), style = MaterialTheme.typography.titleSmall.scriptSafe(), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
         Text(
             "${p.episode.showTitle} · ${remaining(p)}",
             style = MaterialTheme.typography.bodySmall,
@@ -347,35 +394,45 @@ fun EpisodeRow(
     val saved = progress[episode.videoId]
     val playing = actions.currentVideoId == episode.videoId
     var expanded by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 16.dp, vertical = 10.dp).animateContentSize()) {
+    val still = com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceAnimation
+    // The title without the tags tacked onto its end, and the description without its tags,
+    // links and "subscribe" lines, or none at all when that's all it was.
+    val title = remember(episode.title) { EpisodeText.title(episode.title) }
+    val about = remember(episode.description, episode.title) { EpisodeText.description(episode.description, episode.title) }
+    Column(
+        Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 16.dp, vertical = 12.dp)
+            .then(if (still) Modifier else Modifier.animateContentSize()),
+    ) {
         Row(verticalAlignment = Alignment.Top) {
-            Artwork(episode.thumbnailUrl, Modifier.width(120.dp).aspectRatio(16f / 9f), RoundedCornerShape(12.dp), placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
-            Spacer(Modifier.width(12.dp))
+            Artwork(episode.thumbnailUrl, Modifier.width(EPISODE_ART_WIDTH).aspectRatio(16f / 9f), EPISODE_ART_SHAPE, placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    episode.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    title,
+                    style = MaterialTheme.typography.titleSmall.scriptSafe(),
                     fontWeight = if (playing) FontWeight.Bold else FontWeight.Medium,
                     color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val line = listOfNotNull(
-                    episode.showTitle.takeIf { showShow && it.isNotBlank() },
-                    episode.published,
-                    episode.durationText,
-                ).joinToString(" · ")
-                if (line.isNotBlank()) {
-                    Text(
-                        line,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp).then(
+                val show = episode.showTitle.takeIf { showShow && it.isNotBlank() }
+                val when_ = listOfNotNull(episode.published, episode.durationText).joinToString(" · ")
+                if (show != null || when_.isNotBlank()) {
+                    // The show's name gives way first, so when and how long always show in full.
+                    val meta = MaterialTheme.typography.bodySmall.scriptSafe()
+                    Row(
+                        Modifier.padding(top = 4.dp).then(
                             if (showShow && episode.showBrowseId != null) Modifier.clickable { onOpenShow(episode.showBrowseId!!) } else Modifier,
                         ),
-                    )
+                    ) {
+                        if (show != null) Text(
+                            show, style = meta, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (when_.isNotBlank()) Text(
+                            if (show != null) " · $when_" else when_, style = meta, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false,
+                        )
+                    }
                 }
                 when {
                     saved?.finished == true -> Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -387,24 +444,49 @@ fun EpisodeRow(
                         modifier = Modifier.padding(top = 8.dp).width(120.dp).height(3.dp),
                     )
                 }
-            }
-        }
-        episode.description?.let { d ->
-            Text(
-                d,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = if (expanded) 12 else 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 8.dp).clickable { expanded = !expanded },
-            )
-        }
-        if (saved != null) {
-            TextButton(onClick = { Podcasts.markPlayed(episode.videoId, saved.finished.not()) }, modifier = Modifier.padding(top = 2.dp)) {
-                Text(if (saved.finished) "Mark as unplayed" else "Mark as played", style = MaterialTheme.typography.labelMedium)
+                // Under the title, beside the picture like everything else about the episode.
+                about?.let { d ->
+                    Text(
+                        d,
+                        style = MaterialTheme.typography.bodySmall.scriptSafe(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (expanded) 12 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp).clickable { expanded = !expanded },
+                    )
+                }
+                if (saved != null) {
+                    // Its words in line with the rest of the column, the button's own padding to their left.
+                    TextButton(
+                        onClick = { Podcasts.markPlayed(episode.videoId, saved.finished.not()) },
+                        modifier = Modifier.offset(x = (-12).dp),
+                    ) {
+                        Text(if (saved.finished) "Mark as unplayed" else "Mark as played", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
     }
+}
+
+private val EPISODE_ART_WIDTH = 128.dp
+
+/**
+ * Room above and below each line for scripts whose marks stand taller than Latin letters
+ * (Devanagari's, above all): at least one and a half times the type's size, centred on the
+ * line and never trimmed at the top or foot, so a first line's marks aren't shaved off.
+ */
+internal fun androidx.compose.ui.text.TextStyle.scriptSafe(): androidx.compose.ui.text.TextStyle {
+    if (!fontSize.isSp) return this
+    val wanted = fontSize.value * 1.5f
+    val height = if (lineHeight.isSp && lineHeight.value >= wanted) lineHeight else androidx.compose.ui.unit.TextUnit(wanted, androidx.compose.ui.unit.TextUnitType.Sp)
+    return copy(
+        lineHeight = height,
+        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+            androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+            androidx.compose.ui.text.style.LineHeightStyle.Trim.None,
+        ),
+    )
 }
 
 /** A podcast show: cover, name, who makes it, subscribe, play newest, and the episodes. */

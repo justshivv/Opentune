@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -56,21 +55,38 @@ import kotlinx.coroutines.launch
 
 /** The entry to [PodcastLibraryScreen] on the Podcasts page. */
 @Composable
-internal fun PodcastLibraryEntry(shows: Int, onOpen: () -> Unit) {
+internal fun PodcastLibraryEntry(shows: Int, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    PodcastsEntry(
+        AppIcons.LibraryMusic,
+        "Your podcast library",
+        if (shows == 0) "Your shows, new episodes and where you stopped" else com.opentune.i18n.Tr.f("{0} shows · new episodes and where you stopped", shows),
+        onOpen,
+        modifier,
+    )
+}
+
+/**
+ * A way into another podcast page from the Podcasts tab: its icon in a soft round, its name and
+ * a line on what's there, and a chevron saying it opens a page. Two sit side by side where
+ * the page is wide enough, one under the other on a phone.
+ */
+@Composable
+internal fun PodcastsEntry(icon: Int, title: String, summary: String, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(onClick = onOpen).padding(16.dp),
+        modifier.clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainerHigh)
+            .clickable(onClick = onOpen).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(ImageVector.vectorResource(AppIcons.LibraryMusic), null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text("Your podcast library", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                if (shows == 0) "Your shows, new episodes and where you stopped" else com.opentune.i18n.Tr.f("{0} shows · new episodes and where you stopped", shows),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        androidx.compose.foundation.layout.Box(
+            Modifier.size(40.dp).clip(CircleShape).background(colors.primary.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(ImageVector.vectorResource(icon), null, Modifier.size(22.dp), tint = colors.primary) }
+        Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
+        Icon(ImageVector.vectorResource(AppIcons.ChevronRight), null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
     }
 }
 
