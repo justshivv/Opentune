@@ -1248,6 +1248,8 @@ fun PlayerLayout(
                         videoSurface = inlineVideo,
                         onFullScreen = openFullScreen,
                         onPictureInPicture = actions.pictureInPicture.takeIf { PictureInPicture.buttonShown(state.videoMode, it != null) },
+                        videoAspect = videoPage?.aspect ?: 0f,
+                        videoReady = videoReady,
                         side = when (pane) {
                             Pane.COVER -> null
                             Pane.LYRICS -> { ->
