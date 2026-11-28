@@ -315,6 +315,23 @@ object LibraryStore {
         }
     }
 
+    /**
+     * Adds [songs] to Liked here in one go, newest first, without rating each
+     * one on YouTube Music: these are an import's songs, not hearts tapped one
+     * by one. The next liked sync carries them over to the account.
+     */
+    @Synchronized
+    fun addLiked(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        update { d ->
+            val have = d.liked.mapTo(HashSet()) { it.videoId }
+            val added = songs.filter { have.add(it.videoId) }
+            if (added.isEmpty()) return@update d
+            val ids = added.mapTo(HashSet()) { it.videoId }
+            d.copy(liked = added.asReversed().map(SongRef::of) + d.liked, disliked = d.disliked - ids)
+        }
+    }
+
     fun setLiked(song: Song, liked: Boolean) {
         update { d ->
             val rest = d.liked.filterNot { it.videoId == song.videoId }
