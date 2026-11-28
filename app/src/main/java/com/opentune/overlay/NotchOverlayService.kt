@@ -439,8 +439,9 @@ class NotchOverlayService : Service() {
         }
 
         private fun shouldRunNow(context: Context): Boolean {
-            val enabled = AppSettings.ui.value.floatingNotchPlayer
-            return enabled &&
+            val ui = AppSettings.ui.value
+            return ui.floatingNotchPlayer &&
+                !ui.vivoOriginIsland &&
                 !appInForeground &&
                 hasActiveMedia &&
                 !dismissedForSession &&

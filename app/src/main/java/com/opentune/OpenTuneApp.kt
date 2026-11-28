@@ -43,13 +43,15 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         // First, so a crash anywhere after this is kept for Export diagnostics.
         com.opentune.data.CrashLog.install(this)
-        // The home-screen widget and floating notch overlay follow the shared player service.
+        // The home-screen widget, Vivo Origin Island, and floating notch overlay follow the shared player service.
         com.opentune.data.AppHooks.onPlayerChanged = { context, player ->
             com.opentune.widget.NowPlayingWidget.refresh(context, player)
+            com.opentune.overlay.OriginIslandBridge.onPlaybackChanged(context, player)
             com.opentune.overlay.NotchOverlayService.onPlaybackChanged(context, player)
         }
         com.opentune.data.AppHooks.onPlayerStopped = { context ->
             com.opentune.widget.NowPlayingWidget.stopped(context)
+            com.opentune.overlay.OriginIslandBridge.onPlaybackStopped(context)
             com.opentune.overlay.NotchOverlayService.onPlaybackStopped(context)
         }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
@@ -58,6 +60,7 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
             override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) = Unit
             override fun onActivityStarted(activity: android.app.Activity) {
                 if (!activity.isChangingConfigurations && startedActivities == 0) {
+                    com.opentune.overlay.OriginIslandBridge.setAppForeground(this@OpenTuneApp, true)
                     com.opentune.overlay.NotchOverlayService.setAppForeground(this@OpenTuneApp, true)
                 }
                 startedActivities++
@@ -67,6 +70,7 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
             override fun onActivityStopped(activity: android.app.Activity) {
                 startedActivities = (startedActivities - 1).coerceAtLeast(0)
                 if (!activity.isChangingConfigurations && startedActivities == 0) {
+                    com.opentune.overlay.OriginIslandBridge.setAppForeground(this@OpenTuneApp, false)
                     com.opentune.overlay.NotchOverlayService.setAppForeground(this@OpenTuneApp, false)
                 }
             }
