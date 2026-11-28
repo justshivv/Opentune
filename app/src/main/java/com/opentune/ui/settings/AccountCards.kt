@@ -55,6 +55,7 @@ private val Connected = Color(0xFF2FA35B)
 internal fun ServiceMark(kind: ServiceKind, size: androidx.compose.ui.unit.Dp = 40.dp) {
     when (kind) {
         ServiceKind.YouTubeMusic -> Image(painterResource(R.drawable.ic_youtube_music), "YouTube Music", Modifier.size(size))
+        ServiceKind.AmazonMusic -> Image(painterResource(R.drawable.ic_amazon_music), "Amazon Music", Modifier.size(size))
         ServiceKind.Spotify -> Image(painterResource(R.drawable.ic_spotify), "Spotify", Modifier.size(size))
         ServiceKind.Discord -> Image(painterResource(R.drawable.ic_discord), "Discord", Modifier.size(size))
         ServiceKind.LastFm -> Monogram("fm", Color(0xFFD51007), Color.White, size)
@@ -66,7 +67,7 @@ internal fun ServiceMark(kind: ServiceKind, size: androidx.compose.ui.unit.Dp = 
     }
 }
 
-internal enum class ServiceKind { YouTubeMusic, Spotify, Discord, LastFm, ListenBrainz, Server, Devices, Telegram }
+internal enum class ServiceKind { YouTubeMusic, AmazonMusic, Spotify, Discord, LastFm, ListenBrainz, Server, Devices, Telegram }
 
 @Composable
 private fun Monogram(text: String, background: Color, foreground: Color, size: androidx.compose.ui.unit.Dp) {
@@ -186,6 +187,16 @@ internal fun ServiceRow(
             }
         }
     }
+}
+
+/** A small filled pill on a row's right, where the row means one thing: Instructions. */
+@Composable
+internal fun ServicePill(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onSurface)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) { Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.surface) }
 }
 
 @Composable
