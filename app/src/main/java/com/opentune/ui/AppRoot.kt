@@ -547,15 +547,34 @@ fun AppRoot(vm: PlayerViewModel) {
         layout.nowPlaying == NowPlaying.STRIP -> STRIP_GUTTER + safe.calculateEndPadding(direction)
         else -> 0.dp
     }
-    val endGutter by androidx.compose.animation.core.animateDpAsState(
+    val endGutterEased = androidx.compose.animation.core.animateDpAsState(
         endGutterTarget,
         if (chromeUi.reduceAnimation) androidx.compose.animation.core.snap() else tween(420, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)),
         label = "endGutter",
     )
+    val endGutter by endGutterEased
     // Pages in a readable column on wide windows, centred in the room left;
-    // the ones that fill the screen still do.
+    // the ones that fill the screen still do. The mini player's bar keeps to it.
     val pageArea = Modifier.padding(start = startGutter, end = endGutter)
         .then(layout.contentMaxWidthDp?.takeIf { chromeRoute }?.let { Modifier.widthIn(max = it.dp) } ?: Modifier)
+    // The same box for the pages, as the room left beside it on each side (see PageBleed):
+    // the host spans the window, each page lays its content out in the box, and its
+    // backdrop (colour, wash, header picture, top bar) runs on over the room beside it, so
+    // the rail floats over the page rather than a plain strip. None on a phone held upright,
+    // whose pages fill the window. Read only as the pages lay out, so the docked player's
+    // gutter easing in and out composes nothing again. A page that grows out of its cover
+    // grows to the whole window, colour and all, its content padded into the box.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val windowInfo = androidx.compose.ui.platform.LocalWindowInfo.current
+    val maxWidthDp = layout.contentMaxWidthDp?.takeIf { chromeRoute }
+    val pageBleed = if (layout.nav == NavChrome.DOCK) null else remember(density, windowInfo, startGutter, maxWidthDp, direction, endGutterEased) {
+        val around = {
+            with(density) {
+                PageBleed.around(windowInfo.containerSize.width, startGutter.roundToPx(), endGutterEased.value.roundToPx(), maxWidthDp?.dp?.roundToPx(), direction)
+            }
+        }
+        PageBleed(start = { around().first }, end = { around().second })
+    }
     // The pages each tab had open above its root when it was left, as routes,
     // so coming back to the tab brings them back (a playlist opened from Home
     // is still there after a look at the Library).
@@ -696,8 +715,8 @@ fun AppRoot(vm: PlayerViewModel) {
                 }
                 CompositionLocalProvider(LocalHazeState provides null, com.opentune.ui.components.LocalAccountMenu provides accountMenu) {
                     // Round the pages, so an album or playlist page can grow out of its cover.
-                    androidx.compose.animation.SharedTransitionLayout(Modifier.align(Alignment.TopCenter).then(pageArea).fillMaxSize()) {
-                    CompositionLocalProvider(com.opentune.ui.components.LocalSharedPages provides this) {
+                    androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(com.opentune.ui.components.LocalSharedPages provides this, LocalPageBleed provides pageBleed) {
                     val covers = com.opentune.ui.components.CoverMorph
                     NavHost(
                         navController = nav,
@@ -873,8 +892,8 @@ fun AppRoot(vm: PlayerViewModel) {
                                 if (editing == null) nav.navigate("smart/${Uri.encode(saved)}")
                             })
                         }
-                        page("playlist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            Box(Modifier.fillMaxSize().coverMorphPage(e.id)) {
+                        page("playlist/{id}", listOf(navArgument("id") { type = NavType.StringType }), grows = true) { e ->
+                            Box(Modifier.fillMaxSize().coverMorphPage(e.id).pageBleedPadding(pageBleed)) {
                                 LocalPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
                             }
                         }
@@ -920,8 +939,8 @@ fun AppRoot(vm: PlayerViewModel) {
                         page("server/playlist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
                             ServerPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
                         }
-                        page("collection/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            Box(Modifier.fillMaxSize().coverMorphPage(e.id)) {
+                        page("collection/{id}", listOf(navArgument("id") { type = NavType.StringType }), grows = true) { e ->
+                            Box(Modifier.fillMaxSize().coverMorphPage(e.id).pageBleedPadding(pageBleed)) {
                                 CollectionScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
                             }
                         }
@@ -1225,13 +1244,22 @@ internal class BottomRoom(private val bottom: androidx.compose.runtime.State<and
     override fun calculateBottomPadding() = bottom.value
 }
 
-/** A destination of the NavHost. */
+/**
+ * A destination of the NavHost. The host spans the window; the page is laid out in its own
+ * box within it, clear of the rail and the docked player and in the readable column (see
+ * [PageBleed]), and only its backdrop runs on over the rest. A page that [grows] out of its
+ * cover places itself, so that it grows to the whole window (see CoverMorph).
+ */
 private fun androidx.navigation.NavGraphBuilder.page(
     route: String,
     arguments: List<androidx.navigation.NamedNavArgument> = emptyList(),
+    grows: Boolean = false,
     content: @Composable androidx.compose.animation.AnimatedContentScope.(androidx.navigation.NavBackStackEntry) -> Unit,
 ) = composable(route, arguments) { entry ->
-    CompositionLocalProvider(com.opentune.ui.components.LocalPageScope provides this) { content(entry) }
+    CompositionLocalProvider(com.opentune.ui.components.LocalPageScope provides this) {
+        // Its size passed on as the host gives it, as it was before the box was here.
+        Box(if (grows) Modifier.fillMaxSize() else Modifier.fillMaxSize().pageBleedPadding(), propagateMinConstraints = true) { content(entry) }
+    }
 }
 
 /** The pages that can grow out of the cover tapped to open them (see CoverMorph). */
