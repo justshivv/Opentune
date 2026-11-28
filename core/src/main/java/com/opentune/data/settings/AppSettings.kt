@@ -939,6 +939,11 @@ data class LibrarySettings(
     val hideExplicit: Boolean = false,
     /** Notify about new albums and singles from followed artists. */
     val releaseAlerts: Boolean = true,
+    /**
+     * Keep the playlists and albums opened on this phone, whole, so they open in full at once
+     * and are only checked for changes; see [com.opentune.data.library.LibraryCache].
+     */
+    val cachePlaylists: Boolean = true,
 )
 
 /**

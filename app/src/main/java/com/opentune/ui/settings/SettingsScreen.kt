@@ -585,6 +585,10 @@ private fun settingsSections(
     var cacheBytes by remember { mutableLongStateOf(0L) }
     var message by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { cacheBytes = withContext(Dispatchers.IO) { AudioCache.usedBytes(context) } }
+    var playlistCacheBytes by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(lib.cachePlaylists) {
+        playlistCacheBytes = if (lib.cachePlaylists) withContext(Dispatchers.IO) { com.opentune.data.library.LibraryCache.playlistBytes() } else 0L
+    }
 
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -2022,6 +2026,25 @@ private fun settingsSections(
                             cacheBytes = withContext(Dispatchers.IO) { AudioCache.usedBytes(context) }
                         }
                     }, summary = com.opentune.i18n.Tr.f("Using {0}", Formatter.formatShortFileSize(context, cacheBytes)), icon = ImageVector.vectorResource(AppIcons.DeleteSweep))
+                },
+                Entry("Cache playlists", "playlist album cache keep open instantly loading reload songs count offline") {
+                    ToggleRow(
+                        "Cache playlists",
+                        lib.cachePlaylists,
+                        { v -> AppSettings.updateLibrary { it.copy(cachePlaylists = v) } },
+                        summary = "Playlists and albums you've opened show in full at once, then quietly check for changes",
+                        icon = ImageVector.vectorResource(AppIcons.Storage),
+                    )
+                },
+                Entry("Clear playlist cache", "playlist album cache free space") {
+                    NavRow("Clear playlist cache", {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { com.opentune.data.library.LibraryCache.clearPlaylists() }
+                            playlistCacheBytes = 0
+                            message = "Playlist cache cleared."
+                        }
+                    }, summary = if (playlistCacheBytes > 0) com.opentune.i18n.Tr.f("Using {0}", Formatter.formatShortFileSize(context, playlistCacheBytes)) else "None kept",
+                        icon = ImageVector.vectorResource(AppIcons.DeleteSweep), enabled = lib.cachePlaylists)
                 },
                 Entry("Delete downloaded updates", "apk update installer free space") {
                     NavRow("Delete downloaded updates", {

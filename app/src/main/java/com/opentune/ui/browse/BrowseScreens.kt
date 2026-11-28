@@ -1296,8 +1296,13 @@ fun CollectionScreen(
     pageActions: SongActions,
     onBack: () -> Unit,
 ) {
-    val owner = com.opentune.data.library.LibraryCache.owner()
-    val loader = androidx.lifecycle.viewmodel.compose.viewModel<CollectionLoader>(key = "collection:$owner:$browseId") {
+    // Whose page this is: signing out or switching account while it's open reads it again as the
+    // new one, rather than going on showing the last account's (perhaps private) copy.
+    val accounts by com.opentune.data.account.AccountStore.accounts.collectAsState()
+    val listeningAs by com.opentune.data.account.AccountStore.listeningAs.collectAsState()
+    val session = accounts.firstOrNull { it.active }?.id to listeningAs
+    val owner = remember(session) { com.opentune.data.library.LibraryCache.owner() }
+    val loader = androidx.lifecycle.viewmodel.compose.viewModel<CollectionLoader>(key = "collection:${session.hashCode()}:$owner:$browseId") {
         CollectionLoader(browseId, owner)
     }
     val loadingState by loader.state.collectAsState()
