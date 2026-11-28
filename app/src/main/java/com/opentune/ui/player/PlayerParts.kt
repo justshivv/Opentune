@@ -676,8 +676,10 @@ private fun CoverBlur(artworkUrl: String?, moving: Boolean, modifier: Modifier =
             val context = androidx.compose.ui.platform.LocalContext.current
             // Drawn below into a small bitmap through a software canvas, which can't read a
             // hardware bitmap (Coil's default), so this one is decoded as an ordinary one.
+            // The row-sized cover, which the mini player has fetched already, rather than a
+            // size of its own that nothing else asks for.
             val painter = coil3.compose.rememberAsyncImagePainter(
-                remember(url) { coil3.request.ImageRequest.Builder(context).data(url.artworkAt(120)).size(96).allowHardware(false).build() },
+                remember(url) { coil3.request.ImageRequest.Builder(context).data(url.artworkAt(ROW_ART_PX)).size(96).allowHardware(false).build() },
             )
             Box(
                 Modifier.fillMaxSize()

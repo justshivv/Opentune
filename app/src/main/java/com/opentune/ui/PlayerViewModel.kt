@@ -9,6 +9,7 @@ import com.opentune.data.model.Song
 import com.opentune.data.together.Together
 import com.opentune.playback.PlayerConnection
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,20 +75,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _lyrics = MutableStateFlow<LyricsState>(LyricsState.Loading)
     val lyrics = _lyrics.asStateFlow()
 
+    /** How many full players are on screen: the sheet over the pages, or the pane docked beside them. */
+    private val playersShown = MutableStateFlow(0)
+    private val playerOpen = playersShown.map { it > 0 }.distinctUntilChanged()
+
     init {
         Together.attach(player)
         viewModelScope.launch { player.connect() }
         viewModelScope.launch { watchLyrics() }
         viewModelScope.launch {
-            combine(player.currentSong, player.queue, player.upNext) { current, queue, next ->
-                listOfNotNull(current) + next.take(2).mapNotNull { queue.getOrNull(it) }
-            }.distinctUntilChanged().collectLatest { songs ->
+            // The covers about to be wanted, fetched before they're drawn. What's fetched follows
+            // what can be seen: with the player closed the playing song's cover is only ever a
+            // small one (the mini player, the widget), and the songs after it are only ever small
+            // in the queue, so the player's size is fetched for the playing song alone and only
+            // while the player is open. Before, all three were fetched at both sizes for every
+            // song, up to a megabyte of covers a song that mostly nothing drew (issue #48).
+            combine(player.currentSong, player.queue, player.upNext, playerOpen) { current, queue, next, open ->
+                Triple(current, next.take(2).mapNotNull { queue.getOrNull(it) }, open)
+            }.distinctUntilChanged().collectLatest { (current, upcoming, open) ->
+                fun coverOf(song: Song): String? {
+                    val saved = com.opentune.data.download.Downloads.artFor(song.videoId)?.toURI()?.toString()
+                    val cached = if (AppSettings.ui.value.albumCovers) com.opentune.data.covers.AlbumCovers.cached(song) else null
+                    return saved ?: cached ?: song.thumbnailUrl
+                }
                 kotlinx.coroutines.coroutineScope {
-                    songs.forEach { song -> launch {
-                        val saved = com.opentune.data.download.Downloads.artFor(song.videoId)?.toURI()?.toString()
-                        val cached = if (AppSettings.ui.value.albumCovers) com.opentune.data.covers.AlbumCovers.cached(song) else null
-                        warmArtwork(saved ?: cached ?: song.thumbnailUrl)
-                    } }
+                    current?.let { song -> launch { warmArtwork(coverOf(song), large = open) } }
+                    upcoming.forEach { song -> launch { warmArtwork(coverOf(song), large = false) } }
                 }
             }
         }
@@ -161,19 +174,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun warmArtwork(url: String?): Boolean {
+    /** A full player came onto the screen ([shown]) or left it; see [warmArtwork]. */
+    fun playerShown(shown: Boolean) {
+        playersShown.value = (playersShown.value + if (shown) 1 else -1).coerceAtLeast(0)
+    }
+
+    /**
+     * Fetches the cover at [url] ahead of its being drawn: row-sized always, and at the
+     * player's size when [large]. True once what was asked for is in hand.
+     */
+    private suspend fun warmArtwork(url: String?, large: Boolean = playersShown.value > 0): Boolean {
         if (url == null) return false
         val app = getApplication<Application>()
         val loader = coil3.SingletonImageLoader.get(app)
         return withTimeoutOrNull(5_000) {
             kotlinx.coroutines.coroutineScope {
-                val small = launch {
+                val small = async {
                     loader.execute(coil3.request.ImageRequest.Builder(app)
                         .data(url.artworkAt(com.opentune.data.model.ROW_ART_PX)).size(com.opentune.data.model.ROW_ART_PX).build())
                 }
+                if (!large) return@coroutineScope small.await() is coil3.request.SuccessResult
                 val result = loader.execute(coil3.request.ImageRequest.Builder(app)
                     .data(url.artworkAt(com.opentune.data.model.PLAYER_ART_PX)).size(com.opentune.data.model.PLAYER_ART_PX).build())
-                small.join()
+                small.await()
                 result is coil3.request.SuccessResult
             }
         } ?: false

@@ -239,6 +239,11 @@ fun PlayerScreen(
 ) {
     val song by vm.currentSong.collectAsState()
     val current = song ?: return
+    // The player is on screen: from now until it leaves, the playing song's cover is wanted large.
+    androidx.compose.runtime.DisposableEffect(vm) {
+        vm.playerShown(true)
+        onDispose { vm.playerShown(false) }
+    }
     val theme by AppSettings.theme.collectAsState()
     val sound by AppSettings.sound.collectAsState()
     val isPlaying by vm.isPlaying.collectAsState()

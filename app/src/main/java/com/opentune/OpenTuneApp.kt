@@ -23,6 +23,8 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
+                // The same picture asked for several times at once is downloaded once.
+                add(com.opentune.ui.components.OneFetchPerImage())
                 add(OkHttpNetworkFetcherFactory(callFactory = { Http.client }))
                 add(coil3.svg.SvgDecoder.Factory())
                 add(coil3.map.Mapper<String, String> { data, _ -> com.opentune.data.library.LibraryArtwork.local(data) })

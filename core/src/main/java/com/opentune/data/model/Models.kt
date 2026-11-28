@@ -185,10 +185,26 @@ fun String?.artworkAt(px: Int): String? = this?.let { url ->
     }
 }
 
+/**
+ * The pixel size an artwork address asks for, read back out of where
+ * [artworkAt] writes it; null for an address that names no size (a video
+ * thumbnail, a picture from somewhere else).
+ */
+fun String.artworkPx(): Int? = when {
+    ".mzstatic.com/" in this -> APPLE_PX.find(this)
+    ".dzcdn.net/" in this -> DEEZER_PX.find(this)
+    "coverartarchive.org/" in this -> CAA_PX.find(this)
+    else -> SIZE_PX.find(this)
+}?.groupValues?.get(1)?.toIntOrNull()
+
 private val SIZE_HINT = Regex("""w\d+-h\d+""")
 private val APPLE_SIZE = Regex("""/\d+x\d+[a-z]*\.(?:jpg|jpeg|png|webp)$""")
 private val DEEZER_SIZE = Regex("""/\d+x\d+-""")
 private val CAA_SIZE = Regex("""/front-\d+$""")
+private val SIZE_PX = Regex("""w(\d+)-h\d+""")
+private val APPLE_PX = Regex("""/(\d+)x\d+[a-z]*\.(?:jpg|jpeg|png|webp)$""")
+private val DEEZER_PX = Regex("""/(\d+)x\d+-""")
+private val CAA_PX = Regex("""/front-(\d+)$""")
 
 /**
  * Artwork for a list row — 52dp at most, so about 140px on a 3x screen.
