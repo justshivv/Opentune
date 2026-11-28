@@ -73,7 +73,7 @@ fun SystemBars(background: Color) {
  * Draws nothing while the setting is off.
  */
 @Composable
-fun SystemBarBackdrops(top: Boolean = true, bottom: Boolean = true, modifier: Modifier = Modifier) {
+fun SystemBarBackdrops(modifier: Modifier = Modifier, top: Boolean = true, bottom: Boolean = true) {
     val ui by AppSettings.ui.collectAsState()
     if (!ui.solidSystemBars) return
     val colour = com.opentune.ui.components.LocalPageWash.current?.tint ?: MaterialTheme.colorScheme.background
