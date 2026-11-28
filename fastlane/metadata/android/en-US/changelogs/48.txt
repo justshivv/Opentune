@@ -1,0 +1,4 @@
+• Dynamic Notch Mini-Player: pure-black floating pill around the camera cutout with rounded-square artwork and a live 5-bar waveform.
+• Smooth cutout entrance/exit animations and an auto-expanding track-change banner when new songs start in the background.
+• Native Vivo Origin Island (OriginOS) and Android 16 promoted Live Updates integration under Settings → Player → Layout.
+• Updated Android Gradle toolchain and Compose compatibility fixes.
