@@ -78,6 +78,8 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
+import com.opentune.ui.pageBleed
+import com.opentune.ui.pageBleedPadding
 
 /** The content layer that floating glass blurs, provided by the app shell. */
 val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
@@ -285,15 +287,21 @@ fun GlassPage(modifier: Modifier = Modifier, overlay: @Composable BoxScope.() ->
     val haze = rememberHazeState()
     val backdrop = rememberLayerBackdrop()
     val sampled = backdropBlurOn()
+    val bleed = com.opentune.ui.LocalPageBleed.current
     Box(modifier) {
         Box(
             Modifier.fillMaxSize()
+                // On a wide window the page's colour, and all it records for its glass,
+                // run on under the rail to the window's edges; its content stays put.
+                .pageBleed(bleed)
                 .then(if (sampled) Modifier.layerBackdrop(backdrop) else Modifier)
                 // Inside the recording, so the glass never sees through to the sharp page.
                 .background(MaterialTheme.colorScheme.background)
                 .hazeSource(haze),
-            content = content,
-        )
+        ) {
+            // Always this box, bleed or none, so a fold or unfold keeps the page's content in its place.
+            Box(Modifier.fillMaxSize().pageBleedPadding(bleed), content = content)
+        }
         CompositionLocalProvider(
             LocalHazeState provides haze.takeIf { !ui.reduceBlur },
             LocalBackdrop provides backdrop.takeIf { sampled },
@@ -301,10 +309,11 @@ fun GlassPage(modifier: Modifier = Modifier, overlay: @Composable BoxScope.() ->
             // The page's own frost, under its overlay: drawn at the root it
             // would sit over the whole NavHost and blur the top bar itself,
             // so AppRoot skips its strip on these pages.
-            TopEdgeFrost(Modifier.align(Alignment.TopCenter))
+            // Both run on under the rail with the page's colour.
+            TopEdgeFrost(Modifier.align(Alignment.TopCenter).pageBleed(bleed))
             // The status bar's solid backdrop too, when Settings ask for it:
             // the navigation bar's is drawn at the root, behind the chrome.
-            com.opentune.ui.theme.SystemBarBackdrops(top = true, bottom = false)
+            com.opentune.ui.theme.SystemBarBackdrops(top = true, bottom = false, modifier = Modifier.pageBleed(bleed))
             overlay()
         }
     }

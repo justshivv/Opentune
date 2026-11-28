@@ -1,5 +1,6 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.pageBleed
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -218,11 +219,13 @@ fun LocalMusicScreen(contentPadding: PaddingValues, actions: SongActions, onBack
                     com.opentune.ui.browse.ListPageWash()
                     // The hero runs to the very top of the screen, so the list keeps only the
                     // bottom inset (room for the dock); the hero carries its own top shade.
+                    // As wide as the window on a wide one, its rows padded back into the page,
+                    // so the hero's cover can run on under the rail (see ListPageList).
                     LazyColumn(
                         state = listState,
                         overscrollEffect = band,
-                        contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
-                        modifier = Modifier.fillMaxSize().playlistSearchResults(search),
+                        contentPadding = com.opentune.ui.rememberBleedPadding(PaddingValues(bottom = contentPadding.calculateBottomPadding())),
+                        modifier = Modifier.fillMaxSize().playlistSearchResults(search).pageBleed(),
                     ) {
                         when {
                             !granted -> {
@@ -450,8 +453,11 @@ fun ReplayScreen(contentPadding: PaddingValues, actions: SongActions, onBack: ()
     var card by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val tint by androidx.compose.animation.animateColorAsState(replayTint(card), androidx.compose.animation.core.tween(500), label = "replayTint")
     val background = MaterialTheme.colorScheme.background
-    LazyColumn(contentPadding = contentPadding, modifier = Modifier.fillMaxSize().background(
-        androidx.compose.ui.graphics.Brush.verticalGradient(0f to tint.copy(alpha = 0.75f), 0.55f to background))) {
+    // Behind the list, and on under the rail to the window's edges on a wide window.
+    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.matchParentSize().pageBleed().background(
+        androidx.compose.ui.graphics.Brush.verticalGradient(0f to tint.copy(alpha = 0.75f), 0.55f to background)))
+    LazyColumn(contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
         item {
             PageHeader("Replay", onBack = onBack, actions = if (summary.totalPlays == 0) null else {
                 { GlassIconButton(ImageVector.vectorResource(AppIcons.Share), "Share my Replay", { sharing = true }) }
@@ -516,6 +522,7 @@ fun ReplayScreen(contentPadding: PaddingValues, actions: SongActions, onBack: ()
             com.opentune.ui.wrapped.WrappedBanner("Your listening story", "Explore your listening habits as an animated story", onOpenWrapped,
                 Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
         }
+    }
     }
 }
 

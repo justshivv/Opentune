@@ -1,5 +1,7 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.pageBleed
+import com.opentune.ui.pageBox
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
@@ -740,8 +742,9 @@ private fun TabWash(rows: List<LibraryPlaylistRow>, listState: androidx.compose.
         seed?.let { androidx.compose.ui.graphics.lerp(background, it, 0.24f) } ?: background,
         androidx.compose.animation.core.tween(800), label = "tabAccent",
     )
+    // On under the rail to the window's edges, on a wide window.
     Box(
-        Modifier.fillMaxSize().background(
+        Modifier.fillMaxSize().pageBleed().background(
             Brush.verticalGradient(0f to accent, 0.6f to accent, 1f to androidx.compose.ui.graphics.lerp(background, accent, 0.45f)),
         ),
     ) {
@@ -1211,7 +1214,9 @@ fun DownloadedListScreen(id: String, contentPadding: PaddingValues, actions: Son
     )
     // The page's background as Settings ask for it, from the downloaded list's cover.
     com.opentune.ui.browse.ListPageTint(coverUrl = saved?.thumbnailUrl) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Box(Modifier.fillMaxSize()) {
+            // The page's colour, on under the rail to the window's edges on a wide window.
+            Box(Modifier.matchParentSize().pageBleed().background(MaterialTheme.colorScheme.background))
             com.opentune.ui.browse.ListPageWash()
             LazyColumn(contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
                 item { PageHeader(saved?.title ?: "Downloaded", onBack = onBack) }
@@ -1443,6 +1448,7 @@ fun TopNavBar(
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     var tall by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val below = LocalNavFrostBelow.current
+    val bleed = com.opentune.ui.LocalPageBleed.current
     // On a washed page the frost paints the page's own wash (see
     // LocalPageWash), mapped to the screen's height so its colours line
     // up with the backdrop's at every point; a flat colour never could.
@@ -1453,6 +1459,9 @@ fun TopNavBar(
             Box(
                 Modifier
                     .matchParentSize()
+                    // Across the window on a wide one, as the page under it is: the back
+                    // button and title below stay where they are.
+                    .pageBleed()
                     .layout { measurable, constraints ->
                         // Drawn taller than the bar by the tail, and by whatever sits under it as part
                         // of it (a list's search field); the bar's own size is unchanged.
@@ -1478,7 +1487,7 @@ fun TopNavBar(
                                 Modifier.graphicsLayer { alpha = frost; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawWithContent {
                                     drawContent()
                                     val solidTo = ((size.height - (below.value + NAV_FROST_TAIL.value) * density) / size.height).coerceIn(0f, 1f)
-                                    drawPageWash(wash, screenHeight, 1f)
+                                    drawPageWash(wash, screenHeight, 1f, bleed)
                                     drawRect(Brush.verticalGradient(0f to Color.Black, solidTo to Color.Black, 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
                                 }
                             }
@@ -1490,7 +1499,7 @@ fun TopNavBar(
                             } else {
                                 Modifier.graphicsLayer { alpha = frost; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawWithContent {
                                     drawContent()
-                                    drawPageWash(wash, screenHeight, 0.95f)
+                                    drawPageWash(wash, screenHeight, 0.95f, bleed)
                                     drawRect(Brush.verticalGradient(0f to Color.Black, 0.72f to Color.Black.copy(alpha = 0.926f), 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
                                 }
                             }
@@ -1560,13 +1569,16 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPageWash(
     wash: com.opentune.ui.components.PageWash,
     screenHeight: Float,
     alpha: Float,
+    bleed: com.opentune.ui.PageBleed?,
 ) {
+    // Placed by the page's own box, as the page's wash places its glow (see coverWash).
+    val (left, width) = pageBox(bleed)
     drawRect(Brush.verticalGradient(*com.opentune.ui.browse.pageWashStops(wash.tint, wash.base), startY = 0f, endY = screenHeight), alpha = alpha)
     drawRect(
         Brush.radialGradient(
             listOf(wash.glow.copy(alpha = 0.65f), Color.Transparent),
-            center = androidx.compose.ui.geometry.Offset(size.width * 0.9f, screenHeight * 0.3f),
-            radius = maxOf(size.width, screenHeight * 0.7f).coerceAtLeast(1f),
+            center = androidx.compose.ui.geometry.Offset(left + width * 0.9f, screenHeight * 0.3f),
+            radius = maxOf(width, screenHeight * 0.7f).coerceAtLeast(1f),
         ),
         alpha = alpha,
     )
