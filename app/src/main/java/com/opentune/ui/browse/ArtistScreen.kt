@@ -1,5 +1,6 @@
 package com.opentune.ui.browse
 
+import com.opentune.ui.pageBleed
 import com.opentune.ui.components.pinnedToTop
 import com.opentune.data.covers.ArtistPhotos
 import androidx.compose.animation.animateContentSize
@@ -224,10 +225,12 @@ internal fun ArtistPageView(
                 // Drawn on its own behind the list (it stays put as the list scrolls, as it did
                 // painted under the list), so the glass buttons in the header can bend it.
                 val washed = appearance.artistPageTint && appearance.artistShade == com.opentune.data.settings.ArtistShade.LIGHT
-                if (washed) Box(Modifier.fillMaxSize().recordPageBackdrop().coverWash(rememberCoverTint(photo), photo))
+                if (washed) Box(Modifier.fillMaxSize().pageBleed().recordPageBackdrop().coverWash(rememberCoverTint(photo), photo, com.opentune.ui.LocalPageBleed.current))
                 else com.opentune.ui.components.PlainPageBackdrop()
-                LazyColumn(state = listState, contentPadding = contentPadding,
-                    modifier = Modifier.fillMaxSize(),
+                // As wide as the window on a wide one, its rows padded back into the page, so
+                // the photo across the top can run on under the rail without being clipped.
+                LazyColumn(state = listState, contentPadding = com.opentune.ui.rememberBleedPadding(contentPadding),
+                    modifier = Modifier.fillMaxSize().pageBleed(),
                     overscrollEffect = band) {
                     item(key = "hero", contentType = "hero") { ArtistHero(browseId, page, photo, listState, actions, band) }
                     if (page == null) {
@@ -359,6 +362,9 @@ internal fun ArtistHero(browseId: String, page: ArtistPage?, photo: String?, lis
         val photoHeight = collectionHeroHeight(if (poster) POSTER_HERO_FRACTION else ARTIST_HERO_FRACTION)
         Box(
             Modifier
+                // On a wide window the photo runs on under the rail to the window's edges (the
+                // list is laid out as wide); the name and buttons over it stay over the page.
+                .pageBleed()
                 .recordHeaderPicture(picture, behind)
                 // Pulled down at the top, the photo stays at the top of the screen and grows to
                 // fill the room; the name and buttons move down over more of it.
@@ -405,7 +411,7 @@ internal fun ArtistHero(browseId: String, page: ArtistPage?, photo: String?, lis
         }
         // Keeps the status bar readable over a bright photo, in whichever way the theme draws it.
         Box(
-            Modifier.graphicsLayer { translationY = -(band?.pull ?: 0f) }.fillMaxWidth().height(120.dp)
+            Modifier.pageBleed().graphicsLayer { translationY = -(band?.pull ?: 0f) }.fillMaxWidth().height(120.dp)
                 .background(Brush.verticalGradient(listOf(background.copy(alpha = 0.5f), background.copy(alpha = 0f)))),
         )
         if (poster) {
