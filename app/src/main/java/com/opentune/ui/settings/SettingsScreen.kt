@@ -245,6 +245,8 @@ fun SettingsScreen(
     var openKey by rememberSaveable { mutableStateOf(startPage) }
     // Amazon Music's instructions, over the account page rather than in its animated content.
     var amazonImportHelp by rememberSaveable { mutableStateOf(false) }
+    // The songs an import couldn't find, for matching by hand.
+    var amazonMatches by rememberSaveable { mutableStateOf(false) }
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val updatePending = com.opentune.ui.components.updatePending()
@@ -260,8 +262,16 @@ fun SettingsScreen(
     val mainList = androidx.compose.foundation.lazy.rememberLazyListState()
     // Which folded subsections have been opened with "See more".
     var unfolded by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    if (amazonMatches) {
+        AmazonMusicMatchesScreen(contentPadding, onBack = { amazonMatches = false })
+        return
+    }
     if (amazonImportHelp) {
-        AmazonMusicImportScreen(contentPadding, onBack = { amazonImportHelp = false })
+        AmazonMusicImportScreen(
+            contentPadding,
+            onBack = { amazonImportHelp = false },
+            onOpenMatches = { amazonMatches = true },
+        )
         return
     }
 

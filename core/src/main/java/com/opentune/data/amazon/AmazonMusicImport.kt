@@ -39,6 +39,8 @@ import kotlinx.coroutines.withContext
 object AmazonMusicImport {
     private const val TAG = "AmazonMusicImport"
     private const val PARALLEL = 4
+    /** How many misses the log names; the rest are in the page's list. */
+    private const val LOGGED_MISSES = 300
 
     /** What an import brought over, and what Amazon had that YouTube Music didn't. */
     data class Summary(
@@ -135,21 +137,45 @@ object AmazonMusicImport {
      */
     private suspend fun match(track: AmazonMusicBackup.Track): Song? {
         val singerless = track.artist.isNullOrBlank()
-        return PlaylistImport.match(
-            Spotify.Track(track.title, listOfNotNull(track.artist), track.album, track.durationMs),
+        suspend fun look(title: String) = PlaylistImport.match(
+            Spotify.Track(title, listOfNotNull(track.artist), track.album, track.durationMs),
             exactLength = singerless && track.durationMs > 0,
             titleOnly = singerless && track.durationMs <= 0,
         )
+        look(track.title)?.let { return it }
+        // Amazon hangs more on a title than the label — "[Explicit]", "(Remix)", "(from …)",
+        // "(Album Version (Edited))" — so look again with everything bracketed taken off.
+        val plain = PlaylistImport.plainTitle(track.title)
+        return if (plain.isNotEmpty() && plain != track.title) look(plain) else null
     }
 
     private suspend fun run(app: Context, backup: AmazonMusicBackup.Backup) {
         val finder = Finder()
         var summary = Summary(albums = backup.albums.size, mixes = backup.onDemand.size)
-        // A song looked up once for several lists is reported once.
-        val missed = LinkedHashSet<String>()
-        fun noteMiss(track: AmazonMusicBackup.Track) {
-            val label = listOfNotNull(track.title, track.artist).joinToString(" — ")
-            if (missed.add(label)) Log.d(TAG, "not found: $label (${track.durationMs} ms)")
+        // A song looked up once for several lists is reported once, keeping every list it was in
+        // so a song picked for it by hand later lands in all of them.
+        val missed = LinkedHashMap<String, AmazonMusicUnmatched.Item>()
+        var logged = 0
+        fun noteMiss(
+            track: AmazonMusicBackup.Track,
+            liked: Boolean = false,
+            playlist: String? = null,
+            play: AmazonMusicBackup.Play? = null,
+        ) {
+            val key = track.title.lowercase() + "|" + track.artist.orEmpty().lowercase()
+            val item = missed[key] ?: AmazonMusicUnmatched.Item(
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                durationMs = track.durationMs,
+            ).also {
+                if (logged++ < LOGGED_MISSES) Log.d(TAG, "not found: ${track.title} — ${track.artist.orEmpty()} (${track.durationMs} ms)")
+            }
+            missed[key] = item.copy(
+                liked = item.liked || liked,
+                playlists = item.playlists + listOfNotNull(playlist).filterNot { it in item.playlists },
+                plays = item.plays + listOfNotNull(play?.let { AmazonMusicUnmatched.Play(it.playedAt, it.listenedMs) }),
+            )
         }
 
         // Who sings it, by name: 49 lookups, no songs involved.
@@ -178,7 +204,7 @@ object AmazonMusicImport {
         index = 0
         for (track in backup.saved) {
             val song = finder.find(track)
-            if (song != null) likes += song else { likesMissed++; noteMiss(track) }
+            if (song != null) likes += song else { likesMissed++; noteMiss(track, liked = true) }
             index++
             _progress.update { it?.copy(done = index, found = likes.size) }
         }
@@ -195,13 +221,14 @@ object AmazonMusicImport {
         for (playlist in backup.playlists) {
             val found = playlist.tracks.map { track ->
                 val song = finder.find(track)
-                if (song != null) songsAdded++ else { playlistMissed++; noteMiss(track) }
+                if (song != null) songsAdded++ else { playlistMissed++; noteMiss(track, playlist = playlist.name) }
                 playlistIndex++
                 _progress.update { it?.copy(done = playlistIndex, found = songsAdded) }
                 song
             }.filterNotNull()
-            // The playlist is made even when only some of its songs were found.
-            val id = LibraryStore.createPlaylist(playlist.name)
+            // A playlist already here by that name is brought up to date rather than made twice.
+            val id = LibraryStore.playlists.value.firstOrNull { it.name.equals(playlist.name, ignoreCase = true) }?.id
+                ?: LibraryStore.createPlaylist(playlist.name)
             LibraryStore.addAllToPlaylist(id, found)
         }
         summary = summary.copy(playlists = backup.playlists.size, playlistSongs = songsAdded, playlistMissed = playlistMissed)
@@ -222,7 +249,7 @@ object AmazonMusicImport {
             val song = played[play.track.asin ?: AmazonMusicBackup.key(play.track.title)]
             if (song == null) {
                 misses++
-                noteMiss(play.track)
+                noteMiss(play.track, play = play)
                 return@mapNotNull null
             }
             PlayRecord(
@@ -243,7 +270,11 @@ object AmazonMusicImport {
         summary = summary.copy(plays = records.size, playsMissed = misses)
         Log.d(TAG, "plays: ${records.size} of ${backup.history.size}")
 
-        _progress.value = Progress("Done", finished = true, summary = summary.copy(missed = missed.toList()))
+        // Kept for the review page: what wasn't found can still be matched by hand.
+        AmazonMusicUnmatched.save(app, missed.values.toList())
+        Log.d(TAG, "left to match: ${missed.size}")
+
+        _progress.value = Progress("Done", finished = true, summary = summary.copy(missed = missed.values.map { listOfNotNull(it.title, it.artist).joinToString(" — ") }))
     }
 
     /** The artist's YouTube Music page, from their name. */

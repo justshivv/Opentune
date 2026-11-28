@@ -22,6 +22,14 @@ class PlaylistImportMatchTest {
         assertEquals("sigurrós", PlaylistImport.key("Sigur Rós"))
     }
 
+    @Test fun everythingBracketedComesOffForASecondLook() {
+        assertEquals("Drop It Like It's Hot", PlaylistImport.plainTitle("Drop It Like It's Hot (Radio Edit) [feat. Pharrell Williams] [Clean]"))
+        assertEquals("You're Gonna Go Far, Kid", PlaylistImport.plainTitle("You're Gonna Go Far, Kid [Explicit]"))
+        assertEquals("Love Me", PlaylistImport.plainTitle("Love Me (Album Version (Edited)) [feat. Drake & Future]"))
+        // A name with nothing bracketed is left as it is, so there is no second look to make.
+        assertEquals("Black Hole Sun", PlaylistImport.plainTitle("Black Hole Sun"))
+    }
+
     @Test fun aTaggedSongWithNoArtistStillFindsItselfByNameAndLength() {
         // What the run logged: Amazon's history said "[Explicit]", YouTube Music didn't.
         val track = Spotify.Track("You're Gonna Go Far, Kid [Explicit]", emptyList(), null, 178_000)
