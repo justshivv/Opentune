@@ -1,0 +1,238 @@
+package com.opentune.data.amazon
+
+import android.content.Context
+import android.net.Uri
+import com.opentune.data.DebugLog as Log
+import com.opentune.data.MusicRepository
+import com.opentune.data.history.History
+import com.opentune.data.history.PlayRecord
+import com.opentune.data.library.LibraryStore
+import com.opentune.data.model.SearchFilter
+import com.opentune.data.model.SearchResult
+import com.opentune.data.model.Song
+import com.opentune.data.releases.NewReleases
+import com.opentune.data.spotify.PlaylistImport
+import com.opentune.data.spotify.Spotify
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+
+/**
+ * Brings an Amazon Music "Request your data" archive over: the playlists,
+ * liked songs, followed artists and listening history in it, each song found
+ * on YouTube Music by its name (and its length, where Amazon names no artist).
+ * Runs on its own scope, so leaving the page doesn't stop it; progress is a
+ * flow so the page can show where it is.
+ */
+object AmazonMusicImport {
+    private const val TAG = "AmazonMusicImport"
+    private const val PARALLEL = 4
+
+    /** What an import brought over, and what Amazon had that YouTube Music didn't. */
+    data class Summary(
+        val playlists: Int = 0,
+        val playlistSongs: Int = 0,
+        val playlistMissed: Int = 0,
+        val likes: Int = 0,
+        val likesMissed: Int = 0,
+        val artists: Int = 0,
+        val artistsMissed: Int = 0,
+        val plays: Int = 0,
+        val playsMissed: Int = 0,
+        val albums: Int = 0,
+        val mixes: Int = 0,
+    )
+
+    data class Progress(
+        /** What's being read now: "Liked songs", "Playlists", "Listening history". */
+        val phase: String,
+        val done: Int = 0,
+        val total: Int = 0,
+        val found: Int = 0,
+        val finished: Boolean = false,
+        val summary: Summary? = null,
+        val error: String? = null,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var job: Job? = null
+    private val _progress = MutableStateFlow<Progress?>(null)
+    val progress: StateFlow<Progress?> = _progress.asStateFlow()
+
+    val running get() = job?.isActive == true
+
+    fun dismiss() {
+        if (!running) _progress.value = null
+    }
+
+    fun cancel() = job?.cancel()
+
+    /** Reads the archive at [uri] and brings in what it holds. */
+    fun start(context: Context, uri: Uri) {
+        if (running) return
+        val app = context.applicationContext
+        _progress.value = Progress("Reading your backup")
+        job = scope.launch {
+            try {
+                val backup = withContext(Dispatchers.IO) {
+                    app.contentResolver.openInputStream(uri)?.use { AmazonMusicBackup.read(it) }
+                } ?: run {
+                    _progress.value = Progress("Reading your backup", finished = true, error = "Couldn't open that file")
+                    return@launch
+                }
+                if (backup.isEmpty) {
+                    _progress.value = Progress("Reading your backup", finished = true, error = "No Amazon Music library in that file. Pick the \"Amazon Music.zip\" from the request.")
+                    return@launch
+                }
+                run(app, backup)
+            } catch (e: CancellationException) {
+                _progress.value = _progress.value?.copy(finished = true, error = "Cancelled")
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "import failed", e)
+                _progress.value = _progress.value?.copy(finished = true, error = e.message ?: "Import failed")
+            }
+        }
+    }
+
+    /** Each song is looked up once, however many playlists and plays name it. */
+    private class Finder {
+        private val songs = HashMap<String, Song?>()
+        private val gate = Semaphore(PARALLEL)
+
+        suspend fun find(track: AmazonMusicBackup.Track): Song? {
+            val key = AmazonMusicBackup.key(track.title) + "|" + AmazonMusicBackup.key(track.artist.orEmpty())
+            synchronized(songs) { if (key in songs) return songs[key] }
+            val song = gate.withPermit {
+                runCatching { match(track) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+            }
+            synchronized(songs) { songs[key] = song }
+            return song
+        }
+    }
+
+    /**
+     * The YouTube Music song for an Amazon track. With no artist named (a
+     * history row), only a song of that title and Amazon's length will do, so a
+     * cover or a live take isn't taken for it.
+     */
+    private suspend fun match(track: AmazonMusicBackup.Track): Song? =
+        PlaylistImport.match(
+            Spotify.Track(track.title, listOfNotNull(track.artist), track.album, track.durationMs),
+            exactLength = track.artist.isNullOrBlank() && track.durationMs > 0,
+        )
+
+    private suspend fun run(app: Context, backup: AmazonMusicBackup.Backup) {
+        val finder = Finder()
+        var summary = Summary(albums = backup.albums.size, mixes = backup.onDemand.size)
+
+        // Who sings it, by name: 49 lookups, no songs involved.
+        val followed = mutableListOf<String>()
+        var artistsMissed = 0
+        _progress.value = Progress("Followed artists", total = backup.artists.size)
+        var index = 0
+        for (name in backup.artists) {
+            val id = runCatching { artistId(name) }.getOrNull()
+            if (id != null) {
+                runCatching { NewReleases.follow(app, id, name, null) }
+                followed += name
+            } else {
+                artistsMissed++
+            }
+            index++
+            _progress.update { it?.copy(done = index, found = followed.size) }
+        }
+        summary = summary.copy(artists = followed.size, artistsMissed = artistsMissed)
+
+        // Liked songs: Amazon's Saved Music.
+        val likes = mutableListOf<Song>()
+        var likesMissed = 0
+        _progress.value = Progress("Liked songs", total = backup.saved.size)
+        index = 0
+        for (track in backup.saved) {
+            val song = finder.find(track)
+            if (song != null) likes += song else likesMissed++
+            index++
+            _progress.update { it?.copy(done = index, found = likes.size) }
+        }
+        LibraryStore.addLiked(likes)
+        summary = summary.copy(likes = likes.size, likesMissed = likesMissed)
+
+        // Playlists, each with its songs in Amazon's order.
+        val rows = backup.playlists.sumOf { it.tracks.size }
+        var songsAdded = 0
+        var playlistMissed = 0
+        var playlistIndex = 0
+        _progress.value = Progress("Playlists", total = rows)
+        for (playlist in backup.playlists) {
+            val found = playlist.tracks.map { track ->
+                val song = finder.find(track)
+                if (song != null) songsAdded++ else playlistMissed++
+                playlistIndex++
+                _progress.update { it?.copy(done = playlistIndex, found = songsAdded) }
+                song
+            }.filterNotNull()
+            // The playlist is made even when only some of its songs were found.
+            val id = LibraryStore.createPlaylist(playlist.name)
+            LibraryStore.addAllToPlaylist(id, found)
+        }
+        summary = summary.copy(playlists = backup.playlists.size, playlistSongs = songsAdded, playlistMissed = playlistMissed)
+
+        // Listening history last: 947 songs over a year, each play dated as it was.
+        val tracks = backup.history.map { it.track }.distinctBy { it.asin ?: AmazonMusicBackup.key(it.title) }
+        val played = HashMap<String, Song?>()
+        _progress.value = Progress("Listening history", total = tracks.size)
+        index = 0
+        for (track in tracks) {
+            played[track.asin ?: AmazonMusicBackup.key(track.title)] = finder.find(track)
+            index++
+            _progress.update { it?.copy(done = index, found = played.count { it.value != null }) }
+        }
+        var misses = 0
+        val records = backup.history.mapNotNull { play ->
+            val song = played[play.track.asin ?: AmazonMusicBackup.key(play.track.title)]
+            if (song == null) {
+                misses++
+                return@mapNotNull null
+            }
+            PlayRecord(
+                videoId = song.videoId,
+                title = song.title,
+                artist = song.artist,
+                thumbnailUrl = song.thumbnailUrl,
+                durationText = song.durationText,
+                albumName = song.albumName ?: play.track.album,
+                playedAt = play.playedAt,
+                listenedMs = play.listenedMs,
+                explicit = song.isExplicit,
+                artistId = song.artistId,
+                fromAccount = true,
+            )
+        }
+        History.addImported(records)
+        summary = summary.copy(plays = records.size, playsMissed = misses)
+
+        _progress.value = Progress("Done", finished = true, summary = summary)
+    }
+
+    /** The artist's YouTube Music page, from their name. */
+    private suspend fun artistId(name: String): String? =
+        MusicRepository.search(name, SearchFilter.ARTISTS).asSequence()
+            .mapNotNull { (it as? SearchResult.Browse)?.item }
+            .firstOrNull { it.browseId.startsWith("UC") && AmazonMusicBackup.key(it.title).contains(AmazonMusicBackup.key(name)) }
+            ?.browseId
+}
