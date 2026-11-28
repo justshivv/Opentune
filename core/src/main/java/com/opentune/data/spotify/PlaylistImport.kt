@@ -176,6 +176,18 @@ object PlaylistImport {
      */
     private val PACKAGING = Regex("""\s*[(\[]\s*(?:explicit|clean|edited|album version|parental advisory)[^)\]]*[)\]]""", RegexOption.IGNORE_CASE)
 
+    /**
+     * The title with every bracketed part taken off — "[Explicit]", "(feat. …)",
+     * "(from …)", "(Album Version (Edited))" — for a second look when the first
+     * finds nothing: a shop can hang more on a name than the name itself.
+     */
+    internal fun plainTitle(title: String): String =
+        title.replace(Regex("""\s*[(\[][^)\]]*[)\]]"""), " ")
+            // Brackets Amazon left unclosed, as in "(Album Version (Edited))", leave their tail behind.
+            .replace(Regex("""\s*[()\[\]]\s*"""), " ")
+            .trim()
+            .replace(Regex("""\s{2,}"""), " ")
+
     /** Lower-case letters and digits, with "(feat. …)", "- Remastered 2011", "[Explicit]" and similar taken off. */
     internal fun key(s: String): String =
         s.replace(PACKAGING, "")

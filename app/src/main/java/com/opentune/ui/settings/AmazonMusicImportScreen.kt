@@ -3,6 +3,7 @@ package com.opentune.ui.settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,12 +28,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.opentune.data.amazon.AmazonMusicImport
+import com.opentune.data.amazon.AmazonMusicUnmatched
 import com.opentune.ui.components.GroupCard
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.PageHeader
@@ -42,6 +46,9 @@ import com.opentune.ui.theme.Text
  * What Amazon Music's Personal Data backup is, how to ask Amazon for it, and what of it
  * OpenTune brings over, with the archive picker, the import's progress and a way back.
  */
+
+/** Amazon's Request your data page: the form most accounts need, without hunting for it. */
+private const val DATA_REQUESTS_URL = "https://www.amazon.com/hz/privacy-central/data-requests/preview.html"
 
 /** How to ask Amazon for the archive. Each step: what you do, then what it means. */
 private val REQUEST_STEPS = listOf(
@@ -74,10 +81,18 @@ private val IMPORTED = listOf(
  * import runs, its progress and then its result take the buttons' place.
  */
 @Composable
-internal fun AmazonMusicImportScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
+internal fun AmazonMusicImportScreen(
+    contentPadding: PaddingValues,
+    onBack: () -> Unit,
+    onOpenMatches: () -> Unit = {},
+) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val uri = LocalUriHandler.current
+    LaunchedEffect(Unit) { AmazonMusicUnmatched.init(context) }
     val progress by AmazonMusicImport.progress.collectAsState()
+    // What the last import couldn't find and nobody has matched yet.
+    val waiting by AmazonMusicUnmatched.items.collectAsState()
     val archive = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         AmazonMusicImport.start(context, uri)
@@ -98,7 +113,7 @@ internal fun AmazonMusicImportScreen(contentPadding: PaddingValues, onBack: () -
         val state = progress
         if (state != null) {
             item { GroupLabel(if (state.finished) "Imported" else "Importing") }
-            item { GroupCard { ImportState(state, onCancel = AmazonMusicImport::cancel, onDone = AmazonMusicImport::dismiss) } }
+            item { GroupCard { ImportState(state, onCancel = AmazonMusicImport::cancel, onDone = AmazonMusicImport::dismiss, onOpenMatches = onOpenMatches) } }
             if (!state.finished) {
                 // The reference below the progress is worth reading while the lookup runs.
                 item { GroupLabel("While it runs") }
@@ -106,7 +121,25 @@ internal fun AmazonMusicImportScreen(contentPadding: PaddingValues, onBack: () -
             }
         } else {
             item { GroupLabel("Steps to Request Your Data") }
-            item { GroupCard { NoteColumn { REQUEST_STEPS.forEach { (lead, text) -> Bullet(lead, text) } } } }
+            item {
+                GroupCard {
+                    NoteColumn {
+                        Text(
+                            "Open the page",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            DATA_REQUESTS_URL.removePrefix("https://"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp).clickable { runCatching { uri.openUri(DATA_REQUESTS_URL) } },
+                        )
+                        REQUEST_STEPS.forEach { (lead, text) -> Bullet(lead, text) }
+                    }
+                }
+            }
             item { GroupLabel("What to Expect in the Export") }
             item { GroupCard { NoteColumn { EXPORT_NOTES.forEach { (lead, text) -> Bullet(lead, text) } } } }
             item { GroupLabel("What's imported") }
@@ -120,6 +153,30 @@ internal fun AmazonMusicImportScreen(contentPadding: PaddingValues, onBack: () -
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         IMPORTED.forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
+                    }
+                }
+            }
+            if (waiting.isNotEmpty()) {
+                item { GroupLabel("Last import") }
+                item {
+                    GroupCard {
+                        NoteColumn {
+                            Text(
+                                if (waiting.size == 1) "1 song wasn't found and is still waiting." else "${number(waiting.size)} songs weren't found and are still waiting.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                "Pick the YouTube Music song for each one, and it goes where Amazon had it.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                            TextButton(
+                                onClick = onOpenMatches,
+                                contentPadding = PaddingValues(start = 0.dp, top = 10.dp, end = 0.dp, bottom = 0.dp),
+                            ) { Text("Review and match") }
+                        }
                     }
                 }
             }
@@ -145,6 +202,7 @@ private fun ImportState(
     state: AmazonMusicImport.Progress,
     onCancel: () -> Unit,
     onDone: () -> Unit,
+    onOpenMatches: () -> Unit,
 ) {
     NoteColumn {
         Text(state.phase, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
@@ -152,7 +210,7 @@ private fun ImportState(
         val summary = state.summary
         when {
             failure != null -> Text(failure, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
-            summary != null -> ImportSummary(summary)
+            summary != null -> ImportSummary(summary, onOpenMatches)
             else -> {
                 val fraction = if (state.total > 0) state.done.toFloat() / state.total else null
                 if (fraction != null) {
@@ -180,7 +238,7 @@ private fun ImportState(
 
 /** What came over, line by line, with what Amazon had that YouTube Music didn't. */
 @Composable
-private fun ImportSummary(summary: AmazonMusicImport.Summary) {
+private fun ImportSummary(summary: AmazonMusicImport.Summary, onOpenMatches: () -> Unit) {
     var showMissed by remember { mutableStateOf(false) }
     val lines = buildList {
         add(songs(summary.likes) + " added to liked songs" + missed(summary.likesMissed))
@@ -204,6 +262,11 @@ private fun ImportSummary(summary: AmazonMusicImport.Summary) {
     if (summary.missed.isNotEmpty()) {
         TextButton(onClick = { showMissed = !showMissed }, contentPadding = PaddingValues(start = 0.dp, top = 8.dp, end = 0.dp, bottom = 0.dp)) {
             Text(if (showMissed) "Hide what wasn't found" else "See the ${number(summary.missed.size)} that weren't found")
+        }
+        Row(Modifier.fillMaxWidth()) {
+            TextButton(onClick = onOpenMatches, contentPadding = PaddingValues(start = 0.dp, top = 0.dp, end = 0.dp, bottom = 0.dp)) {
+                Text("Match them by hand")
+            }
         }
         if (showMissed) {
             summary.missed.take(200).forEach {
