@@ -248,8 +248,10 @@ object AmazonMusicImport {
                 song
             }.filterNotNull()
             // A playlist already here by that name is brought up to date rather than made twice.
-            val id = LibraryStore.playlists.value.firstOrNull { it.name.equals(playlist.name, ignoreCase = true) }?.id
-                ?: LibraryStore.createPlaylist(playlist.name)
+            val wanted = playlist.name.trim()
+            val existing = LibraryStore.playlists.value.firstOrNull { it.name.trim().equals(wanted, ignoreCase = true) }
+            Log.d(TAG, "playlist \"$wanted\": " + if (existing != null) "reusing ${existing.id}" else "making new (${LibraryStore.playlists.value.size} here)")
+            val id = existing?.id ?: LibraryStore.createPlaylist(wanted)
             LibraryStore.addAllToPlaylist(id, found)
         }
         summary = summary.copy(playlists = backup.playlists.size, playlistSongs = songsAdded, playlistMissed = playlistMissed)
