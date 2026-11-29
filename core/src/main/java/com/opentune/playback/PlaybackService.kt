@@ -840,6 +840,10 @@ class PlaybackService : MediaLibraryService() {
                 keepConnect(on || keepsLocal())
             }
         }
+        // Turned on or off in Your devices while music plays.
+        scope.launch {
+            com.opentune.data.connect.Connect.keepInBackground.drop(1).collect { keepConnect(keepsLocal() || remotePlaying) }
+        }
         // Earlier versions posted the song as a Live Update on its own channel. That's
         // gone; clear the channel so it doesn't linger in the phone's settings.
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -1198,8 +1202,13 @@ class PlaybackService : MediaLibraryService() {
     private var localPlaying = false
     private var remotePlaying = false
 
-    /** Whether music playing here keeps Connect going with the app closed: on the watch ([PlaybackHooks.keepRemote]). */
-    private fun keepsLocal(): Boolean = localPlaying && PlaybackHooks.keepRemote
+    /**
+     * Whether music playing here keeps Connect going with the app closed: always on the watch
+     * ([PlaybackHooks.keepRemote]), on a phone only once the person turned it on
+     * ([com.opentune.data.connect.Connect.keepInBackground]).
+     */
+    private fun keepsLocal(): Boolean =
+        localPlaying && (PlaybackHooks.keepRemote || com.opentune.data.connect.Connect.keepInBackground.value)
 
     private fun keepConnect(playing: Boolean) {
         if (playing) {
