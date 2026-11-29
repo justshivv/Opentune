@@ -66,6 +66,8 @@ object AppLanguages {
     fun select(context: Context, language: AppLanguage) {
         context.getSharedPreferences("app_language", 0).edit().putString("tag", language.tag).apply()
         com.opentune.i18n.Tr.use(context, language.tag)
+        // The icon's shortcuts carry their labels in the language they were published in.
+        com.opentune.ui.LauncherShortcuts.update(context)
         com.opentune.data.MusicRepository.refreshHomeRecommendations()
         com.opentune.ui.ScreenCache.clear()
         if (Build.VERSION.SDK_INT >= 33) {
