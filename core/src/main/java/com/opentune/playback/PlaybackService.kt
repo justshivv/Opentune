@@ -343,8 +343,9 @@ class PlaybackService : MediaLibraryService() {
                     val plain = androidx.media3.datasource.DefaultDataSource.Factory(context, http)
                     // A link that won't open (expired, refused) is swapped for a new one from the same
                     // add-on and opened again, so the song stays on its FLAC instead of falling back.
+                    // A request the player has stopped reading is ended, and the rest asked for when it reads on.
                     val renewing = androidx.media3.datasource.DataSource.Factory {
-                        RenewingDataSource(plain.createDataSource(), renew = { failed -> ExternalStreams.refreshLink(mediaItem.mediaId, addon.key, failed) })
+                        HangUpWhenIdle(RenewingDataSource(plain.createDataSource(), renew = { failed -> ExternalStreams.refreshLink(mediaItem.mediaId, addon.key, failed) }))
                     }
                     val resolving = androidx.media3.datasource.ResolvingDataSource.Factory(renewing) { spec ->
                         // Re-check enablement/output before each manifest or segment request.
