@@ -173,6 +173,11 @@ fun QueuePane(
         val steps = (dragOffset / rowPx).roundToInt()
         val target = (at + steps).coerceIn(0, order.lastIndex)
         if (target != at) {
+            // The list keeps its place by the first row on screen's key. Held near the top, that
+            // row is often the held one: moved, the list scrolled after it, the row ran on past the
+            // finger, and once its slot left the screen the list dropped it and the drag with it.
+            // The list is kept where it is, by place, instead.
+            list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
             order.add(target, order.removeAt(at))
             dragOffset -= (target - at) * rowPx
             haptics.tick()
