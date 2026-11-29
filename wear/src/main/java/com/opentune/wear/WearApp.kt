@@ -33,7 +33,9 @@ class WearApp : Application(), SingletonImageLoader.Factory {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        WatchDownloads.rules()
         Core.init(this, phone = false, form = "watch")
+        WatchDownloads.init(this)
         // The playback notification marks NepTune on the watch face while music plays.
         com.opentune.playback.PlaybackHooks.notificationProvider = { OngoingPlayback(it) }
         com.opentune.playback.PlaybackHooks.sharedPlayer = { WatchNow.player(it) }
