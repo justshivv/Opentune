@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.opentune.data.DebugLog as Log
+import com.opentune.data.SecretSealer
 import com.opentune.data.innertube.Innertube
 import com.opentune.data.innertube.InnertubeParser
 import com.opentune.data.innertube.StreamResolver
@@ -31,20 +32,31 @@ data class SavedAccount(val id: String, val name: String, val email: String, val
  * profile it belongs to. Several can be saved at once and switched between;
  * one is active and signs every request.
  *
- * Cookies are kept in app-private storage and excluded from Android backups
- * (see res/xml/backup_rules.xml), since they are live credentials. [Innertube]
- * signs requests with the active one; no other token is minted.
+ * Cookies are live credentials. The saved accounts (cookies, profiles and
+ * the profile listened as) are stored as one blob sealed by the [SecretSealer]
+ * given to [init]: on Android, AES-GCM with a key that stays in the
+ * AndroidKeyStore. Never as readable text: if the blob can't be sealed or
+ * opened (no keystore, a key the system dropped, a backup restored onto
+ * another phone) the stored sign-in is cleared and the listener signs in
+ * again. The preferences are also kept out of Android backups and device
+ * transfers (res/xml/backup_rules.xml, data_extraction_rules.xml).
+ * [Innertube] signs requests with the active one; no other token is minted.
  */
 object AccountStore {
     private const val TAG = "AccountStore"
-    private const val K_LIST = "accounts_v2"
+    /** Every saved account as JSON, sealed. */
+    private const val K_SEALED = "accounts_sealed_v1"
+    /** The id of the active account: a random id, nothing secret. */
     private const val K_ACTIVE = "active_id"
-    // Legacy single-account keys, migrated into the list on first run.
+    // Readable keys of earlier versions, sealed and removed on first run:
+    // the account list, and before it a single account.
+    private const val K_LIST = "accounts_v2"
     private const val K_COOKIE = "cookie"
     private const val K_NAME = "profile_name"
     private const val K_EMAIL = "profile_email"
     private const val K_PHOTO = "profile_photo"
     private var prefs: SharedPreferences? = null
+    private var sealer: SecretSealer? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -105,27 +117,79 @@ object AccountStore {
     /** Every saved account, newest sign-in last, with the active one flagged. */
     val accounts: StateFlow<List<SavedAccount>> = _accounts.asStateFlow()
 
-    fun init(context: Context) {
+    /** [sealer] keeps the saved accounts unreadable at rest; the phone's is a [com.opentune.data.KeystoreSealer]. */
+    fun init(context: Context, sealer: SecretSealer) {
         val p = context.getSharedPreferences("account", Context.MODE_PRIVATE)
         prefs = p
+        this.sealer = sealer
         saved.clear()
-        saved.addAll(load(p))
-        if (saved.isEmpty()) migrateLegacy(p)
+        saved.addAll(load(p, sealer))
         activeId = p.getString(K_ACTIVE, null)?.takeIf { id -> saved.any { it.id == id } } ?: saved.firstOrNull()?.id
         applyActive(announce = false)
         publish()
         if (_signedIn.value) refreshProfile()
     }
 
-    private fun load(p: SharedPreferences): List<Stored> =
-        p.getString(K_LIST, null)?.let { runCatching { json.decodeFromString<List<Stored>>(it) }.getOrNull() }
-            ?.filter { hasSession(it.cookie) }.orEmpty()
+    private fun decode(text: String): List<Stored> = json.decodeFromString<List<Stored>>(text).filter { hasSession(it.cookie) }
 
-    private fun migrateLegacy(p: SharedPreferences) {
-        val cookie = p.getString(K_COOKIE, null)?.takeIf { hasSession(it) } ?: return
-        saved.add(Stored(UUID.randomUUID().toString(), cookie, p.getString(K_NAME, null).orEmpty(), p.getString(K_EMAIL, null).orEmpty(), p.getString(K_PHOTO, null)))
-        p.edit { remove(K_COOKIE); remove(K_NAME); remove(K_EMAIL); remove(K_PHOTO) }
-        persist()
+    private fun load(p: SharedPreferences, sealer: SecretSealer): List<Stored> {
+        val blob = p.getString(K_SEALED, null)
+        if (blob != null) {
+            val opened = runCatching { decode(sealer.open(blob)) }
+            opened.getOrNull()?.let { accounts ->
+                // Readable copies left by an update cut short go now that the sealed one opens.
+                if (hasPlaintext(p)) dropPlaintext(p)
+                return accounts
+            }
+            // Only the exception's type: its message could quote the text it failed on.
+            Log.w(TAG, "The saved sign-in can't be opened (${opened.exceptionOrNull()?.javaClass?.simpleName}); it was cleared, sign in again")
+            clearStored(p, sealer)
+            return emptyList()
+        }
+        if (!hasPlaintext(p)) return emptyList()
+        // First run after the update: seal what earlier versions kept readable, check it
+        // reads back, and only then remove the readable copy.
+        val accounts = p.getString(K_LIST, null)?.let { runCatching { decode(it) }.getOrNull() }?.takeIf { it.isNotEmpty() }
+            ?: listOfNotNull(legacyAccount(p))
+        if (accounts.isNotEmpty() && !writeSealed(p, sealer, accounts))
+            Log.w(TAG, "Couldn't move the saved sign-in to sealed storage; it lasts until the app closes, then sign in again")
+        dropPlaintext(p)
+        return accounts
+    }
+
+    private fun legacyAccount(p: SharedPreferences): Stored? {
+        val cookie = p.getString(K_COOKIE, null)?.takeIf { hasSession(it) } ?: return null
+        return Stored(UUID.randomUUID().toString(), cookie, p.getString(K_NAME, null).orEmpty(), p.getString(K_EMAIL, null).orEmpty(), p.getString(K_PHOTO, null))
+    }
+
+    private fun hasPlaintext(p: SharedPreferences) = listOf(K_LIST, K_COOKIE, K_NAME, K_EMAIL, K_PHOTO).any { p.contains(it) }
+
+    private fun dropPlaintext(p: SharedPreferences) {
+        p.edit(commit = true) { remove(K_LIST); remove(K_COOKIE); remove(K_NAME); remove(K_EMAIL); remove(K_PHOTO) }
+    }
+
+    /** Forgets every stored account and the key, so a new key is made at the next sign-in. */
+    private fun clearStored(p: SharedPreferences, sealer: SecretSealer) {
+        p.edit(commit = true) { remove(K_SEALED); remove(K_ACTIVE) }
+        dropPlaintext(p)
+        sealer.forget()
+    }
+
+    /**
+     * Writes [accounts] sealed and checks the stored copy opens to the same text.
+     * On failure nothing is left stored: no readable fallback.
+     */
+    private fun writeSealed(p: SharedPreferences, sealer: SecretSealer, accounts: List<Stored>): Boolean {
+        val text = json.encodeToString(accounts)
+        return try {
+            check(p.edit().putString(K_SEALED, sealer.seal(text)).commit()) { "not written" }
+            check(sealer.open(p.getString(K_SEALED, null)!!) == text) { "didn't read back" }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't seal the sign-in (${e.javaClass.simpleName}); it isn't kept on this device")
+            p.edit(commit = true) { remove(K_SEALED) }
+            false
+        }
     }
 
     /** A Google cookie only signs requests if it carries one of the SAPISID cookies. */
@@ -201,10 +265,11 @@ object AccountStore {
     }
 
     private fun persist() {
-        prefs?.edit {
-            putString(K_LIST, json.encodeToString(saved.toList()))
-            if (activeId != null) putString(K_ACTIVE, activeId) else remove(K_ACTIVE)
-        }
+        val p = prefs ?: return
+        val s = sealer ?: return
+        val accounts = saved.toList()
+        if (accounts.isEmpty()) p.edit(commit = true) { remove(K_SEALED) } else writeSealed(p, s, accounts)
+        p.edit { if (activeId != null) putString(K_ACTIVE, activeId) else remove(K_ACTIVE) }
     }
 
     private var loading: Job? = null

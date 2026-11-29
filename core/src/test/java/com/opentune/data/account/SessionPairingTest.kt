@@ -29,10 +29,11 @@ import org.robolectric.annotation.Config
 class SessionPairingTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val cookie = "SAPISID=abc/def; __Secure-3PAPISID=abc/def; HSID=h1; SSID=s1; SID=sid1; LOGIN_INFO=li"
+    private val sealer = FakeSealer()
 
     @Before fun setUp() {
         Lan.allowLoopback = true
-        AccountStore.init(context)
+        AccountStore.init(context, sealer)
     }
 
     @After fun tearDown() {
@@ -60,7 +61,7 @@ class SessionPairingTest {
         assertTrue(AccountStore.signedIn.value)
         assertEquals(cookie, Innertube.cookie)
         // Every cookie arrives as it was sent, on the account that's now active.
-        AccountStore.init(context)
+        AccountStore.init(context, sealer)
         assertTrue(AccountStore.signedIn.value)
         assertEquals(cookie, Innertube.cookie)
         assertEquals(1, AccountStore.accounts.value.count { it.active })

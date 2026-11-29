@@ -91,7 +91,7 @@ object Core {
         com.opentune.playback.PreloadPlanner.init(app)
         if (phone) com.opentune.data.download.SmartDownloads.init(app)
         com.opentune.data.download.DownloadedLists.init(app)
-        AccountStore.init(app)
+        AccountStore.init(app, KeystoreSealer("opentune.account.session"))
         com.opentune.data.library.LibraryCache.init(app)
         // After library and account: it sends playlist changes still waiting, when signed in.
         com.opentune.data.library.PlaylistSync.init(app)
