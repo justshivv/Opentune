@@ -129,11 +129,12 @@ private fun Modifier.tap(onClick: () -> Unit): Modifier {
 }
 
 /**
- * Liked Music or Downloads: its mark, the covers last added, its name and how many songs.
+ * Liked Music or Downloads (and on the Podcasts tab, the podcast library and Audiobooks):
+ * its mark, the covers last added, its name and how many songs.
  * On a phone the name sits under the mark; [wide], where the tile is long and low, beside it.
  */
 @Composable
-private fun LeadTile(
+internal fun LeadTile(
     item: LibraryShortcut,
     covers: List<String>,
     modifier: Modifier,
@@ -182,7 +183,7 @@ private fun LeadTile(
 
 /** Up to three covers overlapping, the newest in front, each ringed in the tile's colour so they read apart. */
 @Composable
-private fun CoverFan(covers: List<String>, ring: Color, size: Dp = 30.dp) {
+internal fun CoverFan(covers: List<String>, ring: Color, size: Dp = 30.dp) {
     val shown = covers.take(3)
     if (shown.isEmpty()) return
     Row(horizontalArrangement = Arrangement.spacedBy(-(size * 0.4f))) {

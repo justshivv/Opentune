@@ -49,11 +49,31 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
 
-/** The row on the Podcasts page that opens Audiobooks. */
+/**
+ * The tile on the Podcasts tab that opens Audiobooks, beside the podcast library's: a book's
+ * warm colours on its mark, and the covers of the books started.
+ */
 @Composable
-internal fun AudiobooksEntry(onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    PodcastsEntry(AppIcons.MenuBook, "Audiobooks", "Free classics read aloud, from LibriVox", onOpen, modifier)
+internal fun AudiobooksEntry(started: List<Audiobooks.Progress>, wide: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    com.opentune.ui.library.LeadTile(
+        com.opentune.ui.library.LibraryShortcut(
+            ImageVector.vectorResource(AppIcons.MenuBook),
+            "Audiobooks",
+            if (started.isEmpty()) com.opentune.i18n.Tr.t("Classics, read aloud") else com.opentune.i18n.Tr.f("{0} started", started.size),
+            onOpen,
+        ),
+        covers = started.map { Audiobooks.Book(it.bookId, it.title, it.author).coverUrl },
+        modifier = modifier,
+        wide = wide,
+        badge = androidx.compose.ui.graphics.Brush.linearGradient(listOf(BOOK_AMBER, BOOK_EMBER)),
+        onBadge = Color.White,
+        wash = BOOK_AMBER,
+    )
 }
+
+/** Audiobooks' own colours, as Liked Music has its own: a lamp-lit amber that warms to ember. */
+private val BOOK_AMBER = Color(0xFFE39A2D)
+private val BOOK_EMBER = Color(0xFFD9583B)
 
 /**
  * Audiobooks: the most listened-to LibriVox books, a search, and the books

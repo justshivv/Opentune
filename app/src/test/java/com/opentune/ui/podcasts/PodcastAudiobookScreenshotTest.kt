@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -191,6 +192,59 @@ abstract class PodcastAudiobookScreenshotTest(private val size: String, private 
         shoot("podcasts") { padding -> PodcastsScreen(padding, actions, onOpenShow = {}, onOpenSettings = {}, onOpenAudiobooks = {}, onOpenLibrary = {}) }
     }
 
+    // ---- Episode rows, one of each kind ---------------------------------------------------------
+
+    /** New, started, played, a title full of "|" credits, Devanagari, no description, no picture. */
+    private val rowEpisodes = listOf(
+        PodcastEpisode(
+            "r0", "Why Lighthouses Stopped Needing Keepers", "Harbour Talks Podcast", "MPSPi", thumb(2),
+            description = "Automation came to the coast in a single decade. Two former keepers on what was lost, what was gained, and the night the last lamp was switched to a timer.",
+            published = "2d ago", durationText = "49 min",
+        ),
+        PodcastEpisode(
+            "r1", "The Ferry That Never Came", "Harbour Talks Podcast", "MPSPi", thumb(5),
+            description = "Two old keepers talk about the winter the light went out, the ferry that never came, and what they would do differently.",
+            published = "1d ago", durationText = "49 min",
+        ),
+        PodcastEpisode(
+            "r2", "Salt, Fog and the Long Watch", "The Slow Kitchen", "MPSPd", thumb(3),
+            description = "Mara Quill cooks the keeper's winter stew and reads from the almanac between courses.",
+            published = "Mar 4, 2026", durationText = "1 hr 12 min",
+        ),
+        PodcastEpisode(
+            "r3", "The Lantern and the Lighthouse Podcast | Harbour Talks | Ilan Varo | Tide Insurance", "Harbour Talks Podcast", "MPSPi", thumb(5),
+            description = "Two old keepers talk about the winter the light went out, the ferry that never came, and what they would do differently. Follow us on Instagram: instagram.com/harbourtalks",
+            published = "1d ago", durationText = "49 min",
+        ),
+        PodcastEpisode(
+            "r4", "परिसीमन पर बड़ा दांव, बंदरगाह में कैसे बंटेंगी सीटें? क्या द्वीप दल साथ आएंगे?", "Reporters Off Deck | रिपोर्टर्स ऑफ डेक", "MPSPh", thumb(4),
+            description = "परिसीमन को लेकर सरकार के पास क्या योजना है? आखिर नंबर कहां से आएंगे और इस बार विपक्ष की रणनीति क्या होगी?",
+            published = "1d ago", durationText = "1 hr 4 min",
+        ),
+        PodcastEpisode(
+            "r5", "#1458 Ekantik Varta & Darshan / Shri Hit Lantern Ji", "Bhajan Path", "MPSPb", thumb(6),
+            description = null, published = "2d ago", durationText = "38 min",
+        ),
+        PodcastEpisode(
+            "r6", "Supercalifragilisticexpialidociouslighthousekeepingchronicles, Part Two", "Figuring Out the Harbour With Ilan Varo", "MPSPa", null,
+            description = "No picture came with this one, so the row stands without it.",
+            published = "3d ago", durationText = "2 hr 3 min",
+        ),
+    )
+
+    @Test fun episodeRows() {
+        // One started (22 of 49 minutes in) and one played to the end.
+        Podcasts.starting(rowEpisodes[1])
+        Podcasts.savePosition(rowEpisodes[1].videoId, 1_320_000, 2_940_000)
+        Podcasts.starting(rowEpisodes[2])
+        Podcasts.savePosition(rowEpisodes[2].videoId, 4_320_000, 4_320_000)
+        shoot("episode-rows", crop = true) { padding ->
+            androidx.compose.foundation.layout.Column(Modifier.padding(top = 24.dp).padding(padding)) {
+                rowEpisodes.forEach { ep -> EpisodeRow(ep, actions, showShow = true, onOpenShow = {}) {} }
+            }
+        }
+    }
+
     // ---- Drawing -------------------------------------------------------------------------------
 
     /** The rail AppRoot puts beside a page on a wide window, and the page's share of the width. */
@@ -217,18 +271,25 @@ abstract class PodcastAudiobookScreenshotTest(private val size: String, private 
         }
     }
 
-    private fun shoot(name: String, page: @Composable (PaddingValues) -> Unit) {
+    /** [crop]: the picture cut off below the content, for a close-up of rows rather than a page. */
+    private fun shoot(name: String, crop: Boolean = false, page: @Composable (PaddingValues) -> Unit) {
         AppSettings.updateUi { it.copy(pageLayout = if (look.poster) PageLayout.POSTER else PageLayout.CLASSIC) }
+        var contentBottom = 0
         compose.setContent {
             OpenTuneTheme(ThemeSettings().copy(mode = if (look.dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false)) {
-                Surface(color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) { Shell(page) }
+                Surface(color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
+                    Shell { padding ->
+                        Box(Modifier.onGloballyPositioned { contentBottom = it.size.height }) { page(padding) }
+                    }
+                }
             }
         }
         compose.mainClock.advanceTimeBy(3_000)
         compose.waitForIdle()
         val view = compose.activity.window.decorView
-        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        view.draw(android.graphics.Canvas(bitmap))
+        val full = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(full))
+        val bitmap = if (crop && contentBottom in 1 until full.height) Bitmap.createBitmap(full, 0, 0, full.width, contentBottom) else full
         val root = System.getenv("OPENTUNE_SHOTS_DIR") ?: "build/screenshots/podcast-audiobook"
         val dir = File(root, size).apply { mkdirs() }
         File(dir, "$name-${look.suffix}.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -284,6 +345,9 @@ class PodcastAudiobookTallLightShots : PodcastAudiobookScreenshotTest("phone-411
 
 @Config(sdk = [35], qualifiers = TALL, application = android.app.Application::class)
 class PodcastAudiobookTallPosterShots : PodcastAudiobookScreenshotTest("phone-411-tall", PodcastAudiobookScreenshotTest.Look.POSTER_DARK)
+
+@Config(sdk = [35], qualifiers = "w360dp-h2000dp-xxhdpi", application = android.app.Application::class)
+class PodcastAudiobookSmallTallShots : PodcastAudiobookScreenshotTest("phone-360-tall", PodcastAudiobookScreenshotTest.Look.DARK)
 
 @Config(sdk = [35], qualifiers = TABLET, application = android.app.Application::class)
 class PodcastAudiobookTabletShots : PodcastAudiobookScreenshotTest("tablet-land", PodcastAudiobookScreenshotTest.Look.DARK)
