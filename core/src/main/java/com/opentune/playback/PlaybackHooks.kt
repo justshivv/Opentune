@@ -9,6 +9,7 @@ import androidx.media3.session.MediaNotification
  * ongoing activity; the phone sets nothing and gets Media3's default.
  */
 object PlaybackHooks {
+    @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
     @Volatile var notificationProvider: ((Context) -> MediaNotification.Provider)? = null
     /** A player connection the app already holds, for the service to use instead of making its own (the watch's). */
     @Volatile var sharedPlayer: ((Context) -> PlayerConnection)? = null
