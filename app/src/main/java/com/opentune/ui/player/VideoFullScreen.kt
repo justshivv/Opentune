@@ -1172,6 +1172,7 @@ private fun VideoSeekBar(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 style = TextStyle(
+                    fontFeatureSettings = "tnum",
                     lineHeightStyle = LineHeightStyle(
                         LineHeightStyle.Alignment.Center,
                         LineHeightStyle.Trim.Both

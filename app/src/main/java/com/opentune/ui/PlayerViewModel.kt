@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import com.opentune.data.model.artworkAt
@@ -104,9 +105,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val videoAvailable = combine(player.videoAvailable, remote) { here, far -> far == null && here }
         .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
     val shuffleMode = combine(player.shuffleMode, remote) { here, far ->
-        far?.state?.let { if (it.shuffle) com.opentune.playback.ShuffleMode.ON else com.opentune.playback.ShuffleMode.OFF } ?: here
+        far?.state?.let {
+            when {
+                it.smart -> com.opentune.playback.ShuffleMode.SMART
+                it.shuffle -> com.opentune.playback.ShuffleMode.ON
+                else -> com.opentune.playback.ShuffleMode.OFF
+            }
+        } ?: here
     }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, com.opentune.playback.ShuffleMode.OFF)
-    val smartShuffleAvailable = combine(player.smartShuffleAvailable, remote) { here, far -> far == null && here }
+    val smartShuffleAvailable = combine(player.smartShuffleAvailable, remote) { here, far -> far?.state?.canSmart ?: here }
         .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
     val repeatMode = combine(player.repeatMode, remote) { here, far ->
         when (far?.state?.repeat) {
@@ -366,9 +373,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleShuffle() { if (!Connect.toggleShuffle()) player.toggleShuffle() }
     /** Off, shuffle, then smart shuffle for a queue from a list; returns the new mode. */
     fun cycleShuffle(): com.opentune.playback.ShuffleMode {
-        val far = remote.value ?: return player.cycleShuffle()
-        Connect.toggleShuffle()
-        return if (far.state?.shuffle == true) com.opentune.playback.ShuffleMode.OFF else com.opentune.playback.ShuffleMode.ON
+        return Connect.cycleShuffle() ?: player.cycleShuffle()
     }
     fun cycleRepeatMode() { if (!Connect.cycleRepeat()) player.cycleRepeatMode() }
     /** Entry [index] of [queue] as the other device's Up Next, when one is playing: its place there and its track. */
@@ -385,8 +390,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (remote.value != null) { remoteEntry(index)?.let { (at, t) -> Connect.removeQueued(at, t) }; return }
         player.removeQueueItem(index)
     }
-    // Reordering stays on this device's own queue.
-    fun moveQueueItem(from: Int, to: Int) { if (remote.value == null) player.moveQueueItem(from, to) }
+    fun moveQueueItem(from: Int, to: Int) {
+        if (remote.value != null) {
+            val (at, t) = remoteEntry(from) ?: return
+            val (place, _) = remoteEntry(to) ?: return
+            Connect.moveQueued(at, t, place)
+            return
+        }
+        player.moveQueueItem(from, to)
+    }
     /**
      * Empties Up Next on this device, the song playing keeps on and the songs played stay behind
      * it, with Undo to put the same songs back in the order they were to play. Another device's

@@ -1953,7 +1953,7 @@ internal fun OutputVolumeBar(receiver: com.opentune.cast.Receiver?, modifier: Mo
     val step = if (receiver != null) 0.05f else 1f / max
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(ImageVector.vectorResource(AppIcons.VolumeDown), "Volume down", tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp).clickable { adjust(-step) })
+            modifier = Modifier.size(40.dp).clip(CircleShape).clickable { adjust(-step) }.padding(10.dp))
         val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
         val fill = MaterialTheme.colorScheme.onSurface
         fun preview(x: Float, width: Int) {
@@ -1964,7 +1964,6 @@ internal fun OutputVolumeBar(receiver: com.opentune.cast.Receiver?, modifier: Mo
         Canvas(
             Modifier
                 .weight(1f)
-                .padding(horizontal = 10.dp)
                 .height(28.dp)
                 .onFocusChanged { focused = it.isFocused }
                 .onKeyEvent { e ->
@@ -2002,7 +2001,7 @@ internal fun OutputVolumeBar(receiver: com.opentune.cast.Receiver?, modifier: Mo
             drawRoundRect(fill, Offset(0f, y), Size(size.width * f, h), CornerRadius(h / 2))
         }
         Icon(ImageVector.vectorResource(AppIcons.VolumeUp), "Volume up", tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp).clickable { adjust(step) })
+            modifier = Modifier.size(40.dp).clip(CircleShape).clickable { adjust(step) }.padding(10.dp))
     }
 }
 

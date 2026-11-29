@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -124,6 +125,8 @@ class RelayPool(
     }
     private val jobs = mutableListOf<Job>()
     @Volatile private var closed = false
+    /** Cuts short every relay's wait before its next try (see [wake]). */
+    private val wakeups = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private val _events = MutableSharedFlow<NostrEvent>(extraBufferCapacity = 256)
     override val events: SharedFlow<NostrEvent> = _events.asSharedFlow()
@@ -160,8 +163,8 @@ class RelayPool(
             done.await()
             synchronized(open) { open -= url; _connected.value = open.size }
             if (closed) break
-            delay(backoff)
-            backoff = (backoff * 2).coerceAtMost(60_000L)
+            val woken = kotlinx.coroutines.withTimeoutOrNull(backoff) { wakeups.first() } != null
+            backoff = if (woken) 2_000L else (backoff * 2).coerceAtMost(60_000L)
         }
     }
 
@@ -185,6 +188,11 @@ class RelayPool(
         val targets = synchronized(open) { open.toList() }.mapNotNull { synchronized(sockets) { sockets[it] } }
         targets.forEach { it.send(frame) }
         return targets.isNotEmpty()
+    }
+
+    /** The device is back in use (its screen on): relays dropped meanwhile are tried again now. */
+    override fun wake() {
+        wakeups.tryEmit(Unit)
     }
 
     override fun close() {

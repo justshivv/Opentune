@@ -44,6 +44,8 @@ object LibraryArtwork {
 
     /** Keeps copies of [urls]' covers; [opened] when they're a page being looked at now. */
     fun keep(urls: List<String?>, opened: Boolean = false) {
+        // Not started (a watch): nothing is kept, and nothing piles up waiting.
+        if (dir == null) return
         if (!opened && DataPolicy.saving()) return
         scope.launch {
         urls.filterNotNull().mapNotNull { it.artworkAt(PLAYER_ART_PX) }.distinct()

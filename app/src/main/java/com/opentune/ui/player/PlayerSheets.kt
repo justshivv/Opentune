@@ -1,5 +1,6 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.tabular
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -156,7 +157,7 @@ private fun ValueSlider(
     Column(Modifier.padding(top = 10.dp)) {
         Row {
             Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            Text(format(value), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(format(value), style = MaterialTheme.typography.labelLarge.tabular, color = MaterialTheme.colorScheme.primary)
         }
         Slider(value = value.coerceIn(range), onValueChange = { onChange(snap(it)) }, valueRange = range)
     }

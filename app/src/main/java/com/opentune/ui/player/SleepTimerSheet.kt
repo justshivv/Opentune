@@ -1,5 +1,6 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.tabular
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -195,7 +196,7 @@ private fun Running(state: SleepTimer.State, still: Boolean, onAdd: () -> Unit, 
                 val left = ((at.endsAtMs - now) / 1000).coerceAtLeast(0)
                 Text(
                     if (left >= 3600) "%d:%02d".format(left / 3600, left / 60 % 60) else "%d:%02d".format(left / 60, left % 60),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.tabular,
                     fontWeight = FontWeight.SemiBold,
                 )
             } else {
