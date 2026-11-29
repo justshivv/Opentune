@@ -68,9 +68,11 @@ internal class MixAnalyzer(
         val key = "$uri@$durationMs"
         synchronized(endings) { endings[key]?.let { return it } }
         val from = max(0L, durationMs - if (reads) LONG_ENDING_SPAN_MS else ENDING_SPAN_MS)
+        val since = SystemClock.elapsedRealtime()
         val d = features(uri, from, durationMs, network) { readingCovers(ending = true, from, durationMs, it.lastMs, it.readFailed) }.first
         val result = d?.let { analyzeEnding(it.features, durationMs, it.chroma) }
-        Log.d(TAG, "Ending of $uri: $result${d?.let { " (read ${it.features.startMs}..${it.lastMs} ms${if (it.readFailed) ", broke off" else ""})" } ?: " (not read: tried again later)"}")
+        val took = "in ${SystemClock.elapsedRealtime() - since} ms${if (network) "" else ", cache only"}"
+        Log.d(TAG, "Ending of $uri: $result${d?.let { " (read ${it.features.startMs}..${it.lastMs} ms${if (it.readFailed) ", broke off" else ""} $took)" } ?: " (not read $took: tried again later)"}")
         if (result != null) synchronized(endings) { endings[key] = result }
         return result
     }
@@ -85,10 +87,12 @@ internal class MixAnalyzer(
         val key = uri.toString()
         synchronized(openings) { openings[key]?.let { return it } }
         val span = if (reads) LONG_OPENING_SPAN_MS else OPENING_SPAN_MS
+        val since = SystemClock.elapsedRealtime()
         val (whole, partial) = features(uri, 0L, span, network = true) { !it.readFailed || it.lastMs >= span - 2_000 }
         val d = whole ?: partial?.takeIf { readingCovers(ending = false, 0L, span, it.lastMs, it.readFailed) }
         val result = d?.let { analyzeOpening(it.features, it.chroma) }
-        Log.d(TAG, "Opening of $uri: $result${d?.let { " (read to ${it.lastMs} ms${if (it.readFailed) ", broke off" else ""})" } ?: " (not read: tried again later)"}")
+        val took = "in ${SystemClock.elapsedRealtime() - since} ms"
+        Log.d(TAG, "Opening of $uri: $result${d?.let { " (read to ${it.lastMs} ms${if (it.readFailed) ", broke off" else ""} $took)" } ?: " (not read $took: tried again later)"}")
         if (result != null) synchronized(openings) { openings[key] = result }
         return result
     }

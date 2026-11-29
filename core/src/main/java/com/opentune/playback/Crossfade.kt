@@ -145,6 +145,10 @@ internal class Crossfade(
     private var restCheckFor: Pair<Int, String>? = null
     private var restCheckFrom = 0L
     private var planFor: Triple<Int, String, String>? = null
+    /** Each reading for [planFor] as soon as it's in, before the other, for a plan that can't wait. */
+    @Volatile private var gotEnding: com.opentune.playback.mix.Ending? = null
+    @Volatile private var gotOpening: com.opentune.playback.mix.Opening? = null
+    private var readingSince = 0L
     private var planning: Job? = null
 
     /** True while two songs are blending, when nothing else should move the main player's volume. */
@@ -284,6 +288,9 @@ internal class Crossfade(
             latePlan = null
             readFor = null
             soundEndsMs = null
+            gotEnding = null
+            gotOpening = null
+            readingSince = SystemClock.elapsedRealtime()
             planning?.cancel()
             // The pair shows in the transition view at once, its waves filled in once read.
             MixState.picture(MixState.Picture(
@@ -306,11 +313,21 @@ internal class Crossfade(
                 endedForGood(item, position, duration) && silentMs() >= silenceNeeded(position)
         // Still reading the songs: plan without them if time is short. The reading goes on, and
         // its plan is still taken if it comes in before the mix (see latePlan).
-        val p = plan ?: if (silent || left <= quickPlanLeft()) quickPlan(duration).also {
+        // Whichever of the two readings is in already is used: one slow side (the next song's start
+        // fetched over a slow network) held back the other, and both songs were mixed blind.
+        val p = plan ?: if (silent || left <= quickPlanLeft()) quickPlan(duration, gotEnding, gotOpening).also {
             plan = it
             planIsQuick = true
-            Log.d(TAG, "Automix: planned without the readings (${if (silent) "the song went silent" else "${left / 1000} s left"}): " +
-                MixLog.plan(item.mediaId, next.mediaId, null, null, it))
+            gotEnding?.let { e -> soundEndsMs = e.endMs }
+            val without = when {
+                gotEnding == null && gotOpening == null -> "without the readings"
+                gotEnding == null -> "without the ending's reading"
+                gotOpening == null -> "without the opening's reading"
+                else -> "from the readings in so far"
+            }
+            Log.d(TAG, "Automix: planned $without " +
+                "(${if (silent) "the song went silent" else "${left / 1000} s left"}, read for ${(SystemClock.elapsedRealtime() - readingSince) / 1000} s): " +
+                MixLog.plan(item.mediaId, next.mediaId, gotEnding, gotOpening, it))
             MixState.upcoming.value?.let { pic -> MixState.picture(pic.copy(plan = it, reading = false)) }
         } else return SOON_MS
         if (!silent && position < p.mixAtMs - PREP_MS) return ((p.mixAtMs - PREP_MS - position) / 2).coerceIn(SOON_MS, POLL_MS)
@@ -325,8 +342,8 @@ internal class Crossfade(
 
     private fun quickPlanLeft(): Long = PREP_MS + (if (settings.automix) maxOf(MAX_QUICK_MS, settings.automixSeconds * 1000L) else settings.crossfadeSeconds * 1000L) + 1_000
 
-    private fun quickPlan(duration: Long): MixPlan =
-        if (settings.automix) automixPlan(duration, null, null, automixOptions()) else crossfadePlan(duration, settings.crossfadeSeconds * 1000L, null, null)
+    private fun quickPlan(duration: Long, ending: com.opentune.playback.mix.Ending? = null, opening: com.opentune.playback.mix.Opening? = null): MixPlan =
+        if (settings.automix) automixPlan(duration, ending, opening, automixOptions()) else crossfadePlan(duration, settings.crossfadeSeconds * 1000L, ending, opening)
 
     /** Automix as set in Settings: its length, how far it matches tempos, and whether it always mixes. */
     private fun automixOptions() = AutomixOptions(
@@ -430,12 +447,15 @@ internal class Crossfade(
         while (true) {
             tries++
             val left = duration - main.currentPosition
-            val network = left <= ENDING_FROM_NETWORK_MS || tries >= READ_TRIES
+            // Read early (Automix set to work harder), the end isn't in the cache yet: from the second
+            // try it's fetched, as the player will fetch it anyway, rather than tried from the cache
+            // until 45 s were left, and the plan was late.
+            val network = left <= ENDING_FROM_NETWORK_MS || tries >= READ_TRIES || (tries >= 2 && analyzeAhead() > ENDING_FROM_NETWORK_MS)
             val endingRead = async(start = if (together) kotlinx.coroutines.CoroutineStart.DEFAULT else kotlinx.coroutines.CoroutineStart.LAZY) {
-                ending ?: outUri?.let { read { analyzer.ending(it, duration, network) } }
+                (ending ?: outUri?.let { read { analyzer.ending(it, duration, network) } })?.also { gotEnding = it }
             }
             val openingRead = async(start = if (together) kotlinx.coroutines.CoroutineStart.DEFAULT else kotlinx.coroutines.CoroutineStart.LAZY) {
-                opening ?: inUri?.let { read { analyzer.opening(it) } }
+                (opening ?: inUri?.let { read { analyzer.opening(it) } })?.also { gotOpening = it }
             }
             ending = endingRead.await()
             opening = openingRead.await()
@@ -447,6 +467,8 @@ internal class Crossfade(
         }
         soundEndsMs = ending?.endMs
         readFor = ending to opening
+        Log.d(TAG, "Automix: ${item.mediaId} → ${next.mediaId} read in ${"%.1f".format((SystemClock.elapsedRealtime() - readingSince) / 1000.0)} s " +
+            "($tries ${if (tries == 1) "try" else "tries"}, ${(duration - main.currentPosition) / 1000} s left)")
         val p = if (settings.automix) automixPlan(duration, ending, opening, automixOptions())
         else crossfadePlan(duration, settings.crossfadeSeconds * 1000L, ending, opening)
         Log.d(TAG, MixLog.plan(item.mediaId, next.mediaId, ending, opening, p))
