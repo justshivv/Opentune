@@ -119,13 +119,8 @@ object ShareCard {
      */
     suspend fun saveImage(context: Context, bitmap: Bitmap, fileName: String): Uri = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-        }
+        val values = pictureValues(fileName, Build.VERSION.SDK_INT)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            values.put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/NepTune")
-            values.put(MediaStore.Images.Media.IS_PENDING, 1)
             val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             val uri = resolver.insert(collection, values) ?: error("Couldn't add the picture")
             try {
@@ -144,6 +139,19 @@ object ShareCard {
             @Suppress("DEPRECATION")
             values.put(MediaStore.Images.Media.DATA, file.absolutePath)
             resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: Uri.fromFile(file)
+        }
+    }
+
+    /**
+     * What the media store is told about a picture saved as [fileName]: a PNG, and from
+     * Android 10 ([sdk] 29) its folder, Pictures/NepTune, held back from other apps until written.
+     */
+    internal fun pictureValues(fileName: String, sdk: Int): ContentValues = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        if (sdk >= Build.VERSION_CODES.Q) {
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/NepTune")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
         }
     }
 
