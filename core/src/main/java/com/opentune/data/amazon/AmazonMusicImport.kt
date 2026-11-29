@@ -164,7 +164,10 @@ object AmazonMusicImport {
     internal fun sungBy(track: AmazonMusicBackup.Track, song: Song): Boolean {
         val amazon = track.artist
         if (amazon.isNullOrBlank()) return true
-        return sameArtist(amazon, song.artist)
+        val kept = sameArtist(amazon, song.artist)
+        // Which find a row was turned away from, so what's left to match can be looked at.
+        if (!kept) Log.d(TAG, "turned away ${track.title} — $amazon: found ${song.artist}")
+        return kept
     }
 
     /**
