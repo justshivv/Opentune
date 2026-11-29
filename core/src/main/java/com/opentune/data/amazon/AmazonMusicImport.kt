@@ -315,7 +315,9 @@ object AmazonMusicImport {
         _progress.value = Progress("Listening history", total = tracks.size)
         index = 0
         for (track in tracks) {
-            val left = skip(track) || waitsForReview(track)
+            // Asked first, so a row with nobody named is listed as waiting even when its title
+            // is a lone word the import wouldn't search for anyway.
+            val left = waitsForReview(track) || skip(track)
             played[track.asin ?: AmazonMusicBackup.key(track.title)] = if (left) null else finder.find(track)
             index++
             _progress.update { it?.copy(done = index, found = played.count { it.value != null }) }
