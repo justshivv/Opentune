@@ -30,6 +30,8 @@ internal class ChunkedDataSource(
     private var left = 0L
     private var straight = false
     private var opened = false
+    /** The file's length, from the first piece's Content-Range. Later pieces have to agree. */
+    private var fileLength: Long? = null
 
     override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
 
@@ -42,6 +44,7 @@ internal class ChunkedDataSource(
         }
         straight = false
         spec = dataSpec
+        fileLength = null
         next = dataSpec.position
         end = if (dataSpec.length == unset) Long.MAX_VALUE else dataSpec.position + dataSpec.length
         val got = openPiece()
@@ -52,6 +55,7 @@ internal class ChunkedDataSource(
             straight = true
             return got
         }
+        fileLength = total
         if (end == Long.MAX_VALUE || end > total) end = total
         return end - dataSpec.position
     }
@@ -83,11 +87,22 @@ internal class ChunkedDataSource(
         return n
     }
 
-    /** Opens the piece from [next]; null when the server has nothing more to give. */
+    /**
+     * Opens the piece from [next]; null when the server has nothing more to give.
+     *
+     * Each piece is its own request, and a stream address can have expired between them, so the
+     * next one may be a different file. Its Content-Range has to name the same length as the
+     * first piece's, or the two would be joined into one song in the cache.
+     */
     private fun nextPiece(): Unit? {
         upstream.close()
         opened = false
         val got = openPiece()
+        val total = totalLength(upstream.responseHeaders)
+        val expected = fileLength
+        if (expected != null && total != expected) {
+            throw java.io.IOException("The stream changed length mid-song: $expected bytes, then ${total ?: "none stated"}")
+        }
         return if (got == 0L || left <= 0L) null else Unit
     }
 

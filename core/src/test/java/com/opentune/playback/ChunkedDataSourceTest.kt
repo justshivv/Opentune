@@ -16,17 +16,20 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], application = android.app.Application::class)
 class ChunkedDataSourceTest {
     /** A server holding [file]; [ranges] false answers every request with the rest of the file and no Content-Range. */
-    private class Server(val file: ByteArray, val ranges: Boolean = true) : DataSource {
+    private class Server(val file: ByteArray, val ranges: Boolean = true, val secondTotal: Int? = null) : DataSource {
         val asked = mutableListOf<Pair<Long, Long>>()
         private var at = 0
         private var stop = 0
         private var headers = emptyMap<String, List<String>>()
+        private var opens = 0
         override fun addTransferListener(transferListener: TransferListener) = Unit
         override fun open(dataSpec: DataSpec): Long {
+            opens++
             at = dataSpec.position.toInt()
             stop = if (ranges && dataSpec.length != C.LENGTH_UNSET.toLong()) minOf(file.size, at + dataSpec.length.toInt()) else file.size
             asked += dataSpec.position to dataSpec.length
-            headers = if (ranges) mapOf("Content-Range" to listOf("bytes $at-${stop - 1}/${file.size}")) else emptyMap()
+            val total = if (opens >= 2 && secondTotal != null) secondTotal else file.size
+            headers = if (ranges) mapOf("Content-Range" to listOf("bytes $at-${stop - 1}/$total")) else emptyMap()
             return (stop - at).toLong()
         }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -84,6 +87,16 @@ class ChunkedDataSourceTest {
         val pieces = ChunkedDataSource(server, chunkBytes = 3_000) { true }
         assertArrayEquals(file, readAll(pieces, DataSpec(Uri.parse("opentune://track/x"))))
         assertEquals(1, server.asked.size)
+    }
+
+    /** A stream address can expire between pieces and the new one be a different file. */
+    @Test fun aPieceThatNamesADifferentLengthIsRefused() {
+        val server = Server(file, secondTotal = file.size + 1_000)
+        val pieces = ChunkedDataSource(server, chunkBytes = 3_000) { true }
+        val refused = org.junit.Assert.assertThrows(java.io.IOException::class.java) {
+            readAll(pieces, DataSpec(Uri.parse("opentune://track/x")))
+        }
+        org.junit.Assert.assertTrue(refused.message!!.contains("changed length"))
     }
 
     @Test fun requestsNotChosenGoStraightThrough() {
