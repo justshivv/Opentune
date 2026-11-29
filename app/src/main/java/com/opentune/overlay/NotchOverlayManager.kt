@@ -5,11 +5,13 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.ContextThemeWrapper
+import android.view.Display
 import android.view.DisplayCutout
 import android.view.Gravity
 import android.view.MotionEvent
@@ -87,7 +89,8 @@ data class NotchOverlayActions(
 
 /**
  * Custom lifecycle/state owner attached to a [ComposeView] hosted directly inside [WindowManager]
- * so Jetpack Compose animations, `LaunchedEffect`, and `StateFlow` collection run outside an Activity.
+ * so Jetpack Compose animations and [StateFlow] collection run outside an Activity with deterministic
+ * teardown (`Lifecycle.State.DESTROYED` + [ViewModelStore.clear]).
  */
 private class OverlayLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
     private val lifecycleRegistry = LifecycleRegistry(this)
@@ -110,28 +113,34 @@ private class OverlayLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, Saved
     }
 
     fun detach() {
-        if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED) {
-            if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+        val current = lifecycleRegistry.currentState
+        if (current != Lifecycle.State.DESTROYED && current != Lifecycle.State.INITIALIZED) {
+            if (current.isAtLeast(Lifecycle.State.RESUMED)) {
                 lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
             }
             if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
             }
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        } else if (current == Lifecycle.State.INITIALIZED) {
+            lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         }
         viewModelStore.clear()
     }
 }
 
 /**
- * Manages the [WindowManager] overlay window, front-camera cutout measurements, outside-touch
- * collapse handling, and Jetpack Compose view lifecycle for the Dynamic Notch Mini-Player.
+ * Manages the [WindowManager] overlay window, front-camera cutout alignment, screen-capture
+ * protection (`FLAG_SECURE` + external/virtual display detection), full-screen/immersive hiding,
+ * and leak-free Jetpack Compose lifecycle cleanup for the Dynamic Notch Mini-Player.
  */
 class NotchOverlayManager(
     private val serviceContext: Context,
     private val actions: NotchOverlayActions,
+    private val onVisibilityChanged: () -> Unit = {},
 ) {
     private val windowManager = serviceContext.getSystemService(WindowManager::class.java)
+    private val displayManager = serviceContext.getSystemService(DisplayManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val _state = MutableStateFlow(NotchOverlayState())
@@ -146,11 +155,35 @@ class NotchOverlayManager(
     private var rootContainer: FrameLayout? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var landscape: Boolean = isLandscape(serviceContext.resources.configuration)
+    private var screenInteractive: Boolean = true
+    private var externalDisplayActive: Boolean = detectExternalOrVirtualDisplay()
+    private var portraitImmersive: Boolean = false
+    private var requestedVisible: Boolean = false
     private var isWidened: Boolean = false
     private var pendingDetachRunnable: Runnable? = null
+    private var pendingShowRunnable: Runnable? = null
+    private var displayListenerRegistered: Boolean = false
+    private var released: Boolean = false
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = refreshExternalDisplayState()
+        override fun onDisplayRemoved(displayId: Int) = refreshExternalDisplayState()
+        override fun onDisplayChanged(displayId: Int) = refreshExternalDisplayState()
+    }
+
+    init {
+        displayManager?.let { dm ->
+            runCatching {
+                dm.registerDisplayListener(displayListener, mainHandler)
+                displayListenerRegistered = true
+            }.onFailure { error ->
+                DebugLog.w(TAG, "Failed to register DisplayListener", error)
+            }
+        }
+    }
 
     val isShowing: Boolean
-        get() = rootContainer != null && _visible.value
+        get() = rootContainer != null && _visible.value && !portraitImmersive
 
     fun updateState(newState: NotchOverlayState) {
         val expandedChanged = _state.value.expanded != newState.expanded
@@ -168,31 +201,49 @@ class NotchOverlayManager(
         }
     }
 
+    fun setScreenInteractive(interactive: Boolean) {
+        if (screenInteractive == interactive) return
+        screenInteractive = interactive
+        if (!interactive) {
+            collapseIfExpanded()
+            detachWindow()
+            setVisibleInternal(false)
+        } else if (requestedVisible && canAttachWindow()) {
+            attachWindow()
+        }
+    }
+
     fun onConfigurationChanged(newConfig: Configuration) {
         val nowLandscape = isLandscape(newConfig)
         landscape = nowLandscape
         if (nowLandscape) {
-            if (_state.value.expanded) {
-                _state.value = _state.value.copy(expanded = false)
-            }
-            hide(immediate = true)
+            collapseIfExpanded()
+            portraitImmersive = false
+            detachWindow()
+            setVisibleInternal(false)
         } else {
             refreshCutout(insetsCutout = null)
-            if (_state.value.hasActiveMedia && rootContainer == null) {
-                show()
-            } else if (rootContainer != null) {
-                applyLayoutParams(expanded = _state.value.expanded)
+            if (requestedVisible && canAttachWindow()) {
+                if (rootContainer == null) {
+                    attachWindow()
+                } else {
+                    applyLayoutParams(expanded = _state.value.expanded)
+                }
             }
         }
     }
 
     fun show() {
+        if (released) return
+        requestedVisible = true
         landscape = isLandscape(serviceContext.resources.configuration)
-        if (landscape || !_state.value.hasActiveMedia) return
-        if (!Settings.canDrawOverlays(serviceContext)) return
+        externalDisplayActive = detectExternalOrVirtualDisplay()
+        if (!canAttachWindow()) return
         cancelPendingDetach()
         if (rootContainer != null) {
-            _visible.value = true
+            if (!portraitImmersive) {
+                setVisibleInternal(true)
+            }
             applyLayoutParams(expanded = _state.value.expanded)
             return
         }
@@ -200,26 +251,26 @@ class NotchOverlayManager(
     }
 
     fun hide(immediate: Boolean = false, onHidden: (() -> Unit)? = null) {
-        if (_state.value.expanded) {
-            _state.value = _state.value.copy(expanded = false)
-        }
+        requestedVisible = false
+        collapseIfExpanded()
         cancelPendingDetach()
+        cancelPendingShow()
         val container = rootContainer
         if (container == null) {
-            _visible.value = false
+            setVisibleInternal(false)
             onHidden?.invoke()
             return
         }
-        if (immediate) {
-            _visible.value = false
+        if (immediate || portraitImmersive) {
+            setVisibleInternal(false)
             detachWindow()
             onHidden?.invoke()
             return
         }
-        _visible.value = false
+        setVisibleInternal(false)
         val detachTask = Runnable {
             pendingDetachRunnable = null
-            if (!_visible.value) {
+            if (!requestedVisible && !_visible.value) {
                 detachWindow()
                 onHidden?.invoke()
             }
@@ -228,12 +279,90 @@ class NotchOverlayManager(
         mainHandler.postDelayed(detachTask, EXIT_DETACH_FALLBACK_MS)
     }
 
+    /** Tears down the overlay window, cancels pending callbacks, and unregisters system listeners. */
+    fun release() {
+        if (released) return
+        released = true
+        requestedVisible = false
+        if (displayListenerRegistered) {
+            runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+                .onFailure { error -> DebugLog.w(TAG, "Failed to unregister DisplayListener", error) }
+            displayListenerRegistered = false
+        }
+        cancelPendingDetach()
+        cancelPendingShow()
+        mainHandler.removeCallbacksAndMessages(null)
+        collapseIfExpanded()
+        setVisibleInternal(false)
+        detachWindow()
+    }
+
+    private fun canAttachWindow(): Boolean =
+        !released &&
+            screenInteractive &&
+            !landscape &&
+            !externalDisplayActive &&
+            _state.value.hasActiveMedia &&
+            Settings.canDrawOverlays(serviceContext)
+
+    private fun refreshExternalDisplayState() {
+        val active = detectExternalOrVirtualDisplay()
+        if (active == externalDisplayActive) return
+        externalDisplayActive = active
+        if (active) {
+            collapseIfExpanded()
+            detachWindow()
+            setVisibleInternal(false)
+        } else if (requestedVisible && canAttachWindow()) {
+            attachWindow()
+        }
+    }
+
+    private fun detectExternalOrVirtualDisplay(): Boolean {
+        val dm = displayManager ?: return false
+        val presentationDisplays = runCatching {
+            dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+        }.getOrDefault(emptyArray())
+        if (presentationDisplays.any { it.state != Display.STATE_OFF }) {
+            return true
+        }
+        val allDisplays = runCatching { dm.displays }.getOrDefault(emptyArray())
+        return allDisplays.any { display ->
+            display.displayId != Display.DEFAULT_DISPLAY &&
+                display.state != Display.STATE_OFF &&
+                ((display.flags and Display.FLAG_PRESENTATION) != 0 ||
+                    (display.flags and Display.FLAG_PRIVATE) != 0)
+        }
+    }
+
+    private fun collapseIfExpanded() {
+        if (_state.value.expanded) {
+            _state.value = _state.value.copy(expanded = false)
+        }
+    }
+
+    private fun setVisibleInternal(value: Boolean) {
+        if (_visible.value == value) return
+        _visible.value = value
+        onVisibilityChanged()
+    }
+
     private fun cancelPendingDetach() {
         pendingDetachRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingDetachRunnable = null
     }
 
+    private fun cancelPendingShow() {
+        pendingShowRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingShowRunnable = null
+    }
+
     private fun onExitAnimationFinished() {
+        // Keep the non-touchable window attached while suppressed by portrait immersive mode so
+        // WindowInsets callbacks continue delivering status-bar restoration events.
+        if (portraitImmersive && requestedVisible && canAttachWindow()) {
+            return
+        }
         if (!_visible.value && rootContainer != null) {
             val pending = pendingDetachRunnable
             cancelPendingDetach()
@@ -255,10 +384,12 @@ class NotchOverlayManager(
 
     @SuppressLint("ClickableViewAccessibility")
     private fun attachWindow() {
+        if (released) return
         val wm = windowManager ?: return
-        if (!Settings.canDrawOverlays(serviceContext)) return
+        if (!canAttachWindow()) return
         refreshCutout(insetsCutout = null)
-        _visible.value = false
+        portraitImmersive = false
+        setVisibleInternal(false)
 
         val themedContext = ContextThemeWrapper(
             AppLanguages.wrap(serviceContext),
@@ -280,11 +411,9 @@ class NotchOverlayManager(
                     false
                 }
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                setOnApplyWindowInsetsListener { view, insets ->
-                    updateCutoutFromInsets(insets)
-                    view.onApplyWindowInsets(insets)
-                }
+            setOnApplyWindowInsetsListener { view, insets ->
+                handleWindowInsets(insets)
+                view.onApplyWindowInsets(insets)
             }
         }
 
@@ -319,6 +448,12 @@ class NotchOverlayManager(
             true
         }.onFailure { error ->
             DebugLog.w(TAG, "Failed to add notch overlay window", error)
+            container.setOnTouchListener(null)
+            container.setOnApplyWindowInsetsListener(null)
+            container.removeAllViews()
+            container.setViewTreeLifecycleOwner(null)
+            container.setViewTreeViewModelStoreOwner(null)
+            container.setViewTreeSavedStateRegistryOwner(null)
             owner.detach()
         }.getOrDefault(false)
 
@@ -326,22 +461,30 @@ class NotchOverlayManager(
 
         lifecycleOwner = owner
         rootContainer = container
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            container.requestApplyInsets()
-        }
-        container.post {
-            if (rootContainer === container) {
-                _visible.value = true
+        container.requestApplyInsets()
+
+        cancelPendingShow()
+        val showTask = Runnable {
+            pendingShowRunnable = null
+            if (rootContainer === container && requestedVisible && !portraitImmersive && canAttachWindow()) {
+                setVisibleInternal(true)
             }
         }
+        pendingShowRunnable = showTask
+        mainHandler.post(showTask)
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun detachWindow() {
         cancelPendingDetach()
+        cancelPendingShow()
         isWidened = false
+        portraitImmersive = false
         val container = rootContainer
         rootContainer = null
         if (container != null) {
+            container.setOnTouchListener(null)
+            container.setOnApplyWindowInsetsListener(null)
             runCatching {
                 if (container.isAttachedToWindow) {
                     windowManager?.removeViewImmediate(container)
@@ -349,6 +492,10 @@ class NotchOverlayManager(
             }.onFailure { error ->
                 DebugLog.w(TAG, "Failed to remove notch overlay window", error)
             }
+            container.removeAllViews()
+            container.setViewTreeLifecycleOwner(null)
+            container.setViewTreeViewModelStoreOwner(null)
+            container.setViewTreeSavedStateRegistryOwner(null)
         }
         lifecycleOwner?.detach()
         lifecycleOwner = null
@@ -356,14 +503,15 @@ class NotchOverlayManager(
 
     private fun buildLayoutParams(expanded: Boolean): WindowManager.LayoutParams {
         val geometry = _cutout.value
-        val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        val flags = if (expanded) {
-            baseFlags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-        } else {
-            baseFlags
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_SECURE
+        if (portraitImmersive) {
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        } else if (expanded) {
+            flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
         }
 
         return WindowManager.LayoutParams(
@@ -414,12 +562,32 @@ class NotchOverlayManager(
         return centeredOnCutout.coerceAtLeast(minTopPx)
     }
 
-    private fun updateCutoutFromInsets(insets: WindowInsets) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
-        refreshCutout(insets.displayCutout)
+    private fun handleWindowInsets(insets: WindowInsets) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            refreshCutout(insets.displayCutout)
+        }
+        val immersiveNow = isStatusBarHidden(insets)
+        val immersiveChanged = immersiveNow != portraitImmersive
+        if (immersiveChanged) {
+            portraitImmersive = immersiveNow
+            if (immersiveNow) {
+                collapseIfExpanded()
+                setVisibleInternal(false)
+            } else if (requestedVisible && canAttachWindow()) {
+                setVisibleInternal(true)
+            }
+        }
         if (rootContainer != null) {
             applyLayoutParams(expanded = _state.value.expanded)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isStatusBarHidden(insets: WindowInsets): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return !insets.isVisible(WindowInsets.Type.statusBars())
+        }
+        return insets.stableInsetTop > 0 && insets.systemWindowInsetTop == 0
     }
 
     private fun refreshCutout(insetsCutout: DisplayCutout?) {

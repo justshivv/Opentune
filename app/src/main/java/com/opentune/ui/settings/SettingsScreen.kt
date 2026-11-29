@@ -534,64 +534,31 @@ private fun settingsSections(
     var message by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { cacheBytes = withContext(Dispatchers.IO) { AudioCache.usedBytes(context) } }
 
-    val isVivoDevice = remember { com.opentune.overlay.OriginIslandBridge.isVivoDevice() }
-    val originOsLabel = remember { com.opentune.overlay.OriginIslandBridge.originOsLabel() }
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
-    var hasNotificationPermission by remember {
-        mutableStateOf(com.opentune.overlay.OriginIslandBridge.hasNotificationPermission(context))
-    }
     var awaitingOverlayPermission by rememberSaveable { mutableStateOf(false) }
-    var awaitingOriginIslandPermission by rememberSaveable { mutableStateOf(false) }
     val overlayPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         val granted = Settings.canDrawOverlays(context)
         hasOverlayPermission = granted
         if (awaitingOverlayPermission) {
             awaitingOverlayPermission = false
             if (granted) {
-                AppSettings.updateUi { it.copy(floatingNotchPlayer = true, vivoOriginIsland = false) }
-                com.opentune.overlay.OriginIslandBridge.sync(context)
+                AppSettings.updateUi { it.copy(floatingNotchPlayer = true) }
                 com.opentune.overlay.NotchOverlayService.sync(context)
-            }
-        }
-    }
-    val originIslandNotificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val ready = granted && com.opentune.overlay.OriginIslandBridge.hasNotificationPermission(context)
-        hasNotificationPermission = ready
-        if (awaitingOriginIslandPermission) {
-            awaitingOriginIslandPermission = false
-            if (ready) {
-                AppSettings.updateUi { it.copy(vivoOriginIsland = true, floatingNotchPlayer = false) }
-                com.opentune.overlay.NotchOverlayService.sync(context)
-                com.opentune.overlay.OriginIslandBridge.sync(context)
             }
         }
     }
     LifecycleResumeEffect(Unit) {
         val granted = Settings.canDrawOverlays(context)
         hasOverlayPermission = granted
-        val notifGranted = com.opentune.overlay.OriginIslandBridge.hasNotificationPermission(context)
-        hasNotificationPermission = notifGranted
         if (awaitingOverlayPermission) {
             awaitingOverlayPermission = false
             if (granted) {
-                AppSettings.updateUi { it.copy(floatingNotchPlayer = true, vivoOriginIsland = false) }
-                com.opentune.overlay.OriginIslandBridge.sync(context)
+                AppSettings.updateUi { it.copy(floatingNotchPlayer = true) }
                 com.opentune.overlay.NotchOverlayService.sync(context)
             }
         } else if (!granted && AppSettings.ui.value.floatingNotchPlayer) {
             AppSettings.updateUi { it.copy(floatingNotchPlayer = false) }
             com.opentune.overlay.NotchOverlayService.sync(context)
-        }
-        if (awaitingOriginIslandPermission) {
-            awaitingOriginIslandPermission = false
-            if (notifGranted) {
-                AppSettings.updateUi { it.copy(vivoOriginIsland = true, floatingNotchPlayer = false) }
-                com.opentune.overlay.NotchOverlayService.sync(context)
-                com.opentune.overlay.OriginIslandBridge.sync(context)
-            }
-        } else if (!notifGranted && AppSettings.ui.value.vivoOriginIsland) {
-            AppSettings.updateUi { it.copy(vivoOriginIsland = false) }
-            com.opentune.overlay.OriginIslandBridge.sync(context)
         }
         onPauseOrDispose { }
     }
@@ -1258,45 +1225,6 @@ private fun settingsSections(
                         enabled = ui.wideLayout,
                     )
                 },
-                Entry("Vivo Origin Island", "vivo iqoo originos atomic island superx native live capsule notch") {
-                    ToggleRow(
-                        "Vivo Origin Island",
-                        ui.vivoOriginIsland && hasNotificationPermission,
-                        { enabled ->
-                            if (!enabled) {
-                                awaitingOriginIslandPermission = false
-                                AppSettings.updateUi { it.copy(vivoOriginIsland = false) }
-                                com.opentune.overlay.OriginIslandBridge.sync(context)
-                            } else if (com.opentune.overlay.OriginIslandBridge.hasNotificationPermission(context)) {
-                                hasNotificationPermission = true
-                                AppSettings.updateUi { it.copy(vivoOriginIsland = true, floatingNotchPlayer = false) }
-                                com.opentune.overlay.NotchOverlayService.sync(context)
-                                com.opentune.overlay.OriginIslandBridge.sync(context)
-                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                awaitingOriginIslandPermission = true
-                                originIslandNotificationLauncher.launchSafely(
-                                    context,
-                                    android.Manifest.permission.POST_NOTIFICATIONS,
-                                )
-                            } else {
-                                awaitingOriginIslandPermission = true
-                                val settingsIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                }
-                                overlayPermissionLauncher.launchSafely(context, settingsIntent)
-                            }
-                        },
-                        summary = when {
-                            isVivoDevice && originOsLabel != null ->
-                                "Detected $originOsLabel · pushes live playback natively to Origin Island (disables overlay pill)"
-                            isVivoDevice ->
-                                "Pushes live playback natively to Vivo Origin Island around the camera cutout"
-                            else ->
-                                "Native Origin Island integration for Vivo & iQOO OriginOS devices (use Floating Notch Player on other phones)"
-                        },
-                        icon = Icons.Rounded.NotificationsActive,
-                    )
-                },
                 Entry("Floating Notch Player", "dynamic island notch pill overlay camera cutout background mini player") {
                     ToggleRow(
                         "Floating Notch Player",
@@ -1308,8 +1236,7 @@ private fun settingsSections(
                                 com.opentune.overlay.NotchOverlayService.sync(context)
                             } else if (Settings.canDrawOverlays(context)) {
                                 hasOverlayPermission = true
-                                AppSettings.updateUi { it.copy(floatingNotchPlayer = true, vivoOriginIsland = false) }
-                                com.opentune.overlay.OriginIslandBridge.sync(context)
+                                AppSettings.updateUi { it.copy(floatingNotchPlayer = true) }
                                 com.opentune.overlay.NotchOverlayService.sync(context)
                             } else {
                                 awaitingOverlayPermission = true
@@ -1326,11 +1253,7 @@ private fun settingsSections(
                                     }
                             }
                         },
-                        summary = if (isVivoDevice) {
-                            "Custom Origin Island-style overlay pill — use if your ROM restricts third-party Origin Island apps"
-                        } else {
-                            "Shows a compact pill around the camera cutout while playing in the background"
-                        },
+                        summary = "Shows a compact pill around the camera cutout while playing in the background",
                         icon = Icons.Rounded.PictureInPictureAlt,
                     )
                 },

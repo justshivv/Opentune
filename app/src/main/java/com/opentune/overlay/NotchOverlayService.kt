@@ -1,16 +1,20 @@
 package com.opentune.overlay
 
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.content.res.Configuration
 import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -19,7 +23,6 @@ import androidx.media3.session.SessionToken
 import com.opentune.MainActivity
 import com.opentune.data.DebugLog
 import com.opentune.data.settings.AppSettings
-import com.opentune.playback.AudioLevels
 import com.opentune.playback.MixState
 import com.opentune.playback.PlaybackService
 import com.opentune.playback.toSong
@@ -32,15 +35,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
  * Bound overlay service for OpenTune's Dynamic Notch Mini-Player.
  *
- * Connects directly to [PlaybackService] via Media3 [SessionToken] / [MediaController] (never
- * `NotificationListenerService`), mirrors real-time track metadata and playback progress into
- * [NotchOverlayManager], and stays alive only while OpenTune is in the background with active
- * media and the user's "Floating Notch Player" setting enabled.
+ * Connects directly to [PlaybackService] via Media3 [SessionToken] / [MediaController], mirrors
+ * event-driven playback state into [NotchOverlayManager], pauses all work when the screen turns
+ * off or playback is paused/collapsed, and stays bound only while OpenTune is in the background
+ * with active media and the user's "Floating Notch Player" toggle enabled.
  */
 class NotchOverlayService : Service() {
 
@@ -51,9 +55,31 @@ class NotchOverlayService : Service() {
     private var connectJob: Job? = null
     private var progressJob: Job? = null
     private var settingsJob: Job? = null
-    private var audioLevelsHeld = false
+    private var screenInteractive: Boolean = true
+    private var screenReceiverRegistered: Boolean = false
 
     private lateinit var overlayManager: NotchOverlayManager
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenInteractive = false
+                    overlayManager.setScreenInteractive(false)
+                    syncProgressTicker()
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    val pm = getSystemService(PowerManager::class.java)
+                    screenInteractive = pm?.isInteractive ?: true
+                    overlayManager.setScreenInteractive(screenInteractive)
+                    if (screenInteractive) {
+                        controller?.let(::syncFromPlayer)
+                    }
+                    syncProgressTicker()
+                }
+            }
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -82,6 +108,9 @@ class NotchOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        val powerManager = getSystemService(PowerManager::class.java)
+        screenInteractive = powerManager?.isInteractive ?: true
+
         overlayManager = NotchOverlayManager(
             serviceContext = this,
             actions = NotchOverlayActions(
@@ -89,15 +118,18 @@ class NotchOverlayService : Service() {
                     val next = !overlayManager.state.value.expanded
                     overlayManager.setExpanded(next)
                     controller?.let(::syncFromPlayer)
+                    syncProgressTicker()
                 },
                 onCollapse = {
                     overlayManager.setExpanded(false)
+                    syncProgressTicker()
                 },
                 onDismiss = {
                     dismissOverlayForSession()
                 },
                 onOpenPlayer = {
                     overlayManager.setExpanded(false)
+                    syncProgressTicker()
                     openFullPlayer()
                 },
                 onTogglePlayPause = {
@@ -113,8 +145,13 @@ class NotchOverlayService : Service() {
                     seekTo(positionMs)
                 },
             ),
+            onVisibilityChanged = {
+                syncProgressTicker()
+            },
         )
+        overlayManager.setScreenInteractive(screenInteractive)
 
+        registerScreenReceiver()
         observeSettingsAndMixState()
         connectToPlaybackService()
     }
@@ -124,7 +161,6 @@ class NotchOverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!shouldRunNow(this)) {
             stopSelf()
-            return START_NOT_STICKY
         }
         return START_NOT_STICKY
     }
@@ -132,20 +168,50 @@ class NotchOverlayService : Service() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         overlayManager.onConfigurationChanged(newConfig)
-        updateAudioLevelsHold()
+        syncProgressTicker()
     }
 
     override fun onDestroy() {
+        unregisterScreenReceiver()
         progressJob?.cancel()
+        progressJob = null
         connectJob?.cancel()
+        connectJob = null
         settingsJob?.cancel()
-        releaseAudioLevels()
-        overlayManager.hide(immediate = true)
+        settingsJob = null
+        overlayManager.release()
         controller?.removeListener(playerListener)
         controller?.release()
         controller = null
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                screenStateReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            screenReceiverRegistered = true
+        }.onFailure { error ->
+            DebugLog.w(TAG, "Failed to register screen state receiver", error)
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        if (!screenReceiverRegistered) return
+        runCatching { unregisterReceiver(screenStateReceiver) }
+            .onFailure { error -> DebugLog.w(TAG, "Failed to unregister screen state receiver", error) }
+        screenReceiverRegistered = false
     }
 
     private fun observeSettingsAndMixState() {
@@ -154,7 +220,8 @@ class NotchOverlayService : Service() {
             launch {
                 AppSettings.ui.collect { ui ->
                     if (!ui.floatingNotchPlayer || !Settings.canDrawOverlays(this@NotchOverlayService)) {
-                        releaseAudioLevels()
+                        progressJob?.cancel()
+                        progressJob = null
                         overlayManager.hide(immediate = false) {
                             sync(applicationContext)
                         }
@@ -188,35 +255,46 @@ class NotchOverlayService : Service() {
             controller = built
             built.addListener(playerListener)
             syncFromPlayer(built)
-            startProgressTicker()
         }
     }
 
-    private fun startProgressTicker() {
-        progressJob?.cancel()
+    /**
+     * Runs a lightweight progress ticker ONLY while the overlay card is expanded, actively playing,
+     * visible on screen, and the display is interactive. Zero timers run when collapsed, paused,
+     * hidden, or when the screen is off.
+     */
+    private fun syncProgressTicker() {
+        val state = overlayManager.state.value
+        val shouldTick = screenInteractive &&
+            overlayManager.isShowing &&
+            state.expanded &&
+            state.isPlaying &&
+            controller != null
+
+        if (!shouldTick) {
+            progressJob?.cancel()
+            progressJob = null
+            return
+        }
+        if (progressJob?.isActive == true) return
+
         progressJob = scope.launch {
-            while (true) {
-                val player = controller
-                if (player != null && overlayManager.isShowing) {
-                    val state = overlayManager.state.value
-                    val mixing = MixState.showing.value?.takeIf { it.index in 0 until player.mediaItemCount }
-                    val pos = (mixing?.positionMs?.invoke() ?: player.currentPosition).coerceAtLeast(0L)
-                    val dur = (mixing?.durationMs?.invoke()?.takeIf { it > 0 } ?: player.duration.takeIf { it > 0 })
-                        ?: state.durationMs
-                    if (pos != state.positionMs || dur != state.durationMs) {
-                        overlayManager.updateState(state.copy(positionMs = pos, durationMs = dur))
-                    }
-                    val intervalMs = when {
-                        state.expanded && state.isPlaying -> 250L
-                        state.expanded -> 600L
-                        state.isPlaying -> 1_000L
-                        else -> 1_500L
-                    }
-                    delay(intervalMs)
-                } else {
-                    delay(500L)
+            while (isActive) {
+                val player = controller ?: break
+                val current = overlayManager.state.value
+                if (!screenInteractive || !overlayManager.isShowing || !current.expanded || !current.isPlaying) {
+                    break
                 }
+                val mixing = MixState.showing.value?.takeIf { it.index in 0 until player.mediaItemCount }
+                val pos = (mixing?.positionMs?.invoke() ?: player.currentPosition).coerceAtLeast(0L)
+                val dur = (mixing?.durationMs?.invoke()?.takeIf { it > 0 } ?: player.duration.takeIf { it > 0 })
+                    ?: current.durationMs
+                if (pos != current.positionMs || dur != current.durationMs) {
+                    overlayManager.updateState(current.copy(positionMs = pos, durationMs = dur))
+                }
+                delay(EXPANDED_PROGRESS_INTERVAL_MS)
             }
+            progressJob = null
         }
     }
 
@@ -229,7 +307,8 @@ class NotchOverlayService : Service() {
             player.playbackState != Player.STATE_IDLE
 
         if (!hasMedia) {
-            releaseAudioLevels()
+            progressJob?.cancel()
+            progressJob = null
             overlayManager.hide(immediate = false) {
                 onNoActiveMedia(applicationContext)
             }
@@ -259,12 +338,12 @@ class NotchOverlayService : Service() {
         )
 
         overlayManager.updateState(nextState)
-        if (shouldRunNow(this) && nextState.hasActiveMedia) {
+        if (shouldRunNow(this) && nextState.hasActiveMedia && screenInteractive) {
             overlayManager.show()
         } else {
             overlayManager.hide()
         }
-        updateAudioLevelsHold()
+        syncProgressTicker()
     }
 
     private fun togglePlayPause() {
@@ -321,26 +400,10 @@ class NotchOverlayService : Service() {
     }
 
     private fun dismissOverlayForSession() {
-        releaseAudioLevels()
+        progressJob?.cancel()
+        progressJob = null
         overlayManager.hide(immediate = false) {
             markDismissedForSession(applicationContext)
-        }
-    }
-
-    private fun updateAudioLevelsHold() {
-        val wantLevels = overlayManager.isShowing && overlayManager.state.value.isPlaying
-        if (wantLevels && !audioLevelsHeld) {
-            AudioLevels.hold()
-            audioLevelsHeld = true
-        } else if (!wantLevels && audioLevelsHeld) {
-            releaseAudioLevels()
-        }
-    }
-
-    private fun releaseAudioLevels() {
-        if (audioLevelsHeld) {
-            AudioLevels.release()
-            audioLevelsHeld = false
         }
     }
 
@@ -350,6 +413,7 @@ class NotchOverlayService : Service() {
 
     companion object {
         private const val TAG = "NotchOverlayService"
+        private const val EXPANDED_PROGRESS_INTERVAL_MS = 500L
 
         private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -441,7 +505,6 @@ class NotchOverlayService : Service() {
         private fun shouldRunNow(context: Context): Boolean {
             val ui = AppSettings.ui.value
             return ui.floatingNotchPlayer &&
-                !ui.vivoOriginIsland &&
                 !appInForeground &&
                 hasActiveMedia &&
                 !dismissedForSession &&

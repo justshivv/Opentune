@@ -571,8 +571,6 @@ data class InterfaceSettings(
     val sidePlayer: Boolean = true,
     /** Dynamic Island-style floating pill over the camera cutout while playing in the background. */
     val floatingNotchPlayer: Boolean = false,
-    /** Native Vivo / iQOO OriginOS Origin Island playback capsule integration. */
-    val vivoOriginIsland: Boolean = false,
     /** Your top songs play behind the Wrapped story; off is its mute button, kept for next time. */
     val wrappedMusic: Boolean = true,
 )

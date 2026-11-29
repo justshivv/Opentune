@@ -61,7 +61,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,7 +88,6 @@ import com.opentune.data.model.CARD_ART_PX
 import com.opentune.data.model.ROW_ART_PX
 import com.opentune.data.model.artworkAt
 import com.opentune.data.settings.AppSettings
-import com.opentune.playback.AudioLevels
 import com.opentune.ui.components.Artwork
 import com.opentune.ui.components.Haptics
 import com.opentune.ui.components.rememberHaptics
@@ -281,6 +279,7 @@ fun NotchPlayerOverlay(
         }
 
         val progress = visibilityProgress.value.coerceIn(0f, 1.08f)
+        if (!visible && progress <= 0.001f) return@PlayerTheme
 
         Box(
             modifier = Modifier
@@ -388,6 +387,7 @@ fun NotchPlayerOverlay(
                         pillHeight = collapsedPillHeight,
                         waveformStart = waveformStart,
                         waveformEnd = waveformEnd,
+                        animateWaveform = visible && state.isPlaying && !reducedMotion,
                         onTap = {
                             haptics.tick()
                             actions.onToggleExpanded()
@@ -398,6 +398,7 @@ fun NotchPlayerOverlay(
                         cutout = cutout,
                         waveformStart = waveformStart,
                         waveformEnd = waveformEnd,
+                        animateWaveform = visible && state.isPlaying && !reducedMotion,
                         reducedMotion = reducedMotion,
                         onTap = {
                             haptics.tick()
@@ -410,6 +411,7 @@ fun NotchPlayerOverlay(
                         cutout = cutout,
                         accent = waveformStart,
                         secondaryAccent = waveformEnd,
+                        animateWaveform = visible && state.isPlaying && !reducedMotion,
                         reducedMotion = reducedMotion,
                         haptics = haptics,
                         actions = actions,
@@ -427,6 +429,7 @@ private fun CollapsedNotchPill(
     pillHeight: Dp,
     waveformStart: Color,
     waveformEnd: Color,
+    animateWaveform: Boolean,
     onTap: () -> Unit,
 ) {
     val thumbSize: Dp = (pillHeight - 10.dp).coerceIn(22.dp, 28.dp)
@@ -486,9 +489,10 @@ private fun CollapsedNotchPill(
                 label = "pillStatusIndicator",
             ) { playing ->
                 if (playing) {
-                    LiveEqualizerBars(
+                    StateDrivenWaveformBars(
                         accent = waveformStart,
                         secondaryAccent = waveformEnd,
+                        animate = animateWaveform,
                         modifier = Modifier.size(width = 24.dp, height = 16.dp),
                     )
                 } else {
@@ -514,6 +518,7 @@ private fun TrackPeekBanner(
     cutout: CutoutGeometry,
     waveformStart: Color,
     waveformEnd: Color,
+    animateWaveform: Boolean,
     reducedMotion: Boolean,
     onTap: () -> Unit,
 ) {
@@ -608,9 +613,10 @@ private fun TrackPeekBanner(
         Spacer(modifier = Modifier.width(10.dp))
 
         if (state.isPlaying) {
-            LiveEqualizerBars(
+            StateDrivenWaveformBars(
                 accent = waveformStart,
                 secondaryAccent = waveformEnd,
+                animate = animateWaveform,
                 modifier = Modifier.size(width = 24.dp, height = 16.dp),
             )
         } else {
@@ -630,6 +636,7 @@ private fun ExpandedNotchCard(
     cutout: CutoutGeometry,
     accent: Color,
     secondaryAccent: Color,
+    animateWaveform: Boolean,
     reducedMotion: Boolean,
     haptics: Haptics,
     actions: NotchOverlayActions,
@@ -769,9 +776,10 @@ private fun ExpandedNotchCard(
             Spacer(modifier = Modifier.width(8.dp))
 
             if (state.isPlaying) {
-                LiveEqualizerBars(
+                StateDrivenWaveformBars(
                     accent = accent,
                     secondaryAccent = secondaryAccent,
+                    animate = animateWaveform,
                     modifier = Modifier
                         .padding(end = 2.dp)
                         .size(width = 24.dp, height = 16.dp),
@@ -1051,44 +1059,31 @@ private fun NotchSeekBar(
 }
 
 /**
- * 5-bar live audio equalizer that follows OpenTune's real-time [AudioLevels] when audio passes
- * through the DSP pipeline and smoothly falls back to harmonic motion on offload/bit-perfect paths.
+ * Lightweight state-driven 5-bar playback indicator. Runs an infinite Compose phase only while
+ * [animate] is true (playing, visible, and reduced-motion disabled); when paused or hidden, no
+ * animation frames or background audio polling occur.
  */
 @Composable
-private fun LiveEqualizerBars(
+private fun StateDrivenWaveformBars(
     accent: Color,
     secondaryAccent: Color,
+    animate: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val transition = rememberInfiniteTransition(label = "notchEqualizer")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "eqPhase",
-    )
-
-    var audioEnergy by remember { mutableFloatStateOf(0f) }
-    var bassEnergy by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            withFrameNanos { nowNs ->
-                val sample = AudioLevels.at(nowNs)
-                if (sample != null) {
-                    val targetLevel = (sample.level * 2.4f).coerceIn(0f, 1f)
-                    val targetBass = (sample.bass * 2.8f).coerceIn(0f, 1f)
-                    audioEnergy += (targetLevel - audioEnergy) * 0.35f
-                    bassEnergy += (targetBass - bassEnergy) * 0.4f
-                } else {
-                    audioEnergy *= 0.85f
-                    bassEnergy *= 0.85f
-                }
-            }
-        }
+    val phase = if (animate) {
+        val transition = rememberInfiniteTransition(label = "notchWaveform")
+        val animated by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "waveformPhase",
+        )
+        animated
+    } else {
+        0f
     }
 
     Canvas(modifier = modifier) {
@@ -1098,23 +1093,17 @@ private fun LiveEqualizerBars(
         val gap = if (barCount > 1) (size.width - totalBarsWidth) / (barCount - 1) else 0f
         val maxSegmentLength = (size.height - barWidth).coerceAtLeast(0f)
         val centerY = size.height / 2f
-        val liveDriven = audioEnergy > 0.04f
         val envelope = floatArrayOf(0.46f, 0.78f, 1.00f, 0.76f, 0.42f)
         val phaseOffsets = floatArrayOf(0.0f, 1.15f, 2.35f, 3.55f, 4.85f)
         val speedMultipliers = floatArrayOf(1.0f, 1.24f, 0.92f, 1.18f, 1.36f)
 
         for (i in 0 until barCount) {
-            val wave = ((sin(phase * speedMultipliers[i] + phaseOffsets[i]) + 1f) * 0.5f)
-            val shaped = if (liveDriven) {
-                val bandEnergy = when (i) {
-                    1, 2 -> (bassEnergy * 0.65f + audioEnergy * 0.35f)
-                    else -> audioEnergy
-                }
-                val amplitude = (bandEnergy * 0.72f + wave * 0.28f).coerceIn(0f, 1f)
-                (envelope[i] * (0.14f + 0.86f * amplitude)).coerceIn(0f, 1f)
-            } else {
+            val shaped = if (animate) {
+                val wave = ((sin(phase * speedMultipliers[i] + phaseOffsets[i]) + 1f) * 0.5f)
                 val base = if (i == 2) 0.34f else if (i == 1 || i == 3) 0.20f else 0.0f
                 (envelope[i] * (base + (1f - base) * wave)).coerceIn(0f, 1f)
+            } else {
+                envelope[i] * 0.72f
             }
 
             val segmentLength = maxSegmentLength * shaped
