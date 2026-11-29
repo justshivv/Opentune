@@ -77,7 +77,10 @@ class PrecisionAudioSink(
 
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         val format = audioSinkConfig.format
+        // A buffer still being written is never left behind here: handleBuffer doesn't let the
+        // decoder's buffer go (so no new format can come) until all of it is written.
         pending = null
+        forwarded = null
         precise = readable(format)
         if (!precise) {
             super.configure(audioSinkConfig)
@@ -111,6 +114,16 @@ class PrecisionAudioSink(
         return b.build()
     }
 
+    /**
+     * The real sink holds a buffer it took only part of until it's handed that same buffer again
+     * (it checks, and throws otherwise). So a buffer is finished the way it was started: the
+     * decoder's own buffer, passed on untouched, is passed on again untouched; one made here
+     * waits in [pending], and the decoder's buffer it came from isn't let go of until it's all
+     * written, so nothing (a new format, the next buffer) comes in while the real sink holds it.
+     * Whether the effects are needed (a bass swap starting or ending, an equalizer turned on) is
+     * only looked at between buffers: a mix's bass swap turned them on halfway through one,
+     * the real sink was handed a different buffer, and the player stopped with an error.
+     */
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
         if (!precise) return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         // What was made last time goes first; new input waits until it has.
@@ -118,7 +131,19 @@ class PrecisionAudioSink(
             if (!super.handleBuffer(p, pendingTimeUs, 1)) return false
             pending = null
         }
+        // The decoder's buffer, part written untouched: the rest of it goes the same way.
+        if (forwarded != null) {
+            if (buffer === forwarded) {
+                if (!super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)) return false
+                forwarded = null
+                return true
+            }
+            // A different buffer means the real sink was flushed of the last one.
+            forwarded = null
+        }
         if (!buffer.hasRemaining()) return true
+        // Each buffer is read once, as it first comes: handed back while the output is full,
+        // it was counted again each time, and a moment's quiet read as three times as long.
         // The levels are tracked here, on the decoder's own samples, before
         // the effects or the untouched pass alike, and stamped with where in
         // the song they'll be heard.
@@ -128,14 +153,20 @@ class PrecisionAudioSink(
         // never counted, and a mix never heard a song's ending go silent.
         if (dsp.meter) dsp.measure(buffer, inputEncoding, channels)
         if (untouched()) {
-            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            if (super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)) return true
+            forwarded = buffer
+            return false
         }
         val made = process(buffer)
         pending = made
         pendingTimeUs = presentationTimeUs
-        if (super.handleBuffer(made, presentationTimeUs, 1)) pending = null
+        if (!super.handleBuffer(made, presentationTimeUs, 1)) return false
+        pending = null
         return true
     }
+
+    /** The decoder's buffer, passed on untouched, that the real sink has taken only part of. */
+    private var forwarded: ByteBuffer? = null
 
     /** The effects are off and the output is the decoder's own format: nothing to do to the samples. */
     private fun untouched(): Boolean =
@@ -241,6 +272,7 @@ class PrecisionAudioSink(
 
     override fun flush() {
         pending = null
+        forwarded = null
         awaitingAnchor = true
         skippedUs = 0L
         if (meterLevels) com.opentune.playback.AudioLevels.flush()
@@ -250,6 +282,7 @@ class PrecisionAudioSink(
 
     override fun reset() {
         pending = null
+        forwarded = null
         precise = false
         awaitingAnchor = true
         skippedUs = 0L

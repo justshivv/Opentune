@@ -110,15 +110,117 @@ class PrecisionAudioSinkTest {
         sink.configure(config(C.ENCODING_PCM_16BIT))
         d.accepting = false
         val first = pcm(8) { repeat(4) { putShort(1000) } }
-        assertTrue(sink.handleBuffer(first, 0, 1))
+        // Made, but not written: the decoder's buffer isn't let go of until it is.
+        assertFalse(sink.handleBuffer(first, 0, 1))
         assertTrue(sink.hasPendingData())
-        val second = pcm(8) { repeat(4) { putShort(2000) } }
-        assertFalse(sink.handleBuffer(second, 100, 1))
-        assertEquals(8, second.remaining())
+        assertFalse(sink.handleBuffer(first, 0, 1))
         d.accepting = true
+        assertTrue(sink.handleBuffer(first, 0, 1))
+        val second = pcm(8) { repeat(4) { putShort(2000) } }
         assertTrue(sink.handleBuffer(second, 100, 1))
         assertEquals(2, d.received.size)
         assertTrue(shorts(d.received[0]).all { it in 498..502 })
         assertTrue(shorts(d.received[1]).all { it in 998..1002 })
+    }
+
+    /**
+     * Like the real sink (DefaultAudioSink): it writes only so much at a time, and while it holds
+     * part of a buffer it must be handed that same buffer again, or it throws.
+     */
+    private class Strict(val room: () -> Int) {
+        var held: ByteBuffer? = null
+        val written = java.io.ByteArrayOutputStream()
+        val handed = mutableListOf<ByteBuffer>()
+
+        val sink: AudioSink = Proxy.newProxyInstance(AudioSink::class.java.classLoader, arrayOf(AudioSink::class.java)) { _, m, args ->
+            when (m.name) {
+                "getFormatSupport" -> AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+                "handleBuffer" -> {
+                    val b = args[0] as ByteBuffer
+                    require(held == null || b === held) { "handed a different buffer while one is held" }
+                    handed += b
+                    val n = minOf(room(), b.remaining())
+                    written.write(ByteArray(n).also { b.get(it) })
+                    if (b.hasRemaining()) { held = b; false } else { held = null; true }
+                }
+                "flush", "reset" -> { held = null; null }
+                "isEnded", "hasPendingData", "supportsFormat" -> false
+                else -> if (m.returnType == java.lang.Boolean.TYPE) false else if (m.returnType == java.lang.Long.TYPE) 0L else if (m.returnType == Integer.TYPE) 0 else null
+            }
+        } as AudioSink
+    }
+
+    /** Hands [buffer] over again and again, as the renderer does, until it's taken; how many tries it took. */
+    private fun feed(sink: PrecisionAudioSink, buffer: ByteBuffer, timeUs: Long, between: () -> Unit = {}): Int {
+        var tries = 1
+        while (!sink.handleBuffer(buffer, timeUs, 1)) { tries++; between(); check(tries < 10_000) }
+        return tries
+    }
+
+    private fun floats(bytes: Int) = pcm(bytes) { while (hasRemaining()) putFloat(0.25f) }
+
+    @Test fun aBassSwapStartingHalfWayThroughABufferWaitsForTheNextOne() {
+        // Float in, float out, nothing on: the decoder's buffers go through untouched.
+        val strict = Strict { 64 }
+        val dsp = DspAudioProcessor()
+        val sink = PrecisionAudioSink(strict.sink, dsp, floatWanted = { true })
+        sink.configure(config(C.ENCODING_PCM_FLOAT))
+        val first = floats(1_024)
+        // Part of it written, then a mix's bass swap turns the effects on: the rest still goes as it began.
+        assertFalse(sink.handleBuffer(first, 0, 1))
+        dsp.bassGain = 0.5f
+        feed(sink, first, 0)
+        assertTrue(strict.handed.all { it === first })
+        // The next buffer goes through the effects, and is written whole before another comes.
+        val second = floats(1_024)
+        assertTrue(feed(sink, second, 5_333) > 1)
+        assertTrue(strict.handed.last() !== second)
+        assertEquals(2_048, strict.written.size())
+    }
+
+    @Test fun aBassSwapEndingHalfWayThroughABufferFinishesWhatWasMadeFirst() {
+        val strict = Strict { 64 }
+        val dsp = DspAudioProcessor().apply { bassGain = 0.5f }
+        val sink = PrecisionAudioSink(strict.sink, dsp, floatWanted = { true })
+        sink.configure(config(C.ENCODING_PCM_FLOAT))
+        val first = floats(1_024)
+        assertFalse(sink.handleBuffer(first, 0, 1))
+        // The swap is over before what was made of it is written.
+        dsp.bassGain = 1f
+        feed(sink, first, 0)
+        val made = strict.handed.first()
+        assertTrue(made !== first)
+        assertTrue(strict.handed.all { it === made })
+        // Untouched again once the swap has glided away and a new buffer comes.
+        repeat(40) { feed(sink, floats(1_024), 0) }
+        val last = floats(1_024)
+        feed(sink, last, 0)
+        assertSame(last, strict.handed.last())
+    }
+
+    @Test fun effectsSwitchedOnAndOffAtRandomNeverHandTheSinkAnotherBuffer() {
+        val rnd = java.util.Random(7)
+        val strict = Strict { 16 * (1 + rnd.nextInt(40)) }
+        val dsp = DspAudioProcessor()
+        val sink = PrecisionAudioSink(strict.sink, dsp, floatWanted = { true })
+        sink.configure(config(C.ENCODING_PCM_FLOAT))
+        var bytes = 0
+        repeat(300) { k ->
+            val b = floats(8 * (16 + rnd.nextInt(200)))
+            bytes += b.remaining()
+            feed(sink, b, k * 1_000L) { if (rnd.nextInt(3) == 0) dsp.bassGain = if (rnd.nextBoolean()) 1f else 0.3f }
+        }
+        assertEquals(bytes, strict.written.size())
+    }
+
+    @Test fun aBufferHandedBackWhileTheOutputIsFullIsMeteredOnce() {
+        val strict = Strict { 64 }
+        val dsp = DspAudioProcessor().apply { meter = true }
+        val sink = PrecisionAudioSink(strict.sink, dsp, floatWanted = { true })
+        sink.configure(config(C.ENCODING_PCM_FLOAT))
+        // 100 ms of silence at 48 kHz, stereo, in one buffer, written 8 frames at a time.
+        val silence = pcm(4_800 * 2 * 4) { while (hasRemaining()) putFloat(0f) }
+        assertTrue(feed(sink, silence, 0) > 100)
+        assertEquals(4_800L, dsp.silentFrames)
     }
 }
