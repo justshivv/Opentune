@@ -630,6 +630,19 @@ fun AppRoot(vm: PlayerViewModel) {
 
     LaunchedEffect(Unit) { com.opentune.ui.components.Opening.played = true }
 
+    // Every page's account button opens the account menu, which leads here.
+    val accountMenu = remember(nav) {
+        com.opentune.ui.components.AccountMenuNav(
+            addAccount = { pages.open("login") },
+            manageAccounts = { pages.open("settings?page=account") },
+            settings = { pages.open("settings") },
+        )
+    }
+    // The tab pages' top-right pill (their own buttons and the account), held by the shell so it
+    // stays put as the tabs change; each tab's root page says which buttons go in it.
+    val tabPills = remember { com.opentune.ui.components.TabPillRegistry() }
+    val onTabRoot = dockTabs.any { it.route == route }
+
     // Back on the first page while music plays: the app shrinks up into a pill at the
     // top, towards the notification's player, and goes to the background. Coming
     // back finds it full size again.
@@ -705,15 +718,12 @@ fun AppRoot(vm: PlayerViewModel) {
                 // Glass inside the pages is part of the layer the chrome blurs, so it
                 // can't blur that layer itself: it's filled, unless a page records
                 // its own content for an overlay (GlassPage).
-                // Every page's account button opens the account menu, which leads here.
-                val accountMenu = remember(nav) {
-                    com.opentune.ui.components.AccountMenuNav(
-                        addAccount = { pages.open("login") },
-                        manageAccounts = { pages.open("settings?page=account") },
-                        settings = { pages.open("settings") },
-                    )
-                }
-                CompositionLocalProvider(LocalHazeState provides null, com.opentune.ui.components.LocalAccountMenu provides accountMenu) {
+                CompositionLocalProvider(
+                    LocalHazeState provides null,
+                    com.opentune.ui.components.LocalAccountMenu provides accountMenu,
+                    // The tab pages put their buttons in the pill drawn over them below.
+                    com.opentune.ui.components.LocalTabPill provides tabPills,
+                ) {
                     // Round the pages, so an album or playlist page can grow out of its cover.
                     androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) {
                     CompositionLocalProvider(com.opentune.ui.components.LocalSharedPages provides this, LocalPageBleed provides pageBleed) {
@@ -1007,6 +1017,23 @@ fun AppRoot(vm: PlayerViewModel) {
             // every page, the status bar's too except on GlassPage pages,
             // which draw their own inside the page (see GlassPage).
             if (chromeRoute) com.opentune.ui.theme.SystemBarBackdrops(top = route != "liked" && route != "playlist/{id}" && route != "collection/{id}", bottom = true)
+
+            // The tab pill, top right of the page's box and over the pages, outside the recorded
+            // layer so its glass can sample them as they scroll under it. On a tab's root only:
+            // a page of its own (an album, Settings) has its own top bar, and the pill fades away.
+            if (chromeVisible) CompositionLocalProvider(
+                LocalBackdrop provides backdrop.takeIf { sampled },
+                com.opentune.ui.components.LocalAccountMenu provides accountMenu,
+            ) {
+                com.opentune.ui.components.TabPillBar(
+                    tabPills,
+                    page = entry?.id,
+                    visible = onTabRoot,
+                    onOpenSettings = { pages.open("settings") },
+                    reduceMotion = chromeUi.reduceAnimation,
+                    modifier = Modifier.pageBleedPadding(pageBleed),
+                )
+            }
 
             // Floating chrome: the mini player above the nav pill and search button.
             // It sits outside the recorded layer, so its Liquid Glass can sample it.

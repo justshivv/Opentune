@@ -143,6 +143,8 @@ fun PodcastsScreen(contentPadding: PaddingValues, actions: SongActions, onOpenSh
     }
 
     val refreshing by loader.refreshing.collectAsState()
+    // Only the account in the tab pill: no buttons of the page's own.
+    val pill = com.opentune.ui.components.rememberTabPill()
     com.opentune.ui.components.MarkRefreshBox(
         isRefreshing = refreshing,
         onRefresh = { refreshGeneration++; attempt++; loader.reload(keepContent = true) },
@@ -157,7 +159,7 @@ fun PodcastsScreen(contentPadding: PaddingValues, actions: SongActions, onOpenSh
         val poster = com.opentune.ui.components.posterLayout()
         val booksStarted by com.opentune.data.audiobooks.Audiobooks.progress.collectAsState()
         LazyColumn(contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
-            item { PageHeader(com.opentune.ui.theme.tr("Podcasts"), actions = onOpenSettings?.let { open -> { com.opentune.ui.components.GlassPill { com.opentune.ui.components.AccountButton(open, plain = true) } } }) }
+            item { PageHeader(com.opentune.ui.theme.tr("Podcasts"), actions = onOpenSettings?.let { open -> { com.opentune.ui.components.TabPillSlot(pill, open, buttons = 0) } }) }
             if (onOpenLibrary != null || onOpenAudiobooks != null) item(key = "entries") {
                 // Library's lead tiles: the podcast library and Audiobooks side by side, each with
                 // its mark, the covers of what's in it, its name and a count.

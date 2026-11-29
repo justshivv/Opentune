@@ -386,6 +386,17 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
         (pinned + shownRows.filter { it !in pinned }.sortedByDescending { it.plays }).take(5)
     }
 
+    // History and the account side by side in the tab pill. On the playlists, smart and Spotify
+    // faces it sorts instead, as on their old pages; the button crossfades as the face changes.
+    val tabPill = com.opentune.ui.components.rememberTabPill(key = if (tab == 1 || tab == 3 || tab == 4) "sort" else "history") {
+        when (tab) {
+            1 -> SortPill(playlistsOrder, playlistsSorting, { playlistsSorting = it }, { playlistsOrder = it })
+            3 -> SmartSortPill(smartOrder, smartSorting, { smartSorting = it }, { smartOrder = it })
+            4 -> SortPill(spotifyOrder, spotifySorting, { spotifySorting = it }, { spotifyOrder = it })
+            else -> IconButton(onClick = nav.history) { Icon(ImageVector.vectorResource(AppIcons.History), "Listening history") }
+        }
+    }
+
     // One row above the swiping faces: the faces' pills in a glass capsule on the left, the actions in theirs on the right.
     val header: @Composable () -> Unit = {
         Row(
@@ -417,17 +428,8 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                 })
             }
             Spacer(Modifier.width(10.dp))
-            // History and the account side by side in one glass pill.
-            com.opentune.ui.components.GlassPill {
-                // On the playlists, smart and Spotify faces the pill sorts instead, as on their old pages.
-                when (tab) {
-                    1 -> SortPill(playlistsOrder, playlistsSorting, { playlistsSorting = it }, { playlistsOrder = it })
-                    3 -> SmartSortPill(smartOrder, smartSorting, { smartSorting = it }, { smartOrder = it })
-                    4 -> SortPill(spotifyOrder, spotifySorting, { spotifySorting = it }, { spotifyOrder = it })
-                    else -> IconButton(onClick = nav.history) { Icon(ImageVector.vectorResource(AppIcons.History), "Listening history") }
-                }
-                com.opentune.ui.components.AccountButton(nav.settings, plain = true)
-            }
+            // History (or sorting) and the account: the tab pill's room.
+            com.opentune.ui.components.TabPillSlot(tabPill, nav.settings, buttons = 1)
         }
     }
 

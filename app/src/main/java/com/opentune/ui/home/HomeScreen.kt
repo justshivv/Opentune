@@ -327,6 +327,14 @@ fun HomeScreen(
     // One or two of the big cards below move their cover while the page sits still.
     val covers = rememberMovingCovers(LocalLayoutDirection.current == LayoutDirection.Rtl, covered)
     val listState = rememberLazyListState()
+    // The recogniser goes in the tab pill, before the account (whose button brings its own menu and update dot).
+    val tabPill = com.opentune.ui.components.rememberTabPill {
+        if (onRecognize != null) {
+            IconButton(onClick = onRecognize) {
+                Icon(ImageVector.vectorResource(AppIcons.GraphicEq), "Name a song playing nearby")
+            }
+        }
+    }
     LaunchedEffect(listState, covers) {
         snapshotFlow { listState.isScrollInProgress }.collect { covers.pageScrolling = it }
     }
@@ -417,16 +425,9 @@ fun HomeScreen(
                                 Text(com.opentune.ui.theme.tr(greeting), style = MaterialTheme.typography.displaySmall, maxLines = 2)
                             }
                         }
-                        // The recogniser and the account share the pages' top-right pill;
-                        // the account button inside it brings its own menu and update dot.
-                        com.opentune.ui.components.GlassPill {
-                            if (onRecognize != null) {
-                                IconButton(onClick = onRecognize) {
-                                    Icon(ImageVector.vectorResource(AppIcons.GraphicEq), "Name a song playing nearby")
-                                }
-                            }
-                            com.opentune.ui.components.AccountButton(onOpenSettings, plain = true)
-                        }
+                        // The recogniser and the account share the tab pages' top-right pill, which
+                        // the app holds still over the pages; its room is kept here.
+                        com.opentune.ui.components.TabPillSlot(tabPill, onOpenSettings, buttons = if (onRecognize != null) 1 else 0)
                     }
                 }
             }
