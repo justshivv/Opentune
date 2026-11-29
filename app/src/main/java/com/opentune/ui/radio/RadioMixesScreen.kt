@@ -56,7 +56,6 @@ import com.opentune.data.model.CARD_ART_PX
 import com.opentune.data.model.ShelfItem
 import com.opentune.data.model.artworkAt
 import com.opentune.ui.cardMenu
-import com.opentune.ui.components.AccountButton
 import com.opentune.ui.components.Artwork
 import com.opentune.ui.components.ErrorState
 import com.opentune.ui.components.ItemCard
@@ -121,6 +120,8 @@ internal fun RadioMixesPage(
     LaunchedEffect(list) {
         com.opentune.ui.TabEvents.reselected.collect { if (it == RADIO_ROUTE) list.animateScrollToItem(0) }
     }
+    // Only the account in the tab pill: no buttons of the page's own.
+    val pill = com.opentune.ui.components.rememberTabPill()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val side = 16.dp
         val gap = 12.dp
@@ -129,7 +130,7 @@ internal fun RadioMixesPage(
         val cardWidth = (maxWidth - side * 2 - gap * 2) / 2.4f
         LazyColumn(state = list, contentPadding = contentPadding, modifier = Modifier.fillMaxSize().testTag("radio-mixes")) {
             item(key = "header") {
-                PageHeader(com.opentune.ui.theme.tr("Radio"), actions = { com.opentune.ui.components.GlassPill { AccountButton(onOpenSettings, plain = true) } })
+                PageHeader(com.opentune.ui.theme.tr("Radio"), actions = { com.opentune.ui.components.TabPillSlot(pill, onOpenSettings, buttons = 0) })
             }
             val shown = page
             item(key = "tiles") {

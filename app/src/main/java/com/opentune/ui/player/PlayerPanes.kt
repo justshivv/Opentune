@@ -20,6 +20,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -129,6 +130,8 @@ fun QueuePane(
     shuffled: Boolean = false,
     /** Apple Music's words for what comes after the queue. */
     appleWords: Boolean = false,
+    /** Empties Up Next, the song playing keeps on. */
+    onClearUpNext: () -> Unit = {},
 ) {
     // A song started on its own carries on with its radio even with AutoPlay off (see PlaybackService.radioWanted).
     val autoplay = AppSettings.playback.collectAsState().value.autoplay ||
@@ -162,6 +165,50 @@ fun QueuePane(
     var settlingKey by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
     val canDrag = !shuffle
+    // The held row passes over whole rows as its offset grows: each one it passes trades places with it.
+    fun stepThrough(index: Int) {
+        val at = order.indexOf(index)
+        if (at < 0) return
+        val steps = (dragOffset / rowPx).roundToInt()
+        val target = (at + steps).coerceIn(0, order.lastIndex)
+        if (target != at) {
+            order.add(target, order.removeAt(at))
+            dragOffset -= (target - at) * rowPx
+            haptics.tick()
+        }
+    }
+    // A row held near the top or bottom of a long queue scrolls the list, faster the closer it
+    // is to the edge. The row moves with the content as it scrolls, so it is carried back by the
+    // same amount and stays under the finger, passing rows as the list goes by beneath it.
+    val edgePx = with(LocalDensity.current) { QUEUE_ROW.toPx() * 1.2f }
+    val maxSpeed = with(LocalDensity.current) { 1400.dp.toPx() }
+    LaunchedEffect(dragging) {
+        val held = dragging ?: return@LaunchedEffect
+        val key = "q" + rowKeys.getOrElse(held) { "$held" }
+        var last = 0L
+        while (dragging == held) {
+            val now = androidx.compose.runtime.withFrameNanos { it }
+            val dt = if (last == 0L) 0f else ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
+            last = now
+            val info = list.layoutInfo
+            val row = info.visibleItemsInfo.firstOrNull { it.key == key } ?: continue
+            val top = row.offset + dragOffset
+            val bottom = top + row.size
+            val start = info.viewportStartOffset.toFloat()
+            val end = info.viewportEndOffset.toFloat()
+            val speed = when {
+                top < start + edgePx -> -maxSpeed * ((start + edgePx - top) / edgePx).coerceIn(0f, 1f)
+                bottom > end - edgePx -> maxSpeed * ((bottom - (end - edgePx)) / edgePx).coerceIn(0f, 1f)
+                else -> 0f
+            }
+            if (speed == 0f || dt == 0f) continue
+            val moved = list.scrollBy(speed * dt)
+            if (moved != 0f) {
+                dragOffset += moved
+                stepThrough(held)
+            }
+        }
+    }
 
     // The songs already played (before the current one in the queue, and not still to come),
     // folded away under one row: open it to see them, tap one to play it again.
@@ -208,7 +255,7 @@ fun QueuePane(
         item(key = "autoplay") {
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(ImageVector.vectorResource(AppIcons.AllInclusive), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurface)
-                Column(Modifier.padding(start = 14.dp)) {
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     Text(if (appleWords && autoplay && !shuffle && !shuffled && !smartShuffle) "AutoPlay" else "Up next",
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
@@ -224,6 +271,13 @@ fun QueuePane(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                QueueMenu(
+                    songs = remember(queue, currentIndex, upNext) {
+                        (listOf(currentIndex) + upNext).mapNotNull { queue.getOrNull(it) }.filter { keepsInPlaylist(it.videoId) }
+                    },
+                    canClear = upNext.isNotEmpty(),
+                    onClear = onClearUpNext,
+                )
             }
         }
         itemsIndexed(order, key = { _, index -> "q" + rowKeys.getOrElse(index) { "$index" } }) { pos, index ->
@@ -286,14 +340,7 @@ fun QueuePane(
                             ) { change, amount ->
                                 change.consume()
                                 dragOffset += amount.y
-                                val at = order.indexOf(index)
-                                val steps = (dragOffset / rowPx).roundToInt()
-                                val target = (at + steps).coerceIn(0, order.lastIndex)
-                                if (target != at) {
-                                    order.add(target, order.removeAt(at))
-                                    dragOffset -= (target - at) * rowPx
-                                    haptics.tick()
-                                }
+                                stepThrough(index)
                             }
                         },
                     ),
@@ -319,6 +366,46 @@ internal fun queueDragMove(started: List<Int>, from: Int, to: Int, upNext: List<
     val onto = started.getOrNull(to) ?: return null
     if (moved == onto || moved !in upNext || onto !in upNext) return null
     return moved to onto
+}
+
+/**
+ * Whether a song in the queue can go into a playlist: a radio station, a podcast episode or an
+ * audiobook chapter can't. Songs on this phone or your own server can, in a playlist here.
+ */
+internal fun keepsInPlaylist(id: String): Boolean =
+    !id.startsWith("pod:") && !id.startsWith("book:") && !com.opentune.data.radio.Radio.isRadio(id)
+
+/**
+ * The queue's ⋯ menu: save the song playing and everything after it as a playlist, or clear Up
+ * next. Clearing is for this device's own queue only, so it's left out while controlling another.
+ */
+@Composable
+private fun QueueMenu(songs: List<Song>, canClear: Boolean, onClear: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf<List<Song>?>(null) }
+    val remote by com.opentune.data.connect.Connect.controlling.collectAsState()
+    val clearable = canClear && remote == null
+    if (songs.isEmpty() && !clearable) return
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(ImageVector.vectorResource(AppIcons.MoreVert), com.opentune.ui.theme.tr("Queue options"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.material3.DropdownMenu(open, { open = false }, shape = RoundedCornerShape(20.dp)) {
+            if (songs.isNotEmpty()) androidx.compose.material3.DropdownMenuItem(
+                text = { Text(com.opentune.ui.theme.tr("Save queue as playlist")) },
+                leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.PlaylistAdd), null) },
+                onClick = { open = false; saving = songs },
+            )
+            if (clearable) androidx.compose.material3.DropdownMenuItem(
+                text = { Text(com.opentune.ui.theme.tr("Clear Up next")) },
+                leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.DeleteSweep), null) },
+                onClick = { open = false; onClear() },
+            )
+        }
+    }
+    saving?.let { these ->
+        com.opentune.ui.components.AddAllToPlaylistDialog(these, onDismiss = { saving = null }, onDone = { saving = null })
+    }
 }
 
 @Composable

@@ -43,7 +43,7 @@ fun rememberArtworkSeed(url: String?, keepLast: Boolean = false): Color? {
     LaunchedEffect(url) {
         if (url == null) { seed = null; return@LaunchedEffect }
         if (seedCache.containsKey(url)) { seed = cached(); return@LaunchedEffect }
-        val argb = extractSeed(context, url)
+        val argb = seedReader(context, url)
         seedCache[url] = argb ?: NO_COLOR
         seed = argb?.let(::Color)
     }
@@ -60,6 +60,10 @@ private suspend fun smallArtwork(context: Context, url: String): android.graphic
     val result = context.imageLoader.execute(request) as? SuccessResult ?: return null
     return runCatching { result.image.toBitmap() }.getOrNull()
 }
+
+/** Reads a cover's seed colour: [extractSeed], or a slow stand-in in tests. */
+@androidx.annotation.VisibleForTesting
+internal var seedReader: suspend (Context, String) -> Int? = { context, url -> extractSeed(context, url) }
 
 private suspend fun extractSeed(context: Context, url: String): Int? {
     val bitmap = smallArtwork(context, url) ?: return null

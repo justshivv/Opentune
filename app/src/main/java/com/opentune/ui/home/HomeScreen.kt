@@ -328,6 +328,14 @@ fun HomeScreen(
     // One or two of the big cards below move their cover while the page sits still.
     val covers = rememberMovingCovers(LocalLayoutDirection.current == LayoutDirection.Rtl, covered)
     val listState = rememberLazyListState()
+    // The recogniser goes in the tab pill, before the account (whose button brings its own menu and update dot).
+    val tabPill = com.opentune.ui.components.rememberTabPill {
+        if (onRecognize != null) {
+            IconButton(onClick = onRecognize) {
+                Icon(ImageVector.vectorResource(AppIcons.GraphicEq), "Name a song playing nearby")
+            }
+        }
+    }
     LaunchedEffect(listState, covers) {
         snapshotFlow { listState.isScrollInProgress }.collect { covers.pageScrolling = it }
     }
@@ -418,16 +426,9 @@ fun HomeScreen(
                                 Text(com.opentune.ui.theme.tr(greeting), style = MaterialTheme.typography.displaySmall, maxLines = 2)
                             }
                         }
-                        // The recogniser and the account share the pages' top-right pill;
-                        // the account button inside it brings its own menu and update dot.
-                        com.opentune.ui.components.GlassPill {
-                            if (onRecognize != null) {
-                                IconButton(onClick = onRecognize) {
-                                    Icon(ImageVector.vectorResource(AppIcons.GraphicEq), "Name a song playing nearby")
-                                }
-                            }
-                            com.opentune.ui.components.AccountButton(onOpenSettings, plain = true)
-                        }
+                        // The recogniser and the account share the tab pages' top-right pill, which
+                        // the app holds still over the pages; its room is kept here.
+                        com.opentune.ui.components.TabPillSlot(tabPill, onOpenSettings, buttons = if (onRecognize != null) 1 else 0)
                     }
                 }
             }
@@ -460,9 +461,12 @@ fun HomeScreen(
                 }
                 val title = runtime.title("quick-picks", "Quick picks")
                 val picks = freshPicks ?: feed.quickPicks
-                if ((refreshing || picksPending) && freshPicks == null) SongRowPlaceholder()
-                else if (picks != null) QuickPicks(picks.copy(title = title, subtitle = ""), onItemClick, historyAction)
-                else SectionHeader(title, action = historyAction)
+                // Quick picks sits at Home's top: no Poster hairline above it.
+                // A loading row only when there's nothing to show yet: the picks on hand stay up
+                // while Home refreshes behind them (on opening, after a listen, on a pull).
+                if (picks == null && (refreshing || picksPending)) SongRowPlaceholder()
+                else if (picks != null) QuickPicks(picks.copy(title = title, subtitle = ""), onItemClick, historyAction, rule = false)
+                else SectionHeader(title, action = historyAction, rule = false)
             }
             order.forEach { id ->
                 when {
@@ -522,7 +526,7 @@ fun HomeScreen(
 @Composable
 private fun Recents(songs: List<Song>, asGrid: Boolean, actions: SongActions, onToggleLayout: () -> Unit) {
     Column {
-        SectionHeader("Recents", action = {
+        SectionHeader("Recents", rule = false, action = {
             IconButton(onClick = onToggleLayout) {
                 Icon(
                     if (asGrid) ImageVector.vectorResource(AppIcons.ViewList) else ImageVector.vectorResource(AppIcons.GridView),
@@ -681,9 +685,9 @@ fun HomeShelfView(
 
 /** A shelf of single tracks, laid out four rows deep like YouTube Music's quick picks. */
 @Composable
-private fun QuickPicks(shelf: HomeShelf, onItemClick: (ShelfItem) -> Unit, action: (@Composable () -> Unit)? = null) {
+private fun QuickPicks(shelf: HomeShelf, onItemClick: (ShelfItem) -> Unit, action: (@Composable () -> Unit)? = null, rule: Boolean = true) {
     Column {
-        SectionHeader(shelf.title, subtitle = shelf.subtitle, action = action)
+        SectionHeader(shelf.title, subtitle = shelf.subtitle, action = action, rule = rule)
         val pages = rememberPagerState(pageCount = { (shelf.items.size + 3) / 4 })
         // On a large screen as many columns of four as fit a row's comfortable width side by
         // side, rather than one column of rows stretched across the whole page.

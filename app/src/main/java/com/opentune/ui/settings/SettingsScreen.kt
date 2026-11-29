@@ -574,6 +574,7 @@ private fun settingsSections(
         com.opentune.ui.appLayout(window.width.toDp().value.toInt(), window.height.toDp().value.toInt(), hasSong = false, wideLayout = ui.wideLayout).nav == com.opentune.ui.NavChrome.RAIL
     }
     val metered = remember { AppSettings.onMeteredNetwork() }
+    val savingData by com.opentune.data.DataPolicy.now.collectAsState()
     val spotifyConnected by com.opentune.ui.spotify.SpotifyConnection.connected.collectAsState()
     val spotifyProblem by com.opentune.ui.spotify.SpotifyConnection.problem.collectAsState()
     val spotifySync by com.opentune.data.spotify.SpotifySync.status.collectAsState()
@@ -582,9 +583,15 @@ private fun settingsSections(
     var audioAddons by remember { mutableStateOf(false) }
     if (audioAddons) AudioAddonsSheet { audioAddons = false }
     var folderDialog by remember { mutableStateOf(false) }
+    // Outside the sheet: the sheet closes as the picker opens, and the picker's answer still lands.
+    val pickMusicFolder = com.opentune.ui.library.rememberMusicFolderPicker()
     var cacheBytes by remember { mutableLongStateOf(0L) }
     var message by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { cacheBytes = withContext(Dispatchers.IO) { AudioCache.usedBytes(context) } }
+    var playlistCacheBytes by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(lib.cachePlaylists) {
+        playlistCacheBytes = if (lib.cachePlaylists) withContext(Dispatchers.IO) { com.opentune.data.library.LibraryCache.playlistBytes() } else 0L
+    }
 
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -901,17 +908,37 @@ private fun settingsSections(
     if (folderDialog) {
         var folders by remember { mutableStateOf<List<Pair<String, Int>>>(emptyList()) }
         LaunchedEffect(Unit) { folders = runCatching { LocalMusic.folders(context) }.getOrDefault(emptyList()) }
+        // Besides the phone's audio folders: the folder picked through Android's picker (read on
+        // its own, without access to every audio file), and a row to pick one.
+        // Never one of MediaStore's folders: those don't start with "//".
+        val pickedRow = "//picked"
+        val pickRow = "//pick"
         ChoiceSheet(
             title = "Local music folder",
-            options = listOf<String?>(null) + folders.map { it.first },
-            selected = lib.localFolder,
+            options = listOf<String?>(null) + folders.map { it.first } + listOfNotNull(lib.localTree?.let { pickedRow }) + pickRow,
+            selected = if (lib.localTree != null) pickedRow else lib.localFolder,
             label = { f ->
-                f?.let { name ->
-                    val n = folders.firstOrNull { it.first == name }?.second ?: 0
-                    "$name · $n ${if (n == 1) "song" else "songs"}"
-                } ?: "All audio folders · Every song on the phone"
+                when (f) {
+                    null -> "All audio folders · Every song on the phone"
+                    pickRow -> "Choose a folder… · NepTune reads only that folder and its subfolders"
+                    pickedRow -> com.opentune.i18n.Tr.f("{0} · The folder you picked", lib.localTreeName ?: com.opentune.i18n.Tr.t("Picked folder"))
+                    else -> {
+                        val n = folders.firstOrNull { it.first == f }?.second ?: 0
+                        "$f · $n ${if (n == 1) "song" else "songs"}"
+                    }
+                }
             },
-            onSelect = { f -> AppSettings.updateLibrary { it.copy(localFolder = f) } },
+            onSelect = { f ->
+                when (f) {
+                    pickRow -> pickMusicFolder()
+                    pickedRow -> Unit
+                    else -> {
+                        // One of the phone's own folders: the picked folder steps aside.
+                        if (lib.localTree != null) com.opentune.data.local.MusicFolder.forget(context)
+                        AppSettings.updateLibrary { it.copy(localFolder = f) }
+                    }
+                }
+            },
             onDismiss = { folderDialog = false },
         )
     }
@@ -1087,6 +1114,19 @@ private fun settingsSections(
                         icon = ImageVector.vectorResource(AppIcons.Speaker),
                     )
                 } else null,
+                Entry("Data saver", "data saver usage mobile data cellular metered hotspot megabytes buffer pause preload save internet") {
+                    SettingRow(
+                        "Data saver",
+                        summary = pb.dataSaver.summary,
+                        icon = ImageVector.vectorResource(AppIcons.NetworkCell),
+                        trailing = if (savingData) {
+                            { Text(com.opentune.ui.theme.tr("In use now"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+                        } else null,
+                        below = {
+                            PillSegmented(com.opentune.data.settings.DataSaver.entries, pb.dataSaver, { it.label }, { v -> AppSettings.updatePlayback { it.copy(dataSaver = v) } })
+                        },
+                    )
+                },
                 Entry("Preload upcoming songs", "latency fast skip instant buffer lossless flac data") {
                     ToggleRow("Preload upcoming songs", pb.preloadUpcoming, { v -> AppSettings.updatePlayback { it.copy(preloadUpcoming = v) } }, summary = "Readies the next two songs so they start instantly", icon = ImageVector.vectorResource(AppIcons.Speed))
                 },
@@ -1102,6 +1142,8 @@ private fun settingsSections(
                         { v -> AppSettings.updatePlayback { it.copy(preloadBoostOnWifi = v) } },
                         summary = "Buffers ahead and readies 3 songs early on Wi-Fi",
                         icon = ImageVector.vectorResource(AppIcons.Wifi),
+                        enabled = pb.dataSaver != com.opentune.data.settings.DataSaver.ALWAYS,
+                        disabledReason = "Off while Data saver is set to Always",
                     )
                 } else null,
                 Entry("Upgrade quality while playing", "better stream premium 256 opus swap") {
@@ -1310,6 +1352,22 @@ private fun settingsSections(
                 Entry("Stop music on close from recents", "swipe away") {
                     ToggleRow("Stop music on close from recents", pb.stopOnTaskRemoved, { v -> AppSettings.updatePlayback { it.copy(stopOnTaskRemoved = v) } }, summary = "Stops playback when swiped away from recent apps", icon = ImageVector.vectorResource(AppIcons.MusicOff))
                 },
+                Entry("Listen over other apps", "recognize recognise shazam what's this song name that song identify overlay display over other apps quick settings tile widget shortcut") {
+                    // On only while NepTune may display over other apps; turning it on asks Android for that.
+                    var allowed by remember { mutableStateOf(com.opentune.widget.RecognizeOverlay.allowed(context)) }
+                    LifecycleResumeEffect(Unit) {
+                        allowed = com.opentune.widget.RecognizeOverlay.allowed(context)
+                        com.opentune.widget.RecognizeWidget.refresh(context)
+                        onPauseOrDispose { }
+                    }
+                    ToggleRow("Listen over other apps", ui.recognizeOverApps && allowed, { v ->
+                        AppSettings.updateUi { it.copy(recognizeOverApps = v) }
+                        if (v && !com.opentune.widget.RecognizeOverlay.allowed(context)) {
+                            runCatching { context.startActivity(com.opentune.lyrics.FloatingLyrics.permissionIntent(context).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        }
+                        com.opentune.widget.RecognizeWidget.refresh(context)
+                    }, summary = "\"What's this song?\" from Quick Settings, the widget or the icon listens in a small card, and the app on screen keeps playing", icon = ImageVector.vectorResource(AppIcons.Mic))
+                },
             ),
         ),
         Section(
@@ -1445,6 +1503,17 @@ private fun settingsSections(
                         ui.openingAnimation,
                         { v -> AppSettings.updateUi { it.copy(openingAnimation = v) } },
                         summary = "Plays the logo dive when the app starts",
+                        icon = ImageVector.vectorResource(AppIcons.AutoAwesome),
+                        enabled = !reduced,
+                        disabledReason = "Off while Reduce animation is on",
+                    )
+                },
+                Entry("Liquid song start", "liquid glass song start play tap cover flip disc drop droplet bubble mini player animation") {
+                    ToggleRow(
+                        "Liquid song start",
+                        ui.liquidSongStart,
+                        { v -> AppSettings.updateUi { it.copy(liquidSongStart = v) } },
+                        summary = "A tapped song's cover flips into a disc, drops into the mini player and fills the player through a drop of glass",
                         icon = ImageVector.vectorResource(AppIcons.AutoAwesome),
                         enabled = !reduced,
                         disabledReason = "Off while Reduce animation is on",
@@ -1987,8 +2056,12 @@ private fun settingsSections(
         Section(
             "Local music",
             listOf(
-                Entry("Local music folder", "device files") {
-                    NavRow("Local music folder", { folderDialog = true }, summary = lib.localFolder ?: "All audio folders", icon = ImageVector.vectorResource(AppIcons.Folder))
+                Entry("Local music folder", "device files pick choose folder privacy storage access") {
+                    NavRow(
+                        "Local music folder", { folderDialog = true },
+                        summary = if (lib.localTree != null) lib.localTreeName ?: "Picked folder" else lib.localFolder ?: "All audio folders",
+                        icon = ImageVector.vectorResource(AppIcons.Folder),
+                    )
                 },
                 Entry("Filter non-music audio", "recordings voice notes") {
                     ToggleRow("Filter non-music audio", lib.filterNonMusic, { v -> AppSettings.updateLibrary { it.copy(filterNonMusic = v) } }, summary = "Hides short clips, voice notes and system sounds", icon = ImageVector.vectorResource(AppIcons.FilterAlt))
@@ -2022,6 +2095,25 @@ private fun settingsSections(
                             cacheBytes = withContext(Dispatchers.IO) { AudioCache.usedBytes(context) }
                         }
                     }, summary = com.opentune.i18n.Tr.f("Using {0}", Formatter.formatShortFileSize(context, cacheBytes)), icon = ImageVector.vectorResource(AppIcons.DeleteSweep))
+                },
+                Entry("Cache playlists", "playlist album cache keep open instantly loading reload songs count offline") {
+                    ToggleRow(
+                        "Cache playlists",
+                        lib.cachePlaylists,
+                        { v -> AppSettings.updateLibrary { it.copy(cachePlaylists = v) } },
+                        summary = "Playlists and albums you've opened show in full at once, then quietly check for changes",
+                        icon = ImageVector.vectorResource(AppIcons.Storage),
+                    )
+                },
+                Entry("Clear playlist cache", "playlist album cache free space") {
+                    NavRow("Clear playlist cache", {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { com.opentune.data.library.LibraryCache.clearPlaylists() }
+                            playlistCacheBytes = 0
+                            message = "Playlist cache cleared."
+                        }
+                    }, summary = if (playlistCacheBytes > 0) com.opentune.i18n.Tr.f("Using {0}", Formatter.formatShortFileSize(context, playlistCacheBytes)) else "None kept",
+                        icon = ImageVector.vectorResource(AppIcons.DeleteSweep), enabled = lib.cachePlaylists)
                 },
                 Entry("Delete downloaded updates", "apk update installer free space") {
                     NavRow("Delete downloaded updates", {

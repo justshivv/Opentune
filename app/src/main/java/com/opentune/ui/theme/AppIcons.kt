@@ -209,7 +209,7 @@ internal object AppIcons {
     val SystemUpdate = R.drawable.symbol_system_update_alt_rounded
     val TabletAndroid = R.drawable.symbol_tablet_android_rounded
     val TextFields = R.drawable.symbol_text_fields_rounded
-    val ThumbDownOffAlt = R.drawable.symbol_thumb_down_rounded
+    val ThumbDownOffAlt = R.drawable.symbol_thumb_down_outline_rounded
     val ThumbUp = R.drawable.symbol_thumb_up_rounded
     val Timeline = R.drawable.symbol_timeline
     val Timer = R.drawable.symbol_timer_rounded

@@ -1,5 +1,6 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.pageBleed
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.snap
@@ -413,11 +414,13 @@ internal fun SmartPlaylistPage(
             }) {
                 // The cover's blur and fade behind the songs, when Settings ask for the cover-coloured page.
                 com.opentune.ui.browse.ListPageWash()
+                // As wide as the window on a wide one, its rows padded back into the page,
+                // so the hero's cover can run on under the rail (see ListPageList).
                 LazyColumn(
                     state = listState,
                     overscrollEffect = band,
-                    contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 16.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = com.opentune.ui.rememberBleedPadding(PaddingValues(bottom = contentPadding.calculateBottomPadding() + 16.dp)),
+                    modifier = Modifier.fillMaxSize().pageBleed(),
                 ) {
                     item(key = "hero") {
                         SmartHero(

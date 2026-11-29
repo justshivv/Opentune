@@ -135,6 +135,14 @@ internal val LENS_SHAPE = RoundedCornerShape(26.dp)
 internal val DOCK_INSET = 6.dp
 
 /**
+ * The open dock's width in a chrome [width] wide: all of it but Search and the gap before it.
+ * Never less than its two insets, so a window narrower than the dock and Search together (a
+ * zero-width measure as the phone unlocks) can't give the tabs a negative width, which the
+ * layout refuses by throwing, taking the app and the music with it.
+ */
+internal fun dockWidth(width: Dp): Dp = maxOf(DOCK_INSET * 2, width - CHROME_TAB_HEIGHT - SEARCH_GAP)
+
+/**
  * Tucks the dock away while content scrolls down and brings it back when it
  * scrolls up. Direction has to hold for [thresholdPx] before anything
  * changes, so a small wobble mid-scroll doesn't flicker it. Nothing is
@@ -382,7 +390,7 @@ private fun MinimizeChrome(
         .fillMaxWidth()
         .padding(horizontal = 12.dp)) {
         val width = maxWidth
-        val fullDock = width - CHROME_TAB_HEIGHT - SEARCH_GAP
+        val fullDock = dockWidth(width)
         val openHeight =
             if (c.mini != null) CHROME_MINI_HEIGHT + CARD_GAP + CHROME_TAB_HEIGHT else CHROME_TAB_HEIGHT
         Box(Modifier
@@ -460,7 +468,7 @@ private fun CapsuleChrome(
         .fillMaxWidth()
         .padding(horizontal = 12.dp)) {
         val width = maxWidth
-        val fullDock = width - CHROME_TAB_HEIGHT - SEARCH_GAP
+        val fullDock = dockWidth(width)
         val openHeight =
             if (c.mini != null) CHROME_MINI_HEIGHT + CARD_GAP + CHROME_TAB_HEIGHT else CHROME_TAB_HEIGHT
         val left = (width - CAPSULE_WIDTH) / 2
@@ -651,7 +659,7 @@ private fun SinkChrome(
                     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                         DockPill(
                             c,
-                            width - CHROME_TAB_HEIGHT - SEARCH_GAP,
+                            dockWidth(width),
                             inline,
                             { 0f },
                             anchor = MINI_ROW / 2,
@@ -720,7 +728,8 @@ private fun DockPill(
     val haptics = com.opentune.ui.components.rememberHaptics()
     val ink = dockInk()
     val pill = RoundedCornerShape(percent = 50)
-    val slot = (full - DOCK_INSET * 2) / c.tabs.size
+    // Never negative, whatever width the dock is given (see dockWidth).
+    val slot = ((full - DOCK_INSET * 2) / maxOf(1, c.tabs.size)).coerceAtLeast(0.dp)
     val shown = c.selected?.takeIf { it in c.tabs.indices }
     // The lens rests where it last was while Search is open, faded out.
     var resting by remember { mutableIntStateOf(shown ?: 0) }
@@ -799,9 +808,10 @@ private fun DockPill(
                     // slots so the lens never slides past the dock.
                     fun centreAt(x: Float): Dp {
                         val half = slotPx / 2
+                        // An empty range (no room for the tabs) would throw: it stays at the first.
                         return (x - insetPx).coerceIn(
                             half,
-                            slotPx * currentContent.tabs.size - half
+                            maxOf(half, slotPx * currentContent.tabs.size - half)
                         ).toDp()
                     }
                     awaitEachGesture {
@@ -888,7 +898,7 @@ private fun DockPill(
             Modifier
                 .layout { measurable, constraints ->
                     val inset = DOCK_INSET.roundToPx()
-                    val w = (full - DOCK_INSET * 2).roundToPx()
+                    val w = (full - DOCK_INSET * 2).roundToPx().coerceAtLeast(0)
                     val h = (constraints.maxHeight - inset * 2).coerceAtLeast(0)
                     val placeable = measurable.measure(Constraints.fixed(w, h))
                     // From the open tab's own place to [anchor].
@@ -988,7 +998,7 @@ private fun DockPill(
                     val round = maxOf(slot.toPx(), h * LENS_HEIGHT)
                     val w = androidx.compose.ui.util.lerp(slot.toPx(), round, up)
                     val lh = androidx.compose.ui.util.lerp(h - DOCK_INSET.toPx() * 2, round, up)
-                    val placeable = measurable.measure(Constraints.fixed(w.roundToInt(), lh.roundToInt()))
+                    val placeable = measurable.measure(Constraints.fixed(w.roundToInt().coerceAtLeast(0), lh.roundToInt().coerceAtLeast(0)))
                     layout(constraints.maxWidth, h) {
                         val slide = (anchor - DOCK_INSET - slot * (resting + 0.5f)).toPx() * fold()
                         val centre = DOCK_INSET.toPx() + slot.toPx() * (motion.x + 0.5f) + slide

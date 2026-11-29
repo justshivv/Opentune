@@ -2167,6 +2167,7 @@
 "Save likes to Spotify": "लाइक Spotify वर सेव्ह करा",
 "Save to YouTube Music": "YouTube Music वर सेव्ह करा",
 "Save to library": "लायब्ररीत सेव्ह करा",
+"Save to Photos": "फोटोमध्ये सेव्ह करा",
 "Auto-downloads liked and top songs on Wi-Fi": "Wi-Fi वर आवडती आणि शीर्ष गाणी आपोआप डाउनलोड करते",
 "Saved": "सेव्ह केले",
 "Saved all {0} songs as a playlist in Library.": "सर्व {0} गाणी लायब्ररीत प्लेलिस्ट म्हणून सेव्ह केली.",
@@ -2938,6 +2939,8 @@
 "What's this song?": "हे कोणते गाणे आहे?",
 "Loops Apple Music's moving covers in the player": "प्लेयरमध्ये Apple Music ची हलणारी कव्हर लूप करते",
 "Plays the logo dive when the app starts": "अ‍ॅप सुरू झाल्यावर लोगो डायव्ह वाजवते",
+"Liquid song start": "लिक्विड गाणे सुरुवात",
+"A tapped song's cover flips into a disc, drops into the mini player and fills the player through a drop of glass": "टॅप केलेल्या गाण्याचे कव्हर उलटून डिस्क बनते, मिनी प्लेअरमध्ये पडते आणि काचेच्या थेंबातून प्लेअर भरते",
 "Loops the song's Spotify Canvas behind the player": "प्लेयरच्या मागे गाण्याचे Spotify Canvas लूप करते",
 "When a song plays lossless, a glowing beam runs round the quality pill. Words in synced lyrics no longer jump twice.": "गाणे लॉसलेस वाजत असताना गुणवत्ता पिलभोवती चमकणारा प्रकाश फिरतो. सिंक केलेल्या गीतांमधील शब्द आता दोनदा उडी मारत नाहीत.",
 "Uses YouTube on mobile data, even with Lossless on": "Lossless चालू असतानाही मोबाइल डेटावर YouTube वापरते",
@@ -3681,5 +3684,15 @@
 "Video takes the screen": "व्हिडिओ पूर्ण स्क्रीनवर",
 "While a video plays, the controls slide down after a few seconds, leaving the title. Swipe up or tap to bring them back.": "व्हिडिओ वाजत असताना काही सेकंदांनी नियंत्रणे खाली सरकतात आणि फક્ત शीर्षक राहते. ती परत आणण्यासाठी वर स्वाइप करा किंवा टॅप करा.",
 "While a video takes the screen, the current lyrics line stays under the title instead of sliding away with the controls.": "व्हिडिओ स्क्रीन व्यापत असताना, सध्याची गाण्याची ओळ नियंत्रणांसोबत सरकून जाण्याऐवजी शीर्षकाखाली तशीच राहते.",
-"Only with Video takes the screen on": "फक्त 'Video takes the screen' चालू असतानाच"
+"Only with Video takes the screen on": "फक्त 'Video takes the screen' चालू असतानाच",
+"This phone has no folder picker": "या फोनमध्ये फोल्डर निवडण्याची सोय नाही",
+"NepTune can't open the folder you picked any more. Pick it again, or allow access to all audio files.": "तुम्ही निवडलेले फोल्डर NepTune आता उघडू शकत नाही. ते पुन्हा निवडा, किंवा सर्व ऑडिओ फायलींना ॲक्सेस द्या.",
+"Access to audio files is off for NepTune. You can allow it in the app's settings, or pick one folder for NepTune to read.": "NepTune साठी ऑडिओ फायलींचा ॲक्सेस बंद आहे. तुम्ही ॲपच्या सेटिंग्जमध्ये परवानगी देऊ शकता, किंवा NepTune ने वाचण्यासाठी एक फोल्डर निवडा.",
+"Allow NepTune to read your audio files, or pick one folder for it to read instead. Nothing leaves your device.": "NepTune ला तुमच्या ऑडिओ फायली वाचू द्या, किंवा त्याऐवजी वाचण्यासाठी एक फोल्डर निवडा. काहीही तुमच्या डिव्हाइसबाहेर जात नाही.",
+"Choose a folder": "फोल्डर निवडा",
+"Choose a folder… · NepTune reads only that folder and its subfolders": "फोल्डर निवडा… · NepTune फक्त ते फोल्डर आणि त्याचे सबफोल्डर वाचते",
+"{0} · The folder you picked": "{0} · तुम्ही निवडलेले फोल्डर",
+"Picked folder": "निवडलेले फोल्डर",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune ला त्या फोल्डरचा ॲक्सेस ठेवता आला नाही. तो पुन्हा निवडून पाहा, किंवा दुसरा निवडा.",
+"Reading your songs… {0} of {1}": "तुमची गाणी वाचत आहे… {1} पैकी {0}"
 }

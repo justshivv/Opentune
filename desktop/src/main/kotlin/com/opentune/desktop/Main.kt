@@ -60,7 +60,13 @@ fun main(args: Array<String>) {
     com.opentune.data.config.RemoteConfig.init(appContext)
     com.opentune.data.config.HomeDismissals.init(appContext)
     // The YouTube Music account, before Home asks for anything: signed in, Home is your own.
-    com.opentune.data.account.AccountStore.init(appContext)
+    // SecretVault already keeps the whole account preferences file (sealed with the OS keyring,
+    // or as the listener chose), so the accounts go in as they are, as before.
+    com.opentune.data.account.AccountStore.init(appContext, object : com.opentune.data.SecretSealer {
+        override fun seal(plain: String) = plain
+        override fun open(sealed: String) = sealed
+        override fun forget() {}
+    })
     // Its library on YouTube Music, read in the background and again on each sign-in or sign-out.
     AccountLibrary.start()
     // Whether a newer release is out, and the install count if the listener turned it on.

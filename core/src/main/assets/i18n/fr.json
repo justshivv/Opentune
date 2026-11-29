@@ -2217,6 +2217,7 @@
 "Save likes to Spotify": "Enregistrer les J'aime sur Spotify",
 "Save to YouTube Music": "Enregistrer sur YouTube Music",
 "Save to library": "Enregistrer dans la bibliothèque",
+"Save to Photos": "Enregistrer dans Photos",
 "Auto-downloads liked and top songs on Wi-Fi": "Télécharge automatiquement vos J'aime et vos top chansons en Wi-Fi",
 "Saved": "Enregistré",
 "Saved all {0} songs as a playlist in Library.": "Les {0} titres ont été enregistrés comme playlist dans la bibliothèque.",
@@ -3004,6 +3005,8 @@
 "What's this song?": "C'est quoi ce titre ?",
 "Loops Apple Music's moving covers in the player": "Boucle les pochettes animées d'Apple Music dans le lecteur",
 "Plays the logo dive when the app starts": "Joue la plongée du logo au démarrage de l'appli",
+"Liquid song start": "Lancement liquide",
+"A tapped song's cover flips into a disc, drops into the mini player and fills the player through a drop of glass": "La pochette du titre touché se retourne en disque, tombe dans le mini-lecteur puis remplit le lecteur à travers une goutte de verre",
 "Loops the song's Spotify Canvas behind the player": "Boucle le Canvas Spotify de la chanson derrière le lecteur",
 "When a song plays lossless, a glowing beam runs round the quality pill. Words in synced lyrics no longer jump twice.": "Quand un titre est lu sans perte, un faisceau lumineux fait le tour de la pastille de qualité. Les mots des paroles synchronisées ne sautent plus deux fois.",
 "Uses YouTube on mobile data, even with Lossless on": "Utilise YouTube en données mobiles, même avec Lossless activé",
@@ -3752,5 +3755,15 @@
 "Video takes the screen": "La vidéo prend l'écran",
 "While a video plays, the controls slide down after a few seconds, leaving the title. Swipe up or tap to bring them back.": "Pendant qu'une vidéo joue, les commandes descendent au bout de quelques secondes et laissent le titre. Balayez vers le haut ou touchez pour les faire revenir.",
 "While a video takes the screen, the current lyrics line stays under the title instead of sliding away with the controls.": "Quand une vidéo occupe l'écran, la ligne actuelle des paroles reste sous le titre au lieu de disparaître avec les commandes.",
-"Only with Video takes the screen on": "Uniquement avec « Video takes the screen » activé"
+"Only with Video takes the screen on": "Uniquement avec « Video takes the screen » activé",
+"This phone has no folder picker": "Ce téléphone n'a pas de sélecteur de dossier",
+"NepTune can't open the folder you picked any more. Pick it again, or allow access to all audio files.": "NepTune ne peut plus ouvrir le dossier choisi. Choisissez-le à nouveau ou autorisez l'accès à tous les fichiers audio.",
+"Access to audio files is off for NepTune. You can allow it in the app's settings, or pick one folder for NepTune to read.": "L'accès aux fichiers audio est désactivé pour NepTune. Vous pouvez l'autoriser dans les paramètres de l'appli, ou choisir un dossier que NepTune lira.",
+"Allow NepTune to read your audio files, or pick one folder for it to read instead. Nothing leaves your device.": "Autorisez NepTune à lire vos fichiers audio, ou choisissez plutôt un dossier qu'il lira. Rien ne quitte votre appareil.",
+"Choose a folder": "Choisir un dossier",
+"Choose a folder… · NepTune reads only that folder and its subfolders": "Choisir un dossier… · NepTune ne lit que ce dossier et ses sous-dossiers",
+"{0} · The folder you picked": "{0} · Le dossier choisi",
+"Picked folder": "Dossier choisi",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune n'a pas pu garder l'accès à ce dossier. Essayez de le choisir à nouveau, ou choisissez-en un autre.",
+"Reading your songs… {0} of {1}": "Lecture de vos titres… {0} sur {1}"
 }

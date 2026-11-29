@@ -1,5 +1,6 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.components.liquidDroplet
 import com.opentune.ui.components.tipAnchor
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.onFocusChanged
@@ -852,6 +853,8 @@ fun ArtworkPane(
     val offsetX = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val threshold = with(LocalDensity.current) { 96.dp.toPx() }
+    // A song just started from a list with Liquid song start: the cover fills in through a drop of glass.
+    val droplet = com.opentune.ui.components.rememberLiquidDroplet(song.videoId, eligible = !musicVideo && !canvasShowing && video == null)
 
     Box(
         modifier
@@ -886,6 +889,7 @@ fun ArtworkPane(
                         .aspectRatio(1f)
                         .then(motion)
                         .then(with(com.opentune.ui.components.PlayerMorph) { Modifier.playerLanding() })
+                        .liquidDroplet(droplet, corner)
                         .graphicsLayer {
                             scaleX = scale
                             scaleY = scale
@@ -894,7 +898,7 @@ fun ArtworkPane(
                             // A soft, light shadow: Android casts an elevation shadow from a light
                             // above the screen, and at full strength under a cover this size its lower
                             // edge showed as a dark curve below the bottom corners.
-                            shadowElevation = 16.dp.toPx()
+                            shadowElevation = 16.dp.toPx() * (droplet?.shadow() ?: 1f)
                             ambientShadowColor = Color.Black.copy(alpha = 0.22f)
                             spotShadowColor = Color.Black.copy(alpha = 0.16f)
                             shape = androidx.compose.foundation.shape.RoundedCornerShape(corner)
@@ -1540,6 +1544,8 @@ fun MiniPlayer(
         LaunchedEffect(Unit) {
             snapshotFlow { offsetY.value }.collect { com.opentune.ui.components.PlayerMorph.miniDismiss = it }
         }
+        // A song tapped in a list drops its disc in here once it's the one showing (Liquid song start).
+        LaunchedEffect(song.videoId) { com.opentune.ui.components.LiquidStart.nowPlaying(song.videoId) }
     }
     val scope = rememberCoroutineScope()
     val threshold = with(LocalDensity.current) { 72.dp.toPx() }
@@ -1760,6 +1766,12 @@ private fun Modifier.pullToOpen(round: Boolean, onOpen: () -> Unit): Modifier {
             var velPx = 0f
             var engaged = false
             var released = false
+            // A pull only once the finger has gone up past the touch slop, and more up than
+            // sideways, as the swipe-down watcher below waits. Taking the first upward pixel
+            // consumed the wobble every tap has, which cancelled the tap.
+            var decided = false
+            var upTravel = 0f
+            var sideTravel = 0f
             try {
                 while (true) {
                     val event = awaitPointerEvent()
@@ -1783,10 +1795,24 @@ private fun Modifier.pullToOpen(round: Boolean, onOpen: () -> Unit): Modifier {
                     // difference would measure that motion too and read a
                     // downward drag as an upward pull.
                     val dy = change.positionChange().y
-                    if (dy < 0f || pulled > 0f) {
+                    if (!decided) {
+                        upTravel -= dy
+                        sideTravel += change.positionChange().x
+                        val slop = viewConfiguration.touchSlop
+                        when {
+                            upTravel > slop && upTravel > kotlin.math.abs(sideTravel) -> {
+                                decided = true
+                                // From where the finger came down, so the line to open is where it was.
+                                pulled = upTravel
+                                engaged = true
+                                change.consume()
+                                if (!reduce) morph.pullOpen(pulled, round, screenH)
+                            }
+                            upTravel < -slop || kotlin.math.abs(sideTravel) > slop -> decided = true
+                        }
+                    } else if (engaged) {
                         pulled = (pulled - dy).coerceAtLeast(0f)
                         if (pulled > 0f) {
-                            engaged = true
                             change.consume()
                             if (!reduce) morph.pullOpen(pulled, round, screenH)
                             val dt = (change.uptimeMillis - lastT).toFloat()
@@ -1806,10 +1832,11 @@ private fun Modifier.pullToOpen(round: Boolean, onOpen: () -> Unit): Modifier {
     }
 }
 
-/** The mini player's cover steps aside while the flying copy of it is pulled up. */
+/** The mini player's cover steps aside while the flying copy of it is pulled up, and while a song's disc drops into its place. */
 private fun Modifier.hiddenWhilePulled(): Modifier = graphicsLayer {
     // When the whole player is pulled up instead, the mini player keeps its cover under the card.
-    alpha = if (com.opentune.ui.components.PlayerMorph.pulling > 0f && !com.opentune.ui.components.PlayerMorph.sheetMorph) 0f else 1f
+    alpha = if (com.opentune.ui.components.PlayerMorph.pulling > 0f && !com.opentune.ui.components.PlayerMorph.sheetMorph) 0f
+        else com.opentune.ui.components.LiquidStart.miniCoverAlpha()
 }
 
 /** A circle that fills clockwise from the top as [progress] goes 0 to 1. */

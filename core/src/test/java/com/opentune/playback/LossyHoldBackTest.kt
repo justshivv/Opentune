@@ -59,10 +59,12 @@ class LossyHoldBackTest {
         player.stop()
         player.release()
     }
-    /** Two songs in a row, each 200 s: [a] playing, [b] ahead. */
-    private val queue = object : Timeline() {
-        val items = listOf(androidx.media3.common.MediaItem.Builder().setMediaId("a").setUri("https://cdn.example/a").build(),
-            androidx.media3.common.MediaItem.Builder().setMediaId("b").setUri("https://cdn.example/b").build())
+
+    /** Two songs in a row, each 200 s: [a] playing, [b] ahead; streamed unless [local]. */
+    private fun queue(local: Boolean = false) = object : Timeline() {
+        val items = listOf("a", "b").map {
+            androidx.media3.common.MediaItem.Builder().setMediaId(it).setUri(if (local) "file:///music/$it.flac" else "https://cdn.example/$it").build()
+        }
         override fun getWindowCount() = 2
         override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window =
             window.set(windowIndex, items[windowIndex], null, C.TIME_UNSET, C.TIME_UNSET, C.TIME_UNSET, true, false, null, 0L, 200_000_000L, windowIndex, windowIndex, 0L)
@@ -72,24 +74,40 @@ class LossyHoldBackTest {
         override fun getIndexOfPeriod(uid: Any) = uid as? Int ?: C.INDEX_UNSET
         override fun getUidOfPeriod(periodIndex: Int): Any = periodIndex
     }
-    /** At [positionS] into song a, with [bufferedS] fetched past it, the loader on song [loading]. */
-    private fun at(positionS: Long, bufferedS: Long, loading: Int) = LoadControl.Parameters(PlayerId.UNSET, queue,
-        androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(loading), positionS * 1_000_000L, bufferedS * 1_000_000L, 1f, true, false, C.TIME_UNSET, C.TIME_UNSET)
+    private val streamed = queue()
+
+    /**
+     * [bufferedS] fetched past the player's place, the loader on song [loading], as the player
+     * asks: [positionS] into a while a is loading, and for b, minus what's left of a (as Media3
+     * gives a song's place before it starts).
+     */
+    private fun at(positionS: Long, bufferedS: Long, loading: Int, playing: Boolean = true, timeline: Timeline = streamed) =
+        LoadControl.Parameters(PlayerId.UNSET, timeline, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(loading),
+            positionS * 1_000_000L, bufferedS * 1_000_000L, 1f, playing, false, C.TIME_UNSET, C.TIME_UNSET)
 
     @Test fun aFlacSongAheadIsFetchedOnlyItsFirstSecondsUnlessTheWholeIsAskedFor() {
         var whole = false
         val control = LossyHoldBack(wantsMore, 60_000_000L, 60_000_000L, flac = { it.mediaId == "b" },
             flacStartUs = 10_000_000L, playing = { "a" }, whole = { whole }) { false }
         // 190 s into a: 10 s of it left, so 15 s buffered is 5 s of b.
-        assertTrue(control.shouldContinueLoading(at(190, 15, loading = 1)))
-        assertFalse(control.shouldContinueLoading(at(190, 20, loading = 1)))
+        assertTrue(control.shouldContinueLoading(at(-10, 15, loading = 1)))
+        assertFalse(control.shouldContinueLoading(at(-10, 20, loading = 1)))
         // Nearer the end the same 10 s of b is all it gets.
-        assertFalse(control.shouldContinueLoading(at(199, 11, loading = 1)))
+        assertFalse(control.shouldContinueLoading(at(-1, 11, loading = 1)))
         // ExoPlayer's own preload of the next song stops there too.
-        assertFalse(control.shouldContinuePreloading(PlayerId.UNSET, queue, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 10_000_000L))
+        assertFalse(control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 10_000_000L))
         whole = true
-        assertTrue(control.shouldContinueLoading(at(190, 120, loading = 1)))
-        assertTrue(control.shouldContinuePreloading(PlayerId.UNSET, queue, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 30_000_000L))
+        assertTrue(control.shouldContinueLoading(at(-10, 120, loading = 1)))
+        assertTrue(control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 30_000_000L))
+    }
+
+    /** What the player really passes: b's place is negative, and its own buffer only what's past the end of a. */
+    @Test fun aSongAheadIsMeasuredByItsOwnBufferNotTheWholeOfOne() {
+        val control = LossyHoldBack(wantsMore, 60_000_000L, 60_000_000L, flac = { it.mediaId == "b" },
+            flacStartUs = 10_000_000L) { false }
+        // 150 s of a left and 155 s buffered: 5 s of b, under its 10 s.
+        assertTrue(control.shouldContinueLoading(at(-150, 155, loading = 1)))
+        assertFalse(control.shouldContinueLoading(at(-150, 161, loading = 1)))
     }
 
     @Test fun theFlacPlayingKeepsItsMinuteAheadAndAYouTubeSongAheadIsNotHeld() {
@@ -97,6 +115,99 @@ class LossyHoldBackTest {
             flacStartUs = 10_000_000L, playing = { "a" }) { false }
         assertTrue(control.shouldContinueLoading(at(0, 50, loading = 0)))
         assertFalse(control.shouldContinueLoading(at(0, 60, loading = 0)))
-        assertTrue("b is YouTube's: fetched as before", control.shouldContinueLoading(at(190, 120, loading = 1)))
+        assertTrue("b is YouTube's: fetched as before", control.shouldContinueLoading(at(-10, 120, loading = 1)))
+    }
+
+    // ---- Data saver ----------------------------------------------------------------
+
+    private fun saver(saving: () -> Boolean, flac: String? = null, whole: () -> Boolean = { false }, holds: () -> Unit = {}) =
+        LossyHoldBack(wantsMore, 60_000_000L, 60_000_000L, flac = { it.mediaId == flac }, flacStartUs = 10_000_000L,
+            playing = { "a" }, whole = whole, saving = saving, onHold = holds) { false }
+
+    @Test fun savingTheSongPlayingIsFetchedTwoMinutesAhead() {
+        val control = saver({ true })
+        assertTrue(control.shouldContinueLoading(at(30, 119, loading = 0)))
+        assertFalse(control.shouldContinueLoading(at(30, 120, loading = 0)))
+    }
+
+    @Test fun notSavingTheSongIsFetchedAsFarAsThePlayerLikes() {
+        val control = saver({ false })
+        assertTrue(control.shouldContinueLoading(at(30, 600, loading = 0)))
+        assertTrue("paused too", control.shouldContinueLoading(at(30, 600, loading = 0, playing = false)))
+        assertTrue("and the next song", control.shouldContinueLoading(at(-10, 100, loading = 1)))
+    }
+
+    @Test fun pausedWhileSavingFetchingStopsHalfAMinutePastThePlaceAndGoesOnWithPlay() {
+        val control = saver({ true })
+        assertTrue(control.shouldContinueLoading(at(30, 29, loading = 0, playing = false)))
+        assertFalse(control.shouldContinueLoading(at(30, 30, loading = 0, playing = false)))
+        // A song ahead isn't fetched either while paused.
+        assertFalse(control.shouldContinueLoading(at(-20, 30, loading = 1, playing = false)))
+        // Played again: up to the two minutes.
+        assertTrue(control.shouldContinueLoading(at(30, 30, loading = 0)))
+    }
+
+    @Test fun savingAFlacIsFetchedHalfAMinuteAheadAndAQuarterWhilePaused() {
+        val control = saver({ true }, flac = "a")
+        assertTrue(control.shouldContinueLoading(at(30, 29, loading = 0)))
+        assertFalse(control.shouldContinueLoading(at(30, 30, loading = 0)))
+        assertFalse(control.shouldContinueLoading(at(30, 15, loading = 0, playing = false)))
+    }
+
+    /** The next song's opening is still fetched in time to start it, or blend into it. */
+    @Test fun savingTheNextSongGetsItsFirstSeconds() {
+        val control = saver({ true })
+        // 20 s of a left, 25 s buffered: 5 s of b.
+        assertTrue(control.shouldContinueLoading(at(-20, 25, loading = 1)))
+        assertFalse(control.shouldContinueLoading(at(-20, 30, loading = 1)))
+        assertTrue(control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 5_000_000L))
+        assertFalse(control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 10_000_000L))
+    }
+
+    /** "Preload whole lossless songs: Always" is a choice made for any network: saving doesn't undo it. */
+    @Test fun savingAFlacAheadIsStillFetchedWholeWhenThatWasChosen() {
+        val control = saver({ true }, flac = "b", whole = { true })
+        assertTrue(control.shouldContinueLoading(at(-20, 100, loading = 1)))
+        assertTrue(control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 60_000_000L))
+        // A YouTube song ahead still gets only its first seconds.
+        assertFalse(saver({ true }, whole = { true }).shouldContinueLoading(at(-20, 100, loading = 1)))
+    }
+
+    @Test fun songsOnThePhoneAreNeverHeldForData() {
+        val control = saver({ true })
+        val local = queue(local = true)
+        assertTrue(control.shouldContinueLoading(at(30, 600, loading = 0, timeline = local)))
+        assertTrue(control.shouldContinueLoading(at(30, 600, loading = 0, playing = false, timeline = local)))
+    }
+
+    /** A network change reaches the next question: nothing is set up again. */
+    @Test fun savingIsAskedEachTimeSoANetworkChangeTakesHoldAtOnce() {
+        var saving = false
+        val control = saver({ saving })
+        assertTrue(control.shouldContinueLoading(at(30, 300, loading = 0)))
+        saving = true
+        assertFalse(control.shouldContinueLoading(at(30, 300, loading = 0)))
+        saving = false
+        assertTrue(control.shouldContinueLoading(at(30, 300, loading = 0)))
+    }
+
+    /** Once stopped, fetching goes on only some way under the limit: each stop ends a request, each start opens one. */
+    @Test fun aLimitLetsFetchingGoOnOnlyOnceTheBufferHasFallenSomeWay() {
+        val control = saver({ true })
+        assertFalse(control.shouldContinueLoading(at(30, 120, loading = 0)))
+        assertFalse(control.shouldContinueLoading(at(40, 110, loading = 0)))
+        assertTrue(control.shouldContinueLoading(at(60, 89, loading = 0)))
+        assertTrue(control.shouldContinueLoading(at(61, 110, loading = 0)))
+    }
+
+    @Test fun eachHoldIsPassedOnSoTheRequestUnderItEnds() {
+        var holds = 0
+        val control = saver({ true }, holds = { holds++ })
+        control.shouldContinueLoading(at(30, 60, loading = 0))
+        assertEquals(0, holds)
+        control.shouldContinueLoading(at(30, 120, loading = 0))
+        assertEquals(1, holds)
+        control.shouldContinuePreloading(PlayerId.UNSET, streamed, androidx.media3.exoplayer.source.MediaSource.MediaPeriodId(1), 10_000_000L)
+        assertEquals(2, holds)
     }
 }

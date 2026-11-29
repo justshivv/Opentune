@@ -446,6 +446,11 @@ fun AppRoot(vm: PlayerViewModel) {
                 if (at >= 0) vm.playAll(queue, at, false, "Shared link", fromList = false)
                 else vm.play(com.opentune.data.model.Song(link.videoId, "Shared song", "", null), "Shared link")
                 playerOpen = true
+                // A link from a moment in the song (t=) starts there.
+                if (link.startMs > 0) {
+                    kotlinx.coroutines.withTimeoutOrNull(10_000) { vm.currentSong.first { it?.videoId == link.videoId } }
+                        ?.let { vm.seekTo(link.startMs) }
+                }
             }
             is LinkTarget.Browse -> nav.openBrowse(link.browseId)
             // A channel by its handle, or a playlist that may be a podcast: YouTube says which page.
@@ -478,6 +483,29 @@ fun AppRoot(vm: PlayerViewModel) {
             is LinkTarget.TvRemote -> { playerOpen = false; com.opentune.ui.remote.RemoteCodes.pending.value = link.code; nav.navigate("tv-remote") { launchSingleTop = true } }
             is LinkTarget.Recognize -> { playerOpen = false; nav.navigate("recognize?listen=true") { launchSingleTop = true } }
             is LinkTarget.Player -> playerOpen = true
+            is LinkTarget.Search -> {
+                playerOpen = false
+                nav.navigate(SEARCH_ROUTE) { launchSingleTop = true }
+                // The page asks for the cursor only once it's listening; a request before that was lost.
+                kotlinx.coroutines.withTimeoutOrNull(3_000) { com.opentune.ui.search.SearchFocus.requests.subscriptionCount.first { it > 0 } }
+                com.opentune.ui.search.SearchFocus.request()
+            }
+            is LinkTarget.ShuffleLiked -> {
+                vm.player.connected.first { it }
+                // Straight after a cold start the library is still being read.
+                kotlinx.coroutines.withTimeoutOrNull(5_000) { com.opentune.data.library.LibraryStore.ready.first { it } }
+                val liked = com.opentune.data.library.LibraryStore.liked.value.map { it.toSong() }
+                if (liked.isNotEmpty()) { vm.playAll(liked, 0, true, "Liked Music"); playerOpen = true }
+                else com.opentune.data.Pills.info(com.opentune.i18n.Tr.t("No liked songs yet"))
+            }
+            is LinkTarget.ShuffleDownloads -> {
+                vm.player.connected.first { it }
+                // As for Liked: straight after a cold start the downloads may not be read yet.
+                kotlinx.coroutines.withTimeoutOrNull(5_000) { com.opentune.data.download.Downloads.ready.first { it } }
+                val ready = com.opentune.data.download.Downloads.doneNow().map { it.song.toSong() }
+                if (ready.isNotEmpty()) { vm.playAll(ready, 0, true, "Downloads"); playerOpen = true }
+                else com.opentune.data.Pills.info(com.opentune.i18n.Tr.t("No downloaded songs yet"))
+            }
             is LinkTarget.PlaySearch -> {
                 vm.player.connected.first { it }
                 if (link.query.isBlank()) {
@@ -547,15 +575,34 @@ fun AppRoot(vm: PlayerViewModel) {
         layout.nowPlaying == NowPlaying.STRIP -> STRIP_GUTTER + safe.calculateEndPadding(direction)
         else -> 0.dp
     }
-    val endGutter by androidx.compose.animation.core.animateDpAsState(
+    val endGutterEased = androidx.compose.animation.core.animateDpAsState(
         endGutterTarget,
         if (chromeUi.reduceAnimation) androidx.compose.animation.core.snap() else tween(420, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)),
         label = "endGutter",
     )
+    val endGutter by endGutterEased
     // Pages in a readable column on wide windows, centred in the room left;
-    // the ones that fill the screen still do.
+    // the ones that fill the screen still do. The mini player's bar keeps to it.
     val pageArea = Modifier.padding(start = startGutter, end = endGutter)
         .then(layout.contentMaxWidthDp?.takeIf { chromeRoute }?.let { Modifier.widthIn(max = it.dp) } ?: Modifier)
+    // The same box for the pages, as the room left beside it on each side (see PageBleed):
+    // the host spans the window, each page lays its content out in the box, and its
+    // backdrop (colour, wash, header picture, top bar) runs on over the room beside it, so
+    // the rail floats over the page rather than a plain strip. None on a phone held upright,
+    // whose pages fill the window. Read only as the pages lay out, so the docked player's
+    // gutter easing in and out composes nothing again. A page that grows out of its cover
+    // grows to the whole window, colour and all, its content padded into the box.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val windowInfo = androidx.compose.ui.platform.LocalWindowInfo.current
+    val maxWidthDp = layout.contentMaxWidthDp?.takeIf { chromeRoute }
+    val pageBleed = if (layout.nav == NavChrome.DOCK) null else remember(density, windowInfo, startGutter, maxWidthDp, direction, endGutterEased) {
+        val around = {
+            with(density) {
+                PageBleed.around(windowInfo.containerSize.width, startGutter.roundToPx(), endGutterEased.value.roundToPx(), maxWidthDp?.dp?.roundToPx(), direction)
+            }
+        }
+        PageBleed(start = { around().first }, end = { around().second })
+    }
     // The pages each tab had open above its root when it was left, as routes,
     // so coming back to the tab brings them back (a playlist opened from Home
     // is still there after a look at the Library).
@@ -610,6 +657,19 @@ fun AppRoot(vm: PlayerViewModel) {
     }
 
     LaunchedEffect(Unit) { com.opentune.ui.components.Opening.played = true }
+
+    // Every page's account button opens the account menu, which leads here.
+    val accountMenu = remember(nav) {
+        com.opentune.ui.components.AccountMenuNav(
+            addAccount = { pages.open("login") },
+            manageAccounts = { pages.open("settings?page=account") },
+            settings = { pages.open("settings") },
+        )
+    }
+    // The tab pages' top-right pill (their own buttons and the account), held by the shell so it
+    // stays put as the tabs change; each tab's root page says which buttons go in it.
+    val tabPills = remember { com.opentune.ui.components.TabPillRegistry() }
+    val onTabRoot = dockTabs.any { it.route == route }
 
     // Back on the first page while music plays: the app shrinks up into a pill at the
     // top, towards the notification's player, and goes to the background. Coming
@@ -686,18 +746,15 @@ fun AppRoot(vm: PlayerViewModel) {
                 // Glass inside the pages is part of the layer the chrome blurs, so it
                 // can't blur that layer itself: it's filled, unless a page records
                 // its own content for an overlay (GlassPage).
-                // Every page's account button opens the account menu, which leads here.
-                val accountMenu = remember(nav) {
-                    com.opentune.ui.components.AccountMenuNav(
-                        addAccount = { pages.open("login") },
-                        manageAccounts = { pages.open("settings?page=account") },
-                        settings = { pages.open("settings") },
-                    )
-                }
-                CompositionLocalProvider(LocalHazeState provides null, com.opentune.ui.components.LocalAccountMenu provides accountMenu) {
+                CompositionLocalProvider(
+                    LocalHazeState provides null,
+                    com.opentune.ui.components.LocalAccountMenu provides accountMenu,
+                    // The tab pages put their buttons in the pill drawn over them below.
+                    com.opentune.ui.components.LocalTabPill provides tabPills,
+                ) {
                     // Round the pages, so an album or playlist page can grow out of its cover.
-                    androidx.compose.animation.SharedTransitionLayout(Modifier.align(Alignment.TopCenter).then(pageArea).fillMaxSize()) {
-                    CompositionLocalProvider(com.opentune.ui.components.LocalSharedPages provides this) {
+                    androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(com.opentune.ui.components.LocalSharedPages provides this, LocalPageBleed provides pageBleed) {
                     val covers = com.opentune.ui.components.CoverMorph
                     NavHost(
                         navController = nav,
@@ -852,7 +909,8 @@ fun AppRoot(vm: PlayerViewModel) {
                         }
                         page("downloads") { DownloadsScreen(content, actions, onBack = { nav.popBackStack() }, onOpenList = { id -> pages.open("downloaded/${Uri.encode(id)}") }) }
                         page("downloaded/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            com.opentune.ui.library.DownloadedListScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
+                            com.opentune.ui.library.DownloadedListScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() },
+                                onOpenOnline = { nav.openBrowse(it) }, onOpenPage = { pages.open(it) })
                         }
                         page("liked") {
                             LikedScreen(content, actions, onBack = { nav.popBackStack() })
@@ -873,8 +931,8 @@ fun AppRoot(vm: PlayerViewModel) {
                                 if (editing == null) nav.navigate("smart/${Uri.encode(saved)}")
                             })
                         }
-                        page("playlist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            Box(Modifier.fillMaxSize().coverMorphPage(e.id)) {
+                        page("playlist/{id}", listOf(navArgument("id") { type = NavType.StringType }), grows = true) { e ->
+                            Box(Modifier.fillMaxSize().coverMorphPage(e.id).pageBleedPadding(pageBleed)) {
                                 LocalPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
                             }
                         }
@@ -920,8 +978,8 @@ fun AppRoot(vm: PlayerViewModel) {
                         page("server/playlist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
                             ServerPlaylistScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
                         }
-                        page("collection/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            Box(Modifier.fillMaxSize().coverMorphPage(e.id)) {
+                        page("collection/{id}", listOf(navArgument("id") { type = NavType.StringType }), grows = true) { e ->
+                            Box(Modifier.fillMaxSize().coverMorphPage(e.id).pageBleedPadding(pageBleed)) {
                                 CollectionScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
                             }
                         }
@@ -988,6 +1046,23 @@ fun AppRoot(vm: PlayerViewModel) {
             // every page, the status bar's too except on GlassPage pages,
             // which draw their own inside the page (see GlassPage).
             if (chromeRoute) com.opentune.ui.theme.SystemBarBackdrops(top = route != "liked" && route != "playlist/{id}" && route != "collection/{id}", bottom = true)
+
+            // The tab pill, top right of the page's box and over the pages, outside the recorded
+            // layer so its glass can sample them as they scroll under it. On a tab's root only:
+            // a page of its own (an album, Settings) has its own top bar, and the pill fades away.
+            if (chromeVisible) CompositionLocalProvider(
+                LocalBackdrop provides backdrop.takeIf { sampled },
+                com.opentune.ui.components.LocalAccountMenu provides accountMenu,
+            ) {
+                com.opentune.ui.components.TabPillBar(
+                    tabPills,
+                    page = entry?.id,
+                    visible = onTabRoot,
+                    onOpenSettings = { pages.open("settings") },
+                    reduceMotion = chromeUi.reduceAnimation,
+                    modifier = Modifier.pageBleedPadding(pageBleed),
+                )
+            }
 
             // Floating chrome: the mini player above the nav pill and search button.
             // It sits outside the recorded layer, so its Liquid Glass can sample it.
@@ -1105,6 +1180,11 @@ fun AppRoot(vm: PlayerViewModel) {
                 com.opentune.ui.components.PlayerSheet(
                     open = sheetOpen && song != null,
                     onSettled = { sheetSettled = it },
+                    // A tap on the mini player while the card is still landing on it: as the mini player's own tap.
+                    onReopen = {
+                        com.opentune.ui.components.PlayerMorph.openSheet()
+                        playerOpen = true
+                    },
                     face = { round -> MiniPlayerBar(vm, onExpand = {}, modifier = Modifier.fillMaxSize(), inline = round, replica = true) },
                 ) {
                     playerSheet(sheetSettled)
@@ -1225,13 +1305,22 @@ internal class BottomRoom(private val bottom: androidx.compose.runtime.State<and
     override fun calculateBottomPadding() = bottom.value
 }
 
-/** A destination of the NavHost. */
+/**
+ * A destination of the NavHost. The host spans the window; the page is laid out in its own
+ * box within it, clear of the rail and the docked player and in the readable column (see
+ * [PageBleed]), and only its backdrop runs on over the rest. A page that [grows] out of its
+ * cover places itself, so that it grows to the whole window (see CoverMorph).
+ */
 private fun androidx.navigation.NavGraphBuilder.page(
     route: String,
     arguments: List<androidx.navigation.NamedNavArgument> = emptyList(),
+    grows: Boolean = false,
     content: @Composable androidx.compose.animation.AnimatedContentScope.(androidx.navigation.NavBackStackEntry) -> Unit,
 ) = composable(route, arguments) { entry ->
-    CompositionLocalProvider(com.opentune.ui.components.LocalPageScope provides this) { content(entry) }
+    CompositionLocalProvider(com.opentune.ui.components.LocalPageScope provides this) {
+        // Its size passed on as the host gives it, as it was before the box was here.
+        Box(if (grows) Modifier.fillMaxSize() else Modifier.fillMaxSize().pageBleedPadding(), propagateMinConstraints = true) { content(entry) }
+    }
 }
 
 /** The pages that can grow out of the cover tapped to open them (see CoverMorph). */

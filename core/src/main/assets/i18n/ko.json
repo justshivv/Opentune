@@ -2217,6 +2217,7 @@
 "Save likes to Spotify": "좋아요를 Spotify에 저장",
 "Save to YouTube Music": "YouTube Music에 저장",
 "Save to library": "보관함에 저장",
+"Save to Photos": "사진에 저장",
 "Auto-downloads liked and top songs on Wi-Fi": "Wi-Fi에서 좋아요와 인기 곡을 자동 다운로드합니다",
 "Saved": "저장됨",
 "Saved all {0} songs as a playlist in Library.": "{0}곡 모두 보관함에 재생목록으로 저장했어요.",
@@ -3004,6 +3005,8 @@
 "What's this song?": "이 노래는 뭐지?",
 "Loops Apple Music's moving covers in the player": "Apple Music의 움직이는 커버를 플레이어에서 반복합니다",
 "Plays the logo dive when the app starts": "앱이 시작될 때 로고 다이브를 재생합니다",
+"Liquid song start": "리퀴드 곡 시작",
+"A tapped song's cover flips into a disc, drops into the mini player and fills the player through a drop of glass": "탭한 곡의 커버가 디스크로 뒤집혀 미니 플레이어로 떨어지고, 유리 방울을 지나 플레이어를 채워요",
 "Loops the song's Spotify Canvas behind the player": "곡의 Spotify Canvas를 플레이어 뒤에서 반복합니다",
 "When a song plays lossless, a glowing beam runs round the quality pill. Words in synced lyrics no longer jump twice.": "노래가 무손실로 재생되면 음질 표시 주위로 빛나는 줄기가 돌아요. 싱크 가사의 단어가 더 이상 두 번 튀지 않아요.",
 "Uses YouTube on mobile data, even with Lossless on": "Lossless가 켜져 있어도 모바일 데이터에서는 YouTube를 사용합니다",
@@ -3752,5 +3755,15 @@
 "Video takes the screen": "동영상을 전체 화면으로",
 "While a video plays, the controls slide down after a few seconds, leaving the title. Swipe up or tap to bring them back.": "동영상이 재생되는 동안 몇 초 후 컨트롤이 아래로 내려가고 제목만 남아요. 위로 스와이프하거나 탭하면 다시 나타나요.",
 "While a video takes the screen, the current lyrics line stays under the title instead of sliding away with the controls.": "동영상이 화면을 채우는 동안 현재 가사 줄이 컨트롤과 함께 사라지지 않고 제목 아래에 그대로 유지됩니다.",
-"Only with Video takes the screen on": "'Video takes the screen'이 켜진 경우에만"
+"Only with Video takes the screen on": "'Video takes the screen'이 켜진 경우에만",
+"This phone has no folder picker": "이 휴대전화에는 폴더 선택 기능이 없습니다",
+"NepTune can't open the folder you picked any more. Pick it again, or allow access to all audio files.": "NepTune이 선택한 폴더를 더 이상 열 수 없습니다. 다시 선택하거나 모든 오디오 파일에 대한 접근을 허용하세요.",
+"Access to audio files is off for NepTune. You can allow it in the app's settings, or pick one folder for NepTune to read.": "NepTune의 오디오 파일 접근이 꺼져 있습니다. 앱 설정에서 허용하거나, NepTune이 읽을 폴더를 하나 선택하세요.",
+"Allow NepTune to read your audio files, or pick one folder for it to read instead. Nothing leaves your device.": "NepTune이 오디오 파일을 읽도록 허용하거나, 대신 읽을 폴더를 하나 선택하세요. 기기 밖으로 나가는 것은 없습니다.",
+"Choose a folder": "폴더 선택",
+"Choose a folder… · NepTune reads only that folder and its subfolders": "폴더 선택… · NepTune은 그 폴더와 하위 폴더만 읽습니다",
+"{0} · The folder you picked": "{0} · 선택한 폴더",
+"Picked folder": "선택한 폴더",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune이 그 폴더에 대한 접근 권한을 유지하지 못했어요. 다시 선택하거나 다른 폴더를 선택하세요.",
+"Reading your songs… {0} of {1}": "노래를 읽는 중… {1}개 중 {0}개"
 }

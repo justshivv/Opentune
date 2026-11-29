@@ -62,6 +62,12 @@ fun MarkRefreshBox(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * What the page paints behind itself (a washed page's colours): it stays put as the page
+     * comes down, so the room the pull opens above the page shows the page's own backdrop
+     * running on up under the status bar, not a plain band.
+     */
+    backdrop: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val state = rememberPullToRefreshState()
@@ -100,6 +106,7 @@ fun MarkRefreshBox(
         modifier = modifier,
         indicator = { MarkIndicator(state, showing, still, Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = 1f - tuck }) },
     ) {
+        backdrop?.invoke(this)
         // The page follows the pull, slowing as it goes, and holds a little down while loading.
         Box(
             Modifier

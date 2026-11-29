@@ -70,10 +70,11 @@ internal val SETTINGS_CATEGORIES = listOf(
         "playback", "Playback", "Automix and crossfade, loading ahead, autoplay, headphones and music videos", AppIcons.PlayCircle,
         listOf(
             "Between songs" to listOf("Automix", "Automix performance", "Automix length", "Tempo match", "Always mix", "Crossfade", "Keep albums gapless", "Fade on pause and skip", "Fade length", "Skip silence"),
-            "Loading ahead" to listOf("Preload upcoming songs", "Preload whole lossless songs", "Boost preloading on Wi-Fi"),
+            "Loading ahead" to listOf("Data saver", "Preload upcoming songs", "Preload whole lossless songs", "Boost preloading on Wi-Fi"),
             "Autoplay and suggestions" to listOf("Autoplay", "Recommendations", "Smart shuffle", "Songs, not music videos", "Don't repeat songs in current session"),
             "Headphones and background" to listOf("Resume when headphones connect", "Pause at zero volume", "Background playback", "Stop music on close from recents"),
             "Music videos" to listOf("Video mode", "Grow video while playing", "Video takes the screen", "Lyrics line stays", "Video quality on Wi-Fi", "Video quality on mobile data", "SponsorBlock", "SponsorBlock categories"),
+            "What's this song?" to listOf("Listen over other apps"),
         ),
     ),
     SettingsCategory(
@@ -114,7 +115,7 @@ internal val SETTINGS_CATEGORIES = listOf(
         "motion", "Motion and feel", "Animations, haptics, smoothness and battery", AppIcons.Animation,
         listOf(
             "Dock" to listOf("Dock animation", "Dock lens", "Dock slides away"),
-            "Pages and player" to listOf("Opening animation", "Page transitions"),
+            "Pages and player" to listOf("Opening animation", "Page transitions", "Liquid song start"),
             "Feel" to listOf("Haptic feedback", "Show tips", "Show tips again"),
             "Smoothness" to listOf("Performance profile", "High performance mode", "Lite mode", "Reduce animation", "Lite three-dot menu"),
         ),
@@ -137,7 +138,7 @@ internal val SETTINGS_CATEGORIES = listOf(
             ),
             "Smart downloads" to listOf("Smart downloads", "Keep today's mixes offline", "Smart download limit", "Smart download battery"),
             "Music on this phone" to listOf("Local music folder", "Filter non-music audio"),
-            "Space used" to listOf("Song cache limit", "Clear song cache", "Clear image cache", "Delete downloaded updates"),
+            "Space used" to listOf("Song cache limit", "Clear song cache", "Cache playlists", "Clear playlist cache", "Clear image cache", "Delete downloaded updates"),
             "Backup" to listOf("Export data", "Import data"),
         ),
     ),

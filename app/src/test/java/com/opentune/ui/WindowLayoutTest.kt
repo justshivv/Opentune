@@ -16,6 +16,24 @@ class WindowLayoutTest {
         assertEquals(WidthClass.EXPANDED, WidthClass.of(1280))
     }
 
+    @Test fun pageBleedIsTheRoomBesideThePageBox() {
+        val ltr = androidx.compose.ui.unit.LayoutDirection.Ltr
+        val rtl = androidx.compose.ui.unit.LayoutDirection.Rtl
+        // A phone on its side: the rail's gutter only, the page out to the end edge.
+        assertEquals(96 to 0, PageBleed.around(891, 96, 0, 840, ltr))
+        // A tablet on its side: the column centred in what the rail leaves, room either side of it.
+        assertEquals(268 to 172, PageBleed.around(1280, 96, 0, 840, ltr))
+        // With the docked player at the end.
+        assertEquals(96 to 404, PageBleed.around(1280, 96, 404, 840, ltr))
+        // Right to left the rail is on the right, and so is the start.
+        assertEquals(268 to 172, PageBleed.around(1280, 96, 0, 840, rtl))
+        // Every pixel of the window is the page's or its bleed's.
+        for (w in listOf(700, 891, 1001, 1280, 1281)) for (end in listOf(0, 96, 404)) {
+            val (s, e) = PageBleed.around(w, 96, end, 840, ltr)
+            assertEquals(w, s + e + minOf(w - 96 - end, 840))
+        }
+    }
+
     @Test fun phonesKeepTheDock() {
         val playing = appLayout(411, 891, hasSong = true)
         assertEquals(NavChrome.DOCK, playing.nav)

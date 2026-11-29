@@ -1118,8 +1118,24 @@ object Innertube {
     }
 
     suspend fun deletePlaylist(playlistId: String) {
-        requireSession()
-        postMusic("playlist/delete") { put("playlistId", playlistId.removePrefix("VL")) }
+        try {
+            requireSession()
+            postMusic("playlist/delete") { put("playlistId", playlistId.removePrefix("VL")) }
+        } finally {
+            playlistEdited(playlistId, null)
+        }
+    }
+
+    /**
+     * Told after one of the account's playlists was changed from here (added to, taken from,
+     * moved, renamed, deleted), with its id without `VL`, so a copy kept of its page isn't shown
+     * as it was. [removed] holds the set-video-ids taken out when that was the whole change and
+     * it went through; null means anything may have changed, a refused or broken edit included.
+     */
+    @Volatile var onPlaylistEdited: (playlistId: String, removed: Set<String>?) -> Unit = { _, _ -> }
+
+    private fun playlistEdited(playlistId: String, removed: Set<String>?) {
+        runCatching { onPlaylistEdited(playlistId.removePrefix("VL"), removed) }
     }
 
     /**
@@ -1131,19 +1147,28 @@ object Innertube {
      */
     private suspend fun editPlaylist(
         playlistId: String,
+        removed: Set<String>? = null,
         actions: JsonArrayBuilder.() -> Unit,
     ): JsonObject {
-        requireSession()
-        val response = postMusic("browse/edit_playlist") {
-            // The edit endpoint takes the raw id; `VL` is the browse prefix.
-            put("playlistId", playlistId.removePrefix("VL"))
-            putJsonArray("actions", actions)
+        var done = false
+        try {
+            requireSession()
+            val response = postMusic("browse/edit_playlist") {
+                // The edit endpoint takes the raw id; `VL` is the browse prefix.
+                put("playlistId", playlistId.removePrefix("VL"))
+                putJsonArray("actions", actions)
+            }
+            val status = response["status"]?.jsonPrimitive?.contentOrNull
+            if (status != null && status != "STATUS_SUCCEEDED") {
+                error(com.opentune.i18n.Tr.f("YouTube Music refused the edit ({0})", status))
+            }
+            done = true
+            return response
+        } finally {
+            // A request that timed out may still have gone through: only a finished
+            // removal says exactly what changed.
+            playlistEdited(playlistId, removed?.takeIf { done })
         }
-        val status = response["status"]?.jsonPrimitive?.contentOrNull
-        if (status != null && status != "STATUS_SUCCEEDED") {
-            error(com.opentune.i18n.Tr.f("YouTube Music refused the edit ({0})", status))
-        }
-        return response
     }
 
     /**
@@ -1192,7 +1217,7 @@ object Innertube {
      * which of them to drop.
      */
     suspend fun removeFromPlaylist(playlistId: String, entries: List<Pair<String, String>>) {
-        editPlaylist(playlistId) {
+        editPlaylist(playlistId, removed = entries.mapTo(HashSet()) { it.first }) {
             entries.forEach { (setVideoId, videoId) ->
                 addJsonObject {
                     put("action", "ACTION_REMOVE_VIDEO")

@@ -674,8 +674,11 @@ async function recentHistory(db) {
   const ago=n=>new Date(Date.parse(today)-n*86400000).toISOString().slice(0,10);
   for(let n=10;n<40;n++) await ingest(db,{installationId:`00000000-0000-4000-8000-0000000000${n}`,currentVersion:'1.1.0',versionRevision:1,
     days:[{day:ago(n%9+1),version:'1.1.0',plays:n,timeZone:zone},{day:today,version:'1.1.0',plays:n%4,timeZone:zone}]},new Date());
+  // The UTC range ends on UTC's own today: from 18:30 to midnight UTC, India's date is a day ahead
+  // of it, and a range ending on India's date would ask UTC for tomorrow.
+  const utcToday=new Date().toISOString().slice(0,10), utcAgo=n=>new Date(Date.parse(utcToday)-n*86400000).toISOString().slice(0,10);
   return [`/v1/summary?timeZone=Asia%2FKolkata`,`/v1/analytics?from=${ago(29)}&to=${today}&timeZone=Asia%2FKolkata`,
-    `/v1/summary`,`/v1/analytics?from=${ago(6)}&to=${today}`];
+    `/v1/summary`,`/v1/analytics?from=${utcAgo(6)}&to=${utcToday}`];
 }
 const getPage=(DB,path)=>worker.fetch(new Request('https://example.test'+path,{headers:auth}),{...loginEnv,DB});
 test('opening the dashboard again reads one saved row per request, or nothing in the same instance', async () => {

@@ -184,6 +184,11 @@ internal fun FullScreenVideo(
         if (animate) tween(340, easing = FastOutSlowInEasing) else snap(),
         label = "commentsPanel",
     )
+    // A side panel sits on the picture like a sheet, its start corners rounded: what's
+    // behind the picture (the glow, and a filled picture itself) reaches under those
+    // corners, so they show the picture's side, never a gap. Grows in with the panel.
+    val tuckPx = with(LocalDensity.current) { SHEET_CORNER.toPx() }
+    val tuck: () -> Int = { (tuckPx * (panel / COMMENTS_PANEL_FRACTION).coerceIn(0f, 1f)).toInt() }
     SystemBarHider(true, androidx.core.view.WindowInsetsCompat.Type.systemBars())
     // A wide picture opened by the button turns the screen; one turned to by the phone is already there.
     TurnScreen(entry == FullScreenEntry.BUTTON && (page.aspect == 0f || page.aspect >= 1f))
@@ -311,6 +316,7 @@ internal fun FullScreenVideo(
                     state.isPlaying,
                     Modifier
                         .matchParentSize()
+                        .reachPast(start = { 0 }, end = tuck)
                         .graphicsLayer { alpha = glowAlpha },
                 )
             }
@@ -328,7 +334,15 @@ internal fun FullScreenVideo(
                         scaleY = pinch.value * (1f - 0.08f * p)
                     }
             ) {
-                page.picture(this, crop && !pinchFromFill)
+                // Filled, the picture is cut to the place anyway: reaching as far past
+                // both its sides keeps it the same size and centred, and puts it under
+                // the panel's corners. Fitted, it reaches under the panel's edge alone:
+                // a wide picture then runs on behind the rounded corners, which showed
+                // the glow beside it (a bright notch) when it stopped at the edge.
+                val filled = crop && !pinchFromFill
+                Box(Modifier.matchParentSize().reachPast(start = { if (filled) tuck() else 0 }, end = tuck)) {
+                    page.picture(this, filled)
+                }
             }
 
 
@@ -566,6 +580,24 @@ internal fun FullScreenVideo(
 /** The share of the width the comments panel takes when it is open. */
 private const val COMMENTS_PANEL_FRACTION = 0.45f
 
+/** A side panel's shape: a sheet's corners on the side it meets the picture, square at the screen's edge. */
+private val PanelShape = RoundedCornerShape(topStart = SHEET_CORNER, bottomStart = SHEET_CORNER)
+
+/**
+ * Lays the content out [start] and [end] px wider than its place, reaching past its sides
+ * (mirrored right to left), while it takes only its own place in the layout.
+ */
+private fun Modifier.reachPast(start: () -> Int, end: () -> Int): Modifier = layout { measurable, constraints ->
+    val s = start().coerceAtLeast(0)
+    val e = end().coerceAtLeast(0)
+    if (!constraints.hasBoundedWidth || s + e == 0) {
+        val p = measurable.measure(constraints)
+        return@layout layout(p.width, p.height) { p.placeRelative(0, 0) }
+    }
+    val p = measurable.measure(constraints.copy(minWidth = constraints.minWidth + s + e, maxWidth = constraints.maxWidth + s + e))
+    layout(p.width - s - e, p.height) { p.placeRelative(-s, 0) }
+}
+
 /**
  * A panel's header keeps its drags to itself. The page sits inside the big
  * player's sheet, whose own pull down starts from any drag nothing under it
@@ -590,6 +622,7 @@ private fun CommentsPanel(song: Song, onClose: () -> Unit, modifier: Modifier = 
     Column(
         modifier
             .fillMaxHeight()
+            .clip(PanelShape)
             .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(horizontal = 16.dp),
     ) {
@@ -694,6 +727,7 @@ private fun LyricsPanel(
     Column(
         modifier
             .fillMaxHeight()
+            .clip(PanelShape)
             .background(androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(horizontal = 16.dp),
     ) {

@@ -142,11 +142,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             combine(player.currentSong, player.queue, player.upNext) { current, queue, next ->
                 listOfNotNull(current) + next.take(2).mapNotNull { queue.getOrNull(it) }
             }.distinctUntilChanged().collectLatest { songs ->
+                // Saving data, the songs after this one get only their small cover ahead (the
+                // queue's): the player's large one is fetched when the song plays.
+                val saving = com.opentune.data.DataPolicy.saving()
                 kotlinx.coroutines.coroutineScope {
-                    songs.forEach { song -> launch {
+                    songs.forEachIndexed { i, song -> launch {
                         val saved = com.opentune.data.download.Downloads.artFor(song.videoId)?.toURI()?.toString()
                         val cached = if (AppSettings.ui.value.albumCovers) com.opentune.data.covers.AlbumCovers.cached(song) else null
-                        warmArtwork(saved ?: cached ?: song.thumbnailUrl)
+                        warmArtwork(saved ?: cached ?: song.thumbnailUrl, large = i == 0 || !saving)
                     } }
                 }
             }
@@ -237,19 +240,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun warmArtwork(url: String?): Boolean {
+    /** Fetches [url]'s cover ahead of its being drawn: row-sized, and player-sized when [large]. */
+    private suspend fun warmArtwork(url: String?, large: Boolean = true): Boolean {
         if (url == null) return false
         val app = getApplication<Application>()
         val loader = coil3.SingletonImageLoader.get(app)
         return withTimeoutOrNull(5_000) {
             kotlinx.coroutines.coroutineScope {
-                val small = launch {
+                val small = async {
                     loader.execute(coil3.request.ImageRequest.Builder(app)
                         .data(url.artworkAt(com.opentune.data.model.ROW_ART_PX)).size(com.opentune.data.model.ROW_ART_PX).build())
                 }
+                if (!large) return@coroutineScope small.await() is coil3.request.SuccessResult
                 val result = loader.execute(coil3.request.ImageRequest.Builder(app)
                     .data(url.artworkAt(com.opentune.data.model.PLAYER_ART_PX)).size(com.opentune.data.model.PLAYER_ART_PX).build())
-                small.join()
+                small.await()
                 result is coil3.request.SuccessResult
             }
         } ?: false
@@ -382,6 +387,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
     // Reordering stays on this device's own queue.
     fun moveQueueItem(from: Int, to: Int) { if (remote.value == null) player.moveQueueItem(from, to) }
+    /**
+     * Empties Up Next on this device, the song playing keeps on and the songs played stay behind
+     * it, with Undo to put the same songs back in the order they were to play. Another device's
+     * queue is left alone.
+     */
+    fun clearUpNext() {
+        if (remote.value != null) return
+        val cleared = player.clearUpcoming() ?: return
+        com.opentune.data.Pills.withAction(com.opentune.i18n.Tr.t("Up next cleared"), com.opentune.i18n.Tr.t("Undo")) {
+            player.restoreUpcoming(cleared)
+        }
+    }
     /** A song on its own; the service follows it with radio. */
     fun startRadio(song: Song) { if (!toRoom(song)) player.play(song, com.opentune.i18n.Tr.f("{0} radio", song.title)) }
     fun seekTo(positionMs: Long) { if (!Connect.seekTo(positionMs) && !Together.intercept(Together.Control.Seek(positionMs))) player.seekTo(positionMs) }

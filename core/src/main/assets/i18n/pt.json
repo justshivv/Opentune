@@ -2217,6 +2217,7 @@
 "Save likes to Spotify": "Salvar curtidas no Spotify",
 "Save to YouTube Music": "Salvar no YouTube Music",
 "Save to library": "Salvar na biblioteca",
+"Save to Photos": "Salvar em Fotos",
 "Auto-downloads liked and top songs on Wi-Fi": "Baixa automaticamente curtidas e músicas top no Wi-Fi",
 "Saved": "Salvo",
 "Saved all {0} songs as a playlist in Library.": "Todas as {0} músicas salvas como playlist na Biblioteca.",
@@ -3004,6 +3005,8 @@
 "What's this song?": "Que música é essa?",
 "Loops Apple Music's moving covers in the player": "Repete as capas animadas do Apple Music no player",
 "Plays the logo dive when the app starts": "Reproduz o mergulho do logotipo ao abrir o app",
+"Liquid song start": "Início líquido da música",
+"A tapped song's cover flips into a disc, drops into the mini player and fills the player through a drop of glass": "A capa da música tocada vira um disco, cai no mini player e preenche o player através de uma gota de vidro",
 "Loops the song's Spotify Canvas behind the player": "Repete o Canvas do Spotify da música atrás do player",
 "When a song plays lossless, a glowing beam runs round the quality pill. Words in synced lyrics no longer jump twice.": "Quando uma música toca sem perdas, um feixe brilhante percorre a pílula de qualidade. As palavras das letras sincronizadas não pulam mais duas vezes.",
 "Uses YouTube on mobile data, even with Lossless on": "Usa o YouTube em dados móveis, mesmo com o Lossless ativado",
@@ -3752,5 +3755,15 @@
 "Video takes the screen": "O vídeo ocupa a tela",
 "While a video plays, the controls slide down after a few seconds, leaving the title. Swipe up or tap to bring them back.": "Enquanto um vídeo toca, os controles descem depois de alguns segundos, deixando o título. Deslize para cima ou toque para trazê-los de volta.",
 "While a video takes the screen, the current lyrics line stays under the title instead of sliding away with the controls.": "Enquanto um vídeo ocupa a tela, a linha atual da letra permanece sob o título em vez de deslizar para fora com os controles.",
-"Only with Video takes the screen on": "Somente com 'Video takes the screen' ativado"
+"Only with Video takes the screen on": "Somente com 'Video takes the screen' ativado",
+"This phone has no folder picker": "Este telefone não tem seletor de pastas",
+"NepTune can't open the folder you picked any more. Pick it again, or allow access to all audio files.": "O NepTune já não consegue abrir a pasta escolhida. Escolha-a novamente ou permita o acesso a todos os ficheiros de áudio.",
+"Access to audio files is off for NepTune. You can allow it in the app's settings, or pick one folder for NepTune to read.": "O acesso aos ficheiros de áudio está desativado para o NepTune. Pode permiti-lo nas definições da app ou escolher uma pasta para o NepTune ler.",
+"Allow NepTune to read your audio files, or pick one folder for it to read instead. Nothing leaves your device.": "Permita que o NepTune leia os seus ficheiros de áudio ou, em vez disso, escolha uma pasta para ele ler. Nada sai do seu dispositivo.",
+"Choose a folder": "Escolher uma pasta",
+"Choose a folder… · NepTune reads only that folder and its subfolders": "Escolher uma pasta… · O NepTune lê apenas essa pasta e as suas subpastas",
+"{0} · The folder you picked": "{0} · A pasta escolhida",
+"Picked folder": "Pasta escolhida",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "O NepTune não conseguiu manter o acesso a essa pasta. Tente escolhê-la novamente ou escolha outra.",
+"Reading your songs… {0} of {1}": "Lendo suas músicas… {0} de {1}"
 }

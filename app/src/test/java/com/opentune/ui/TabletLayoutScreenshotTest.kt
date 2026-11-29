@@ -5,8 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -17,6 +15,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
@@ -124,17 +124,25 @@ abstract class TabletLayoutScreenshotTest(private val size: String) {
         val config = LocalConfiguration.current
         val layout = appLayout(config.screenWidthDp, config.screenHeightDp, hasSong)
         CompositionLocalProvider(LocalAppLayout provides layout) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 val start = if (layout.nav == NavChrome.RAIL) RAIL_GUTTER else 0.dp
                 val end = when (layout.nowPlaying) {
                     NowPlaying.PANE -> PANE_GUTTER
                     NowPlaying.STRIP -> STRIP_GUTTER
                     else -> 0.dp
                 }
-                Box(
-                    Modifier.align(Alignment.TopCenter).padding(start = start, end = end)
-                        .then(layout.contentMaxWidthDp?.let { Modifier.widthIn(max = it.dp) } ?: Modifier).fillMaxSize(),
-                ) { page(PaddingValues(bottom = 24.dp)) }
+                // The room beside the page box, for its backdrop to run on over, as AppRoot gives it.
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+                val windowPx = constraints.maxWidth
+                val bleed = if (layout.nav == NavChrome.DOCK) null else {
+                    val (s, e) = with(density) { PageBleed.around(windowPx, start.roundToPx(), end.roundToPx(), layout.contentMaxWidthDp?.dp?.roundToPx(), direction) }
+                    PageBleed({ s }, { e })
+                }
+                // The host spans the window and the page sits in its own box within it, as in AppRoot.
+                CompositionLocalProvider(LocalPageBleed provides bleed) {
+                    Box(Modifier.fillMaxSize().pageBleedPadding(), propagateMinConstraints = true) { page(PaddingValues(bottom = 24.dp)) }
+                }
                 if (layout.nav == NavChrome.RAIL) {
                     val tabs = listOf(
                         ChromeTab("Home", ImageVector.vectorResource(AppIcons.HomeOutline), ImageVector.vectorResource(AppIcons.Home)),
@@ -153,12 +161,15 @@ abstract class TabletLayoutScreenshotTest(private val size: String) {
         }
     }
 
-    private fun shoot(name: String, content: @Composable () -> Unit) {
+    private fun shoot(name: String, then: () -> Unit = {}, content: @Composable () -> Unit) {
         compose.setContent {
             OpenTuneTheme(ThemeSettings().copy(mode = ThemeMode.DARK, dynamicColor = false)) {
                 Surface(color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) { content() }
             }
         }
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.waitForIdle()
+        then()
         compose.mainClock.advanceTimeBy(3_000)
         compose.waitForIdle()
         val view = compose.activity.window.decorView
@@ -188,6 +199,52 @@ abstract class TabletLayoutScreenshotTest(private val size: String) {
             assertTrue("$url asked at $at", w == null || w > 0)
             assertTrue("$url asked at $at", h == null || h > 0)
         }
+    }
+
+    private val playlist = Collection(
+        "VLPLnightferries", "Night Ferries", "Playlist • Ode Lark", cover(2),
+        // Long enough to scroll beside its header on a tablet held sideways.
+        (albumSongs + albumSongs.reversed()).mapIndexed { i, s -> s.copy(videoId = "pl$i", artist = listOf("Ode Lark", "Tavi Rune", "Mira Solen")[i % 3], thumbnailUrl = cover(i % 8)) },
+    )
+
+    /** A playlist with Settings › Full-screen playlist covers on: its cover across the top of the page. */
+    @Test fun playlistCover() {
+        LibraryCache.save(playlist, LibraryCache.owner())
+        AppSettings.updateUi { it.copy(fullScreenListCover = true) }
+        shoot("playlist-cover") {
+            Shell(hasSong = false) { padding -> com.opentune.ui.browse.CollectionScreen(playlist.browseId, padding, actions, onBack = {}) }
+        }
+    }
+
+    /** The same, scrolled past its cover: the top bar fills in over the songs. */
+    @Test fun playlistCoverScrolled() {
+        LibraryCache.save(playlist, LibraryCache.owner())
+        AppSettings.updateUi { it.copy(fullScreenListCover = true) }
+        shoot("playlist-cover-scrolled", then = {
+            compose.onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction()).onFirst()
+                .performScrollToIndex(6)
+        }) {
+            Shell(hasSong = false) { padding -> com.opentune.ui.browse.CollectionScreen(playlist.browseId, padding, actions, onBack = {}) }
+        }
+    }
+
+    @Test fun album() {
+        LibraryCache.save(album, LibraryCache.owner())
+        shoot("album") {
+            Shell(hasSong = false) { padding -> com.opentune.ui.browse.CollectionScreen(album.browseId, padding, actions, onBack = {}) }
+        }
+    }
+
+    @Test fun liked() {
+        shoot("liked") { Shell(hasSong = false) { padding -> com.opentune.ui.library.LikedScreen(padding, actions, onBack = {}) } }
+    }
+
+    @Test fun radio() {
+        shoot("radio") { Shell(hasSong = false) { padding -> com.opentune.ui.radio.RadioMixesScreen(padding, {}, {}, {}, {}, {}) } }
+    }
+
+    @Test fun podcasts() {
+        shoot("podcasts") { Shell(hasSong = false) { padding -> com.opentune.ui.podcasts.PodcastsScreen(padding, actions, onOpenShow = {}) } }
     }
 
     @Test fun home() {

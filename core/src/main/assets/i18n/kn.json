@@ -2174,6 +2174,7 @@
 "Save likes to Spotify": "ಲೈಕ್‌ಗಳನ್ನು Spotify ಗೆ ಉಳಿಸಿ",
 "Save to YouTube Music": "YouTube Music ಗೆ ಉಳಿಸಿ",
 "Save to library": "ಲೈಬ್ರರಿಗೆ ಉಳಿಸಿ",
+"Save to Photos": "ಫೋಟೋಗಳಿಗೆ ಸೇವ್ ಮಾಡಿ",
 "Auto-downloads liked and top songs on Wi-Fi": "Wi-Fi ನಲ್ಲಿ ಇಷ್ಟಪಟ್ಟ ಮತ್ತು ಉನ್ನತ ಹಾಡುಗಳನ್ನು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಡೌನ್‌ಲೋಡ್ ಮಾಡುತ್ತದೆ",
 "Saved": "ಉಳಿಸಲಾಗಿದೆ",
 "Saved all {0} songs as a playlist in Library.": "ಎಲ್ಲಾ {0} ಹಾಡುಗಳನ್ನು ಲೈಬ್ರರಿಯಲ್ಲಿ ಪ್ಲೇಲಿಸ್ಟ್ ಆಗಿ ಉಳಿಸಲಾಗಿದೆ.",
@@ -2946,6 +2947,8 @@
 "What's this song?": "ಇದು ಯಾವ ಹಾಡು?",
 "Loops Apple Music's moving covers in the player": "ಪ್ಲೇಯರ್‌ನಲ್ಲಿ Apple Music ನ ಚಲಿಸುವ ಕವರ್‌ಗಳನ್ನು ಲೂಪ್ ಮಾಡುತ್ತದೆ",
 "Plays the logo dive when the app starts": "ಅಪ್ಲಿಕೇಶನ್ ಆರಂಭವಾದಾಗ ಲೋಗೋ ಡೈವ್ ಪ್ಲೇ ಮಾಡುತ್ತದೆ",
+"Liquid song start": "ಲಿಕ್ವಿಡ್ ಹಾಡು ಆರಂಭ",
+"A tapped song's cover flips into a disc, drops into the mini player and fills the player through a drop of glass": "ಟ್ಯಾಪ್ ಮಾಡಿದ ಹಾಡಿನ ಕವರ್ ತಿರುಗಿ ಡಿಸ್ಕ್ ಆಗಿ ಮಿನಿ ಪ್ಲೇಯರ್‌ಗೆ ಬೀಳುತ್ತದೆ, ನಂತರ ಗಾಜಿನ ಹನಿಯ ಮೂಲಕ ಪ್ಲೇಯರ್ ತುಂಬುತ್ತದೆ",
 "Loops the song's Spotify Canvas behind the player": "ಪ್ಲೇಯರ್‌ನ ಹಿಂದೆ ಹಾಡಿನ Spotify Canvas ಅನ್ನು ಲೂಪ್ ಮಾಡುತ್ತದೆ",
 "When a song plays lossless, a glowing beam runs round the quality pill. Words in synced lyrics no longer jump twice.": "ಹಾಡು ಲಾಸ್‌ಲೆಸ್ ಆಗಿ ಪ್ಲೇ ಆಗುವಾಗ, ಗುಣಮಟ್ಟದ ಪಿಲ್ ಸುತ್ತ ಹೊಳೆಯುವ ಕಿರಣ ಓಡುತ್ತದೆ. ಸಿಂಕ್ ಮಾಡಿದ ಸಾಹಿತ್ಯದಲ್ಲಿ ಪದಗಳು ಇನ್ನು ಎರಡು ಬಾರಿ ಜಿಗಿಯುವುದಿಲ್ಲ.",
 "Uses YouTube on mobile data, even with Lossless on": "Lossless ಆನ್ ಆಗಿದ್ದರೂ ಮೊಬೈಲ್ ಡೇಟಾದಲ್ಲಿ YouTube ಬಳಸುತ್ತದೆ",
@@ -3690,5 +3693,15 @@
 "Video takes the screen": "ವೀಡಿಯೊ ಪೂರ್ಣ ಸ್ಕ್ರೀನ್‌ನಲ್ಲಿ",
 "While a video plays, the controls slide down after a few seconds, leaving the title. Swipe up or tap to bring them back.": "ವೀಡಿಯೊ ಪ್ಲೇ ಆಗುತ್ತಿರುವಾಗ, ಕೆಲವು ಸೆಕೆಂಡುಗಳ ನಂತರ ನಿಯಂತ್ರಣಗಳು ಕೆಳಗೆ ಜಾರುತ್ತವೆ, ಶೀರ್ಷಿಕೆ ಮಾತ್ರ ಉಳಿಯುತ್ತದೆ. ಅವುಗಳನ್ನು ಮರಳಿ ತರಲು ಮೇಲಕ್ಕೆ ಸ್ವೈಪ್ ಮಾಡಿ ಅಥವಾ ಟ್ಯಾಪ್ ಮಾಡಿ.",
 "While a video takes the screen, the current lyrics line stays under the title instead of sliding away with the controls.": "ವೀಡಿಯೊ ಪರದೆಯನ್ನು ಆಕ್ರಮಿಸಿದಾಗ, ಪ್ರಸ್ತುತ ಸಾಹಿತ್ಯದ ಸಾಲು ನಿಯಂತ್ರಣಗಳೊಂದಿಗೆ ಜಾರಿ ಹೋಗದೆ ಶೀರ್ಷಿಕೆಯ ಕೆಳಗೆ ಉಳಿಯುತ್ತದೆ.",
-"Only with Video takes the screen on": "'Video takes the screen' ಆನ್ ಇದ್ದಾಗ ಮಾತ್ರ"
+"Only with Video takes the screen on": "'Video takes the screen' ಆನ್ ಇದ್ದಾಗ ಮಾತ್ರ",
+"This phone has no folder picker": "ಈ ಫೋನ್‌ನಲ್ಲಿ ಫೋಲ್ಡರ್ ಆಯ್ಕೆ ಮಾಡುವ ಸೌಲಭ್ಯವಿಲ್ಲ",
+"NepTune can't open the folder you picked any more. Pick it again, or allow access to all audio files.": "ನೀವು ಆಯ್ಕೆ ಮಾಡಿದ ಫೋಲ್ಡರ್ ಅನ್ನು NepTune ಇನ್ನು ತೆರೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ. ಅದನ್ನು ಮತ್ತೆ ಆಯ್ಕೆ ಮಾಡಿ, ಅಥವಾ ಎಲ್ಲಾ ಆಡಿಯೋ ಫೈಲ್‌ಗಳಿಗೆ ಪ್ರವೇಶ ನೀಡಿ.",
+"Access to audio files is off for NepTune. You can allow it in the app's settings, or pick one folder for NepTune to read.": "NepTune ಗೆ ಆಡಿಯೋ ಫೈಲ್‌ಗಳ ಪ್ರವೇಶ ಆಫ್ ಆಗಿದೆ. ಆ್ಯಪ್ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಅನುಮತಿಸಬಹುದು, ಅಥವಾ NepTune ಓದಲು ಒಂದು ಫೋಲ್ಡರ್ ಆಯ್ಕೆ ಮಾಡಿ.",
+"Allow NepTune to read your audio files, or pick one folder for it to read instead. Nothing leaves your device.": "ನಿಮ್ಮ ಆಡಿಯೋ ಫೈಲ್‌ಗಳನ್ನು ಓದಲು NepTune ಗೆ ಅನುಮತಿಸಿ, ಅಥವಾ ಬದಲಿಗೆ ಓದಲು ಒಂದು ಫೋಲ್ಡರ್ ಆಯ್ಕೆ ಮಾಡಿ. ಏನೂ ನಿಮ್ಮ ಸಾಧನದಿಂದ ಹೊರಹೋಗುವುದಿಲ್ಲ.",
+"Choose a folder": "ಫೋಲ್ಡರ್ ಆಯ್ಕೆಮಾಡಿ",
+"Choose a folder… · NepTune reads only that folder and its subfolders": "ಫೋಲ್ಡರ್ ಆಯ್ಕೆಮಾಡಿ… · NepTune ಆ ಫೋಲ್ಡರ್ ಮತ್ತು ಅದರ ಉಪಫೋಲ್ಡರ್‌ಗಳನ್ನು ಮಾತ್ರ ಓದುತ್ತದೆ",
+"{0} · The folder you picked": "{0} · ನೀವು ಆಯ್ಕೆ ಮಾಡಿದ ಫೋಲ್ಡರ್",
+"Picked folder": "ಆಯ್ಕೆ ಮಾಡಿದ ಫೋಲ್ಡರ್",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune ಆ ಫೋಲ್ಡರ್‌ಗೆ ಪ್ರವೇಶವನ್ನು ಉಳಿಸಿಕೊಳ್ಳಲು ಆಗಲಿಲ್ಲ. ಅದನ್ನು ಮತ್ತೆ ಆರಿಸಿ ನೋಡಿ, ಅಥವಾ ಬೇರೊಂದನ್ನು ಆರಿಸಿ.",
+"Reading your songs… {0} of {1}": "ನಿಮ್ಮ ಹಾಡುಗಳನ್ನು ಓದಲಾಗುತ್ತಿದೆ… {1} ರಲ್ಲಿ {0}"
 }

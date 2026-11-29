@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older. Login cookie and Last.fm session are live credentials: never back them up. -->
+<!-- Android 11 and older. Login cookie and Last.fm session are live credentials: never back them up.
+     account.xml is sealed with an AndroidKeyStore key that a backup cannot carry (see data_extraction_rules.xml). -->
 <full-backup-content>
     <exclude domain="sharedpref" path="audio_addons.xml" />
         <exclude domain="sharedpref" path="usage_v2.xml" />

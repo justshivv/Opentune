@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
@@ -54,24 +54,27 @@ import com.opentune.ui.theme.Icon
 import com.opentune.ui.theme.Text
 import kotlinx.coroutines.launch
 
-/** The entry to [PodcastLibraryScreen] on the Podcasts page. */
+/**
+ * The entry to [PodcastLibraryScreen] on the Podcasts tab, as one of Library's lead tiles: the
+ * accent's mark, the covers of the shows followed, and how many there are.
+ */
 @Composable
-internal fun PodcastLibraryEntry(shows: Int, onOpen: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable(onClick = onOpen).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(ImageVector.vectorResource(AppIcons.LibraryMusic), null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text("Your podcast library", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                if (shows == 0) "Your shows, new episodes and where you stopped" else com.opentune.i18n.Tr.f("{0} shows · new episodes and where you stopped", shows),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+internal fun PodcastLibraryEntry(shows: List<com.opentune.data.podcasts.PodcastShow>, wide: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val accent = MaterialTheme.colorScheme.primary
+    com.opentune.ui.library.LeadTile(
+        com.opentune.ui.library.LibraryShortcut(
+            ImageVector.vectorResource(AppIcons.LibraryMusic),
+            "Your podcasts",
+            if (shows.isEmpty()) com.opentune.i18n.Tr.t("Shows you follow") else com.opentune.ui.library.showCount(shows.size),
+            onOpen,
+        ),
+        covers = shows.mapNotNull { it.thumbnailUrl },
+        modifier = modifier,
+        wide = wide,
+        badge = Brush.linearGradient(listOf(accent, accent)),
+        onBadge = MaterialTheme.colorScheme.onPrimary,
+        wash = accent,
+    )
 }
 
 private enum class Shelf(val label: String) { SHOWS("Shows"), NEW("New"), UNFINISHED("In progress"), PLAYED("Played") }

@@ -714,6 +714,8 @@ object MusicRepository {
 
     suspend fun collection(browseId: String, onPage: ((Collection) -> Unit)? = null): Collection = io {
         val owner = com.opentune.data.library.LibraryCache.owner()
+        // A change made here while the pages are read means what's read is already out of date.
+        val edits = com.opentune.data.library.LibraryCache.editMark(browseId)
         val mixId = browseId.removePrefix("VL").takeIf { it.startsWith("RD") }
         val response = try {
             Innertube.browse(browseId)
@@ -756,7 +758,7 @@ object MusicRepository {
             onPage?.invoke(snapshot())
             token = next.continuation
         }
-        snapshot().also { com.opentune.data.library.LibraryCache.save(it, owner) }
+        snapshot().also { com.opentune.data.library.LibraryCache.save(it, owner, since = edits) }
     }
 
     /** A mix read as the player's queue for it, or null when that has no songs either. */
@@ -951,9 +953,10 @@ object MusicRepository {
         val owner = com.opentune.data.library.LibraryCache.owner()
         shown.let {
             com.opentune.data.library.LibraryCache.savePlaylists(it, owner)
-            // Fill saved playlists one at a time, without blocking the Library screen.
+            // Fill saved playlists one at a time, without blocking the Library screen; not when
+            // Settings say playlists aren't kept.
             libraryWarmJob?.cancel()
-            libraryWarmJob = scope.launch {
+            if (com.opentune.data.library.LibraryCache.cachingPages()) libraryWarmJob = scope.launch {
                 for (item in it) {
                     val id = item.browseId ?: continue
                     if (com.opentune.data.library.LibraryCache.owner() != owner) break

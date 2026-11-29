@@ -38,8 +38,10 @@ internal class SongSources(context: Context) {
     private val refusing = RefusalReportingDataSource.Factory(OkHttpDataSource.Factory(Http.client))
     // An add-on's file that answers HTTP 429 is waited on and asked again, and one that
     // refuses its link gets a new link from the add-on, rather than the song falling back.
+    // A request the player has stopped reading is ended, and the rest asked for when it reads
+    // on (see HangUpWhenIdle): below the resolver, so it's the same address, the same file.
     private val http = DataSource.Factory {
-        RenewingDataSource(refusing.createDataSource(), renew = ExternalStreams::refreshLinkFor, patient = ExternalStreams::isAddonLink)
+        HangUpWhenIdle(RenewingDataSource(refusing.createDataSource(), renew = ExternalStreams::refreshLinkFor, patient = ExternalStreams::isAddonLink))
     }
     private val resolving = ResolvingDataSource.Factory(http, ::resolveTrack)
     // A FLAC from an external source is fetched in pieces, each as playback nears it (see

@@ -27,6 +27,7 @@ import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.PageButtons
+import com.opentune.ui.pageBleed
 
 // The buttons in a playlist, album, Liked or artist page's header (Play, Shuffle, Save, Follow),
 // made of what Settings › Page buttons asks: glass, or the page's accent colour.
@@ -83,7 +84,7 @@ fun Modifier.recordPageBackdrop(): Modifier {
 @Composable
 fun PlainPageBackdrop() {
     if (LocalPageBackdrop.current == null) return
-    Box(Modifier.fillMaxSize().recordPageBackdrop().background(MaterialTheme.colorScheme.background))
+    Box(Modifier.fillMaxSize().pageBleed().recordPageBackdrop().background(MaterialTheme.colorScheme.background))
 }
 
 /**

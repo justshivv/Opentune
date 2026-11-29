@@ -2167,6 +2167,7 @@
 "Save likes to Spotify": "Beğenileri Spotify'a kaydet",
 "Save to YouTube Music": "YouTube Music'e kaydet",
 "Save to library": "Kitaplığa kaydet",
+"Save to Photos": "Fotoğraflar'a kaydet",
 "Auto-downloads liked and top songs on Wi-Fi": "Beğenilen ve en çok dinlenen şarkıları Wi-Fi'da otomatik indirir",
 "Saved": "Kaydedildi",
 "Saved all {0} songs as a playlist in Library.": "{0} şarkının tamamı Kitaplıkta çalma listesi olarak kaydedildi.",
@@ -2938,6 +2939,8 @@
 "What's this song?": "Bu şarkı ne?",
 "Loops Apple Music's moving covers in the player": "Apple Music'in hareketli kapaklarını oynatıcıda döngüler",
 "Plays the logo dive when the app starts": "Uygulama başladığında logo dalışını oynatır",
+"Liquid song start": "Akışkan şarkı başlangıcı",
+"A tapped song's cover flips into a disc, drops into the mini player and fills the player through a drop of glass": "Dokunulan şarkının kapağı bir diske dönüşür, mini oynatıcıya düşer ve bir cam damlasından geçerek oynatıcıyı doldurur",
 "Loops the song's Spotify Canvas behind the player": "Şarkının Spotify Canvas'ını oynatıcının arkasında döngüler",
 "When a song plays lossless, a glowing beam runs round the quality pill. Words in synced lyrics no longer jump twice.": "Bir şarkı kayıpsız çaldığında, kalite etiketinin çevresinde parlayan bir ışık dolaşır. Senkronize sözlerdeki kelimeler artık iki kez zıplamıyor.",
 "Uses YouTube on mobile data, even with Lossless on": "Lossless açıkken bile mobil veride YouTube'u kullanır",
@@ -3681,5 +3684,15 @@
 "Video takes the screen": "Video ekranı kaplar",
 "While a video plays, the controls slide down after a few seconds, leaving the title. Swipe up or tap to bring them back.": "Bir video oynarken kontroller birkaç saniye sonra aşağı kayar ve başlık kalır. Geri getirmek için yukarı kaydırın veya dokunun.",
 "While a video takes the screen, the current lyrics line stays under the title instead of sliding away with the controls.": "Video ekranı kaplarken, geçerli şarkı sözü satırı kontrollerle birlikte kaybolmak yerine başlığın altında kalır.",
-"Only with Video takes the screen on": "Yalnızca 'Video takes the screen' açıkken"
+"Only with Video takes the screen on": "Yalnızca 'Video takes the screen' açıkken",
+"This phone has no folder picker": "Bu telefonda klasör seçici yok",
+"NepTune can't open the folder you picked any more. Pick it again, or allow access to all audio files.": "NepTune seçtiğin klasörü artık açamıyor. Klasörü yeniden seç veya tüm ses dosyalarına erişim izni ver.",
+"Access to audio files is off for NepTune. You can allow it in the app's settings, or pick one folder for NepTune to read.": "NepTune için ses dosyalarına erişim kapalı. Uygulama ayarlarından izin verebilir ya da NepTune'un okuyacağı tek bir klasör seçebilirsin.",
+"Allow NepTune to read your audio files, or pick one folder for it to read instead. Nothing leaves your device.": "NepTune'un ses dosyalarını okumasına izin ver ya da bunun yerine okuyacağı tek bir klasör seç. Hiçbir şey cihazından çıkmaz.",
+"Choose a folder": "Klasör seç",
+"Choose a folder… · NepTune reads only that folder and its subfolders": "Klasör seç… · NepTune yalnızca o klasörü ve alt klasörlerini okur",
+"{0} · The folder you picked": "{0} · Seçtiğin klasör",
+"Picked folder": "Seçilen klasör",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune bu klasöre erişimi koruyamadı. Yeniden seçmeyi dene ya da başka bir klasör seç.",
+"Reading your songs… {0} of {1}": "Şarkıların okunuyor… {0} / {1}"
 }

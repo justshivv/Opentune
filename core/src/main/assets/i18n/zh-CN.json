@@ -2217,6 +2217,7 @@
 "Save likes to Spotify": "将喜欢保存到 Spotify",
 "Save to YouTube Music": "保存到 YouTube Music",
 "Save to library": "保存到音乐库",
+"Save to Photos": "保存到照片",
 "Auto-downloads liked and top songs on Wi-Fi": "在 Wi-Fi 下自动下载喜欢和热门歌曲",
 "Saved": "已保存",
 "Saved all {0} songs as a playlist in Library.": "已将全部 {0} 首歌曲保存为音乐库中的歌单。",
@@ -3004,6 +3005,8 @@
 "What's this song?": "这是什么歌？",
 "Loops Apple Music's moving covers in the player": "在播放器中循环播放 Apple Music 的动态封面",
 "Plays the logo dive when the app starts": "应用启动时播放标志潜入动画",
+"Liquid song start": "液态歌曲开场",
+"A tapped song's cover flips into a disc, drops into the mini player and fills the player through a drop of glass": "点按歌曲后，封面翻转成圆盘落入迷你播放器，再透过一滴玻璃铺满播放器",
 "Loops the song's Spotify Canvas behind the player": "在播放器背后循环播放歌曲的 Spotify Canvas",
 "When a song plays lossless, a glowing beam runs round the quality pill. Words in synced lyrics no longer jump twice.": "歌曲以无损播放时，音质标签周围会有一道发光的光束流动。同步歌词中的字词不会再跳动两次。",
 "Uses YouTube on mobile data, even with Lossless on": "即使开启无损，移动数据下也使用 YouTube",
@@ -3752,5 +3755,15 @@
 "Video takes the screen": "视频铺满屏幕",
 "While a video plays, the controls slide down after a few seconds, leaving the title. Swipe up or tap to bring them back.": "播放视频时，几秒后控件会向下滑出，只留下标题。向上滑动或点按即可恢复。",
 "While a video takes the screen, the current lyrics line stays under the title instead of sliding away with the controls.": "当视频占满屏幕时，当前歌词行会保留在标题下方，而不是随控件一起滑走。",
-"Only with Video takes the screen on": "仅当“Video takes the screen”开启时"
+"Only with Video takes the screen on": "仅当“Video takes the screen”开启时",
+"This phone has no folder picker": "此手机没有文件夹选择器",
+"NepTune can't open the folder you picked any more. Pick it again, or allow access to all audio files.": "NepTune 无法再打开你选择的文件夹。请重新选择，或允许访问所有音频文件。",
+"Access to audio files is off for NepTune. You can allow it in the app's settings, or pick one folder for NepTune to read.": "NepTune 的音频文件访问权限已关闭。你可以在应用设置中允许，或选择一个文件夹供 NepTune 读取。",
+"Allow NepTune to read your audio files, or pick one folder for it to read instead. Nothing leaves your device.": "允许 NepTune 读取你的音频文件，或改为选择一个文件夹供其读取。所有内容都不会离开你的设备。",
+"Choose a folder": "选择文件夹",
+"Choose a folder… · NepTune reads only that folder and its subfolders": "选择文件夹… · NepTune 只读取该文件夹及其子文件夹",
+"{0} · The folder you picked": "{0} · 你选择的文件夹",
+"Picked folder": "已选文件夹",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune 无法保留对该文件夹的访问权限。请重新选择，或选择其他文件夹。",
+"Reading your songs… {0} of {1}": "正在读取你的歌曲… {0} / {1}"
 }

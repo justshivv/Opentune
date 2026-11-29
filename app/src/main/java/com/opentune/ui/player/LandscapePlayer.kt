@@ -52,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -104,6 +106,10 @@ internal fun LandscapePlayer(
     onFullScreen: (() -> Unit)? = null,
     /** Sends the video into a small window over other apps; null hides the button. */
     onPictureInPicture: (() -> Unit)? = null,
+    /** The picture's width over height; 0 while unknown, taken as 16:9 until it's known. */
+    videoAspect: Float = 0f,
+    /** A frame of the picture has been drawn; until then the video's box shows the cover. */
+    videoReady: () -> Boolean = { true },
 ) {
     val song = state.song
     val scheme = MaterialTheme.colorScheme
@@ -136,20 +142,17 @@ internal fun LandscapePlayer(
             ArtworkSwipeArea(
                 onSwipeNext = actions.next,
                 onSwipePrevious = actions.previous,
-                modifier = Modifier.weight(1.1f).fillMaxHeight().clip(RoundedCornerShape(16.dp)),
+                modifier = Modifier.weight(1.1f).fillMaxHeight(),
             ) {
-                videoSurface()
-                if (onFullScreen != null) FullScreenButton(
-                    onFullScreen,
-                    Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.35f), CircleShape),
-                    tint = androidx.compose.ui.graphics.Color.White,
-                )
-                if (onPictureInPicture != null) PictureInPictureButton(
-                    onPictureInPicture,
-                    Modifier.align(Alignment.BottomStart).padding(8.dp)
-                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.35f), CircleShape),
-                    tint = androidx.compose.ui.graphics.Color.White,
+                LandscapeVideoBox(
+                    artworkUrl = song.thumbnailUrl,
+                    aspect = videoAspect,
+                    ready = videoReady,
+                    animate = animate,
+                    picture = videoSurface,
+                    onFullScreen = onFullScreen,
+                    onPictureInPicture = onPictureInPicture,
+                    modifier = Modifier.matchParentSize(),
                 )
             }
         } else {
@@ -256,6 +259,84 @@ internal fun LandscapePlayer(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { RoundIcon(ImageVector.vectorResource(AppIcons.QueueMusic), "Queue", onQueue) }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The music video sideways: a box at the picture's own shape (16:9 until its shape is
+ * known), as large as the cover's place holds and centred in it, rounded like the upright
+ * player's box ([VIDEO_BOX_CORNER]). The box itself is cut, so the picture's corners, any
+ * bars around it and the cover before it are all rounded alike. Until the picture's first
+ * frame is drawn ([ready]) the cover fills the box, cut to it, and fades off the picture
+ * once a frame has come; its buttons ride the box's bottom corners.
+ */
+@Composable
+private fun LandscapeVideoBox(
+    artworkUrl: String?,
+    aspect: Float,
+    ready: () -> Boolean,
+    animate: Boolean,
+    picture: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+    onFullScreen: (() -> Unit)?,
+    onPictureInPicture: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val pictureIn = remember { androidx.compose.animation.core.Animatable(if (ready()) 1f else 0f) }
+    val latestReady by rememberUpdatedState(ready)
+    LaunchedEffect(animate) {
+        androidx.compose.runtime.snapshotFlow { latestReady() }.collect { drawn ->
+            val to = if (drawn) 1f else 0f
+            if (!animate) pictureIn.snapTo(to)
+            else pictureIn.animateTo(to, androidx.compose.animation.core.tween(if (drawn) VIDEO_PICTURE_IN_MS else VIDEO_PICTURE_OUT_MS))
+        }
+    }
+    val coverShown by remember { derivedStateOf { pictureIn.value < 1f } }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val a = if (aspect.isFinite() && aspect > 0f) aspect else VIDEO_ASSUMED_ASPECT
+        val w = minOf(maxWidth, maxHeight * a)
+        val shape = RoundedCornerShape(VIDEO_BOX_CORNER)
+        Box(
+            Modifier
+                .size(w, w / a)
+                .shadow(
+                    16.dp, shape, clip = true,
+                    ambientColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.22f),
+                    spotColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.16f),
+                )
+                .testTag("landscape-video-box"),
+        ) {
+            picture()
+            // The cover over the picture until its first frame: never the surface's empty,
+            // clear box, and never a square cover inside the rounded one.
+            if (coverShown) {
+                val context = LocalContext.current
+                val url = artworkUrl.artworkAt(com.opentune.data.model.PLAYER_ART_PX)
+                androidx.compose.foundation.Image(
+                    coil3.compose.rememberAsyncImagePainter(
+                        remember(url) { coil3.request.ImageRequest.Builder(context).data(url).build() },
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    ),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = 1f - pictureIn.value }
+                        .testTag("landscape-video-cover"),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                )
+            }
+            if (onFullScreen != null) FullScreenButton(
+                onFullScreen,
+                Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.35f), CircleShape),
+                tint = androidx.compose.ui.graphics.Color.White,
+            )
+            if (onPictureInPicture != null) PictureInPictureButton(
+                onPictureInPicture,
+                Modifier.align(Alignment.BottomStart).padding(8.dp)
+                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.35f), CircleShape),
+                tint = androidx.compose.ui.graphics.Color.White,
+            )
         }
     }
 }

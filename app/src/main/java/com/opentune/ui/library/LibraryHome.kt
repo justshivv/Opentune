@@ -1,5 +1,7 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.pageBleed
+import com.opentune.ui.pageBox
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
@@ -10,6 +12,8 @@ import com.opentune.ui.components.menuClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -65,6 +69,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.drawscope.clipRect
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -107,7 +114,6 @@ import com.opentune.ui.components.SheetButton
 import com.opentune.ui.components.SheetTone
 import com.opentune.ui.components.SongListItem
 import com.opentune.ui.components.meaning
-import com.opentune.ui.components.pressable
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.vectorResource
@@ -325,12 +331,12 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     // the tile keeps its plain label). Follows the Local music settings, so
     // the count matches the page the tile opens.
     val librarySettings by AppSettings.library.collectAsState()
-    val localPermission = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) android.Manifest.permission.READ_MEDIA_AUDIO else android.Manifest.permission.READ_EXTERNAL_STORAGE
-    val localGranted = androidx.core.content.ContextCompat.checkSelfPermission(context, localPermission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    // Every audio file, or the one folder picked instead.
+    val localGranted = com.opentune.data.local.LocalMusic.canRead(context, librarySettings)
     // Seeded from the last scan's count, so a return visit paints the number
     // at once; the scan below still runs and only moves it if it changed.
     var localCount by remember { mutableStateOf(if (localGranted) com.opentune.data.local.LocalMusic.cachedCount(librarySettings) else null) }
-    LaunchedEffect(librarySettings.localFolder, librarySettings.filterNonMusic) {
+    LaunchedEffect(librarySettings.localTree, librarySettings.localFolder, librarySettings.filterNonMusic) {
         localCount = if (localGranted) {
             runCatching { com.opentune.data.local.LocalMusic.count(context, librarySettings) }.getOrNull() ?: localCount
         } else {
@@ -347,6 +353,48 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     val switchState = androidx.compose.foundation.lazy.rememberLazyListState()
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = tab) { 5 }
     LaunchedEffect(pagerState) { androidx.compose.runtime.snapshotFlow { pagerState.currentPage }.collect { tab = it } }
+    val still = libraryUi.reduceAnimation
+    // Fingers on the page, counted before anything in it sees them: nothing below settles
+    // the faces, or changes the pill, while one is down.
+    var fingers by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    // The faces always come to rest on one. A shelf (a sideways list in a face) hands the
+    // pager a settle when its own fling stops, and that settle walks a fixed distance: when
+    // it lands while another finger is pulling the faces along, the two add up off a face,
+    // and the pull's own settle is dropped because one was still running. Whatever leaves
+    // them between two faces with no finger down and nothing moving them, they are settled
+    // here, to the nearer face.
+    LaunchedEffect(pagerState, still) {
+        androidx.compose.runtime.snapshotFlow {
+            fingers == 0 && !pagerState.isScrollInProgress && kotlin.math.abs(pagerState.currentPageOffsetFraction) > LOOSE_FACE
+        }.collect { loose ->
+            if (!loose) return@collect
+            // A few frames for a settle already on its way (the pager's own fling starts a frame after the finger lifts).
+            repeat(3) { androidx.compose.runtime.withFrameNanos { } }
+            if (fingers != 0 || pagerState.isScrollInProgress || kotlin.math.abs(pagerState.currentPageOffsetFraction) <= LOOSE_FACE) return@collect
+            try {
+                if (still) pagerState.scrollToPage(pagerState.currentPage)
+                else pagerState.animateScrollToPage(pagerState.currentPage, animationSpec = androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // A finger took the faces meanwhile; its own settle follows. Only this effect ending ends the watch.
+                if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
+            }
+        }
+    }
+    // The face the pill's buttons are for. A tap on the switch decides at once; a swipe only
+    // once the finger is off and the faces are heading for (or resting on) a face, so the
+    // buttons change once per switch rather than each time a finger rocks across the middle.
+    var pillFace by remember { mutableStateOf(tab) }
+    LaunchedEffect(pagerState) {
+        androidx.compose.runtime.snapshotFlow {
+            when {
+                fingers > 0 -> null
+                tappedTab != null -> tappedTab
+                pagerState.isScrollInProgress -> pagerState.targetPage
+                kotlin.math.abs(pagerState.currentPageOffsetFraction) > LOOSE_FACE -> null
+                else -> pagerState.currentPage
+            }
+        }.collect { if (it != null) pillFace = it }
+    }
     // "Show all" opens no page of its own any more: it turns to the Playlists face, from the top.
     val showAllPlaylists: () -> Unit = { scope.launch { pagerState.animateScrollToPage(1, animationSpec = androidx.compose.animation.core.tween(450, easing = androidx.compose.animation.core.FastOutSlowInEasing)); playlistsListState.scrollToItem(0) } }
     val showAllArtists: () -> Unit = { scope.launch { pagerState.scrollToPage(2); artistsListState.scrollToItem(0) } }
@@ -385,6 +433,17 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
         (pinned + shownRows.filter { it !in pinned }.sortedByDescending { it.plays }).take(5)
     }
 
+    // History and the account side by side in the tab pill. On the playlists, smart and Spotify
+    // faces it sorts instead, as on their old pages; the button crossfades as the face changes.
+    val tabPill = com.opentune.ui.components.rememberTabPill(key = if (pillFace == 1 || pillFace == 3 || pillFace == 4) "sort" else "history") {
+        when (pillFace) {
+            1 -> SortPill(playlistsOrder, playlistsSorting, { playlistsSorting = it }, { playlistsOrder = it })
+            3 -> SmartSortPill(smartOrder, smartSorting, { smartSorting = it }, { smartOrder = it })
+            4 -> SortPill(spotifyOrder, spotifySorting, { spotifySorting = it }, { spotifyOrder = it })
+            else -> IconButton(onClick = nav.history) { Icon(ImageVector.vectorResource(AppIcons.History), "Listening history") }
+        }
+    }
+
     // One row above the swiping faces: the faces' pills in a glass capsule on the left, the actions in theirs on the right.
     val header: @Composable () -> Unit = {
         Row(
@@ -407,7 +466,7 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                     tappedTab = it
                     scope.launch {
                         try {
-                            if (kotlin.math.abs(it - pagerState.currentPage) > 1) pagerState.scrollToPage(it)
+                            if (still || kotlin.math.abs(it - pagerState.currentPage) > 1) pagerState.scrollToPage(it)
                             else pagerState.animateScrollToPage(it, animationSpec = androidx.compose.animation.core.tween(450, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                         } finally {
                             if (tappedTab == it) tappedTab = null
@@ -416,17 +475,8 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                 })
             }
             Spacer(Modifier.width(10.dp))
-            // History and the account side by side in one glass pill.
-            com.opentune.ui.components.GlassPill {
-                // On the playlists, smart and Spotify faces the pill sorts instead, as on their old pages.
-                when (tab) {
-                    1 -> SortPill(playlistsOrder, playlistsSorting, { playlistsSorting = it }, { playlistsOrder = it })
-                    3 -> SmartSortPill(smartOrder, smartSorting, { smartSorting = it }, { smartOrder = it })
-                    4 -> SortPill(spotifyOrder, spotifySorting, { spotifySorting = it }, { spotifyOrder = it })
-                    else -> IconButton(onClick = nav.history) { Icon(ImageVector.vectorResource(AppIcons.History), "Listening history") }
-                }
-                com.opentune.ui.components.AccountButton(nav.settings, plain = true)
-            }
+            // History (or sorting) and the account: the tab pill's room.
+            com.opentune.ui.components.TabPillSlot(tabPill, nav.settings, buttons = 1)
         }
     }
 
@@ -440,51 +490,42 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
 
     val libraryFace: @Composable () -> Unit = { LazyColumn(state = libraryListState, contentPadding = facePadding, modifier = Modifier.fillMaxSize()) {
         item {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Shortcut(ImageVector.vectorResource(AppIcons.Favorite), "Liked Music",com.opentune.i18n.Tr.f("{0} songs", liked.size), nav.liked, Modifier.weight(1f), listOf(Color(0xFFF07CA0), Color(0xFFCE3E6C)))
-                    Shortcut(ImageVector.vectorResource(AppIcons.Download), "Downloads", if (doneCount == 0) "Offline songs" else com.opentune.i18n.Tr.f("{0} songs", doneCount), nav.downloads, Modifier.weight(1f), listOf(Color(0xFF4A90F5), Color(0xFF2A4BD7)))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Shortcut(ImageVector.vectorResource(AppIcons.LibraryMusic), "On this phone", localCount?.takeIf { it > 0 }?.let { com.opentune.i18n.Tr.f("{0} songs", it) } ?: "Local files", nav.local, Modifier.weight(1f), listOf(Color(0xFF15BFA8), Color(0xFF0A6E4F)))
-                    Shortcut(ImageVector.vectorResource(AppIcons.History), "Replay", "Your top songs", nav.replay, Modifier.weight(1f), listOf(Color(0xFFF7A83C), Color(0xFFE2572B)))
-                }
-                val server by Subsonic.server.collectAsState()
-                val room by com.opentune.data.together.Together.room.collectAsState()
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Shortcut(
-                        ImageVector.vectorResource(AppIcons.Dns),
-                        "Music server",
-                        server?.let { it.url.substringAfter("://") } ?: "Subsonic, lossless",
-                        nav.server,
-                        Modifier.weight(1f),
-                        listOf(Color(0xFF8B5CF6), Color(0xFF5521A8)),
-                    )
-                    Shortcut(
-                        ImageVector.vectorResource(AppIcons.Groups),
-                        "Listen together",
-                        room?.let { if (it.hosting) com.opentune.i18n.Tr.f("Your room · {0} in", it.members.size) else com.opentune.i18n.Tr.f("In {0}'s room", it.hostName ?: com.opentune.i18n.Tr.t("a friend")) } ?: com.opentune.i18n.Tr.t("Rooms with friends, in sync"),
-                        nav.together,
-                        Modifier.weight(1f),
-                        listOf(Color(0xFF3ED598), Color(0xFF0B7A44)),
-                    )
-                }
-                // Live stations are on the Radio tab; with that tab turned off, they're reached from here.
-                val radioTab = com.opentune.data.settings.AppSettings.ui.collectAsState().value.radioTab
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val podcastShows by com.opentune.data.podcasts.Podcasts.subscriptions.collectAsState()
-                    Shortcut(
-                        ImageVector.vectorResource(AppIcons.Podcasts),
-                        "Podcasts",
-                        if (podcastShows.isEmpty()) com.opentune.i18n.Tr.t("Your shows and episodes") else com.opentune.i18n.Tr.f("{0} shows", podcastShows.size),
-                        nav.podcasts,
-                        Modifier.weight(1f),
-                        listOf(Color(0xFFCB6CE6), Color(0xFF7C2CBF)),
-                    )
-                    if (radioTab) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                    else Shortcut(ImageVector.vectorResource(AppIcons.Radio), "Radio", "Live stations", nav.radio, Modifier.weight(1f), listOf(Color(0xFFF66D6D), Color(0xFFBE3455)))
-                }
-            }
+            val server by Subsonic.server.collectAsState()
+            val room by com.opentune.data.together.Together.room.collectAsState()
+            val podcastShows by com.opentune.data.podcasts.Podcasts.subscriptions.collectAsState()
+            // Live stations are on the Radio tab; with that tab turned off, they're reached from here.
+            val radioTab = libraryUi.radioTab
+            val likedCovers = remember(liked) { liked.take(3).mapNotNull { it.thumbnailUrl?.takeIf(String::isNotBlank) } }
+            val downloadCovers = remember(finished) { finished.sortedByDescending { it.addedAt }.take(3).mapNotNull { it.song.thumbnailUrl?.takeIf(String::isNotBlank) } }
+            val others = listOfNotNull(
+                LibraryShortcut(ImageVector.vectorResource(AppIcons.LibraryMusic), "On this phone", localCount?.takeIf { it > 0 }?.let(::songCount) ?: "Local files", nav.local),
+                LibraryShortcut(ImageVector.vectorResource(AppIcons.History), "Replay", "Your top songs", nav.replay),
+                LibraryShortcut(
+                    ImageVector.vectorResource(AppIcons.Dns), "Music server",
+                    server?.let { it.url.substringAfter("://").trimEnd('/') } ?: "Your own server",
+                    nav.server,
+                ),
+                LibraryShortcut(
+                    ImageVector.vectorResource(AppIcons.Groups), "Listen together",
+                    room?.let { if (it.hosting) com.opentune.i18n.Tr.f("Your room · {0} in", it.members.size) else com.opentune.i18n.Tr.f("In {0}'s room", it.hostName ?: com.opentune.i18n.Tr.t("a friend")) }
+                        ?: com.opentune.i18n.Tr.t("With friends"),
+                    nav.together,
+                ),
+                LibraryShortcut(
+                    ImageVector.vectorResource(AppIcons.Podcasts), "Podcasts",
+                    if (podcastShows.isEmpty()) com.opentune.i18n.Tr.t("Your shows") else showCount(podcastShows.size),
+                    nav.podcasts,
+                ),
+                if (radioTab) null else LibraryShortcut(ImageVector.vectorResource(AppIcons.Radio), "Radio", "Live stations", nav.radio),
+            )
+            LibraryShortcuts(
+                liked = LibraryShortcut(ImageVector.vectorResource(AppIcons.Favorite), "Liked Music", if (liked.isEmpty()) "Songs you like" else songCount(liked.size), nav.liked),
+                likedCovers = likedCovers,
+                downloads = LibraryShortcut(ImageVector.vectorResource(AppIcons.Download), "Downloads", if (doneCount == 0) "Offline songs" else songCount(doneCount), nav.downloads),
+                downloadCovers = downloadCovers,
+                others = others,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
         }
         if (recentSongs.isNotEmpty()) {
             item(key = "recent-head") {
@@ -703,14 +744,18 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
         }
     } }
 
-    // The active face's first playlist cover washes the page, as on the old pages.
+    // Behind the faces, each washed face's cover colours, sliding with its face. They sit
+    // behind the pull to refresh too, so pulling the page down opens no plain band above it.
+    // Composed from the start, so the covers are read as Library opens, not when a face first shows.
+    val washes: @Composable () -> Unit = {
+        FaceWash(1, pagerState) { TabWash(1, shownPlaylists, playlistsListState, still) }
+        if (spotifyOn) FaceWash(4, pagerState) { TabWash(4, spotifyRows, spotifyListState, still) }
+    }
     val framed: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize()) {
-            if (tab == 1) TabWash(shownPlaylists, playlistsListState)
-            else if (tab == 4 && spotifyOn) TabWash(spotifyRows, spotifyListState)
             androidx.compose.foundation.pager.HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag(LIBRARY_FACES_TAG),
                 beyondViewportPageCount = 1,
             ) { face ->
                 when (face) {
@@ -725,37 +770,104 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
             header()
         }
     }
-    // Pull to refresh only when there's an account to refresh from.
-    if (signedIn) {
-        com.opentune.ui.components.MarkRefreshBox(isRefreshing = refreshing && pulled, onRefresh = { pulled = true; refresh() }, modifier = Modifier.fillMaxSize()) { framed() }
-    } else {
-        framed()
+    Box(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitPointerEventScope {
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        fingers = event.changes.count { it.pressed }
+                    }
+                } finally {
+                    fingers = 0
+                }
+            }
+        },
+    ) {
+        // Pull to refresh only when there's an account to refresh from.
+        if (signedIn) {
+            com.opentune.ui.components.MarkRefreshBox(
+                isRefreshing = refreshing && pulled,
+                onRefresh = { pulled = true; refresh() },
+                modifier = Modifier.fillMaxSize(),
+                backdrop = { washes() },
+            ) { framed() }
+        } else {
+            washes()
+            framed()
+        }
     }
 }
 
-/** Behind a playlist face: the cover of the first playlist in view, blurred across the top and running down into its colour, following the scroll — as on the old pages. */
+/**
+ * A washed face's backdrop, kept level with its face: it slides in and out with the face as
+ * the faces turn, ending at the face's edge where it meets its neighbour, and runs on past the
+ * page on its other sides (under the rail on a wide window) as the page's own backdrop does.
+ */
 @Composable
-private fun TabWash(rows: List<LibraryPlaylistRow>, listState: androidx.compose.foundation.lazy.LazyListState) {
+private fun FaceWash(face: Int, pager: androidx.compose.foundation.pager.PagerState, content: @Composable () -> Unit) {
+    val direction = if (androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f
+    fun shift(width: Float): Float {
+        val away = face - (pager.currentPage + pager.currentPageOffsetFraction)
+        val page = pager.layoutInfo.pageSize.takeIf { it > 0 }?.toFloat() ?: width
+        return away * (page + pager.layoutInfo.pageSpacing) * direction
+    }
+    Box(
+        Modifier.fillMaxSize()
+            .graphicsLayer {
+                val s = shift(size.width)
+                translationX = s
+                alpha = if (kotlin.math.abs(s) >= size.width) 0f else 1f
+            }
+            .drawWithContent {
+                val s = shift(size.width)
+                if (kotlin.math.abs(s) >= size.width) return@drawWithContent
+                val far = size.width * 4f
+                // Cut at its own face's edge on the side its neighbour is showing.
+                val left = if (s > 0.5f) 0f else -far
+                val right = if (s < -0.5f) size.width else size.width + far
+                clipRect(left, -far, right, size.height + far) { this@drawWithContent.drawContent() }
+            },
+    ) { content() }
+}
+
+/**
+ * Behind a playlist face: the cover of the first playlist in view (the list's first, before the
+ * face has been shown), blurred across the top and running down into its colour, following the
+ * scroll, as on the old pages. Until a cover's colour has been read it wears the colour it had
+ * last ([LibraryWashMemory]), never bare background, and eases from one colour to the next.
+ */
+@Composable
+private fun TabWash(face: Int, rows: List<LibraryPlaylistRow>, listState: androidx.compose.foundation.lazy.LazyListState, still: Boolean) {
     val byKey = remember(rows) { rows.associateBy { it.key } }
-    val coverUrl by remember(byKey) {
+    val coverUrl by remember(byKey, rows) {
         androidx.compose.runtime.derivedStateOf {
-            listState.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { item ->
-                byKey[item.key]?.let { it.url ?: it.local?.songs?.firstOrNull()?.thumbnailUrl }
-            }?.artworkAt(CARD_ART_PX)
+            fun cover(row: LibraryPlaylistRow) = row.url ?: row.local?.songs?.firstOrNull()?.thumbnailUrl
+            (listState.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { item -> byKey[item.key]?.let(::cover) }
+                ?: rows.firstNotNullOfOrNull(::cover))?.artworkAt(CARD_ART_PX)
         }
     }
-    val seed = com.opentune.ui.theme.rememberArtworkSeed(coverUrl)
+    // The last colour read stays until the next cover's is in, so a new cover eases over from it.
+    val seed = com.opentune.ui.theme.rememberArtworkSeed(coverUrl, keepLast = true)
+    androidx.compose.runtime.SideEffect { if (seed != null) LibraryWashMemory.remember(face, seed) }
     val background = MaterialTheme.colorScheme.background
+    val waiting = LibraryWashMemory.recall(face)?.let { androidx.compose.ui.graphics.lerp(background, it, 0.24f) }
+        ?: androidx.compose.ui.graphics.lerp(background, MaterialTheme.colorScheme.surfaceContainerHigh, 0.7f)
     val accent by androidx.compose.animation.animateColorAsState(
-        seed?.let { androidx.compose.ui.graphics.lerp(background, it, 0.24f) } ?: background,
-        androidx.compose.animation.core.tween(800), label = "tabAccent",
+        when {
+            coverUrl == null -> background
+            seed != null -> androidx.compose.ui.graphics.lerp(background, seed, 0.24f)
+            else -> waiting
+        },
+        if (still) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(800), label = "tabAccent",
     )
+    // On under the rail to the window's edges, on a wide window.
     Box(
-        Modifier.fillMaxSize().background(
+        Modifier.fillMaxSize().pageBleed().background(
             Brush.verticalGradient(0f to accent, 0.6f to accent, 1f to androidx.compose.ui.graphics.lerp(background, accent, 0.45f)),
         ),
     ) {
-        coverUrl?.let { CoverWash(it, accent, Modifier.fillMaxWidth().height(440.dp)) }
+        coverUrl?.let { CoverWash(it, accent, Modifier.fillMaxWidth().height(440.dp), still = still) }
     }
 }
 
@@ -834,6 +946,29 @@ private fun Modifier.fadingEdges(state: androidx.compose.foundation.lazy.LazyLis
         }
     }
 
+/**
+ * The colours each washed face last wore, kept for as long as the app runs: a face (or one
+ * coming back with Library) starts from these rather than from bare background while its
+ * cover is read again.
+ */
+internal object LibraryWashMemory {
+    private val seeds = java.util.concurrent.ConcurrentHashMap<Int, Color>()
+
+    fun remember(face: Int, seed: Color) { seeds[face] = seed }
+
+    /** The face's own last colour, else a neighbouring face's. */
+    fun recall(face: Int): Color? = seeds[face] ?: seeds.values.firstOrNull()
+
+    @androidx.annotation.VisibleForTesting
+    fun forget() = seeds.clear()
+}
+
+/** How far off a face the faces may sit, as a share of a page, and still count as on it. */
+private const val LOOSE_FACE = 0.001f
+
+/** The pager of Library's faces, for tests. */
+internal const val LIBRARY_FACES_TAG = "library-faces"
+
 /** The pills where Library's title was: the page itself, its playlists, and Spotify's own face. */
 @Composable
 private fun LibrarySwitch(tab: Int, rowState: androidx.compose.foundation.lazy.LazyListState, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
@@ -863,7 +998,7 @@ private fun SwitchPill(label: String, selected: Boolean, glyph: @Composable (Col
     val content = if (selected) scheme.surface else scheme.onSurfaceVariant
     Row(
         modifier.clip(RoundedCornerShape(50)).background(if (selected) scheme.onSurface else Color.Transparent)
-            .clickable(onClick = onClick).fillMaxHeight().padding(horizontal = 22.dp),
+            .selectable(selected = selected, role = androidx.compose.ui.semantics.Role.Tab, onClick = onClick).fillMaxHeight().padding(horizontal = 22.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -905,10 +1040,10 @@ private enum class SmartOrder(val label: String) {
  * can't blur, a tiny copy of it stretched to fill gives the same soft wash.
  */
 @Composable
-internal fun CoverWash(url: String, into: Color, modifier: Modifier) {
+internal fun CoverWash(url: String, into: Color, modifier: Modifier, still: Boolean = false) {
     Box(modifier.clipToBounds()) {
         val blurs = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
-        androidx.compose.animation.Crossfade(url, animationSpec = androidx.compose.animation.core.tween(800), label = "coverWash") { u ->
+        androidx.compose.animation.Crossfade(url, animationSpec = if (still) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(800), label = "coverWash") { u ->
             Artwork(
                 if (blurs) u else u.artworkAt(24),
                 Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f; alpha = 0.8f }
@@ -961,30 +1096,6 @@ private fun TileText(title: String, subtitle: String) {
     Text(title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall,
         maxLines = 2, overflow = TextOverflow.Ellipsis)
     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-}
-
-/** One of the library shortcuts: a gradient of its own across the whole card, its icon over it, a name and a count. */
-@Composable
-private fun Shortcut(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit, modifier: Modifier, gradient: List<Color>, logo: Int? = null) {
-    Row(
-        modifier
-            .height(72.dp)
-            .pressable(onClick, shape = RoundedCornerShape(20.dp))
-            .clip(RoundedCornerShape(20.dp))
-            .background(androidx.compose.ui.graphics.Brush.linearGradient(gradient))
-            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.08f), Color.Black.copy(alpha = 0.50f))))
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (logo != null) {
-            // A service's own mark, in its own colours.
-            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(logo), null, Modifier.size(40.dp))
-        } else Icon(icon, null, Modifier.size(27.dp), tint = Color.White)
-        Column(Modifier.padding(start = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
 }
 
 @Composable
@@ -1217,92 +1328,6 @@ private fun SaveToAccountDialog(name: String, onDismiss: () -> Unit, onSave: (Pl
     )
 }
 
-/**
- * An album or playlist downloaded as a whole: its downloaded songs in the
- * list's order, playable offline, with any still on their way.
- */
-@Composable
-fun DownloadedListScreen(id: String, contentPadding: PaddingValues, actions: SongActions, onBack: () -> Unit) {
-    val context = LocalContext.current
-    val lists by com.opentune.data.download.DownloadedLists.lists.collectAsState()
-    val entries by Downloads.entries.collectAsState()
-    val saved = lists.firstOrNull { it.id == id }
-    val inList = remember(saved, entries) { saved?.songIds.orEmpty().mapNotNull { entries[it] } }
-    val ready = remember(inList) { inList.filter { it.state == DownloadState.DONE }.map { it.song.toSong() } }
-    var query by androidx.compose.runtime.saveable.rememberSaveable(id) { mutableStateOf("") }
-    var confirmRemove by remember { mutableStateOf(false) }
-    if (confirmRemove && saved != null) com.opentune.ui.components.FloatingDialog(
-        onDismissRequest = { confirmRemove = false },
-        title = { Text("Remove this download?") },
-        text = { Text(com.opentune.i18n.Tr.f("Deletes the downloaded songs of {0} from this phone and takes it out of your library's downloads.", saved.title)) },
-        confirmButton = { com.opentune.ui.components.SheetButton("Remove", tone = com.opentune.ui.components.SheetTone.Danger, onClick = {
-            Downloads.removeAll(context, inList.map { it.song.toSong() })
-            com.opentune.data.download.DownloadedLists.remove(saved.id)
-            confirmRemove = false
-            onBack()
-        }) },
-        dismissButton = { com.opentune.ui.components.SheetButton("Keep", onClick = { confirmRemove = false }, closes = true) },
-    )
-    // The page's background as Settings ask for it, from the downloaded list's cover.
-    com.opentune.ui.browse.ListPageTint(coverUrl = saved?.thumbnailUrl) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            com.opentune.ui.browse.ListPageWash()
-            LazyColumn(contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
-                item { PageHeader(saved?.title ?: "Downloaded", onBack = onBack) }
-                if (saved == null || inList.isEmpty()) {
-                    item { MessageState(ImageVector.vectorResource(AppIcons.Download), "Nothing downloaded here", Modifier.padding(top = 32.dp), message = "Its songs were removed from Downloads.") }
-                    return@LazyColumn
-                }
-                item {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Artwork(saved.thumbnailUrl, Modifier.size(96.dp), RoundedCornerShape(16.dp))
-                        Spacer(Modifier.width(16.dp))
-                        Column(Modifier.weight(1f)) {
-                            if (saved.subtitle.isNotBlank()) Text(saved.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-                            Text(com.opentune.i18n.Tr.f("{0} of {1} songs downloaded", ready.size, saved.songIds.size), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            TextButton(onClick = { confirmRemove = true }, contentPadding = PaddingValues(0.dp)) { Text("Remove download") }
-                        }
-                    }
-                }
-                item {
-                    PlayButtons(
-                        onPlay = { actions.playAll(ready, 0, false, saved.title) },
-                        onShuffle = { actions.playAll(ready, 0, true, saved.title) },
-                        showPause = actions.queueSource == saved.title && actions.currentVideoId != null && actions.isSounding,
-                        onToggle = if (actions.queueSource == saved.title && actions.currentVideoId != null) actions.togglePlayPause else null,
-                        busy = actions.queueSource == saved.title && actions.currentVideoId != null && actions.isPlaying && !actions.isSounding,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    )
-                }
-                item { com.opentune.ui.browse.ListSearchField(query, { query = it }, { query = "" }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-                items(inList.filter { it.song.title.contains(query.trim(), true) || it.song.artist.contains(query.trim(), true) }, key = { it.song.videoId }) { e ->
-                    val song = e.song.toSong()
-                    SongListItem(
-                        song = when (e.state) {
-                            DownloadState.FAILED -> song.copy(durationText = "Failed · tap to retry")
-                            DownloadState.QUEUED -> song.copy(durationText = if (com.opentune.data.download.Downloads.waitingForWifi(context)) "Waiting for Wi-Fi" else "Waiting")
-                            DownloadState.DOWNLOADING -> song.copy(durationText = com.opentune.i18n.Tr.f("Downloading {0}%", (e.progress * 100).toInt()))
-                            else -> song
-                        },
-                        onClick = {
-                            when (e.state) {
-                                DownloadState.DONE -> actions.playAll(ready, ready.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0), false, saved.title)
-                                DownloadState.FAILED -> Downloads.retry(context, song.videoId)
-                                else -> Unit
-                            }
-                        },
-                        modifier = Modifier.animateItem(),
-                        isCurrent = song.videoId == actions.currentVideoId,
-                        isPlaying = actions.isPlaying,
-                        onPlayNext = { actions.playNext(song) },
-                        onAddToQueue = { actions.addToQueue(song) },
-                    )
-                }
-            }
-        }
-    }
-}
-
 /** Songs saved for offline listening, newest first, including ones still on their way; and the playlists downloaded whole. */
 @Composable
 fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () -> Unit, onOpenList: (String) -> Unit = {}) {
@@ -1477,6 +1502,7 @@ fun TopNavBar(
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     var tall by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val below = LocalNavFrostBelow.current
+    val bleed = com.opentune.ui.LocalPageBleed.current
     // On a washed page the frost paints the page's own wash (see
     // LocalPageWash), mapped to the screen's height so its colours line
     // up with the backdrop's at every point; a flat colour never could.
@@ -1487,6 +1513,9 @@ fun TopNavBar(
             Box(
                 Modifier
                     .matchParentSize()
+                    // Across the window on a wide one, as the page under it is: the back
+                    // button and title below stay where they are.
+                    .pageBleed()
                     .layout { measurable, constraints ->
                         // Drawn taller than the bar by the tail, and by whatever sits under it as part
                         // of it (a list's search field); the bar's own size is unchanged.
@@ -1512,7 +1541,7 @@ fun TopNavBar(
                                 Modifier.graphicsLayer { alpha = frost; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawWithContent {
                                     drawContent()
                                     val solidTo = ((size.height - (below.value + NAV_FROST_TAIL.value) * density) / size.height).coerceIn(0f, 1f)
-                                    drawPageWash(wash, screenHeight, 1f)
+                                    drawPageWash(wash, screenHeight, 1f, bleed)
                                     drawRect(Brush.verticalGradient(0f to Color.Black, solidTo to Color.Black, 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
                                 }
                             }
@@ -1524,7 +1553,7 @@ fun TopNavBar(
                             } else {
                                 Modifier.graphicsLayer { alpha = frost; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawWithContent {
                                     drawContent()
-                                    drawPageWash(wash, screenHeight, 0.95f)
+                                    drawPageWash(wash, screenHeight, 0.95f, bleed)
                                     drawRect(Brush.verticalGradient(0f to Color.Black, 0.72f to Color.Black.copy(alpha = 0.926f), 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
                                 }
                             }
@@ -1594,13 +1623,16 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPageWash(
     wash: com.opentune.ui.components.PageWash,
     screenHeight: Float,
     alpha: Float,
+    bleed: com.opentune.ui.PageBleed?,
 ) {
+    // Placed by the page's own box, as the page's wash places its glow (see coverWash).
+    val (left, width) = pageBox(bleed)
     drawRect(Brush.verticalGradient(*com.opentune.ui.browse.pageWashStops(wash.tint, wash.base), startY = 0f, endY = screenHeight), alpha = alpha)
     drawRect(
         Brush.radialGradient(
             listOf(wash.glow.copy(alpha = 0.65f), Color.Transparent),
-            center = androidx.compose.ui.geometry.Offset(size.width * 0.9f, screenHeight * 0.3f),
-            radius = maxOf(size.width, screenHeight * 0.7f).coerceAtLeast(1f),
+            center = androidx.compose.ui.geometry.Offset(left + width * 0.9f, screenHeight * 0.3f),
+            radius = maxOf(width, screenHeight * 0.7f).coerceAtLeast(1f),
         ),
         alpha = alpha,
     )

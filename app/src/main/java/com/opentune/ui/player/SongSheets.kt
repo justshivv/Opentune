@@ -887,7 +887,8 @@ private fun tileColor(): Color {
 private fun placeholderColor(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
 
 private val CARD_SHAPE = RoundedCornerShape(22.dp)
-private val SHEET_CORNER: Dp = 32.dp
+/** The sheets' corner radius, shared by the panels that open beside the full-screen video. */
+internal val SHEET_CORNER: Dp = 32.dp
 
 /** The cards' shape: round at the top, square where they meet the bottom of the screen. */
 private val SheetShape = RoundedCornerShape(topStart = SHEET_CORNER, topEnd = SHEET_CORNER)

@@ -12,8 +12,8 @@ import kotlinx.coroutines.launch
 /**
  * The Quick picks made on a refresh, shown as soon as they're ready. Only the
  * latest refresh counts: pulled twice in a row, the first one's picks don't
- * land, and finishing first doesn't take the placeholder away while the
- * second is still being made.
+ * land. The picks already showing stay until the new ones are made: cleared at
+ * the start, the shelf went to a loading row for seconds after every listen.
  */
 internal class FreshPicks(private val scope: CoroutineScope) {
     /** The newest refresh's picks, once made; null until then. */
@@ -30,7 +30,6 @@ internal class FreshPicks(private val scope: CoroutineScope) {
     fun refresh(picks: Deferred<List<HomeShelf>>) {
         val turn = ++turns
         job?.cancel()
-        shelf = null
         pending = true
         job = scope.launch {
             try {

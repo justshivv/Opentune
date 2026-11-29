@@ -1,6 +1,8 @@
 package com.opentune.ui.browse
 
 import com.opentune.ui.components.tipAnchor
+import com.opentune.ui.pageBleed
+import com.opentune.ui.pageBox
 import com.opentune.ui.components.pinnedToTop
 import com.opentune.ui.components.iconRes
 import com.opentune.ui.components.meaning
@@ -420,17 +422,19 @@ internal fun rememberPageGlow(tint: Color, artwork: String?): Color {
 /**
  * The cover's colour behind the whole page, not just its header: even down the
  * top half of the screen, where the header fades into it, then easing toward
- * the plain background at the foot.
+ * the plain background at the foot. On a box laid out with [pageBleed] by
+ * [bleed], the glow keeps its place by the page and the bleed carries it on.
  */
 @Composable
-internal fun Modifier.coverWash(tint: Color, artwork: String? = null): Modifier {
+internal fun Modifier.coverWash(tint: Color, artwork: String? = null, bleed: com.opentune.ui.PageBleed? = null): Modifier {
     val background = MaterialTheme.colorScheme.background
     val secondary = rememberPageGlow(tint, artwork)
     return this.drawBehind {
+        val (left, width) = pageBox(bleed)
         drawRect(Brush.verticalGradient(*pageWashStops(tint, background)))
         drawRect(Brush.radialGradient(listOf(secondary.copy(alpha = 0.65f), Color.Transparent),
-            center = androidx.compose.ui.geometry.Offset(size.width * 0.9f, size.height * 0.3f),
-            radius = maxOf(size.width, size.height * 0.7f).coerceAtLeast(1f)))
+            center = androidx.compose.ui.geometry.Offset(left + width * 0.9f, size.height * 0.3f),
+            radius = maxOf(width, size.height * 0.7f).coerceAtLeast(1f)))
     }
 }
 
@@ -537,7 +541,7 @@ internal fun ListPageWash() {
     if (LocalListLook.current == com.opentune.data.settings.ListBackground.AMBIENT) {
         // The artist page's look: the cover's colours washed down the page, its second colour
         // glowing in from the side, all fading back to the plain background at the very bottom.
-        Box(Modifier.fillMaxSize().recordPageBackdrop().coverWash(tint, cover)) {
+        Box(Modifier.fillMaxSize().pageBleed().recordPageBackdrop().coverWash(tint, cover, com.opentune.ui.LocalPageBleed.current)) {
             Box(Modifier.matchParentSize().drawBehind {
                 drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.72f to Color.Transparent, 1f to base))
             })
@@ -547,7 +551,7 @@ internal fun ListPageWash() {
     // The page's colour is under this wash already; while it is recorded it is painted here
     // too, so the recording is the whole background rather than a blur over nothing.
     val recorded = com.opentune.ui.components.LocalPageBackdrop.current != null
-    Box(Modifier.fillMaxSize().recordPageBackdrop().then(if (recorded) Modifier.background(tint) else Modifier)) {
+    Box(Modifier.fillMaxSize().pageBleed().recordPageBackdrop().then(if (recorded) Modifier.background(tint) else Modifier)) {
         if (!cover.isNullOrBlank() && !ui.reduceBlur && !ui.liteMode) {
             com.opentune.ui.library.CoverWash(cover.artworkAt(com.opentune.data.model.CARD_ART_PX) ?: cover, tint, Modifier.fillMaxWidth().height(380.dp))
         }
@@ -809,8 +813,10 @@ internal fun ListHero(
         val picture = rememberLayerBackdrop()
         val behind = rememberHeaderBackdrop(picture)
         Box(Modifier.fillMaxWidth().height(heroHeight)) {
-            // The cover melts into the page behind it, with no edge where it ends.
-            Box(Modifier.fillMaxSize().recordHeaderPicture(picture, behind).pinnedToTop(band).meltIntoPage()) {
+            // The cover melts into the page behind it, with no edge where it ends. On a wide
+            // window it runs on under the rail to the window's edges (the list it's in is laid
+            // out as wide, see ListPageList); the name and buttons stay over the page.
+            Box(Modifier.fillMaxSize().pageBleed().recordHeaderPicture(picture, behind).pinnedToTop(band).meltIntoPage()) {
                 cover(Modifier.fillMaxSize().graphicsLayer(drift))
                 // A shade at the very top, so the back button reads on any cover.
                 Box(
@@ -887,7 +893,9 @@ internal fun ListPageList(
     content: LazyListScope.() -> Unit,
 ) {
     if (com.opentune.ui.currentPageSpread() != com.opentune.ui.PageSpread.SIDE_BY_SIDE) {
-        LazyColumn(state = state, overscrollEffect = band, contentPadding = contentPadding, modifier = modifier) {
+        // As wide as the window on a wide one, its rows padded back into the page, so the
+        // hero's cover can run on under the rail without the list clipping it.
+        LazyColumn(state = state, overscrollEffect = band, contentPadding = com.opentune.ui.rememberBleedPadding(contentPadding), modifier = modifier.pageBleed()) {
             if (header != null && !searching) item(key = headerKey) { header() }
             content()
         }
@@ -1239,6 +1247,10 @@ internal fun CollectionHero(
     listState: androidx.compose.foundation.lazy.LazyListState? = null,
     /** "Album" or "Playlist", leading the Poster layout's counts line. */
     kind: String? = null,
+    /** The Poster layout's counts in spaced capitals, as albums and playlists have them; in plain words when false. */
+    countsInCaps: Boolean = true,
+    /** A line about the list as a whole under its name, before the buttons: a downloaded list's state. */
+    status: (@Composable () -> Unit)? = null,
 ) {
     val poster = posterLayout()
     ListHero(
@@ -1257,11 +1269,18 @@ internal fun CollectionHero(
             // The title, who it's by in spaced capitals, the buttons, then what it is and how long:
             // "ALBUM · 9 SONGS · 42 MIN", over a hairline where the songs begin.
             if (subtitle.isNotBlank()) PosterCaps(subtitle, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f))
+            if (status != null) Box(Modifier.padding(top = 12.dp)) { status() }
             Spacer(Modifier.height(24.dp))
             buttons()
             // "42m" reads "42 MIN" in capitals, as "1h 5m" reads "1 HR 5 MIN".
             val counts = meta.replace(" • ", " · ").replace(Regex("""(\d+)m\b"""), "$1 min").replace(Regex("""(\d+)h\b"""), "$1 hr")
-            PosterCaps(listOfNotNull(kind?.let { com.opentune.ui.theme.tr(it) }, counts.ifBlank { null }).joinToString(" · "), Modifier.padding(top = 22.dp))
+            val line = listOfNotNull(kind?.let { com.opentune.ui.theme.tr(it) }, counts.ifBlank { null }).joinToString(" · ")
+            if (countsInCaps) PosterCaps(line, Modifier.padding(top = 22.dp))
+            else Text(
+                line, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
+            )
             androidx.compose.material3.HorizontalDivider(Modifier.padding(top = 20.dp, bottom = 6.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
             return@ListHero
         }
@@ -1275,6 +1294,7 @@ internal fun CollectionHero(
             )
         }
         Text(meta, style = MaterialTheme.typography.labelLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = LocalHeroTextAlign.current, modifier = Modifier.padding(top = 6.dp))
+        if (status != null) Box(Modifier.padding(top = 10.dp)) { status() }
         Spacer(Modifier.height(20.dp))
         buttons()
         Spacer(Modifier.height(16.dp))
@@ -1288,8 +1308,13 @@ fun CollectionScreen(
     pageActions: SongActions,
     onBack: () -> Unit,
 ) {
-    val owner = com.opentune.data.library.LibraryCache.owner()
-    val loader = androidx.lifecycle.viewmodel.compose.viewModel<CollectionLoader>(key = "collection:$owner:$browseId") {
+    // Whose page this is: signing out or switching account while it's open reads it again as the
+    // new one, rather than going on showing the last account's (perhaps private) copy.
+    val accounts by com.opentune.data.account.AccountStore.accounts.collectAsState()
+    val listeningAs by com.opentune.data.account.AccountStore.listeningAs.collectAsState()
+    val session = accounts.firstOrNull { it.active }?.id to listeningAs
+    val owner = remember(session) { com.opentune.data.library.LibraryCache.owner() }
+    val loader = androidx.lifecycle.viewmodel.compose.viewModel<CollectionLoader>(key = "collection:${session.hashCode()}:$owner:$browseId") {
         CollectionLoader(browseId, owner)
     }
     val loadingState by loader.state.collectAsState()

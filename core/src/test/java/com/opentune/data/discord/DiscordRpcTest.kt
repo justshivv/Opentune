@@ -57,5 +57,22 @@ class DiscordRpcTest {
             .getJSONArray("activities").getJSONObject(0)
         assertEquals("Labon Ko", a.getString("details"))
         assertTrue(a.isNull("timestamps"))
+        // Where it stopped, standing still: Discord's own counter can't be frozen, so the place is in the text.
+        assertEquals("Paused · 1:00 / 4:00", a.getString("state"))
+    }
+
+    @Test fun aPausedLongChapterShowsHoursAndAnUnknownLengthShowsThePlaceAlone() {
+        val long = DiscordRpc.presence("token", now(positionMs = 3_725_000).copy(durationMs = 4_334_000, playing = false))
+            .getJSONArray("activities").getJSONObject(0)
+        assertEquals("Paused · 1:02:05 / 1:12:14", long.getString("state"))
+        val unknown = DiscordRpc.presence("token", now(positionMs = 219_000).copy(durationMs = 0, playing = false))
+            .getJSONArray("activities").getJSONObject(0)
+        assertEquals("Paused · 3:39", unknown.getString("state"))
+    }
+
+    @Test fun resumingStartsTheClockFromWhereItStopped() {
+        val before = System.currentTimeMillis()
+        val t = DiscordRpc.presence("token", now(positionMs = 219_000)).getJSONArray("activities").getJSONObject(0).getJSONObject("timestamps")
+        assertTrue(t.getLong("start") in before - 220_000..before - 218_000)
     }
 }

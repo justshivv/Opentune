@@ -303,6 +303,12 @@ fun SongListItem(
     selectKey: String = song.videoId,
     /** A small label before the artist, such as the Downloads page's quality ("Lossless"). */
     tag: (@Composable () -> Unit)? = null,
+    /**
+     * Whether the row marks its own download (a ring on its way, a tick once saved). Off on a
+     * downloaded list's page, where every song is downloaded and the page marks only the ones
+     * that aren't.
+     */
+    markDownload: Boolean = true,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     // On a page where songs can be picked together: picking, a tap ticks the row instead of playing it.
@@ -325,6 +331,8 @@ fun SongListItem(
     if (contextOpen && at != null) SongContextMenu(song, at, onDismiss = { contextOpen = false }, onRemoveFromPlaylist = onRemoveFromPlaylist,
         onSelect = selection?.let { s -> { contextOpen = false; s.start(selectKey, song) } }) { SongPreview(song) }
     val playback by AppSettings.playback.collectAsState()
+    // Liquid song start: the cover a tap starts this song from (null while that's off).
+    val liquid = rememberLiquidSource(MaterialTheme.shapes.small)
     // The Poster layout's rows: roomier, the title a size up, a hairline under each from the
     // words to the edge, and the menu as three dots across, as on its album pages.
     val poster = posterLayout()
@@ -356,7 +364,13 @@ fun SongListItem(
                 .fillMaxWidth()
                 .then(swipeActions)
                 .menuAnchor(anchor, view)
-                .menuClickable(onClick = { if (selecting) selection!!.toggle(selectKey, song) else onClick() }, onLongClick = {
+                .menuClickable(onClick = {
+                    if (selecting) selection!!.toggle(selectKey, song)
+                    else {
+                        liquid?.tap(song.videoId, song.thumbnailUrl.artworkAt(ROW_ART_PX))
+                        onClick()
+                    }
+                }, onLongClick = {
                     if (selecting) selection!!.toggle(selectKey, song)
                     else if (hasMenu) {
                         haptics.press()
@@ -372,9 +386,9 @@ fun SongListItem(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (leading != null) {
-                leading()
+                if (liquid == null) leading() else Box(Modifier.liquidSource(liquid), contentAlignment = Alignment.Center) { leading() }
             } else {
-                Box(Modifier.size(52.dp)) {
+                Box(Modifier.size(52.dp).liquidSource(liquid)) {
                     Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.fillMaxSize())
                     ListenedBar(song.videoId, Modifier.align(Alignment.BottomCenter))
                     if (isCurrent) {
@@ -417,7 +431,7 @@ fun SongListItem(
                 SelectionTick(picked)
             } else {
                 trailing()
-                download?.let { DownloadBadge(it.state, it.progress) }
+                if (markDownload) download?.let { DownloadBadge(it.state, it.progress) }
                 if (hasMenu) {
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(ImageVector.vectorResource(if (poster) AppIcons.MoreHoriz else AppIcons.MoreVert), contentDescription = "More options")
@@ -560,7 +574,10 @@ fun ItemCard(
     opens: String? = null,
 ) {
     val morph = rememberCoverMorph(opens, cardFrame(type))
-    val open = if (morph == null) onClick else ({ morph.tap(); onClick() })
+    // A song's card (Liquid song start): the cover a tap starts it from (null while that's off).
+    val liquid = if (menu is CardMenu.ForSong) rememberLiquidSource(cardFrame(type)) else null
+    val tapped = if (liquid == null || menu !is CardMenu.ForSong) onClick else ({ liquid.tap(menu.song.videoId, thumbnailUrl.artworkAt(CARD_ART_PX)); onClick() })
+    val open = if (morph == null) tapped else ({ morph.tap(); tapped() })
     val anchor = remember { MenuAnchor() }
     val view = androidx.compose.ui.platform.LocalView.current
     val haptics = rememberHaptics()
@@ -584,7 +601,7 @@ fun ItemCard(
             )
             .padding(CARD_INSET),
     ) {
-        ItemCardBody(title, subtitle, thumbnailUrl, type, explicit, imageModifier, onArtLoaded, Modifier.coverMorphCard(morph))
+        ItemCardBody(title, subtitle, thumbnailUrl, type, explicit, imageModifier, onArtLoaded, Modifier.coverMorphCard(morph).liquidSource(liquid))
     }
 }
 
@@ -596,12 +613,17 @@ fun SectionHeader(
     action: (@Composable () -> Unit)? = null,
     /** A smaller title where a page's sections sit under a bigger one; the app's usual size when null. */
     titleStyle: TextStyle? = null,
+    /**
+     * The Poster layout's hairline above the name. It parts this section from the one above, so
+     * a section that opens its page or sheet leaves it out, rather than draw a line under nothing.
+     */
+    rule: Boolean = true,
 ) {
     if (posterLayout()) {
         // The Poster layout's section: a hairline across, the name in spaced capitals under it,
         // and its line, if any, in plain small type below.
         Column(modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 26.dp, bottom = 10.dp)) {
-            androidx.compose.material3.HorizontalDivider(Modifier.padding(end = 4.dp, bottom = 14.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+            if (rule) androidx.compose.material3.HorizontalDivider(Modifier.padding(end = 4.dp, bottom = 14.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     PosterCaps(com.opentune.ui.theme.tr(title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,

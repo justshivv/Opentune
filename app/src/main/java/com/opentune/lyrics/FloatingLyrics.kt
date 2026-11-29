@@ -119,7 +119,11 @@ object FloatingLyrics : LyricsOutlet {
         return pill
     }
 
-    private fun overlayParams(gravity: Int, touchable: Boolean) = WindowManager.LayoutParams(
+    /**
+     * A window over other apps that never takes focus (the app below keeps the keyboard and
+     * its keys); shared with the "What's this song?" card ([com.opentune.widget.RecognizeOverlay]).
+     */
+    internal fun overlayParams(gravity: Int, touchable: Boolean) = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

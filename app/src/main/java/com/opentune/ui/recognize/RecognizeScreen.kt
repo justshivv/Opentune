@@ -76,10 +76,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.opentune.data.MusicRepository
-import com.opentune.data.model.SearchFilter
-import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
+import com.opentune.lyrics.FloatingLyrics
 import com.opentune.data.recognize.Recognized
 import com.opentune.data.recognize.Recognizer
 import com.opentune.ui.components.Artwork
@@ -124,8 +122,21 @@ fun RecognizeScreen(contentPadding: PaddingValues, onPlay: (Song) -> Unit, onBac
         }
     }
     LaunchedEffect(state) { if (state is Recognizer.State.Found) haptics.pattern(Haptics.Pattern.DONE) }
-    // Opened from the widget or the Quick Settings tile: listening starts straight away.
-    LaunchedEffect(listenAtOnce) { if (listenAtOnce) listen() }
+    // Opened from the widget or the Quick Settings tile: listening starts straight away; from
+    // the card over other apps' Open, the song it found is already up.
+    LaunchedEffect(listenAtOnce) { if (listenAtOnce && !com.opentune.widget.RecognizeLaunch.takeShowFound()) listen() }
+    // The tile, widget and shortcut can listen without leaving the app on screen once NepTune
+    // may display over other apps; until then, a line offering it. Checked again on coming back
+    // from Android's settings, and the widget's tap follows.
+    val ui by com.opentune.data.settings.AppSettings.ui.collectAsState()
+    var overlayAllowed by remember { mutableStateOf(com.opentune.widget.RecognizeOverlay.allowed(context)) }
+    var hintGone by remember { mutableStateOf(com.opentune.widget.RecognizeOverlay.hintDismissed(context)) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        overlayAllowed = com.opentune.widget.RecognizeOverlay.allowed(context)
+        com.opentune.widget.RecognizeWidget.refresh(context)
+        onPauseOrDispose { }
+    }
+    val offerOverlay = ui.recognizeOverApps && !overlayAllowed && !hintGone
     DisposableEffect(Unit) { onDispose { Recognizer.cancel() } }
     // The song found, held while its card animates away after the next listen starts.
     var lastFound by remember { mutableStateOf<Recognized?>(null) }
@@ -135,8 +146,7 @@ fun RecognizeScreen(contentPadding: PaddingValues, onPlay: (Song) -> Unit, onBac
         if (finding != null) return
         finding = song.title
         scope.launch {
-            val found = runCatching { MusicRepository.search("${song.title} ${song.artist}", SearchFilter.SONGS) }.getOrNull()
-                ?.firstNotNullOfOrNull { (it as? SearchResult.Track)?.song ?: (it as? SearchResult.TopTrack)?.song }
+            val found = Recognizer.match(song)
             finding = null
             if (found != null) onPlay(found)
         }
@@ -147,6 +157,14 @@ fun RecognizeScreen(contentPadding: PaddingValues, onPlay: (Song) -> Unit, onBac
             Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(ImageVector.vectorResource(AppIcons.ArrowBack), "Back") }
                 Text("What's this song?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (offerOverlay) {
+            item(key = "overlayHint") {
+                OverlayHint(
+                    onAllow = { runCatching { context.startActivity(FloatingLyrics.permissionIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } },
+                    onDismiss = { com.opentune.widget.RecognizeOverlay.dismissHint(context); hintGone = true },
+                )
             }
         }
         item(key = "stage") {
@@ -228,6 +246,35 @@ fun RecognizeScreen(contentPadding: PaddingValues, onPlay: (Song) -> Unit, onBac
     }
 }
 
+/**
+ * One line offering "Display over other apps", so the tile, widget and shortcut can listen
+ * without leaving the app on screen (a video app there pauses when NepTune opens over it).
+ */
+@Composable
+private fun OverlayHint(onAllow: () -> Unit, onDismiss: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+            .padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(ImageVector.vectorResource(AppIcons.Mic), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "Allow “Display over other apps” to listen without leaving the app you're in",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onAllow) { Text("Allow") }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+            Icon(ImageVector.vectorResource(AppIcons.Close), "Not now", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+        }
+    }
+}
+
 private enum class Stage { READY, LISTENING, FOUND, MISSED, FAILED }
 
 private fun Recognizer.State.stage(): Stage = when (this) {
@@ -300,19 +347,29 @@ private fun FoundCard(song: Recognized, finding: Boolean, onPlay: () -> Unit, on
  * slowly; at rest it breathes.
  */
 @Composable
-private fun ListenOrb(listening: Boolean, level: () -> Float, modifier: Modifier, onClick: () -> Unit) {
+internal fun ListenOrb(listening: Boolean, level: () -> Float, modifier: Modifier, still: Boolean = false, onClick: () -> Unit) {
     val mark = remember { markPath() }
     val (a, b) = songAccents()
-    val clock = rememberInfiniteTransition(label = "orb")
-    val t by clock.animateFloat(0f, 1f, infiniteRepeatable(tween(12_000, easing = LinearEasing), RepeatMode.Restart), label = "turn")
-    val ring by clock.animateFloat(0f, 1f, infiniteRepeatable(tween(2_200, easing = LinearEasing), RepeatMode.Restart), label = "ring")
-    val breathe by clock.animateFloat(0f, 1f, infiniteRepeatable(tween(2_600), RepeatMode.Reverse), label = "breathe")
-    val on = remember { Animatable(0f) }
-    LaunchedEffect(listening) { on.animateTo(if (listening) 1f else 0f, spring(dampingRatio = 0.7f, stiffness = 120f)) }
+    // With motion reduced it holds still: no turning colours, spreading rings or breathing,
+    // and its edge doesn't ripple with the sound.
+    var t = 0f
+    var ring = 0f
+    var breathe = 0f
+    if (!still) {
+        val clock = rememberInfiniteTransition(label = "orb")
+        t = clock.animateFloat(0f, 1f, infiniteRepeatable(tween(12_000, easing = LinearEasing), RepeatMode.Restart), label = "turn").value
+        ring = clock.animateFloat(0f, 1f, infiniteRepeatable(tween(2_200, easing = LinearEasing), RepeatMode.Restart), label = "ring").value
+        breathe = clock.animateFloat(0f, 1f, infiniteRepeatable(tween(2_600), RepeatMode.Reverse), label = "breathe").value
+    }
+    val on = remember { Animatable(if (still && listening) 1f else 0f) }
+    LaunchedEffect(listening, still) {
+        val to = if (listening) 1f else 0f
+        if (still) on.snapTo(to) else on.animateTo(to, spring(dampingRatio = 0.7f, stiffness = 120f))
+    }
     // The level, eased so the edge moves smoothly rather than jumping each read.
     val loud = remember { Animatable(0f) }
-    LaunchedEffect(listening) {
-        while (listening) {
+    LaunchedEffect(listening, still) {
+        while (listening && !still) {
             loud.animateTo(level(), tween(120, easing = LinearEasing))
         }
         loud.animateTo(0f, tween(400))
@@ -332,7 +389,7 @@ private fun ListenOrb(listening: Boolean, level: () -> Float, modifier: Modifier
             c,
         )
         // Rings that spread out and fade, three at a time.
-        if (o > 0.01f) {
+        if (o > 0.01f && !still) {
             for (k in 0 until 3) {
                 val p = (ring + k / 3f) % 1f
                 val r = base * (1.05f + 0.85f * p) * (1f + 0.15f * l)
@@ -345,7 +402,7 @@ private fun ListenOrb(listening: Boolean, level: () -> Float, modifier: Modifier
         val angle0 = 2f * PI.toFloat() * t
         for (i in 0..points) {
             val th = 2f * PI.toFloat() * i / points
-            val wobble = o * (0.035f + 0.11f * l) * (
+            val wobble = if (still) 0f else o * (0.035f + 0.11f * l) * (
                 sin(5 * th + angle0 * 3) * 0.6f + sin(3 * th - angle0 * 2) * 0.4f + cos(7 * th + angle0 * 5) * 0.25f
             )
             val r = base * (1f + wobble)

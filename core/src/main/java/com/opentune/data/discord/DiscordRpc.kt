@@ -3,16 +3,9 @@ package com.opentune.data.discord
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.Http
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
+import com.opentune.data.KeystoreSealer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -109,7 +102,7 @@ object DiscordRpc {
         _enabled.value = p.getBoolean("enabled", true)
         val sealed = p.getString("account", null) ?: return
         runCatching {
-            val json = JSONObject(open(sealed))
+            val json = JSONObject(sealer.open(sealed))
             _account.value = Account(
                 json.getString("token"), json.getString("id"), json.getString("name"),
                 json.getString("username"), json.optString("avatar").takeIf { it.isNotBlank() },
@@ -137,7 +130,7 @@ object DiscordRpc {
             )
             val json = JSONObject().put("token", account.token).put("id", account.id).put("name", account.name)
                 .put("username", account.username).put("avatar", account.avatarUrl.orEmpty())
-            prefs?.edit()?.putString("account", seal(json.toString()))?.apply()
+            prefs?.edit()?.putString("account", sealer.seal(json.toString()))?.apply()
             _account.value = account
             _problem.value = null
             gateway?.close()
@@ -154,7 +147,7 @@ object DiscordRpc {
         _status.value = Status.Off
         _problem.value = null
         prefs?.edit()?.remove("account")?.apply()
-        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(KEY_ALIAS) }
+        sealer.forget()
     }
 
     fun setEnabled(on: Boolean) {
@@ -238,6 +231,12 @@ object DiscordRpc {
         return asset
     }
 
+    /** "Paused · 3:39 / 8:27": where a paused song stands, and its length when known. */
+    internal fun pausedState(now: NowPlaying): String {
+        val at = com.opentune.data.connect.lengthText(now.positionMs.coerceAtLeast(0))
+        return if (now.durationMs > 0) "Paused · $at / ${com.opentune.data.connect.lengthText(now.durationMs)}" else "Paused · $at"
+    }
+
     internal fun presence(token: String, now: NowPlaying): JSONObject {
         val wall = System.currentTimeMillis()
         val rate = if (now.rate > 0f) now.rate else 1f
@@ -255,11 +254,12 @@ object DiscordRpc {
             .put("type", 2)
             .put("details", fit(if (rate != 1f) "${now.title} [${"%.2f".format(rate)}x]" else now.title, TEXT_MAX))
             // The artist, with the stream's quality after them when it's known —
-            // or, while the song stands still, simply that it is paused.
+            // or, while the song stands still, that it is paused and where:
+            // "Paused · 3:39 / 8:27", the place it will go on from.
             .put("state", fit(
                 if (now.playing) listOfNotNull(now.artist.ifBlank { "Unknown artist" }, now.quality?.takeIf { it.isNotBlank() })
                     .joinToString(" · ")
-                else "Paused",
+                else pausedState(now),
                 TEXT_MAX,
             ))
             // 0 names the activity itself: the status line reads the name,
@@ -475,30 +475,7 @@ object DiscordRpc {
 
     // ---- Keeping the token ---------------------------------------------------------------
 
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .build())
-        }.generateKey()
-    }
-
-    private fun seal(text: String): String {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
-        val out = cipher.iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(out, Base64.NO_WRAP)
-    }
-
-    private fun open(sealed: String): String {
-        val bytes = Base64.decode(sealed, Base64.NO_WRAP)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
-        }
-        return String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
-    }
+    private val sealer = KeystoreSealer(KEY_ALIAS)
 
     private const val TAG = "Discord"
 }

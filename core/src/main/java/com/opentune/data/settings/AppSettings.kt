@@ -493,6 +493,8 @@ data class PlaybackSettings(
      * it plays: its first seconds only, or as much as of a YouTube song.
      */
     val losslessPreload: LosslessPreload = LosslessPreload.START,
+    /** When the player fetches less ahead to spend less data: see [com.opentune.data.DataPolicy]. */
+    val dataSaver: DataSaver = DataSaver.MOBILE,
     /** A downloaded song streams in its best quality while there's internet; its file plays offline. */
     val streamDownloadsOnline: Boolean = true,
     /** With [streamDownloadsOnline], mobile data streams too; off, a downloaded song streams on Wi-Fi only. */
@@ -607,10 +609,21 @@ data class InterfaceSettings(
     /** The switches Lite mode turned off, as they were just before it; given back when it's turned off. */
     val liteSnapshot: LiteSwitches? = null,
     val reduceAnimation: Boolean = false,
+    /**
+     * "What's this song?" from Quick Settings, the widget or the icon's shortcut listens in a
+     * small card over the app on screen instead of opening NepTune, while Android lets the app
+     * display over other apps.
+     */
+    val recognizeOverApps: Boolean = true,
     /** The song menu opens as a plain page, there at once with no animation, instead of a card rising from the bottom. */
     val liteThreeDotMenu: Boolean = false,
     /** The mark's dive into the app when it starts. */
     val openingAnimation: Boolean = true,
+    /**
+     * A song tapped in a list flips its cover into a disc that drops into the mini player, and the
+     * player's cover first fills in through a drop of glass (see LiquidStart). Off by default.
+     */
+    val liquidSongStart: Boolean = false,
     /** Solid fills instead of frosted glass. */
     val reduceBlur: Boolean = false,
     /** How every sheet is filled: frosted blur, or the app's own theme. */
@@ -924,6 +937,14 @@ enum class LyricsAlign(val label: String) {
 data class LibrarySettings(
     /** A MediaStore relative path ("Music/"), or null for every folder. */
     val localFolder: String? = null,
+    /**
+     * One folder the user picked through Android's folder picker (a tree uri). While set,
+     * the phone's songs are read from it and its subfolders only, without access to every
+     * audio file on the phone; see [com.opentune.data.local.MusicFolder].
+     */
+    val localTree: String? = null,
+    /** [localTree]'s name, as the picker showed it. */
+    val localTreeName: String? = null,
     val filterNonMusic: Boolean = true,
     val songCacheMb: Int = 512,
     val downloadQuality: AudioQuality = AudioQuality.MAX,
@@ -939,6 +960,11 @@ data class LibrarySettings(
     val hideExplicit: Boolean = false,
     /** Notify about new albums and singles from followed artists. */
     val releaseAlerts: Boolean = true,
+    /**
+     * Keep the playlists and albums opened on this phone, whole, so they open in full at once
+     * and are only checked for changes; see [com.opentune.data.library.LibraryCache].
+     */
+    val cachePlaylists: Boolean = true,
 )
 
 /**
@@ -960,6 +986,14 @@ enum class LosslessPreload(val label: String, val summary: String) {
     START("Off", "Songs ahead fetch only their first 10 seconds of FLAC, enough to start on it at once"),
     UNMETERED("Unmetered only", "On Wi-Fi, songs ahead fetch their FLAC as far as a YouTube song; on mobile data, the first 10 seconds"),
     ALWAYS("Always", "Songs ahead fetch their FLAC as far as a YouTube song, on any network"),
+}
+
+/** When Data saver is in use: see [PlaybackSettings.dataSaver] and [com.opentune.data.DataPolicy]. */
+@Serializable
+enum class DataSaver(val label: String, val summary: String) {
+    OFF("Off", "Songs load ahead as usual on every connection"),
+    MOBILE("On mobile data", "On mobile data, metered Wi-Fi or with Android's Data Saver on: a song loads at most 2 minutes ahead, stops loading soon after you pause, and less is readied ahead. Sound quality is unchanged"),
+    ALWAYS("Always", "On every connection: a song loads at most 2 minutes ahead, stops loading soon after you pause, and less is readied ahead. Sound quality is unchanged"),
 }
 
 /** Whose recommendations pick the songs autoplay adds. Every song still plays from YouTube Music. */
