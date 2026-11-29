@@ -40,6 +40,11 @@ internal class SynthSong(
     val vocalsUntilMs: Long? = null,
     val bassHz: Double = 55.0,
     val seed: Int = 1,
+    /** Stretches of dead silence in the music (a stop on the beat, a breath, a bar of nothing): from, to. */
+    val breaks: List<Pair<Long, Long>> = emptyList(),
+    /** From here to the end the music is [quieterDb] quieter (a softer last chorus, a sparse outro). */
+    val quieterFromMs: Long? = null,
+    val quieterDb: Double = 0.0,
 ) {
     enum class Pattern { FOUR, BHANGRA, HALF_TIME }
 
@@ -85,9 +90,10 @@ internal class SynthSong(
     /** How loud the music is at [t], 0..1: fades, the intro, silence. */
     private fun envelope(t: Double): Double = when {
         t < musicFromMs || t >= musicToMs -> 0.0
+        breaks.any { (a, b) -> t >= a && t < b } -> 0.0
         fadeOutMs > 0 && t > musicToMs - fadeOutMs -> 10.0.pow(-2.0 * (t - (musicToMs - fadeOutMs)) / fadeOutMs)
         else -> 1.0
-    }
+    } * (if (quieterFromMs != null && t >= quieterFromMs) 10.0.pow(quieterDb / 20.0) else 1.0)
 
     /** The sample at [t] ms. */
     fun at(t: Double): Float {

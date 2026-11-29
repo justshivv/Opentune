@@ -66,6 +66,8 @@ internal class Crossfade(
     private val busy: () -> Boolean,
     /** How long the main player's sound has been silent, as it's decoded (see DspAudioProcessor.meter). */
     private val silentMs: () -> Long = { 0L },
+    /** How long the main player's sound has been silent as it's heard (see DspAudioProcessor.heardSilentMs). */
+    private val heardSilentMs: () -> Long = { 0L },
     /** True when loudness normalization already brings both songs to one level, so a mix needn't. */
     private val levelled: (MediaItem, MediaItem) -> Boolean = { _, _ -> false },
     /** A song's length from its details, for a stream that doesn't say how long it is. */
@@ -92,6 +94,8 @@ internal class Crossfade(
         val level: () -> Unit = {},
         /** How long its sound has been silent, as it's decoded. */
         val silentMs: () -> Long = { 0L },
+        /** How long its sound has been silent as it's heard. */
+        val heardSilentMs: () -> Long = { 0L },
         val release: () -> Unit,
     )
 
@@ -593,9 +597,10 @@ internal class Crossfade(
                 fun outgoingEnded() = main.currentMediaItemIndex != playing || main.playbackState == Player.STATE_ENDED
                 val plan = cur
                 var guarded = false
-                // Once the outgoing song has gone quiet for good under the blend, the incoming one
-                // stays up: a break in it then isn't followed by the incoming song sinking back.
-                var inFloor = 0f
+                // What the guard adds is let go of slowly, and the incoming song is held up for good
+                // only once the outgoing one is over, never after a moment's quiet in it.
+                val hold = com.opentune.playback.mix.GuardHold()
+                var holdAt = SystemClock.elapsedRealtime()
                 ramp(length, stop = { outgoingEnded() && tp.isPlaying },
                     canAdvance = { com.opentune.playback.mix.blendCanAdvance(main.isPlaying, tp.isPlaying, outgoingEnded()) },
                     onWaiting = {
@@ -613,25 +618,33 @@ internal class Crossfade(
                     val ended = outgoingEnded()
                     val outPos = if (ended) plan.outEndMs else main.currentPosition
                     val inPos = tp.currentPosition
-                    val outQuiet = if (ended) Long.MAX_VALUE else silentMs()
-                    val inQuiet = t.silentMs()
+                    // Silence as it's heard: the guard steps in for what's heard, not for what's
+                    // decoded the better part of a second ahead of it.
+                    val outQuiet = if (ended) Long.MAX_VALUE else heardSilentMs()
+                    val inQuiet = t.heardSilentMs()
                     // The rest of each song by the plan, the bass traded over, and whatever the
                     // reading missed made safe: the two are never quiet together.
                     val now = blendTargets(plan, q, outPos, inPos, matchLevels, urgent, outQuiet, inQuiet, ended)
+                    val planned = blendTargets(plan, q, outPos, inPos, matchLevels, urgent)
                     val (out, inc) = mixGains(plan, q, outPos, inPos, matchLevels, urgent)
-                    if (now.inRest > inc + 0.01f) inFloor = 1f
                     if (!guarded && (now.inRest > inc + 0.01f || now.outRest > out + 0.01f)) {
                         guarded = true
-                        Log.d(TAG, "Automix $outId → ${next.mediaId}: " + (if (now.inRest > inc) "the outgoing song went quiet early; the next one brought straight up"
-                            else "the next song is silent here; the outgoing one kept up") + " at ${(q * 100).toInt()}%")
+                        Log.d(TAG, "Automix $outId → ${next.mediaId}: " + (if (now.inRest > inc) "the outgoing song has been silent ${if (ended) "(ended)" else "$outQuiet ms"} as heard; the next one brought up"
+                            else "the next song has been silent $inQuiet ms as heard; the outgoing one kept up") +
+                            " at ${(q * 100).toInt()}% (outgoing at ${MixLog.time(outPos)}, next at ${MixLog.time(inPos)})")
                     }
-                    setLevels(now.outVolume, max(now.inVolume, inFloor))
+                    val clock = SystemClock.elapsedRealtime()
+                    val (vo, vi) = hold.volumes(planned.outVolume to planned.inVolume, now.outVolume to now.inVolume, clock - holdAt,
+                        outGone = ended || outQuiet >= com.opentune.playback.mix.GUARD_GONE_MS)
+                    holdAt = clock
+                    setLevels(vo, vi)
 
                     if (plan.bassSwap) {
                         // The bands are set in the effects, as the sound is processed, ahead of being heard.
                         val aheadQ = (q + BASS_LEAD_MS.toFloat() / length).coerceAtMost(1f)
+                        // Ahead, so by the silence as it's decoded.
                         val ahead = blendTargets(plan, aheadQ, outPos + BASS_LEAD_MS, inPos + (BASS_LEAD_MS * inSpeed).toLong(),
-                            matchLevels, urgent, outQuiet, inQuiet, ended)
+                            matchLevels, urgent, if (ended) Long.MAX_VALUE else silentMs(), t.silentMs(), ended)
                         if (ahead.outVolume > 1e-3f) ahead.outBands.let { (b, r) -> mainBass(b, r) }
                         if (ahead.inVolume > 1e-3f) ahead.inBands.let { (b, r) -> t.bass(b, r) }
                     }

@@ -42,6 +42,13 @@ internal object MixBench {
         val rampMs: Long,
         val urgent: Boolean,
         val plan: MixPlan,
+        /** The volumes set on the outgoing and incoming players at each 10 ms of the output, and the plan's own. */
+        val outGain: FloatArray = FloatArray(0),
+        val inGain: FloatArray = FloatArray(0),
+        val plannedIn: FloatArray = FloatArray(0),
+        /** The rest of each song's sound (above the bass) as set at each 10 ms: what crosses equal power. */
+        val outRest: FloatArray = FloatArray(0),
+        val inRest: FloatArray = FloatArray(0),
     ) {
         fun index(ms: Double): Int = ((ms - t0Ms) * RATE / 1000).toInt().coerceIn(0, out.size)
         fun timeOf(i: Int): Double = t0Ms + i * 1000.0 / RATE
@@ -68,6 +75,8 @@ internal object MixBench {
         val tick = 10.0
         // The silence meters read the sound as it's decoded, ahead of being heard.
         val outSilent = silenceMeter { t -> if (t < a.durationMs) a.at(t) else null }
+        // And as it's heard, which is what the guard goes by.
+        val outHeard = silenceMeter(0.0) { t -> if (t < a.durationMs) a.at(t) else null }
         // 1. Loading: the outgoing song plays; the mix starts at its point, or at once if it has gone silent for good.
         var dueMs = plan.mixAtMs.toDouble()
         var urgent = false
@@ -119,7 +128,7 @@ internal object MixBench {
             }
             pos += tick * speed
         }
-        val inSilent = silenceMeter { t ->
+        val inSilent = silenceMeter(0.0) { t ->
             val k = ((t - t0) / tick).toInt()
             if (k in 0 until ticks - 1 && inTimes[k].isFinite()) b.at(inTimes[k] + (inTimes[k + 1] - inTimes[k]) * ((t - t0) / tick - k)) else null
         }
@@ -132,6 +141,9 @@ internal object MixBench {
         val frame = FloatArray(1)
         val perTick = RATE / 100
         val levels = BlendLevels(1f, 0f)
+        val hold = GuardHold()
+        val outGain = FloatArray(ticks); val inGain = FloatArray(ticks); val plannedIn = FloatArray(ticks)
+        val outRest = FloatArray(ticks); val inRest = FloatArray(ticks)
         var lastGo = 1f; var lastGi = 0f
         for (k in 0 until ticks - 1) {
             val t = t0 + k * tick
@@ -148,12 +160,16 @@ internal object MixBench {
                 else -> {
                     val ended = t >= a.durationMs
                     val inPos = inTimes[k].takeIf { it.isFinite() } ?: plan.inFromMs.toDouble()
-                    val tg = blendTargets(plan, q, t.toLong(), inPos.toLong(), rt.matchLevels, urgent,
-                        if (ended) Long.MAX_VALUE else outSilent(t).toLong(), inSilent(t).toLong(), ended)
+                    val outQuiet = if (ended) Long.MAX_VALUE else outHeard(t).toLong()
+                    val tg = blendTargets(plan, q, t.toLong(), inPos.toLong(), rt.matchLevels, urgent, outQuiet, inSilent(t).toLong(), ended)
+                    val planned = blendTargets(plan, q, t.toLong(), inPos.toLong(), rt.matchLevels, urgent)
+                    plannedIn[k] = planned.inVolume
                     // The effects are assumed to work just as far ahead as the app sets them ahead.
                     if (tg.outVolume > 1e-3f) tg.outBands.let { (b, r) -> outBass.bass = b; outBass.rest = r }
                     if (tg.inVolume > 1e-3f) tg.inBands.let { (b, r) -> inBass.bass = b; inBass.rest = r }
-                    levels.towards(tg.outVolume, tg.inVolume, tick.toLong())
+                    val (vo, vi) = hold.volumes(planned.outVolume to planned.inVolume, tg.outVolume to tg.inVolume, tick.toLong(),
+                        outGone = ended || outQuiet >= GUARD_GONE_MS)
+                    levels.towards(vo, vi, tick.toLong())
                 }
             }
 
@@ -173,24 +189,27 @@ internal object MixBench {
                 }
             }
             lastGo = go; lastGi = gi
+            outGain[k] = go; inGain[k] = gi
+            // The rest of each song, above the bass, as heard: the volume, set down in the effects.
+            outRest[k] = go * outBass.rest; inRest[k] = gi * inBass.rest
         }
         val out = FloatArray(n) { outPart[it] + inPart[it] }
-        return Result(out, outPart, inPart, t0, inTimes, startMs.toLong(), rampFrom.toLong(), rampMs.toLong(), urgent, plan)
+        return Result(out, outPart, inPart, t0, inTimes, startMs.toLong(), rampFrom.toLong(), rampMs.toLong(), urgent, plan, outGain, inGain, plannedIn, outRest, inRest)
     }
 
     /**
      * How long a song ([sample] gives what it puts out at each moment of the output, or null for
-     * nothing coming at all) has been silent as it's decoded, [DECODE_LEAD_MS] ahead of being heard,
+     * nothing coming at all) has been silent as it's decoded, [lead] ahead of being heard (0 for as heard),
      * by the app's meter (see DspAudioProcessor.measure): 10 ms buffers under −50 dBFS with no
      * sample over −40 dBFS. Asked in order.
      */
-    private fun silenceMeter(sample: (Double) -> Float?): (Double) -> Double {
+    private fun silenceMeter(lead: Double = DECODE_LEAD_MS, sample: (Double) -> Float?): (Double) -> Double {
         var run = 0.0
         var last = Double.NEGATIVE_INFINITY
         return { t ->
             var at = max(last + 10.0, t - 2_000.0)
             while (at <= t) {
-                val from = at + DECODE_LEAD_MS
+                val from = at + lead
                 run = if (sample(from) == null) run else {
                     var sum = 0.0; var peak = 0.0
                     for (i in 0 until 80) { val v = abs(sample(from + i * 10.0 / 80) ?: 0f).toDouble(); sum += v * v; peak = max(peak, v) }

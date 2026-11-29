@@ -680,6 +680,7 @@ class PlaybackService : MediaLibraryService() {
                     },
                     level = level,
                     silentMs = { tailDsp.meterRate.takeIf { it > 0 }?.let { rate -> tailDsp.silentFrames * 1000 / rate } ?: 0L },
+                    heardSilentMs = { tailDsp.heardSilentMs },
                 ) {
                     tail.release()
                     tailDsp.bassGain = 1f
@@ -724,6 +725,7 @@ class PlaybackService : MediaLibraryService() {
             // Only a swap under way holds a mix back; a search for a better stream doesn't.
             busy = { swapRamping || swappingTo != null },
             silentMs = { dsp.meterRate.takeIf { it > 0 }?.let { rate -> dsp.silentFrames * 1000 / rate } ?: 0L },
+            heardSilentMs = { dsp.heardSilentMs },
             levelled = { a, b -> loudnessMbFor(a) != null && loudnessMbFor(b) != null },
             durationOf = { it.toSong().durationMillis() },
             beforeMix = {

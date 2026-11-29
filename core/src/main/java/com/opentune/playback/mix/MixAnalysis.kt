@@ -516,6 +516,14 @@ class LevelCurve(val startMs: Long, val stepMs: Long, val amp: FloatArray) {
         return amp[i] + (amp[i + 1] - amp[i]) * (x - i).toFloat()
     }
 
+    /** The loudest the level is from [fromMs] to [toMs]. */
+    fun peak(fromMs: Long, toMs: Long): Float {
+        var m = at(fromMs)
+        var t = fromMs + stepMs
+        while (t < toMs) { m = max(m, at(t)); t += stepMs }
+        return max(m, at(toMs))
+    }
+
     override fun equals(other: Any?): Boolean = other is LevelCurve && other.startMs == startMs && other.stepMs == stepMs && other.amp.contentEquals(amp)
     override fun hashCode(): Int = (startMs.hashCode() * 31 + stepMs.hashCode()) * 31 + amp.contentHashCode()
     override fun toString(): String = "LevelCurve(from $startMs ms, ${amp.size} × $stepMs ms)"
@@ -732,6 +740,12 @@ data class MixPlan(
     val inLevels: LevelCurve? = null,
     /** What made the plan other than usual: what couldn't be read, what was held back, and why. */
     val notes: List<String> = emptyList(),
+    /**
+     * The outgoing song may be held up over the incoming one's quiet intro, which reaches its full
+     * sound by the blend's end. False for an intro longer than that: the outgoing song fades out
+     * over it, rather than playing on at full and dropping away to the intro alone.
+     */
+    val holdOut: Boolean = true,
 )
 
 /** A plain crossfade of [fadeMs], without the silence at either end. */
@@ -900,6 +914,11 @@ fun automixPlan(durationMs: Long, ending: Ending?, opening: Opening?, options: A
     val speed = if (beatMs != null && inBeat != null) (outBeat!!.periodMs / inBeat.periodMs).toFloat() else 1f
 
     val level = if (ending?.levelDb != null && opening?.levelDb != null) (opening.levelDb - ending.levelDb).coerceIn(-MAX_LEVEL_DB, MAX_LEVEL_DB) else 0f
+    // A quiet intro whose full sound comes well after the blend is over (20 s and more of it isn't
+    // rare): the outgoing song isn't held up over it, as it is over one the blend covers.
+    val introOutlasts = opening?.quietIntro == true &&
+        (opening.bodyAtMs?.let { it > inFrom + blend / speed + INTRO_OUTLASTS_SLACK_MS } ?: true)
+    if (introOutlasts) notes += "intro longer than the blend (full sound ${opening?.bodyAtMs?.let { "at $it ms" } ?: "not reached"}): the outgoing song fades out over it"
     val planned = MixPlan(
         mixAtMs = mixAt,
         outEndMs = end,
@@ -908,7 +927,9 @@ fun automixPlan(durationMs: Long, ending: Ending?, opening: Opening?, options: A
         beatMs = beatMs,
         outBeatMs = mixAt,
         inBeatMs = if (align > 1) inFrom else inBeat?.atOrAfter(inFrom) ?: inFrom,
-        bassSwap = true,
+        // Under an intro that outlasts the blend there is no bass coming in to trade with: the
+        // outgoing song's goes with the rest of it, rather than held whole to the end and dropped.
+        bassSwap = !introOutlasts,
         inBeatPeriodMs = if (beatMs != null) inBeat?.periodMs else null,
         // Off never stretches: only tempos already alike are kept in step, at their own speed.
         outSpeed = if (abs(speed - 1f) < 0.004f || options.tempoStretch <= NO_STRETCH) 1f else speed,
@@ -919,6 +940,7 @@ fun automixPlan(durationMs: Long, ending: Ending?, opening: Opening?, options: A
         outLevels = ending?.levels,
         inLevels = opening?.levels,
         notes = notes,
+        holdOut = !introOutlasts,
     )
     // The bass changes hands where the incoming song becomes the louder of the two (the middle
     // of an even blend; early over a fade-out, late under a quiet intro), in the half beat
@@ -1016,7 +1038,9 @@ data class BlendTargets(val outBass: Float, val outRest: Float, val inBass: Floa
 fun blendTargets(plan: MixPlan, q: Float, outMs: Long, inMs: Long, level: Boolean = true, urgent: Boolean = false,
                  outSilentMs: Long = 0L, inSilentMs: Long = 0L, outEnded: Boolean = false): BlendTargets {
     val (go, gi) = mixGains(plan, q, outMs, inMs, level, urgent)
-    val (ro, ri) = guardGains(go, gi, q, outSilentMs, inSilentMs, outEnded)
+    // Urgent, the outgoing song is already known to be silent for good: the next one comes up at once.
+    val (ro, ri) = guardGains(go, gi, q, outSilentMs, inSilentMs, outEnded || (urgent && outSilentMs > 0),
+        nearEnd = outMs >= plan.outEndMs - GUARD_NEAR_END_MS)
     if (!plan.bassSwap) return BlendTargets(ro, ro, ri, ri)
     val (to, ti) = if (level) levelTrims(plan.levelDb, q) else 1f to 1f
     // The swap is placed between two of the outgoing song's kicks, so it follows that song's own
@@ -1076,13 +1100,15 @@ fun mixGains(plan: MixPlan, q: Float, outMs: Long, inMs: Long, level: Boolean = 
     val (to, ti) = if (level) levelTrims(plan.levelDb, p) else 1f to 1f
     var go = bo * to
     var gi = bi * ti
-    val lo = plan.outLevels?.at(outMs) ?: 1f
+    val lo = plan.outLevels?.let { outgoingLevel(plan, it, outMs) } ?: 1f
     val li = plan.inLevels?.at(inMs) ?: 1f
     fun heard() = (go * lo).let { it * it } + (gi * li).let { it * it }
     // The incoming song first: it's what the blend is heading to.
     if (heard() < 1f && li > 0.02f) gi = max(gi, min(ti, sqrt(max(0f, 1f - (go * lo).let { it * it })) / li))
-    // Then the outgoing one, held up over a quiet intro (and let go of over the last stretch).
-    if (heard() < 1f && lo > 0.02f) {
+    // Then the outgoing one, held up over a quiet intro (and let go of over the last stretch). Not
+    // over an intro longer than the blend: held up to its end, the song then dropped away to the
+    // intro alone, heard as one song stopping and the next fading in; it fades out over it instead.
+    if (heard() < 1f && lo > 0.02f && (plan.holdOut || li < IN_SILENT_LEVEL)) {
         val hold = min(to, sqrt(max(0f, 1f - (gi * li).let { it * it })) / lo) * (1f - smoothstep(OUT_LET_GO, 1f, p))
         go = max(go, hold)
     }
@@ -1090,19 +1116,48 @@ fun mixGains(plan: MixPlan, q: Float, outMs: Long, inMs: Long, level: Boolean = 
 }
 
 /**
- * The planned gains [out] and [into] made safe against what the two players are giving right
- * now: once the outgoing song has gone silent for [GUARD_SILENT_MS] (or ended) the incoming one
- * is brought straight up; while the incoming one is silent the outgoing one is kept up, until the
- * last stretch of the blend. So whatever the reading missed (a silence it didn't know of, a song
- * that couldn't be read at all) the two are never quiet together. [q] is how far through the blend.
+ * The outgoing song's own level at [outMs] as the blend fills it in: the loudest it is from there
+ * to [FILL_LOOK_AHEAD_MS] on, so a dip it comes back from isn't filled, against its level as the
+ * blend starts, so an ending that is only a little quieter than the rest of the song (a softer
+ * last chorus, a sparse outro) isn't taken for one going away: the next song came up to nearly
+ * full at once over those. What's left is its fade or its stop.
  */
-fun guardGains(out: Float, into: Float, q: Float, outSilentMs: Long, inSilentMs: Long, outEnded: Boolean): Pair<Float, Float> {
+private fun outgoingLevel(plan: MixPlan, c: LevelCurve, outMs: Long): Float {
+    val start = c.peak(plan.mixAtMs - FILL_LOOK_AHEAD_MS / 2, plan.mixAtMs + FILL_LOOK_AHEAD_MS / 2)
+    val level = if (start <= 0.02f) c.peak(outMs, outMs + FILL_LOOK_AHEAD_MS) else c.peak(outMs, outMs + FILL_LOOK_AHEAD_MS) / start
+    // Within [FILL_FROM] of where it started counts as all there. Near full, the power a blend
+    // keeps up is all but the outgoing song's: half a decibel's wobble in it, filled in, took the
+    // next song from 16 dB under to 7 dB under at a tenth of the way.
+    return (level / FILL_FROM).coerceAtMost(1f)
+}
+
+/**
+ * The planned gains [out] and [into] made safe against what the two players are giving right
+ * now, their silence as it's heard ([outSilentMs], [inSilentMs]): once the outgoing song has
+ * been silent for [GUARD_SILENT_MS] the incoming one is brought up, all the way by
+ * [GUARD_FULL_MS] (at once once the outgoing song has ended); while the incoming one is silent
+ * the outgoing one is kept up the same way, until the last stretch of the blend. So whatever the
+ * reading missed (a silence it didn't know of, a song that couldn't be read at all) the two are
+ * never quiet together, while a break in the music (a stop on the beat, a breath, a bar of
+ * nothing) leaves the blend as planned. [nearEnd]: the outgoing song is at the end its reading
+ * found, where a moment's silence is the end. [q] is how far through the blend.
+ */
+fun guardGains(out: Float, into: Float, q: Float, outSilentMs: Long, inSilentMs: Long, outEnded: Boolean, nearEnd: Boolean = false): Pair<Float, Float> {
     var o = out
     var i = into
-    if (outEnded || outSilentMs >= GUARD_SILENT_MS) i = 1f
-    else if (inSilentMs >= GUARD_SILENT_MS && q < OUT_LET_GO) o = 1f
+    val outShare = if (outEnded) 1f else guardShare(outSilentMs, nearEnd)
+    if (outShare > 0f) i = into + (1f - into) * outShare
+    else if (q < OUT_LET_GO) {
+        val inShare = guardShare(inSilentMs, false)
+        o = out + (1f - out) * inShare
+    }
     return o to i
 }
+
+/** How far the guard steps in for one side that has been silent [silentMs] as heard: 0 to 1. */
+private fun guardShare(silentMs: Long, nearEnd: Boolean): Float =
+    if (nearEnd) smoothstep(GUARD_END_SILENT_MS.toFloat(), GUARD_END_FULL_MS.toFloat(), silentMs.toFloat())
+    else smoothstep(GUARD_SILENT_MS.toFloat(), GUARD_FULL_MS.toFloat(), silentMs.toFloat())
 
 /**
  * The low band's gain (see [com.opentune.playback.dsp.BassSwap]) for the outgoing and incoming
@@ -1136,8 +1191,31 @@ private fun smoothstep(a: Float, b: Float, x: Float): Float {
 /** Root mean square of [x] around zero; for tests. */
 internal fun rms(x: FloatArray): Float = sqrt(x.fold(0.0) { s, v -> s + v * v } / max(1, x.size)).toFloat()
 
-/** Silence this long on one side of a blend, as it's decoded, and the other side takes over (see [guardGains]). */
-const val GUARD_SILENT_MS = 150L
+/**
+ * Silence this long on one side of a blend, as it's heard, and the other side starts to take
+ * over, all of it by [GUARD_FULL_MS] (see [guardGains]). Longer than a break in the music: a stop
+ * on the beat, a breath before the last chorus. It was 150 ms as decoded (and counted again each
+ * time a buffer was handed back), so the next song came straight up over a song's every pause.
+ * A beat's stop at 90 BPM is about 670 ms; the next song is all the way up by a second and a half.
+ */
+const val GUARD_SILENT_MS = 600L
+const val GUARD_FULL_MS = 1_500L
+/** Silent this long as heard, the outgoing song is over: the next one stays up for the rest of the blend. */
+const val GUARD_GONE_MS = 2_500L
+/** At the end its reading found, the outgoing song's silence is its end: stepped in for sooner. */
+private const val GUARD_END_SILENT_MS = 150L
+private const val GUARD_END_FULL_MS = 400L
+/** That end, give or take this. */
+private const val GUARD_NEAR_END_MS = 700L
+/**
+ * The outgoing song's level is judged over this far ahead of each moment: a dip it comes back
+ * from (a break, a stop on the beat) isn't its fade or its end, and isn't filled by the next song.
+ */
+private const val FILL_LOOK_AHEAD_MS = 2_500L
+/** Under this (about -30 dB against its body), the incoming song is silent rather than quiet. */
+private const val IN_SILENT_LEVEL = 0.03f
+/** The outgoing song within 1.5 dB of where the blend started counts as all there (see [outgoingLevel]). */
+private const val FILL_FROM = 0.84f
 /** An incoming kick this soon after an outgoing one is too close to swap between: the next one is taken. */
 private const val MIN_KICK_GAP_MS = 90L
 /** Where an incoming song's body is read to come in, give or take this. */
@@ -1212,6 +1290,8 @@ private const val VOCAL_MARGIN_MS = 1_500L
 private const val BODY_REACHED_DB = 3f
 /** The longest intro laid over a song that stops dead. */
 private const val INTRO_OVER_STOP_MS = 8_000L
+/** An intro whose full sound comes more than this after the blend's end outlasts it. */
+private const val INTRO_OUTLASTS_SLACK_MS = 1_500L
 
 
 // ---- Key -------------------------------------------------------------------------

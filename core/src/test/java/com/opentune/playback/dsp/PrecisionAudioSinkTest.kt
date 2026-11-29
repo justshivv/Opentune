@@ -223,4 +223,20 @@ class PrecisionAudioSinkTest {
         assertTrue(feed(sink, silence, 0) > 100)
         assertEquals(4_800L, dsp.silentFrames)
     }
+
+    @Test fun silenceCountsAsHeardOnlyOnceTheOutputReachesIt() {
+        val dsp = DspAudioProcessor().apply { meter = true }
+        dsp.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        fun buffer(v: Float) = pcm(480 * 2 * 4) { while (hasRemaining()) putFloat(v) }
+        // Music decoded to 10 s, heard to 9.6 s; then 10 ms buffers of silence, decoded ahead of the output.
+        dsp.measure(buffer(0.3f), C.ENCODING_PCM_FLOAT, 2, 9_990_000, 9_590_000)
+        assertEquals(0L, dsp.heardSilentMs)
+        for (k in 0 until 50) dsp.measure(buffer(0f), C.ENCODING_PCM_FLOAT, 2, 10_000_000L + k * 10_000, 9_600_000L + k * 10_000)
+        // Half a second decoded; only a tenth of it heard yet.
+        assertEquals(24_000L, dsp.silentFrames)
+        assertEquals(90L, dsp.heardSilentMs)
+        // Sound again: nothing silent, heard or not.
+        dsp.measure(buffer(0.3f), C.ENCODING_PCM_FLOAT, 2, 10_500_000, 10_100_000)
+        assertEquals(0L, dsp.heardSilentMs)
+    }
 }

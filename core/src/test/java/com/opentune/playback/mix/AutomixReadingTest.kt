@@ -107,7 +107,8 @@ class AutomixReadingTest {
             val q = i / 20f
             val (go, gi) = mixGains(plan, q, 100_000 + (q * 10_000).toLong(), (q * 10_000).toLong())
             val heard = (go * fading.at(100_000 + (q * 10_000).toLong())).let { it * it } + gi * gi
-            assertTrue("at $q: $heard", heard >= 0.97f && heard <= 1.03f)
+            // Within a decibel and a half: what's that near full isn't filled (see outgoingLevel).
+            assertTrue("at $q: $heard", heard >= 0.69f && heard <= 1.03f)
         }
         // Nothing quiet on either side: the equal-power blend as it was.
         val plain = plan.copy(outLevels = null, outFades = false)
@@ -115,11 +116,20 @@ class AutomixReadingTest {
     }
 
     @Test fun theGuardNeverLetsBothGoQuiet() {
-        // The outgoing song silent early: the incoming one straight up.
-        assertEquals(1f, guardGains(0.9f, 0.2f, 0.2f, outSilentMs = 400, inSilentMs = 0, outEnded = false).second, 0f)
+        // The outgoing song silent early, for longer than any break in it: the incoming one all the way up.
+        assertEquals(1f, guardGains(0.9f, 0.2f, 0.2f, outSilentMs = GUARD_FULL_MS, inSilentMs = 0, outEnded = false).second, 0f)
+        // A break in it (a stop on the beat, a breath): left as planned.
+        assertEquals(0.2f, guardGains(0.9f, 0.2f, 0.2f, outSilentMs = GUARD_SILENT_MS, inSilentMs = 0, outEnded = false).second, 0f)
+        // Over the time between, a step up, not a jump.
+        val half = guardGains(0.9f, 0.2f, 0.2f, outSilentMs = (GUARD_SILENT_MS + GUARD_FULL_MS) / 2, inSilentMs = 0, outEnded = false).second
+        assertTrue("$half", half in 0.5f..0.7f)
+        // Ended: at once.
+        assertEquals(1f, guardGains(0.9f, 0.2f, 0.2f, outSilentMs = 0, inSilentMs = 0, outEnded = true).second, 0f)
+        // At the end its reading found, a moment's silence is its end.
+        assertEquals(1f, guardGains(0.9f, 0.2f, 0.2f, outSilentMs = 400, inSilentMs = 0, outEnded = false, nearEnd = true).second, 0f)
         // The incoming one silent (a silent start not read): the outgoing one kept up, until late.
-        assertEquals(1f, guardGains(0.6f, 0.7f, 0.5f, outSilentMs = 0, inSilentMs = 400, outEnded = false).first, 0f)
-        assertEquals(0.1f, guardGains(0.1f, 0.9f, 0.98f, outSilentMs = 0, inSilentMs = 400, outEnded = false).first, 0f)
+        assertEquals(1f, guardGains(0.6f, 0.7f, 0.5f, outSilentMs = 0, inSilentMs = GUARD_FULL_MS, outEnded = false).first, 0f)
+        assertEquals(0.1f, guardGains(0.1f, 0.9f, 0.98f, outSilentMs = 0, inSilentMs = GUARD_FULL_MS, outEnded = false).first, 0f)
         // Both sounding: as planned.
         assertEquals(0.6f to 0.7f, guardGains(0.6f, 0.7f, 0.5f, 0, 0, false))
     }

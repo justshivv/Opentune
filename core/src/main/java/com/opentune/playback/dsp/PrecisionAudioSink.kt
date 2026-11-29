@@ -151,7 +151,9 @@ class PrecisionAudioSink(
         // The silence meter reads every buffer, the untouched ones too: it used to sit inside
         // the effects, which an untouched buffer skips, so with no effects on (the default) it
         // never counted, and a mix never heard a song's ending go silent.
-        if (dsp.meter) dsp.measure(buffer, inputEncoding, channels)
+        // With the buffer's place in the song and the output's (what's heard now), so the
+        // silence is known as it's heard, not only as it's decoded.
+        if (dsp.meter) dsp.measure(buffer, inputEncoding, channels, presentationTimeUs, runCatching { super.getCurrentPositionUs(false) }.getOrDefault(C.TIME_UNSET))
         if (untouched()) {
             if (super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)) return true
             forwarded = buffer

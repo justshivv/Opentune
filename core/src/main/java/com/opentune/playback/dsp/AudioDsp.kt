@@ -294,6 +294,8 @@ class DspAudioProcessor : BaseAudioProcessor() {
         sampleRate = inputAudioFormat.sampleRate
         meterRate = sampleRate
         silentFrames = 0
+        silentFromUs = C.TIME_UNSET
+        heardSilentMs = 0L
         isFloat = enc == C.ENCODING_PCM_FLOAT
         frame = FloatArray(channels)
         ns = FloatArray(channels)
@@ -478,8 +480,9 @@ class DspAudioProcessor : BaseAudioProcessor() {
      * buffer (a quiet recording's hiss, a room), with no sample above −40 dBFS. Read from the
      * decoder's samples, as they come, ahead of being heard; [encoding] and [channels] are theirs.
      */
-    fun measure(input: ByteBuffer, encoding: Int, channels: Int) {
+    fun measure(input: ByteBuffer, encoding: Int, channels: Int, timeUs: Long = C.TIME_UNSET, heardUs: Long = C.TIME_UNSET) {
         if (channels <= 0) return
+        val wasSilent = silentFrames
         val view = input.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN)
         val base = view.position()
         val width = PrecisionAudioSink.bytesPerSample(encoding)
@@ -507,10 +510,35 @@ class DspAudioProcessor : BaseAudioProcessor() {
         }
         val loud = peak > SILENT_PEAK || sum / count > SILENT_POWER
         silentFrames = if (loud) 0 else silentFrames + samples / channels
+        // Where in the song the silence began, and how much of it has been heard by now: the
+        // output plays what's decoded a good part of a second later.
+        if (loud) silentFromUs = C.TIME_UNSET
+        else if (wasSilent == 0L) silentFromUs = timeUs
+        val from = silentFromUs
+        heardSilentMs = when {
+            loud -> 0L
+            from != C.TIME_UNSET && heardUs != C.TIME_UNSET && heardUs != Long.MIN_VALUE -> ((heardUs - from) / 1000).coerceAtLeast(0L)
+            // Not known how far ahead the output is: taken to be as far as it usually is.
+            meterRate > 0 -> (silentFrames * 1000 / meterRate - UNKNOWN_LEAD_MS).coerceAtLeast(0L)
+            else -> 0L
+        }
     }
+
+    /** Where the silence now being decoded began, in the song's stream time; unset while there's sound. */
+    private var silentFromUs = C.TIME_UNSET
+
+    /**
+     * How long the sound has been silent as it's heard, not as it's decoded (see [silentFrames]):
+     * a silence only counts once the output has reached it. What a mix's guard goes by, so a
+     * quiet moment isn't acted on before it's heard, nor taken for longer than it is.
+     */
+    @Volatile var heardSilentMs = 0L
+        private set
 
     override fun onFlush() {
         silentFrames = 0
+        silentFromUs = C.TIME_UNSET
+        heardSilentMs = 0L
         filters.forEach { ch -> ch.forEach { it.reset() } }
         bass?.reset()
         space?.reset()
@@ -529,6 +557,8 @@ class DspAudioProcessor : BaseAudioProcessor() {
         private const val SILENT_POWER = 1e-5
         /** About −40 dBFS. */
         private const val SILENT_PEAK = 0.01f
+        /** How far ahead of being heard the sound is decoded, where the output can't say: about its usual buffer. */
+        private const val UNKNOWN_LEAD_MS = 300L
 
         /** A volume the sleep timer turns down as it winds down; 1 the rest of the time. */
         @Volatile var masterGain = 1f
