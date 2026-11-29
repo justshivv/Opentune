@@ -36,6 +36,59 @@ internal object EpisodeText {
         return cut.ifEmpty { all.joinToString(" ") }
     }
 
+    /**
+     * [title] without the channel's credits, where the row already names the show: YouTube titles
+     * often run on "| Show | Host | Sponsor", and the show's name among them says where the credits
+     * start. "The Lantern Podcast | Harbour Talks | Ilan Varo | Tide Insurance" from Harbour Talks
+     * Podcast is "The Lantern Podcast". A last part after " - ", " — " or ": " that is only the
+     * show's name goes too, and so does a first part that is, when "|" parts follow it.
+     *
+     * Cautious on purpose: nothing is cut unless a part names [show]; a person's or sponsor's name
+     * with no show name beside it stays; and a title that would be left with too little stays whole.
+     */
+    fun withoutCredits(title: String, show: String?): String {
+        if (show.isNullOrBlank()) return title
+        val keys = (show.split(PIPE) + show).map(::key).filter { it.length >= MIN_KEY }.distinct()
+        if (keys.isEmpty()) return title
+        fun namesShow(part: String): Boolean {
+            val k = key(part)
+            if (k.length < MIN_KEY) return false
+            // The part is the show's name, within it (most of it), or the name with more around it.
+            return keys.any { s -> k == s || (s.contains(k) && k.length * 2 >= s.length) || k.contains(s) }
+        }
+        val parts = title.split(PIPE).map { it.trim() }.filter { it.isNotEmpty() }
+        val raw: String = if (parts.size >= 2) {
+            val from = (1 until parts.size).firstOrNull { namesShow(parts[it]) }
+            var kept = if (from != null) parts.take(from) else parts
+            // "Show | Title": the show's name in front, when something follows it.
+            if (kept.size >= 2 && namesShow(kept[0])) kept = kept.drop(1)
+            if (kept.size == parts.size) return title
+            kept.joinToString(" | ")
+        } else {
+            TRAILING_PART.find(title)?.takeIf { namesShow(it.groupValues[2]) }?.groupValues?.get(1) ?: return title
+        }
+        val cut = raw.trim().trimEnd(*TRAILING_SEPARATORS).trim()
+        // Never down to a stub, nor to the show's own name.
+        val left = key(cut)
+        if (!enoughLeft(cut) || keys.any { it.contains(left) }) return title
+        return cut
+    }
+
+    /** A name as compared: lower case, only its letters, marks and digits. */
+    private fun key(s: String) = s.lowercase().filter { it.isLetterOrDigit() || Character.getType(it).let { t -> t == Character.NON_SPACING_MARK.toInt() || t == Character.COMBINING_SPACING_MARK.toInt() } }
+
+    /** Two words or more, or one long one: a title, not a stub. */
+    private fun enoughLeft(s: String): Boolean {
+        val words = s.split(SPACES).count { w -> w.any(Char::isLetter) }
+        return (words >= 2 && s.count(Char::isLetter) >= 6) || s.count(Char::isLetter) >= 10
+    }
+
+    private const val MIN_KEY = 4
+    private val PIPE = Regex("""\s*[|｜]\s*""")
+    /** The title's last part after " - ", " – ", " — " or ": ". */
+    private val TRAILING_PART = Regex("""^(.*\S)(?:\s+[-–—]\s+|:\s+)([^:\-–—]+)$""")
+    private val TRAILING_SEPARATORS = charArrayOf('-', '–', '—', '|', '｜', ':', ',', ';', ' ')
+
     /** One sentence or line with the links, emails, tags and handles taken out, and the separators they leave behind. */
     private fun scrub(part: String): String {
         var s = part
