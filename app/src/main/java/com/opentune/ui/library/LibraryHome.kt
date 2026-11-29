@@ -12,6 +12,8 @@ import com.opentune.ui.components.menuClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -67,6 +69,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.drawscope.clipRect
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -348,6 +353,48 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     val switchState = androidx.compose.foundation.lazy.rememberLazyListState()
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(initialPage = tab) { 5 }
     LaunchedEffect(pagerState) { androidx.compose.runtime.snapshotFlow { pagerState.currentPage }.collect { tab = it } }
+    val still = libraryUi.reduceAnimation
+    // Fingers on the page, counted before anything in it sees them: nothing below settles
+    // the faces, or changes the pill, while one is down.
+    var fingers by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    // The faces always come to rest on one. A shelf (a sideways list in a face) hands the
+    // pager a settle when its own fling stops, and that settle walks a fixed distance: when
+    // it lands while another finger is pulling the faces along, the two add up off a face,
+    // and the pull's own settle is dropped because one was still running. Whatever leaves
+    // them between two faces with no finger down and nothing moving them, they are settled
+    // here, to the nearer face.
+    LaunchedEffect(pagerState, still) {
+        androidx.compose.runtime.snapshotFlow {
+            fingers == 0 && !pagerState.isScrollInProgress && kotlin.math.abs(pagerState.currentPageOffsetFraction) > LOOSE_FACE
+        }.collect { loose ->
+            if (!loose) return@collect
+            // A few frames for a settle already on its way (the pager's own fling starts a frame after the finger lifts).
+            repeat(3) { androidx.compose.runtime.withFrameNanos { } }
+            if (fingers != 0 || pagerState.isScrollInProgress || kotlin.math.abs(pagerState.currentPageOffsetFraction) <= LOOSE_FACE) return@collect
+            try {
+                if (still) pagerState.scrollToPage(pagerState.currentPage)
+                else pagerState.animateScrollToPage(pagerState.currentPage, animationSpec = androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // A finger took the faces meanwhile; its own settle follows. Only this effect ending ends the watch.
+                if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw e
+            }
+        }
+    }
+    // The face the pill's buttons are for. A tap on the switch decides at once; a swipe only
+    // once the finger is off and the faces are heading for (or resting on) a face, so the
+    // buttons change once per switch rather than each time a finger rocks across the middle.
+    var pillFace by remember { mutableStateOf(tab) }
+    LaunchedEffect(pagerState) {
+        androidx.compose.runtime.snapshotFlow {
+            when {
+                fingers > 0 -> null
+                tappedTab != null -> tappedTab
+                pagerState.isScrollInProgress -> pagerState.targetPage
+                kotlin.math.abs(pagerState.currentPageOffsetFraction) > LOOSE_FACE -> null
+                else -> pagerState.currentPage
+            }
+        }.collect { if (it != null) pillFace = it }
+    }
     // "Show all" opens no page of its own any more: it turns to the Playlists face, from the top.
     val showAllPlaylists: () -> Unit = { scope.launch { pagerState.animateScrollToPage(1, animationSpec = androidx.compose.animation.core.tween(450, easing = androidx.compose.animation.core.FastOutSlowInEasing)); playlistsListState.scrollToItem(0) } }
     val showAllArtists: () -> Unit = { scope.launch { pagerState.scrollToPage(2); artistsListState.scrollToItem(0) } }
@@ -388,8 +435,8 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
 
     // History and the account side by side in the tab pill. On the playlists, smart and Spotify
     // faces it sorts instead, as on their old pages; the button crossfades as the face changes.
-    val tabPill = com.opentune.ui.components.rememberTabPill(key = if (tab == 1 || tab == 3 || tab == 4) "sort" else "history") {
-        when (tab) {
+    val tabPill = com.opentune.ui.components.rememberTabPill(key = if (pillFace == 1 || pillFace == 3 || pillFace == 4) "sort" else "history") {
+        when (pillFace) {
             1 -> SortPill(playlistsOrder, playlistsSorting, { playlistsSorting = it }, { playlistsOrder = it })
             3 -> SmartSortPill(smartOrder, smartSorting, { smartSorting = it }, { smartOrder = it })
             4 -> SortPill(spotifyOrder, spotifySorting, { spotifySorting = it }, { spotifyOrder = it })
@@ -419,7 +466,7 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                     tappedTab = it
                     scope.launch {
                         try {
-                            if (kotlin.math.abs(it - pagerState.currentPage) > 1) pagerState.scrollToPage(it)
+                            if (still || kotlin.math.abs(it - pagerState.currentPage) > 1) pagerState.scrollToPage(it)
                             else pagerState.animateScrollToPage(it, animationSpec = androidx.compose.animation.core.tween(450, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                         } finally {
                             if (tappedTab == it) tappedTab = null
@@ -697,14 +744,18 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
         }
     } }
 
-    // The active face's first playlist cover washes the page, as on the old pages.
+    // Behind the faces, each washed face's cover colours, sliding with its face. They sit
+    // behind the pull to refresh too, so pulling the page down opens no plain band above it.
+    // Composed from the start, so the covers are read as Library opens, not when a face first shows.
+    val washes: @Composable () -> Unit = {
+        FaceWash(1, pagerState) { TabWash(1, shownPlaylists, playlistsListState, still) }
+        if (spotifyOn) FaceWash(4, pagerState) { TabWash(4, spotifyRows, spotifyListState, still) }
+    }
     val framed: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize()) {
-            if (tab == 1) TabWash(shownPlaylists, playlistsListState)
-            else if (tab == 4 && spotifyOn) TabWash(spotifyRows, spotifyListState)
             androidx.compose.foundation.pager.HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag(LIBRARY_FACES_TAG),
                 beyondViewportPageCount = 1,
             ) { face ->
                 when (face) {
@@ -719,30 +770,96 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
             header()
         }
     }
-    // Pull to refresh only when there's an account to refresh from.
-    if (signedIn) {
-        com.opentune.ui.components.MarkRefreshBox(isRefreshing = refreshing && pulled, onRefresh = { pulled = true; refresh() }, modifier = Modifier.fillMaxSize()) { framed() }
-    } else {
-        framed()
+    Box(
+        Modifier.fillMaxSize().pointerInput(Unit) {
+            awaitPointerEventScope {
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        fingers = event.changes.count { it.pressed }
+                    }
+                } finally {
+                    fingers = 0
+                }
+            }
+        },
+    ) {
+        // Pull to refresh only when there's an account to refresh from.
+        if (signedIn) {
+            com.opentune.ui.components.MarkRefreshBox(
+                isRefreshing = refreshing && pulled,
+                onRefresh = { pulled = true; refresh() },
+                modifier = Modifier.fillMaxSize(),
+                backdrop = { washes() },
+            ) { framed() }
+        } else {
+            washes()
+            framed()
+        }
     }
 }
 
-/** Behind a playlist face: the cover of the first playlist in view, blurred across the top and running down into its colour, following the scroll — as on the old pages. */
+/**
+ * A washed face's backdrop, kept level with its face: it slides in and out with the face as
+ * the faces turn, ending at the face's edge where it meets its neighbour, and runs on past the
+ * page on its other sides (under the rail on a wide window) as the page's own backdrop does.
+ */
 @Composable
-private fun TabWash(rows: List<LibraryPlaylistRow>, listState: androidx.compose.foundation.lazy.LazyListState) {
+private fun FaceWash(face: Int, pager: androidx.compose.foundation.pager.PagerState, content: @Composable () -> Unit) {
+    val direction = if (androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) -1f else 1f
+    fun shift(width: Float): Float {
+        val away = face - (pager.currentPage + pager.currentPageOffsetFraction)
+        val page = pager.layoutInfo.pageSize.takeIf { it > 0 }?.toFloat() ?: width
+        return away * (page + pager.layoutInfo.pageSpacing) * direction
+    }
+    Box(
+        Modifier.fillMaxSize()
+            .graphicsLayer {
+                val s = shift(size.width)
+                translationX = s
+                alpha = if (kotlin.math.abs(s) >= size.width) 0f else 1f
+            }
+            .drawWithContent {
+                val s = shift(size.width)
+                if (kotlin.math.abs(s) >= size.width) return@drawWithContent
+                val far = size.width * 4f
+                // Cut at its own face's edge on the side its neighbour is showing.
+                val left = if (s > 0.5f) 0f else -far
+                val right = if (s < -0.5f) size.width else size.width + far
+                clipRect(left, -far, right, size.height + far) { this@drawWithContent.drawContent() }
+            },
+    ) { content() }
+}
+
+/**
+ * Behind a playlist face: the cover of the first playlist in view (the list's first, before the
+ * face has been shown), blurred across the top and running down into its colour, following the
+ * scroll, as on the old pages. Until a cover's colour has been read it wears the colour it had
+ * last ([LibraryWashMemory]), never bare background, and eases from one colour to the next.
+ */
+@Composable
+private fun TabWash(face: Int, rows: List<LibraryPlaylistRow>, listState: androidx.compose.foundation.lazy.LazyListState, still: Boolean) {
     val byKey = remember(rows) { rows.associateBy { it.key } }
-    val coverUrl by remember(byKey) {
+    val coverUrl by remember(byKey, rows) {
         androidx.compose.runtime.derivedStateOf {
-            listState.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { item ->
-                byKey[item.key]?.let { it.url ?: it.local?.songs?.firstOrNull()?.thumbnailUrl }
-            }?.artworkAt(CARD_ART_PX)
+            fun cover(row: LibraryPlaylistRow) = row.url ?: row.local?.songs?.firstOrNull()?.thumbnailUrl
+            (listState.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { item -> byKey[item.key]?.let(::cover) }
+                ?: rows.firstNotNullOfOrNull(::cover))?.artworkAt(CARD_ART_PX)
         }
     }
-    val seed = com.opentune.ui.theme.rememberArtworkSeed(coverUrl)
+    // The last colour read stays until the next cover's is in, so a new cover eases over from it.
+    val seed = com.opentune.ui.theme.rememberArtworkSeed(coverUrl, keepLast = true)
+    androidx.compose.runtime.SideEffect { if (seed != null) LibraryWashMemory.remember(face, seed) }
     val background = MaterialTheme.colorScheme.background
+    val waiting = LibraryWashMemory.recall(face)?.let { androidx.compose.ui.graphics.lerp(background, it, 0.24f) }
+        ?: androidx.compose.ui.graphics.lerp(background, MaterialTheme.colorScheme.surfaceContainerHigh, 0.7f)
     val accent by androidx.compose.animation.animateColorAsState(
-        seed?.let { androidx.compose.ui.graphics.lerp(background, it, 0.24f) } ?: background,
-        androidx.compose.animation.core.tween(800), label = "tabAccent",
+        when {
+            coverUrl == null -> background
+            seed != null -> androidx.compose.ui.graphics.lerp(background, seed, 0.24f)
+            else -> waiting
+        },
+        if (still) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(800), label = "tabAccent",
     )
     // On under the rail to the window's edges, on a wide window.
     Box(
@@ -750,7 +867,7 @@ private fun TabWash(rows: List<LibraryPlaylistRow>, listState: androidx.compose.
             Brush.verticalGradient(0f to accent, 0.6f to accent, 1f to androidx.compose.ui.graphics.lerp(background, accent, 0.45f)),
         ),
     ) {
-        coverUrl?.let { CoverWash(it, accent, Modifier.fillMaxWidth().height(440.dp)) }
+        coverUrl?.let { CoverWash(it, accent, Modifier.fillMaxWidth().height(440.dp), still = still) }
     }
 }
 
@@ -829,6 +946,29 @@ private fun Modifier.fadingEdges(state: androidx.compose.foundation.lazy.LazyLis
         }
     }
 
+/**
+ * The colours each washed face last wore, kept for as long as the app runs: a face (or one
+ * coming back with Library) starts from these rather than from bare background while its
+ * cover is read again.
+ */
+internal object LibraryWashMemory {
+    private val seeds = java.util.concurrent.ConcurrentHashMap<Int, Color>()
+
+    fun remember(face: Int, seed: Color) { seeds[face] = seed }
+
+    /** The face's own last colour, else a neighbouring face's. */
+    fun recall(face: Int): Color? = seeds[face] ?: seeds.values.firstOrNull()
+
+    @androidx.annotation.VisibleForTesting
+    fun forget() = seeds.clear()
+}
+
+/** How far off a face the faces may sit, as a share of a page, and still count as on it. */
+private const val LOOSE_FACE = 0.001f
+
+/** The pager of Library's faces, for tests. */
+internal const val LIBRARY_FACES_TAG = "library-faces"
+
 /** The pills where Library's title was: the page itself, its playlists, and Spotify's own face. */
 @Composable
 private fun LibrarySwitch(tab: Int, rowState: androidx.compose.foundation.lazy.LazyListState, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
@@ -858,7 +998,7 @@ private fun SwitchPill(label: String, selected: Boolean, glyph: @Composable (Col
     val content = if (selected) scheme.surface else scheme.onSurfaceVariant
     Row(
         modifier.clip(RoundedCornerShape(50)).background(if (selected) scheme.onSurface else Color.Transparent)
-            .clickable(onClick = onClick).fillMaxHeight().padding(horizontal = 22.dp),
+            .selectable(selected = selected, role = androidx.compose.ui.semantics.Role.Tab, onClick = onClick).fillMaxHeight().padding(horizontal = 22.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -900,10 +1040,10 @@ private enum class SmartOrder(val label: String) {
  * can't blur, a tiny copy of it stretched to fill gives the same soft wash.
  */
 @Composable
-internal fun CoverWash(url: String, into: Color, modifier: Modifier) {
+internal fun CoverWash(url: String, into: Color, modifier: Modifier, still: Boolean = false) {
     Box(modifier.clipToBounds()) {
         val blurs = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
-        androidx.compose.animation.Crossfade(url, animationSpec = androidx.compose.animation.core.tween(800), label = "coverWash") { u ->
+        androidx.compose.animation.Crossfade(url, animationSpec = if (still) androidx.compose.animation.core.snap() else androidx.compose.animation.core.tween(800), label = "coverWash") { u ->
             Artwork(
                 if (blurs) u else u.artworkAt(24),
                 Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f; alpha = 0.8f }
