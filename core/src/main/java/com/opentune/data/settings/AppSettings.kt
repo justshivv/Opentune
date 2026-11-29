@@ -613,6 +613,11 @@ data class InterfaceSettings(
     val liteThreeDotMenu: Boolean = false,
     /** The mark's dive into the app when it starts. */
     val openingAnimation: Boolean = true,
+    /**
+     * A song tapped in a list flips its cover into a disc that drops into the mini player, and the
+     * player's cover first fills in through a drop of glass (see LiquidStart). Off by default.
+     */
+    val liquidSongStart: Boolean = false,
     /** Solid fills instead of frosted glass. */
     val reduceBlur: Boolean = false,
     /** How every sheet is filled: frosted blur, or the app's own theme. */

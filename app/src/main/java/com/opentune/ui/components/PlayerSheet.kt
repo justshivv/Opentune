@@ -50,11 +50,14 @@ fun PlayerSheet(
     face: @Composable (round: Boolean) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
+    // A song started from a list with Liquid song start: its disc drops past here, under the card.
+    LiquidStartLayer()
     val t = remember { Animatable(if (open) 1f else 0f) }
     // Where the mini player's top was when last drawn, to turn a drag in pixels into the card's progress.
     val miniTop = remember { floatArrayOf(0f) }
     LaunchedEffect(open) {
         if (open) {
+            LiquidStart.playerOpened()
             if (PlayerMorph.sheetAt > t.value) t.snapTo(PlayerMorph.sheetAt)
             PlayerMorph.sheetAt = 0f
             PlayerMorph.cardFrom = null
@@ -88,6 +91,7 @@ fun PlayerSheet(
             val byFling = if (fling < -0.01f) (left / -fling * 1_000f * FLING_STRETCH).toInt() else Int.MAX_VALUE
             t.animateTo(0f, tween(minOf(sheetMs(left, SHEET_CLOSE_MS), byFling).coerceAtLeast(SHEET_MIN_MS), easing = SHEET_EASING))
             PlayerMorph.cardFrom = null
+            LiquidStart.playerClosed()
         }
     }
     val settled by remember { derivedStateOf { t.value >= 1f && !t.isRunning } }

@@ -324,6 +324,8 @@ fun SongListItem(
     if (contextOpen && at != null) SongContextMenu(song, at, onDismiss = { contextOpen = false }, onRemoveFromPlaylist = onRemoveFromPlaylist,
         onSelect = selection?.let { s -> { contextOpen = false; s.start(selectKey, song) } }) { SongPreview(song) }
     val playback by AppSettings.playback.collectAsState()
+    // Liquid song start: the cover a tap starts this song from (null while that's off).
+    val liquid = rememberLiquidSource(MaterialTheme.shapes.small)
     // The Poster layout's rows: roomier, the title a size up, a hairline under each from the
     // words to the edge, and the menu as three dots across, as on its album pages.
     val poster = posterLayout()
@@ -355,7 +357,13 @@ fun SongListItem(
                 .fillMaxWidth()
                 .then(swipeActions)
                 .menuAnchor(anchor, view)
-                .menuClickable(onClick = { if (selecting) selection!!.toggle(selectKey, song) else onClick() }, onLongClick = {
+                .menuClickable(onClick = {
+                    if (selecting) selection!!.toggle(selectKey, song)
+                    else {
+                        liquid?.tap(song.videoId, song.thumbnailUrl.artworkAt(ROW_ART_PX))
+                        onClick()
+                    }
+                }, onLongClick = {
                     if (selecting) selection!!.toggle(selectKey, song)
                     else if (hasMenu) {
                         haptics.press()
@@ -371,9 +379,9 @@ fun SongListItem(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (leading != null) {
-                leading()
+                if (liquid == null) leading() else Box(Modifier.liquidSource(liquid), contentAlignment = Alignment.Center) { leading() }
             } else {
-                Box(Modifier.size(52.dp)) {
+                Box(Modifier.size(52.dp).liquidSource(liquid)) {
                     Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.fillMaxSize())
                     ListenedBar(song.videoId, Modifier.align(Alignment.BottomCenter))
                     if (isCurrent) {
@@ -559,7 +567,10 @@ fun ItemCard(
     opens: String? = null,
 ) {
     val morph = rememberCoverMorph(opens, cardFrame(type))
-    val open = if (morph == null) onClick else ({ morph.tap(); onClick() })
+    // A song's card (Liquid song start): the cover a tap starts it from (null while that's off).
+    val liquid = if (menu is CardMenu.ForSong) rememberLiquidSource(cardFrame(type)) else null
+    val tapped = if (liquid == null || menu !is CardMenu.ForSong) onClick else ({ liquid.tap(menu.song.videoId, thumbnailUrl.artworkAt(CARD_ART_PX)); onClick() })
+    val open = if (morph == null) tapped else ({ morph.tap(); tapped() })
     val anchor = remember { MenuAnchor() }
     val view = androidx.compose.ui.platform.LocalView.current
     val haptics = rememberHaptics()
@@ -583,7 +594,7 @@ fun ItemCard(
             )
             .padding(CARD_INSET),
     ) {
-        ItemCardBody(title, subtitle, thumbnailUrl, type, explicit, imageModifier, onArtLoaded, Modifier.coverMorphCard(morph))
+        ItemCardBody(title, subtitle, thumbnailUrl, type, explicit, imageModifier, onArtLoaded, Modifier.coverMorphCard(morph).liquidSource(liquid))
     }
 }
 

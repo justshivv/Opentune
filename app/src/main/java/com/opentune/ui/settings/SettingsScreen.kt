@@ -1492,6 +1492,17 @@ private fun settingsSections(
                         disabledReason = "Off while Reduce animation is on",
                     )
                 },
+                Entry("Liquid song start", "liquid glass song start play tap cover flip disc drop droplet bubble mini player animation") {
+                    ToggleRow(
+                        "Liquid song start",
+                        ui.liquidSongStart,
+                        { v -> AppSettings.updateUi { it.copy(liquidSongStart = v) } },
+                        summary = "A tapped song's cover flips into a disc, drops into the mini player and fills the player through a drop of glass",
+                        icon = ImageVector.vectorResource(AppIcons.AutoAwesome),
+                        enabled = !reduced,
+                        disabledReason = "Off while Reduce animation is on",
+                    )
+                },
                 Entry("Page transitions", "navigation animation screen open back slide fade zoom rise") {
                     // Reduced motion is a short cross-fade whatever the choice (PageMotion).
                     NavRow("Page transitions", { pageTransitionDialog = true }, summary = ui.pageTransition.summary, icon = ImageVector.vectorResource(AppIcons.SwapHoriz), value = ui.pageTransition.label,
