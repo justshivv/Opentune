@@ -215,15 +215,18 @@ fun ContextMenu(
                     // size the whole way: re-measured narrower frame by frame, a shelf's first
                     // card reflowed its cover as it lifted and landed.
                     val fullWidth = item.width > w - 2 * margin
-                    val baseX = item.left.roundToInt()
                     val baseW = item.width.roundToInt().coerceIn(1, w)
+                    // A narrower item keeps its size but is slid inside the side margins as it
+                    // lifts: a row starting at the screen's edge (Quick picks, where the next
+                    // column peeks in) would otherwise lift with its rounded side cut off.
+                    val baseX = item.left.roundToInt().coerceIn(margin, (w - margin - baseW).coerceAtLeast(margin))
                     val itemX = if (fullWidth) item.left.toInt().coerceAtLeast(margin) else baseX
                     val itemW = if (fullWidth) (minOf(item.right.toInt(), w - margin) - itemX).coerceIn(1, w) else baseW
                     val itemH = item.height.roundToInt().coerceIn(1, h)
                     // Drawn into the margins as it lifts and back out as it lands, so the
                     // last frame matches the row in the list exactly.
                     val k = shown.coerceIn(0f, 1f)
-                    val liftX = if (fullWidth) (item.left + (itemX - item.left) * k).roundToInt() else baseX
+                    val liftX = (item.left + (itemX - item.left) * k).roundToInt()
                     val liftW = if (fullWidth) (item.width + (itemW - item.width) * k).roundToInt().coerceIn(1, w) else baseW
                     val itemPlaceable = measurables[0].measure(Constraints.fixed(liftW, itemH))
                     val menuW = minOf((w * 0.7f).toInt().coerceAtLeast(260.dp.roundToPx()), w - margin * 2)
