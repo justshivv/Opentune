@@ -28,19 +28,64 @@ import kotlinx.serialization.json.JsonElement
 /**
  * The name words of an act, as imports compare them: no case or punctuation, no
  * bracketed aside, and nothing as common as "the" to make two acts look alike.
+ * A one-letter word is no name either, so "P!nk" can't read as "P. Diddy".
  */
 internal fun artistWords(artist: String): Set<String> =
     artist.lowercase().replace(bracketed, " ").split(wordBreaks)
-        .filterTo(HashSet()) { it.isNotEmpty() && it !in commonWords }
+        .filterTo(HashSet()) { it.length > 1 && it !in commonWords }
 
 /**
- * True when Amazon's and YouTube Music's names for a song read as the same act:
- * "Daddy Yankee & Luis Fonsi" and "Luis Fonsi" do, "LMFAO" and "The True Star"
- * don't — which is how a cover is kept from standing in for the song.
+ * An act's name with everything only its spelling differs on taken off: no
+ * case, punctuation, bracketed aside or space, so "P!nk", "P!NK" and "Pink"
+ * all come down to one name, and "will.i.am" to "william".
+ */
+internal fun actKey(artist: String): String =
+    artist.lowercase().replace(bracketed, " ").filter { it.isLetterOrDigit() }
+
+/**
+ * True when Amazon's and YouTube Music's names for a song read as the same act.
+ * Only a clearly different one is told apart: "P!nk" and "Pink" are one act, as
+ * are "The Black Eyed Peas" and "Black Eyed Peas", "Daddy Yankee & Luis Fonsi"
+ * and "Luis Fonsi"; "LMFAO" and "The True Star" are not, which is how a cover is
+ * kept from standing in for the song.
  */
 internal fun sameArtist(one: String, other: String): Boolean {
-    val mine = artistWords(one)
-    return mine.isNotEmpty() && artistWords(other).any { it in mine }
+    val mine = actKey(one)
+    val theirs = actKey(other)
+    if (mine.isEmpty() || theirs.isEmpty()) return false
+    if (mine == theirs) return true
+    val shorter = if (mine.length <= theirs.length) mine else theirs
+    val longer = if (mine.length <= theirs.length) theirs else mine
+    // "Black Eyed Peas" for "The Black Eyed Peas", "LMFAO" for "LMFAO feat. …".
+    if (shorter.length >= 3 && longer.contains(shorter)) return true
+    if (artistWords(one).any { it in artistWords(other) }) return true
+    return aLetterOrTwoApart(mine, theirs)
+}
+
+/**
+ * True when the two spellings sit a letter or two apart and no further, as "pnk"
+ * does from "pink" and "keha" from "kesha": a name written differently, not
+ * another act.
+ */
+private fun aLetterOrTwoApart(one: String, other: String): Boolean {
+    val longest = maxOf(one.length, other.length)
+    if (longest < 4) return false
+    return distance(one, other) <= if (longest <= 8) 1 else 2
+}
+
+/** How many letters it takes to turn [one] into [other]. */
+private fun distance(one: String, other: String): Int {
+    var above = IntArray(other.length + 1) { it }
+    for (i in 1..one.length) {
+        val row = IntArray(other.length + 1)
+        row[0] = i
+        for (j in 1..other.length) {
+            val changed = if (one[i - 1] == other[j - 1]) 0 else 1
+            row[j] = minOf(row[j - 1] + 1, above[j] + 1, above[j - 1] + changed)
+        }
+        above = row
+    }
+    return above[other.length]
 }
 
 /**

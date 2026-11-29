@@ -157,8 +157,11 @@ object AmazonMusicImport {
      * True when the song found is sung by an act Amazon names too. A cover, a
      * karaoke take or a tribute under another act's name would play the wrong
      * thing, so it is passed over and the row waits on the review list instead.
+     * Only a clearly different act is turned away: another spelling of the same
+     * one — a featuring Amazon hung on the artist, a duet named by one of its
+     * names, "P!nk" for "Pink" — is kept.
      */
-    private fun sungBy(track: AmazonMusicBackup.Track, song: Song): Boolean {
+    internal fun sungBy(track: AmazonMusicBackup.Track, song: Song): Boolean {
         val amazon = track.artist
         if (amazon.isNullOrBlank()) return true
         return sameArtist(amazon, song.artist)
