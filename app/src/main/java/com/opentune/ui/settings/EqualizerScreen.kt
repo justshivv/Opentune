@@ -120,9 +120,8 @@ fun EqualizerScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                     summary = "Boosts are balanced with automatic headroom, so they don't distort",
                     icon = ImageVector.vectorResource(AppIcons.Equalizer),
                 )
-                // The output's name, again whenever a device comes or goes.
-                val route = com.opentune.ui.player.rememberOutputRoute()
-                val output = remember(route, eq) { com.opentune.playback.OutputEqualizer.current()?.name }
+                // The output media is routed to, kept up as the route changes.
+                val output = com.opentune.playback.OutputEqualizer.output.collectAsState().value?.name
                 ToggleRow(
                     "Each output its own",
                     eq.perOutput,
