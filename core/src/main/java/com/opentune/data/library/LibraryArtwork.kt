@@ -2,6 +2,7 @@ package com.opentune.data.library
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import com.opentune.data.DataPolicy
 import com.opentune.data.Http
 import com.opentune.data.model.PLAYER_ART_PX
 import com.opentune.data.model.artworkAt
@@ -15,11 +16,18 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import okhttp3.Request
 
-/** Durable artwork shared by every display size. Bounded independently of Coil's temporary cache. */
+/**
+ * Durable artwork shared by every display size. Bounded independently of Coil's temporary cache.
+ *
+ * While saving data ([com.opentune.data.DataPolicy]), only the covers of a page being looked at
+ * are kept. The whole library's (a player-sized cover for every song in every playlist) wait for
+ * a connection that isn't saving; the lists still show their covers as they're drawn.
+ */
 object LibraryArtwork {
     private var dir: File? = null
     private val pending = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val queue = Channel<String>(Channel.UNLIMITED)
+    /** Each cover to keep, and whether it's of a page open now (kept even while saving data). */
+    private val queue = Channel<Pair<String, Boolean>>(Channel.UNLIMITED)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private const val MAX_BYTES = 200L * 1024 * 1024
     private const val MAX_IMAGE_BYTES = 8L * 1024 * 1024
@@ -27,17 +35,20 @@ object LibraryArtwork {
     fun init(context: Context) {
         dir = File(context.filesDir, "library-artwork").apply { mkdirs() }
         scope.launch {
-            for (url in queue) {
-                try { runCatching { fetch(url) } } finally { pending.remove(url) }
+            for ((url, opened) in queue) {
+                // Saving data since it was asked for: left for later, and asked for again next time.
+                try { if (opened || !DataPolicy.saving()) runCatching { fetch(url) } } finally { pending.remove(url) }
             }
         }
     }
 
-    fun keep(urls: List<String?>) {
+    /** Keeps copies of [urls]' covers; [opened] when they're a page being looked at now. */
+    fun keep(urls: List<String?>, opened: Boolean = false) {
+        if (!opened && DataPolicy.saving()) return
         scope.launch {
         urls.filterNotNull().mapNotNull { it.artworkAt(PLAYER_ART_PX) }.distinct()
             .filter { it.startsWith("https://") && local(it) == null }
-            .forEach { if (pending.add(it)) queue.trySend(it) }
+            .forEach { if (pending.add(it)) queue.trySend(it to opened) }
         }
     }
 

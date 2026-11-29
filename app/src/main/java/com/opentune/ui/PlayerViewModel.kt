@@ -142,11 +142,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             combine(player.currentSong, player.queue, player.upNext) { current, queue, next ->
                 listOfNotNull(current) + next.take(2).mapNotNull { queue.getOrNull(it) }
             }.distinctUntilChanged().collectLatest { songs ->
+                // Saving data, the songs after this one get only their small cover ahead (the
+                // queue's): the player's large one is fetched when the song plays.
+                val saving = com.opentune.data.DataPolicy.saving()
                 kotlinx.coroutines.coroutineScope {
-                    songs.forEach { song -> launch {
+                    songs.forEachIndexed { i, song -> launch {
                         val saved = com.opentune.data.download.Downloads.artFor(song.videoId)?.toURI()?.toString()
                         val cached = if (AppSettings.ui.value.albumCovers) com.opentune.data.covers.AlbumCovers.cached(song) else null
-                        warmArtwork(saved ?: cached ?: song.thumbnailUrl)
+                        warmArtwork(saved ?: cached ?: song.thumbnailUrl, large = i == 0 || !saving)
                     } }
                 }
             }
@@ -237,19 +240,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun warmArtwork(url: String?): Boolean {
+    /** Fetches [url]'s cover ahead of its being drawn: row-sized, and player-sized when [large]. */
+    private suspend fun warmArtwork(url: String?, large: Boolean = true): Boolean {
         if (url == null) return false
         val app = getApplication<Application>()
         val loader = coil3.SingletonImageLoader.get(app)
         return withTimeoutOrNull(5_000) {
             kotlinx.coroutines.coroutineScope {
-                val small = launch {
+                val small = async {
                     loader.execute(coil3.request.ImageRequest.Builder(app)
                         .data(url.artworkAt(com.opentune.data.model.ROW_ART_PX)).size(com.opentune.data.model.ROW_ART_PX).build())
                 }
+                if (!large) return@coroutineScope small.await() is coil3.request.SuccessResult
                 val result = loader.execute(coil3.request.ImageRequest.Builder(app)
                     .data(url.artworkAt(com.opentune.data.model.PLAYER_ART_PX)).size(com.opentune.data.model.PLAYER_ART_PX).build())
-                small.join()
+                small.await()
                 result is coil3.request.SuccessResult
             }
         } ?: false
