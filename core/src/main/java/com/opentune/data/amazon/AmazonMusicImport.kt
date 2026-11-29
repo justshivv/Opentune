@@ -7,6 +7,8 @@ import com.opentune.data.MusicRepository
 import com.opentune.data.history.History
 import com.opentune.data.history.PlayRecord
 import com.opentune.data.library.LibraryStore
+import com.opentune.data.library.SongNames
+import com.opentune.data.library.sameArtist
 import com.opentune.data.model.SearchFilter
 import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
@@ -143,12 +145,23 @@ object AmazonMusicImport {
             Spotify.Track(title, listOfNotNull(track.artist), track.album, track.durationMs),
             exactLength = singerless && track.durationMs > 0,
             titleOnly = singerless && track.durationMs <= 0,
-        )
+        )?.takeIf { sungBy(track, it) }
         look(track.title)?.let { return it }
         // Amazon hangs more on a title than the label — "[Explicit]", "(Remix)", "(from …)",
         // "(Album Version (Edited))" — so look again with everything bracketed taken off.
         val plain = PlaylistImport.plainTitle(track.title)
         return if (plain.isNotEmpty() && plain != track.title) look(plain) else null
+    }
+
+    /**
+     * True when the song found is sung by an act Amazon names too. A cover, a
+     * karaoke take or a tribute under another act's name would play the wrong
+     * thing, so it is passed over and the row waits on the review list instead.
+     */
+    private fun sungBy(track: AmazonMusicBackup.Track, song: Song): Boolean {
+        val amazon = track.artist
+        if (amazon.isNullOrBlank()) return true
+        return sameArtist(amazon, song.artist)
     }
 
     /**
@@ -215,22 +228,32 @@ object AmazonMusicImport {
         summary = summary.copy(artists = followed.size, artistsMissed = artistsMissed)
         Log.d(TAG, "artists: ${followed.size} of ${backup.artists.size}")
 
-        // Liked songs: Amazon's Saved Music.
+        // Liked songs: Amazon's Saved Music. One already liked under its name is
+        // left alone before it's even looked up, so a repeat import changes nothing.
         val likes = mutableListOf<Song>()
         var likesMissed = 0
+        var likesKnown = 0
+        val known = SongNames(LibraryStore.liked.value)
         _progress.value = Progress("Liked songs", total = backup.saved.size)
         index = 0
         for (track in backup.saved) {
             if (!skip(track)) {
-                val song = finder.find(track)
-                if (song != null) likes += song else { likesMissed++; noteMiss(track, liked = true) }
+                if (known.holds(track.title, track.artist.orEmpty())) {
+                    likesKnown++
+                } else {
+                    val song = finder.find(track)
+                    if (song != null) likes += song else { likesMissed++; noteMiss(track, liked = true) }
+                }
             }
             index++
-            _progress.update { it?.copy(done = index, found = likes.size) }
+            _progress.update { it?.copy(done = index, found = likes.size + likesKnown) }
         }
-        LibraryStore.addLiked(likes)
-        summary = summary.copy(likes = likes.size, likesMissed = likesMissed)
-        Log.d(TAG, "likes: ${likes.size} of ${backup.saved.size}")
+        // What the library actually took: a song found on a video it already
+        // likes under another name is no change either.
+        val likesAdded = LibraryStore.addLiked(likes)
+        val likesAlready = likesKnown + (likes.size - likesAdded)
+        summary = summary.copy(likes = likesAdded, likesMissed = likesMissed)
+        Log.d(TAG, "likes: $likesAdded new, $likesAlready already liked, $likesMissed not found (${backup.saved.size} saved)")
 
         // Playlists, each with its songs in Amazon's order.
         val rows = backup.playlists.sumOf { it.tracks.size }
@@ -242,17 +265,29 @@ object AmazonMusicImport {
             val found = playlist.tracks.map { track ->
                 val ignored = skip(track)
                 val song = if (ignored) null else finder.find(track)
-                if (song != null) songsAdded++ else if (!ignored) { playlistMissed++; noteMiss(track, playlist = playlist.name) }
+                if (song == null && !ignored) { playlistMissed++; noteMiss(track, playlist = playlist.name) }
                 playlistIndex++
                 _progress.update { it?.copy(done = playlistIndex, found = songsAdded) }
                 song
             }.filterNotNull()
-            // A playlist already here by that name is brought up to date rather than made twice.
+            // A playlist already here by that name is brought up to date rather than made twice,
+            // and a song it already has under its name is left as it is: a repeat import adds
+            // nothing, whichever video of the song YouTube Music's search lands on.
             val wanted = playlist.name.trim()
             val existing = LibraryStore.playlists.value.firstOrNull { it.name.trim().equals(wanted, ignoreCase = true) }
             Log.d(TAG, "playlist \"$wanted\": " + if (existing != null) "reusing ${existing.id}" else "making new (${LibraryStore.playlists.value.size} here)")
             val id = existing?.id ?: LibraryStore.createPlaylist(wanted)
-            LibraryStore.addAllToPlaylist(id, found)
+            val here = SongNames(existing?.songs.orEmpty())
+            val fresh = found.filter { song ->
+                if (here.holds(song.title, song.artist)) {
+                    false
+                } else {
+                    here.add(song)
+                    true
+                }
+            }
+            songsAdded += fresh.size
+            LibraryStore.addAllToPlaylist(id, fresh)
         }
         summary = summary.copy(playlists = backup.playlists.size, playlistSongs = songsAdded, playlistMissed = playlistMissed)
         Log.d(TAG, "playlists: $songsAdded of $rows songs in ${backup.playlists.size} playlists")
