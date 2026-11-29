@@ -352,7 +352,8 @@ private fun FlightView(f: LiquidStart.Flight) {
             var frames = 0
             while (f.kind == LiquidStart.Kind.DROP && PlayerMorph.miniCover == null && frames++ < 30) withFrameNanos { }
             clock.animateTo(1f, tween(if (f.kind == LiquidStart.Kind.DROP) LiquidStart.DROP_MS else LiquidStart.RETURN_MS, easing = LinearEasing)) {
-                LiquidStart.progress = value
+                // A flight that has just been replaced mustn't move the new one's disc.
+                if (LiquidStart.flight === f) LiquidStart.progress = value
             }
         } finally {
             LiquidStart.finished(f)
