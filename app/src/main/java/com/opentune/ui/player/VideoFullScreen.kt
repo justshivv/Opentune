@@ -336,9 +336,11 @@ internal fun FullScreenVideo(
             ) {
                 // Filled, the picture is cut to the place anyway: reaching as far past
                 // both its sides keeps it the same size and centred, and puts it under
-                // the panel's corners. Fitted, it keeps its place exactly.
+                // the panel's corners. Fitted, it reaches under the panel's edge alone:
+                // a wide picture then runs on behind the rounded corners, which showed
+                // the glow beside it (a bright notch) when it stopped at the edge.
                 val filled = crop && !pinchFromFill
-                Box(Modifier.matchParentSize().reachPast(start = { if (filled) tuck() else 0 }, end = { if (filled) tuck() else 0 })) {
+                Box(Modifier.matchParentSize().reachPast(start = { if (filled) tuck() else 0 }, end = tuck)) {
                     page.picture(this, filled)
                 }
             }
