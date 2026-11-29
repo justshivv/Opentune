@@ -28,6 +28,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
@@ -141,6 +143,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -579,6 +582,7 @@ fun PlayerLayout(
     // the player parked part-way down after a short pull.
     var dragOffset by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var settling by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val fingerSpeed = remember { FingerSpeed() }
     val covering by rememberUpdatedState(onCovering)
     LaunchedEffect(Unit) {
         snapshotFlow { dragOffset == 0f }.distinctUntilChanged().collect { covering(it) }
@@ -1012,6 +1016,7 @@ fun PlayerLayout(
                     shape = RoundedCornerShape(40.dp * p)
                     clip = p > 0f
                 }
+                .then(if (docked) Modifier else Modifier.fingerSpeed(fingerSpeed))
                 .draggable(
                     orientation = Orientation.Vertical,
                     enabled = !docked,
@@ -1124,7 +1129,7 @@ fun PlayerLayout(
                                 flight.end()
                             }
                             upPull = 0f
-                        } else if (dragOffset > dismissPx || velocity > 2_000f) {
+                        } else if (dragOffset > dismissPx || maxOf(velocity, fingerSpeed.velocity()) > 2_000f) {
                             // Closing from a list: the player goes back to its cover
                             // first, so the shrink starts from the cover page and the
                             // player reopens whole — not with the list's header, its
@@ -1144,7 +1149,7 @@ fun PlayerLayout(
                                 val travel = (com.opentune.ui.components.PlayerMorph.miniBar?.top
                                     ?: size.height * 0.85f).coerceAtLeast(1f)
                                 com.opentune.ui.components.PlayerMorph.sheetFling =
-                                    -velocity.coerceAtLeast(0f) / travel
+                                    -maxOf(velocity, fingerSpeed.velocity()).coerceAtLeast(0f) / travel
                                 dragOffset = 0f
                             }
                             // Otherwise leave the card as it is: the exit slide carries it away from here.
@@ -1887,6 +1892,12 @@ fun PlayerLayout(
                             Box(
                                 Modifier.fillMaxSize()
                                     .zIndex(if (outerPane == Pane.COVER) 1f else 0f)
+                                    // On top, the cover page is where every touch on it lands, also where it
+                                    // has nothing of its own: the lists are laid out under it for a few
+                                    // frames after they're built, and took the swipes there (a flick down
+                                    // a second after opening scrolled the invisible lyrics instead of
+                                    // closing). Nothing is taken from the cover page's parts or the drag.
+                                    .then(if (outerPane == Pane.COVER) Modifier.pointerInput(Unit) { holdTouches() } else Modifier)
                                     // Kept built under the lists but out of reach: no touches, nothing read out.
                                     .then(if (coverHidden) Modifier.clearAndSetSemantics { } else Modifier)
                                     .padding(top = if (docked) 0.dp else STATUS_ROOM)
@@ -1919,7 +1930,16 @@ fun PlayerLayout(
                                     .graphicsLayer {
                                         val v = paneProgress()
                                         alpha = ((v - 0.4f) / 0.6f).coerceIn(0f, 1f)
-                                        translationY = (1f - v) * switchDp
+                                        // Unseen under the cover page (laid out there for a few frames
+                                        // after they're built), nothing of them reaches out of the
+                                        // cover page's box, which takes the touches over them: shifted
+                                        // down for their way in, and the lyrics drawn wider than their
+                                        // box, they stuck out past it and took swipes meant for the
+                                        // player. Invisible until well into their way in, so it shows
+                                        // no difference.
+                                        val hidden = outerPane == Pane.COVER && v <= 0f
+                                        translationY = if (hidden) 0f else (1f - v) * switchDp
+                                        clip = hidden
                                         compositingStrategy =
                                             androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                                     },
@@ -3338,6 +3358,66 @@ private const val COVER_LIFT_FADE = 0.55f
 
 /** Long enough for the cover page's exit to finish before its lift is put back. */
 private const val COVER_LIFT_RESET_MS = 600L
+
+/**
+ * The finger's own speed along the player, from its steps (each measured in one frame of the
+ * card, so the card's own motion between events isn't in it). The drag's velocity is measured in
+ * the player card, which moves: it grows up under the finger while the player opens, and a quick
+ * flick down then read as slow, or as upward, and the player settled back instead of closing.
+ */
+internal class FingerSpeed {
+    private val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+    private var y = 0f
+    private var lastMove = 0L
+
+    fun down(at: Long) {
+        tracker.resetTracking()
+        y = 0f
+        lastMove = at
+        tracker.addPosition(at, androidx.compose.ui.geometry.Offset.Zero)
+    }
+
+    fun move(at: Long, dy: Float) {
+        y += dy
+        lastMove = at
+        tracker.addPosition(at, androidx.compose.ui.geometry.Offset(0f, y))
+    }
+
+    /** Held still before lifting: no speed, as the platform's own tracker has it. */
+    fun up(at: Long) {
+        if (at - lastMove > 40L) tracker.resetTracking()
+    }
+
+    /** Px per second, down positive. */
+    fun velocity(): Float = tracker.calculateVelocity().y
+}
+
+/** Feeds [speed] from every touch here, seen first and never taken. */
+private fun Modifier.fingerSpeed(speed: FingerSpeed): Modifier = pointerInput(speed) {
+    awaitEachGesture {
+        val down = awaitFirstDown(
+            requireUnconsumed = false,
+            pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+        )
+        speed.down(down.uptimeMillis)
+        while (true) {
+            val change = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                .changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) {
+                speed.up(change.uptimeMillis)
+                break
+            }
+            speed.move(change.uptimeMillis, change.positionChangeIgnoreConsumed().y)
+        }
+    }
+}
+
+/** Is hit by every touch on it, and passes each on untouched. */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.holdTouches() {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+    }
+}
 
 internal class PaneFlight {
     var from by mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)

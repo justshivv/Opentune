@@ -62,7 +62,10 @@ class PlayerMenuRepeatTest {
                 PlayerLayout(state, { 5_000L }, { 0L }, PlayerActions({}, {}, {}, {}, cycleRepeat = { cycles++ }, {}, {}, {}, {}))
             }
         }
-        compose.mainClock.advanceTimeBy(1_000)
+        // Settled: a second in, the lists are still laid out (invisible) under the cover page, and
+        // the first "More" found was their header's, at the top of the screen; a tap there is the
+        // cover page's now, as it should be.
+        compose.mainClock.advanceTimeBy(2_000)
         compose.onAllNodesWithContentDescription("More")[0].performClick()
         compose.mainClock.advanceTimeBy(1_000)
         compose.onNodeWithText("Repeat all").performScrollTo().performClick()
