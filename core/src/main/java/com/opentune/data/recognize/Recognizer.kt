@@ -157,6 +157,13 @@ object Recognizer {
         _history.value = (listOf(song) + _history.value.filterNot { it.title == song.title && it.artist == song.artist }).take(30)
         save()
     }
+    /** [song] on YouTube Music: the first song a search for its title and artist finds, to play or like. */
+    suspend fun match(song: Recognized): com.opentune.data.model.Song? =
+        runCatching { com.opentune.data.MusicRepository.search("${song.title} ${song.artist}", com.opentune.data.model.SearchFilter.SONGS) }.getOrNull()
+            ?.firstNotNullOfOrNull {
+                (it as? com.opentune.data.model.SearchResult.Track)?.song ?: (it as? com.opentune.data.model.SearchResult.TopTrack)?.song
+            }
+
     /** The playlist songs found by listening go into, so they're in the library. */
     const val PLAYLIST = "Recognized"
 

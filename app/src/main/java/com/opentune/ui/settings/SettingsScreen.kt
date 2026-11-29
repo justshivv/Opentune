@@ -1352,6 +1352,22 @@ private fun settingsSections(
                 Entry("Stop music on close from recents", "swipe away") {
                     ToggleRow("Stop music on close from recents", pb.stopOnTaskRemoved, { v -> AppSettings.updatePlayback { it.copy(stopOnTaskRemoved = v) } }, summary = "Stops playback when swiped away from recent apps", icon = ImageVector.vectorResource(AppIcons.MusicOff))
                 },
+                Entry("Listen over other apps", "recognize recognise shazam what's this song name that song identify overlay display over other apps quick settings tile widget shortcut") {
+                    // On only while NepTune may display over other apps; turning it on asks Android for that.
+                    var allowed by remember { mutableStateOf(com.opentune.widget.RecognizeOverlay.allowed(context)) }
+                    LifecycleResumeEffect(Unit) {
+                        allowed = com.opentune.widget.RecognizeOverlay.allowed(context)
+                        com.opentune.widget.RecognizeWidget.refresh(context)
+                        onPauseOrDispose { }
+                    }
+                    ToggleRow("Listen over other apps", ui.recognizeOverApps && allowed, { v ->
+                        AppSettings.updateUi { it.copy(recognizeOverApps = v) }
+                        if (v && !com.opentune.widget.RecognizeOverlay.allowed(context)) {
+                            runCatching { context.startActivity(com.opentune.lyrics.FloatingLyrics.permissionIntent(context).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        }
+                        com.opentune.widget.RecognizeWidget.refresh(context)
+                    }, summary = "\"What's this song?\" from Quick Settings, the widget or the icon listens in a small card, and the app on screen keeps playing", icon = ImageVector.vectorResource(AppIcons.Mic))
+                },
             ),
         ),
         Section(

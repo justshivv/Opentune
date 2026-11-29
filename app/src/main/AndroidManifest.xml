@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Downloads run as a WorkManager foreground job. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- "What's this song?" over other apps listens from a microphone foreground service,
+         only while its card says Listening. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android 16+: the playing song as a Live Update in the status bar. Granted at install. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -331,6 +334,19 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+        <!-- The microphone for the card over other apps, started by the card once it's on screen. -->
+        <service
+            android:name=".widget.RecognizeOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <!-- The icon's "Recognize" shortcut: shows nothing, puts the card up (or opens the app) and goes. -->
+        <activity
+            android:name=".widget.RecognizeShortcutActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <!-- Media buttons (the widget's, a headset's after the app was closed)
              start the player and resume the saved queue. -->

@@ -609,6 +609,12 @@ data class InterfaceSettings(
     /** The switches Lite mode turned off, as they were just before it; given back when it's turned off. */
     val liteSnapshot: LiteSwitches? = null,
     val reduceAnimation: Boolean = false,
+    /**
+     * "What's this song?" from Quick Settings, the widget or the icon's shortcut listens in a
+     * small card over the app on screen instead of opening NepTune, while Android lets the app
+     * display over other apps.
+     */
+    val recognizeOverApps: Boolean = true,
     /** The song menu opens as a plain page, there at once with no animation, instead of a card rising from the bottom. */
     val liteThreeDotMenu: Boolean = false,
     /** The mark's dive into the app when it starts. */

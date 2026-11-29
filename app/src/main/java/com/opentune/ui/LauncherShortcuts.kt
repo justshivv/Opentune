@@ -61,7 +61,10 @@ object LauncherShortcuts {
     }
 
     /** What the shortcuts were made for: the app's version, the language of their labels, the launcher entry. */
-    internal fun stampOf(version: Int, language: String, launcher: String?) = "$version|$language|$launcher"
+    internal fun stampOf(version: Int, language: String, launcher: String?) = "$version|$language|$launcher|$TARGETS"
+
+    /** Raised when a shortcut starts opening something else, so ones already published are replaced (2: Recognize's card). */
+    private const val TARGETS = 2
 
     internal fun needsPublish(saved: String?, now: String, held: Boolean, force: Boolean) = force || !held || saved != now
 
@@ -71,15 +74,21 @@ object LauncherShortcuts {
                 .setShortLabel(Tr.t(e.short))
                 .setLongLabel(Tr.t(e.long))
                 .setIcon(IconCompat.createWithResource(app, e.icon))
-                .setIntent(
-                    Intent(app, MainActivity::class.java).setAction(e.action)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                )
+                .setIntent(intentFor(app, e.action))
                 .setRank(rank)
                 .apply { launcher?.let(::setActivity) }
                 .build()
         }
         ShortcutManagerCompat.setDynamicShortcuts(app, shortcuts)
+    }
+
+    /**
+     * What a shortcut opens. "Recognize" goes through an activity that shows nothing, so it can
+     * listen in the card over other apps instead of opening the app (see RecognizeOverlay).
+     */
+    internal fun intentFor(app: Context, action: String): Intent {
+        val target = if (action == com.opentune.widget.RecognizeLaunch.ACTION) com.opentune.widget.RecognizeShortcutActivity::class.java else MainActivity::class.java
+        return Intent(app, target).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 
     /** The launcher entry enabled now: whichever icon the user picked. */

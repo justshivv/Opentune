@@ -68,6 +68,8 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
         com.opentune.playback.OutputEqualizer.start(this)
         // The icon's long-press shortcuts, published again only for a new version or language.
         com.opentune.ui.LauncherShortcuts.update(this)
+        // The "What's this song?" widget's tap: the card over other apps, or the app, as allowed now.
+        com.opentune.widget.RecognizeWidget.refresh(this)
         // Lyrics on widgets and floating over other apps; each does nothing until turned on.
         com.opentune.lyrics.FloatingLyrics.install(this)
         com.opentune.lyrics.LyricsOutside.install(this, com.opentune.widget.WidgetLyrics, com.opentune.lyrics.FloatingLyrics)
