@@ -1766,6 +1766,12 @@ private fun Modifier.pullToOpen(round: Boolean, onOpen: () -> Unit): Modifier {
             var velPx = 0f
             var engaged = false
             var released = false
+            // A pull only once the finger has gone up past the touch slop, and more up than
+            // sideways, as the swipe-down watcher below waits. Taking the first upward pixel
+            // consumed the wobble every tap has, which cancelled the tap.
+            var decided = false
+            var upTravel = 0f
+            var sideTravel = 0f
             try {
                 while (true) {
                     val event = awaitPointerEvent()
@@ -1789,10 +1795,24 @@ private fun Modifier.pullToOpen(round: Boolean, onOpen: () -> Unit): Modifier {
                     // difference would measure that motion too and read a
                     // downward drag as an upward pull.
                     val dy = change.positionChange().y
-                    if (dy < 0f || pulled > 0f) {
+                    if (!decided) {
+                        upTravel -= dy
+                        sideTravel += change.positionChange().x
+                        val slop = viewConfiguration.touchSlop
+                        when {
+                            upTravel > slop && upTravel > kotlin.math.abs(sideTravel) -> {
+                                decided = true
+                                // From where the finger came down, so the line to open is where it was.
+                                pulled = upTravel
+                                engaged = true
+                                change.consume()
+                                if (!reduce) morph.pullOpen(pulled, round, screenH)
+                            }
+                            upTravel < -slop || kotlin.math.abs(sideTravel) > slop -> decided = true
+                        }
+                    } else if (engaged) {
                         pulled = (pulled - dy).coerceAtLeast(0f)
                         if (pulled > 0f) {
-                            engaged = true
                             change.consume()
                             if (!reduce) morph.pullOpen(pulled, round, screenH)
                             val dt = (change.uptimeMillis - lastT).toFloat()
