@@ -909,7 +909,8 @@ fun AppRoot(vm: PlayerViewModel) {
                         }
                         page("downloads") { DownloadsScreen(content, actions, onBack = { nav.popBackStack() }, onOpenList = { id -> pages.open("downloaded/${Uri.encode(id)}") }) }
                         page("downloaded/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
-                            com.opentune.ui.library.DownloadedListScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() })
+                            com.opentune.ui.library.DownloadedListScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() },
+                                onOpenOnline = { nav.openBrowse(it) }, onOpenPage = { pages.open(it) })
                         }
                         page("liked") {
                             LikedScreen(content, actions, onBack = { nav.popBackStack() })

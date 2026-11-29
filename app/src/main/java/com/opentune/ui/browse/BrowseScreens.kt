@@ -1249,6 +1249,8 @@ internal fun CollectionHero(
     kind: String? = null,
     /** The Poster layout's counts in spaced capitals, as albums and playlists have them; in plain words when false. */
     countsInCaps: Boolean = true,
+    /** A line about the list as a whole under its name, before the buttons: a downloaded list's state. */
+    status: (@Composable () -> Unit)? = null,
 ) {
     val poster = posterLayout()
     ListHero(
@@ -1267,6 +1269,7 @@ internal fun CollectionHero(
             // The title, who it's by in spaced capitals, the buttons, then what it is and how long:
             // "ALBUM · 9 SONGS · 42 MIN", over a hairline where the songs begin.
             if (subtitle.isNotBlank()) PosterCaps(subtitle, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f))
+            if (status != null) Box(Modifier.padding(top = 12.dp)) { status() }
             Spacer(Modifier.height(24.dp))
             buttons()
             // "42m" reads "42 MIN" in capitals, as "1h 5m" reads "1 HR 5 MIN".
@@ -1291,6 +1294,7 @@ internal fun CollectionHero(
             )
         }
         Text(meta, style = MaterialTheme.typography.labelLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = LocalHeroTextAlign.current, modifier = Modifier.padding(top = 6.dp))
+        if (status != null) Box(Modifier.padding(top = 10.dp)) { status() }
         Spacer(Modifier.height(20.dp))
         buttons()
         Spacer(Modifier.height(16.dp))

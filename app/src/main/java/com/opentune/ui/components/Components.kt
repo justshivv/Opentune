@@ -302,6 +302,12 @@ fun SongListItem(
     selectKey: String = song.videoId,
     /** A small label before the artist, such as the Downloads page's quality ("Lossless"). */
     tag: (@Composable () -> Unit)? = null,
+    /**
+     * Whether the row marks its own download (a ring on its way, a tick once saved). Off on a
+     * downloaded list's page, where every song is downloaded and the page marks only the ones
+     * that aren't.
+     */
+    markDownload: Boolean = true,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     // On a page where songs can be picked together: picking, a tap ticks the row instead of playing it.
@@ -424,7 +430,7 @@ fun SongListItem(
                 SelectionTick(picked)
             } else {
                 trailing()
-                download?.let { DownloadBadge(it.state, it.progress) }
+                if (markDownload) download?.let { DownloadBadge(it.state, it.progress) }
                 if (hasMenu) {
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(ImageVector.vectorResource(if (poster) AppIcons.MoreHoriz else AppIcons.MoreVert), contentDescription = "More options")
