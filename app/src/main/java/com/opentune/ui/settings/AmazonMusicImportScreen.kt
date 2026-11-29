@@ -242,7 +242,7 @@ private fun ImportSummary(summary: AmazonMusicImport.Summary, onOpenMatches: () 
     var showMissed by remember { mutableStateOf(false) }
     val lines = buildList {
         add(songs(summary.likes) + " added to liked songs" + missed(summary.likesMissed))
-        add((if (summary.playlists == 1) "1 playlist" else "${summary.playlists} playlists") + " with " + songs(summary.playlistSongs) + missed(summary.playlistMissed))
+        add(songs(summary.playlistSongs) + " added to " + (if (summary.playlists == 1) "1 playlist" else "${summary.playlists} playlists") + missed(summary.playlistMissed))
         add((if (summary.artists == 1) "1 artist followed" else "${summary.artists} artists followed") + missed(summary.artistsMissed))
         add(number(summary.plays) + (if (summary.plays == 1) " play" else " plays") + " from your listening history" + missed(summary.playsMissed))
     }
