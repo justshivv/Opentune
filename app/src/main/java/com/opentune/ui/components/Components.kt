@@ -606,12 +606,17 @@ fun SectionHeader(
     action: (@Composable () -> Unit)? = null,
     /** A smaller title where a page's sections sit under a bigger one; the app's usual size when null. */
     titleStyle: TextStyle? = null,
+    /**
+     * The Poster layout's hairline above the name. It parts this section from the one above, so
+     * a section that opens its page or sheet leaves it out, rather than draw a line under nothing.
+     */
+    rule: Boolean = true,
 ) {
     if (posterLayout()) {
         // The Poster layout's section: a hairline across, the name in spaced capitals under it,
         // and its line, if any, in plain small type below.
         Column(modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 26.dp, bottom = 10.dp)) {
-            androidx.compose.material3.HorizontalDivider(Modifier.padding(end = 4.dp, bottom = 14.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+            if (rule) androidx.compose.material3.HorizontalDivider(Modifier.padding(end = 4.dp, bottom = 14.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     PosterCaps(com.opentune.ui.theme.tr(title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,

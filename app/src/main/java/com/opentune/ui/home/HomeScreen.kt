@@ -458,9 +458,10 @@ fun HomeScreen(
                 }
                 val title = runtime.title("quick-picks", "Quick picks")
                 val picks = freshPicks ?: feed.quickPicks
+                // Quick picks sits at Home's top: no Poster hairline above it.
                 if ((refreshing || picksPending) && freshPicks == null) SongRowPlaceholder()
-                else if (picks != null) QuickPicks(picks.copy(title = title, subtitle = ""), onItemClick, historyAction)
-                else SectionHeader(title, action = historyAction)
+                else if (picks != null) QuickPicks(picks.copy(title = title, subtitle = ""), onItemClick, historyAction, rule = false)
+                else SectionHeader(title, action = historyAction, rule = false)
             }
             order.forEach { id ->
                 when {
@@ -520,7 +521,7 @@ fun HomeScreen(
 @Composable
 private fun Recents(songs: List<Song>, asGrid: Boolean, actions: SongActions, onToggleLayout: () -> Unit) {
     Column {
-        SectionHeader("Recents", action = {
+        SectionHeader("Recents", rule = false, action = {
             IconButton(onClick = onToggleLayout) {
                 Icon(
                     if (asGrid) ImageVector.vectorResource(AppIcons.ViewList) else ImageVector.vectorResource(AppIcons.GridView),
@@ -679,9 +680,9 @@ fun HomeShelfView(
 
 /** A shelf of single tracks, laid out four rows deep like YouTube Music's quick picks. */
 @Composable
-private fun QuickPicks(shelf: HomeShelf, onItemClick: (ShelfItem) -> Unit, action: (@Composable () -> Unit)? = null) {
+private fun QuickPicks(shelf: HomeShelf, onItemClick: (ShelfItem) -> Unit, action: (@Composable () -> Unit)? = null, rule: Boolean = true) {
     Column {
-        SectionHeader(shelf.title, subtitle = shelf.subtitle, action = action)
+        SectionHeader(shelf.title, subtitle = shelf.subtitle, action = action, rule = rule)
         val pages = rememberPagerState(pageCount = { (shelf.items.size + 3) / 4 })
         // On a large screen as many columns of four as fit a row's comfortable width side by
         // side, rather than one column of rows stretched across the whole page.
