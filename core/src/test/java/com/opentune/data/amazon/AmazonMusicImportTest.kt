@@ -24,4 +24,13 @@ class AmazonMusicImportTest {
         assertTrue(AmazonMusicImport.searchable(AmazonMusicBackup.Track("Black Hole Sun")))
         assertTrue(AmazonMusicImport.searchable(AmazonMusicBackup.Track("I Alone")))
     }
+
+    @Test fun aHistoryRowWithNobodyNamedWaitsForTheReviewList() {
+        // The row that brought in a slowed cover: a name and 3:30, and no singer anywhere in the export.
+        val slowed = AmazonMusicBackup.Track("Just Give Me A Reason (Slowed)", durationMs = 210_000)
+        assertTrue(AmazonMusicImport.waitsForReview(slowed))
+        assertTrue(AmazonMusicImport.waitsForReview(slowed.copy(artist = " ")))
+        // Naming one is enough to look the play up, however long or short the title.
+        assertFalse(AmazonMusicImport.waitsForReview(slowed.copy(artist = "P!nk")))
+    }
 }

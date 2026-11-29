@@ -34,7 +34,9 @@ import kotlinx.coroutines.withContext
 /**
  * Brings an Amazon Music "Request your data" archive over: the playlists,
  * liked songs, followed artists and listening history in it, each song found
- * on YouTube Music by its name (and its length, where Amazon names no artist).
+ * on YouTube Music by its name and the artist who sings it — a playlist row
+ * Amazon names no singer for by its length too, while a play with nobody named
+ * waits on the review list rather than take a slowed or covered take of it.
  * Runs on its own scope, so leaving the page doesn't stop it; progress is a
  * flow so the page can show where it is.
  */
@@ -178,6 +180,15 @@ object AmazonMusicImport {
     internal fun searchable(track: AmazonMusicBackup.Track): Boolean =
         !track.artist.isNullOrBlank() || track.title.trim().contains(' ')
 
+    /**
+     * A play whose artist Amazon didn't name has only its title and its length to
+     * go on, and a slowed, covered or karaoke take of the song passes for both —
+     * "Just Give Me A Reason (Slowed)" took a cover of exactly that length. So such
+     * a row is looked up for no one and waits on the review list instead.
+     */
+    internal fun waitsForReview(track: AmazonMusicBackup.Track): Boolean =
+        track.artist.isNullOrBlank()
+
     private suspend fun run(app: Context, backup: AmazonMusicBackup.Backup) {
         val finder = Finder()
         // The songs too thin to search for, by the same key the misses are kept under.
@@ -304,7 +315,8 @@ object AmazonMusicImport {
         _progress.value = Progress("Listening history", total = tracks.size)
         index = 0
         for (track in tracks) {
-            played[track.asin ?: AmazonMusicBackup.key(track.title)] = if (skip(track)) null else finder.find(track)
+            val left = skip(track) || waitsForReview(track)
+            played[track.asin ?: AmazonMusicBackup.key(track.title)] = if (left) null else finder.find(track)
             index++
             _progress.update { it?.copy(done = index, found = played.count { it.value != null }) }
         }
