@@ -51,4 +51,18 @@ class FreshPicksTest {
         assertFalse(picks.pending)
         assertNull(picks.shelf)
     }
+
+    /** A refresh after a listen (or a pull) keeps the picks on screen until the new ones are made. */
+    @Test fun theShownPicksStayWhileTheNextOnesAreMade() {
+        val first = CompletableDeferred<List<HomeShelf>>()
+        picks.refresh(first)
+        first.complete(listOf(shelf("first")))
+        val next = CompletableDeferred<List<HomeShelf>>()
+        picks.refresh(next)
+        assertTrue(picks.pending)
+        assertEquals("the shelf emptied while the next picks were made", "first", picks.shelf?.title)
+        next.complete(listOf(shelf("next")))
+        assertFalse(picks.pending)
+        assertEquals("next", picks.shelf?.title)
+    }
 }

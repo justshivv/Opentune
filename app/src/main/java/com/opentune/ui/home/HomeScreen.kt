@@ -459,7 +459,9 @@ fun HomeScreen(
                 val title = runtime.title("quick-picks", "Quick picks")
                 val picks = freshPicks ?: feed.quickPicks
                 // Quick picks sits at Home's top: no Poster hairline above it.
-                if ((refreshing || picksPending) && freshPicks == null) SongRowPlaceholder()
+                // A loading row only when there's nothing to show yet: the picks on hand stay up
+                // while Home refreshes behind them (on opening, after a listen, on a pull).
+                if (picks == null && (refreshing || picksPending)) SongRowPlaceholder()
                 else if (picks != null) QuickPicks(picks.copy(title = title, subtitle = ""), onItemClick, historyAction, rule = false)
                 else SectionHeader(title, action = historyAction, rule = false)
             }
