@@ -2,7 +2,6 @@ package com.opentune.data.history
 
 import android.content.Context
 import com.opentune.data.DebugLog as Log
-import com.opentune.data.library.songTitle
 import com.opentune.data.model.Song
 import com.opentune.data.model.durationMillis
 import java.io.File
@@ -156,24 +155,22 @@ object History {
 
     /**
      * Brings in plays that happened elsewhere, with the times they happened:
-     * an imported Amazon Music history. A play already here at that moment
-     * isn't added again — whichever video of the song the import found it on —
-     * so importing the same backup twice changes nothing, while a song heard
-     * twice in a day keeps both plays.
+     * an imported Amazon Music history. A listen is the moment it happened, so
+     * a play already here then isn't added again — whichever video of the song
+     * the import found it on, however differently the two services name it, and
+     * whether or not the gate let a cover through: importing the same backup
+     * twice changes nothing, while a song heard twice keeps both plays.
      *
      * @return how many of [records] were new.
      */
     fun addImported(records: List<PlayRecord>): Int {
         if (records.isEmpty()) return 0
-        val seen = _records.value.mapTo(HashSet()) { it.playedAt to songName(it) }
-        val fresh = records.filter { seen.add(it.playedAt to songName(it)) }
+        val seen = _records.value.mapTo(HashSet()) { it.playedAt }
+        val fresh = records.filter { seen.add(it.playedAt) }
         if (fresh.isEmpty()) return 0
         _records.value = (_records.value + fresh).sortedByDescending { it.playedAt }.take(MAX_RECORDS)
         return fresh.size
     }
-
-    /** A play's song by name, so the same listen found on another video is still that listen. */
-    private fun songName(record: PlayRecord) = songTitle(record.title) + "|" + songTitle(record.artist)
 
     fun clear() {
         _records.value = emptyList()
