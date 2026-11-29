@@ -70,6 +70,21 @@ object Connect {
     private val _name = MutableStateFlow("")
     val deviceName: StateFlow<String> = _name.asStateFlow()
 
+    private val _sendPicks = MutableStateFlow(false)
+    /**
+     * While this phone controls another device that plays, music started on its screens
+     * (a song, an album, Play next, Add to queue) plays on that device instead of here.
+     * Off unless the person turns it on in Your devices.
+     */
+    val sendPicks: StateFlow<Boolean> = _sendPicks.asStateFlow()
+
+    private val _keepInBackground = MutableStateFlow(false)
+    /**
+     * While music plays here with the app closed, Connect keeps going, so the person's other
+     * devices still see and control this one (a player connection and the relays' sockets,
+     * until a while after the music stops). Off unless the person turns it on.
+     */
+    val keepInBackground: StateFlow<Boolean> = _keepInBackground.asStateFlow()
 
     private val _view = MutableStateFlow<ConnectView?>(null)
     /** The group as this device sees it; null while Connect isn't running. */
@@ -109,6 +124,8 @@ object Connect {
         _accountSync.value = if (p.contains("account_consent")) p.getBoolean("account_consent", false) else null
         _group.value = ConnectGroup.parse(p.getString("secret", null))
         _name.value = p.getString("name", null) ?: defaultName(context)
+        _sendPicks.value = p.getBoolean("send_picks", false)
+        _keepInBackground.value = p.getBoolean("keep_in_background", false)
         rememberWatches()
     }
 
@@ -195,6 +212,16 @@ object Connect {
         _name.value = clean
         prefs?.edit { putString("name", clean) }
         session?.rename(clean)
+    }
+
+    fun setSendPicks(on: Boolean) {
+        _sendPicks.value = on
+        prefs?.edit { putBoolean("send_picks", on) }
+    }
+
+    fun setKeepInBackground(on: Boolean) {
+        _keepInBackground.value = on
+        prefs?.edit { putBoolean("keep_in_background", on) }
     }
 
     fun setAccountSync(on: Boolean) {
@@ -314,6 +341,20 @@ object Connect {
         // From the song started on, as a hand-over sends it (see ConnectSession.playOn).
         val after = songs.asSequence().drop(index + 1).mapNotNull(CTrack::of).take(ConnectMsg.MAX_QUEUE - 1).toList()
         session?.playOn(target.id, listOf(start) + after, 0) ?: return false
+        return true
+    }
+    /** "Play next" while another device plays: there. */
+    fun playNextOnRemote(songs: List<com.opentune.data.model.Song>): Boolean {
+        val target = target() ?: return false
+        val tracks = songs.mapNotNull(CTrack::of).ifEmpty { return false }
+        session?.playNextOn(target.id, tracks) ?: return false
+        return true
+    }
+    /** "Add to queue" while another device plays: there. */
+    fun addToQueueOnRemote(songs: List<com.opentune.data.model.Song>): Boolean {
+        val target = target() ?: return false
+        val tracks = songs.mapNotNull(CTrack::of).ifEmpty { return false }
+        session?.addToQueueOn(target.id, tracks) ?: return false
         return true
     }
     /** Plays entry [at] ([track]) of the Up Next on the device playing elsewhere. */

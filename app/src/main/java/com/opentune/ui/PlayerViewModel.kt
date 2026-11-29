@@ -349,18 +349,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     /** In someone else's room, picking a song sends it to the room rather than playing it here. */
     private fun toRoom(song: Song?): Boolean = song != null && Together.room.value?.following == true && Together.suggest(song)
 
-    fun play(song: Song, source: String? = null) { if (!toRoom(song)) player.play(song, source) }
+    /** With "Play on the device you control" on (see [Connect.sendPicks]): [send] puts it on the device playing; false otherwise. */
+    private inline fun remotePick(send: () -> Boolean): Boolean = Connect.sendPicks.value && send()
+
+    fun play(song: Song, source: String? = null) { if (!toRoom(song) && !remotePick { Connect.playOnRemote(listOf(song), 0) }) player.play(song, source) }
     /** Plays [song] as its music video from the start; in a room, as a song suggested to the host. */
     fun playVideo(song: Song, source: String? = null): Boolean = !toRoom(song) && player.playVideo(song, source)
     fun playAll(songs: List<Song>, startIndex: Int = 0, shuffle: Boolean = false, source: String? = null, fromList: Boolean = true) {
-        if (!toRoom(songs.getOrNull(if (shuffle) 0 else startIndex))) player.playAll(songs, startIndex, shuffle, source, fromList = fromList)
+        if (toRoom(songs.getOrNull(if (shuffle) 0 else startIndex))) return
+        val remote = remotePick { if (shuffle) Connect.playOnRemote(songs.shuffled(), 0) else Connect.playOnRemote(songs, startIndex) }
+        if (!remote) player.playAll(songs, startIndex, shuffle, source, fromList = fromList)
     }
     /** Shuffles [songs] with similar songs mixed in; in a room, the first song is only suggested, as with shuffle. */
     fun smartShuffle(songs: List<Song>, source: String? = null) {
-        if (!toRoom(songs.firstOrNull())) player.playAll(songs, 0, shuffle = true, source = source, smart = true)
+        if (!toRoom(songs.firstOrNull()) && !remotePick { Connect.playOnRemote(songs.shuffled(), 0) }) player.playAll(songs, 0, shuffle = true, source = source, smart = true)
     }
-    fun playNext(song: Song) { if (!toRoom(song)) player.playNext(song) }
-    fun addToQueue(song: Song) { if (!toRoom(song)) player.addToQueue(song) }
+    fun playNext(song: Song) { if (!toRoom(song) && !remotePick { Connect.playNextOnRemote(listOf(song)) }) player.playNext(song) }
+    fun addToQueue(song: Song) { if (!toRoom(song) && !remotePick { Connect.addToQueueOnRemote(listOf(song)) }) player.addToQueue(song) }
     // While another of the person's devices plays, these act on it (see Connect);
     // in someone else's room they go to the host instead (see Together.intercept).
     fun togglePlayPause() { if (!Connect.togglePlayPause() && !Together.intercept(Together.Control.PlayPause)) player.togglePlayPause() }
@@ -412,7 +417,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     /** A song on its own; the service follows it with radio. */
-    fun startRadio(song: Song) { if (!toRoom(song)) player.play(song, com.opentune.i18n.Tr.f("{0} radio", song.title)) }
+    fun startRadio(song: Song) { if (!toRoom(song) && !remotePick { Connect.playOnRemote(listOf(song), 0) }) player.play(song, com.opentune.i18n.Tr.f("{0} radio", song.title)) }
     fun seekTo(positionMs: Long) { if (!Connect.seekTo(positionMs) && !Together.intercept(Together.Control.Seek(positionMs))) player.seekTo(positionMs) }
     fun positionMs(): Long = remote.value?.let { far ->
         // Counted on from its last report, never past the song's end while the next report is on its way.
