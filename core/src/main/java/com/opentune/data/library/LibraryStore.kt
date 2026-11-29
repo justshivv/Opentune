@@ -29,9 +29,19 @@ import kotlinx.serialization.json.JsonElement
  * A song's name as imports compare it: case and the bracketed asides Amazon
  * hangs on a title ("[2024 Remaster]", "(Radio Edit)") taken off, spaces
  * folded, so the same song found on another video still reads as there.
+ * Brackets inside brackets — "((Cinematic Version))", "(Album Version
+ * (Edited))" — are taken off a layer at a time until none is left, and a
+ * bracket with no pair takes itself off too.
  */
-internal fun songTitle(title: String): String =
-    title.lowercase().replace(bracketed, " ").replace(spaces, " ").trim()
+internal fun songTitle(title: String): String {
+    var name = title.lowercase()
+    while (true) {
+        val stripped = name.replace(bracketed, " ")
+        if (stripped == name) break
+        name = stripped
+    }
+    return name.replace(bracketStrays, " ").replace(spaces, " ").trim()
+}
 
 /**
  * The name words of an act, as imports compare them: no case or punctuation, no
@@ -122,6 +132,7 @@ internal class SongNames(songs: List<SongRef> = emptyList()) {
 }
 
 private val bracketed = Regex("\\([^)]*\\)|\\[[^\\]]*\\]|\\{[^}]*\\}")
+private val bracketStrays = Regex("[()\\[\\]{}]")
 private val spaces = Regex("\\s+")
 private val wordBreaks = Regex("[^\\p{L}\\p{N}]+")
 private val commonWords = setOf("the", "a", "an", "and", "of", "with", "feat", "ft", "featuring")
