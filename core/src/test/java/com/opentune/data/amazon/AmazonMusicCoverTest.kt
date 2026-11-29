@@ -34,6 +34,15 @@ class AmazonMusicCoverTest {
     }
 
     @Test
+    fun aTributeActThatNamesTheRealOneIsStillAnotherAct() {
+        assertFalse(kept("I Gotta Feeling", "Black Eyed Peas", "I Gotta Feeling", "Made famous by Black eyed peas"))
+        assertFalse(kept("Someone Like You", "Adele", "Someone Like You", "In the Style of Adele"))
+        assertFalse(kept("Bohemian Rhapsody", "Queen", "Bohemian Rhapsody", "A Tribute to Queen"))
+        // And the real one is still the real one, article and all.
+        assertTrue(kept("I Gotta Feeling", "Black Eyed Peas", "I Gotta Feeling", "The Black Eyed Peas"))
+    }
+
+    @Test
     fun aRowThatNamesNoOneIsNotJudgedByTheFind() {
         assertTrue(kept("Zombie", null, "Zombie", "Anyone At All"))
         assertTrue(kept("Zombie", "", "Zombie", "Anyone At All"))
