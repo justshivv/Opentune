@@ -6,7 +6,7 @@ import com.opentune.data.Http
 import java.security.MessageDigest
 import java.util.Collections
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -57,14 +57,26 @@ object SponsorBlock {
         if (categories.isEmpty()) return emptyList()
         val key = "$videoId|${categories.sorted().joinToString(",")}"
         cache[key]?.let { return it }
-        val found = withContext(Dispatchers.IO) {
-            runCatching { fetch(videoId, categories) }
-                .onFailure { Log.w(TAG, "lookup failed", it) }
-                .getOrNull()
-        } ?: return emptyList() // not cached: try again next time
-        cache[key] = found
-        return found
+        // One lookup per song, however many times it's asked while that's on its way: a song
+        // starting asked four times over in the same second (measured, #119), each dropping
+        // the last without stopping its request. This one runs on its own, so the asker
+        // that's dropped doesn't take the answer away from the one that follows.
+        val lookup = synchronized(inFlight) {
+            inFlight[key] ?: lookups.async {
+                runCatching { fetch(videoId, categories) }
+                    .onFailure { Log.w(TAG, "lookup failed", it) }
+                    .getOrNull()
+                    ?.also { cache[key] = it } // a failure is not cached: try again next time
+            }.also { started ->
+                inFlight[key] = started
+                started.invokeOnCompletion { synchronized(inFlight) { if (inFlight[key] === started) inFlight.remove(key) } }
+            }
+        }
+        return lookup.await() ?: emptyList()
     }
+
+    private val inFlight = HashMap<String, kotlinx.coroutines.Deferred<List<Segment>?>>()
+    private val lookups = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 
     private fun fetch(videoId: String, categories: Set<String>): List<Segment> {
         val url = "$API/${hashPrefix(videoId)}".toHttpUrl().newBuilder()
