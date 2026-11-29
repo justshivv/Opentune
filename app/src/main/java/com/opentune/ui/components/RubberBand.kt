@@ -76,7 +76,13 @@ class RubberBandOverscroll : OverscrollEffect {
     private var height = 0f
     private var settling: Job? = null
 
-    override val isInProgress: Boolean get() = offsetX != 0f || offsetY != 0f
+    /**
+     * Only while a finger holds the stretch. Compose's scrollable takes a press as the start of
+     * a drag whenever the effect is in progress, so counting the spring-back too left every
+     * button in a bounced list dead until it settled. A real drag still catches a bounce
+     * mid-way (applyToScroll cancels [settling]); a tap during one is a tap.
+     */
+    override val isInProgress: Boolean get() = (offsetX != 0f || offsetY != 0f) && settling?.isActive != true
 
     override fun applyToScroll(delta: Offset, source: NestedScrollSource, performScroll: (Offset) -> Offset): Offset {
         // A finger landing on a bounce takes hold of it where it is.
@@ -123,13 +129,15 @@ class RubberBandOverscroll : OverscrollEffect {
         val left = velocity - performFling(velocity)
         // The spring runs on the effect's own node, so a new touch elsewhere
         // that cancels this fling can't leave the content parked off its place.
+        // It isn't waited for: while a fling is running the list counts as
+        // scrolling and takes the next tap as "stop", so waiting out the spring
+        // left every button under a bounced list dead until it settled. A finger
+        // that lands on the list still takes hold of the bounce (applyToScroll).
         val scope = node.takeIf { it.isAttached }?.coroutineScope
         if (scope == null) {
             settle(left)
         } else {
-            val job = scope.launch { settle(left) }
-            settling = job
-            job.join()
+            settling = scope.launch { settle(left) }
         }
     }
 
