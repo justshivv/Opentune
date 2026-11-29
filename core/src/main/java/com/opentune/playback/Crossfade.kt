@@ -103,6 +103,8 @@ internal class Crossfade(
     private var mix: Job? = null
     private var ticker: Job? = null
     private var expectedNext: Pair<Int, String>? = null
+    /** The queue entry of the song a transition under way is leaving. */
+    private var playingIndex = C.INDEX_UNSET
     private var lastMixed: Pair<Int, String>? = null
     /** Tries at a transition for the song in [triesFor]: a next song that didn't load gets another go. */
     private var tries = 0
@@ -167,13 +169,12 @@ internal class Crossfade(
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
-            if (!handingOver && tail != null) bail()
+            if (!handingOver && tail != null) bail(keepPlace = true, why = "the main player's speed changed")
         }
 
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
             if (handingOver || tail == null) return
-            val expected = expectedNext ?: return
-            if (expected.first !in 0 until main.mediaItemCount || main.getMediaItemAt(expected.first).mediaId != expected.second) bail()
+            if (!stillExpected()) bail(keepPlace = true, why = "the queue changed")
         }
 
         override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
@@ -227,10 +228,10 @@ internal class Crossfade(
             if (!enabled || BitPerfectUsb.active ||
                 (main.repeatMode == Player.REPEAT_MODE_ONE && expected != (main.currentMediaItemIndex to (main.currentMediaItem?.mediaId ?: ""))) ||
                 (phase == Phase.LOADING && main.pauseAtEndOfMediaItems) ||
-                (expected != null && (expected.first !in 0 until main.mediaItemCount || main.getMediaItemAt(expected.first).mediaId != expected.second))) {
+                !stillExpected()) {
                 // A skip still loading its song is made the plain way: it was asked for.
                 val skip = skipFallback
-                bail()
+                bail(keepPlace = true, why = "mixing was turned off or the queue changed")
                 skip?.invoke()
                 return POLL_MS
             }
@@ -498,6 +499,7 @@ internal class Crossfade(
         tp.setMediaItem(next, p.inFromMs + cueLead(p, inSpeed))
         tp.prepare()
         val playing = main.currentMediaItemIndex
+        playingIndex = playing
         val playingKey = main.currentMediaItemIndex to (main.currentMediaItem?.mediaId ?: "")
         val outId = main.currentMediaItem?.mediaId ?: "?"
         // Set once the next song is heard; a transition that ends before then may be tried again.
@@ -598,7 +600,10 @@ internal class Crossfade(
                     canAdvance = { com.opentune.playback.mix.blendCanAdvance(main.isPlaying, tp.isPlaying, outgoingEnded()) },
                     onWaiting = {
                         tp.playerError?.let { throw it }
-                        if (outgoingEnded() && main.isPlaying && !tp.isPlaying) throw CancellationException("Main player already resumed the next song")
+                        // The outgoing song is over and the main player is on the next one (muted, from
+                        // its start) while the second player waits for its stream: the main player takes
+                        // the song from where the second one has it, not from where it is itself.
+                        if (outgoingEnded() && main.isPlaying && !tp.isPlaying) throw Interrupted("the next song stalled on the second player after the outgoing one ended")
                         // Either stream may buffer. Never mute the only one still sounding.
                         com.opentune.playback.mix.bufferingGains(main.isPlaying, tp.isPlaying)?.let { (out, into) -> setLevels(out, into) }
                         mainBass(1f, 1f)
@@ -644,7 +649,11 @@ internal class Crossfade(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Mix interrupted; returning to the main player", e)
+                if (e is Interrupted) Log.w(TAG, "Mix $outId → ${next.mediaId} interrupted: ${e.message}")
+                else Log.w(TAG, "Mix $outId → ${next.mediaId} interrupted; returning to the main player", e)
+                // Once the next song has been heard, the main player goes on with it from where it
+                // was heard, never from its start (nor back to the end of the outgoing one).
+                if (started && tail === t) takeBack(t, next, nextIndex, playing, e.message ?: e.javaClass.simpleName)
             } finally {
                 MixState.end()
                 // That transition is over: the view waits for the next one to be planned.
@@ -692,8 +701,8 @@ internal class Crossfade(
         val chosen = tp.currentMediaItem?.let(sameStream)
         handingOver = true
         try {
-            val index = if (main.currentMediaItemIndex == nextIndex || main.currentMediaItem?.mediaId == next.mediaId) main.currentMediaItemIndex else nextIndex
-            if (index !in 0 until main.mediaItemCount || main.getMediaItemAt(index).mediaId != next.mediaId) throw CancellationException("Mix queue changed")
+            val index = incomingIndex(next.mediaId, expectedNext?.first ?: nextIndex)
+                ?: throw Interrupted("the next song is no longer in the queue")
             if (chosen != null && main.getMediaItemAt(index).mediaId == chosen.mediaId) {
                 main.replaceMediaItem(index, chosen.buildUpon().setMediaMetadata(main.getMediaItemAt(index).mediaMetadata).build())
             }
@@ -714,7 +723,13 @@ internal class Crossfade(
             }
             if (sounding(main, START_TIMEOUT_MS)) lineUp(follower = main, leader = tp)
         }
-        if (!main.isPlaying) return
+        if (!main.isPlaying) {
+            // The second player stopped (an error, or the song's end) before the main one sounded:
+            // the main one is already at its place in the song, and is left to go on from there.
+            Log.w(TAG, "Hand-over of ${next.mediaId}: the second player stopped (state ${tp.playbackState}, ${tp.playerError?.errorCodeName ?: "no error"}) " +
+                "at ${MixLog.time(tp.currentPosition)} before the main player sounded; main player at ${MixLog.time(main.currentPosition)}")
+            return
+        }
         val d = drift(follower = main, leader = tp)
         // Two copies of one moment, crossed; a wider cross if they couldn't be brought closer.
         ramp(if (abs(d) <= MAX_DRIFT_MS) CROSSOVER_MS else WIDE_CROSSOVER_MS,
@@ -825,11 +840,96 @@ internal class Crossfade(
         }
     }
 
-    /** The listener moved on mid-transition: the second player's song fades out quickly. */
-    private fun bail() {
+    /** A mix ended by something other than its own course, after the next song was heard. */
+    private class Interrupted(message: String) : Exception(message)
+
+    /**
+     * Whether the song the transition is bringing in is still in the queue where it's expected.
+     * Once it's being heard, a change elsewhere in the queue (a song played by hand dropped from
+     * before it, one added) only moves it: it's followed to its new place rather than given up.
+     */
+    private fun stillExpected(): Boolean {
+        val expected = expectedNext ?: return true
+        if (expected.first in 0 until main.mediaItemCount && main.getMediaItemAt(expected.first).mediaId == expected.second) return true
+        if (phase == Phase.LOADING) return false
+        val moved = incomingIndex(expected.second, expected.first) ?: return false
+        expectedNext = moved to expected.second
+        Log.d(TAG, "Automix: the queue changed under the mix; ${expected.second} moved from ${expected.first} to $moved, followed")
+        return true
+    }
+
+    /** Where in the main player's queue the song [id] coming in is: the one playing, at [hint], or the next of that name. */
+    private fun incomingIndex(id: String, hint: Int): Int? {
+        val count = main.mediaItemCount
+        if (count == 0) return null
+        if (main.currentMediaItem?.mediaId == id) return main.currentMediaItemIndex
+        if (hint in 0 until count && main.getMediaItemAt(hint).mediaId == id) return hint
+        val from = main.currentMediaItemIndex.coerceAtLeast(0)
+        return (0 until count).map { (from + it) % count }.firstOrNull { main.getMediaItemAt(it).mediaId == id }
+    }
+
+    /** True once the song coming in has been heard: from the outgoing song's end, or at a real share of the sound. */
+    private fun heard(t: Tail, playing: Int): Boolean =
+        phase == Phase.HANDOVER || t.player.volume >= HEARD_VOLUME ||
+            (phase == Phase.BLENDING && (main.currentMediaItemIndex != playing || main.playbackState == Player.STATE_ENDED))
+
+    /**
+     * Puts the main player onto [next] at the place the second player has it, for a mix that
+     * can't finish its own way once the next song has been heard: the main player was otherwise
+     * left at full level wherever it was, on the outgoing song (which then ran into the next one
+     * from its start) or on the next song from its own start, muted while the second player
+     * played it. A second player still playing keeps the sound until the main one is heard.
+     * Logs both places. False when there's nothing to keep (the song isn't in the queue, or it
+     * was barely heard while the outgoing one still plays).
+     */
+    private suspend fun takeBack(t: Tail, next: MediaItem, nextIndex: Int, playing: Int, why: String, known: Boolean = false): Boolean {
+        val tp = t.player
+        val mainAt = main.currentPosition
+        val mainOn = main.currentMediaItem?.mediaId
+        if (!known && !heard(t, playing)) {
+            Log.d(TAG, "Automix → ${next.mediaId}: $why before it was heard (at ${"%.2f".format(tp.volume)}); main player stays on $mainOn at ${MixLog.time(mainAt)}")
+            return false
+        }
+        val index = incomingIndex(next.mediaId, expectedNext?.first ?: nextIndex)
+        if (index == null) {
+            Log.w(TAG, "Automix → ${next.mediaId}: $why, and it's no longer in the queue; main player stays on $mainOn at ${MixLog.time(mainAt)}")
+            return false
+        }
+        val sounding = tp.playerError == null && tp.isPlaying
+        val at = tp.currentPosition + if (sounding) TAIL_LEAD_MS else 0L
+        Log.w(TAG, "Automix → ${next.mediaId}: $why; the main player takes it over at ${MixLog.time(at)} " +
+            "(second player at ${MixLog.time(tp.currentPosition)}${if (sounding) ", still playing" else ", stopped"}; main player was on $mainOn at ${MixLog.time(mainAt)})")
+        mainBass(1f, 1f)
+        handingOver = true
+        try {
+            if (main.playerError != null || main.playbackState == Player.STATE_IDLE) main.prepare()
+            if (sounding) main.volume = 0f
+            main.seekTo(index, at)
+        } finally {
+            handingOver = false
+        }
+        if (!sounding) { main.volume = 1f; return true }
+        // The second player carries the sound until the main one is heard, then a short crossover.
+        if (!sounding(main, START_TIMEOUT_MS * 2)) { main.volume = 1f; return true }
+        val v = tp.volume
+        ramp(CROSSOVER_MS * 2, canAdvance = { main.isPlaying }) { q ->
+            tp.volume = v * (1f - q)
+            main.volume = q
+        }
+        return true
+    }
+
+    /**
+     * The mix is given up: the second player's song fades out quickly. The listener moved on
+     * (a seek, a skip), or, with [keepPlace], something else ended it ([why]): then, once the
+     * next song has been heard, the main player goes on with it from where it was heard.
+     */
+    private fun bail(keepPlace: Boolean = false, why: String = "") {
         skipFallback = null
         mix?.cancel()
         val t = tail ?: return
+        val keep = keepPlace && heard(t, playingIndex)
+        val incoming = expectedNext
         // The tail is this fade's now; the cancelled mix leaves it alone.
         tail = null
         // The next song hadn't come in yet: this song may blend again (a seek back).
@@ -837,12 +937,18 @@ internal class Crossfade(
         if (t.player.volume == 0f || expectedNext == (main.currentMediaItemIndex to (main.currentMediaItem?.mediaId ?: ""))) lastMixed = null
         phase = Phase.IDLE
         urgent = false
-        main.volume = 1f
         mainBass(1f, 1f)
+        val nextItem = incoming?.let { (i, id) -> incomingIndex(id, i)?.let { main.getMediaItemAt(it) } }
+        if (!keep || incoming == null || nextItem == null) {
+            if (keepPlace) Log.d(TAG, "Automix: $why; the mix is given up (next song ${if (nextItem == null) "not in the queue" else "not heard yet"}), main player on ${main.currentMediaItem?.mediaId} at ${MixLog.time(main.currentPosition)}")
+            main.volume = 1f
+        }
         mix = scope.launch {
-            val v = t.player.volume
-            val from = SystemClock.elapsedRealtime()
             try {
+                if (keep && incoming != null && nextItem != null) takeBack(t, nextItem, incoming.first, playingIndex, why, known = true)
+                main.volume = 1f
+                val v = t.player.volume
+                val from = SystemClock.elapsedRealtime()
                 while (isActive) {
                     val q = ((SystemClock.elapsedRealtime() - from).toFloat() / BAIL_MS).coerceIn(0f, 1f)
                     t.player.volume = v * (1f - q)
@@ -850,6 +956,7 @@ internal class Crossfade(
                     delay(FRAME_MS)
                 }
             } finally {
+                main.volume = 1f
                 close(t)
             }
         }
@@ -933,6 +1040,8 @@ internal class Crossfade(
         const val SEEK_LEAD_MS = 80L
         const val IN_STEP_MS = 15L
         const val BAIL_MS = 150L
+        /** The song coming in at this level or more has been heard: a mix given up after goes on with it. */
+        const val HEARD_VOLUME = 0.25f
         /** A transition whose next song won't load is tried this many times in all. */
         const val MAX_TRIES = 2
         /** A blended skip waits this long for its song to load before skipping the plain way. */
