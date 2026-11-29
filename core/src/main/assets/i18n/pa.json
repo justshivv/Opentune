@@ -3760,5 +3760,7 @@
 "Choose a folder": "ਫ਼ੋਲਡਰ ਚੁਣੋ",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "ਫ਼ੋਲਡਰ ਚੁਣੋ… · NepTune ਸਿਰਫ਼ ਉਹ ਫ਼ੋਲਡਰ ਅਤੇ ਉਸਦੇ ਸਬ-ਫ਼ੋਲਡਰ ਪੜ੍ਹਦਾ ਹੈ",
 "{0} · The folder you picked": "{0} · ਤੁਹਾਡਾ ਚੁਣਿਆ ਫ਼ੋਲਡਰ",
-"Picked folder": "ਚੁਣਿਆ ਫ਼ੋਲਡਰ"
+"Picked folder": "ਚੁਣਿਆ ਫ਼ੋਲਡਰ",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune ਉਸ ਫੋਲਡਰ ਤੱਕ ਪਹੁੰਚ ਬਣਾਈ ਨਹੀਂ ਰੱਖ ਸਕਿਆ। ਇਸਨੂੰ ਦੁਬਾਰਾ ਚੁਣ ਕੇ ਦੇਖੋ, ਜਾਂ ਕੋਈ ਹੋਰ ਚੁਣੋ।",
+"Reading your songs… {0} of {1}": "ਤੁਹਾਡੇ ਗੀਤ ਪੜ੍ਹੇ ਜਾ ਰਹੇ ਹਨ… {1} ਵਿੱਚੋਂ {0}"
 }

@@ -3760,5 +3760,7 @@
 "Choose a folder": "Ordner wählen",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "Ordner wählen… · NepTune liest nur diesen Ordner und seine Unterordner",
 "{0} · The folder you picked": "{0} · Dein gewählter Ordner",
-"Picked folder": "Gewählter Ordner"
+"Picked folder": "Gewählter Ordner",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune konnte den Zugriff auf diesen Ordner nicht behalten. Wähle ihn erneut oder wähle einen anderen.",
+"Reading your songs… {0} of {1}": "Deine Songs werden gelesen… {0} von {1}"
 }

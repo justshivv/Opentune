@@ -3760,5 +3760,7 @@
 "Choose a folder": "폴더 선택",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "폴더 선택… · NepTune은 그 폴더와 하위 폴더만 읽습니다",
 "{0} · The folder you picked": "{0} · 선택한 폴더",
-"Picked folder": "선택한 폴더"
+"Picked folder": "선택한 폴더",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune이 그 폴더에 대한 접근 권한을 유지하지 못했어요. 다시 선택하거나 다른 폴더를 선택하세요.",
+"Reading your songs… {0} of {1}": "노래를 읽는 중… {1}개 중 {0}개"
 }

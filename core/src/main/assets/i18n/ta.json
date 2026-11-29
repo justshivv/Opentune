@@ -3760,5 +3760,7 @@
 "Choose a folder": "கோப்புறையைத் தேர்ந்தெடு",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "கோப்புறையைத் தேர்ந்தெடு… · NepTune அந்தக் கோப்புறையையும் அதன் துணைக் கோப்புறைகளையும் மட்டுமே படிக்கும்",
 "{0} · The folder you picked": "{0} · நீங்கள் தேர்ந்தெடுத்த கோப்புறை",
-"Picked folder": "தேர்ந்தெடுத்த கோப்புறை"
+"Picked folder": "தேர்ந்தெடுத்த கோப்புறை",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "அந்தக் கோப்புறைக்கான அணுகலை NepTune-ஆல் வைத்திருக்க முடியவில்லை. மீண்டும் தேர்ந்தெடுத்துப் பாருங்கள், அல்லது வேறொன்றைத் தேர்ந்தெடுங்கள்.",
+"Reading your songs… {0} of {1}": "உங்கள் பாடல்கள் படிக்கப்படுகின்றன… {1} இல் {0}"
 }

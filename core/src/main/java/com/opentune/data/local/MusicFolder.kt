@@ -12,12 +12,18 @@ import com.opentune.data.model.Song
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.LibrarySettings
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
@@ -38,8 +44,28 @@ object MusicFolder {
     private const val ART_DIR = "music-folder-art"
     private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav", "wma", "alac", "aiff", "aif", "mka", "webm", "amr", "3gp")
 
+    /** A scan this recent is handed out again instead of walking the folder once more. */
+    private const val FRESH_MS = 15_000L
+    /** New tags are saved every this many files, so a scan cut short keeps what it read. */
+    private const val SAVE_EVERY = 25
+
     private val json = Json { ignoreUnknownKeys = true }
-    private val lock = Mutex()
+
+    // Scans run here, not in the caller's scope: the Library tile, the page and a search all
+    // wait on the same one, and a caller giving up (the next letter typed) doesn't stop it.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scanLock = Any()
+    private var running: Pair<String, Deferred<List<LocalMusic.Track>>>? = null
+    private var last: Scan? = null
+    private class Scan(val tree: String, val at: Long, val tracks: List<LocalMusic.Track>)
+
+    /** How far reading new files' tags has got while a scan does that; null otherwise. */
+    data class Progress(val done: Int, val total: Int)
+    private val _progress = MutableStateFlow<Progress?>(null)
+    val progress: StateFlow<Progress?> = _progress.asStateFlow()
+
+    /** Scans begun, for tests. */
+    internal val scansStarted = AtomicInteger()
 
     /** What a file's tags said, kept against its size and last change. */
     @Serializable
@@ -70,22 +96,32 @@ object MusicFolder {
 
     /**
      * Makes [tree], just picked, the folder songs are read from: keeps the permission to read
-     * it across restarts and gives back the one held for a folder picked earlier.
+     * it across restarts and gives back the one held for a folder picked earlier. False, with
+     * nothing changed, when Android won't let the app keep reading it: saved anyway, the page
+     * would only say the folder can't be opened.
      */
-    fun use(context: Context, tree: Uri) {
+    fun use(context: Context, tree: Uri): Boolean {
         val resolver = context.contentResolver
-        runCatching { resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val kept = runCatching { resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             .onFailure { Log.w(TAG, "couldn't keep access to the folder: ${it.message}") }
+            .isSuccess && canRead(context, tree.toString())
+        if (!kept) return false
         val old = AppSettings.library.value.localTree
         if (old != null && old != tree.toString()) release(context, old)
+        forgetScan()
         AppSettings.updateLibrary { it.copy(localTree = tree.toString(), localTreeName = nameOf(context, tree)) }
+        return true
     }
 
     /** Back to every audio folder on the phone: the picked folder's permission is given back. */
     fun forget(context: Context) {
         AppSettings.library.value.localTree?.let { release(context, it) }
+        forgetScan()
         AppSettings.updateLibrary { it.copy(localTree = null, localTreeName = null) }
     }
+
+    /** The next read walks the folder again instead of handing out the last scan. */
+    internal fun forgetScan() = synchronized(scanLock) { last = null }
 
     private fun release(context: Context, tree: String) {
         runCatching { context.contentResolver.releasePersistableUriPermission(tree.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -98,29 +134,69 @@ object MusicFolder {
         }
     }.getOrNull() ?: tree.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
 
-    /** The songs in the picked folder and its subfolders; none when no folder is picked or it can't be read. */
-    internal suspend fun tracks(context: Context, settings: LibrarySettings): List<LocalMusic.Track> = withContext(Dispatchers.IO) {
-        val tree = settings.localTree?.toUri() ?: return@withContext emptyList()
-        val files = runCatching { walk(context, tree) }
-            .onFailure { Log.w(TAG, "couldn't read the folder: ${it.message}") }
-            .getOrDefault(emptyList())
-        lock.withLock {
-            val known = loadTags(context)
-            val fresh = coroutineScope {
-                files.filter { f -> known[f.uri.toString()]?.let { it.modified != f.modified || it.size != f.size } ?: true }
-                    .chunked(maxOf(1, files.size / 4 + 1))
-                    .map { part -> async { part.map { it.uri.toString() to readTags(context, it) } } }
-                    .awaitAll().flatten()
-            }
-            fresh.forEach { (k, v) -> known[k] = v }
-            // Files gone from the folder take their tags and covers with them.
-            val present = files.mapTo(HashSet()) { it.uri.toString() }
-            val gone = known.keys.filterNot { it in present }
-            gone.forEach { k -> known.remove(k); artFile(context, k).delete() }
-            if (fresh.isNotEmpty() || gone.isNotEmpty()) saveTags(context, known)
-            files.map { f -> trackOf(context, f, known.getValue(f.uri.toString())) }
-                .sortedBy { it.song.title.lowercase() }
+    /**
+     * The songs in the picked folder and its subfolders; none when no folder is picked. Every
+     * caller shares one scan (a running one is joined, one just finished is handed out again),
+     * and the scan goes on when a caller stops waiting for it. Throws when the folder can't be
+     * listed.
+     */
+    internal suspend fun tracks(context: Context, settings: LibrarySettings): List<LocalMusic.Track> {
+        val tree = settings.localTree ?: return emptyList()
+        val app = context.applicationContext ?: context
+        val scan = synchronized(scanLock) {
+            last?.takeIf { it.tree == tree && now() - it.at in 0 until FRESH_MS }?.let { return it.tracks }
+            running?.takeIf { it.first == tree && it.second.isActive }?.second
+                ?: scope.async { scan(app, tree) }.also { running = tree to it }
         }
+        return scan.await()
+    }
+
+    private fun now() = android.os.SystemClock.elapsedRealtime()
+
+    private suspend fun scan(context: Context, tree: String): List<LocalMusic.Track> {
+        scansStarted.incrementAndGet()
+        // A folder that can't be listed right now keeps its saved tags: it isn't empty, only unread.
+        val files = runCatching { walk(context, tree.toUri()) }
+            .onFailure { Log.w(TAG, "couldn't read the folder: ${it.message}") }
+            .getOrThrow()
+        val known = loadTags(context)
+        val stale = files.filter { f -> known[f.uri.toString()]?.let { it.modified != f.modified || it.size != f.size } ?: true }
+        // Files gone from the folder take their tags and covers with them.
+        val present = files.mapTo(HashSet()) { it.uri.toString() }
+        val gone = known.keys.filterNot { it in present }
+        gone.forEach { k -> known.remove(k); artFile(context, k).delete() }
+        // Changes not yet written, guarded by [known]; the file is written under [saving], from
+        // a copy taken there, so a later write never carries less than an earlier one.
+        var unsaved = gone.size
+        val saving = Any()
+        fun save() = synchronized(saving) {
+            val copy = synchronized(known) { if (unsaved == 0) null else HashMap(known).also { unsaved = 0 } }
+            if (copy != null) saveTags(context, copy)
+        }
+        val done = AtomicInteger()
+        if (stale.isNotEmpty()) _progress.value = Progress(0, stale.size)
+        try {
+            coroutineScope {
+                stale.chunked(maxOf(1, stale.size / 4 + 1)).map { part ->
+                    async {
+                        part.forEach { f ->
+                            val t = readTags(context, f)
+                            val due = synchronized(known) { known[f.uri.toString()] = t; ++unsaved >= SAVE_EVERY }
+                            if (due) save()
+                            _progress.value = Progress(done.incrementAndGet(), stale.size)
+                        }
+                    }
+                }.awaitAll()
+            }
+        } finally {
+            // What was read is kept, even when the scan stops early.
+            withContext(NonCancellable) { save() }
+            _progress.value = null
+        }
+        val tracks = files.map { f -> trackOf(context, f, known.getValue(f.uri.toString())) }
+            .sortedBy { it.song.title.lowercase() }
+        synchronized(scanLock) { last = Scan(tree, now(), tracks) }
+        return tracks
     }
 
     internal fun trackOf(context: Context, f: Found, t: Tags): LocalMusic.Track = LocalMusic.Track(
@@ -188,15 +264,32 @@ object MusicFolder {
                 artist = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                     ?: r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST),
                 album = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM),
-                durationMs = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0,
+                durationMs = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 }
+                    ?: durationOfTracks(context, f.uri),
                 art = art,
             )
         } catch (e: Exception) {
             // A file the platform can't read the tags of still plays (or fails) as a song named after the file.
             Log.d(TAG, "no tags for ${f.name}: ${e.message}")
-            Tags(f.modified, f.size)
+            Tags(f.modified, f.size, durationMs = durationOfTracks(context, f.uri))
         } finally {
             runCatching { r.release() }
+        }
+    }
+
+    /** The length the file's own audio track gives, for files whose tags say none; 0 when unknown. */
+    private fun durationOfTracks(context: Context, uri: Uri): Long {
+        val x = android.media.MediaExtractor()
+        return try {
+            x.setDataSource(context, uri, null)
+            (0 until x.trackCount).asSequence().map { x.getTrackFormat(it) }
+                .filter { it.containsKey(android.media.MediaFormat.KEY_DURATION) }
+                .map { it.getLong(android.media.MediaFormat.KEY_DURATION) / 1000 }
+                .firstOrNull { it > 0 } ?: 0
+        } catch (e: Exception) {
+            0
+        } finally {
+            runCatching { x.release() }
         }
     }
 

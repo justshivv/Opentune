@@ -3760,5 +3760,7 @@
 "Choose a folder": "Välj en mapp",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "Välj en mapp… · NepTune läser bara den mappen och dess undermappar",
 "{0} · The folder you picked": "{0} · Mappen du valde",
-"Picked folder": "Vald mapp"
+"Picked folder": "Vald mapp",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune kunde inte behålla åtkomsten till mappen. Försök välja den igen, eller välj en annan.",
+"Reading your songs… {0} of {1}": "Läser dina låtar… {0} av {1}"
 }

@@ -3689,5 +3689,7 @@
 "Choose a folder": "একটি ফোল্ডার বেছে নিন",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "একটি ফোল্ডার বেছে নিন… · NepTune শুধু সেই ফোল্ডার ও তার সাবফোল্ডার পড়ে",
 "{0} · The folder you picked": "{0} · আপনার বেছে নেওয়া ফোল্ডার",
-"Picked folder": "বেছে নেওয়া ফোল্ডার"
+"Picked folder": "বেছে নেওয়া ফোল্ডার",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune ওই ফোল্ডারে অ্যাক্সেস রাখতে পারেনি। আবার বেছে নিয়ে দেখুন, অথবা অন্য একটি বেছে নিন।",
+"Reading your songs… {0} of {1}": "আপনার গান পড়া হচ্ছে… {1}টির মধ্যে {0}টি"
 }

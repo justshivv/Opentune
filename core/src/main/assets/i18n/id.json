@@ -3760,5 +3760,7 @@
 "Choose a folder": "Pilih folder",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "Pilih folder… · NepTune hanya membaca folder itu dan subfoldernya",
 "{0} · The folder you picked": "{0} · Folder yang kamu pilih",
-"Picked folder": "Folder pilihan"
+"Picked folder": "Folder pilihan",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune tidak bisa mempertahankan akses ke folder itu. Coba pilih lagi, atau pilih folder lain.",
+"Reading your songs… {0} of {1}": "Membaca lagu-lagumu… {0} dari {1}"
 }

@@ -3760,5 +3760,7 @@
 "Choose a folder": "选择文件夹",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "选择文件夹… · NepTune 只读取该文件夹及其子文件夹",
 "{0} · The folder you picked": "{0} · 你选择的文件夹",
-"Picked folder": "已选文件夹"
+"Picked folder": "已选文件夹",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune 无法保留对该文件夹的访问权限。请重新选择，或选择其他文件夹。",
+"Reading your songs… {0} of {1}": "正在读取你的歌曲… {0} / {1}"
 }

@@ -3689,5 +3689,7 @@
 "Choose a folder": "Klasör seç",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "Klasör seç… · NepTune yalnızca o klasörü ve alt klasörlerini okur",
 "{0} · The folder you picked": "{0} · Seçtiğin klasör",
-"Picked folder": "Seçilen klasör"
+"Picked folder": "Seçilen klasör",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune bu klasöre erişimi koruyamadı. Yeniden seçmeyi dene ya da başka bir klasör seç.",
+"Reading your songs… {0} of {1}": "Şarkıların okunuyor… {0} / {1}"
 }

@@ -3760,5 +3760,7 @@
 "Choose a folder": "Mappa kiválasztása",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "Mappa kiválasztása… · A NepTune csak ezt a mappát és almappáit olvassa",
 "{0} · The folder you picked": "{0} · A kiválasztott mappa",
-"Picked folder": "Kiválasztott mappa"
+"Picked folder": "Kiválasztott mappa",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "A NepTune nem tudta megtartani a hozzáférést ehhez a mappához. Próbáld újra kiválasztani, vagy válassz egy másikat.",
+"Reading your songs… {0} of {1}": "Dalok beolvasása… {0} / {1}"
 }

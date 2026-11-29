@@ -16,8 +16,10 @@ fun rememberMusicFolderPicker(onPicked: () -> Unit = {}): () -> Unit {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
         if (tree != null) {
-            MusicFolder.use(context, tree)
-            onPicked()
+            // Kept only once Android lets the app go on reading it; otherwise the folder used
+            // before (if any) stays, and the user is told why nothing changed.
+            if (MusicFolder.use(context, tree)) onPicked()
+            else com.opentune.data.Pills.error(com.opentune.i18n.Tr.t("NepTune couldn't keep access to that folder. Try picking it again, or pick another one."))
         }
     }
     return {

@@ -3760,5 +3760,7 @@
 "Choose a folder": "Escolher uma pasta",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "Escolher uma pasta… · O NepTune lê apenas essa pasta e as suas subpastas",
 "{0} · The folder you picked": "{0} · A pasta escolhida",
-"Picked folder": "Pasta escolhida"
+"Picked folder": "Pasta escolhida",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "O NepTune não conseguiu manter o acesso a essa pasta. Tente escolhê-la novamente ou escolha outra.",
+"Reading your songs… {0} of {1}": "Lendo suas músicas… {0} de {1}"
 }

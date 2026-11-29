@@ -88,12 +88,19 @@ object LocalMusic {
     /**
      * Short clips, WAV recordings, voice notes and system sounds aren't music,
      * even when they sit in a music folder.
+     *
+     * A song from a folder the user picked ([MusicFolder]) is in it because they chose that
+     * folder for music, and its length comes from its own tags, which many files lack: only a
+     * length known to be short counts against it there, and WAV files (ripped CDs, masters)
+     * are kept.
      */
     fun looksLikeMusic(t: Track): Boolean {
         val folder = t.folder.lowercase()
+        val picked = MusicFolder.isFolderSong(t.song.videoId)
+        val long = if (picked) t.durationMs <= 0 || t.durationMs >= 30_000 else t.durationMs >= 30_000
         return t.isMusic &&
-                t.durationMs >= 30_000 &&
-                t.mimeType?.contains("wav") != true &&
+                long &&
+                (picked || t.mimeType?.contains("wav") != true) &&
                 listOf("recording", "voice", "whatsapp audio", "notifications", "ringtones", "alarms", "call").none { it in folder }
     }
 

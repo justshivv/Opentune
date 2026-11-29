@@ -14,6 +14,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.LibrarySettings
 import java.io.File
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
@@ -40,6 +44,8 @@ class MusicFolderTest {
         AppSettings.init(context)
         Robolectric.setupContentProvider(FakeDocuments::class.java, AUTHORITY)
         File(context.filesDir, "music-folder-tags.json").delete()
+        MusicFolder.forgetScan()
+        AppSettings.updateLibrary { it.copy(localTree = null, localTreeName = null) }
     }
 
     private fun settings(filter: Boolean = false) = LibrarySettings(localTree = tree.toString(), filterNonMusic = filter)
@@ -57,7 +63,7 @@ class MusicFolderTest {
 
     @Test fun findsTheFolderAndItsSubfoldersAudioOnly() = runBlocking {
         val songs = LocalMusic.tracks(context, settings())
-        assertEquals(listOf("intro", "song", "Track two"), songs.map { it.title })
+        assertEquals(listOf("intro", "song", "take", "Track two"), songs.map { it.title })
         assertTrue(songs.all { MusicFolder.isFolderSong(it.videoId) })
     }
 
@@ -76,11 +82,74 @@ class MusicFolderTest {
         assertNull(untagged.thumbnailUrl)
     }
 
-    @Test fun theNonMusicFilterStillLeavesOutShortClips() = runBlocking {
-        val long = DocumentsContract.buildDocumentUriUsingTree(tree, "Music/Rock/song.mp3")
-        ShadowMediaMetadataRetriever.addMetadata(DataSource.toDataSource(context, long), MediaMetadataRetriever.METADATA_KEY_DURATION, "200000")
+    private fun lasting(path: String, ms: Long) = ShadowMediaMetadataRetriever.addMetadata(
+        DataSource.toDataSource(context, DocumentsContract.buildDocumentUriUsingTree(tree, path)),
+        MediaMetadataRetriever.METADATA_KEY_DURATION, ms.toString(),
+    )
+
+    @Test fun theNonMusicFilterLeavesOutShortClipsButKeepsWavsAndUnknownLengths() = runBlocking {
+        lasting("Music/Rock/song.mp3", 200_000)
+        lasting("Music/Rock/take.wav", 180_000)
+        lasting("Music/intro.ogg", 12_000)
+        // "Track two" says no length at all: the user picked this folder, so it stays.
         val songs = LocalMusic.tracks(context, settings(filter = true))
-        assertEquals(listOf("song"), songs.map { it.title })
+        assertEquals(listOf("song", "take", "Track two"), songs.map { it.title })
+    }
+
+    @Test fun thePhonesOwnWavsAndUnknownLengthsAreStillFiltered() {
+        fun track(mime: String, ms: Long) = LocalMusic.Track(
+            com.opentune.data.model.Song(videoId = LocalMusic.PREFIX + "7", title = "Memo", artist = "Someone", thumbnailUrl = null),
+            folder = "Music/", mimeType = mime, durationMs = ms, isMusic = true, dateAdded = 0,
+        )
+        assertFalse(LocalMusic.looksLikeMusic(track("audio/x-wav", 200_000)))
+        assertFalse(LocalMusic.looksLikeMusic(track("audio/mpeg", 0)))
+        assertTrue(LocalMusic.looksLikeMusic(track("audio/mpeg", 200_000)))
+    }
+
+    @Test fun everyCallerSharesOneScan() = runBlocking {
+        val before = MusicFolder.scansStarted.get()
+        val a = async(Dispatchers.IO) { LocalMusic.tracks(context, settings()) }
+        val b = async(Dispatchers.IO) { LocalMusic.count(context, settings()) }
+        val c = async(Dispatchers.IO) { LocalMusic.tracksDated(context, settings()) }
+        assertEquals(4, a.await().size)
+        assertEquals(4, b.await())
+        assertEquals(4, c.await().size)
+        // One just finished is handed out again rather than walking the folder once more.
+        LocalMusic.tracks(context, settings())
+        assertEquals(1, MusicFolder.scansStarted.get() - before)
+    }
+
+    @Test fun aCallerGivingUpDoesntThrowAwayTheTagsRead() = runBlocking {
+        lasting("Music/Rock/song.mp3", 200_000)
+        val before = MusicFolder.scansStarted.get()
+        // A search's read, cut short by the next letter typed.
+        val search = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) { LocalMusic.tracks(context, settings()) }
+        search.cancel()
+        // The scan went on: the next caller gets it, and every file's tags were saved.
+        assertEquals(4, LocalMusic.tracks(context, settings()).size)
+        assertEquals(1, MusicFolder.scansStarted.get() - before)
+        val saved = File(context.filesDir, "music-folder-tags.json").readText()
+        listOf("song.mp3", "take.wav", "intro.ogg", "Track%20two.m4a").forEach { name ->
+            assertTrue(name, saved.contains(name))
+        }
+        assertTrue(saved.contains("200000"))
+    }
+
+    @Test fun aFolderAndroidWontLetTheAppKeepIsntSaved() {
+        val refusing = object : android.content.ContextWrapper(context) {
+            val resolver = object : android.content.ContentResolver(context) {
+                override fun takePersistableUriPermission(uri: android.net.Uri, modeFlags: Int) = throw SecurityException("no grant")
+            }
+            override fun getContentResolver() = resolver
+        }
+        assertFalse(MusicFolder.use(refusing, tree))
+        assertNull(AppSettings.library.value.localTree)
+    }
+
+    @Test fun aFolderKeptIsSavedAndReadable() {
+        assertTrue(MusicFolder.use(context, tree))
+        assertEquals(tree.toString(), AppSettings.library.value.localTree)
+        assertTrue(LocalMusic.canRead(context, AppSettings.library.value))
     }
 
     @Test fun aFolderNeverAllowedIsntReadable() {
@@ -106,7 +175,7 @@ class MusicFolderTest {
                 Row("Music/Track two.m4a", "Track two.m4a", "audio/mp4"),
                 Row("Music/intro.ogg", "intro.ogg", "application/octet-stream"),
             ),
-            "Music/Rock" to listOf(Row("Music/Rock/song.mp3", "song.mp3", "audio/mpeg")),
+            "Music/Rock" to listOf(Row("Music/Rock/song.mp3", "song.mp3", "audio/mpeg"), Row("Music/Rock/take.wav", "take.wav", "audio/x-wav")),
             "Music/.thumbnails" to listOf(Row("Music/.thumbnails/x.mp3", "x.mp3", "audio/mpeg")),
         )
 

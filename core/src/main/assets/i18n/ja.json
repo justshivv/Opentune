@@ -3760,5 +3760,7 @@
 "Choose a folder": "フォルダを選択",
 "Choose a folder… · NepTune reads only that folder and its subfolders": "フォルダを選択… · NepTune はそのフォルダとサブフォルダだけを読み込みます",
 "{0} · The folder you picked": "{0} · 選択したフォルダ",
-"Picked folder": "選択したフォルダ"
+"Picked folder": "選択したフォルダ",
+"NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune はそのフォルダへのアクセスを保持できませんでした。もう一度選ぶか、別のフォルダを選んでください。",
+"Reading your songs… {0} of {1}": "曲を読み込み中… {0} / {1}"
 }

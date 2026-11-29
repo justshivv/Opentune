@@ -123,6 +123,7 @@ fun LocalMusicScreen(contentPadding: PaddingValues, actions: SongActions, onBack
     var songs by remember { mutableStateOf<List<Song>?>(null) }
     var dated by remember { mutableStateOf<List<Pair<Song, Long>>>(emptyList()) }
     var heroSong by remember { mutableStateOf<Song?>(null) }
+    val readingTags by com.opentune.data.local.MusicFolder.progress.collectAsState()
     LaunchedEffect(granted, library.localTree, library.localFolder, library.filterNonMusic) {
         if (granted) {
             val loaded = runCatching { LocalMusic.tracksDated(context, library) }.getOrDefault(emptyList())
@@ -256,6 +257,17 @@ fun LocalMusicScreen(contentPadding: PaddingValues, actions: SongActions, onBack
                             }
                             songs == null -> {
                                 item { LocalMusicSkeleton(band, listState) }
+                                // A picked folder's first read opens every new file for its tags: say how far it is.
+                                readingTags?.let { p ->
+                                    item(key = "local-reading") {
+                                        Text(
+                                            com.opentune.i18n.Tr.f("Reading your songs… {0} of {1}", p.done, p.total),
+                                            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                                 items(8) { SongRowPlaceholder() }
                             }
                             else -> {
