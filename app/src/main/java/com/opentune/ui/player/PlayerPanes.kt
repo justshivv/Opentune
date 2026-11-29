@@ -20,6 +20,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -164,6 +165,50 @@ fun QueuePane(
     var settlingKey by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
     val canDrag = !shuffle
+    // The held row passes over whole rows as its offset grows: each one it passes trades places with it.
+    fun stepThrough(index: Int) {
+        val at = order.indexOf(index)
+        if (at < 0) return
+        val steps = (dragOffset / rowPx).roundToInt()
+        val target = (at + steps).coerceIn(0, order.lastIndex)
+        if (target != at) {
+            order.add(target, order.removeAt(at))
+            dragOffset -= (target - at) * rowPx
+            haptics.tick()
+        }
+    }
+    // A row held near the top or bottom of a long queue scrolls the list, faster the closer it
+    // is to the edge. The row moves with the content as it scrolls, so it is carried back by the
+    // same amount and stays under the finger, passing rows as the list goes by beneath it.
+    val edgePx = with(LocalDensity.current) { QUEUE_ROW.toPx() * 1.2f }
+    val maxSpeed = with(LocalDensity.current) { 1400.dp.toPx() }
+    LaunchedEffect(dragging) {
+        val held = dragging ?: return@LaunchedEffect
+        val key = "q" + rowKeys.getOrElse(held) { "$held" }
+        var last = 0L
+        while (dragging == held) {
+            val now = androidx.compose.runtime.withFrameNanos { it }
+            val dt = if (last == 0L) 0f else ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
+            last = now
+            val info = list.layoutInfo
+            val row = info.visibleItemsInfo.firstOrNull { it.key == key } ?: continue
+            val top = row.offset + dragOffset
+            val bottom = top + row.size
+            val start = info.viewportStartOffset.toFloat()
+            val end = info.viewportEndOffset.toFloat()
+            val speed = when {
+                top < start + edgePx -> -maxSpeed * ((start + edgePx - top) / edgePx).coerceIn(0f, 1f)
+                bottom > end - edgePx -> maxSpeed * ((bottom - (end - edgePx)) / edgePx).coerceIn(0f, 1f)
+                else -> 0f
+            }
+            if (speed == 0f || dt == 0f) continue
+            val moved = list.scrollBy(speed * dt)
+            if (moved != 0f) {
+                dragOffset += moved
+                stepThrough(held)
+            }
+        }
+    }
 
     // The songs already played (before the current one in the queue, and not still to come),
     // folded away under one row: open it to see them, tap one to play it again.
@@ -295,14 +340,7 @@ fun QueuePane(
                             ) { change, amount ->
                                 change.consume()
                                 dragOffset += amount.y
-                                val at = order.indexOf(index)
-                                val steps = (dragOffset / rowPx).roundToInt()
-                                val target = (at + steps).coerceIn(0, order.lastIndex)
-                                if (target != at) {
-                                    order.add(target, order.removeAt(at))
-                                    dragOffset -= (target - at) * rowPx
-                                    haptics.tick()
-                                }
+                                stepThrough(index)
                             }
                         },
                     ),
