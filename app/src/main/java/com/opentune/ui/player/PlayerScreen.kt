@@ -26,6 +26,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -2768,10 +2769,7 @@ private fun RowScope.TitleRow(
             else -> null
         }
         val titleTap = Modifier.fillMaxWidth().then(
-            if (openAlbum != null) Modifier.clickable(
-                onClickLabel = if (songSheet != null) "Song info" else "Open album",
-                onClick = openAlbum
-            ) else Modifier
+            if (openAlbum != null) Modifier.quietTap(if (songSheet != null) "Song info" else "Open album", openAlbum) else Modifier
         )
         if (wrapTitle) Text(
             song.title,
@@ -2795,7 +2793,7 @@ private fun RowScope.TitleRow(
         )
         // Each artist's name opens their own page; in the player, the whole line opens the song sheet.
         val named = menu?.viewArtistNamed?.takeIf { !song.videoId.startsWith("local:") && songSheet == null }
-        val sheetTap = if (songSheet != null) Modifier.clickable(onClickLabel = "Song info", onClick = songSheet) else Modifier
+        val sheetTap = if (songSheet != null) Modifier.quietTap("Song info", songSheet) else Modifier
         if (poster && !compact) {
             // In capitals; a tapped name is matched back to how the song spells it.
             com.opentune.ui.components.ArtistLinks(
@@ -3464,3 +3462,17 @@ internal class PaneFlight {
 /** A recomposition scope of its own for [content], so what it reads rebuilds it alone. */
 @Composable
 private fun FlightScope(content: @Composable () -> Unit) = content()
+
+/**
+ * A tap on a line of text (the player's title and artists): it dims a little while pressed
+ * instead of drawing the grey ripple box, which sat over the words like a highlight.
+ */
+@Composable
+private fun Modifier.quietTap(label: String, onClick: () -> Unit): Modifier {
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val dim by androidx.compose.animation.core.animateFloatAsState(if (pressed) 0.55f else 1f, tween(if (pressed) 60 else 220), label = "tapDim")
+    return this
+        .graphicsLayer { alpha = dim }
+        .clickable(interactionSource = source, indication = null, onClickLabel = label, onClick = onClick)
+}
