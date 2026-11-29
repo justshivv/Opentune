@@ -2949,6 +2949,8 @@
 "What's this song?": "Що це за пісня?",
 "Loops Apple Music's moving covers in the player": "Зациклює рухомі обкладинки Apple Music у плеєрі",
 "Plays the logo dive when the app starts": "Відтворює занурення логотипа під час запуску застосунку",
+"Liquid song start": "Рідкий старт треку",
+"A tapped song's cover flips into a disc, drops into the mini player and fills the player through a drop of glass": "Обкладинка вибраного треку перевертається в диск, падає в мініплеєр і наповнює плеєр крізь краплю скла",
 "Loops the song's Spotify Canvas behind the player": "Зациклює Spotify Canvas пісні за плеєром",
 "When a song plays lossless, a glowing beam runs round the quality pill. Words in synced lyrics no longer jump twice.": "Коли пісня грає без втрат, навколо значка якості біжить сяйливий промінь. Слова в синхронізованому тексті більше не стрибають двічі.",
 "Uses YouTube on mobile data, even with Lossless on": "Використовує YouTube через мобільні дані, навіть з увімкненим Lossless",

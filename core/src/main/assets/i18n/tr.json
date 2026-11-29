@@ -2938,6 +2938,8 @@
 "What's this song?": "Bu şarkı ne?",
 "Loops Apple Music's moving covers in the player": "Apple Music'in hareketli kapaklarını oynatıcıda döngüler",
 "Plays the logo dive when the app starts": "Uygulama başladığında logo dalışını oynatır",
+"Liquid song start": "Akışkan şarkı başlangıcı",
+"A tapped song's cover flips into a disc, drops into the mini player and fills the player through a drop of glass": "Dokunulan şarkının kapağı bir diske dönüşür, mini oynatıcıya düşer ve bir cam damlasından geçerek oynatıcıyı doldurur",
 "Loops the song's Spotify Canvas behind the player": "Şarkının Spotify Canvas'ını oynatıcının arkasında döngüler",
 "When a song plays lossless, a glowing beam runs round the quality pill. Words in synced lyrics no longer jump twice.": "Bir şarkı kayıpsız çaldığında, kalite etiketinin çevresinde parlayan bir ışık dolaşır. Senkronize sözlerdeki kelimeler artık iki kez zıplamıyor.",
 "Uses YouTube on mobile data, even with Lossless on": "Lossless açıkken bile mobil veride YouTube'u kullanır",
