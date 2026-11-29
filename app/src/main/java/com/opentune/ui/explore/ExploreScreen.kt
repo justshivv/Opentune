@@ -208,7 +208,7 @@ private fun ArtistPill(artist: ExploreFeed.Artist, onClick: () -> Unit) {
     Row(
         Modifier
             .height(46.dp)
-            .pressable(onClick)
+            .pressable(onClick, shape = RoundedCornerShape(23.dp))
             .clip(RoundedCornerShape(23.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(start = 5.dp, end = 16.dp),
@@ -258,7 +258,7 @@ private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun BoardCard(tile: ExploreFeed.Tile.Item, onClick: () -> Unit) {
     val item = tile.item
-    Column(Modifier.fillMaxWidth().pressable(onClick, pressedScale = 0.97f)) {
+    Column(Modifier.fillMaxWidth().pressable(onClick, shape = RoundedCornerShape(22.dp))) {
         Box {
             Artwork(
                 item.thumbnailUrl.artworkAt(CARD_ART_PX),
@@ -337,7 +337,7 @@ private fun MoodTile(mood: MoodGenre, height: androidx.compose.ui.unit.Dp = 104.
         Modifier
             .fillMaxWidth()
             .height(height)
-            .pressable(onClick, pressedScale = 0.97f)
+            .pressable(onClick, shape = RoundedCornerShape(22.dp))
             .clip(RoundedCornerShape(22.dp))
             .background(colour),
     ) {

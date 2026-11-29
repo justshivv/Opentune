@@ -1,5 +1,6 @@
 package com.opentune.ui.settings
 
+import com.opentune.ui.theme.tabular
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -165,7 +166,7 @@ fun EqualizerScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 ) {
                     shown.forEachIndexed { i, gain ->
                         Column(Modifier.width(46.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(formatDb(eq.bands[i]), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(formatDb(eq.bands[i]), style = MaterialTheme.typography.labelSmall.tabular, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Fader(
                                 value = gain,
                                 enabled = eq.enabled,

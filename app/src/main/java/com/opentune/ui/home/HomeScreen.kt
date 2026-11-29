@@ -117,6 +117,7 @@ fun HomeScreen(
     val platform = "android"
     val runtime by com.opentune.data.config.RemoteConfig.state.collectAsState()
     val closedBanners by com.opentune.data.config.HomeDismissals.banners.collectAsState()
+    val festival = rememberFestivalPrompt()
     val closedPlaylists by com.opentune.data.config.HomeDismissals.playlists.collectAsState()
     val playback by AppSettings.playback.collectAsState()
     val loader = rememberLoader(homeCacheKey(playback.recommender)) { MusicRepository.home() }
@@ -432,10 +433,12 @@ fun HomeScreen(
                 }
             }
             if (ui.homeStreaks && badges.isNotEmpty()) item(key = "streaks") { StreakPills(badges) }
-            item(key = "festival") { FestivalCard() }
-            itemsIndexed(runtime.banners.filter { platform in it.platforms && it.id !in closedBanners }, key = { _, banner -> "remote-banner:${banner.id}" }) { _, banner ->
-                RemoteBannerCard(banner)
-            }
+            // One card at a time above the music, so it starts on the first screen: the festival
+            // corner first, then the dashboard's banners (Discord's last), once the corner is known empty.
+            item(key = "festival") { FestivalCard(festival) }
+            val banner = if (festival.showing || !festival.loaded) null
+                else homeBanner(runtime.banners.filter { platform in it.platforms && it.id !in closedBanners }, runtime.discord)
+            if (banner != null) item(key = "remote-banner:${banner.id}") { RemoteBannerCard(banner) }
             // Home's top stays put: Speed dial, the daylist, Quick picks. Under it, the rows made
             // for you and YouTube Music's shelves in an order of their own (see HomeLayout).
             if ("speed-dial" in on && ui.speedDial && speedDial.size >= SPEED_DIAL_MIN) item(key = "speed-dial") {

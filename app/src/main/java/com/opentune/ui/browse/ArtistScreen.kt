@@ -490,7 +490,7 @@ private fun HeroButtons(browseId: String, page: ArtistPage?, actions: SongAction
                 .background(colors.onSurface)
                 .then(
                     if (enabled) {
-                        Modifier.pressable({
+                        Modifier.pressable(shape = CircleShape, onClick = {
                             haptics.pattern(Haptics.Pattern.PLAY)
                             actions.playAll(songs, 0, false, name)
                         })

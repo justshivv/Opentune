@@ -208,13 +208,14 @@ private fun Notice(text: String, isError: Boolean = false, working: Boolean = fa
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp))
             .background(if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(14.dp),
+            // The close button's 40dp hit area reaches into the right padding, so its cross sits where it did.
+            .padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = if (onDismiss != null) 4.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (working) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp).also { Spacer(Modifier.width(12.dp)) }
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
             color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface)
-        if (onDismiss != null) Icon(ImageVector.vectorResource(AppIcons.Close), "Dismiss", Modifier.size(20.dp).clickable(onClick = onDismiss))
+        if (onDismiss != null) Icon(ImageVector.vectorResource(AppIcons.Close), "Dismiss", Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onDismiss).padding(10.dp))
     }
 }
 

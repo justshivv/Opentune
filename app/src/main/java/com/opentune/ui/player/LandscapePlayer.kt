@@ -1,5 +1,6 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.tabular
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -422,7 +423,7 @@ private fun TimeBar(position: () -> Long, durationMs: Long, onSeek: (Long) -> Un
     fun fraction(): Float = drag ?: if (durationMs > 0) (now().toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val shownMs by remember(durationMs) { derivedStateOf { (fraction() * durationMs).toLong() / 1000 * 1000 } }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(formatTime(shownMs), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+        Text(formatTime(shownMs), style = MaterialTheme.typography.labelLarge.tabular, color = scheme.primary)
         Box(
             Modifier
                 .weight(1f)
@@ -445,7 +446,7 @@ private fun TimeBar(position: () -> Long, durationMs: Long, onSeek: (Long) -> Un
                     drawRoundRect(scheme.onSurface.copy(alpha = 0.85f), Offset(0f, top), Size(size.width * fraction(), h), CornerRadius(h / 2f))
                 },
         )
-        Text("-" + formatTime((durationMs - shownMs).coerceAtLeast(0)), style = MaterialTheme.typography.labelLarge, color = scheme.primary)
+        Text("-" + formatTime((durationMs - shownMs).coerceAtLeast(0)), style = MaterialTheme.typography.labelLarge.tabular, color = scheme.primary)
     }
 }
 

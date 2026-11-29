@@ -127,7 +127,8 @@ fun Artwork(
             Icon(
                 placeholder,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                // In the accent, so a missing cover reads as a cover still to come, not a grey gap.
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
                 modifier = Modifier.fillMaxSize(0.4f),
             )
         }
