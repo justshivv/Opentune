@@ -27,11 +27,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -143,7 +138,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -582,7 +576,11 @@ fun PlayerLayout(
     // the player parked part-way down after a short pull.
     var dragOffset by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var settling by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val fingerSpeed = remember { FingerSpeed() }
+    val swipe = remember { PlayerSwipe() }
+    // Where the swipe started, and the player's parts by name, for its log line.
+    val swipeFrom = remember { arrayOf(androidx.compose.ui.geometry.Offset.Zero) }
+    val swipeRegions = remember { SwipeRegions() }
+    val densityValue = LocalDensity.current.density
     val covering by rememberUpdatedState(onCovering)
     LaunchedEffect(Unit) {
         snapshotFlow { dragOffset == 0f }.distinctUntilChanged().collect { covering(it) }
@@ -998,6 +996,197 @@ fun PlayerLayout(
         DisposableEffect(Unit) {
             onDispose { ScreenHolds.set(lyricsView, "lyrics", false) }
         }
+        // The swipe on the player (see PlayerSwipe): its steps, its start and its end, set afresh
+        // on each composition, as the drag's own callbacks were.
+        // The part of the player at a point in it, by name, for the log line.
+        val swipeRegionAt: (androidx.compose.ui.geometry.Offset) -> String = { at ->
+            playerCoords?.takeIf { it.isAttached }?.localToRoot(at)?.let(swipeRegions::at) ?: "background"
+        }
+        val swipeBy: (Float) -> Unit = { delta ->
+            var d = delta
+            // Back down after a swipe up: the cover comes back with the finger first.
+            if (upPull < 0f && d > 0f) {
+                val back = minOf(d, -upPull)
+                upPull += back
+                d -= back
+            }
+            // Controls away over a Canvas: a short swipe up only brings them back.
+            if (revealing && d < 0f && dragOffset == 0f) {
+                revealRun += d
+                if (revealRun <= -swipePx) { touchedAt = System.currentTimeMillis(); revealing = false }
+            }
+            // Upward, with the card at rest: a swipe up on the cover, counted on its own.
+            if (d < 0f && dragOffset == 0f) {
+                if (upAllowed) upPull += d; d = 0f
+            }
+            dragOffset = (dragOffset + d).coerceAtLeast(0f)
+            // The card shrinks toward the mini player under the finger.
+            if (com.opentune.ui.components.PlayerMorph.sheetMorph) com.opentune.ui.components.PlayerMorph.sheetDrag =
+                dragOffset
+            // The swipe has turned into a close: end the follow now,
+            // not at release, so the close runs on the plain state
+            // and the flight stops holding the cover and the lists
+            // where the swipe left them.
+            if (dragOffset > 0f && flight.following) flight.end()
+            followUp()
+            // When the cover itself can't fly with the finger, the whole cover page
+            // lifts with it instead, so a swipe up always moves something.
+            if (pane == Pane.COVER && style != PlayerStyle.LYRICS_FIRST && !flight.following) {
+                coverLift = (-upPull / liftTravel).coerceIn(0f, 1f)
+            }
+        }
+        val swipeStart: (androidx.compose.ui.geometry.Offset) -> Unit = { at ->
+            swipeFrom[0] = at
+            // Started below the title (on the controls): no swipe up there. Wherever the
+            // title is, measured on the cover; in other layouts it isn't, and any place does.
+            val title = bigTitle
+            val top = playerCoords?.takeIf { it.isAttached }?.positionInRoot()?.y
+            upAllowed = pane != Pane.COVER || title == null || top == null || at.y <= title.bottom - top
+            // With the controls away over a Canvas the swipe brings them back, and the
+            // rest of it doesn't go on to the lyrics or queue.
+            revealing = controlsAway && pane == Pane.COVER
+            revealRun = 0f
+            if (revealing) upAllowed = false
+            settling?.cancel()
+            coverSettle?.cancel()
+            liftSettle?.cancel()
+            upPull = when {
+                flight.following -> -flight.pull * flight.travel
+                pane == Pane.COVER && coverLift > 0f -> -coverLift * liftTravel
+                else -> 0f
+            }
+        }
+        val swipeStop: (SwipeEnd) -> Unit = { end ->
+            val velocity = end.velocity
+            val speed = maxOf(end.velocity, end.finger)
+            val rule = closeRule(dragOffset, speed, dismissPx, densityValue)
+            // For "Copy log": every swipe down's end, and what came of it.
+            fun logSwipe(result: String) {
+                if (dragOffset <= 0f && rule == CloseRule.NONE) return
+                com.opentune.data.DebugLog.d(
+                    SWIPE_LOG_TAG,
+                    swipeLogLine(swipeRegionAt(swipeFrom[0]), pane.name.lowercase(), end.early, dragOffset, end.ms, end, rule, result, densityValue),
+                )
+            }
+            // Up a little, then down in the same swipe: the up part came undone on the way
+            // down, so its cover is put back at once, and the card settles or closes below
+            // as any pull down does. Settling only the cover had left the card shrunk, stuck.
+            if (dragOffset > 0f && (flight.following || coverLift > 0f)) {
+                if (flight.following) flight.end()
+                liftSettle?.cancel()
+                coverLift = 0f
+                upPull = 0f
+            }
+            if (pane == Pane.COVER && style != PlayerStyle.LYRICS_FIRST && dragOffset == 0f && (upPull < -upPx || velocity < -1_500f || flight.pull > 0.3f)) {
+                // Swiped up on the cover: it goes back up into the lyrics or queue header.
+                // A lifted cover page keeps rising at the finger's speed as it leaves,
+                // so nothing stops or jumps back at the moment of letting go.
+                val lifted = coverLift > 0f
+                collapseCover(fly = !lifted)
+                if (lifted) liftSettle = scope.launch {
+                    androidx.compose.animation.core.animate(
+                        coverLift,
+                        1f,
+                        -velocity / liftTravel,
+                        spring(dampingRatio = 1f, stiffness = 420f)
+                    ) { v, _ ->
+                        coverLift = v.coerceIn(0f, 1f)
+                    }
+                }
+                upPull = 0f
+            } else if (coverLift > 0f && dragOffset == 0f) {
+                // Short of it: the cover page settles back down.
+                liftSettle = scope.launch {
+                    androidx.compose.animation.core.animate(
+                        coverLift,
+                        0f,
+                        -velocity / liftTravel,
+                        spring(dampingRatio = 0.85f, stiffness = 500f)
+                    ) { v, _ ->
+                        coverLift = v.coerceIn(0f, 1f)
+                    }
+                }
+                upPull = 0f
+            } else if (flight.following && dragOffset == 0f) {
+                // Short of it: the cover settles back into its place.
+                coverSettle = scope.launch {
+                    androidx.compose.animation.core.animate(
+                        flight.pull,
+                        0f,
+                        -velocity / flight.travel,
+                        spring(dampingRatio = 0.85f, stiffness = 500f)
+                    ) { v, _ ->
+                        flight.pull = v.coerceIn(0f, 1f)
+                    }
+                    flight.end()
+                }
+                upPull = 0f
+            } else if (rule != CloseRule.NONE) {
+                logSwipe("closed")
+                // Closing from a list: the player goes back to its cover
+                // first, so the shrink starts from the cover page and the
+                // player reopens whole — not with the list's header, its
+                // cover and info, left stuck at the top.
+                if (pane != Pane.COVER) {
+                    liftSettle?.cancel()
+                    coverSettle?.cancel()
+                    coverLift = 0f
+                    upPull = 0f
+                    paneName = Pane.COVER.name
+                    returnPane = null
+                }
+                val size = playerCoords?.takeIf { it.isAttached }?.size
+                if (com.opentune.ui.components.PlayerMorph.sheetMorph && size != null) {
+                    // The card is already part of the way to the mini player, under
+                    // the finger; the shrink carries on from there at the finger's speed.
+                    val travel = (com.opentune.ui.components.PlayerMorph.miniBar?.top
+                        ?: size.height * 0.85f).coerceAtLeast(1f)
+                    com.opentune.ui.components.PlayerMorph.sheetFling =
+                        -speed.coerceAtLeast(0f) / travel
+                    dragOffset = 0f
+                }
+                // Otherwise leave the card as it is: the exit slide carries it away from here.
+                actions.collapse()
+            } else {
+                logSwipe("stayed")
+                settling = scope.launch {
+                    androidx.compose.animation.core.animate(
+                        dragOffset,
+                        0f,
+                        velocity,
+                        spring(dampingRatio = 0.82f, stiffness = 420f)
+                    ) { v, _ ->
+                        dragOffset = v.coerceAtLeast(0f)
+                        if (com.opentune.ui.components.PlayerMorph.sheetMorph) com.opentune.ui.components.PlayerMorph.sheetDrag =
+                            dragOffset
+                    }
+                    dragOffset = 0f
+                    com.opentune.ui.components.PlayerMorph.sheetDrag = 0f
+                }
+            }
+        }
+        androidx.compose.runtime.SideEffect {
+            swipe.onDelta = swipeBy
+            swipe.onStart = swipeStart
+            swipe.onStop = swipeStop
+            // Taken first wherever no list is under the finger: anywhere on the cover page (but
+            // the lyrics-first layout's, which is a list), and around the lists elsewhere.
+            swipe.earlyAt = { at ->
+                val listsUp = pane != Pane.COVER || style == PlayerStyle.LYRICS_FIRST
+                when {
+                    !listsUp -> true
+                    landscape -> false
+                    else -> {
+                        val root = playerCoords?.takeIf { it.isAttached }?.localToRoot(at)
+                        val lists = paneCoords?.takeIf { it.isAttached }?.boundsInRoot()
+                        root != null && lists != null && !lists.contains(root)
+                    }
+                }
+            }
+            swipe.onTaken = { at, moved ->
+                com.opentune.data.DebugLog.d(SWIPE_LOG_TAG, takenLogLine(swipeRegionAt(at), pane.name.lowercase(), moved, densityValue))
+            }
+        }
         Box(
             Modifier
                 .fillMaxSize()
@@ -1016,162 +1205,7 @@ fun PlayerLayout(
                     shape = RoundedCornerShape(40.dp * p)
                     clip = p > 0f
                 }
-                .then(if (docked) Modifier else Modifier.fingerSpeed(fingerSpeed))
-                .draggable(
-                    orientation = Orientation.Vertical,
-                    enabled = !docked,
-                    state = rememberDraggableState { delta ->
-                        // Back down after a swipe up: the cover comes back with the finger first.
-                        var d = delta
-                        // Back down after a swipe up: the cover comes back with the finger first.
-                        if (upPull < 0f && d > 0f) {
-                            val back = minOf(d, -upPull)
-                            upPull += back
-                            d -= back
-                        }
-                        // Controls away over a Canvas: a short swipe up only brings them back.
-                        if (revealing && d < 0f && dragOffset == 0f) {
-                            revealRun += d
-                            if (revealRun <= -swipePx) { touchedAt = System.currentTimeMillis(); revealing = false }
-                        }
-                        // Upward, with the card at rest: a swipe up on the cover, counted on its own.
-                        if (d < 0f && dragOffset == 0f) {
-                            if (upAllowed) upPull += d; d = 0f
-                        }
-                        dragOffset = (dragOffset + d).coerceAtLeast(0f)
-                        // The card shrinks toward the mini player under the finger.
-                        if (com.opentune.ui.components.PlayerMorph.sheetMorph) com.opentune.ui.components.PlayerMorph.sheetDrag =
-                            dragOffset
-                        // The swipe has turned into a close: end the follow now,
-                        // not at release, so the close runs on the plain state
-                        // and the flight stops holding the cover and the lists
-                        // where the swipe left them.
-                        if (dragOffset > 0f && flight.following) flight.end()
-                        followUp()
-                        // When the cover itself can't fly with the finger, the whole cover page
-                        // lifts with it instead, so a swipe up always moves something.
-                        if (pane == Pane.COVER && style != PlayerStyle.LYRICS_FIRST && !flight.following) {
-                            coverLift = (-upPull / liftTravel).coerceIn(0f, 1f)
-                        }
-                    },
-                    // A finger landing on the card mid-spring takes hold of it where it is.
-                    onDragStarted = { at ->
-                        // Started below the title (on the controls): no swipe up there. Wherever the
-                        // title is, measured on the cover; in other layouts it isn't, and any place does.
-                        val title = bigTitle
-                        val top = playerCoords?.takeIf { it.isAttached }?.positionInRoot()?.y
-                        upAllowed = pane != Pane.COVER || title == null || top == null || at.y <= title.bottom - top
-                        // With the controls away over a Canvas the swipe brings them back, and the
-                        // rest of it doesn't go on to the lyrics or queue.
-                        revealing = controlsAway && pane == Pane.COVER
-                        revealRun = 0f
-                        if (revealing) upAllowed = false
-                        settling?.cancel()
-                        coverSettle?.cancel()
-                        liftSettle?.cancel()
-                        upPull = when {
-                            flight.following -> -flight.pull * flight.travel
-                            pane == Pane.COVER && coverLift > 0f -> -coverLift * liftTravel
-                            else -> 0f
-                        }
-                    },
-                    onDragStopped = { velocity ->
-                        // Up a little, then down in the same swipe: the up part came undone on the way
-                        // down, so its cover is put back at once, and the card settles or closes below
-                        // as any pull down does. Settling only the cover had left the card shrunk, stuck.
-                        if (dragOffset > 0f && (flight.following || coverLift > 0f)) {
-                            if (flight.following) flight.end()
-                            liftSettle?.cancel()
-                            coverLift = 0f
-                            upPull = 0f
-                        }
-                        if (pane == Pane.COVER && style != PlayerStyle.LYRICS_FIRST && dragOffset == 0f && (upPull < -upPx || velocity < -1_500f || flight.pull > 0.3f)) {
-                            // Swiped up on the cover: it goes back up into the lyrics or queue header.
-                            // A lifted cover page keeps rising at the finger's speed as it leaves,
-                            // so nothing stops or jumps back at the moment of letting go.
-                            val lifted = coverLift > 0f
-                            collapseCover(fly = !lifted)
-                            if (lifted) liftSettle = scope.launch {
-                                androidx.compose.animation.core.animate(
-                                    coverLift,
-                                    1f,
-                                    -velocity / liftTravel,
-                                    spring(dampingRatio = 1f, stiffness = 420f)
-                                ) { v, _ ->
-                                    coverLift = v.coerceIn(0f, 1f)
-                                }
-                            }
-                            upPull = 0f
-                        } else if (coverLift > 0f && dragOffset == 0f) {
-                            // Short of it: the cover page settles back down.
-                            liftSettle = scope.launch {
-                                androidx.compose.animation.core.animate(
-                                    coverLift,
-                                    0f,
-                                    -velocity / liftTravel,
-                                    spring(dampingRatio = 0.85f, stiffness = 500f)
-                                ) { v, _ ->
-                                    coverLift = v.coerceIn(0f, 1f)
-                                }
-                            }
-                            upPull = 0f
-                        } else if (flight.following && dragOffset == 0f) {
-                            // Short of it: the cover settles back into its place.
-                            coverSettle = scope.launch {
-                                androidx.compose.animation.core.animate(
-                                    flight.pull,
-                                    0f,
-                                    -velocity / flight.travel,
-                                    spring(dampingRatio = 0.85f, stiffness = 500f)
-                                ) { v, _ ->
-                                    flight.pull = v.coerceIn(0f, 1f)
-                                }
-                                flight.end()
-                            }
-                            upPull = 0f
-                        } else if (dragOffset > dismissPx || maxOf(velocity, fingerSpeed.velocity()) > 2_000f) {
-                            // Closing from a list: the player goes back to its cover
-                            // first, so the shrink starts from the cover page and the
-                            // player reopens whole — not with the list's header, its
-                            // cover and info, left stuck at the top.
-                            if (pane != Pane.COVER) {
-                                liftSettle?.cancel()
-                                coverSettle?.cancel()
-                                coverLift = 0f
-                                upPull = 0f
-                                paneName = Pane.COVER.name
-                                returnPane = null
-                            }
-                            val size = playerCoords?.takeIf { it.isAttached }?.size
-                            if (com.opentune.ui.components.PlayerMorph.sheetMorph && size != null) {
-                                // The card is already part of the way to the mini player, under
-                                // the finger; the shrink carries on from there at the finger's speed.
-                                val travel = (com.opentune.ui.components.PlayerMorph.miniBar?.top
-                                    ?: size.height * 0.85f).coerceAtLeast(1f)
-                                com.opentune.ui.components.PlayerMorph.sheetFling =
-                                    -maxOf(velocity, fingerSpeed.velocity()).coerceAtLeast(0f) / travel
-                                dragOffset = 0f
-                            }
-                            // Otherwise leave the card as it is: the exit slide carries it away from here.
-                            actions.collapse()
-                        } else {
-                            settling = scope.launch {
-                                androidx.compose.animation.core.animate(
-                                    dragOffset,
-                                    0f,
-                                    velocity,
-                                    spring(dampingRatio = 0.82f, stiffness = 420f)
-                                ) { v, _ ->
-                                    dragOffset = v.coerceAtLeast(0f)
-                                    if (com.opentune.ui.components.PlayerMorph.sheetMorph) com.opentune.ui.components.PlayerMorph.sheetDrag =
-                                        dragOffset
-                                }
-                                dragOffset = 0f
-                                com.opentune.ui.components.PlayerMorph.sheetDrag = 0f
-                            }
-                        }
-                    },
-                )
+                .playerSwipe(swipe, enabled = !docked)
                 .onGloballyPositioned { playerCoords = it },
         ) {
             // The backdrop is the layer the player's Liquid Glass bends.
@@ -1503,7 +1537,8 @@ fun PlayerLayout(
                                 Box(
                                     Modifier.weight(1f).fillMaxWidth()
                                         .then(if (docked) Modifier.fitSquare() else Modifier)
-                                        .tipAnchor(playerTip),
+                                        .tipAnchor(playerTip)
+                                        .swipeRegion(swipeRegions, "cover"),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     // The cover region's place in the edge-to-edge layout: where the backdrop's
@@ -1669,6 +1704,7 @@ fun PlayerLayout(
                                             state.videoMode,
                                             actions.setVideoMode,
                                             Modifier.align(Alignment.Center)
+                                                .swipeRegion(swipeRegions, "song/video toggle")
                                                 .onGloballyPositioned {
                                                     // Its place at rest, for the flight overlay to draw
                                                     // it over the flying cover: captured only while it
@@ -1692,6 +1728,7 @@ fun PlayerLayout(
                                     onLike = { LibraryStore.setLiked(current, !isLiked) },
                                     onMore = { showMenu = true },
                                     Modifier
+                                        .swipeRegion(swipeRegions, "title")
                                         .onGloballyPositioned {
                                             // During a return flight the title keeps reporting where it
                                             // lives now: the layout can have changed while a list was up
@@ -1884,6 +1921,7 @@ fun PlayerLayout(
                     // Not clipped: a blurred lyric line spreads past the page's side margin.
                     Box(
                         Modifier.weight(1f).fillMaxWidth()
+                            .swipeRegion(swipeRegions, if (pane == Pane.COVER) "cover page" else pane.name.lowercase())
                             .onGloballyPositioned { paneCoords = it }) {
                         val switchDp = with(LocalDensity.current) { 26.dp.toPx() }
                         // The cover page: only while it's in sight, so its cover reports its own place.
@@ -2084,6 +2122,7 @@ fun PlayerLayout(
                                         buffered,
                                         state.durationMs,
                                         onSeek = actions.seekTo,
+                                        modifier = Modifier.swipeRegion(swipeRegions, "seek bar"),
                                         wavy = state.ui.wavySeekbar && !state.ui.reduceAnimation && !apple,
                                         playing = state.isPlaying,
                                         lyricAt = lyricAt,
@@ -2105,6 +2144,7 @@ fun PlayerLayout(
                                         }
                                     }
                                     PlayerControls(
+                                        modifier = Modifier.swipeRegion(swipeRegions, "transport buttons"),
                                         isPlaying = state.isPlaying,
                                         isBuffering = state.isBuffering,
                                         hasNext = state.hasNext,
@@ -2131,14 +2171,14 @@ fun PlayerLayout(
                                         } else null,
                                     )
                                     if (!state.ui.hideVolumeBar && !minimal && roomy) VolumeBar(
-                                        Modifier.padding(vertical = 4.dp)
+                                        Modifier.padding(vertical = 4.dp).swipeRegion(swipeRegions, "volume")
                                     )
                                 }
                             }
                             Spacer(Modifier.height(10.dp))
                             // The pill's segments are the queue capsule's width; on a screen too narrow
                             // for three of those between the Lyrics and Queue buttons, they narrow to fit.
-                            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().swipeRegion(swipeRegions, "bottom row")) {
                                 val segments = maxOf(
                                     3,
                                     listOf(
@@ -2451,6 +2491,7 @@ fun PlayerLayout(
                 val pillColour = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                 Column(
                     Modifier.fillMaxWidth()
+                        .swipeRegion(swipeRegions, "top bar")
                         .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
                         .padding(start = 24.dp, end = 24.dp, top = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -3358,59 +3399,6 @@ private const val COVER_LIFT_FADE = 0.55f
 
 /** Long enough for the cover page's exit to finish before its lift is put back. */
 private const val COVER_LIFT_RESET_MS = 600L
-
-/**
- * The finger's own speed along the player, from its steps (each measured in one frame of the
- * card, so the card's own motion between events isn't in it). The drag's velocity is measured in
- * the player card, which moves: it grows up under the finger while the player opens, and a quick
- * flick down then read as slow, or as upward, and the player settled back instead of closing.
- */
-internal class FingerSpeed {
-    private val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
-    private var y = 0f
-    private var lastMove = 0L
-
-    fun down(at: Long) {
-        tracker.resetTracking()
-        y = 0f
-        lastMove = at
-        tracker.addPosition(at, androidx.compose.ui.geometry.Offset.Zero)
-    }
-
-    fun move(at: Long, dy: Float) {
-        y += dy
-        lastMove = at
-        tracker.addPosition(at, androidx.compose.ui.geometry.Offset(0f, y))
-    }
-
-    /** Held still before lifting: no speed, as the platform's own tracker has it. */
-    fun up(at: Long) {
-        if (at - lastMove > 40L) tracker.resetTracking()
-    }
-
-    /** Px per second, down positive. */
-    fun velocity(): Float = tracker.calculateVelocity().y
-}
-
-/** Feeds [speed] from every touch here, seen first and never taken. */
-private fun Modifier.fingerSpeed(speed: FingerSpeed): Modifier = pointerInput(speed) {
-    awaitEachGesture {
-        val down = awaitFirstDown(
-            requireUnconsumed = false,
-            pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
-        )
-        speed.down(down.uptimeMillis)
-        while (true) {
-            val change = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                .changes.firstOrNull { it.id == down.id } ?: break
-            if (!change.pressed) {
-                speed.up(change.uptimeMillis)
-                break
-            }
-            speed.move(change.uptimeMillis, change.positionChangeIgnoreConsumed().y)
-        }
-    }
-}
 
 /** Is hit by every touch on it, and passes each on untouched. */
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.holdTouches() {

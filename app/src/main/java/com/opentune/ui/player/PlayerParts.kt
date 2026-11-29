@@ -860,7 +860,7 @@ fun ArtworkPane(
         modifier
             .fillMaxWidth()
             .pointerInput(Unit) {
-                detectHorizontalDragGestures(
+                detectSidewaysDrag(
                     onDragEnd = {
                         val dx = offsetX.value
                         when {
@@ -1233,7 +1233,7 @@ fun SeekBar(
                         }
                     }
                     .pointerInput(durationMs) {
-                        detectHorizontalDragGestures(
+                        detectSidewaysDrag(
                             onDragStart = { scrubStartY = it.y; dragFraction = (it.x / size.width).coerceIn(0f, 1f) },
                             onDragEnd = {
                                 dragFraction?.let { seekTo(it) }
@@ -1984,7 +1984,7 @@ internal fun OutputVolumeBar(receiver: com.opentune.cast.Receiver?, modifier: Mo
                 }
                 .pointerInput(max, receiver) { detectTapGestures { preview(it.x, size.width); commit() } }
                 .pointerInput(max, receiver) {
-                    detectHorizontalDragGestures(
+                    detectSidewaysDrag(
                         onDragStart = { dragging = true },
                         onDragEnd = { commit(); dragging = false },
                         onDragCancel = { dragging = false },
@@ -2023,7 +2023,7 @@ fun ArtworkSwipeArea(
     var dx by remember { mutableFloatStateOf(0f) }
     Box(
         if (!enabled) modifier else modifier.pointerInput(Unit) {
-            detectHorizontalDragGestures(
+            detectSidewaysDrag(
                 onDragStart = { dx = 0f },
                 onDragEnd = {
                     when {
