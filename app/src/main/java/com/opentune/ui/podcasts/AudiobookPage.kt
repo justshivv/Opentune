@@ -21,10 +21,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -159,8 +159,10 @@ private fun BookList(
                     fallbackCover = null,
                     band = band,
                     listState = listState,
-                    // No kind word in the Poster layout's counts: "7 CHAPTERS · 1 HR 12 MIN" says it, on one line.
+                    // No kind word in the Poster layout's counts, and plain words, not spaced capitals:
+                    // "7 chapters · 1 hr 12 min" reads as a fact about the book, on one line.
                     kind = null,
+                    countsInCaps = false,
                     buttons = {
                         AudiobookPlayRow(
                             resume = resume,
@@ -179,7 +181,7 @@ private fun BookList(
             return@ListPageList
         }
         page.description?.takeIf { it.isNotBlank() }?.let { text -> item(key = "about") { AboutBook(text) } }
-        item(key = "chapters") { SectionHeader("Chapters") }
+        item(key = "chapters") { ChaptersHeading() }
         val numbered = !chaptersCarryNumbers(page.chapters.map { it.title })
         itemsIndexed(page.chapters, key = { _, c -> c.id }) { i, c ->
             ChapterRow(
@@ -298,14 +300,38 @@ private fun AboutBook(text: String) {
             modifier = Modifier.padding(horizontal = 20.dp).then(if (still) Modifier else Modifier.animateContentSize()),
         )
         if (clipped || expanded) {
-            TextButton({ expanded = !expanded }, Modifier.padding(start = 8.dp)) {
-                Text(if (expanded) "Less" else "More", style = MaterialTheme.typography.labelLarge)
-            }
+            // In line with the words it opens, in their own ink a weight up: part of the text, not a loose link.
+            Text(
+                if (expanded) "Less" else "More",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .heightIn(min = 40.dp).padding(horizontal = 12.dp).wrapContentHeight(Alignment.CenterVertically),
+            )
         }
     }
 }
 
 private const val ABOUT_LINES = 3
+
+/**
+ * "Chapters" over the list: the app's section heading in the Classic layout. In the Poster
+ * layout the hero already closes on a hairline, so the heading is set plain, with no second
+ * rule and no spaced capitals stacked under the counts.
+ */
+@Composable
+private fun ChaptersHeading() {
+    if (!posterLayout()) { SectionHeader("Chapters"); return }
+    Text(
+        "Chapters",
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 6.dp),
+    )
+}
 
 /**
  * One chapter: its place in the book (left out where the chapters' own names carry their
@@ -339,14 +365,9 @@ private fun ChapterRow(position: Int, chapter: Audiobooks.Chapter, numbered: Boo
             if (leftAt != null) {
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (chapter.durationMs > 0) {
-                        LinearProgressIndicator(
-                            progress = { (leftAt.toFloat() / chapter.durationMs).coerceIn(0f, 1f) },
-                            modifier = Modifier.width(64.dp).height(4.dp),
-                            color = colors.primary,
-                            trackColor = colors.onSurface.copy(alpha = 0.14f),
-                            drawStopIndicator = {},
-                        )
-                        Spacer(Modifier.width(8.dp))
+                        // One continuous bar, as episode rows and the player draw how far it got.
+                        ListenBar((leftAt.toFloat() / chapter.durationMs).coerceIn(0f, 1f), Modifier.width(64.dp))
+                        Spacer(Modifier.width(10.dp))
                     }
                     Text(Tr.f("Left at {0}", clock(leftAt)), style = MaterialTheme.typography.labelMedium, color = colors.primary, maxLines = 1)
                 }

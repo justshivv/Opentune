@@ -1247,6 +1247,8 @@ internal fun CollectionHero(
     listState: androidx.compose.foundation.lazy.LazyListState? = null,
     /** "Album" or "Playlist", leading the Poster layout's counts line. */
     kind: String? = null,
+    /** The Poster layout's counts in spaced capitals, as albums and playlists have them; in plain words when false. */
+    countsInCaps: Boolean = true,
 ) {
     val poster = posterLayout()
     ListHero(
@@ -1269,7 +1271,13 @@ internal fun CollectionHero(
             buttons()
             // "42m" reads "42 MIN" in capitals, as "1h 5m" reads "1 HR 5 MIN".
             val counts = meta.replace(" • ", " · ").replace(Regex("""(\d+)m\b"""), "$1 min").replace(Regex("""(\d+)h\b"""), "$1 hr")
-            PosterCaps(listOfNotNull(kind?.let { com.opentune.ui.theme.tr(it) }, counts.ifBlank { null }).joinToString(" · "), Modifier.padding(top = 22.dp))
+            val line = listOfNotNull(kind?.let { com.opentune.ui.theme.tr(it) }, counts.ifBlank { null }).joinToString(" · ")
+            if (countsInCaps) PosterCaps(line, Modifier.padding(top = 22.dp))
+            else Text(
+                line, style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
+            )
             androidx.compose.material3.HorizontalDivider(Modifier.padding(top = 20.dp, bottom = 6.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
             return@ListHero
         }
