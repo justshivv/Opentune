@@ -1180,6 +1180,11 @@ fun AppRoot(vm: PlayerViewModel) {
                 com.opentune.ui.components.PlayerSheet(
                     open = sheetOpen && song != null,
                     onSettled = { sheetSettled = it },
+                    // A tap on the mini player while the card is still landing on it: as the mini player's own tap.
+                    onReopen = {
+                        com.opentune.ui.components.PlayerMorph.openSheet()
+                        playerOpen = true
+                    },
                     face = { round -> MiniPlayerBar(vm, onExpand = {}, modifier = Modifier.fillMaxSize(), inline = round, replica = true) },
                 ) {
                     playerSheet(sheetSettled)

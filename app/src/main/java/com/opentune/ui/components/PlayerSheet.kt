@@ -27,6 +27,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.runtime.DisposableEffect
 
 /**
@@ -46,6 +52,12 @@ import androidx.compose.runtime.DisposableEffect
 fun PlayerSheet(
     open: Boolean,
     onSettled: (Boolean) -> Unit,
+    /**
+     * A tap on the card while it closes (or while a short pull on the mini player settles
+     * back): it lies over the mini player then, so the tap was meant for it, and opens the
+     * player again from where the card is.
+     */
+    onReopen: () -> Unit = {},
     /** The mini player, still: the card's face as it lands on the real one ([round] for the folded one). */
     face: @Composable (round: Boolean) -> Unit = {},
     content: @Composable () -> Unit,
@@ -116,6 +128,7 @@ fun PlayerSheet(
     }
     val miniBar = PlayerMorph.miniBar
     val pageTop = LocalPageTopOffset.current
+    val reopen by rememberUpdatedState(onReopen)
     Box(
         Modifier
             .fillMaxSize()
@@ -156,7 +169,11 @@ fun PlayerSheet(
                 }
                 // Over the last stretch it hands over to the real mini player, which has the same face.
                 alpha = (k / MINI_HANDOVER).coerceIn(0f, 1f)
-            },
+            }
+            // Closing, the card is still where it's drawn as far as touches go: over the page,
+            // and at the end over the mini player, invisible. Its touches stop here instead of
+            // reaching the closing player's buttons, and a tap opens it again.
+            .then(if (open) Modifier else Modifier.pointerInput(Unit) { reopenOnTap { reopen() } })
     ) {
         content()
         // The mini player itself, coming over the player as the card gets small: drawn at the
@@ -192,6 +209,31 @@ fun PlayerSheet(
                         layout(width, height) { placeable.place(0, 0) }
                     },
                 ) { face(PlayerMorph.miniBarRound) }
+            }
+        }
+    }
+}
+
+/**
+ * Takes every touch on the closing card before the player inside sees it; a tap (lifted
+ * within the touch slop of where it came down) calls [onTap]. Distance is summed from the
+ * finger's own steps, never from positions, as the card moves under a still finger.
+ */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.reopenOnTap(onTap: () -> Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        down.consume()
+        var moved = Offset.Zero
+        var tap = true
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            event.changes.forEach { it.consume() }
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            moved += change.positionChangeIgnoreConsumed()
+            if (moved.getDistance() > viewConfiguration.touchSlop) tap = false
+            if (!change.pressed) {
+                if (tap) onTap()
+                break
             }
         }
     }
