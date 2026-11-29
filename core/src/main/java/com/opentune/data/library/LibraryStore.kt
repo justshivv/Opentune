@@ -25,6 +25,52 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 
+/**
+ * The name words of an act, as imports compare them: no case or punctuation, no
+ * bracketed aside, and nothing as common as "the" to make two acts look alike.
+ */
+internal fun artistWords(artist: String): Set<String> =
+    artist.lowercase().replace(bracketed, " ").split(wordBreaks)
+        .filterTo(HashSet()) { it.isNotEmpty() && it !in commonWords }
+
+/**
+ * True when Amazon's and YouTube Music's names for a song read as the same act:
+ * "Daddy Yankee & Luis Fonsi" and "Luis Fonsi" do, "LMFAO" and "The True Star"
+ * don't — which is how a cover is kept from standing in for the song.
+ */
+internal fun sameArtist(one: String, other: String): Boolean {
+    val mine = artistWords(one)
+    return mine.isNotEmpty() && artistWords(other).any { it in mine }
+}
+
+/**
+ * The songs already here, as an import looks them up: a song under the same
+ * title and by an act whose name reads the same is one it already has, however
+ * differently the two services name the video.
+ */
+internal class SongNames(songs: List<SongRef> = emptyList()) {
+    private val byTitle = HashMap<String, MutableList<String>>()
+
+    init {
+        songs.forEach { add(it) }
+    }
+
+    fun add(song: SongRef) {
+        byTitle.getOrPut(songTitle(song.title)) { mutableListOf() } += song.artist
+    }
+
+    fun add(song: Song) = add(SongRef.of(song))
+
+    /** True when [title] is here, sung by [artist] — or by anyone, when nobody is named. */
+    fun holds(title: String, artist: String): Boolean {
+        val singers = byTitle[songTitle(title)] ?: return false
+        return artist.isBlank() || singers.any { sameArtist(artist, it) }
+    }
+}
+
+private val wordBreaks = Regex("[^\\p{L}\\p{N}]+")
+private val commonWords = setOf("the", "a", "an", "and", "of", "with", "feat", "ft", "featuring")
+
 /** A track as stored on the device: enough to show it and play it again. */
 @Serializable
 data class SongRef(
@@ -319,17 +365,33 @@ object LibraryStore {
      * Adds [songs] to Liked here in one go, newest first, without rating each
      * one on YouTube Music: these are an import's songs, not hearts tapped one
      * by one. The next liked sync carries them over to the account.
+     *
+     * A song already liked under its name stays as it is, even when the find
+     * landed on another video of it, so a repeat import adds nothing.
+     *
+     * @return how many of [songs] were new.
      */
     @Synchronized
-    fun addLiked(songs: List<Song>) {
-        if (songs.isEmpty()) return
+    fun addLiked(songs: List<Song>): Int {
+        if (songs.isEmpty()) return 0
+        var added = 0
         update { d ->
             val have = d.liked.mapTo(HashSet()) { it.videoId }
-            val added = songs.filter { have.add(it.videoId) }
-            if (added.isEmpty()) return@update d
-            val ids = added.mapTo(HashSet()) { it.videoId }
-            d.copy(liked = added.asReversed().map(SongRef::of) + d.liked, disliked = d.disliked - ids)
+            val named = SongNames(d.liked)
+            val fresh = songs.filter { song ->
+                if (song.videoId in have || named.holds(song.title, song.artist)) {
+                    false
+                } else {
+                    named.add(song)
+                    true
+                }
+            }
+            if (fresh.isEmpty()) return@update d
+            added = fresh.size
+            val ids = fresh.mapTo(HashSet()) { it.videoId }
+            d.copy(liked = fresh.asReversed().map(SongRef::of) + d.liked, disliked = d.disliked - ids)
         }
+        return added
     }
 
     fun setLiked(song: Song, liked: Boolean) {
