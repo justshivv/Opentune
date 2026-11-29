@@ -15,6 +15,8 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.opentune.data.model.ROW_ART_PX
+import com.opentune.data.model.artworkAt
 import com.materialkolor.hct.Hct
 import com.materialkolor.ktx.themeColorOrNull
 import com.materialkolor.quantize.QuantizerCelebi
@@ -50,10 +52,15 @@ fun rememberArtworkSeed(url: String?, keepLast: Boolean = false): Color? {
     return seed
 }
 
-/** The cover, small, as a bitmap that can be read. */
+/**
+ * The cover, small, as a bitmap that can be read. Fetched small too: the playing song's
+ * cover arrives here at the player's size, to be looked at 128 px across for its colours,
+ * and the row-sized copy is what the lists show anyway.
+ */
 private suspend fun smallArtwork(context: Context, url: String): android.graphics.Bitmap? {
+    val small = if (url.startsWith("http://") || url.startsWith("https://")) url.artworkAt(ROW_ART_PX) ?: url else url
     val request = ImageRequest.Builder(context)
-        .data(url)
+        .data(small)
         .size(128)
         .allowHardware(false)
         .build()
