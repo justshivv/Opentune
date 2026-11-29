@@ -52,19 +52,19 @@ class CanvasFocusTest {
         }.coroutineContext(Dispatchers.Unconfined).build())
     }
 
-    private fun show(canvas: String?, focus: Boolean = true) {
+    private fun show(canvas: String?, focus: Boolean = true, theme: ThemeSettings = ThemeSettings()) {
         val song = Song("test", "Test track", "Test artist", "https://covers.invalid/test.jpg", "3:00")
         val state = PlayerUiState(
             song = song, isPlaying = true, isSounding = true, isBuffering = false, hasNext = true,
             shuffle = false, repeatMode = Player.REPEAT_MODE_OFF, durationMs = 180_000,
             lyrics = LyricsState.NotFound, queue = listOf(song), currentIndex = 0, upNext = emptyList(),
-            sound = SoundSettings(), theme = ThemeSettings(), source = null,
+            sound = SoundSettings(), theme = theme, source = null,
             ui = InterfaceSettings(playerStyle = PlayerStyle.CLASSIC, reduceAnimation = false, fullScreenCover = true, canvasFocus = focus),
             canvasVideo = canvas,
         )
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            OpenTuneTheme(ThemeSettings()) {
+            OpenTuneTheme(theme) {
                 PlayerLayout(state, { 30_000L }, { 60_000L }, PlayerActions({}, {}, {}, {}, {}, {}, {}, {}, {}))
             }
         }
@@ -131,5 +131,35 @@ class CanvasFocusTest {
         show(url, focus = false)
         compose.mainClock.advanceTimeBy(6_000)
         compose.onNodeWithContentDescription("Queue").assertExists()
+    }
+    /** How much of the screen shows the (magenta) cover. */
+    private fun coverShare(): Float {
+        // Drawn straight from the window: the player's endless animations never let the test idle.
+        val view = compose.activity.window.decorView
+        val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        compose.activity.runOnUiThread { view.draw(android.graphics.Canvas(image)) }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        var hits = 0
+        var all = 0
+        for (y in 0 until image.height step 8) for (x in 0 until image.width step 8) {
+            all++
+            val c = image.getPixel(x, y)
+            if (Color.red(c) > 180 && Color.blue(c) > 180 && Color.green(c) < 80) hits++
+        }
+        return hits.toFloat() / all
+    }
+
+    /**
+     * AMOLED black never draws a Canvas behind the player, so the cover can't step aside for one:
+     * it stayed hidden, the screen black where the album art was, once the song's Canvas was found.
+     */
+    @Test fun underAmoledBlackTheCoverStaysWhenTheSongHasACanvas() {
+        val url = "https://canvas.invalid/amoled.mp4"
+        val loop = canvasLoop(url)
+        show(url, theme = ThemeSettings(playerBackground = PlayerBackground.AMOLED))
+        loop.drawn.value = true
+        compose.mainClock.advanceTimeBy(6_000)
+        val share = coverShare()
+        org.junit.Assert.assertTrue("the cover covers ${"%.1f".format(share * 100)}% of the screen", share > 0.15f)
     }
 }

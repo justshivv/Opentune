@@ -624,6 +624,10 @@ fun PlayerLayout(
     val style = state.ui.playerStyle
     val apple = style == PlayerStyle.APPLE_MUSIC
     val amoled = theme.playerBackground == com.opentune.data.settings.PlayerBackground.AMOLED
+    // A Spotify Canvas is drawn behind the player, in the cover's place, by every background but
+    // AMOLED black, which keeps the screen black and so never draws it. Only where it's drawn does
+    // the cover step aside for it: under AMOLED the cover stays, the Canvas or not.
+    val canvasBehind = state.canvasVideo != null && !state.videoMode && !amoled
     val minimal = style == PlayerStyle.MINIMAL
     // Docked in a short window (an unfolded phone on its side), the extras
     // under the controls make way so the cover keeps some size.
@@ -1678,7 +1682,7 @@ fun PlayerLayout(
                                                     video = state.coverVideo,
                                                     musicVideo = styleVideo,
                                                     videoSurface = inlineVideo,
-                                                    canvasShowing = state.canvasVideo != null && !state.videoMode,
+                                                    canvasShowing = canvasBehind,
                                                     corner = state.ui.coverCornerDp.dp,
                                                 )
                                         }
@@ -2468,8 +2472,8 @@ fun PlayerLayout(
                         // lands on, so the still cover never shows for a moment on the way.
                         // With a Spotify Canvas behind, the big cover is the video: the still cover
                         // flies in only as it shrinks, so it never covers the Canvas on the way.
-                        bigAlpha = if (state.canvasVideo != null || state.videoMode || videoBox) 0f else 1f,
-                        overlay = state.coverVideo?.takeIf { flying && state.canvasVideo == null && !state.videoMode && !fullStyle }
+                        bigAlpha = if (canvasBehind || state.videoMode || videoBox) 0f else 1f,
+                        overlay = state.coverVideo?.takeIf { flying && !canvasBehind && !state.videoMode && !fullStyle }
                             ?.let { video ->
                                 {
                                     val quality = state.ui.motionQuality
