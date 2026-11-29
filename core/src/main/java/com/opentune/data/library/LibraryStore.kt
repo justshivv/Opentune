@@ -50,6 +50,9 @@ internal fun actKey(artist: String): String =
  * kept from standing in for the song.
  */
 internal fun sameArtist(one: String, other: String): Boolean {
+    // "Made famous by Black eyed peas" names the act it copies, so it is never that
+    // act, however much of the name it carries.
+    if (isTribute(one) != isTribute(other)) return false
     val mine = actKey(one)
     val theirs = actKey(other)
     if (mine.isEmpty() || theirs.isEmpty()) return false
@@ -61,6 +64,20 @@ internal fun sameArtist(one: String, other: String): Boolean {
     if (artistWords(one).any { it in artistWords(other) }) return true
     return aLetterOrTwoApart(mine, theirs)
 }
+
+/**
+ * How a karaoke or tribute act says it is singing someone else's song rather
+ * than its own: "Made famous by Black eyed peas", "In the Style of Adele",
+ * "A Tribute to Queen", "originally performed by …".
+ */
+private val tributeMarkers = Regex(
+    "\\b(made famous by|made popular by|in the style of|a tribute to|tribute to|tribute band|karaoke|" +
+        "originally performed by|performed by|cover version|hit crew)\\b",
+)
+
+/** True when the act's name says it is copying the one it names. */
+internal fun isTribute(artist: String): Boolean =
+    tributeMarkers.containsMatchIn(artist.lowercase().replace(bracketed, " "))
 
 /**
  * True when the two spellings sit a letter or two apart and no further, as "pnk"
