@@ -199,7 +199,8 @@ object PreloadPlanner {
 
     private suspend fun run(h: Host) {
         if (!AppSettings.playback.value.preloadUpcoming) return
-        val unmetered = !AppSettings.onMeteredNetwork()
+        // Not while saving data: off the queue, only the addresses and lyrics, never audio.
+        val unmetered = !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()
         val records = History.records.value
         val liked = LibraryStore.liked.value
         val history = PreloadHistory.of(records, liked) { liked.mapTo(HashSet()) { it.videoId } }
@@ -258,7 +259,7 @@ object PreloadPlanner {
                 address.await()
             }
             var fetched = 0L
-            if (h != null && want.audio && !AppSettings.onMeteredNetwork()) {
+            if (h != null && want.audio && !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()) {
                 val bytes = if (ExternalStreams.cached(id)?.let { !it.lossless && it.mimeType == null } == true) START_BYTES_SAAVN else START_BYTES_YOUTUBE
                 if (budget.left() >= bytes) {
                     awaitGate(h)

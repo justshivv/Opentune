@@ -574,6 +574,7 @@ private fun settingsSections(
         com.opentune.ui.appLayout(window.width.toDp().value.toInt(), window.height.toDp().value.toInt(), hasSong = false, wideLayout = ui.wideLayout).nav == com.opentune.ui.NavChrome.RAIL
     }
     val metered = remember { AppSettings.onMeteredNetwork() }
+    val savingData by com.opentune.data.DataPolicy.now.collectAsState()
     val spotifyConnected by com.opentune.ui.spotify.SpotifyConnection.connected.collectAsState()
     val spotifyProblem by com.opentune.ui.spotify.SpotifyConnection.problem.collectAsState()
     val spotifySync by com.opentune.data.spotify.SpotifySync.status.collectAsState()
@@ -1091,6 +1092,19 @@ private fun settingsSections(
                         icon = ImageVector.vectorResource(AppIcons.Speaker),
                     )
                 } else null,
+                Entry("Data saver", "data saver usage mobile data cellular metered hotspot megabytes buffer pause preload save internet") {
+                    SettingRow(
+                        "Data saver",
+                        summary = pb.dataSaver.summary,
+                        icon = ImageVector.vectorResource(AppIcons.NetworkCell),
+                        trailing = if (savingData) {
+                            { Text(com.opentune.ui.theme.tr("In use now"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
+                        } else null,
+                        below = {
+                            PillSegmented(com.opentune.data.settings.DataSaver.entries, pb.dataSaver, { it.label }, { v -> AppSettings.updatePlayback { it.copy(dataSaver = v) } })
+                        },
+                    )
+                },
                 Entry("Preload upcoming songs", "latency fast skip instant buffer lossless flac data") {
                     ToggleRow("Preload upcoming songs", pb.preloadUpcoming, { v -> AppSettings.updatePlayback { it.copy(preloadUpcoming = v) } }, summary = "Readies the next two songs so they start instantly", icon = ImageVector.vectorResource(AppIcons.Speed))
                 },
@@ -1106,6 +1120,8 @@ private fun settingsSections(
                         { v -> AppSettings.updatePlayback { it.copy(preloadBoostOnWifi = v) } },
                         summary = "Buffers ahead and readies 3 songs early on Wi-Fi",
                         icon = ImageVector.vectorResource(AppIcons.Wifi),
+                        enabled = pb.dataSaver != com.opentune.data.settings.DataSaver.ALWAYS,
+                        disabledReason = "Off while Data saver is set to Always",
                     )
                 } else null,
                 Entry("Upgrade quality while playing", "better stream premium 256 opus swap") {

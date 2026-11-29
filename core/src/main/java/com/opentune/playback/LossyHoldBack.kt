@@ -22,7 +22,17 @@ import androidx.media3.exoplayer.upstream.Allocator
  * - [flacStartUs] of a FLAC song that is still ahead of the one playing ([playing] names that
  *   one): enough for it to start on its FLAC at once, not its whole file before it's reached.
  * While [whole] says so, a FLAC is fetched as far as any other stream instead.
+ * - While [saving] (Data saver, see [com.opentune.data.DataPolicy]), for a song that comes over
+ *   the network: the song playing at most [SAVING_AHEAD_US] ahead ([SAVING_FLAC_AHEAD_US] for a
+ *   FLAC), a song after it its first [SAVING_NEXT_US] (enough to start at once, or to blend into;
+ *   a FLAC song ahead as far as [whole] asks, a choice made for it), and while paused only
+ *   [SAVING_PAUSED_US] past the place ([SAVING_FLAC_PAUSED_US] for a FLAC), until play.
  * Otherwise, and once the search is over, [base] buffers as far as it likes.
+ *
+ * Each of these, once it has stopped the fetching, lets it go on only when what's buffered has
+ * fallen some way under it ([RESUME_GAP_US], at most half of it). Each stop now ends the request
+ * under it (see [HangUpWhenIdle]); without the gap that was a new request every few seconds.
+ * Every time fetching is held, [onHold] is told, so that request ends at once.
  */
 // The older forms Media3 still calls on some paths are passed on too.
 @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
@@ -35,6 +45,8 @@ internal class LossyHoldBack(
     private val flacStartUs: Long = Long.MAX_VALUE,
     private val playing: () -> String? = { null },
     private val whole: () -> Boolean = { false },
+    private val saving: () -> Boolean = { false },
+    private val onHold: () -> Unit = {},
     private val held: () -> Boolean,
 ) : LoadControl {
     // Kept for the playback thread, the only one that calls this.
@@ -69,7 +81,11 @@ internal class LossyHoldBack(
         base.shouldContinueLoading(playbackPositionUs, bufferedDurationUs, playbackSpeed)
     override fun shouldContinuePreloading(playerId: PlayerId, timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId, bufferedDurationUs: Long): Boolean {
         // A preload is always of a song ahead; its buffer is its own.
-        if (bufferedDurationUs >= flacStartUs && !whole() && item(timeline, mediaPeriodId)?.let(flac) == true) return false
+        val item = item(timeline, mediaPeriodId)
+        val isFlac = item?.let(flac) == true
+        val enough = (bufferedDurationUs >= flacStartUs && !whole() && isFlac) ||
+                (item != null && streamed(item) && !(isFlac && whole()) && bufferedDurationUs >= SAVING_NEXT_US && saving())
+        if (enough) { onHold(); return false }
         return base.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
     }
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean = base.shouldStartPlayback(parameters)
@@ -79,33 +95,47 @@ internal class LossyHoldBack(
     override fun shouldStartPlayback(bufferedDurationUs: Long, playbackSpeed: Float, rebuffering: Boolean, targetLiveOffsetUs: Long): Boolean =
         base.shouldStartPlayback(bufferedDurationUs, playbackSpeed, rebuffering, targetLiveOffsetUs)
 
+    /** The song whose fetching was last stopped here, for [RESUME_GAP_US]. */
+    private var resting: MediaSource.MediaPeriodId? = null
+
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
-        val ahead = parameters.bufferedDurationUs
-        if (ahead >= aheadUs && held()) return false
-        val item = loading(parameters)
-        if (item != null && flac(item) && !whole()) {
-            val now = playing()
-            if (now != null && item.mediaId != now) {
-                if (intoAhead(parameters, now) >= flacStartUs) return false
-            } else if (ahead >= flacAheadUs) return false
-        }
-        return base.shouldContinueLoading(parameters)
+        val go = decide(parameters)
+        if (!go) onHold()
+        return go
     }
 
-    /**
-     * How much of a song ahead is fetched: what's buffered past the end of the one playing
-     * ([now]). Where that song's length isn't known, all of what's buffered counts, so it
-     * stops early rather than late.
-     */
-    private fun intoAhead(p: LoadControl.Parameters, now: String): Long {
-        val timeline = p.timeline
-        for (i in 0 until timeline.windowCount) {
-            val w = timeline.getWindow(i, window)
-            if (w.mediaItem.mediaId != now) continue
-            if (w.durationUs == C.TIME_UNSET) break
-            return p.bufferedDurationUs - (w.durationUs - p.playbackPositionUs).coerceAtLeast(0)
+    private fun decide(p: LoadControl.Parameters): Boolean {
+        val ahead = p.bufferedDurationUs
+        val rest = resting == p.mediaPeriodId
+        val item = loading(p)
+        // A song after the one playing: the player's place in it is negative, by as much as is
+        // left to play before it starts. Its own part of what's buffered is what's past that.
+        val later = p.playbackPositionUs < 0 || (item != null && playing()?.let { it != item.mediaId } == true)
+        val own = if (p.playbackPositionUs < 0) (ahead + p.playbackPositionUs).coerceAtLeast(0) else ahead
+        val isFlac = item != null && flac(item)
+        val stop = (held() && over(ahead, aheadUs, rest)) ||
+                (isFlac && !whole() && if (later) over(own, flacStartUs, rest) else over(ahead, flacAheadUs, rest)) ||
+                (item != null && streamed(item) && saving() && when {
+                    !p.playWhenReady -> over(ahead, if (isFlac) SAVING_FLAC_PAUSED_US else SAVING_PAUSED_US, rest)
+                    later -> !(isFlac && whole()) && over(own, SAVING_NEXT_US, rest)
+                    else -> over(ahead, if (isFlac) SAVING_FLAC_AHEAD_US else SAVING_AHEAD_US, rest)
+                })
+        if (stop) {
+            resting = p.mediaPeriodId
+            return false
         }
-        return p.bufferedDurationUs
+        resting = null
+        return base.shouldContinueLoading(p)
+    }
+
+    /** [buffered] has reached [cap]; or, [rest]ing under it, hasn't yet fallen [RESUME_GAP_US] under it. */
+    private fun over(buffered: Long, cap: Long, rest: Boolean): Boolean =
+        buffered >= if (rest) cap - minOf(RESUME_GAP_US, cap / 2) else cap
+
+    /** Read over the network, so Data saver counts it: not a file or a download on the phone. */
+    private fun streamed(item: MediaItem): Boolean {
+        val uri = item.localConfiguration?.uri ?: return false
+        return videoIdOf(uri) != null || uri.scheme == "http" || uri.scheme == "https"
     }
 
     /** The song the player is fetching now. */
@@ -116,5 +146,19 @@ internal class LossyHoldBack(
         val index = timeline.getIndexOfPeriod(id.periodUid)
         if (index == C.INDEX_UNSET) return null
         return timeline.getWindow(timeline.getPeriod(index, period).windowIndex, window).mediaItem
+    }
+
+    companion object {
+        /** Saving data, how far ahead of the place the song playing is fetched. */
+        const val SAVING_AHEAD_US = 120_000_000L
+        /** Saving data, a FLAC's: a minute of one is several megabytes, and a skip throws it away. */
+        const val SAVING_FLAC_AHEAD_US = 30_000_000L
+        /** Saving data and paused, how far past the place is kept ready, so play starts at once. */
+        const val SAVING_PAUSED_US = 30_000_000L
+        const val SAVING_FLAC_PAUSED_US = 15_000_000L
+        /** Saving data, how much of a song after the one playing is fetched before it plays. */
+        const val SAVING_NEXT_US = PreloadSteps.BUFFER_US
+        /** How far under a limit what's buffered falls before fetching goes on. */
+        const val RESUME_GAP_US = 30_000_000L
     }
 }

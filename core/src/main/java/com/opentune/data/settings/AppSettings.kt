@@ -493,6 +493,8 @@ data class PlaybackSettings(
      * it plays: its first seconds only, or as much as of a YouTube song.
      */
     val losslessPreload: LosslessPreload = LosslessPreload.START,
+    /** When the player fetches less ahead to spend less data: see [com.opentune.data.DataPolicy]. */
+    val dataSaver: DataSaver = DataSaver.MOBILE,
     /** A downloaded song streams in its best quality while there's internet; its file plays offline. */
     val streamDownloadsOnline: Boolean = true,
     /** With [streamDownloadsOnline], mobile data streams too; off, a downloaded song streams on Wi-Fi only. */
@@ -965,6 +967,14 @@ enum class LosslessPreload(val label: String, val summary: String) {
     START("Off", "Songs ahead fetch only their first 10 seconds of FLAC, enough to start on it at once"),
     UNMETERED("Unmetered only", "On Wi-Fi, songs ahead fetch their FLAC as far as a YouTube song; on mobile data, the first 10 seconds"),
     ALWAYS("Always", "Songs ahead fetch their FLAC as far as a YouTube song, on any network"),
+}
+
+/** When Data saver is in use: see [PlaybackSettings.dataSaver] and [com.opentune.data.DataPolicy]. */
+@Serializable
+enum class DataSaver(val label: String, val summary: String) {
+    OFF("Off", "Songs load ahead as usual on every connection"),
+    MOBILE("On mobile data", "On mobile data, metered Wi-Fi or with Android's Data Saver on: a song loads at most 2 minutes ahead, stops loading soon after you pause, and less is readied ahead. Sound quality is unchanged"),
+    ALWAYS("Always", "On every connection: a song loads at most 2 minutes ahead, stops loading soon after you pause, and less is readied ahead. Sound quality is unchanged"),
 }
 
 /** Whose recommendations pick the songs autoplay adds. Every song still plays from YouTube Music. */
