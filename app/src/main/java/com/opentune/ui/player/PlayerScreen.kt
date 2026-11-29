@@ -538,8 +538,10 @@ fun PlayerLayout(
         }
     }
     // Swiping up through the lyrics slides the controls down out of the way;
-    // swiping back down brings them up again. Only the finger's own scrolling
-    // counts, past a short distance, so the list's glide to the next line doesn't.
+    // scrolling back down through them brings them up again, and so does a tap
+    // anywhere on the player (a swipe down on lyrics that follow the song closes
+    // the player instead). Only the finger's own scrolling counts, past a short
+    // distance, so the list's glide to the next line doesn't.
     var scrolledAway by remember { mutableStateOf(false) }
     LaunchedEffect(pane) { if (pane != Pane.LYRICS) scrolledAway = false }
     val swipePx = with(LocalDensity.current) { 24.dp.toPx() }
@@ -580,6 +582,10 @@ fun PlayerLayout(
     // Where the swipe started, and the player's parts by name, for its log line.
     val swipeFrom = remember { arrayOf(androidx.compose.ui.geometry.Offset.Zero) }
     val swipeRegions = remember { SwipeRegions() }
+    // The lyrics' word on a swipe down over them: the lists' lyrics (and the lyrics on the
+    // player's side), and the lyrics-first layout's own, both kept built at once.
+    val listLyrics = remember { LyricsReach() }
+    val pageLyrics = remember { LyricsReach() }
     val densityValue = LocalDensity.current.density
     val covering by rememberUpdatedState(onCovering)
     LaunchedEffect(Unit) {
@@ -1169,19 +1175,35 @@ fun PlayerLayout(
             swipe.onDelta = swipeBy
             swipe.onStart = swipeStart
             swipe.onStop = swipeStop
+            // The lyrics in view, if they are: the lists' (or the side's, on its side), or the
+            // lyrics-first layout's page.
+            val lyricsUp = when {
+                pane == Pane.LYRICS -> listLyrics
+                pane == Pane.COVER && style == PlayerStyle.LYRICS_FIRST && !landscape -> pageLyrics
+                else -> null
+            }
             // Taken first wherever no list is under the finger: anywhere on the cover page (but
-            // the lyrics-first layout's, which is a list), and around the lists elsewhere.
+            // the lyrics-first layout's, which is a list), and around the lists elsewhere. On the
+            // lyrics, too, while they follow the song or are at their top: a swipe down there
+            // closes the player as it does on the cover, and only one that comes after dragging
+            // them up to look through them takes them back. The queue keeps its drags.
             swipe.earlyAt = { at ->
                 val listsUp = pane != Pane.COVER || style == PlayerStyle.LYRICS_FIRST
+                val root = playerCoords?.takeIf { it.isAttached }?.localToRoot(at)
                 when {
                     !listsUp -> true
-                    landscape -> false
+                    root == null -> false
+                    landscape -> lyricsUp != null && lyricsUp.bounds?.contains(root) == true && lyricsUp.swipeDownIsPlayers()
                     else -> {
-                        val root = playerCoords?.takeIf { it.isAttached }?.localToRoot(at)
                         val lists = paneCoords?.takeIf { it.isAttached }?.boundsInRoot()
-                        root != null && lists != null && !lists.contains(root)
+                        lists != null && (!lists.contains(root) || lyricsUp?.swipeDownIsPlayers() == true)
                     }
                 }
+            }
+            // A drag down the lyrics took to scroll back goes on as the player's once they're at their top.
+            swipe.handOverAt = { at ->
+                val root = playerCoords?.takeIf { it.isAttached }?.localToRoot(at)
+                root != null && lyricsUp != null && lyricsUp.bounds?.contains(root) == true && lyricsUp.atTop()
             }
             swipe.onTaken = { at, moved ->
                 com.opentune.data.DebugLog.d(SWIPE_LOG_TAG, takenLogLine(swipeRegionAt(at), pane.name.lowercase(), moved, densityValue))
@@ -1301,7 +1323,9 @@ fun PlayerLayout(
                                     lyricsPosition,
                                     onSeek = { actions.seekTo((it - offsetMs).coerceAtLeast(0)) },
                                     modifier = Modifier.fillMaxSize().nestedScroll(lyricsScroll)
+                                        .swipeRegion(swipeRegions, "lyrics")
                                         .focusIn(!state.ui.reduceAnimation),
+                                    reach = listLyrics,
                                     synced = state.ui.syncedLyrics,
                                     blur = state.ui.blurLyrics,
                                     shareSong = current,
@@ -1339,10 +1363,24 @@ fun PlayerLayout(
                         // Every touch anywhere on the player, seen before the parts under it
                         // handle it and never taken from them: it counts as being looked at.
                         .pointerInput(Unit) {
+                            // Where the touch went down, and whether it has gone further than a tap does.
+                            var tapFrom = androidx.compose.ui.geometry.Offset.Zero
+                            var tapMoved = false
                             awaitPointerEventScope {
                                 while (true) {
                                     val e =
                                         awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                    // A tap (on a line, between them, anywhere) brings back the controls
+                                    // a swipe up through the lyrics put away.
+                                    e.changes.firstOrNull()?.let { c ->
+                                        if (c.pressed && !c.previousPressed) {
+                                            tapFrom = c.position; tapMoved = false
+                                        } else if (c.pressed) {
+                                            if ((c.position - tapFrom).getDistance() > viewConfiguration.touchSlop) tapMoved = true
+                                        } else if (c.previousPressed && !tapMoved && scrolledAway) {
+                                            scrolledAway = false
+                                        }
+                                    }
                                     val now = System.currentTimeMillis()
                                     // A few times a second is plenty, and keeps a drag from recomposing the player each frame.
                                     // Controls that are away come back when the finger lifts, so a tap that opens a
@@ -1501,6 +1539,7 @@ fun PlayerLayout(
                                     onSeek = { actions.seekTo((it - offsetMs).coerceAtLeast(0)) },
                                     modifier = Modifier.weight(1f).fillMaxWidth()
                                         .nestedScroll(lyricsScroll),
+                                    reach = pageLyrics,
                                     synced = state.ui.syncedLyrics,
                                     blur = state.ui.blurLyrics,
                                     shareSong = current,
@@ -1538,7 +1577,8 @@ fun PlayerLayout(
                                     Modifier.weight(1f).fillMaxWidth()
                                         .then(if (docked) Modifier.fitSquare() else Modifier)
                                         .tipAnchor(playerTip)
-                                        .swipeRegion(swipeRegions, "cover"),
+                                        // Kept built under the lists, the cover page isn't what's under the finger there.
+                                        .swipeRegion(swipeRegions, "cover", on = pane == Pane.COVER),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     // The cover region's place in the edge-to-edge layout: where the backdrop's
@@ -1704,7 +1744,7 @@ fun PlayerLayout(
                                             state.videoMode,
                                             actions.setVideoMode,
                                             Modifier.align(Alignment.Center)
-                                                .swipeRegion(swipeRegions, "song/video toggle")
+                                                .swipeRegion(swipeRegions, "song/video toggle", on = pane == Pane.COVER)
                                                 .onGloballyPositioned {
                                                     // Its place at rest, for the flight overlay to draw
                                                     // it over the flying cover: captured only while it
@@ -1728,7 +1768,7 @@ fun PlayerLayout(
                                     onLike = { LibraryStore.setLiked(current, !isLiked) },
                                     onMore = { showMenu = true },
                                     Modifier
-                                        .swipeRegion(swipeRegions, "title")
+                                        .swipeRegion(swipeRegions, "title", on = pane == Pane.COVER)
                                         .onGloballyPositioned {
                                             // During a return flight the title keeps reporting where it
                                             // lives now: the layout can have changed while a list was up
@@ -1878,6 +1918,7 @@ fun PlayerLayout(
                                                     modifier = Modifier.weight(1f).fillMaxWidth()
                                                         .nestedScroll(lyricsScroll)
                                                         .focusIn(!state.ui.reduceAnimation),
+                                                    reach = listLyrics,
                                                     synced = state.ui.syncedLyrics,
                                                     blur = state.ui.blurLyrics,
                                                     shareSong = current,
@@ -1921,7 +1962,14 @@ fun PlayerLayout(
                     // Not clipped: a blurred lyric line spreads past the page's side margin.
                     Box(
                         Modifier.weight(1f).fillMaxWidth()
-                            .swipeRegion(swipeRegions, if (pane == Pane.COVER) "cover page" else pane.name.lowercase())
+                            .swipeRegion(
+                                swipeRegions,
+                                when {
+                                    pane != Pane.COVER -> pane.name.lowercase()
+                                    style == PlayerStyle.LYRICS_FIRST -> "lyrics"
+                                    else -> "cover page"
+                                },
+                            )
                             .onGloballyPositioned { paneCoords = it }) {
                         val switchDp = with(LocalDensity.current) { 26.dp.toPx() }
                         // The cover page: only while it's in sight, so its cover reports its own place.

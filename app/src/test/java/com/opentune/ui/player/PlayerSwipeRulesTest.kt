@@ -104,6 +104,29 @@ class PlayerSwipeRulesTest {
         assertEquals(CloseRule.NONE, closeRule(dp(130f), dp(-600f), dismissPx, density))
     }
 
+    /** The cover page kept built under the lyrics is taken off the map, so the lyrics are named. */
+    @Test fun theLogNamesTheSmallestPartThereOfThoseInSight() {
+        val regions = SwipeRegions()
+        regions.set("lyrics", androidx.compose.ui.geometry.Rect(0f, 300f, 1_000f, 2_000f))
+        regions.set("cover", androidx.compose.ui.geometry.Rect(0f, 300f, 1_000f, 1_500f))
+        assertEquals("cover", regions.at(Offset(500f, 800f)))
+        regions.remove("cover")
+        assertEquals("lyrics", regions.at(Offset(500f, 800f)))
+        assertEquals("background", regions.at(Offset(500f, 100f)))
+    }
+
+    /** Lyrics with nothing of their own to scroll (loading, none found) leave a swipe down to the player. */
+    @Test fun lyricsLeaveASwipeDownToThePlayerUnlessTheySayOtherwise() {
+        val reach = LyricsReach()
+        assertTrue(reach.swipeDownIsPlayers())
+        assertTrue(reach.atTop())
+        reach.swipeDownIsPlayers = { false }
+        reach.atTop = { false }
+        reach.reset()
+        assertTrue(reach.swipeDownIsPlayers())
+        assertTrue(reach.atTop())
+    }
+
     @Test fun theLogLineSaysWhereFromHowFarHowFastAndWhatCameOfIt() {
         val line = swipeLogLine(
             "seek bar", "cover", early = true, distancePx = 171f, ms = 96,

@@ -184,7 +184,7 @@ internal class SwipeEnd(
 
 /**
  * The player's swipe: up and down anywhere on it, past the touch slop. Where [earlyAt] says so
- * (no list under the finger), a swipe that is clearly down (past the slop, more down than
+ * (no list under the finger, or lyrics that follow the song), a swipe that is clearly down (past the slop, more down than
  * sideways) is taken before the parts under the finger see it, as a native sheet's parent
  * intercepts: a flick down that began on the cover, the seek bar or a button closes the
  * player instead of going to the cover's sideways skip or the bar's scrub, which took it when
@@ -200,7 +200,31 @@ internal class PlayerSwipe {
     var onStop: (SwipeEnd) -> Unit = {}
     /** A part under the finger took a swipe that went on clearly down: from, and how far it went. */
     var onTaken: (Offset, Offset) -> Unit = { _, _ -> }
+    /**
+     * Whether the rest of a swipe a part took, from here, now goes to the player as it moves
+     * down: the lyrics, scrolled back by it as far as they go.
+     */
+    var handOverAt: (Offset) -> Boolean = { false }
     val speed = FingerSpeed()
+}
+
+/**
+ * What the lyrics tell the player's swipe, set by them while they're shown: a swipe down on
+ * them is the player's while the lines follow the song or can't go back any further, and the
+ * lines' own once someone is looking through them (dragged up away from the line being sung).
+ */
+class LyricsReach {
+    /** A swipe down here goes to the player first. */
+    var swipeDownIsPlayers: () -> Boolean = { true }
+    /** Scrolled back as far as they go: a drag down that they took goes on as the player's. */
+    var atTop: () -> Boolean = { true }
+    /** Where they are, in root coordinates; null while they aren't there. */
+    var bounds: Rect? = null
+
+    fun reset() {
+        swipeDownIsPlayers = { true }
+        atTop = { true }
+    }
 }
 
 internal fun Modifier.playerSwipe(swipe: PlayerSwipe, enabled: Boolean): Modifier =
@@ -238,15 +262,32 @@ private suspend fun PointerInputScope.detectPlayerSwipe(swipe: PlayerSwipe) {
             val after = awaitPointerEvent(PointerEventPass.Main).changes.firstOrNull { it.id == pointer }
                 ?: return@awaitEachGesture
             if (after.isConsumed) {
-                // A part took it: the swipe is theirs. Watched to its end, untouched, for the log.
+                // A part took it: the swipe is theirs. Watched to its end, untouched, for the log,
+                // unless it's the lyrics and a drag down has taken them back as far as they go:
+                // from there on the drag is the player's, as a sheet's list hands over at its top.
                 var moved = total
+                var handed: PointerInputChange? = null
                 while (true) {
-                    val c = awaitPointerEvent(PointerEventPass.Final).changes.firstOrNull { it.id == pointer } ?: break
-                    moved += c.positionChangeIgnoreConsumed()
+                    val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == pointer } ?: break
+                    val step = c.positionChangeIgnoreConsumed()
+                    if (c.pressed && !c.isConsumed && step.y > 0f && step.y >= abs(step.x) && swipe.handOverAt(down.position)) {
+                        handed = c
+                        break
+                    }
+                    moved += step
                     if (!c.pressed) break
                 }
-                if (moved.y >= TAKEN_LOG_DP.dp.toPx() && moved.y >= abs(moved.x)) swipe.onTaken(down.position, moved)
-                return@awaitEachGesture
+                if (handed == null) {
+                    if (moved.y >= TAKEN_LOG_DP.dp.toPx() && moved.y >= abs(moved.x)) swipe.onTaken(down.position, moved)
+                    return@awaitEachGesture
+                }
+                // Taken from the part (its drag ends there, with no fling), the swipe starts here.
+                handed.consume()
+                tracker.resetTracking()
+                tracker.addPointerInputChange(handed)
+                swipe.speed.down(handed)
+                overSlop = handed.positionChangeIgnoreConsumed().y
+                break
             }
             if (abs(total.y) >= slop) {
                 after.consume()
@@ -355,7 +396,9 @@ internal class SwipeRegions {
         rects.entries.filter { it.value.contains(root) }.minByOrNull { it.value.width * it.value.height }?.key ?: "background"
 }
 
-internal fun Modifier.swipeRegion(regions: SwipeRegions, name: String): Modifier = this then SwipeRegionElement(regions, name)
+/** Marks this part as [name] for the log; while not [on] (a page kept built out of sight), it isn't there. */
+internal fun Modifier.swipeRegion(regions: SwipeRegions, name: String, on: Boolean = true): Modifier =
+    if (on) this then SwipeRegionElement(regions, name) else this
 
 private data class SwipeRegionElement(val regions: SwipeRegions, val name: String) : ModifierNodeElement<SwipeRegionNode>() {
     override fun create() = SwipeRegionNode(regions, name)

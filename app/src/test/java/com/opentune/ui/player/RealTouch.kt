@@ -93,6 +93,9 @@ internal class RealTouch(private val root: View, private val clock: MainTestCloc
         clockAt = 0.0
     }
 
+    /** A long press: held still at [at] for [ms], the panel still reporting it each frame, then lifted. */
+    fun longPress(at: Offset, ms: Long = 700L) = drag(ms) { at }
+
     private fun advanceTo(t: Double) {
         val by = (t - clockAt).toLong()
         if (by > 0) {

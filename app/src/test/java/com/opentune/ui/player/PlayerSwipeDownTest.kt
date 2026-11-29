@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import com.opentune.data.library.LibraryStore
@@ -95,6 +96,8 @@ class PlayerSwipeDownTest {
     )
 
     private var settleMs = 2_500L
+    /** Where the song is: line 22 being sung, the lyrics followed well down from their top. */
+    private var playAt = 92_000L
 
     private fun show(ui: InterfaceSettings = InterfaceSettings(), video: Boolean = false, videoMode: Boolean = false, canvas: String? = null, morph: Boolean = true) {
         PlayerMorph.sheetMorph = morph
@@ -107,7 +110,7 @@ class PlayerSwipeDownTest {
                 )
                 val player: @androidx.compose.runtime.Composable () -> Unit = {
                     PlayerLayout(
-                        state(ui, video, videoMode, canvas), { 92_000L }, { 0L }, actions,
+                        state(ui, video, videoMode, canvas), { playAt }, { 0L }, actions,
                         videoSurface = { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.matchParentSize()) },
                     )
                 }
@@ -151,11 +154,12 @@ class PlayerSwipeDownTest {
         val easingOff: Boolean = false,
     )
 
-    /** Each flick from a freshly opened player; the ones that left it open. */
-    private fun missed(flicks: List<Flick>): List<String> {
+    /** Each flick from a freshly opened player, [opened] done after it opens; the ones that left it open. */
+    private fun missed(flicks: List<Flick>, opened: () -> Unit = {}): List<String> {
         val misses = mutableListOf<String>()
         for (f in flicks) {
             reopen()
+            opened()
             val before = closes
             val start = f.at()
             touch.swipe(
@@ -356,7 +360,134 @@ class PlayerSwipeDownTest {
         assertEquals(0, closes)
     }
 
+    private fun line(i: Int) = "Harbour line $i under the lamps"
+
+    /** Where lyric line [i] is in sight, or null (scrolled away, or parked with the lists off to the side). */
+    private fun lineBounds(i: Int): Rect? = compose.onAllNodesWithText(line(i)).fetchSemanticsNodes().map { it.boundsInRoot }
+        .firstOrNull { it.left >= 0f && it.right <= screen.x && it.top >= 0f && it.bottom <= screen.y }
+
+    /** The lyrics up, from the Lyrics button, unless they already are (more than the cover's one line in sight). */
+    private fun toLyrics() {
+        if (lyrics.lyrics.let { it as Lyrics.Synced }.lines.indices.count { lineBounds(it) != null } > 1) return
+        compose.onNodeWithContentDescription("Lyrics").performClick()
+        compose.mainClock.advanceTimeBy(1_500)
+    }
+
+    private fun swipeLines(before: Int) = com.opentune.data.AppLog.snapshot().drop(before).filter { "PlayerSwipe" in it }
+
+    private val lyricLine: () -> Offset = { requireNotNull(lineBounds(24)) { "line 24 not in sight" }.center }
+    private val lyricsMiddle: () -> Offset = { Offset(screen.x * 0.5f, screen.y * 0.5f) }
+
+    @Test fun aSwipeDownOnTheLyricsWhileTheyFollowTheSongClosesIt() {
+        show()
+        val misses = missed(
+            shortFlicks("lyric line", lyricLine) + thumbFlicks("lyric line", lyricLine) +
+                shortFlicks("lyrics", lyricsMiddle) + easingSwipes("lyrics", lyricsMiddle),
+            opened = ::toLyrics,
+        )
+        assertEquals("flicks that left the player open: $misses", emptyList<String>(), misses)
+        assertEquals("a swipe down taken as a tap on a line", emptyList<Long>(), seeks)
+    }
+
+    @Test fun inTheLyricsFirstLayoutASwipeDownOnTheLyricsClosesIt() {
+        show(InterfaceSettings(playerStyle = PlayerStyle.LYRICS_FIRST))
+        val misses = missed(shortFlicks("lyric line", lyricLine) + thumbFlicks("lyric line", lyricLine).take(6) + shortFlicks("lyrics", lyricsMiddle))
+        assertEquals("flicks that left the player open: $misses", emptyList<String>(), misses)
+        assertEquals(emptyList<Long>(), seeks)
+    }
+
+    /** The log names what was under the finger: the lyrics, not the cover kept built under them. */
+    @Test fun aSwipeDownOnTheLyricsIsLoggedAsFromTheLyrics() {
+        show(InterfaceSettings(playerStyle = PlayerStyle.CLASSIC, fullScreenCover = true))
+        toLyrics()
+        val before = com.opentune.data.AppLog.snapshot().size
+        val at = lyricLine()
+        touch.swipe(at, at + down(140f, 20f), 110)
+        compose.mainClock.advanceTimeBy(1_200)
+        val lines = swipeLines(before)
+        assertEquals(lines.joinToString("\n"), 1, lines.size)
+        org.junit.Assert.assertTrue(lines[0], lines[0].contains("swipe down from lyrics on lyrics, taken first"))
+        org.junit.Assert.assertTrue(lines[0], lines[0].contains("-> closed"))
+        assertEquals(1, closes)
+    }
+
+    @Test fun aDragUpScrollsTheLyricsAndAfterItADragDownScrollsThemBackFirst() {
+        show(InterfaceSettings(lyricsFocus = false))
+        toLyrics()
+        val top = requireNotNull(lineBounds(25)).top
+        // Up through the lyrics: they scroll, and the controls go out of the way.
+        val from = requireNotNull(lineBounds(25)).center
+        touch.swipe(from, from - down(150f), 300, holdMs = 100)
+        compose.mainClock.advanceTimeBy(800)
+        val browsed = requireNotNull(lineBounds(25)) { "line 25 scrolled out of sight" }.top
+        org.junit.Assert.assertTrue("scrolled up by ${(top - browsed) / density} dp", top - browsed > 80f * density)
+        compose.onNodeWithContentDescription(SEEK).assertDoesNotExist()
+        assertEquals(0, closes)
+        // Looking through them, a drag down takes them back (and brings the controls up) rather than closing.
+        val before = com.opentune.data.AppLog.snapshot().size
+        val back = requireNotNull(lineBounds(25)).center
+        touch.swipe(back, back + down(80f), 300, holdMs = 100)
+        compose.mainClock.advanceTimeBy(800)
+        assertEquals(0, closes)
+        val returned = requireNotNull(lineBounds(25)).top
+        // Less than the drag: the controls coming back make the lyrics shorter, and their sung line's place with them.
+        org.junit.Assert.assertTrue("scrolled back by ${(returned - browsed) / density} dp", returned - browsed > 20f * density)
+        compose.onNodeWithContentDescription(SEEK).assertExists()
+        val lines = swipeLines(before)
+        org.junit.Assert.assertTrue(lines.joinToString("\n"), lines.any { "swipe down from lyrics on lyrics taken by the lyrics" in it })
+        // Once they follow the song again, a swipe down closes the player.
+        compose.mainClock.advanceTimeBy(3_500)
+        val at = lyricLine()
+        touch.swipe(at, at + down(80f), 100)
+        compose.mainClock.advanceTimeBy(1_200)
+        assertEquals(1, closes)
+    }
+
+    @Test fun draggedBackToTheirTopTheLyricsHandTheRestOfTheDragToThePlayer() {
+        playAt = 0L
+        show(InterfaceSettings(lyricsFocus = false))
+        toLyrics()
+        val from = requireNotNull(lineBounds(2)).center
+        touch.swipe(from, from - down(120f), 300, holdMs = 100)
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(0, closes)
+        // Back down past where they started: they go back to their top, and the rest of the drag closes the player.
+        val at = Offset(screen.x * 0.5f, screen.y * 0.3f)
+        touch.swipe(at, at + down(420f), 600)
+        compose.mainClock.advanceTimeBy(1_200)
+        assertEquals(1, closes)
+    }
+
+    @Test fun aTapOnALyricLineStillSeeksAndALongPressStillPicksIt() {
+        show()
+        toLyrics()
+        touch.tap(requireNotNull(lineBounds(24)).center)
+        compose.mainClock.advanceTimeBy(600)
+        assertEquals(listOf(1_000L + 24 * 4_000L), seeks)
+        touch.longPress(requireNotNull(lineBounds(25)).center)
+        compose.mainClock.advanceTimeBy(600)
+        org.junit.Assert.assertTrue(compose.onAllNodesWithText("1 line selected").fetchSemanticsNodes().isNotEmpty())
+        assertEquals(1, seeks.size)
+        assertEquals(0, closes)
+    }
+
+    @Test fun theControlsASwipeUpPutAwayComeBackWithATap() {
+        show(InterfaceSettings(lyricsFocus = false))
+        toLyrics()
+        compose.onNodeWithContentDescription(SEEK).assertExists()
+        val from = requireNotNull(lineBounds(25)).center
+        touch.swipe(from, from - down(120f), 300, holdMs = 100)
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithContentDescription(SEEK).assertDoesNotExist()
+        // Following the song again, where a swipe down would close the player: a tap brings them back.
+        compose.mainClock.advanceTimeBy(3_500)
+        touch.tap(requireNotNull(lineBounds(25)).center)
+        compose.mainClock.advanceTimeBy(800)
+        compose.onNodeWithContentDescription(SEEK).assertExists()
+        assertEquals(0, closes)
+    }
+
     private companion object {
-        const val SEEK = "Playback position. Drag away from the bar for fine scrubbing."
+        const val SEEK ="Playback position. Drag away from the bar for fine scrubbing."
     }
 }

@@ -114,6 +114,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
 
@@ -139,6 +142,8 @@ fun LyricsView(
     shareCanvas: String? = null,
     shareMotion: com.opentune.data.covers.AppleMotionArt.Motion? = null,
     shareOffsetMs: Long = 0,
+    /** Told whether a swipe down on the lines is the player's, and where they are (see [LyricsReach]). */
+    reach: LyricsReach? = null,
 ) {
     // The song and its lines as they were when sharing began, so a song
     // change while the sheet is open can't mix one song's words with another's.
@@ -156,7 +161,8 @@ fun LyricsView(
     var textSheet by remember { mutableStateOf(false) }
     // Settings › Keep the screen on for lyrics is held by the player, which knows when the
     // lyrics are the page in view: this view stays built, out of sight, behind the cover.
-    Box(modifier) {
+    if (reach != null) DisposableEffect(reach) { onDispose { reach.bounds = null } }
+    Box(modifier.then(if (reach != null) Modifier.onGloballyPositioned { reach.bounds = it.boundsInRoot() } else Modifier)) {
         when (state) {
             is LyricsState.Loading -> Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 SettingUpBadge()
@@ -181,9 +187,10 @@ fun LyricsView(
                                 selection.clear()
                             }
                         },
+                        reach = reach,
                     )
-                    else PlainLyrics(lyrics.lines.joinToString("\n") { it.text }, lyrics.source, note = null)
-                is Lyrics.Plain -> PlainLyrics(lyrics.text, lyrics.source)
+                    else PlainLyrics(lyrics.lines.joinToString("\n") { it.text }, lyrics.source, note = null, reach = reach)
+                is Lyrics.Plain -> PlainLyrics(lyrics.text, lyrics.source, reach = reach)
             }
         }
         val found = (state as? LyricsState.Found)?.lyrics
@@ -337,8 +344,15 @@ private fun LyricActionButton(icon: ImageVector, description: String, active: Bo
 }
 
 @Composable
-private fun PlainLyrics(text: String, source: String, note: String? = "These lyrics aren't synced to the music.") {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 24.dp)) {
+private fun PlainLyrics(text: String, source: String, note: String? = "These lyrics aren't synced to the music.", reach: LyricsReach? = null) {
+    val scroll = rememberScrollState()
+    // Nothing to follow here: a swipe down is the player's once the words are back at their top.
+    if (reach != null) DisposableEffect(reach, scroll) {
+        reach.swipeDownIsPlayers = { !scroll.canScrollBackward }
+        reach.atTop = { !scroll.canScrollBackward }
+        onDispose { reach.reset() }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(vertical = 24.dp)) {
         if (note != null) {
             Text(
                 note,
@@ -413,6 +427,7 @@ private fun SyncedLyrics(
     /** Lines picked for a lyric card, by index; null where there's no song to share. */
     selection: androidx.compose.runtime.snapshots.SnapshotStateList<Int>? = null,
     onShareSelection: (() -> Unit)? = null,
+    reach: LyricsReach? = null,
 ) {
     val ui by AppSettings.ui.collectAsState()
     val reduced = ui.reduceAnimation || !android.animation.ValueAnimator.areAnimatorsEnabled()
@@ -473,6 +488,14 @@ private fun SyncedLyrics(
             delay(RESUME_FOLLOW_MS)
             following = true
         }
+    }
+    // A swipe down is the player's (it closes) while the lines follow the song; once someone
+    // has dragged them away to look through, it takes them back until they follow again or
+    // are at their top. Never while lines are being picked: the list holds them.
+    if (reach != null) DisposableEffect(reach, listState, selection) {
+        reach.swipeDownIsPlayers = { selection?.isNotEmpty() != true && (following || !listState.canScrollBackward) }
+        reach.atTop = { selection?.isNotEmpty() != true && !listState.canScrollBackward }
+        onDispose { reach.reset() }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
