@@ -14,10 +14,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import com.opentune.data.DebugLog as Log
 import java.nio.ByteOrder
-import kotlin.math.PI
-import kotlin.math.exp
 import kotlin.math.max
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -26,15 +23,19 @@ import kotlin.coroutines.coroutineContext
 /**
  * Reads the end of a song and the start of the next, decodes them, and
  * works out [Ending] and [Opening] for a transition. The audio comes from the
- * song cache when it's there (the playing song always is, by its end); only
- * the incoming song's first seconds may be fetched, and only when [reader]
- * offers a source for it. Results are kept for the last few songs.
+ * song cache when it's there, else from the network when [reader] offers a
+ * source for it: the playing song's end (which the player fetches soon anyway)
+ * and the next song's first seconds. Readings that worked are kept for the
+ * last few songs; one that didn't is tried again when asked again.
  */
 @OptIn(UnstableApi::class)
 internal class MixAnalyzer(
     /** How hard to work: how many songs are read at once, and how much of each. */
     private val performance: () -> com.opentune.data.settings.AutomixPerformance = { com.opentune.data.settings.AutomixPerformance.BALANCED },
-    /** Sources to try for a song's audio, in order: the cache first, then the network. */
+    /**
+     * Sources to try for a song's audio, in order: the cache first, then (with network) the
+     * network, into the same cache: what's read is what the player is about to fetch anyway.
+     */
     private val reader: (uri: Uri, network: Boolean) -> List<DataSource.Factory>,
 ) {
     private val workers = HashMap<Int, kotlinx.coroutines.CoroutineDispatcher>()
@@ -47,33 +48,48 @@ internal class MixAnalyzer(
 
     private val reads get() = performance() == com.opentune.data.settings.AutomixPerformance.PERFORMANCE
 
-    private val endings = object : LinkedHashMap<String, Ending?>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Ending?>?) = size > KEEP
+    // Only readings that worked are kept. A reading that failed (the end not in the cache yet,
+    // a network blip) used to be kept as "nothing to read" for good, so that transition was
+    // planned blind, and blended into the song's silent ending or the next one's silent start.
+    private val endings = object : LinkedHashMap<String, Ending>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Ending>?) = size > KEEP
     }
-    private val openings = object : LinkedHashMap<String, Opening?>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Opening?>?) = size > KEEP
+    private val openings = object : LinkedHashMap<String, Opening>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Opening>?) = size > KEEP
     }
 
-    suspend fun ending(uri: Uri, durationMs: Long): Ending? {
+    /**
+     * The end of [uri]. From the song cache; with [network] also from the network, for the part
+     * of the song not fetched yet (the player fetches only so far ahead, a FLAC under Data saver
+     * only half a minute). A reading that broke off before the end is no reading: its last sound
+     * would be taken for the song's end, half a minute early. Null for now, to be asked again.
+     */
+    suspend fun ending(uri: Uri, durationMs: Long, network: Boolean = true): Ending? {
         val key = "$uri@$durationMs"
-        synchronized(endings) { if (endings.containsKey(key)) return endings[key] }
+        synchronized(endings) { endings[key]?.let { return it } }
         val from = max(0L, durationMs - if (reads) LONG_ENDING_SPAN_MS else ENDING_SPAN_MS)
-        // From the cache when the song is all there, else its last stretch from the network:
-        // read from the cache alone, a song only part cached got no reading at all.
-        val d = features(uri, from, durationMs, network = true)
+        val d = features(uri, from, durationMs, network) { readingCovers(ending = true, from, durationMs, it.lastMs, it.readFailed) }.first
         val result = d?.let { analyzeEnding(it.features, durationMs, it.chroma) }
-        Log.d(TAG, "Ending of $uri: $result")
-        synchronized(endings) { endings[key] = result }
+        Log.d(TAG, "Ending of $uri: $result${d?.let { " (read ${it.features.startMs}..${it.lastMs} ms${if (it.readFailed) ", broke off" else ""})" } ?: " (not read: tried again later)"}")
+        if (result != null) synchronized(endings) { endings[key] = result }
         return result
     }
 
+    /**
+     * The start of [uri]: its first half minute, from the cache and then the network (into the
+     * cache, for the player to play from). Only when that fails, as much of it as is there: under
+     * Data saver only the first 10 s of the next song is fetched ahead, and that is read rather
+     * than nothing.
+     */
     suspend fun opening(uri: Uri): Opening? {
         val key = uri.toString()
-        synchronized(openings) { if (openings.containsKey(key)) return openings[key] }
-        val d = features(uri, 0L, if (reads) LONG_OPENING_SPAN_MS else OPENING_SPAN_MS, network = true)
+        synchronized(openings) { openings[key]?.let { return it } }
+        val span = if (reads) LONG_OPENING_SPAN_MS else OPENING_SPAN_MS
+        val (whole, partial) = features(uri, 0L, span, network = true) { !it.readFailed || it.lastMs >= span - 2_000 }
+        val d = whole ?: partial?.takeIf { readingCovers(ending = false, 0L, span, it.lastMs, it.readFailed) }
         val result = d?.let { analyzeOpening(it.features, it.chroma) }
-        Log.d(TAG, "Opening of $uri: $result")
-        synchronized(openings) { openings[key] = result }
+        Log.d(TAG, "Opening of $uri: $result${d?.let { " (read to ${it.lastMs} ms${if (it.readFailed) ", broke off" else ""})" } ?: " (not read: tried again later)"}")
+        if (result != null) synchronized(openings) { openings[key] = result }
         return result
     }
 
@@ -84,22 +100,30 @@ internal class MixAnalyzer(
      */
     suspend fun restIsSilent(uri: Uri, fromMs: Long, durationMs: Long): Boolean? {
         if (durationMs - fromMs < 300) return true
-        val d = features(uri, fromMs, durationMs, network = true) ?: return null
+        val d = features(uri, fromMs, durationMs, network = true) { readingCovers(ending = true, fromMs, durationMs, it.lastMs, it.readFailed) }.first
+            ?: return null
         val loudest = d.features.powerDb.maxOrNull() ?: return null
         return loudest < SILENT_BELOW_DBFS
     }
 
-    /** A stretch of a song read: its loudness and onsets, and how much of each note it holds (for its key). */
-    private class Decoded(val features: Features, val chroma: FloatArray?)
+    /** A stretch of a song read: its loudness and onsets, how much of each note it holds (for its key), and how far it got. */
+    private class Decoded(val features: Features, val chroma: FloatArray?, val readFailed: Boolean = false, val lastMs: Long = features.endMs)
 
-    private suspend fun features(uri: Uri, fromMs: Long, toMs: Long, network: Boolean): Decoded? = withContext(worker()) {
+    /**
+     * The first reading from [reader]'s sources that is [good] enough; a source whose reading broke
+     * off is passed over for the next (the network after the cache). Second, the longest reading
+     * that wasn't good enough, when none was.
+     */
+    private suspend fun features(uri: Uri, fromMs: Long, toMs: Long, network: Boolean, good: (Decoded) -> Boolean): Pair<Decoded?, Decoded?> = withContext(worker()) {
+        var partial: Decoded? = null
         for (factory in reader(uri, network)) {
             val f = runCatching { decode(factory, uri, fromMs, toMs) }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                .getOrNull()
-            if (f != null) return@withContext f
+                .getOrNull() ?: continue
+            if (good(f)) return@withContext f to null
+            if (partial == null || f.lastMs > partial.lastMs) partial = f
         }
-        null
+        null to partial
     }
 
     /** Decodes [fromMs]..[toMs] of [uri] to one loudness and bass loudness per ~10 ms. */
@@ -126,27 +150,11 @@ internal class MixAnalyzer(
             var isFloat = false
             val fromUs = fromMs * 1000
             val toUs = toMs * 1000
-            val energy = FloatArrayList()
-            val low = FloatArrayList()
-            // The band voices sit in, for where the singing ends (see vocalsEnd).
-            val mid = FloatArrayList()
-            var voice = VoiceBand(rate)
-            var midSq = 0.0
-            var hop = 0
-            var alpha = 0f
-            // A low-rate copy of the sound (about 11 kHz), for the notes it holds.
-            var decimate = 1
-            val slow = FloatArrayList()
-            var slowSum = 0f; var slowCount = 0
-            fun tune() {
-                hop = max(1, (rate * HOP_MS / 1000.0).roundToInt())
-                alpha = (1 - exp(-2 * PI * LOW_HZ / rate)).toFloat()
-                decimate = max(1, (rate / KEY_RATE).roundToInt())
-            }
-            tune()
-            var lp1 = 0f; var lp2 = 0f
-            var inHop = 0; var sumSq = 0.0; var lowSq = 0.0
+            // Made at the first sample, once the decoder has said its rate.
+            var meter: FeatureMeter? = null
             var firstUs = -1L
+            var lastUs = -1L
+            var gaveUp = false
             var inputDone = false
             val info = MediaCodec.BufferInfo()
             val started = SystemClock.elapsedRealtime()
@@ -154,6 +162,7 @@ internal class MixAnalyzer(
                 coroutineContext.ensureActive()
                 if (SystemClock.elapsedRealtime() - started > DECODE_LIMIT_MS) {
                     Log.w(TAG, "Gave up decoding $uri after ${DECODE_LIMIT_MS} ms")
+                    gaveUp = true
                     break
                 }
                 if (!inputDone) {
@@ -177,8 +186,6 @@ internal class MixAnalyzer(
                     rate = out.getIntegerOrNull(MediaFormat.KEY_SAMPLE_RATE) ?: rate
                     channels = out.getIntegerOrNull(MediaFormat.KEY_CHANNEL_COUNT) ?: channels
                     isFloat = out.getIntegerOrNull(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
-                    tune()
-                    voice = VoiceBand(rate)
                     continue
                 }
                 if (o < 0) continue
@@ -194,27 +201,15 @@ internal class MixAnalyzer(
                         if (t < fromUs) continue
                         if (t > toUs) break
                         if (firstUs < 0) firstUs = t
+                        lastUs = t
                         var x = 0f
                         for (c in 0 until channels) {
                             val at = (k * channels + c) * width
                             x += if (isFloat) data.getFloat(at) else data.getShort(at) / 32768f
                         }
                         x /= channels
-                        // Averaged down: a plain low-pass, enough for notes below 2 kHz.
-                        slowSum += x
-                        if (++slowCount >= decimate) { slow.add(slowSum / slowCount); slowSum = 0f; slowCount = 0 }
-                        lp1 += alpha * (x - lp1)
-                        lp2 += alpha * (lp1 - lp2)
-                        sumSq += x * x
-                        lowSq += lp2 * lp2
-                        val v = voice.next(x)
-                        midSq += v * v
-                        if (++inHop >= hop) {
-                            energy.add((sumSq / inHop).toFloat())
-                            low.add((lowSq / inHop).toFloat())
-                            mid.add((midSq / inHop).toFloat())
-                            inHop = 0; sumSq = 0.0; lowSq = 0.0; midSq = 0.0
-                        }
+                        val m = meter ?: FeatureMeter(rate, t / 1000).also { meter = it }
+                        m.add(x)
                     }
                 }
                 decoder.releaseOutputBuffer(o, false)
@@ -222,9 +217,9 @@ internal class MixAnalyzer(
                 if (info.presentationTimeUs > toUs) break
             }
             // A short stretch (the silent end of a song) has few hops; the reading of a whole span needs more.
-            if (energy.size < minOf(MIN_HOPS.toLong(), (toMs - fromMs) / 20).toInt().coerceAtLeast(10) || firstUs < 0) return null
-            val notes = runCatching { chroma(slow.raw(), slow.size, rate / decimate) }.getOrNull()
-            return Decoded(Features.of(firstUs / 1000, hop * 1000.0 / rate, energy.toArray(), low.toArray(), mid.toArray()), notes)
+            val m = meter
+            if (m == null || m.size < minOf(MIN_HOPS.toLong(), (toMs - fromMs) / 20).toInt().coerceAtLeast(10) || firstUs < 0) return null
+            return Decoded(m.features(), m.chroma(), readFailed = media.failed || gaveUp, lastMs = lastUs / 1000)
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
@@ -235,25 +230,15 @@ internal class MixAnalyzer(
 
     private fun MediaFormat.getIntegerOrNull(key: String): Int? = if (containsKey(key)) getInteger(key) else null
 
-    private class FloatArrayList {
-        private var data = FloatArray(4096)
-        var size = 0
-            private set
-        fun add(v: Float) {
-            if (size == data.size) data = data.copyOf(size * 2)
-            data[size++] = v
-        }
-        fun toArray(): FloatArray = data.copyOf(size)
-        /** The backing array, valid up to [size]; no copy. */
-        fun raw(): FloatArray = data
-    }
-
     /** A Media3 [DataSource] as the platform's [MediaDataSource], reading on from where it left off. */
     private class DataSourceMedia(private val factory: DataSource.Factory, private val uri: Uri) : MediaDataSource() {
         private var source: DataSource? = null
         private var at = -1L
         private var length = -2L
         private var read = 0L
+        /** A read failed (a cache miss with no network to fall back on, a dropped connection): what was decoded stops short. */
+        @Volatile var failed = false
+            private set
 
         @Synchronized
         override fun getSize(): Long {
@@ -270,7 +255,18 @@ internal class MixAnalyzer(
         }
 
         @Synchronized
-        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int =
+            try {
+                readOn(position, buffer, offset, size)
+            } catch (e: java.io.IOException) {
+                failed = true
+                throw e
+            } catch (e: RuntimeException) {
+                failed = true
+                throw e
+            }
+
+        private fun readOn(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
             if (size == 0) return 0
             if (length >= 0 && position >= length) return -1
             if (read > MAX_BYTES) throw java.io.IOException("Read too much for an analysis")
@@ -300,9 +296,6 @@ internal class MixAnalyzer(
         /** Below this, a stretch counts as silent (about the hiss of a quiet recording). */
         const val SILENT_BELOW_DBFS = -50f
         const val KEEP = 12
-        const val HOP_MS = 10.0
-        const val LOW_HZ = 150.0
-        const val KEY_RATE = 11_025.0
         const val WAIT_US = 5_000L
         const val MIN_HOPS = 300
         /** The last stretch of a song looked at: room for a long fade-out and the beat before it. */

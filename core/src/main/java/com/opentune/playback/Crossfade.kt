@@ -361,14 +361,31 @@ internal class Crossfade(
         suspend fun <T> read(block: suspend () -> T): T? = runCatching { block() }.onFailure { if (it is CancellationException) throw it }.getOrNull()
         // Both songs at once, unless Automix is set to work one thread at a time.
         val together = settings.automixPerformance.threads > 1
-        val endingRead = async(start = if (together) kotlinx.coroutines.CoroutineStart.DEFAULT else kotlinx.coroutines.CoroutineStart.LAZY) {
-            outUri?.let { read { analyzer.ending(it, duration) } }
+        var ending: com.opentune.playback.mix.Ending? = null
+        var opening: com.opentune.playback.mix.Opening? = null
+        // A reading that fails (the end not fetched yet, a network blip) is tried again while
+        // there's time: planned without it, the blend ran into the song's silent end or the next
+        // one's silent start. The playing song's end comes from the network only once it's near,
+        // by when the player would be fetching it anyway.
+        var tries = 0
+        while (true) {
+            tries++
+            val left = duration - main.currentPosition
+            val network = left <= ENDING_FROM_NETWORK_MS || tries >= READ_TRIES
+            val endingRead = async(start = if (together) kotlinx.coroutines.CoroutineStart.DEFAULT else kotlinx.coroutines.CoroutineStart.LAZY) {
+                ending ?: outUri?.let { read { analyzer.ending(it, duration, network) } }
+            }
+            val openingRead = async(start = if (together) kotlinx.coroutines.CoroutineStart.DEFAULT else kotlinx.coroutines.CoroutineStart.LAZY) {
+                opening ?: inUri?.let { read { analyzer.opening(it) } }
+            }
+            ending = endingRead.await()
+            opening = openingRead.await()
+            if ((ending != null || outUri == null) && (opening != null || inUri == null)) break
+            val now = duration - main.currentPosition
+            if (tries >= READ_TRIES || now - READ_AGAIN_MS <= quickPlanLeft() + 2_000) break
+            Log.d(TAG, "Automix: reading ${listOfNotNull("the ending of ${item.mediaId}".takeIf { ending == null }, "the start of ${next.mediaId}".takeIf { opening == null }).joinToString(" and ")} again in ${READ_AGAIN_MS / 1000} s (try $tries)")
+            delay(READ_AGAIN_MS)
         }
-        val openingRead = async(start = if (together) kotlinx.coroutines.CoroutineStart.DEFAULT else kotlinx.coroutines.CoroutineStart.LAZY) {
-            inUri?.let { read { analyzer.opening(it) } }
-        }
-        val ending = endingRead.await()
-        val opening = openingRead.await()
         soundEndsMs = ending?.endMs
         val p = if (settings.automix) automixPlan(duration, ending, opening, automixOptions())
         else crossfadePlan(duration, settings.crossfadeSeconds * 1000L, ending, opening)
@@ -733,6 +750,11 @@ internal class Crossfade(
         const val PREP_MS = 15_000L
         /** Silence this long near a song's end, as it's decoded, and the next song starts. */
         const val SILENCE_SKIP_MS = 1_500L
+        /** A failed reading is tried again after this, while there's time. */
+        const val READ_AGAIN_MS = 3_000L
+        const val READ_TRIES = 5
+        /** The playing song's end is read from the network only this near it (until then, from the cache). */
+        const val ENDING_FROM_NETWORK_MS = 45_000L
         /** Silence this long counts as the end when the rest of the song couldn't be checked. */
         const val UNSURE_SILENCE_MS = 4_000L
         /** A reading of where the sound stops is trusted to within this. */

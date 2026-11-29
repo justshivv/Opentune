@@ -81,6 +81,93 @@ class Features(
     }
 }
 
+/**
+ * Turns a song's decoded sound, one mono sample at a time, into [Features]: the power of each
+ * ~10 ms, below about 150 Hz, and in the voice band, plus a low-rate copy for the notes it
+ * holds (see [chroma]). The analyzer feeds it from the decoder; tests feed it made-up songs,
+ * so both read sound the same way.
+ */
+class FeatureMeter(private val rate: Int, private val startMs: Long) {
+    private val hop = max(1, (rate * HOP_MS / 1000.0).roundToInt())
+    private val alpha = (1 - exp(-2 * PI * LOW_HZ / rate)).toFloat()
+    private val decimate = max(1, (rate / KEY_RATE).roundToInt())
+    private val voice = VoiceBand(rate)
+    private var lp1 = 0f
+    private var lp2 = 0f
+    private var inHop = 0
+    private var sumSq = 0.0
+    private var lowSq = 0.0
+    private var midSq = 0.0
+    private var slowSum = 0f
+    private var slowCount = 0
+    private var energy = FloatArray(4096)
+    private var low = FloatArray(4096)
+    private var mid = FloatArray(4096)
+    private var hops = 0
+    private var slow = FloatArray(16_384)
+    private var slowSize = 0
+
+    /** Hops measured so far. */
+    val size: Int get() = hops
+
+    fun add(x: Float) {
+        // Averaged down: a plain low-pass, enough for notes below 2 kHz.
+        slowSum += x
+        if (++slowCount >= decimate) {
+            if (slowSize == slow.size) slow = slow.copyOf(slowSize * 2)
+            slow[slowSize++] = slowSum / slowCount
+            slowSum = 0f; slowCount = 0
+        }
+        lp1 += alpha * (x - lp1)
+        lp2 += alpha * (lp1 - lp2)
+        sumSq += x * x
+        lowSq += lp2 * lp2
+        val v = voice.next(x)
+        midSq += v * v
+        if (++inHop >= hop) {
+            if (hops == energy.size) {
+                energy = energy.copyOf(hops * 2); low = low.copyOf(hops * 2); mid = mid.copyOf(hops * 2)
+            }
+            energy[hops] = (sumSq / inHop).toFloat()
+            low[hops] = (lowSq / inHop).toFloat()
+            mid[hops] = (midSq / inHop).toFloat()
+            hops++
+            inHop = 0; sumSq = 0.0; lowSq = 0.0; midSq = 0.0
+        }
+    }
+
+    fun add(samples: FloatArray, from: Int = 0, to: Int = samples.size) { for (i in from until to) add(samples[i]) }
+
+    fun features(): Features = Features.of(startMs, hop * 1000.0 / rate, energy.copyOf(hops), low.copyOf(hops), mid.copyOf(hops))
+
+    /** How much of each note the sound held, C first; null when too little was read. */
+    fun chroma(): FloatArray? = runCatching { chroma(slow, slowSize, rate / decimate) }.getOrNull()
+
+    companion object {
+        const val HOP_MS = 10.0
+        const val LOW_HZ = 150.0
+        const val KEY_RATE = 11_025.0
+    }
+}
+
+/**
+ * Whether a reading asked for [fromMs]..[toMs] that got as far as [gotToMs] can be used. One that
+ * ran to the end of the file (or of the stretch) can. One that [brokeOff] (a read failed: the part
+ * not in the cache yet, a dropped connection, too slow) can be used for an opening when it holds
+ * enough of the start to find where the sound starts and its beat; for an [ending] only when it
+ * reached the end, or its last sound would be taken for where the song ends.
+ */
+fun readingCovers(ending: Boolean, fromMs: Long, toMs: Long, gotToMs: Long, brokeOff: Boolean): Boolean = when {
+    !brokeOff -> true
+    ending -> gotToMs >= toMs - ENDING_READ_SLACK_MS
+    else -> gotToMs - fromMs >= MIN_OPENING_READ_MS
+}
+
+/** A reading of a song's end that stops this short of it still counts (the last frames of a file may not decode). */
+private const val ENDING_READ_SLACK_MS = 1_500L
+/** Enough of a song's start to find where its sound starts and its beat: what Data saver fetches ahead is 10 s. */
+private const val MIN_OPENING_READ_MS = 6_000L
+
 internal fun db(power: Float): Float = if (power <= 1e-12f) -120f else 10f * log10(power)
 
 /** Power averaged over [windowMs] around each hop, in dB: loudness as heard, not hit by hit. */

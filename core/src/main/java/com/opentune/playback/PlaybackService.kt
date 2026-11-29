@@ -684,7 +684,7 @@ class PlaybackService : MediaLibraryService() {
                 val id = videoIdOf(uri)
                 if (id == null) listOf(direct)
                 else buildList {
-                    // The song cache only: what's been played or preloaded is all there.
+                    // The song cache first: what's been played or preloaded is there.
                     for (key in listOfNotNull(cacheKeyOf(uri), uri.toString()).distinct()) {
                         add(
                             androidx.media3.datasource.cache.CacheDataSource.Factory()
@@ -693,8 +693,12 @@ class PlaybackService : MediaLibraryService() {
                                 .setUpstreamDataSourceFactory(null),
                         )
                     }
-                    // The next song's first seconds from YouTube, when they aren't in yet.
-                    if (network && externalStreamKeyOf(uri) == null && isYouTubeId(id) && !Podcasts.isEpisode(id)) add(cached)
+                    // Then the network, into the same cache, YouTube's stream or a FLAC alike: the end
+                    // of the song playing (a FLAC is fetched only half a minute to a minute ahead, so
+                    // its end often isn't in yet when it's read) and the next song's first half minute
+                    // (under Data saver only its first 10 s are fetched ahead). The player then plays
+                    // those bytes from the cache.
+                    if (network && !Podcasts.isEpisode(id)) add(cached)
                 }
             },
             mainLowCut = { dsp.lowCutHz = it },
