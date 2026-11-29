@@ -38,8 +38,14 @@ class AmazonMusicCoverTest {
         assertFalse(kept("I Gotta Feeling", "Black Eyed Peas", "I Gotta Feeling", "Made famous by Black eyed peas"))
         assertFalse(kept("Someone Like You", "Adele", "Someone Like You", "In the Style of Adele"))
         assertFalse(kept("Bohemian Rhapsody", "Queen", "Bohemian Rhapsody", "A Tribute to Queen"))
+        // No phrase has to be listed for it: any word of its own that is not an
+        // article or a second singer makes a name a different act.
+        assertFalse(kept("I Gotta Feeling", "Black Eyed Peas", "I Gotta Feeling", "Karaoke Hits: Black Eyed Peas"))
+        assertFalse(kept("I Gotta Feeling", "Black Eyed Peas", "I Gotta Feeling", "Black Eyed Peas Sing-Along"))
+        assertFalse(kept("I Gotta Feeling", "Black Eyed Peas", "I Gotta Feeling", "Black Eyed Peas Party Band"))
         // And the real one is still the real one, article and all.
         assertTrue(kept("I Gotta Feeling", "Black Eyed Peas", "I Gotta Feeling", "The Black Eyed Peas"))
+        assertTrue(kept("I Gotta Feeling", "Black Eyed Peas", "I Gotta Feeling", "Black Eyed Peas feat. Fergie"))
     }
 
     @Test

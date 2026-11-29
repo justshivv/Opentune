@@ -25,69 +25,58 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 
-/**
- * The name words of an act, as imports compare them: no case or punctuation, no
- * bracketed aside, and nothing as common as "the" to make two acts look alike.
- * A one-letter word is no name either, so "P!nk" can't read as "P. Diddy".
- */
-internal fun artistWords(artist: String): Set<String> =
-    artist.lowercase().replace(bracketed, " ").split(wordBreaks)
-        .filterTo(HashSet()) { it.length > 1 && it !in commonWords }
 
 /**
- * An act's name with everything only its spelling differs on taken off: no
- * case, punctuation, bracketed aside or space, so "P!nk", "P!NK" and "Pink"
- * all come down to one name, and "will.i.am" to "william".
+ * The singers a name owns: "Daddy Yankee & Luis Fonsi" holds two, "Ariana
+ * Grande feat. Zedd" holds a guest, and a plain name holds one. Everything a
+ * name says besides its singers is kept in with them, so "Made famous by Black
+ * eyed peas" is one act of its own and not the peas.
  */
-internal fun actKey(artist: String): String =
-    artist.lowercase().replace(bracketed, " ").filter { it.isLetterOrDigit() }
-
-/**
- * True when Amazon's and YouTube Music's names for a song read as the same act.
- * Only a clearly different one is told apart: "P!nk" and "Pink" are one act, as
- * are "The Black Eyed Peas" and "Black Eyed Peas", "Daddy Yankee & Luis Fonsi"
- * and "Luis Fonsi"; "LMFAO" and "The True Star" are not, which is how a cover is
- * kept from standing in for the song.
- */
-internal fun sameArtist(one: String, other: String): Boolean {
-    // "Made famous by Black eyed peas" names the act it copies, so it is never that
-    // act, however much of the name it carries.
-    if (isTribute(one) != isTribute(other)) return false
-    val mine = actKey(one)
-    val theirs = actKey(other)
-    if (mine.isEmpty() || theirs.isEmpty()) return false
-    if (mine == theirs) return true
-    val shorter = if (mine.length <= theirs.length) mine else theirs
-    val longer = if (mine.length <= theirs.length) theirs else mine
-    // "Black Eyed Peas" for "The Black Eyed Peas", "LMFAO" for "LMFAO feat. …".
-    if (shorter.length >= 3 && longer.contains(shorter)) return true
-    if (artistWords(one).any { it in artistWords(other) }) return true
-    return aLetterOrTwoApart(mine, theirs)
+internal fun actParts(artist: String): List<String> {
+    val parts = ArrayList<String>()
+    val singer = StringBuilder()
+    actWords(artist).forEach { word ->
+        if (word in guests) {
+            if (singer.isNotEmpty()) parts += singer.toString()
+            singer.setLength(0)
+        } else {
+            singer.append(word)
+        }
+    }
+    if (singer.isNotEmpty()) parts += singer.toString()
+    return parts
 }
 
 /**
- * How a karaoke or tribute act says it is singing someone else's song rather
- * than its own: "Made famous by Black eyed peas", "In the Style of Adele",
- * "A Tribute to Queen", "originally performed by …".
+ * True when Amazon's and YouTube Music's names for a song read as the same act,
+ * which they do only when what one names beyond the other is no more than an
+ * article or a further singer: "The Black Eyed Peas" and "Black Eyed Peas",
+ * "Daddy Yankee & Luis Fonsi" and "Luis Fonsi", "P!nk" and "Pink" are each one
+ * act. A name carrying any other word of its own is another act — "LMFAO" and
+ * "The True Star", or "Made famous by Black eyed peas" for the peas — which is
+ * how a cover or a karaoke take is kept from standing in for the song.
  */
-private val tributeMarkers = Regex(
-    "\\b(made famous by|made popular by|in the style of|a tribute to|tribute to|tribute band|karaoke|" +
-        "originally performed by|performed by|cover version|hit crew)\\b",
-)
-
-/** True when the act's name says it is copying the one it names. */
-internal fun isTribute(artist: String): Boolean =
-    tributeMarkers.containsMatchIn(artist.lowercase().replace(bracketed, " "))
+internal fun sameArtist(one: String, other: String): Boolean {
+    // Names are the same act only when they run out of things to say: the words
+    // left over on the longer one may be an article or a second singer, never
+    // anything else the name adds on its own — "Made famous by Black eyed peas"
+    // says it is copying the peas, so it is some other act however it reads.
+    val mine = actParts(one)
+    val theirs = actParts(other)
+    if (mine.isEmpty() || theirs.isEmpty()) return false
+    return mine.any { it in theirs } || aLetterOrTwoApart(mine, theirs)
+}
 
 /**
- * True when the two spellings sit a letter or two apart and no further, as "pnk"
- * does from "pink" and "keha" from "kesha": a name written differently, not
- * another act.
+ * True when one name's singer sits a letter or two from another's and no
+ * further, as "pnk" does from "pink" and "keha" from "kesha": a name written
+ * differently, not another act.
  */
-private fun aLetterOrTwoApart(one: String, other: String): Boolean {
-    val longest = maxOf(one.length, other.length)
+private fun aLetterOrTwoApart(one: List<String>, other: List<String>): Boolean {
+    val longest = maxOf(one.maxOf { it.length }, other.maxOf { it.length })
     if (longest < 4) return false
-    return distance(one, other) <= if (longest <= 8) 1 else 2
+    val room = if (longest <= 8) 1 else 2
+    return one.any { mine -> other.any { theirs -> distance(mine, theirs) <= room } }
 }
 
 /** How many letters it takes to turn [one] into [other]. */
@@ -130,8 +119,8 @@ internal class SongNames(songs: List<SongRef> = emptyList()) {
     }
 }
 
-private val wordBreaks = Regex("[^\\p{L}\\p{N}]+")
-private val commonWords = setOf("the", "a", "an", "and", "of", "with", "feat", "ft", "featuring")
+/** The words that say a name holds a further singer: a featuring or a duet. */
+private val guests = setOf("feat", "ft", "featuring", "with", "and", "duet", "vs", "x")
 
 /** A track as stored on the device: enough to show it and play it again. */
 @Serializable
