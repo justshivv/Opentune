@@ -1,6 +1,5 @@
 package com.opentune.ui.components
 
-import com.opentune.ui.theme.AppShapes
 import kotlinx.coroutines.async
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
@@ -283,7 +282,7 @@ private const val CLOSE_MS = 190L
 @Composable
 private fun MenuCard(entries: List<MenuEntry>, onPick: (MenuEntry) -> Unit) {
     val c = MaterialTheme.colorScheme
-    val shape = AppShapes.large
+    val shape = RoundedCornerShape(26.dp)
     Column(
         Modifier
             .shadow(18.dp, shape)

@@ -1,6 +1,5 @@
 package com.opentune.ui.library
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.snap
@@ -616,7 +615,7 @@ private fun SmartMoreSheet(
         contentPadding = PaddingValues(0.dp),
         header = {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SmartCover(playlist.name, remember(songs) { songs.map { it.thumbnailUrl } }, Modifier.size(56.dp), AppShapes.medium, markSize = 0.45f)
+                SmartCover(playlist.name, remember(songs) { songs.map { it.thumbnailUrl } }, Modifier.size(56.dp), RoundedCornerShape(14.dp), markSize = 0.45f)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(playlist.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -943,7 +942,7 @@ private fun Modifier.cardPiece(position: CardPosition): Modifier {
 @Composable
 private fun RuleIcon(icon: Int, tint: Color = MaterialTheme.colorScheme.primary) {
     Box(
-        Modifier.size(40.dp).clip(AppShapes.small).background(tint.copy(alpha = 0.14f)),
+        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center,
     ) { Icon(ImageVector.vectorResource(icon), null, Modifier.size(22.dp), tint = tint) }
 }
@@ -1011,7 +1010,7 @@ private fun AddRuleRow(position: CardPosition, hint: String?, onClick: () -> Uni
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                Modifier.size(40.dp).clip(AppShapes.small).background(MaterialTheme.colorScheme.onSurface),
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.onSurface),
                 contentAlignment = Alignment.Center,
             ) { Icon(ImageVector.vectorResource(AppIcons.Add), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.surface) }
             Spacer(Modifier.width(16.dp))
@@ -1024,7 +1023,7 @@ private fun AddRuleRow(position: CardPosition, hint: String?, onClick: () -> Uni
 @Composable
 private fun ProblemNote(text: String, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(AppShapes.large)
+        modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.errorContainer).padding(16.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.Top,
@@ -1041,7 +1040,7 @@ private fun TemplateCard(name: String, rules: SmartRules, selected: Boolean, onC
     val ink = MaterialTheme.colorScheme.onSurface
     val reduce = AppSettings.ui.collectAsState().value.reduceAnimation
     val ring by animateColorAsState(if (selected) ink else Color.Transparent, if (reduce) snap() else tween(180), label = "templateRing")
-    val shape = AppShapes.large
+    val shape = RoundedCornerShape(22.dp)
     Column(
         Modifier.width(176.dp).height(150.dp).clip(shape)
             .background(if (posterLayout()) ink.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surfaceContainer)
@@ -1055,7 +1054,7 @@ private fun TemplateCard(name: String, rules: SmartRules, selected: Boolean, onC
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).clip(AppShapes.small).background(smartBrush(name)), Alignment.Center) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(smartBrush(name)), Alignment.Center) {
                 Icon(ImageVector.vectorResource(AppIcons.AutoAwesome), null, Modifier.size(20.dp), tint = Color.White)
             }
             Spacer(Modifier.weight(1f))
@@ -1095,7 +1094,7 @@ private fun SourceChoice(source: SmartSource, selected: Boolean, onClick: () -> 
     val idle = if (posterLayout()) c.onSurface.copy(alpha = 0.06f) else c.surfaceContainer
     val fill by animateColorAsState(if (selected) c.onSurface else idle, if (reduce) snap() else tween(180), label = "sourceFill")
     val ink by animateColorAsState(if (selected) c.surface else c.onSurface, if (reduce) snap() else tween(180), label = "sourceInk")
-    val shape = AppShapes.medium
+    val shape = RoundedCornerShape(18.dp)
     Row(
         modifier.height(56.dp).clip(shape)
             // The fill is drawn, not composed, so it eases between choices without laying anything out again.
@@ -1129,7 +1128,7 @@ private fun PreviewBar(name: String, matches: Int?, limit: Int?, problem: String
         matches != null && limit != null && matches > limit -> Tr.f("The playlist keeps the first {0}", limit)
         else -> Tr.t("It updates itself as you listen")
     }
-    val shape = AppShapes.extraLarge
+    val shape = RoundedCornerShape(28.dp)
     Row(
         modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)
             .shadow(12.dp, shape, ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
@@ -1139,7 +1138,7 @@ private fun PreviewBar(name: String, matches: Int?, limit: Int?, problem: String
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // The cover the playlist will have, from the songs that match now.
-        SmartCover(name.ifBlank { "Smart playlist" }, covers, Modifier.size(48.dp), AppShapes.small, markSize = 0.5f)
+        SmartCover(name.ifBlank { "Smart playlist" }, covers, Modifier.size(48.dp), RoundedCornerShape(12.dp), markSize = 0.5f)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
             RollingText(headline, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), c.onSurface)
@@ -1278,7 +1277,7 @@ private fun RuleSheetCard(
             val would = rememberSmartSongs(with, seed, facts)
             RuleValues(current, facts, onChange = { draft = it })
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 14.dp).clip(AppShapes.medium)
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 14.dp).clip(RoundedCornerShape(18.dp))
                     .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1320,7 +1319,7 @@ private fun KindList(rules: SmartRules, onPick: (RuleKind) -> Unit) {
             }
             val enabled = why == null
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(AppShapes.medium)
+                Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(18.dp))
                     .clickable(enabled = enabled, role = Role.Button) { onPick(kind) }
                     .graphicsLayer { alpha = if (enabled) 1f else com.opentune.ui.components.DISABLED_ROW_ALPHA }
                     .padding(horizontal = 10.dp, vertical = 8.dp),

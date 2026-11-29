@@ -1,6 +1,5 @@
 package com.opentune.ui.player
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -113,7 +112,7 @@ internal fun AutomixSheet(onDismiss: () -> Unit) {
 @Composable
 private fun SongLine(side: MixState.Side) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Artwork(side.artworkUrl.artworkAt(com.opentune.data.model.ROW_ART_PX), Modifier.size(56.dp), AppShapes.small)
+        Artwork(side.artworkUrl.artworkAt(com.opentune.data.model.ROW_ART_PX), Modifier.size(56.dp), RoundedCornerShape(10.dp))
         Column(Modifier.weight(1f)) {
             Text(side.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(side.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -123,7 +122,7 @@ private fun SongLine(side: MixState.Side) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 // The key on the Camelot wheel, in its colour there, as DJs mark it.
                 side.key?.let { key ->
-                    Text(key, Modifier.clip(AppShapes.extraSmall).background(camelotColor(key)).padding(horizontal = 6.dp, vertical = 1.dp),
+                    Text(key, Modifier.clip(RoundedCornerShape(6.dp)).background(camelotColor(key)).padding(horizontal = 6.dp, vertical = 1.dp),
                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color(0xFF1B1B24))
                 }
                 side.durationMs?.takeIf { it > 0 }?.let {

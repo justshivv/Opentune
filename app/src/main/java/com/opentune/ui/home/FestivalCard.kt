@@ -1,6 +1,5 @@
 package com.opentune.ui.home
 
-import com.opentune.ui.theme.AppShapes
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,7 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.opentune.data.Festivals
 import com.opentune.data.radio.ApproxLocation
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
@@ -64,16 +65,25 @@ internal fun rememberFestivalPrompt(): FestivalPrompt {
     val context = LocalContext.current
     val prompt = remember { FestivalPrompt(asking = !Festivals.asked(context)) }
     LaunchedEffect(Unit) {
-        // Location allowed since (in the phone's settings, or for Radio): the country is read without asking.
-        if (Festivals.country(context) == null && ApproxLocation.granted(context)) {
-            prompt.asking = false
-            Festivals.answered(context, true)
+        val lookup = async {
+            runCatching {
+                // Location allowed since (in the phone's settings, or for Radio): the country is read without asking.
+                if (Festivals.country(context) == null && ApproxLocation.granted(context)) {
+                    prompt.asking = false
+                    Festivals.answered(context, true)
+                }
+                Festivals.today(context)
+            }.getOrNull()
         }
-        prompt.festival = Festivals.today(context)
+        // On a cold cache today's festival is a download. Home's other card waits for it only
+        // briefly; a festival found later is in the cache for the next visit.
+        prompt.festival = withTimeoutOrNull(FESTIVAL_WAIT_MS) { lookup.await() }
         prompt.loaded = true
     }
     return prompt
 }
+
+private const val FESTIVAL_WAIT_MS = 2_000L
 
 /**
  * Home's festival corner: once, a question about using the phone's rough location
@@ -148,7 +158,7 @@ private fun Banner(content: @Composable androidx.compose.foundation.layout.RowSc
         Modifier
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .fillMaxWidth()
-            .clip(AppShapes.large)
+            .clip(RoundedCornerShape(24.dp))
             .background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer)))
             .padding(start = 18.dp, end = 6.dp, top = 16.dp, bottom = 16.dp),
         verticalAlignment = Alignment.Top,

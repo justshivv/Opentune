@@ -1,6 +1,5 @@
 package com.opentune.ui.podcasts
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,7 +59,7 @@ import kotlinx.coroutines.launch
 internal fun PodcastLibraryEntry(shows: Int, onOpen: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(AppShapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onOpen).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -1,7 +1,6 @@
 package com.opentune.ui.settings
 
 import com.opentune.ui.theme.tabular
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,7 +68,7 @@ fun UpdateRequiredScreen(found: UpdateCheck.Release, behind: Int) {
                 install.error?.let {
                     Text(
                         it, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.fillMaxWidth().clip(AppShapes.medium).background(MaterialTheme.colorScheme.errorContainer).padding(16.dp),
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.errorContainer).padding(16.dp),
                     )
                 }
                 if (progress == null && release.apk != null) {

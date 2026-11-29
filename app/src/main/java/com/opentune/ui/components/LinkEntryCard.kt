@@ -1,6 +1,5 @@
 package com.opentune.ui.components
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -86,8 +85,8 @@ internal fun LinkEntryCard(
         Column(Modifier.padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(description, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
             Row(
-                Modifier.fillMaxWidth().height(58.dp).clip(AppShapes.medium).background(c.onSurface.copy(alpha = FIELD_TINT))
-                    .then(if (error != null) Modifier.border(1.5.dp, c.error, AppShapes.medium) else Modifier)
+                Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(18.dp)).background(c.onSurface.copy(alpha = FIELD_TINT))
+                    .then(if (error != null) Modifier.border(1.5.dp, c.error, RoundedCornerShape(18.dp)) else Modifier)
                     .padding(start = 16.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -116,7 +115,7 @@ internal fun LinkEntryCard(
             }
             when {
                 error != null -> Row(
-                    Modifier.fillMaxWidth().clip(AppShapes.medium).background(c.errorContainer).padding(12.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.errorContainer).padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(ImageVector.vectorResource(AppIcons.ErrorOutline), null, tint = c.onErrorContainer, modifier = Modifier.size(20.dp))

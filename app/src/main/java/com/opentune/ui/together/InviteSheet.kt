@@ -1,6 +1,5 @@
 package com.opentune.ui.together
 
-import com.opentune.ui.theme.AppShapes
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -76,7 +75,7 @@ internal fun InviteSheet(code: RoomCode, hosting: Boolean, onDismiss: () -> Unit
             Spacer(Modifier.height(12.dp))
             Row(
                 Modifier.fillMaxWidth()
-                    .clip(AppShapes.large)
+                    .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -105,7 +104,7 @@ internal fun InviteSheet(code: RoomCode, hosting: Boolean, onDismiss: () -> Unit
                 Spacer(Modifier.width(16.dp))
                 // White under the code whatever the theme: scanners want dark on light.
                 Box(
-                    Modifier.size(140.dp).clip(AppShapes.large).background(Color.White).padding(12.dp),
+                    Modifier.size(140.dp).clip(RoundedCornerShape(22.dp)).background(Color.White).padding(12.dp),
                     contentAlignment = Alignment.Center,
                 ) { QrCode(code.link, Modifier.fillMaxSize()) }
             }

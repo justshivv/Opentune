@@ -1,6 +1,5 @@
 package com.opentune.ui.settings
 
-import com.opentune.ui.theme.AppShapes
 import android.content.Context
 import com.opentune.ui.components.launchSafely
 import android.content.Intent
@@ -267,7 +266,7 @@ fun SettingsScreen(
                         placeholder = { Text(com.opentune.ui.theme.tr("Search settings")) },
                         leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Search), null) },
                         trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") } },
-                        shape = AppShapes.large,
+                        shape = RoundedCornerShape(20.dp),
                         colors = TextFieldDefaults.colors(
                             focusedIndicatorColor = Color.Transparent,
                             unfocusedIndicatorColor = Color.Transparent,

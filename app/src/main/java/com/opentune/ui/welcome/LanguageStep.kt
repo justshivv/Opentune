@@ -1,6 +1,5 @@
 package com.opentune.ui.welcome
 
-import com.opentune.ui.theme.AppShapes
 import android.content.Context
 import android.content.res.Resources
 import android.text.TextUtils
@@ -201,7 +200,7 @@ private fun LanguageTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val shape = AppShapes.large
+    val shape = RoundedCornerShape(20.dp)
     val scheme = MaterialTheme.colorScheme
     val bg by animateColorAsState(if (selected) scheme.primaryContainer else scheme.surfaceContainer, label = "languageBg")
     val edge by animateColorAsState(if (selected) scheme.primary else scheme.onSurface.copy(alpha = 0.06f), label = "languageEdge")

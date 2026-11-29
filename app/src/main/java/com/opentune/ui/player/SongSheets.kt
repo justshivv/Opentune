@@ -1,6 +1,5 @@
 package com.opentune.ui.player
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
@@ -480,7 +479,7 @@ private fun SongSheetContent(
                 actions.openAlbum?.let { open ->
                     val album = song.albumName?.takeIf { it.isNotBlank() } ?: info.album
                     SheetRow(if (album != null) Tr.f("View {0}", album) else Tr.t("View album"), onClick = { onLeave(open) }) {
-                        Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(40.dp), AppShapes.small, placeholder = ImageVector.vectorResource(AppIcons.Album))
+                        Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(40.dp), RoundedCornerShape(10.dp), placeholder = ImageVector.vectorResource(AppIcons.Album))
                     }
                 }
                 SheetRow("About song", onClick = onAbout) { IconTile(ImageVector.vectorResource(AppIcons.Info)) }
@@ -540,7 +539,7 @@ private fun SongHeader(song: Song, poster: Boolean, large: Boolean) {
     val colors = MaterialTheme.colorScheme
     if (large) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX * 3), Modifier.size(120.dp), AppShapes.medium)
+            Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX * 3), Modifier.size(120.dp), RoundedCornerShape(18.dp))
             Text(
                 song.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp),
@@ -553,7 +552,7 @@ private fun SongHeader(song: Song, poster: Boolean, large: Boolean) {
         return
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(60.dp), AppShapes.small)
+        Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(60.dp), RoundedCornerShape(12.dp))
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
             Text(song.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
@@ -679,7 +678,7 @@ private fun BySection(names: List<String>, info: SongInfo, actions: SongSheetAct
         names.forEach { name ->
             val open = actions.openArtist
             Column(
-                Modifier.width(116.dp).clip(AppShapes.large)
+                Modifier.width(116.dp).clip(RoundedCornerShape(20.dp))
                     .then(if (open != null) Modifier.clickable(onClickLabel = Tr.t("Open artist"), role = Role.Button) { onLeave { open(name) } } else Modifier)
                     .padding(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -726,12 +725,12 @@ private fun ElsewhereSection(song: Song, info: SongInfo, actions: SongSheetActio
 private fun ServiceTile(service: MusicService, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.width(96.dp).clip(AppShapes.large)
+        Modifier.width(96.dp).clip(RoundedCornerShape(24.dp))
             .clickable(onClickLabel = Tr.f("Open in {0}", service.label), role = Role.Button, onClick = onClick)
             .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(84.dp).clip(AppShapes.large).background(tileColor()), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(84.dp).clip(RoundedCornerShape(24.dp)).background(tileColor()), contentAlignment = Alignment.Center) {
             val (logo, tint) = when (service) {
                 MusicService.SPOTIFY -> R.drawable.ic_spotify to null
                 MusicService.YOUTUBE_MUSIC -> R.drawable.ic_youtube_music to null
@@ -810,7 +809,7 @@ private fun SheetRow(label: String, onClick: () -> Unit, leading: @Composable ()
 @Composable
 private fun IconTile(icon: ImageVector) {
     val colors = MaterialTheme.colorScheme
-    Box(Modifier.size(40.dp).clip(AppShapes.small).background(colors.primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.primary.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
         Icon(icon, null, Modifier.size(22.dp), tint = colors.primary)
     }
 }
@@ -887,7 +886,7 @@ private fun tileColor(): Color {
 @Composable
 private fun placeholderColor(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
 
-private val CARD_SHAPE = AppShapes.large
+private val CARD_SHAPE = RoundedCornerShape(22.dp)
 private val SHEET_CORNER: Dp = 32.dp
 
 /** The cards' shape: round at the top, square where they meet the bottom of the screen. */

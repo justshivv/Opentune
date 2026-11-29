@@ -1,6 +1,5 @@
 package com.opentune.ui.browse
 
-import com.opentune.ui.theme.AppShapes
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -231,7 +230,7 @@ internal fun ArtistSignatureSettings(startEditing: Boolean = false) {
             extra = if (ArtistSignatures.normalize(address.trim()) != ArtistSignatures.normalize(ArtistSignatures.DEFAULT_API)) ({
                 // One tap back to the standard service, shown while another is typed in.
                 Row(
-                    Modifier.fillMaxWidth().clip(AppShapes.medium)
+                    Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
                         .clickable(enabled = !checking) { address = ArtistSignatures.DEFAULT_API; problem = null }
                         .padding(horizontal = 4.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,

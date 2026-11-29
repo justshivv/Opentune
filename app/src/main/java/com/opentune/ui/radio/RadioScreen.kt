@@ -1,6 +1,5 @@
 package com.opentune.ui.radio
 
-import com.opentune.ui.theme.AppShapes
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -199,7 +198,7 @@ fun RadioScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
                 placeholder = { Text("Search 50,000 stations") },
                 leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Search), null) },
                 trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") } },
-                shape = AppShapes.large,
+                shape = RoundedCornerShape(20.dp),
                 colors = TextFieldDefaults.colors(
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
@@ -359,7 +358,7 @@ internal fun StationRow(station: Radio.Station, playing: Boolean, onPlay: (Radio
         Modifier.fillMaxWidth().clickable { onPlay(station) }.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(station.favicon, Modifier.size(52.dp), AppShapes.small, placeholder = ImageVector.vectorResource(AppIcons.Radio))
+        Artwork(station.favicon, Modifier.size(52.dp), RoundedCornerShape(12.dp), placeholder = ImageVector.vectorResource(AppIcons.Radio))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -423,7 +422,7 @@ internal fun MissingStation(onAdd: () -> Unit, onSuggest: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 12.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainer, AppShapes.large)
+            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp))
             .padding(20.dp),
     ) {
         Text("Can't find a station?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

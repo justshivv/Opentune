@@ -1,7 +1,6 @@
 package com.opentune.ui.player
 
 import com.opentune.ui.theme.tabular
-import com.opentune.ui.theme.AppShapes
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -137,7 +136,7 @@ internal fun LandscapePlayer(
             ArtworkSwipeArea(
                 onSwipeNext = actions.next,
                 onSwipePrevious = actions.previous,
-                modifier = Modifier.weight(1.1f).fillMaxHeight().clip(AppShapes.medium),
+                modifier = Modifier.weight(1.1f).fillMaxHeight().clip(RoundedCornerShape(16.dp)),
             ) {
                 videoSurface()
                 if (onFullScreen != null) FullScreenButton(
@@ -161,8 +160,8 @@ internal fun LandscapePlayer(
             ) {
                 Artwork(
                     song.thumbnailUrl.artworkAt(1080),
-                    Modifier.fillMaxSize().shadow(18.dp, AppShapes.medium),
-                    AppShapes.medium,
+                    Modifier.fillMaxSize().shadow(18.dp, RoundedCornerShape(16.dp)),
+                    RoundedCornerShape(16.dp),
                 )
             }
         }
@@ -180,7 +179,7 @@ internal fun LandscapePlayer(
                         Artwork(
                             song.thumbnailUrl.artworkAt(com.opentune.data.model.ROW_ART_PX),
                             Modifier.padding(top = 4.dp, end = 14.dp).size(64.dp),
-                            AppShapes.small,
+                            RoundedCornerShape(10.dp),
                         )
                     }
                     Column(Modifier.weight(1f)) {
@@ -313,7 +312,7 @@ private fun LyricsPeek(lines: PeekLines, next: Boolean, animate: Boolean, onClic
         label = "peek",
         modifier = Modifier
             .fillMaxWidth()
-            .clip(AppShapes.small)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
     ) { shown ->

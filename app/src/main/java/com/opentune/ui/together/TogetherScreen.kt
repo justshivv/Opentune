@@ -1,6 +1,5 @@
 package com.opentune.ui.together
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -442,7 +441,7 @@ private fun NameField(name: String, onChange: (String) -> Unit, enabled: Boolean
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val edge by animateColorAsState(if (focused) scheme.primary else scheme.outlineVariant.copy(alpha = 0.7f), label = "edge")
-    val shape = AppShapes.medium
+    val shape = RoundedCornerShape(18.dp)
     BasicTextField(
         name, onChange,
         enabled = enabled,
@@ -540,7 +539,7 @@ private fun PrivacyNote() {
 private fun Modifier.roomCard(inset: Dp = 16.dp): Modifier {
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.surface.luminance() <= 0.5f
-    val shape = AppShapes.large
+    val shape = RoundedCornerShape(26.dp)
     return this.fillMaxWidth().padding(horizontal = inset).clip(shape)
         .background(scheme.surfaceContainerHigh.copy(alpha = if (dark) 0.78f else 0.88f))
         .background(Brush.verticalGradient(0f to Color.White.copy(alpha = if (dark) 0.06f else 0.16f), 0.4f to Color.White.copy(alpha = 0f)))
@@ -648,7 +647,7 @@ internal fun RoomView(
                 item {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = GAP)
-                            .background(MaterialTheme.colorScheme.tertiaryContainer, AppShapes.large).padding(16.dp),
+                            .background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(22.dp)).padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("Paused for you. The room keeps playing.", Modifier.weight(1f), color = MaterialTheme.colorScheme.onTertiaryContainer)
@@ -720,7 +719,7 @@ private val ISLAND_DROP = 4.dp
 private val ISLAND_ROW = 52.dp
 private val ISLAND_EDGE = 6.dp
 private val ISLAND_HEIGHT = ISLAND_ROW + ISLAND_EDGE * 2
-private val ISLAND_SHAPE = AppShapes.extraLarge
+private val ISLAND_SHAPE = RoundedCornerShape(32.dp)
 
 /**
  * While the room is shown, the keyboard doesn't push the whole window up:
@@ -1133,7 +1132,7 @@ private fun NowInRoom(r: Together.Room) {
     val t = r.track
     Column(Modifier.padding(vertical = GAP).roomCard().padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Artwork(t?.thumb, Modifier.size(56.dp), AppShapes.medium)
+            Artwork(t?.thumb, Modifier.size(56.dp), RoundedCornerShape(14.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text("Playing in the room", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1351,7 +1350,7 @@ private fun ChatBubble(line: Together.ChatLine) {
             Modifier.widthIn(max = 290.dp)
                 .background(
                     if (line.mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    AppShapes.large,
+                    RoundedCornerShape(20.dp),
                 )
                 .padding(horizontal = 14.dp, vertical = 9.dp),
         ) {

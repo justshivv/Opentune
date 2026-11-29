@@ -1,7 +1,6 @@
 package com.opentune.ui.player
 
 import com.opentune.ui.theme.tabular
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -113,7 +112,7 @@ fun SleepTimerDialog(onDismiss: () -> Unit) {
 
         val playback by AppSettings.playback.collectAsState()
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(AppShapes.medium).clickable {
+            Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(18.dp)).clickable {
                 haptics.tick()
                 AppSettings.updatePlayback { it.copy(sleepWindDown = !it.sleepWindDown) }
             }.padding(horizontal = 6.dp, vertical = 4.dp),
@@ -177,9 +176,9 @@ private fun Running(state: SleepTimer.State, still: Boolean, onAdd: () -> Unit, 
     val fraction by animateFloatAsState(target, if (still) snap() else spring(stiffness = 120f), label = "left")
     val scheme = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(AppShapes.large)
+        Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(24.dp))
             .background(scheme.primary.copy(alpha = 0.14f))
-            .border(1.dp, scheme.primary.copy(alpha = 0.35f), AppShapes.large)
+            .border(1.dp, scheme.primary.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -233,7 +232,7 @@ private fun Tile(index: Int, still: Boolean, lit: Boolean, modifier: Modifier, o
         appear.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 320f))
     }
     val scheme = MaterialTheme.colorScheme
-    val shape = AppShapes.large
+    val shape = RoundedCornerShape(22.dp)
     Column(
         modifier
             .aspectRatio(1.05f)

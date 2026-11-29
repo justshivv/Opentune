@@ -1,6 +1,5 @@
 package com.opentune.ui.components
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -164,7 +163,7 @@ fun SongMenuSheet(
         // The page shows the song larger itself. The Poster layout centres it: the cover large,
         // the title under it, who it's by in spaced capitals.
         if (!menuAsPage && posterLayout()) Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            val frame = AppShapes.medium
+            val frame = RoundedCornerShape(18.dp)
             Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX * 3), Modifier.size(132.dp)
                 .shadow(18.dp, frame, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f)), shape = frame)
             Text(song.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
@@ -434,7 +433,7 @@ private fun SongMenuPage(
                             Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(84.dp), AppShapes.medium)
+                            Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(84.dp), RoundedCornerShape(16.dp))
                             Spacer(Modifier.size(18.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(song.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -479,7 +478,7 @@ private fun QuickAction(
             .animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1_200, easing = androidx.compose.animation.core.LinearEasing)), label = "downloadWaitSpin")
     } else null
     Column(
-        Modifier.width(80.dp).clip(AppShapes.medium)
+        Modifier.width(80.dp).clip(RoundedCornerShape(18.dp))
             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

@@ -1,6 +1,5 @@
 package com.opentune.ui.components
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
@@ -31,7 +30,7 @@ fun systemAnimationsRemoved(): Boolean = !android.animation.ValueAnimator.areAni
 fun Modifier.pressable(
     onClick: () -> Unit,
     pressedScale: Float = 0.97f,
-    shape: androidx.compose.ui.graphics.Shape = com.opentune.ui.theme.AppShapes.medium,
+    shape: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
 ): Modifier {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()

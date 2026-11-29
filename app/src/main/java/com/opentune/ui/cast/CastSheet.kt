@@ -1,6 +1,5 @@
 package com.opentune.ui.cast
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
@@ -75,7 +74,7 @@ fun CastSheet(onDismiss: () -> Unit) {
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp, vertical = 6.dp)
-                        .clip(AppShapes.large)
+                        .clip(RoundedCornerShape(22.dp))
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
                         .padding(16.dp),
                 ) {
@@ -150,7 +149,7 @@ private fun DeviceRow(device: CastTarget, current: Boolean, onClick: () -> Unit)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(AppShapes.medium)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

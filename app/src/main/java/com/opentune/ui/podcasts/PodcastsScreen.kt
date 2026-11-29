@@ -1,6 +1,5 @@
 package com.opentune.ui.podcasts
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
@@ -159,7 +158,7 @@ fun PodcastsScreen(contentPadding: PaddingValues, actions: SongActions, onOpenSh
                     placeholder = { Text("Search shows and episodes") },
                     leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Search), null) },
                     trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") } },
-                    shape = AppShapes.large,
+                    shape = RoundedCornerShape(20.dp),
                     colors = TextFieldDefaults.colors(
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
@@ -281,8 +280,8 @@ fun PodcastsScreen(contentPadding: PaddingValues, actions: SongActions, onOpenSh
 private fun ShowCarousel(shows: List<PodcastShow>, onOpenShow: (String) -> Unit) {
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(shows, key = { it.browseId }) { show ->
-            Column(Modifier.width(140.dp).pressable({ onOpenShow(show.browseId) }, shape = AppShapes.medium)) {
-                Artwork(show.thumbnailUrl.artworkAt(360), Modifier.size(140.dp), AppShapes.medium, placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
+            Column(Modifier.width(140.dp).pressable({ onOpenShow(show.browseId) }, shape = RoundedCornerShape(18.dp))) {
+                Artwork(show.thumbnailUrl.artworkAt(360), Modifier.size(140.dp), RoundedCornerShape(18.dp), placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
                 Text(show.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
                 if (show.author.isNotBlank()) {
                     Text(show.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -296,7 +295,7 @@ private fun ShowCarousel(shows: List<PodcastShow>, onOpenShow: (String) -> Unit)
 private fun ContinueCard(p: Podcasts.Progress, onPlay: () -> Unit) {
     Column(Modifier.width(240.dp).pressable(onPlay)) {
         Box {
-            Artwork(p.episode.thumbnailUrl, Modifier.fillMaxWidth().aspectRatio(16f / 9f), AppShapes.medium, placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
+            Artwork(p.episode.thumbnailUrl, Modifier.fillMaxWidth().aspectRatio(16f / 9f), RoundedCornerShape(16.dp), placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
             LinearProgressIndicator(
                 progress = { p.fraction },
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).height(4.dp),
@@ -323,7 +322,7 @@ private fun remaining(p: Podcasts.Progress): String {
 @Composable
 fun ShowRow(show: PodcastShow, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(show.thumbnailUrl.artworkAt(200), Modifier.size(64.dp), AppShapes.medium, placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
+        Artwork(show.thumbnailUrl.artworkAt(200), Modifier.size(64.dp), RoundedCornerShape(14.dp), placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(show.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -350,7 +349,7 @@ fun EpisodeRow(
     var expanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 16.dp, vertical = 10.dp).animateContentSize()) {
         Row(verticalAlignment = Alignment.Top) {
-            Artwork(episode.thumbnailUrl, Modifier.width(120.dp).aspectRatio(16f / 9f), AppShapes.small, placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
+            Artwork(episode.thumbnailUrl, Modifier.width(120.dp).aspectRatio(16f / 9f), RoundedCornerShape(12.dp), placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -447,7 +446,7 @@ fun PodcastShowScreen(browseId: String, contentPadding: PaddingValues, actions: 
         item { PageHeader(page?.show?.title ?: "Podcast", onBack = onBack) }
         when (val s = state) {
             is UiState.Loading -> {
-                item { Placeholder(Modifier.padding(16.dp).size(180.dp), AppShapes.large) }
+                item { Placeholder(Modifier.padding(16.dp).size(180.dp), RoundedCornerShape(24.dp)) }
                 items(5) { SongRowPlaceholder() }
             }
             is UiState.Error -> item { ErrorState(s.message, onRetry = { loader.reload() }) }
@@ -457,7 +456,7 @@ fun PodcastShowScreen(browseId: String, contentPadding: PaddingValues, actions: 
                 val subscribed = subscriptions.any { it.browseId == show.browseId }
                 item {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Artwork(show.thumbnailUrl.artworkAt(600), Modifier.size(140.dp), AppShapes.large, placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
+                        Artwork(show.thumbnailUrl.artworkAt(600), Modifier.size(140.dp), RoundedCornerShape(24.dp), placeholder = ImageVector.vectorResource(AppIcons.Podcasts))
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(show.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)

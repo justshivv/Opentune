@@ -1,6 +1,5 @@
 package com.opentune.ui.components
 
-import com.opentune.ui.theme.AppShapes
 import kotlinx.coroutines.flow.first
 import android.os.Build
 import android.view.WindowManager
@@ -559,13 +558,13 @@ fun FloatingCard(
                             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (logo != null) {
                                     Box(
-                                        Modifier.size(44.dp).clip(AppShapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                        Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
                                         contentAlignment = Alignment.Center,
                                     ) { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(logo), null, Modifier.size(28.dp)) }
                                     Spacer(Modifier.width(14.dp))
                                 } else if (icon != null) {
                                     Box(
-                                        Modifier.size(44.dp).clip(AppShapes.medium).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                                        Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                                         contentAlignment = Alignment.Center,
                                     ) { Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary) }
                                     Spacer(Modifier.width(14.dp))
@@ -788,7 +787,7 @@ fun FloatingDialog(
                 Row(Modifier.padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (icon != null) {
                         Box(
-                            Modifier.size(44.dp).clip(AppShapes.medium).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
                             contentAlignment = Alignment.Center,
                         ) { CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) { icon() } }
                         Spacer(Modifier.width(14.dp))

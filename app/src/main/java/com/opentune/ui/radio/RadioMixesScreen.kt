@@ -1,6 +1,5 @@
 package com.opentune.ui.radio
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -217,7 +216,7 @@ private fun MixTile(label: String, artUrl: String?, colors: List<Color>?, onClic
     val scheme = MaterialTheme.colorScheme
     val a = palette.getOrNull(0) ?: scheme.surfaceContainerHighest
     val b = palette.getOrNull(1) ?: palette.getOrNull(0) ?: scheme.surfaceContainerHigh
-    val shape = AppShapes.large
+    val shape = RoundedCornerShape(22.dp)
     Box(
         modifier
             .aspectRatio(1f)
@@ -248,7 +247,7 @@ private fun MixTile(label: String, artUrl: String?, colors: List<Color>?, onClic
 
 @Composable
 private fun TilePlaceholder(modifier: Modifier) {
-    val shape = AppShapes.large
+    val shape = RoundedCornerShape(22.dp)
     Box(
         modifier.aspectRatio(1f).clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f))
@@ -262,7 +261,7 @@ private fun BigMixCard(mix: ShelfItem, width: Dp, onClick: () -> Unit) {
     val palette = rememberArtworkPalette(mix.thumbnailUrl?.artworkAt(160))
     val scheme = MaterialTheme.colorScheme
     val tone = palette.getOrNull(0) ?: scheme.surfaceContainerHighest
-    val shape = AppShapes.large
+    val shape = RoundedCornerShape(22.dp)
     Column(
         Modifier.width(width).clip(shape)
             .background(lerp(tone, Color.Black, 0.62f))
@@ -288,7 +287,7 @@ private fun BigMixCard(mix: ShelfItem, width: Dp, onClick: () -> Unit) {
 @Composable
 private fun StationsRow(onClick: () -> Unit, modifier: Modifier) {
     Row(
-        modifier.fillMaxWidth().clip(AppShapes.large)
+        modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),

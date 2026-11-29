@@ -1,6 +1,5 @@
 package com.opentune.ui.player
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -100,14 +99,14 @@ fun CassettePane(
                     .fillMaxWidth(0.96f)
                     .aspectRatio(1.58f)
                     .align(Alignment.Center)
-                    .graphicsLayer { shadowElevation = 24.dp.toPx(); shape = AppShapes.large; clip = true }
+                    .graphicsLayer { shadowElevation = 24.dp.toPx(); shape = RoundedCornerShape(26.dp); clip = true }
             ) { videoSurface() }
         } else BoxWithConstraints(
             Modifier
                 .fillMaxWidth(0.96f)
                 .aspectRatio(1.58f)
                 .align(Alignment.Center)
-                .graphicsLayer { shadowElevation = 24.dp.toPx(); shape = AppShapes.large; clip = true }
+                .graphicsLayer { shadowElevation = 24.dp.toPx(); shape = RoundedCornerShape(26.dp); clip = true }
                 .background(SHELL),
         ) {
             val w = maxWidth
@@ -118,12 +117,12 @@ fun CassettePane(
                     .padding(start = w * 0.075f, end = w * 0.075f, top = w * 0.05f)
                     .fillMaxWidth()
                     .aspectRatio(4.4f)
-                    .clip(AppShapes.small)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(LABEL)
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Artwork(song.thumbnailUrl.artworkAt(PLAYER_ART_PX), Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true), AppShapes.extraSmall)
+                Artwork(song.thumbnailUrl.artworkAt(PLAYER_ART_PX), Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true), RoundedCornerShape(6.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(song.title, color = INK, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -234,7 +233,7 @@ fun HaloPane(
                     Modifier
                         .fillMaxWidth(0.8f)
                         .aspectRatio(16f / 9f)
-                        .clip(AppShapes.large)
+                        .clip(RoundedCornerShape(20.dp))
                 ) { videoSurface() }
             } else Artwork(
                 song.thumbnailUrl.artworkAt(PLAYER_ART_PX),
@@ -278,7 +277,7 @@ fun PolaroidPane(
                 .graphicsLayer {
                     rotationZ = -2.5f + 1.6f * sin(clock() * 0.9f)
                     shadowElevation = 26.dp.toPx()
-                    shape = AppShapes.extraSmall
+                    shape = RoundedCornerShape(6.dp)
                     clip = true
                 }
                 .background(PAPER)

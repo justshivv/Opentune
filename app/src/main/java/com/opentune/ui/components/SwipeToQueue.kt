@@ -1,6 +1,5 @@
 package com.opentune.ui.components
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -415,7 +414,7 @@ private fun SwipeRow(
     }
 }
 
-private val RowShape = AppShapes.medium
+private val RowShape = RoundedCornerShape(18.dp)
 
 /** How long a removed row takes to pop. */
 private const val VANISH_MS = 340

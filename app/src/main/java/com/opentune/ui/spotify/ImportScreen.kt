@@ -1,6 +1,5 @@
 package com.opentune.ui.spotify
 
-import com.opentune.ui.theme.AppShapes
 import android.content.ClipboardManager
 import com.opentune.ui.components.launchSafely
 import android.content.Intent
@@ -217,7 +216,7 @@ fun ImportScreen(
                     if (text.isEmpty()) IconButton(onClick = ::pasteFromClipboard) { Icon(ImageVector.vectorResource(AppIcons.ContentPaste), "Paste") }
                     else IconButton(onClick = { text = "" }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") }
                 },
-                shape = AppShapes.large,
+                shape = RoundedCornerShape(20.dp),
                 colors = TextFieldDefaults.colors(
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
@@ -266,7 +265,7 @@ fun ImportScreen(
                 val f = p.found
                 item {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Artwork(f.imageUrl, Modifier.size(112.dp), AppShapes.medium, placeholder = ImageVector.vectorResource(AppIcons.QueueMusic))
+                        Artwork(f.imageUrl, Modifier.size(112.dp), RoundedCornerShape(16.dp), placeholder = ImageVector.vectorResource(AppIcons.QueueMusic))
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(f.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)

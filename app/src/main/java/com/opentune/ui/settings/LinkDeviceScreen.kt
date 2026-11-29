@@ -1,6 +1,5 @@
 package com.opentune.ui.settings
 
-import com.opentune.ui.theme.AppShapes
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedContent
@@ -171,7 +170,7 @@ fun LinkDeviceScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
-                                        .clip(AppShapes.small)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
@@ -287,7 +286,7 @@ private fun DeviceTile(target: LinkTarget, selected: Boolean, modifier: Modifier
     Column(
         modifier
             .graphicsLayer { scaleX = press; scaleY = press }
-            .clip(AppShapes.large)
+            .clip(RoundedCornerShape(22.dp))
             .background(fill)
             .clickable(interaction, indication = null, role = Role.Tab) { haptics.tick(); onClick() }
             .semantics { this.selected = selected }
@@ -307,7 +306,7 @@ private fun DeviceCard(title: String, about: String, compact: Boolean = false, c
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(AppShapes.extraLarge)
+            .clip(RoundedCornerShape(28.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(horizontal = 20.dp, vertical = if (compact) 18.dp else 22.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 4.dp),
@@ -357,7 +356,7 @@ private fun Note(icon: ImageVector, text: String) {
         Modifier
             .fillMaxWidth()
             .padding(top = 16.dp)
-            .clip(AppShapes.medium)
+            .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,

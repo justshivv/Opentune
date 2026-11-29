@@ -1,6 +1,5 @@
 package com.opentune.ui.home
 
-import com.opentune.ui.theme.AppShapes
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -771,7 +770,7 @@ private fun homeOrder(personal: List<com.opentune.data.reco.HomeLayout.Personal>
 @Composable
 internal fun DaylistHero(mix: com.opentune.data.history.DailyMixes.Mix, onPlay: () -> Unit) {
     val covers = mix.covers
-    val shape = AppShapes.extraLarge
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)
     val blurs = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && !com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceBlur
     val white = androidx.compose.ui.graphics.Color.White
     Box(
@@ -829,7 +828,7 @@ internal fun DaylistHero(mix: com.opentune.data.history.DailyMixes.Mix, onPlay: 
                 }
             }
             Spacer(Modifier.width(14.dp))
-            Box(Modifier.size(112.dp).clip(AppShapes.medium)) {
+            Box(Modifier.size(112.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))) {
                 if (covers.size >= 4) {
                     Column { for (row in 0..1) Row { for (col in 0..1) Artwork(covers[row * 2 + col], Modifier.size(56.dp), androidx.compose.ui.graphics.RectangleShape) } }
                 } else {
@@ -906,10 +905,10 @@ internal fun MixesShelf(
 
 @Composable
 private fun MixCard(mix: com.opentune.data.history.DailyMixes.Mix, onClick: () -> Unit) {
-    val shape = AppShapes.large
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
     // Only the art is cut to the rounded shape: cutting the whole card took the corners
     // off the first letters of the artists' second line under it.
-    Column(Modifier.width(156.dp).clip(AppShapes.small).clickable(onClick = onClick)) {
+    Column(Modifier.width(156.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
         Box(Modifier.size(156.dp).clip(shape)) {
             val covers = mix.covers
             if (covers.size >= 4) {

@@ -1,6 +1,5 @@
 package com.opentune.ui.settings
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -85,7 +84,7 @@ fun FollowedArtistsDialog(onDismiss: () -> Unit) {
         fullFraction = 1f,
         header = {
             if (followed.isNotEmpty()) Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 8.dp).clip(AppShapes.medium)
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 8.dp).clip(RoundedCornerShape(18.dp))
                     .background(c.onSurface.copy(alpha = FIELD_TINT)).clickable(enabled = !checking, role = Role.Button) {
                         checking = true
                         status = null
@@ -124,7 +123,7 @@ fun FollowedArtistsDialog(onDismiss: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 28.dp).padding(bottom = 8.dp),
             )
             if (shown.size > SEARCH_FROM) Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 8.dp).height(48.dp).clip(AppShapes.medium)
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 8.dp).height(48.dp).clip(RoundedCornerShape(16.dp))
                     .background(c.onSurface.copy(alpha = FIELD_TINT)).padding(start = 14.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

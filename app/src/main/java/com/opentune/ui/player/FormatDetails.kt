@@ -1,6 +1,5 @@
 package com.opentune.ui.player
 
-import com.opentune.ui.theme.AppShapes
 import android.content.ClipData
 import android.media.AudioManager
 import android.provider.OpenableColumns
@@ -176,7 +175,7 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
 @Composable
 private fun DetailsCard(title: String? = null, content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(AppShapes.large)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
             .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),

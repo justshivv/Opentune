@@ -1,6 +1,5 @@
 package com.opentune.ui.welcome
 
-import com.opentune.ui.theme.AppShapes
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -469,7 +468,7 @@ private fun BoxScope.WelcomeBottomBar(step: WelcomeStep, picks: List<ExploreFeed
         Button(
             onClick = onContinue,
             enabled = step != WelcomeStep.ARTISTS || picked >= MIN_PICKS,
-            shape = CircleShape,
+            shape = RoundedCornerShape(28.dp),
             modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().height(56.dp),
         ) {
             if (step == WelcomeStep.ARTISTS && picked > 0) PickedFaces(picks.takeLast(3).asReversed())
@@ -575,7 +574,7 @@ private fun ArtistsStep(
             placeholder = { Text("Search artists") },
             leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Search), null) },
             trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") } },
-            shape = AppShapes.large,
+            shape = RoundedCornerShape(20.dp),
             colors = TextFieldDefaults.colors(
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
@@ -834,8 +833,8 @@ internal fun LookPreview(picks: List<ExploreFeed.Artist>, modifier: Modifier = M
     }
     val scheme = MaterialTheme.colorScheme
     GlassPage(
-        modifier.fillMaxWidth().height(300.dp).clip(AppShapes.extraLarge)
-            .border(1.dp, scheme.onSurface.copy(alpha = 0.08f), AppShapes.extraLarge),
+        modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(32.dp))
+            .border(1.dp, scheme.onSurface.copy(alpha = 0.08f), RoundedCornerShape(32.dp)),
         overlay = {
             BottomChrome(
                 inline = false,
@@ -888,8 +887,8 @@ internal fun LookPreview(picks: List<ExploreFeed.Artist>, modifier: Modifier = M
             Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(scheme.primary, scheme.tertiary, scheme.secondary).forEachIndexed { i, colour ->
                     val photo = picks.getOrNull(i + 1)?.thumbnailUrl ?: lead?.thumbnailUrl
-                    Box(Modifier.width(120.dp).height(140.dp).clip(AppShapes.large).background(colour.copy(alpha = 0.45f))) {
-                        if (photo != null) Artwork(photo.artworkAt(320), Modifier.matchParentSize(), AppShapes.large)
+                    Box(Modifier.width(120.dp).height(140.dp).clip(RoundedCornerShape(20.dp)).background(colour.copy(alpha = 0.45f))) {
+                        if (photo != null) Artwork(photo.artworkAt(320), Modifier.matchParentSize(), RoundedCornerShape(20.dp))
                     }
                 }
             }

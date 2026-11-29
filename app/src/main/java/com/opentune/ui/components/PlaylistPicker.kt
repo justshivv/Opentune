@@ -1,6 +1,5 @@
 package com.opentune.ui.components
 
-import com.opentune.ui.theme.AppShapes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -206,17 +205,17 @@ internal fun PlaylistPicker(
 private fun AddingStrip(songs: List<Song>, modifier: Modifier = Modifier) {
     val single = songs.singleOrNull()
     Row(
-        modifier.fillMaxWidth().clip(AppShapes.medium).background(MaterialTheme.colorScheme.onSurface.copy(alpha = FIELD_TINT)).padding(10.dp),
+        modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = FIELD_TINT)).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (single != null) {
-            Artwork(single.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(44.dp), AppShapes.small)
+            Artwork(single.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(44.dp), RoundedCornerShape(10.dp))
         } else {
             Box(Modifier.width(44.dp + 12.dp * (minOf(songs.size, 3) - 1)).height(44.dp)) {
                 songs.take(3).forEachIndexed { i, s ->
                     Artwork(s.thumbnailUrl.artworkAt(ROW_ART_PX),
-                        Modifier.offset(x = 12.dp * i).size(44.dp).border(2.dp, MaterialTheme.colorScheme.surfaceContainer, AppShapes.small),
-                        AppShapes.small)
+                        Modifier.offset(x = 12.dp * i).size(44.dp).border(2.dp, MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(10.dp)),
+                        RoundedCornerShape(10.dp))
                 }
             }
         }
@@ -233,7 +232,7 @@ private fun AddingStrip(songs: List<Song>, modifier: Modifier = Modifier) {
 private fun FindField(query: String, onQuery: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     Row(
-        modifier.fillMaxWidth().height(48.dp).clip(AppShapes.medium).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(start = 14.dp, end = 4.dp),
+        modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(16.dp)).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(ImageVector.vectorResource(AppIcons.Search), null, tint = c.onSurfaceVariant, modifier = Modifier.size(20.dp))
@@ -261,11 +260,11 @@ private fun SectionLabel(icon: ImageVector, text: String) {
 private fun NewTile(line: String, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().padding(top = 2.dp).clip(AppShapes.large).background(c.primary.copy(alpha = 0.12f))
+        Modifier.fillMaxWidth().padding(top = 2.dp).clip(RoundedCornerShape(20.dp)).background(c.primary.copy(alpha = 0.12f))
             .clickable(role = Role.Button, onClick = onClick).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(52.dp).clip(AppShapes.medium).background(c.primary), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(c.primary), contentAlignment = Alignment.Center) {
             Icon(ImageVector.vectorResource(AppIcons.Add), null, tint = c.onPrimary, modifier = Modifier.size(28.dp))
         }
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
@@ -286,13 +285,13 @@ private fun TargetRow(t: PickTarget, adding: Int, picked: Boolean, choosing: Boo
     val all = t.already != null && t.already >= adding
     val some = t.already != null && t.already in 1 until adding
     Row(
-        Modifier.fillMaxWidth().clip(AppShapes.medium)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .then(if (picked) Modifier.background(c.primary.copy(alpha = 0.12f)) else Modifier)
             .clickable(role = Role.Button) { haptics.press(); onTap() }
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(52.dp).clip(AppShapes.medium)) { t.cover(Modifier.fillMaxSize()) }
+        Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp))) { t.cover(Modifier.fillMaxSize()) }
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(t.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
@@ -352,7 +351,7 @@ private fun NameStep(
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // The covers only: the name is written beside it, as it's typed, not over the art.
-            Box(Modifier.size(88.dp).clip(AppShapes.medium)) {
+            Box(Modifier.size(88.dp).clip(RoundedCornerShape(18.dp))) {
                 PlaylistCover(name.ifBlank { "New playlist" }, songs.map { it.thumbnailUrl }, Modifier.fillMaxSize(), RectangleShape, named = false)
             }
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
@@ -369,7 +368,7 @@ private fun NameStep(
         }
         Spacer(Modifier.height(16.dp))
         Box(
-            Modifier.fillMaxWidth().height(56.dp).clip(AppShapes.medium).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(horizontal = 18.dp),
+            Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(18.dp)).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(horizontal = 18.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             if (name.isEmpty()) Text("Name your playlist", style = MaterialTheme.typography.titleMedium, color = c.onSurfaceVariant)

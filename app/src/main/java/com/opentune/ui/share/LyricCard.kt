@@ -1,6 +1,5 @@
 package com.opentune.ui.share
 
-import com.opentune.ui.theme.AppShapes
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -415,7 +414,7 @@ fun LyricCardSheet(
             // The card or video as it will look.
             val ratio by animateFloatAsState(if (isVideo) LyricVideo.WIDTH / LyricVideo.HEIGHT.toFloat() else LyricCard.WIDTH / LyricCard.height(story).toFloat(), label = "cardRatio")
             Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-                val frameModifier = Modifier.width(if (pickable) 150.dp else 200.dp).aspectRatio(ratio).clip(AppShapes.medium)
+                val frameModifier = Modifier.width(if (pickable) 150.dp else 200.dp).aspectRatio(ratio).clip(RoundedCornerShape(18.dp))
                 val shown = if (isVideo) frame else preview?.asImageBitmap()
                 if (shown != null) {
                     Image(shown, if (isVideo) "Lyric video" else "Lyric card", frameModifier, contentScale = androidx.compose.ui.layout.ContentScale.Crop)
@@ -467,7 +466,7 @@ fun LyricCardSheet(
                         Modifier
                             .fillMaxWidth()
                             .padding(vertical = 2.dp)
-                            .clip(AppShapes.medium)
+                            .clip(RoundedCornerShape(14.dp))
                             .background(bg)
                             .clickable(enabled = !full) {
                                 haptics.tick()

@@ -1,6 +1,5 @@
 package com.opentune.ui.share
 
-import com.opentune.ui.theme.AppShapes
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -540,7 +539,7 @@ fun ReplayShareSheet(summary: ReplaySummary, period: String, onDismiss: () -> Un
             val frame = Modifier
                 .heightIn(max = 480.dp)
                 .aspectRatio(ReplayCard.WIDTH / ReplayCard.HEIGHT.toFloat(), matchHeightConstraintsFirst = true)
-                .clip(AppShapes.large)
+                .clip(RoundedCornerShape(22.dp))
             Crossfade(card, animationSpec = if (ui.reduceAnimation) snap() else tween(260), label = "card") { b ->
                 if (b != null) {
                     Image(b.asImageBitmap(), "Your Replay card", frame)

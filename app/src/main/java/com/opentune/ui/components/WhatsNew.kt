@@ -1,6 +1,5 @@
 package com.opentune.ui.components
 
-import com.opentune.ui.theme.AppShapes
 import android.content.Context
 import android.os.Build
 import androidx.compose.animation.core.Animatable
@@ -216,7 +215,7 @@ fun WhatsNewSheet(notes: List<Pair<String, List<WhatsNew.Note>>>, version: Strin
                     list.forEachIndexed { index, note -> NoteRow(note, index) }
                 } else {
                     var expanded by rememberSaveable(releaseVersion) { mutableStateOf(false) }
-                    Column(Modifier.fillMaxWidth().clip(AppShapes.large)
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainer)) {
                         Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(18.dp),
                             verticalAlignment = Alignment.CenterVertically) {
@@ -253,7 +252,7 @@ private fun NoteRow(note: WhatsNew.Note, index: Int) {
                 alpha = shown.value.coerceIn(0f, 1f)
                 translationY = (1f - shown.value) * 24.dp.toPx()
             }
-            .clip(AppShapes.large)
+            .clip(RoundedCornerShape(22.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(18.dp),
         horizontalArrangement = Arrangement.Start,
