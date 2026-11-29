@@ -383,17 +383,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     // Reordering stays on this device's own queue.
     fun moveQueueItem(from: Int, to: Int) { if (remote.value == null) player.moveQueueItem(from, to) }
     /**
-     * Empties Up Next on this device, the song playing keeps on, with Undo to put the songs back
-     * in the order they were to play. Another device's queue is left alone.
+     * Empties Up Next on this device, the song playing keeps on and the songs played stay behind
+     * it, with Undo to put the same songs back in the order they were to play. Another device's
+     * queue is left alone.
      */
     fun clearUpNext() {
         if (remote.value != null) return
-        val queue = player.queue.value
-        val removed = player.upNext.value.mapNotNull { queue.getOrNull(it) }
-        if (removed.isEmpty()) return
-        player.clearUpcoming()
+        val cleared = player.clearUpcoming() ?: return
         com.opentune.data.Pills.withAction(com.opentune.i18n.Tr.t("Up next cleared"), com.opentune.i18n.Tr.t("Undo")) {
-            player.replaceUpcoming(removed)
+            player.restoreUpcoming(cleared)
         }
     }
     /** A song on its own; the service follows it with radio. */

@@ -906,17 +906,47 @@ class PlayerConnection(private val context: Context) {
         if (songs.isNotEmpty()) controller.addMediaItems(songs.map { it.toMediaItem() })
     }
 
+    /** What [clearUpcoming] took out, for [restoreUpcoming] to put back. */
+    class ClearedUpNext internal constructor(internal val cleared: UpNextClear.Cleared)
+
     /**
-     * Takes out every song still to come and leaves the one playing. With the player's own
-     * shuffle on, songs before the current one can still be ahead, so only the current one stays.
+     * Clear Up next: takes out the songs still to come after the one playing (in play order, so
+     * shuffle's order while it's on) and leaves the songs already played, so Previous still
+     * goes back through them. Shuffle stays as it was. Null when nothing was to come.
      */
-    fun clearUpcoming() {
+    fun clearUpcoming(): ClearedUpNext? {
+        val controller = controller ?: return null
+        val cleared = UpNextClear.clear(controller, shownIndex(controller)) ?: return null
+        if (cleared.flattened) carryShuffle(controller, cleared)
+        return ClearedUpNext(cleared)
+    }
+
+    /**
+     * Undo for [clearUpcoming]: the same songs back after the one playing, in the order they
+     * were to play. Songs queued since stay: those queued by hand ahead of them, the rest after.
+     */
+    fun restoreUpcoming(undo: ClearedUpNext) {
         val controller = controller ?: return
-        beforeShuffle = null
+        if (UpNextClear.restore(controller, undo.cleared, shownIndex(controller))) carryShuffle(controller, undo.cleared)
+    }
+
+    /** The song shown as playing: during a mix, the one coming in. */
+    private fun shownIndex(controller: MediaController): Int =
+        MixState.showing.value?.index?.takeIf { it in 0 until controller.mediaItemCount } ?: controller.currentMediaItemIndex
+
+    /**
+     * The player's own shuffle, handed over to this app's (see [shuffleUpcoming]) once the queue
+     * is laid out as it plays: the button stays on, and turning it off puts the cleared songs,
+     * once back, in the order the queue had them.
+     */
+    private fun carryShuffle(controller: MediaController, cleared: UpNextClear.Cleared) {
         beforeSmart = null
-        val current = controller.currentMediaItemIndex
-        if (current + 1 < controller.mediaItemCount) controller.removeMediaItems(current + 1, controller.mediaItemCount)
-        if (controller.shuffleModeEnabled && current > 0) controller.removeMediaItems(0, current)
+        shuffled = QueueShuffle.movable(cleared.queueOrder) { it.queueTier }
+        beforeShuffle = cleared.queueOrder.filter(::restorable)
+        shuffleKnown.clear()
+        (0 until controller.mediaItemCount).mapTo(shuffleKnown) { controller.getMediaItemAt(it).mediaId }
+        cleared.items.mapTo(shuffleKnown) { it.mediaId }
+        publishShuffle(controller)
     }
 
     /** Jumps to queue entry [index] at [positionMs]. */
