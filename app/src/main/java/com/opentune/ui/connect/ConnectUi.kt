@@ -82,10 +82,10 @@ fun AccountSyncAsk() {
     )
 }
 
-/** A device's icon by its form: "web" or "phone". */
+/** A device's icon by its form: "web", "watch" or "phone" (and the phone's for any other). */
 @Composable
 internal fun formIcon(form: String): ImageVector =
-    ImageVector.vectorResource(if (form == "web") AppIcons.Laptop else AppIcons.Smartphone)
+    ImageVector.vectorResource(when (form) { "web" -> AppIcons.Laptop; "watch" -> AppIcons.Watch; else -> AppIcons.Smartphone })
 
 /** The line a device's song shows under its name: "Song · Artist", or what it's doing instead. */
 internal fun doing(d: Device): String? {
@@ -118,8 +118,10 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
     LaunchedEffect(joining) { joining?.let(ConnectGroup::parse)?.let(::join) }
     if (scanning) com.opentune.ui.account.QrScannerDialog(onDismiss = { scanning = false }) { text ->
         scanning = false
+        val watch = com.opentune.data.connect.WatchCode.parse(text)
         val g = ConnectGroup.parse(text)
-        if (g == null) Pills.error(Tr.t("That isn't a devices code"), context) else join(g)
+        if (watch != null) com.opentune.ui.account.PairingLinks.watch.value = watch
+        else if (g == null) Pills.error(Tr.t("That isn't a devices code"), context) else join(g)
     }
     if (confirmReset) AlertDialog(
         onDismissRequest = { confirmReset = false },
@@ -143,7 +145,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
         item { PageHeader("Your devices", onBack = onBack) }
         item {
             Text(
-                "See what plays on your computer from this phone and control it, or move the music from one to the other. Only your devices can read what they say to each other.",
+                "See what plays on your computer or watch from this phone and control it, or move the music from one to the other. Only your devices can read what they say to each other.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
@@ -156,7 +158,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                 Text("Add a device", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "In the web player, open Settings › Your devices and scan its code here, or send it this link.",
+                    "In the web player, open Settings › Your devices and scan its code here, or send it this link. On a watch, choose Pair with phone and scan the code it shows.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
