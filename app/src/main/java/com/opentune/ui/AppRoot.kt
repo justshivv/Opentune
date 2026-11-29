@@ -500,8 +500,9 @@ fun AppRoot(vm: PlayerViewModel) {
             }
             is LinkTarget.ShuffleDownloads -> {
                 vm.player.connected.first { it }
-                val ready = com.opentune.data.download.Downloads.entries.value.values
-                    .filter { it.state == com.opentune.data.download.DownloadState.DONE }.map { it.song.toSong() }
+                // As for Liked: straight after a cold start the downloads may not be read yet.
+                kotlinx.coroutines.withTimeoutOrNull(5_000) { com.opentune.data.download.Downloads.ready.first { it } }
+                val ready = com.opentune.data.download.Downloads.doneNow().map { it.song.toSong() }
                 if (ready.isNotEmpty()) { vm.playAll(ready, 0, true, "Downloads"); playerOpen = true }
                 else com.opentune.data.Pills.info(com.opentune.i18n.Tr.t("No downloaded songs yet"))
             }

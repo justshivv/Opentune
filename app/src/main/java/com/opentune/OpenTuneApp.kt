@@ -66,6 +66,8 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
         }
         // Settings › Equalizer › Each output its own: follows the output from now on.
         com.opentune.playback.OutputEqualizer.start(this)
+        // The icon's long-press shortcuts, published again only for a new version or language.
+        com.opentune.ui.LauncherShortcuts.update(this)
         // Lyrics on widgets and floating over other apps; each does nothing until turned on.
         com.opentune.lyrics.FloatingLyrics.install(this)
         com.opentune.lyrics.LyricsOutside.install(this, com.opentune.widget.WidgetLyrics, com.opentune.lyrics.FloatingLyrics)
@@ -86,5 +88,6 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
         super.onConfigurationChanged(newConfig)
         // The phone's language changed: follow it, when the app is set to.
         com.opentune.i18n.Tr.use(this, com.opentune.ui.theme.AppLanguages.selected(this).tag)
+        com.opentune.ui.LauncherShortcuts.update(this)
     }
 }

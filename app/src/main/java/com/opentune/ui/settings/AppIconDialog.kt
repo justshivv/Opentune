@@ -66,7 +66,7 @@ internal fun selectAppIcon(context: Context, choice: AppIcon) {
         pm.setComponentEnabledSetting(it.component(context), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
     }
     // The icon's shortcuts belong to the launcher entry: they move to the new one.
-    com.opentune.ui.LauncherShortcuts.publish(context)
+    com.opentune.ui.LauncherShortcuts.update(context, force = true)
 }
 
 @Composable

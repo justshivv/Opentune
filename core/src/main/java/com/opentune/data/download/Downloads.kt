@@ -134,6 +134,10 @@ object Downloads {
     /** Finished downloads; progress on others leaves it alone. */
     val done: Flow<List<DownloadEntry>> = _entries.map(::finished).distinctUntilChanged()
 
+    private val _ready = MutableStateFlow(false)
+    /** Whether the downloads kept on the phone have been read yet: before that, none listed means not read, not none. */
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
+
     /** What [done] holds right now, to start from without a blank first frame. */
     fun doneNow(): List<DownloadEntry> = finished(_entries.value)
 
@@ -149,6 +153,7 @@ object Downloads {
             // A download interrupted by the process dying is picked up again by
             // WorkManager; until then it is simply queued.
             .mapValues { (_, e) -> if (e.state == DownloadState.DOWNLOADING) e.copy(state = DownloadState.QUEUED) else e }
+        _ready.value = true
         applyArtistLines(com.opentune.data.library.LibraryStore.artistLines())
         scope.launch {
             _entries.drop(1).onEach { f.dirty = true }.debounce(500).collect { map ->
