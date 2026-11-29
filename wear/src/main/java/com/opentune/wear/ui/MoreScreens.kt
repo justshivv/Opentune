@@ -72,6 +72,8 @@ fun More(player: WatchPlayer, onOpen: (String) -> Unit) {
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
             item { ListHeader { Text("More") } }
             item { Place("Lyrics", Icons.Rounded.Lyrics) { onOpen(Route.LYRICS) } }
+            // Also for a song playing on another device: it's kept here, for later.
+            shown?.song?.takeIf { com.opentune.data.isYouTubeId(it.videoId) }?.let { s -> item { DownloadPlace(s) } }
             // The sleep timer stops this watch's player; another device keeps its own.
             if (controlling == null) item { Place("Sleep timer", Icons.Rounded.Bedtime, secondary = SleepText.of(timer, System.currentTimeMillis())) { onOpen(Route.SLEEP) } }
             item { Place("Devices", Icons.Rounded.Devices) { onOpen(Route.DEVICES) } }
@@ -193,7 +195,7 @@ fun CollectionSongs(browseId: String, title: String, onPlay: (List<Song>, Int) -
         found == null -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             CircularProgressIndicator(modifier = Modifier.size(32.dp))
         }
-        else -> SongList(title, found, empty = "No songs here.", onPlay)
+        else -> SongList(title, found, empty = "No songs here.", onPlay, onDownloadAll = { com.opentune.wear.WatchDownloads.downloadAll(found) })
     }
 }
 
