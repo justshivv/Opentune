@@ -1,6 +1,7 @@
 package com.opentune.data.library
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,6 +19,14 @@ class SongTitleTest {
     fun aBracketLeftOpenDoesNotStayInTheName() {
         assertEquals("song live", songTitle("Song (Live"))
         assertEquals("song", songTitle("Song ["))
+    }
+
+    @Test
+    fun aTitleThatIsNothingButBracketsKeepsItsOwnWords() {
+        assertEquals("[explicit]", songTitle("[Explicit]"))
+        assertEquals("(intro)", songTitle("(Intro)"))
+        assertNotEquals(songTitle("[Explicit]"), songTitle("(Intro)"))
+        assertTrue(songTitle("[Explicit]").isNotEmpty())
     }
 
     @Test

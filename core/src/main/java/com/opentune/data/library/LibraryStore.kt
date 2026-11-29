@@ -34,13 +34,18 @@ import kotlinx.serialization.json.JsonElement
  * bracket with no pair takes itself off too.
  */
 internal fun songTitle(title: String): String {
-    var name = title.lowercase()
+    val plain = title.lowercase()
+    var name = plain
     while (true) {
         val stripped = name.replace(bracketed, " ")
         if (stripped == name) break
         name = stripped
     }
-    return name.replace(bracketStrays, " ").replace(spaces, " ").trim()
+    val bare = name.replace(bracketStrays, " ").replace(spaces, " ").trim()
+    // A title that is nothing but a bracketed aside — "[Explicit]", "(Intro)" —
+    // keeps its own words rather than becoming no name at all, which every such
+    // title would then share with every other.
+    return bare.ifEmpty { plain.replace(spaces, " ").trim() }
 }
 
 /**
