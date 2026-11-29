@@ -103,7 +103,11 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
     val group by Connect.group.collectAsState()
     val name by Connect.deviceName.collectAsState()
     val view by Connect.view.collectAsState()
+    val watches by Connect.watches.collectAsState()
+    val waiting by Connect.waiting.collectAsState()
     val accountSync by Connect.accountSync.collectAsState()
+    val sendPicks by Connect.sendPicks.collectAsState()
+    val keepInBackground by Connect.keepInBackground.collectAsState()
     var editingName by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
@@ -198,6 +202,24 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                 icon = ImageVector.vectorResource(AppIcons.Sync),
             )
         }
+        item {
+            ToggleRow(
+                "Play on the device you control",
+                sendPicks,
+                { Connect.setSendPicks(it) },
+                summary = "While this phone controls another device, the songs, albums and playlists you start here play there.",
+                icon = ImageVector.vectorResource(AppIcons.Cast),
+            )
+        }
+        item {
+            ToggleRow(
+                "Stay reachable with the app closed",
+                keepInBackground,
+                { Connect.setKeepInBackground(it) },
+                summary = "While music plays on this phone, your other devices can still see and control it. Uses a little more battery.",
+                icon = ImageVector.vectorResource(AppIcons.Devices),
+            )
+        }
         val devices = view?.devices.orEmpty()
         if (group != null) {
             item {
@@ -210,7 +232,18 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
             }
             items(devices.size) { i ->
                 val d = devices[i]
-                SettingRow(d.name.ifBlank { Tr.t("Another device") }, summary = doing(d), icon = formIcon(d.form))
+                val sent = waiting[d.id]?.let { Tr.f("{0} sent to download, on the way", it) }
+                SettingRow(d.name.ifBlank { Tr.t("Another device") }, summary = listOfNotNull(doing(d), sent).joinToString(" · ").ifBlank { null }, icon = formIcon(d.form))
+            }
+            // Watches that aren't here now: what's waiting for them to come online.
+            val away = watches.filter { w -> devices.none { it.id == w.id } }
+            items(away.size) { i ->
+                val w = away[i]
+                SettingRow(
+                    w.name.ifBlank { Tr.t("Watch") },
+                    summary = waiting[w.id]?.let { Tr.f("Away · {0} waiting to download once it's online", it) } ?: Tr.t("Away"),
+                    icon = formIcon("watch"),
+                )
             }
             item {
                 SettingRow(

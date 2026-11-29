@@ -70,6 +70,21 @@ object Connect {
     private val _name = MutableStateFlow("")
     val deviceName: StateFlow<String> = _name.asStateFlow()
 
+    private val _sendPicks = MutableStateFlow(false)
+    /**
+     * While this phone controls another device that plays, music started on its screens
+     * (a song, an album, Play next, Add to queue) plays on that device instead of here.
+     * Off unless the person turns it on in Your devices.
+     */
+    val sendPicks: StateFlow<Boolean> = _sendPicks.asStateFlow()
+
+    private val _keepInBackground = MutableStateFlow(false)
+    /**
+     * While music plays here with the app closed, Connect keeps going, so the person's other
+     * devices still see and control this one (a player connection and the relays' sockets,
+     * until a while after the music stops). Off unless the person turns it on.
+     */
+    val keepInBackground: StateFlow<Boolean> = _keepInBackground.asStateFlow()
 
     private val _view = MutableStateFlow<ConnectView?>(null)
     /** The group as this device sees it; null while Connect isn't running. */
@@ -109,6 +124,9 @@ object Connect {
         _accountSync.value = if (p.contains("account_consent")) p.getBoolean("account_consent", false) else null
         _group.value = ConnectGroup.parse(p.getString("secret", null))
         _name.value = p.getString("name", null) ?: defaultName(context)
+        _sendPicks.value = p.getBoolean("send_picks", false)
+        _keepInBackground.value = p.getBoolean("keep_in_background", false)
+        rememberWatches()
     }
 
     private fun defaultName(context: Context): String =
@@ -194,6 +212,16 @@ object Connect {
         _name.value = clean
         prefs?.edit { putString("name", clean) }
         session?.rename(clean)
+    }
+
+    fun setSendPicks(on: Boolean) {
+        _sendPicks.value = on
+        prefs?.edit { putBoolean("send_picks", on) }
+    }
+
+    fun setKeepInBackground(on: Boolean) {
+        _keepInBackground.value = on
+        prefs?.edit { putBoolean("keep_in_background", on) }
     }
 
     fun setAccountSync(on: Boolean) {
@@ -315,6 +343,20 @@ object Connect {
         session?.playOn(target.id, listOf(start) + after, 0) ?: return false
         return true
     }
+    /** "Play next" while another device plays: there. */
+    fun playNextOnRemote(songs: List<com.opentune.data.model.Song>): Boolean {
+        val target = target() ?: return false
+        val tracks = songs.mapNotNull(CTrack::of).ifEmpty { return false }
+        session?.playNextOn(target.id, tracks) ?: return false
+        return true
+    }
+    /** "Add to queue" while another device plays: there. */
+    fun addToQueueOnRemote(songs: List<com.opentune.data.model.Song>): Boolean {
+        val target = target() ?: return false
+        val tracks = songs.mapNotNull(CTrack::of).ifEmpty { return false }
+        session?.addToQueueOn(target.id, tracks) ?: return false
+        return true
+    }
     /** Plays entry [at] ([track]) of the Up Next on the device playing elsewhere. */
     fun playQueued(at: Int, track: CTrack): Boolean {
         val target = target() ?: return false
@@ -401,23 +443,92 @@ object Connect {
         starting = main.launch {
             // The keys are made off the main thread: the first one builds an elliptic-curve table,
             // seconds on a watch, and the app stood still meanwhile (the menu froze as it opened).
-            val made = withContext(Dispatchers.Default) {
-                ConnectSession(
-                    group, myId, name, form, ConnectionConnectPlayer { connection ?: player }, RelayPool(Together.RELAYS, filter), view,
+            val (mail, pool, made) = withContext(Dispatchers.Default) {
+                // The watches' mailbox rides on the same relay connections, under a filter of its own.
+                val mail = WatchMail(group.secret)
+                val pool = RelayPool(Together.RELAYS, listOf(filter, mail.filter()))
+                val made = ConnectSession(
+                    group, myId, name, form, ConnectionConnectPlayer { connection ?: player }, pool, view,
                     { template, name -> _notices.tryEmit(Tr.f(template, name)) }, main,
                     moved = { secret -> ConnectGroup.parse(secret)?.let { main.launch { join(it, bring = false) } } },
                     former = former,
                     took = carried,
                 )
+                Triple(mail, pool, made)
             }
+            val box = WatchMailbox(mail, myId, isWatch = form == "watch", pool, mailStore(), mailScope(), takeRequests)
+            mailbox = box
+            box.start()
+            main.launch { box.waiting.collect { _waiting.value = it } }.also { waitingJob = it }
             session = made.also { it.start() }
         }
     }
+
+    /** The network changed under the app (a watch taking Wi-Fi to download): relays lost are reached again at once. */
+    fun wake() { session?.wake() }
 
     /** A session being made (its keys, off the main thread); stopping cancels it. */
     private var starting: Job? = null
 
     private var viewJob: Job? = null
+
+    // ---- Send to watch ---------------------------------------------------------------------
+
+    private var mailbox: WatchMailbox? = null
+    private var waitingJob: Job? = null
+    private var mailJobs: CoroutineScope? = null
+    private fun mailScope(): CoroutineScope {
+        mailJobs?.coroutineContext?.get(Job)?.cancel()
+        return CoroutineScope(SupervisorJob() + Dispatchers.Default).also { mailJobs = it }
+    }
+    private fun mailStore(): MailStore = PrefsMailStore(prefs ?: error("Connect not initialised"))
+
+    /**
+     * On a watch: queues the downloads other devices asked for (see [WatchMail]) and gives back
+     * the ids it managed. Set by the watch app before Connect starts.
+     */
+    @Volatile var takeRequests: (suspend (List<WatchRequest>) -> Set<String>)? = null
+
+    private val _watches = MutableStateFlow<List<KnownWatch>>(emptyList())
+    /** The watches in the group, here now or seen before, for "Send to watch". */
+    val watches: StateFlow<List<KnownWatch>> = _watches.asStateFlow()
+
+    private val _waiting = MutableStateFlow<Map<String, Int>>(emptyMap())
+    /** How many sent requests each watch hasn't picked up yet. */
+    val waiting: StateFlow<Map<String, Int>> = _waiting.asStateFlow()
+
+    /** Asks [watch] to download a song or a playlist or album; it picks this up next time it's online. */
+    fun sendToWatch(watch: String, kind: String, ytId: String, title: String, subtitle: String? = null, thumbnailUrl: String? = null, durationText: String? = null) {
+        val request = WatchRequest(UUID.randomUUID().toString(), kind, ytId, title, subtitle, thumbnailUrl, System.currentTimeMillis(), durationText)
+        val box = mailbox
+        if (box != null) { box.send(watch, request); return }
+        // Connect isn't running: kept, and put on the relays once it is.
+        val store = mailStore()
+        val boxes = store.wanted
+        val mine = boxes[watch] ?: WantedBox(to = watch, from = myId)
+        store.wanted = boxes + (watch to mine.copy(requests = mine.requests + request))
+        _waiting.value = store.wanted.mapValues { it.value.requests.size }
+    }
+
+    private val watchesSer = kotlinx.serialization.builtins.ListSerializer(KnownWatch.serializer())
+
+    /** Watches seen here are remembered, so they can be sent to while they're away. */
+    private fun rememberWatches() {
+        val p = prefs ?: return
+        _watches.value = p.getString("watches", null)?.let { runCatching { WatchMail.json.decodeFromString(watchesSer, it) }.getOrNull() }.orEmpty()
+        _waiting.value = mailStore().wanted.mapValues { it.value.requests.size }.filterValues { it > 0 }
+        main.launch {
+            _view.collect { v ->
+                val seen = v?.devices?.filter { it.form == "watch" }?.map { KnownWatch(it.id, it.name) }.orEmpty()
+                if (seen.isEmpty()) return@collect
+                val next = (seen + _watches.value.filter { w -> seen.none { it.id == w.id } })
+                if (next != _watches.value) {
+                    _watches.value = next
+                    p.edit { putString("watches", WatchMail.json.encodeToString(watchesSer, next)) }
+                }
+            }
+        }
+    }
 
     /**
      * When this phone last took the music, kept across sessions: Connect
@@ -431,6 +542,10 @@ object Connect {
         starting?.cancel()
         starting = null
         session?.let { took = it.tookAt }
+        mailbox?.stop()
+        mailbox = null
+        waitingJob?.cancel()
+        waitingJob = null
         session?.stop()
         session = null
         viewJob?.cancel()

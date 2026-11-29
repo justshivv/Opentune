@@ -110,8 +110,11 @@ data class NostrEvent(
  */
 class RelayPool(
     private val urls: List<String>,
-    private val filter: JsonObject,
+    /** Every filter goes in the one subscription: an event matching any of them comes. */
+    private val filters: List<JsonObject>,
 ) : RoomTransport {
+    constructor(urls: List<String>, filter: JsonObject) : this(urls, listOf(filter))
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client: OkHttpClient = Http.client.newBuilder()
         .pingInterval(25, TimeUnit.SECONDS)
@@ -147,7 +150,7 @@ class RelayPool(
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     synchronized(open) { open += url; _connected.value = open.size }
                     backoff = 2_000L
-                    webSocket.send(buildJsonArray { add(JsonPrimitive("REQ")); add(JsonPrimitive(SUB)); add(filter) }.toString())
+                    webSocket.send(buildJsonArray { add(JsonPrimitive("REQ")); add(JsonPrimitive(SUB)); filters.forEach { add(it) } }.toString())
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) = handle(url, text)
