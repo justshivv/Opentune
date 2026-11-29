@@ -203,16 +203,21 @@ object History {
 
     /**
      * Brings in plays that happened elsewhere, with the times they happened:
-     * an imported Amazon Music history. A play already here at that moment
-     * isn't added again, so importing the same backup twice changes nothing,
-     * while a song heard twice in a day keeps both plays.
+     * an imported Amazon Music history. A play is a moment and a song, so a
+     * play already here at that moment, of that song, isn't added again —
+     * whichever video the import found it on, however differently the two
+     * services name it: importing the same backup twice changes nothing, while
+     * a song heard twice keeps both plays.
+     *
+     * @return how many of [records] were new.
      */
-    fun addImported(records: List<PlayRecord>) {
-        if (records.isEmpty()) return
-        val seen = _records.value.mapTo(HashSet()) { it.videoId to it.playedAt }
-        val fresh = records.filter { seen.add(it.videoId to it.playedAt) }
-        if (fresh.isEmpty()) return
+    fun addImported(records: List<PlayRecord>): Int {
+        if (records.isEmpty()) return 0
+        val seen = _records.value.mapTo(HashSet()) { playKey(it) }
+        val fresh = records.filter { seen.add(playKey(it)) }
+        if (fresh.isEmpty()) return 0
         _records.value = (_records.value + fresh).sortedByDescending { it.playedAt }.take(MAX_RECORDS)
+        return fresh.size
     }
 
     fun clear() {

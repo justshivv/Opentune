@@ -327,9 +327,9 @@ object AmazonMusicImport {
                 fromAccount = true,
             )
         }
-        History.addImported(records)
-        summary = summary.copy(plays = records.size, playsMissed = misses)
-        Log.d(TAG, "plays: ${records.size} of ${backup.history.size}")
+        val playsAdded = History.addImported(records)
+        summary = summary.copy(plays = playsAdded, playsMissed = misses)
+        Log.d(TAG, "plays: $playsAdded new of ${backup.history.size}")
 
         // Kept for the review page: what wasn't found can still be matched by hand.
         AmazonMusicUnmatched.save(app, missed.values.toList())
