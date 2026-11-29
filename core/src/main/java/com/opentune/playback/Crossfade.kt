@@ -12,14 +12,16 @@ import com.opentune.data.DebugLog as Log
 import com.opentune.data.settings.AppSettings
 import com.opentune.playback.mix.AutomixOptions
 import com.opentune.playback.mix.MixAnalyzer
+import com.opentune.playback.mix.MixLog
 import com.opentune.playback.mix.MixPlan
 import com.opentune.playback.mix.automixPlan
-import com.opentune.playback.mix.bassCuts
-import com.opentune.playback.mix.blendGains
+import com.opentune.playback.mix.blendTargets
 import com.opentune.playback.mix.crossfadePlan
-import com.opentune.playback.mix.levelTrims
+import com.opentune.playback.mix.mixGains
+
 import com.opentune.playback.mix.stepCorrection
 import kotlin.math.abs
+import kotlin.math.max
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -55,8 +57,11 @@ internal class Crossfade(
     /** The stream address to analyze for [item], or null to skip analysis. */
     private val analysisUri: (MediaItem) -> Uri?,
     private val analyzer: MixAnalyzer,
-    /** The main player's bass cut, for the bass swap. */
-    private val mainLowCut: (Float) -> Unit,
+    /**
+     * The main player's bass and the rest of its sound, each 0..1 against its volume, 1 and 1
+     * untouched, for the bass swap (see [com.opentune.playback.dsp.BassSwap]).
+     */
+    private val mainBass: (bass: Float, rest: Float) -> Unit,
     /** True while something else (a quality swap) is moving the main player. */
     private val busy: () -> Boolean,
     /** How long the main player's sound has been silent, as it's decoded (see DspAudioProcessor.meter). */
@@ -80,7 +85,15 @@ internal class Crossfade(
      * loudness gain of the song it has loaded, the same the main player will give
      * that song, so nothing jumps when the main player takes it over.
      */
-    class Tail(val player: ExoPlayer, val lowCut: (Float) -> Unit, val level: () -> Unit = {}, val release: () -> Unit)
+    class Tail(
+        val player: ExoPlayer,
+        /** Its bass and the rest of its sound, against its volume, 1 and 1 untouched, for the bass swap. */
+        val bass: (bass: Float, rest: Float) -> Unit,
+        val level: () -> Unit = {},
+        /** How long its sound has been silent, as it's decoded. */
+        val silentMs: () -> Long = { 0L },
+        val release: () -> Unit,
+    )
 
     /** Where a transition is: the next song loading, the two blending, or the main player taking it over. */
     private enum class Phase { IDLE, LOADING, BLENDING, HANDOVER }
@@ -106,6 +119,18 @@ internal class Crossfade(
 
     // The plan for the playing song, worked out once it's near its end.
     private var plan: MixPlan? = null
+    /** [plan] was made without the readings, time being short; the reading goes on, and a late plan is still taken. */
+    private var planIsQuick = false
+    /** A plan read after the quick one was already loading the next song: taken over if it can still be. */
+    @Volatile private var latePlan: MixPlan? = null
+    /** The readings [plan] was made from, for the log line at the mix. */
+    private var readFor: Pair<com.opentune.playback.mix.Ending?, com.opentune.playback.mix.Opening?>? = null
+    /**
+     * How long, from asking the second player to play, until its sound is heard, learned from
+     * each mix: the next song is cued this much further in, so it comes in on the beat rather
+     * than being moved onto it once it plays.
+     */
+    private var startLagMs = START_LAG_MS
     /** Where the playing song's sound stops, as read from it; null when it couldn't be read. */
     @Volatile private var soundEndsMs: Long? = null
     /** For a song that couldn't be read: whether the rest of it, from where it went quiet, is silent. */
@@ -191,7 +216,7 @@ internal class Crossfade(
         planning?.cancel()
         restCheck?.cancel()
         releaseTail()
-        mainLowCut(0f)
+        mainBass(1f, 1f)
         main.volume = 1f
     }
 
@@ -210,10 +235,14 @@ internal class Crossfade(
                 return POLL_MS
             }
             // The next song is loading and the playing one's sound has ended for good: go now.
-            if (phase == Phase.LOADING && silentMs() >= SILENCE_SKIP_MS) {
+            if (phase == Phase.LOADING && !urgent && silentMs() >= SILENCE_NOTICED_MS) {
                 val item = main.currentMediaItem
                 val duration = main.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: item?.let(durationOf)
-                if (item != null && duration != null && endedForGood(item, main.currentPosition, duration)) urgent = true
+                val position = main.currentPosition
+                if (item != null && duration != null && endedForGood(item, position, duration) && silentMs() >= silenceNeeded(position)) {
+                    urgent = true
+                    Log.d(TAG, "Automix: ${item.mediaId} went silent for good at ${MixLog.time(position)} while the next song loaded; starting it now")
+                }
             }
             return SOON_MS
         }
@@ -246,6 +275,9 @@ internal class Crossfade(
         if (planFor != planKey) {
             planFor = planKey
             plan = null
+            planIsQuick = false
+            latePlan = null
+            readFor = null
             soundEndsMs = null
             planning?.cancel()
             // The pair shows in the transition view at once, its waves filled in once read.
@@ -253,17 +285,27 @@ internal class Crossfade(
                 MixState.Side.of(item, duration, null, null), MixState.Side.of(next, null, null, null),
                 quickPlan(duration), settings.automix, reading = true,
             ))
-            planning = scope.launch { plan = makePlan(item, next, duration) }
+            planning = scope.launch {
+                val made = makePlan(item, next, duration)
+                when {
+                    plan == null || (planIsQuick && tail == null) -> { plan = made; planIsQuick = false }
+                    // Too late for the mix point, but the next song is still only loading: it's cued again.
+                    planIsQuick && phase == Phase.LOADING -> latePlan = made
+                }
+            }
         }
         // The song has gone silent near its end (a long fade to nothing, silence before the file
         // stops): the next song is loaded and started straight away. Seen as the sound is decoded,
         // so it works whether or not the song could be read ahead.
-        val silent = left in MIN_LEFT_MS..SILENCE_WINDOW_MS && position > duration / 2 && silentMs() >= SILENCE_SKIP_MS &&
-                endedForGood(item, position, duration)
-        // Still reading the songs: plan without them if time is short.
+        val silent = left in MIN_LEFT_MS..SILENCE_WINDOW_MS && position > duration / 2 && silentMs() >= SILENCE_NOTICED_MS &&
+                endedForGood(item, position, duration) && silentMs() >= silenceNeeded(position)
+        // Still reading the songs: plan without them if time is short. The reading goes on, and
+        // its plan is still taken if it comes in before the mix (see latePlan).
         val p = plan ?: if (silent || left <= quickPlanLeft()) quickPlan(duration).also {
             plan = it
-            planning?.cancel()
+            planIsQuick = true
+            Log.d(TAG, "Automix: planned without the readings (${if (silent) "the song went silent" else "${left / 1000} s left"}): " +
+                MixLog.plan(item.mediaId, next.mediaId, null, null, it))
             MixState.upcoming.value?.let { pic -> MixState.picture(pic.copy(plan = it, reading = false)) }
         } else return SOON_MS
         if (!silent && position < p.mixAtMs - PREP_MS) return ((p.mixAtMs - PREP_MS - position) / 2).coerceIn(SOON_MS, POLL_MS)
@@ -315,6 +357,18 @@ internal class Crossfade(
         lastMixed = from to item.mediaId
         tries = MAX_TRIES
         return begin(MixPlan(mixAtMs = now, outEndMs = now + length, inFromMs = 0L, blendMs = length), now = false, into = target, onSkipFailed = fallback)
+    }
+
+    /**
+     * How long the playing song, at [position], must have been silent (as it's decoded) to start
+     * the next one now: a moment once its reading, or a read of the rest of its file, says its sound
+     * is over; longer when nothing is known, so a pause before a last chord isn't taken for the end.
+     * Decoded ahead of being heard, a short silence starts the next song about as the quiet is heard.
+     */
+    private fun silenceNeeded(position: Long): Long = when {
+        soundEndsMs?.let { position >= it - END_SLACK_MS } == true -> SURE_SILENCE_MS
+        restSilent == true -> SURE_SILENCE_MS
+        else -> SILENCE_SKIP_MS
     }
 
     /**
@@ -387,9 +441,10 @@ internal class Crossfade(
             delay(READ_AGAIN_MS)
         }
         soundEndsMs = ending?.endMs
+        readFor = ending to opening
         val p = if (settings.automix) automixPlan(duration, ending, opening, automixOptions())
         else crossfadePlan(duration, settings.crossfadeSeconds * 1000L, ending, opening)
-        Log.d(TAG, "Plan for ${item.mediaId} → ${next.mediaId}: $p")
+        Log.d(TAG, MixLog.plan(item.mediaId, next.mediaId, ending, opening, p))
         MixState.picture(MixState.Picture(
             MixState.Side.of(item, duration, ending?.beat, ending?.wave, ending?.key),
             MixState.Side.of(next, null, opening?.beat, opening?.wave, opening?.key), p, settings.automix,
@@ -436,38 +491,67 @@ internal class Crossfade(
         tp.playWhenReady = false
         // While they blend, the next song runs at the playing one's tempo; it eases back after.
         val baseSpeed = main.playbackParameters.speed
-        val inSpeed = baseSpeed / p.outSpeed
+        var inSpeed = baseSpeed / p.outSpeed
         tp.playbackParameters = androidx.media3.common.PlaybackParameters(inSpeed, main.playbackParameters.pitch)
-        tp.setMediaItem(next, p.inFromMs)
+        // Its bass held back from the first moment, when the plan trades it over.
+        if (p.bassSwap) t.bass(0f, 1f)
+        tp.setMediaItem(next, p.inFromMs + cueLead(p, inSpeed))
         tp.prepare()
         val playing = main.currentMediaItemIndex
-        // Levelled here only when loudness normalization isn't doing it already.
-        val matchLevels = p.levelDb != 0f && main.currentMediaItem?.let { !levelled(it, next) } == true
         val playingKey = main.currentMediaItemIndex to (main.currentMediaItem?.mediaId ?: "")
+        val outId = main.currentMediaItem?.mediaId ?: "?"
         // Set once the next song is heard; a transition that ends before then may be tried again.
         var started = false
         // A skip whose song couldn't be brought in: it's made the plain way instead.
         var failed = false
         val loadingSince = SystemClock.elapsedRealtime()
         mix = scope.launch {
+            var cur = p
             try {
                 // 1. Loading, until it's due. A skip is due at once, and waits only so long.
                 var lastPos = main.currentPosition
+                var toldLate = false
                 while (true) {
-                    if (main.currentMediaItemIndex != playing) { failed = skip; return@launch }
+                    if (main.currentMediaItemIndex != playing) {
+                        failed = skip
+                        Log.d(TAG, "Automix $outId → ${next.mediaId}: the song ended before the next one could come in " +
+                            "(${if (tp.playbackState == Player.STATE_READY) "it was ready" else "it hadn't loaded"}; " +
+                            "${"%.1f".format((tp.bufferedPosition - tp.currentPosition) / 1000.0)} s buffered): played back to back")
+                        return@launch
+                    }
                     // Repeat one looped the song back to its start while its next
                     // play was still loading: the moment has passed unblended.
                     val posNow = main.currentPosition
                     if (posNow < lastPos - 2_000L) { failed = skip; return@launch }
                     lastPos = posNow
+                    // The reading came in after a plan made without it: the next song is cued again, still paused.
+                    latePlan?.let { late ->
+                        latePlan = null
+                        if (!skip && !urgent && posNow < late.mixAtMs - LATE_PLAN_MARGIN_MS) {
+                            cur = late
+                            inSpeed = baseSpeed / late.outSpeed
+                            tp.playbackParameters = androidx.media3.common.PlaybackParameters(inSpeed, main.playbackParameters.pitch)
+                            if (late.bassSwap) t.bass(0f, 1f)
+                            tp.seekTo(late.inFromMs + cueLead(late, inSpeed))
+                            Log.d(TAG, "Automix $outId → ${next.mediaId}: the readings came in late; taken over: " +
+                                MixLog.plan(outId, next.mediaId, readFor?.first, readFor?.second, late))
+                        }
+                    }
                     val ready = tp.playbackState == Player.STATE_READY && (tp.bufferedPosition - tp.currentPosition >= READY_AHEAD_MS || tp.isLoading.not())
-                    val due = skip || urgent || main.currentPosition >= p.mixAtMs
+                    val due = skip || urgent || main.currentPosition >= cur.mixAtMs
                     if (ready && due) break
+                    if (due && !ready && !toldLate) {
+                        toldLate = true
+                        Log.d(TAG, "Automix $outId → ${next.mediaId}: the next song isn't ready at the mix point " +
+                            "(state ${tp.playbackState}, ${"%.1f".format((tp.bufferedPosition - tp.currentPosition) / 1000.0)} s buffered); waiting")
+                    }
                     tp.playerError?.let { Log.w(TAG, "The next song didn't load (try $tries)", it); failed = skip; return@launch }
                     if (skip && SystemClock.elapsedRealtime() - loadingSince > SKIP_READY_MS) { failed = true; return@launch }
                     delay(FRAME_MS * 2)
                 }
                 skipFallback = null
+                val dueAt = main.currentPosition
+                val buffered = (tp.bufferedPosition - tp.currentPosition) / 1000.0
                 // 2. In, silent, on the beat, at its own loudness gain.
                 runCatching { t.level() }.onFailure { Log.w(TAG, "Couldn't set the next song's level", it) }
                 phase = Phase.BLENDING
@@ -476,6 +560,7 @@ internal class Crossfade(
                 MixState.show(MixState.Showing(next, nextIndex,
                     durationMs = { tp.duration.takeIf { it > 0 } ?: durationOf(next) ?: 0L },
                     positionMs = { tp.currentPosition }))
+                val askedAt = SystemClock.elapsedRealtime()
                 tp.playWhenReady = main.playWhenReady && main.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
                 if (!sounding(tp, START_TIMEOUT_MS)) {
                     Log.w(TAG, "The next song didn't start sounding (try $tries)")
@@ -483,14 +568,18 @@ internal class Crossfade(
                     return@launch
                 }
                 started = true
+                val lag = SystemClock.elapsedRealtime() - askedAt
                 // The view's clock goes on from where the playing song is now, not the planned mix point.
-                val outNow = if (main.currentMediaItemIndex == playing) main.currentPosition else p.outEndMs
-                blendClock = com.opentune.playback.mix.BlendClock(outNow, tp.currentPosition, p.outSpeed)
-                if (p.beatMs != null && !urgent) putOnBeat(tp, p)
+                val outNow = if (main.currentMediaItemIndex == playing) main.currentPosition else cur.outEndMs
+                blendClock = com.opentune.playback.mix.BlendClock(outNow, tp.currentPosition, cur.outSpeed)
+                val step = if (cur.beatMs != null && !urgent) putOnBeat(tp, cur, inSpeed) else null
+                Log.d(TAG, MixLog.start(outId, next.mediaId, cur, dueAt, outNow, buffered, lag, step, urgent, skip))
                 // 3. The blend, over what's left of the playing song.
-                val left = (p.outEndMs - main.currentPosition).coerceAtLeast(MIN_LEFT_MS)
-                val length = ((if (skip) p.blendMs else if (urgent) minOf(p.blendMs, URGENT_BLEND_MS) else minOf(p.blendMs, left)) / baseSpeed).toLong().coerceAtLeast(1L)
+                val left = (cur.outEndMs - main.currentPosition).coerceAtLeast(MIN_LEFT_MS)
+                val length = ((if (skip) cur.blendMs else if (urgent) minOf(cur.blendMs, URGENT_BLEND_MS) else minOf(cur.blendMs, left)) / baseSpeed).toLong().coerceAtLeast(1L)
                 val levels = com.opentune.playback.mix.BlendLevels(main.volume, tp.volume)
+                // Levelled here only when loudness normalization isn't doing it already.
+                val matchLevels = cur.levelDb != 0f && main.currentMediaItem?.let { !levelled(it, next) } == true
                 var gainAt = SystemClock.elapsedRealtime()
                 fun setLevels(out: Float, into: Float) {
                     val at = SystemClock.elapsedRealtime()
@@ -500,6 +589,11 @@ internal class Crossfade(
                     tp.volume = b
                 }
                 fun outgoingEnded() = main.currentMediaItemIndex != playing || main.playbackState == Player.STATE_ENDED
+                val plan = cur
+                var guarded = false
+                // Once the outgoing song has gone quiet for good under the blend, the incoming one
+                // stays up: a break in it then isn't followed by the incoming song sinking back.
+                var inFloor = 0f
                 ramp(length, stop = { outgoingEnded() && tp.isPlaying },
                     canAdvance = { com.opentune.playback.mix.blendCanAdvance(main.isPlaying, tp.isPlaying, outgoingEnded()) },
                     onWaiting = {
@@ -507,23 +601,40 @@ internal class Crossfade(
                         if (outgoingEnded() && main.isPlaying && !tp.isPlaying) throw CancellationException("Main player already resumed the next song")
                         // Either stream may buffer. Never mute the only one still sounding.
                         com.opentune.playback.mix.bufferingGains(main.isPlaying, tp.isPlaying)?.let { (out, into) -> setLevels(out, into) }
-                        mainLowCut(0f)
-                        t.lowCut(0f)
+                        mainBass(1f, 1f)
+                        t.bass(1f, 1f)
                     }) { q ->
                     MixState.progress(q * 0.92f)
-                    val (out, inc) = blendGains(q, p.outFades && !urgent, p.inEases && !urgent)
-                    val (outTrim, inTrim) = if (matchLevels) levelTrims(p.levelDb, q) else 1f to 1f
-                    setLevels(out * outTrim, inc * inTrim)
-                    if (p.bassSwap) {
-                        val (outCut, inCut) = bassCuts(q, p.swapAt, p.swapWidth)
-                        mainLowCut(outCut)
-                        t.lowCut(inCut)
+                    val ended = outgoingEnded()
+                    val outPos = if (ended) plan.outEndMs else main.currentPosition
+                    val inPos = tp.currentPosition
+                    val outQuiet = if (ended) Long.MAX_VALUE else silentMs()
+                    val inQuiet = t.silentMs()
+                    // The rest of each song by the plan, the bass traded over, and whatever the
+                    // reading missed made safe: the two are never quiet together.
+                    val now = blendTargets(plan, q, outPos, inPos, matchLevels, urgent, outQuiet, inQuiet, ended)
+                    val (out, inc) = mixGains(plan, q, outPos, inPos, matchLevels, urgent)
+                    if (now.inRest > inc + 0.01f) inFloor = 1f
+                    if (!guarded && (now.inRest > inc + 0.01f || now.outRest > out + 0.01f)) {
+                        guarded = true
+                        Log.d(TAG, "Automix $outId → ${next.mediaId}: " + (if (now.inRest > inc) "the outgoing song went quiet early; the next one brought straight up"
+                            else "the next song is silent here; the outgoing one kept up") + " at ${(q * 100).toInt()}%")
+                    }
+                    setLevels(now.outVolume, max(now.inVolume, inFloor))
+
+                    if (plan.bassSwap) {
+                        // The bands are set in the effects, as the sound is processed, ahead of being heard.
+                        val aheadQ = (q + BASS_LEAD_MS.toFloat() / length).coerceAtMost(1f)
+                        val ahead = blendTargets(plan, aheadQ, outPos + BASS_LEAD_MS, inPos + (BASS_LEAD_MS * inSpeed).toLong(),
+                            matchLevels, urgent, outQuiet, inQuiet, ended)
+                        if (ahead.outVolume > 1e-3f) ahead.outBands.let { (b, r) -> mainBass(b, r) }
+                        if (ahead.inVolume > 1e-3f) ahead.inBands.let { (b, r) -> t.bass(b, r) }
                     }
                 }
                 main.volume = 0f
                 tp.volume = 1f
-                mainLowCut(0f)
-                t.lowCut(0f)
+                mainBass(1f, 1f)
+                t.bass(1f, 1f)
                 // 4. Back to its own tempo.
                 if (inSpeed != baseSpeed) easeSpeed(tp, baseSpeed)
                 // 5. The main player takes the next song over.
@@ -544,7 +655,7 @@ internal class Crossfade(
                 if (skipFallback === onSkipFailed) skipFallback = null
                 // However it ended, the main player is left at full level. A bail has taken the second player already.
                 if (tail === t) {
-                    mainLowCut(0f)
+                    mainBass(1f, 1f)
                     main.volume = 1f
                     releaseTail()
                     // The next song never came in, and the playing one still has time: another go.
@@ -564,6 +675,13 @@ internal class Crossfade(
         }
         return true
     }
+
+    /**
+     * How much further into the next song to cue it for [plan], played at [inSpeed]: by as much
+     * as it plays in the time its player takes to be heard, so it comes in on the beat it was cued
+     * on. Only for a plan that keeps the two in step.
+     */
+    private fun cueLead(plan: MixPlan, inSpeed: Float): Long = if (plan.beatMs == null) 0L else (startLagMs * inSpeed).toLong()
 
     /**
      * The main player, silent, onto the next song at the second player's place, on the very
@@ -616,20 +734,32 @@ internal class Crossfade(
         }
     }
 
-    /** Moves the next song (still all but silent) so its beats fall on the playing song's. */
-    private suspend fun putOnBeat(tp: ExoPlayer, p: MixPlan) {
+    /**
+     * Moves the next song (still all but silent) so its beats fall on the playing song's, and
+     * learns from how far off it came in how late its player starts (see [startLagMs]), so the
+     * next mix needs no move. Says how far off the beat it was, before and after.
+     */
+    private suspend fun putOnBeat(tp: ExoPlayer, p: MixPlan, inSpeed: Float): MixLog.Step {
         // A seek restarts the sound a little after the moment asked for; learned from each try.
         var lead = SEEK_LEAD_MS
         delay(SETTLE_MS)
-        repeat(STEP_TRIES) {
-            val fix = stepCorrection(p, main.currentPosition, tp.currentPosition)
-            if (abs(fix) <= IN_STEP_MS) return
-            tp.seekTo((tp.currentPosition + fix + lead).coerceAtLeast(0L))
-            if (!sounding(tp, START_TIMEOUT_MS)) return
+        val first = stepCorrection(p, main.currentPosition, tp.currentPosition)
+        // Behind by a little is the player starting late; by a lot, more likely a misread beat.
+        if (abs(first) <= MAX_START_LAG_MS) startLagMs = (startLagMs + first / inSpeed * LAG_LEARNING).toLong().coerceIn(0L, MAX_START_LAG_MS)
+        var off = first
+        var moved = false
+        for (i in 0 until STEP_TRIES) {
+            if (abs(off) <= IN_STEP_MS) break
+            tp.seekTo((tp.currentPosition + off + lead).coerceAtLeast(0L))
+            moved = true
+            if (!sounding(tp, START_TIMEOUT_MS)) break
             delay(SETTLE_MS)
-            lead += stepCorrection(p, main.currentPosition, tp.currentPosition).coerceIn(-200L, 200L)
+            off = stepCorrection(p, main.currentPosition, tp.currentPosition)
+            lead += off.coerceIn(-200L, 200L)
         }
+        return MixLog.Step(first, off, moved)
     }
+
 
     /**
      * Brings [follower] to [leader]'s place in the same song, to within [ALIGNED_MS].
@@ -708,7 +838,7 @@ internal class Crossfade(
         phase = Phase.IDLE
         urgent = false
         main.volume = 1f
-        mainLowCut(0f)
+        mainBass(1f, 1f)
         mix = scope.launch {
             val v = t.player.volume
             val from = SystemClock.elapsedRealtime()
@@ -748,13 +878,31 @@ internal class Crossfade(
         const val MAX_QUICK_MS = 6_000L
         /** The tail starts this long before the mix point, to line up in time. */
         const val PREP_MS = 15_000L
-        /** Silence this long near a song's end, as it's decoded, and the next song starts. */
+        /** Silence this long near a song's end, as it's decoded, and the next song starts, when nothing says it's the end. */
         const val SILENCE_SKIP_MS = 1_500L
+        /** Silence this long, once the song's reading (or a read of the rest of its file) says its sound is over. */
+        const val SURE_SILENCE_MS = 150L
+        /** Silence this long and whether it's the song's end is looked into. */
+        const val SILENCE_NOTICED_MS = 60L
         /** A failed reading is tried again after this, while there's time. */
         const val READ_AGAIN_MS = 3_000L
         const val READ_TRIES = 5
         /** The playing song's end is read from the network only this near it (until then, from the cache). */
         const val ENDING_FROM_NETWORK_MS = 45_000L
+        /** A late plan is taken over only with this much time still before its mix point. */
+        const val LATE_PLAN_MARGIN_MS = 300L
+        /** Where a second player is first thought to be heard after it's asked to play; learned from each mix. */
+        const val START_LAG_MS = 60L
+        const val MAX_START_LAG_MS = 400L
+        /** How much of each mix's measured start lag goes into the next guess. */
+        const val LAG_LEARNING = 0.5
+        /**
+         * The bass is set this far ahead of the blend's place: it's changed in the effects, as the
+         * sound is processed, which is about this far ahead of when it's heard (the output's buffer),
+         * while the volumes act as it's heard.
+         */
+        const val BASS_LEAD_MS = 250L
+
         /** Silence this long counts as the end when the rest of the song couldn't be checked. */
         const val UNSURE_SILENCE_MS = 4_000L
         /** A reading of where the sound stops is trusted to within this. */

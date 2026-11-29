@@ -22,41 +22,6 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /** One second-order IIR section, transposed direct form II, double precision state. */
-/** A second-order high-pass (Butterworth) whose corner can move without clearing its state. */
-class SweepHighPass {
-    private var b0 = 1.0
-    private var b1 = 0.0
-    private var b2 = 0.0
-    private var a1 = 0.0
-    private var a2 = 0.0
-    private var z1 = 0.0
-    private var z2 = 0.0
-
-    fun tune(freq: Double, sampleRate: Double) {
-        val w0 = 2 * PI * freq.coerceIn(10.0, sampleRate * 0.45) / sampleRate
-        val alpha = sin(w0) / (2 * 0.7071)
-        val cw = cos(w0)
-        val a0 = 1 + alpha
-        b0 = (1 + cw) / 2 / a0
-        b1 = -(1 + cw) / a0
-        b2 = (1 + cw) / 2 / a0
-        a1 = -2 * cw / a0
-        a2 = (1 - alpha) / a0
-    }
-
-    fun process(x: Double): Double {
-        val y = b0 * x + z1
-        z1 = b1 * x - a1 * y + z2
-        z2 = b2 * x - a2 * y
-        return y
-    }
-
-    fun reset() {
-        z1 = 0.0
-        z2 = 0.0
-    }
-}
-
 class Biquad(
     private val b0: Double,
     private val b1: Double,
@@ -278,22 +243,27 @@ class DspAudioProcessor : BaseAudioProcessor() {
     var params: DspParams = DspParams()
 
     /**
-     * A low cut moved by a mix while one song blends into the next, so the two
-     * basslines aren't heard on top of each other; 0 is off. It moves smoothly:
-     * the filter is retuned each buffer and keeps its state.
+     * The bass's level, set by a mix while one song blends into the next, so the two basslines
+     * and kick drums are traded over rather than heard on top of each other (see [BassSwap]):
+     * 1 leaves the sound untouched, 0 takes the bass away. It glides to each new value.
      */
     @Volatile
-    var lowCutHz: Float = 0f
+    var bassGain: Float = 1f
 
-    private var cut: Array<SweepHighPass> = emptyArray()
-    private var cutAt = 0f
+    /** The level of the rest of the sound, above the bass, while a mix trades the bass over; 1 untouched. */
+    @Volatile
+    var restGain: Float = 1f
+
+    private var bass: BassSwap? = null
+
+    /** The sound is whole and no swap is fading in or out: the samples needn't come through here for it. */
+    val bassIdle: Boolean get() = bassGain >= 0.999f && restGain >= 0.999f && (bass?.idle ?: true)
 
     /**
-     * Measures, on the main player only, how long the sound has been silent: the
-     * frames in a row whose every sample is below about -54 dBFS. A song's silent
-     * ending is seen as it's decoded, before it's heard, so a mix can skip it.
-     * Stops counting when no sound arrives at all (the end of the file), so the
-     * last loud moment of a song is never taken for silence.
+     * Measures how long the sound has been silent (see [measure], which the sink calls for
+     * every buffer). A song's silent ending is seen as it's decoded, before it's heard, so a
+     * mix can skip it. Stops counting when no sound arrives at all (the end of the file), so
+     * the last loud moment of a song is never taken for silence.
      */
     @Volatile var meter = false
     /** Consecutive silent frames processed; 0 when the last ones carried sound. */
@@ -327,8 +297,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         isFloat = enc == C.ENCODING_PCM_FLOAT
         frame = FloatArray(channels)
         ns = FloatArray(channels)
-        cut = Array(channels) { SweepHighPass() }
-        cutAt = 0f
+        bass = if (sampleRate > 0 && channels > 0) BassSwap(sampleRate, channels) else null
         space = if (sampleRate > 0) Space3D(sampleRate) else null
         applied = null
         return inputAudioFormat
@@ -349,7 +318,6 @@ class DspAudioProcessor : BaseAudioProcessor() {
         val p = params
         if (p !== applied) rebuild(p)
         val size = inputBuffer.remaining()
-        if (meter && channels > 0) measureSilence(inputBuffer)
         val out = replaceOutputBuffer(size)
         if (silenced) {
             // Casting: the phone keeps time for the queue while another device makes the sound.
@@ -359,13 +327,12 @@ class DspAudioProcessor : BaseAudioProcessor() {
             return
         }
         val gain = masterGain
-        val lowCut = lowCutHz
-        if (lowCut != cutAt) {
-            if (lowCut > 0f && sampleRate > 0) cut.forEach { it.tune(lowCut.toDouble(), sampleRate.toDouble()) }
-            if (cutAt <= 0f) cut.forEach { it.reset() }
-            cutAt = lowCut
-        }
-        if ((p.isNeutral && lowCut <= 0f) || channels == 0) {
+        val swap = bass
+        swap?.bass = bassGain
+        swap?.rest = restGain
+
+        val swapIdle = swap == null || swap.idle
+        if ((p.isNeutral && swapIdle) || channels == 0) {
             if (gain >= 0.999f || channels == 0) {
                 out.put(inputBuffer)
             } else if (isFloat) {
@@ -394,6 +361,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
             for (c in 0 until channels) {
                 frame[c] = if (isFloat) inputBuffer.getFloat() else inputBuffer.getShort() / 32768f
             }
+            if (!swapIdle) swap.process(frame)
             processFrame(p, pre, leftGain, rightGain, limit)
             val d = nextTriangularDither()
             for (c in 0 until channels) {
@@ -439,7 +407,6 @@ class DspAudioProcessor : BaseAudioProcessor() {
         for (c in 0 until channels) {
             var x = (frame[c] * pre).toDouble()
             for (f in filters[c]) x = f.process(x)
-            if (cutAt > 0f) x = cut[c].process(x)
             frame[c] = x.toFloat()
         }
         if (channels == 2) {
@@ -506,26 +473,46 @@ class DspAudioProcessor : BaseAudioProcessor() {
         frame[1] = outR
     }
 
-    private fun measureSilence(input: ByteBuffer) {
-        val view = input.duplicate().order(input.order())
+    /**
+     * Counts [input]'s frames into [silentFrames] if it's silent: under about −50 dBFS across the
+     * buffer (a quiet recording's hiss, a room), with no sample above −40 dBFS. Read from the
+     * decoder's samples, as they come, ahead of being heard; [encoding] and [channels] are theirs.
+     */
+    fun measure(input: ByteBuffer, encoding: Int, channels: Int) {
+        if (channels <= 0) return
+        val view = input.duplicate().order(java.nio.ByteOrder.LITTLE_ENDIAN)
         val base = view.position()
-        val width = if (isFloat) 4 else 2
+        val width = PrecisionAudioSink.bytesPerSample(encoding)
+        if (width == 0) return
         val samples = view.remaining() / width
-        var loud = false
-        // Every fourth sample is plenty to tell music from silence, and costs little.
+        if (samples == 0) return
+        var sum = 0.0
+        var peak = 0f
+        var count = 0
+        // Every second sample is plenty to tell music from silence, and costs little.
         var i = 0
         while (i < samples) {
-            val v = if (isFloat) abs(view.getFloat(base + i * 4)) else abs(view.getShort(base + i * 2) / 32768f)
-            if (v > SILENT_LEVEL) { loud = true; break }
-            i += 4
+            val at = base + i * width
+            val v = abs(when (encoding) {
+                C.ENCODING_PCM_16BIT -> view.getShort(at) / 32768f
+                C.ENCODING_PCM_FLOAT -> view.getFloat(at)
+                C.ENCODING_PCM_32BIT -> (view.getInt(at) / 2147483648.0).toFloat()
+                C.ENCODING_PCM_24BIT -> view.getShort(at + 1) / 32768f
+                else -> ((view.get(at).toInt() and 0xFF) - 128) / 128f
+            })
+            sum += v * v
+            if (v > peak) peak = v
+            count++
+            i += 2
         }
+        val loud = peak > SILENT_PEAK || sum / count > SILENT_POWER
         silentFrames = if (loud) 0 else silentFrames + samples / channels
     }
 
     override fun onFlush() {
         silentFrames = 0
         filters.forEach { ch -> ch.forEach { it.reset() } }
-        cut.forEach { it.reset() }
+        bass?.reset()
         space?.reset()
     }
 
@@ -538,8 +525,10 @@ class DspAudioProcessor : BaseAudioProcessor() {
         /** While true, every processor puts out silence; set while casting. */
         @Volatile var silenced = false
 
-        /** About -54 dBFS: below this, a song's ending is silence. */
-        private const val SILENT_LEVEL = 0.002f
+        /** About −50 dBFS: a stretch whose power is below this, and whose loudest sample is below [SILENT_PEAK], is silence. */
+        private const val SILENT_POWER = 1e-5
+        /** About −40 dBFS. */
+        private const val SILENT_PEAK = 0.01f
 
         /** A volume the sleep timer turns down as it winds down; 1 the rest of the time. */
         @Volatile var masterGain = 1f

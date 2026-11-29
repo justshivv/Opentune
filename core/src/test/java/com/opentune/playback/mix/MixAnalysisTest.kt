@@ -204,10 +204,17 @@ class MixAnalysisTest {
             val (a, b) = blendGains(i / 10f)
             assertEquals(1.0, (a * a + b * b).toDouble(), 1e-5)
         }
-        assertEquals(0f, bassCuts(0f).first, 0f)
-        assertTrue(bassCuts(0f).second > 100f)
-        assertTrue(bassCuts(1f).first > 100f)
-        assertEquals(0f, bassCuts(1f).second, 0f)
+        val swap = MixPlan(mixAtMs = 0, outEndMs = 8_000, inFromMs = 0, blendMs = 8_000, bassSwap = true)
+        assertEquals(1f to 0f, bassGains(swap, 0f))
+        assertEquals(0f, bassGains(swap, 1f).first, 1e-6f)
+        assertEquals(1f, bassGains(swap, 1f).second, 1e-6f)
+        // Equal power through the swap: the bass neither doubles nor drops.
+        for (i in 0..20) {
+            val (o, n) = bassGains(swap, i / 20f)
+            assertEquals(1.0, (o * o + n * n).toDouble(), 1e-5)
+        }
+        // No swap asked for: both basses as they are.
+        assertEquals(1f to 1f, bassGains(swap.copy(bassSwap = false), 0.5f))
     }
 
     @Test
@@ -271,18 +278,19 @@ class MixAnalysisTest {
     }
 
     @Test
-    fun theBassChangesHandsOnABarLine() {
+    fun theBassChangesHandsBetweenTwoKicks() {
         val plan = automixPlan(240_000, Ending(238_000, 230_000, Beat(500.0, 0.0, 3f)), Opening(0, false, null))
-        // Eight seconds, four bars: the swap on the bar line half way, over about two beats.
-        assertEquals(0.5f, plan.swapAt, 1e-4f)
-        assertEquals(0.125f, plan.swapWidth, 1e-4f)
-        val (outBefore, inBefore) = bassCuts(0.4f, plan.swapAt, plan.swapWidth)
-        assertEquals(0f, outBefore, 0f)
-        assertEquals(200f, inBefore, 0f)
-        val (outAfter, inAfter) = bassCuts(0.6f, plan.swapAt, plan.swapWidth)
-        assertEquals(200f, outAfter, 0f)
-        assertEquals(0f, inAfter, 0f)
+        // Eight seconds from 230 s: the swap in the half beat before the beat half way (234 s),
+        // centred on the off-beat at 233.75 s, so the kick at 234 s is the incoming song's alone.
+        assertEquals(3_750f / 8_000f, plan.swapAt, 1e-4f)
+        assertEquals(250f / 8_000f, plan.swapWidth, 1e-4f)
+        val beforeKick = (233_500f - 230_000f) / 8_000f
+        val atKick = (234_000f - 230_000f) / 8_000f
+        assertEquals(1f to 0f, bassGains(plan, beforeKick))
+        assertEquals(0f, bassGains(plan, atKick).first, 1e-6f)
+        assertEquals(1f, bassGains(plan, atKick).second, 1e-6f)
     }
+
 
     @Test
     fun aQuietIntroRunsUnderTheEnd() {
@@ -291,9 +299,10 @@ class MixAnalysisTest {
         val o = analyzeOpening(f)!!
         assertTrue(o.quietIntro)
         assertEquals(8_500.0, o.bodyAtMs!!.toDouble(), 600.0)
-        // Over a fade-out the whole intro runs under it, so the body lands as the fade ends.
+        // Over a fade-out the whole intro runs under it, so the body lands just before the fade ends
+        // (half a second, with no beat to count one by).
         val plan = automixPlan(240_000, Ending(238_000, 228_000, null), o)
-        assertEquals((o.bodyAtMs!! - o.startMs).toDouble(), plan.blendMs.toDouble(), 1.0)
+        assertEquals((o.bodyAtMs!! - o.startMs + 500).toDouble(), plan.blendMs.toDouble(), 1.0)
         assertEquals(238_000L, plan.mixAtMs + plan.blendMs)
         assertTrue(plan.inEases)
         // The quiet intro is up to its own level well before the end of the blend.

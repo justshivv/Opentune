@@ -644,7 +644,11 @@ class PlaybackService : MediaLibraryService() {
                 // its quiet intro as a gap the main player wouldn't have, and at the hand-over the
                 // two copies, one skipping and one not, drifted apart and a moment was heard twice.
                 tail.skipSilenceEnabled = AppSettings.playback.value.skipSilence
-                tailDsp.lowCutHz = 0f
+                tailDsp.bassGain = 1f
+                tailDsp.restGain = 1f
+                // Its silence heard as it's decoded, as the main player's is: a blend never fades
+                // the outgoing song out over the next one's silent start.
+                tailDsp.meter = true
                 // Its own audio session, with the loudness gain of the song it carries in: the
                 // same gain the main player gives that song, so the level holds at the hand-over.
                 val session = androidx.media3.common.util.Util.generateAudioSessionIdV21(context)
@@ -667,10 +671,20 @@ class PlaybackService : MediaLibraryService() {
                         .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
                         .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC),
                 )
-                Crossfade.Tail(tail, lowCut = { tailDsp.lowCutHz = it }, level = level) {
+                Crossfade.Tail(
+                    tail,
+                    bass = { b, r ->
+                        tailDsp.bassGain = b
+                        tailDsp.restGain = r
+                    },
+                    level = level,
+                    silentMs = { tailDsp.meterRate.takeIf { it > 0 }?.let { rate -> tailDsp.silentFrames * 1000 / rate } ?: 0L },
+                ) {
                     tail.release()
-                    tailDsp.lowCutHz = 0f
+                    tailDsp.bassGain = 1f
+                    tailDsp.restGain = 1f
                     runCatching { enhancer?.release() }
+
                     if (effects) sendBroadcast(
                         Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
                             .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, session)
@@ -701,7 +715,11 @@ class PlaybackService : MediaLibraryService() {
                     if (network && !Podcasts.isEpisode(id)) add(cached)
                 }
             },
-            mainLowCut = { dsp.lowCutHz = it },
+            mainBass = { b, r ->
+                dsp.bassGain = b
+                dsp.restGain = r
+            },
+
             // Only a swap under way holds a mix back; a search for a better stream doesn't.
             busy = { swapRamping || swappingTo != null },
             silentMs = { dsp.meterRate.takeIf { it > 0 }?.let { rate -> dsp.silentFrames * 1000 / rate } ?: 0L },

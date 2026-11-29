@@ -53,6 +53,17 @@ class AutomixPlanPropertiesTest {
             // With the vocals known, the blend doesn't start over them unless there's no room after.
             val vocals = ending?.vocalsEndMs
             if (vocals != null && stop - vocals > 1_500 + 1_500) assertTrue(why, p.mixAtMs >= vocals)
+            // The bass swap lies inside the blend, and at every moment each side's volume and bands
+            // are in range: nothing turned up, nothing below silence.
+            assertTrue(why, p.swapAt - p.swapWidth / 2 >= -0.01f && p.swapAt + p.swapWidth / 2 <= 1.01f)
+            for (k in 0..10) {
+                val q = k / 10f
+                val t = blendTargets(p, q, p.mixAtMs + (p.blendMs * q).toLong(), p.inFromMs + (p.blendMs * q).toLong(), level = true,
+                    outSilentMs = if (k == 7) 500 else 0, inSilentMs = if (k == 3) 500 else 0)
+                for (v in listOf(t.outVolume, t.inVolume, t.outBands.first, t.outBands.second, t.inBands.first, t.inBands.second)) {
+                    assertTrue("$why\n q=$q $t", v in 0f..1f)
+                }
+            }
         }
     }
 }

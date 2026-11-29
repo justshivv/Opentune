@@ -123,6 +123,10 @@ class PrecisionAudioSink(
         // the effects or the untouched pass alike, and stamped with where in
         // the song they'll be heard.
         if (meterLevels) trackLevels(buffer, presentationTimeUs)
+        // The silence meter reads every buffer, the untouched ones too: it used to sit inside
+        // the effects, which an untouched buffer skips, so with no effects on (the default) it
+        // never counted, and a mix never heard a song's ending go silent.
+        if (dsp.meter) dsp.measure(buffer, inputEncoding, channels)
         if (untouched()) {
             return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         }
@@ -135,7 +139,9 @@ class PrecisionAudioSink(
 
     /** The effects are off and the output is the decoder's own format: nothing to do to the samples. */
     private fun untouched(): Boolean =
-        inputEncoding == outputEncoding && dsp.params.isNeutral &&
+        // A bass swap under way needs the effects, whatever else is on: skipped with them, no
+        // mix traded the bass over unless an equalizer happened to be on.
+        inputEncoding == outputEncoding && dsp.params.isNeutral && dsp.bassIdle &&
                 DspAudioProcessor.masterGain >= 0.999f && !DspAudioProcessor.silenced
 
     /** [input], all of it, through the effects and into [out], in the output's encoding. */
