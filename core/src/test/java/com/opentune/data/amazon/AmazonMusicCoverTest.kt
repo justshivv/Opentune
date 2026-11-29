@@ -1,0 +1,41 @@
+package com.opentune.data.amazon
+
+import com.opentune.data.model.Song
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Which finds are taken as the song Amazon names, and which are clearly another act's. */
+class AmazonMusicCoverTest {
+    private fun kept(title: String, artist: String?, found: String, by: String): Boolean =
+        AmazonMusicImport.sungBy(AmazonMusicBackup.Track(title, artist), Song("video", found, by, null))
+
+    @Test
+    fun theSameActWrittenAnotherWayIsKept() {
+        // A featuring Amazon hangs on the artist, where YouTube Music hangs it on the title.
+        assertTrue(kept("Break Free", "Ariana Grande", "Break Free", "Ariana Grande [feat. Zedd]"))
+        assertTrue(kept("Party Rock Anthem", "LMFAO [feat. Lauren Bennett & GoonRock]", "Party Rock Anthem", "LMFAO"))
+        // A duet Amazon names in full and YouTube Music names in part.
+        assertTrue(kept("Despacito", "Daddy Yankee & Luis Fonsi", "Despacito", "Luis Fonsi"))
+        // One act with or without its article.
+        assertTrue(kept("Rock That Body", "Black Eyed Peas", "Rock That Body", "The Black Eyed Peas"))
+        // One act whose name is written with punctuation, money or a dollar sign.
+        assertTrue(kept("Just Give Me a Reason", "P!nk", "Just Give Me a Reason", "Pink"))
+        assertTrue(kept("Tik Tok", "Ke\$ha", "Tik Tok", "Kesha"))
+        assertTrue(kept("All Falls Down", "A\$AP Rocky", "All Falls Down", "ASAP Rocky"))
+    }
+
+    @Test
+    fun aCoverOrAKaraokeTakeByAnotherActIsPassedOver() {
+        assertFalse(kept("Break Free", "Ariana Grande", "Break Free", "NYE Party Band"))
+        assertFalse(kept("Umbrella", "Rihanna", "Umbrella", "The Gem Singers"))
+        assertFalse(kept("Party Rock Anthem", "LMFAO", "Party Rock Anthem", "The True Star"))
+        assertFalse(kept("In the End", "Linkin Park", "In the End", "Halocene"))
+    }
+
+    @Test
+    fun aRowThatNamesNoOneIsNotJudgedByTheFind() {
+        assertTrue(kept("Zombie", null, "Zombie", "Anyone At All"))
+        assertTrue(kept("Zombie", "", "Zombie", "Anyone At All"))
+    }
+}
