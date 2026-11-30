@@ -5,6 +5,7 @@ import com.opentune.data.history.PlayRecord
 import com.opentune.data.model.Song
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,13 +27,15 @@ class AmazonMusicRepeatImportTest {
         ),
     )
 
-    /** A run of YouTube Music's search: what it answers for each Amazon track, and how often it was asked. */
-    private class Search(private val answers: Map<String, Song?>) {
+    /** A run of YouTube Music's search: what it answers for each Amazon track, how often it was asked, and what it can't answer. */
+    private class Search(private val answers: Map<String, Song?>, private val broken: Set<String> = emptySet()) {
         var asked = 0
         var titles = mutableListOf<String>()
         suspend fun find(track: AmazonMusicBackup.Track): Song? {
             asked++
             titles += track.title
+            // No network, or the search timed out: an answer this run never got.
+            if (track.asin in broken) throw java.io.IOException("no network")
             return answers[track.asin]
         }
     }
@@ -86,6 +89,25 @@ class AmazonMusicRepeatImportTest {
         assertEquals(0, importHistory(book, second))
         assertEquals(0, second.asked)
         assertEquals(0, History.records.value.size)
+    }
+
+    @Test
+    fun aSearchThatFailsIsAskedAgainRatherThanKeptAsNotFound() {
+        History.clear()
+        val book = AmazonMusicMatches.Book()
+        // Nothing wrong with the archive: the search itself couldn't be reached.
+        val offline = Search(mapOf("A1" to song("golden", "Golden", "Harry Styles")), broken = setOf("A1", "A2"))
+        assertEquals(0, importHistory(book, offline))
+        assertEquals(0, History.records.value.size)
+        // A failed search says nothing of the song, so nothing is kept to read as "not found".
+        assertFalse(book.has(AmazonMusicMatches.keyOf("Golden", "Harry Styles")))
+        assertFalse(book.has(AmazonMusicMatches.keyOf("Raining Tacos", "Parry Gripp")))
+
+        // The next import asks again, and this time brings both plays over.
+        val online = Search(mapOf("A1" to song("golden", "Golden", "Harry Styles"), "A2" to song("tacos", "Raining Tacos", "Parry Gripp")))
+        assertEquals(2, importHistory(book, online))
+        assertEquals(2, online.asked)
+        assertEquals(2, History.records.value.size)
     }
 
     @Test
