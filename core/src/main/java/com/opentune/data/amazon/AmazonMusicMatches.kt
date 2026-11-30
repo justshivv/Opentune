@@ -9,8 +9,6 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The song each Amazon track was found on, kept on the phone between imports.
@@ -97,23 +95,26 @@ object AmazonMusicMatches {
 
     /** What [text] says, whether it was written before a miss could be told from a failed search or after. */
     internal fun parse(text: String): Stored {
-        val root = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull()
-            ?: return Stored(emptyMap(), emptySet())
-        val version = root[STAMP]?.jsonPrimitive?.content?.toIntOrNull()
-        val wrapped = version != null && root[SONGS] != null
-        val songs = runCatching {
-            if (wrapped) json.decodeFromJsonElement(serializer, root[SONGS]!!)
-            else json.decodeFromString(serializer, text)
-        }.onFailure { Log.w(TAG, "Couldn't read what earlier imports matched", it) }
+        // A stamped file comes from a build that keeps only what a search answered, so every miss in it is settled.
+        val kept = runCatching { json.decodeFromString(Kept.serializer(), text) }.getOrNull()
+        if (kept != null && kept.version >= VERSION) return Stored(kept.songs, emptySet())
+        // Anything else is the bare map written before a failed search was told from a real one: a
+        // miss in it may be either, so it is asked about once more rather than believed.
+        val songs = runCatching { json.decodeFromString(serializer, text) }
+            .onFailure { Log.w(TAG, "Couldn't read what earlier imports matched", it) }
             .getOrDefault(emptyMap())
-        // Nothing stamped, or stamped before a failure was told from a no-result: every miss is a guess.
-        val guessed = version == null || version < VERSION
-        return Stored(songs, if (guessed) songs.filterValues { it == null }.keys.toSet() else emptySet())
+        return Stored(songs, songs.filterValues { it == null }.keys.toSet())
     }
 
-    /** [songs] as the file keeps them, stamped as settled only once no miss in it is a guess. */
+    /**
+     * [songs] as the file keeps them: stamped once no miss in it is a guess, and while one still
+     * is, written as the bare map it was read from — the file that means "ask about my misses".
+     * An import cut short after a save, or a song picked by hand between imports, then leaves the
+     * misses unsettled for the next import instead of settling them without ever asking.
+     */
     internal fun format(songs: Map<String, Song?>, unverified: Set<String>): String =
-        json.encodeToString(Kept.serializer(), Kept(if (unverified.isEmpty()) VERSION else OLD, songs))
+        if (unverified.isEmpty()) json.encodeToString(Kept.serializer(), Kept(VERSION, songs))
+        else json.encodeToString(serializer, songs)
 
     /** Keeps the song picked for [key] by hand, so the next import reads it rather than looking again. */
     fun remember(key: String, song: Song) {
@@ -135,16 +136,12 @@ object AmazonMusicMatches {
             .onFailure { Log.w(TAG, "Couldn't save what earlier imports matched", it) }
     }
 
-    /** The file as it is written: a version, and the answers under it. */
+    /** The file once its misses are settled: a version, and the answers under it. */
     @Serializable
     private class Kept(val version: Int, val songs: Map<String, Song?>)
 
     private const val TAG = "AmazonMusicMatches"
     private const val FILE = "amazon-matches.json"
-    private const val STAMP = "version"
-    private const val SONGS = "songs"
-    /** The file as written now: every miss in it is one whose search answered. */
+    /** The file as written once its misses are settled: every miss in it is one whose search answered. */
     private const val VERSION = 2
-    /** A file written while its misses are still guesses, from before [VERSION] or from an older build. */
-    private const val OLD = 1
 }
