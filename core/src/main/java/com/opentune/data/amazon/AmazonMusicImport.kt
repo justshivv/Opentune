@@ -117,19 +117,34 @@ object AmazonMusicImport {
         }
     }
 
-    /** Each song is looked up once, however many playlists and plays name it. */
-    private class Finder {
+    /**
+     * Each song is looked up once per import, and only when no import before it
+     * settled it: [book] keeps what those runs found, or found nothing of, so a
+     * repeat import reads last run's answers instead of asking a search that
+     * doesn't answer the same way twice.
+     */
+    internal class Finder(
+        private val book: AmazonMusicMatches.Book,
+        private val look: suspend (AmazonMusicBackup.Track) -> Song?,
+    ) {
         private val songs = HashMap<String, Song?>()
         private val gate = Semaphore(PARALLEL)
 
         suspend fun find(track: AmazonMusicBackup.Track): Song? {
-            val key = AmazonMusicBackup.key(track.title) + "|" + AmazonMusicBackup.key(track.artist.orEmpty())
+            val key = AmazonMusicMatches.keyOf(track.title, track.artist)
             synchronized(songs) { if (key in songs) return songs[key] }
+            // Settled by an earlier import: read that rather than search for it again.
+            if (book.has(key)) {
+                val kept = book[key]
+                synchronized(songs) { songs[key] = kept }
+                return kept
+            }
             val song = gate.withPermit {
-                runCatching { match(track) }
+                runCatching { look(track) }
                     .onFailure { if (it is CancellationException) throw it }
                     .getOrNull()
             }
+            book.put(key, song)
             synchronized(songs) { songs[key] = song }
             return song
         }
@@ -190,9 +205,11 @@ object AmazonMusicImport {
         track.artist.isNullOrBlank()
 
     private suspend fun run(app: Context, backup: AmazonMusicBackup.Backup) {
-        val finder = Finder()
+        // What earlier imports settled, read instead of searched for.
+        AmazonMusicMatches.init(app)
+        val finder = Finder(AmazonMusicMatches.current()) { match(it) }
         // The songs too thin to search for, by the same key the misses are kept under.
-        fun keyOf(track: AmazonMusicBackup.Track) = track.title.lowercase() + "|" + track.artist.orEmpty().lowercase()
+        fun keyOf(track: AmazonMusicBackup.Track) = AmazonMusicMatches.keyOf(track.title, track.artist)
         val skipped = LinkedHashSet<String>()
         fun skip(track: AmazonMusicBackup.Track): Boolean {
             if (searchable(track)) return false
@@ -210,7 +227,7 @@ object AmazonMusicImport {
             playlist: String? = null,
             play: AmazonMusicBackup.Play? = null,
         ) {
-            val key = track.title.lowercase() + "|" + track.artist.orEmpty().lowercase()
+            val key = AmazonMusicMatches.keyOf(track.title, track.artist)
             val item = missed[key] ?: AmazonMusicUnmatched.Item(
                 title = track.title,
                 artist = track.artist,
@@ -308,6 +325,8 @@ object AmazonMusicImport {
         }
         summary = summary.copy(playlists = backup.playlists.size, playlistSongs = songsAdded, playlistMissed = playlistMissed)
         Log.d(TAG, "playlists: $songsAdded of $rows songs in ${backup.playlists.size} playlists")
+        // Kept as it goes: an import cancelled during the history reads these back rather than search again.
+        AmazonMusicMatches.save()
 
         // Listening history last: 947 songs over a year, each play dated as it was.
         val tracks = backup.history.map { it.track }.distinctBy { it.asin ?: AmazonMusicBackup.key(it.title) }
@@ -351,9 +370,11 @@ object AmazonMusicImport {
         summary = summary.copy(plays = playsAdded, playsMissed = misses)
         Log.d(TAG, "plays: $playsAdded new of ${backup.history.size}")
 
-        // Kept for the review page: what wasn't found can still be matched by hand.
-        AmazonMusicUnmatched.save(app, missed.values.toList())
-        Log.d(TAG, "left to match: ${missed.size}")
+        // Kept for the review page: what wasn't found can still be matched by hand. What the
+        // run before left on the list stays, and a song this one found comes off it.
+        AmazonMusicMatches.save()
+        AmazonMusicUnmatched.merge(app, missed.values.toList(), AmazonMusicMatches.current().found())
+        Log.d(TAG, "left to match: ${AmazonMusicUnmatched.items.value.size} (${missed.size} missing this run)")
         Log.d(TAG, "skipped ${skipped.size} titles too thin to search")
 
         _progress.value = Progress("Done", finished = true, summary = summary.copy(skipped = skipped.size, missed = missed.values.map { listOfNotNull(it.title, it.artist).joinToString(" — ") }))

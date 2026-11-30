@@ -1,0 +1,112 @@
+package com.opentune.data.amazon
+
+import com.opentune.data.history.History
+import com.opentune.data.history.PlayRecord
+import com.opentune.data.model.Song
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * What a second import of one archive may change: nothing. The search behind it
+ * doesn't answer the same way twice — two runs of this same backup found 79
+ * songs the first had parked and lost 52 it had found, adding 606 plays that
+ * were already accounted for — so each answer is kept and read instead of
+ * asked for again, and the review list keeps what the run before left on it.
+ */
+class AmazonMusicRepeatImportTest {
+    private fun song(videoId: String, title: String, artist: String) =
+        Song(videoId, title, artist, thumbnailUrl = null)
+
+    private val archive = AmazonMusicBackup.Backup(
+        history = listOf(
+            AmazonMusicBackup.Play(AmazonMusicBackup.Track("Golden", "Harry Styles", asin = "A1"), playedAt = 1_000L, listenedMs = 200_000L),
+            AmazonMusicBackup.Play(AmazonMusicBackup.Track("Raining Tacos", "Parry Gripp", asin = "A2"), playedAt = 2_000L, listenedMs = 60_000L),
+        ),
+    )
+
+    /** A run of YouTube Music's search: what it answers for each Amazon track, and how often it was asked. */
+    private class Search(private val answers: Map<String, Song?>) {
+        var asked = 0
+        var titles = mutableListOf<String>()
+        suspend fun find(track: AmazonMusicBackup.Track): Song? {
+            asked++
+            titles += track.title
+            return answers[track.asin]
+        }
+    }
+
+    /** The import's listening-history stage over [search] instead of the network, reading [book] as it goes. */
+    private fun importHistory(book: AmazonMusicMatches.Book, search: Search): Int = runBlocking {
+        val finder = AmazonMusicImport.Finder(book) { search.find(it) }
+        val records = archive.history.mapNotNull { play ->
+            finder.find(play.track)?.let { found ->
+                PlayRecord(
+                    videoId = found.videoId,
+                    title = found.title,
+                    artist = found.artist,
+                    thumbnailUrl = found.thumbnailUrl,
+                    playedAt = play.playedAt,
+                    listenedMs = play.listenedMs,
+                    fromAccount = true,
+                )
+            }
+        }
+        History.addImported(records)
+    }
+
+    @Test
+    fun aReRunOfTheSameBackupAddsNoPlaysEvenWhenTheSearchAnswersDifferently() {
+        History.clear()
+        val book = AmazonMusicMatches.Book()
+        val first = Search(mapOf("A1" to song("golden", "Golden", "Harry Styles"), "A2" to song("tacos", "Raining Tacos", "Parry Gripp")))
+        assertEquals(2, importHistory(book, first))
+        assertEquals(2, History.records.value.size)
+
+        // The same archive again: the search lands another video for one song and nothing at all for the other.
+        val second = Search(mapOf("A1" to song("golden-live", "Golden (Live)", "Harry Styles"), "A2" to null))
+        assertEquals(0, importHistory(book, second))
+        assertEquals(2, History.records.value.size)
+        // Neither song was asked about again: last run's answers were read instead.
+        assertEquals(0, second.asked)
+    }
+
+    @Test
+    fun aSongMissedOnceStaysMissedRatherThanBeingLandedOnTheNextRun() {
+        History.clear()
+        val book = AmazonMusicMatches.Book()
+        // Nothing to be found for either song, so no play comes over.
+        val first = Search(mapOf("A1" to null, "A2" to null))
+        assertEquals(0, importHistory(book, first))
+        assertTrue(book.has(AmazonMusicMatches.keyOf("Golden", "Harry Styles")))
+
+        // The next run's search would land them both; the miss it kept settles it, so nothing is added.
+        val second = Search(mapOf("A1" to song("golden", "Golden", "Harry Styles"), "A2" to song("tacos", "Raining Tacos", "Parry Gripp")))
+        assertEquals(0, importHistory(book, second))
+        assertEquals(0, second.asked)
+        assertEquals(0, History.records.value.size)
+    }
+
+    @Test
+    fun theReviewListKeepsWhatAnEarlierImportLeftAndTakesInThisRunsMisses() {
+        val handClap = AmazonMusicUnmatched.Item("HandClap", "Fitz and the Tantrums", plays = listOf(AmazonMusicUnmatched.Play(1_000L, 200_000L)))
+        val apt = AmazonMusicUnmatched.Item("APT.", "ROSÉ", plays = listOf(AmazonMusicUnmatched.Play(2_000L, 30_000L)))
+        val typa = AmazonMusicUnmatched.Item("Typa Girl", "BLACKPINK", plays = listOf(AmazonMusicUnmatched.Play(3_000L, 20_000L)))
+        // This run found APT. and missed the other two — the one the run before left on the list stays.
+        val merged = AmazonMusicUnmatched.merged(listOf(handClap, apt), listOf(typa), found = setOf(apt.key))
+        assertEquals(setOf(handClap.key, typa.key), merged.map { it.key }.toSet())
+        assertEquals(200_000L, merged.single { it.key == handClap.key }.plays.single().listenedMs)
+    }
+
+    @Test
+    fun aSongMissedAgainKeepsEachOfItsPlaysOnce() {
+        val miss = AmazonMusicUnmatched.Item("HandClap", plays = listOf(AmazonMusicUnmatched.Play(1_000L, 200_000L)))
+        // The next run misses the same song again, and knows it was liked.
+        val again = AmazonMusicUnmatched.Item("HandClap", liked = true, plays = listOf(AmazonMusicUnmatched.Play(1_000L, 200_000L)))
+        val merged = AmazonMusicUnmatched.merged(listOf(miss), listOf(again), found = emptySet())
+        val one = merged.single()
+        assertEquals(1, one.plays.size)
+        assertTrue(one.liked)
+    }
+}

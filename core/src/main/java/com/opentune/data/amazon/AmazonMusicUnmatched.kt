@@ -36,8 +36,8 @@ object AmazonMusicUnmatched {
         val playlists: List<String> = emptyList(),
         val plays: List<Play> = emptyList(),
     ) {
-        /** One song however many lists and plays name it. */
-        val key: String get() = title.lowercase() + "|" + artist.orEmpty().lowercase()
+        /** One song however many lists and plays name it, and as the match book names it. */
+        val key: String get() = AmazonMusicMatches.keyOf(title, artist)
 
         /** Where it came from, for the row's second line. */
         val source: String get() = buildList {
@@ -55,6 +55,8 @@ object AmazonMusicUnmatched {
 
     /** Reads what an earlier import left, once. */
     fun init(context: Context) {
+        // A song matched by hand is remembered for the next import too, from the same place it is read.
+        AmazonMusicMatches.init(context)
         if (file != null) return
         val f = File(context.applicationContext.filesDir, FILE)
         file = f
@@ -63,11 +65,32 @@ object AmazonMusicUnmatched {
         }.onFailure { Log.w(TAG, "Couldn't read what didn't match", it) }.getOrDefault(emptyList())
     }
 
-    /** Keeps [items] as what is left to match: a fresh import's misses replace the last one's. */
-    fun save(context: Context, items: List<Item>) {
+    /**
+     * Keeps what an import left to match: what an earlier one left on the list
+     * stays, this import's misses are added, and a song a run settled — matched
+     * by hand, or found at last — comes off. A re-run that finds fewer songs
+     * than the one before it leaves the list alone rather than shrinking it.
+     */
+    fun merge(context: Context, items: List<Item>, found: Set<String> = emptySet()) {
         init(context)
-        _items.value = items
+        _items.value = merged(_items.value, items, found)
         write()
+    }
+
+    /** [existing] with [fresh] folded in, minus every song in [found]: the list as a run leaves it. */
+    internal fun merged(existing: List<Item>, fresh: List<Item>, found: Set<String>): List<Item> {
+        val out = LinkedHashMap<String, Item>()
+        for (item in existing) if (item.key !in found) out[item.key] = item
+        for (item in fresh) {
+            if (item.key in found) continue
+            val had = out[item.key]
+            out[item.key] = if (had == null) item else had.copy(
+                liked = had.liked || item.liked,
+                playlists = had.playlists + item.playlists.filterNot { it in had.playlists },
+                plays = (had.plays + item.plays).distinct(),
+            )
+        }
+        return out.values.toList()
     }
 
     fun clear() {
@@ -105,6 +128,8 @@ object AmazonMusicUnmatched {
         }
         _items.value = _items.value.filterNot { it.key == item.key }
         write()
+        // The next import should read this song rather than search it again.
+        AmazonMusicMatches.remember(item.key, song)
     }
 
     private fun write() {
