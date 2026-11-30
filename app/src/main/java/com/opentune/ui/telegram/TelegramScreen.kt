@@ -97,7 +97,7 @@ fun TelegramScreen(contentPadding: PaddingValues, onBack: () -> Unit, onPickChat
         when (val s = state) {
             TelegramState.Unavailable -> item {
                 MessageState(ImageVector.vectorResource(AppIcons.CloudOff), "Telegram isn't available on this device", Modifier.padding(top = 24.dp),
-                    message = "The Telegram client NepTune uses isn't built for this device's processor.")
+                    message = "This build of NepTune doesn't include the Telegram client for this device's processor.")
             }
             TelegramState.NeedsKeys -> item { KeysStep(problem, busy) }
             TelegramState.Starting -> item { Waiting(if (connection == TgConnection.WAITING_FOR_NETWORK) "Waiting for a connection…" else "Connecting to Telegram…") }

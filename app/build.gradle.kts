@@ -73,13 +73,13 @@ android {
             isUniversalApk = true
         }
     }
-    packaging {
-        jniLibs {
-            // TDLib for 32-bit x86 (24 MB) would only ever reach the universal APK, and no phone
-            // runs on it any more; there Telegram says it isn't available on this device.
-            excludes += "lib/x86/libtdjsonjava.so"
-        }
-    }
+    // Telegram as a music source runs on TDLib, built from pinned sources by
+    // third_party/tdlib/build-android.sh into third_party/tdlib/out (not checked in; CI builds and
+    // caches it, see .github/workflows/tdlib.yml). TDLib's own JsonClient.java, which the library
+    // binds to, is checked in beside the script. Without the libraries the app still builds for
+    // tests and local runs, with Telegram unavailable; an APK that ships can't (see below).
+    sourceSets["main"].java.srcDir(rootProject.file("third_party/tdlib/java"))
+    sourceSets["main"].jniLibs.srcDir(rootProject.file("third_party/tdlib/out/jniLibs"))
     // No encrypted dependency report in the APK: only Google can read it, and
     // F-Droid-style repositories (IzzyOnDroid) flag it.
     dependenciesInfo {
@@ -137,12 +137,6 @@ dependencies {
     // Services, library, settings and the player service, shared with the watch app.
     implementation(project(":core"))
 
-    // ---- Telegram as a music source: TDLib, Telegram's own client library (BSL-1.0), with its
-    // coroutine bindings (Apache 2.0), from Maven Central. Pinned to this exact version and checked
-    // against the SHA-256 sums in gradle/verification-metadata.xml; see third_party/tdlib/README.md.
-    // The phone app only: the TV and watch apps don't carry it.
-    implementation("dev.g000sha256:tdl-coroutines") { version { strictly("18.0.0") } }
-
     // ---- QR codes: the Listen together invite and the TV's sign-in code, drawn and read. No Android parts. ----
     implementation("com.google.zxing:core:3.5.4")
     // ---- The camera for scanning a QR code in the app (no Google services). ----
@@ -171,3 +165,26 @@ dependencies {
 
 
 
+
+/*
+ * An APK that ships has TDLib in it: a release package (and, on CI or with -PrequireTdlib=true,
+ * any package) fails when a library is missing instead of going out without Telegram. Unit tests,
+ * lint and local debug builds don't need them.
+ */
+val tdlibAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+val requireTdlibEverywhere = providers.gradleProperty("requireTdlib").map { it.toBoolean() }.getOrElse(false) ||
+    providers.environmentVariable("CI").map { it == "true" }.getOrElse(false)
+val checkTdlib = tasks.register("checkTdlibLibraries") {
+    val dir = rootProject.file("third_party/tdlib/out/jniLibs")
+    doLast {
+        val missing = tdlibAbis.filterNot { dir.resolve("$it/libtdjsonjava.so").isFile }
+        if (missing.isNotEmpty()) throw GradleException(
+            "TDLib isn't built for ${missing.joinToString()}: run third_party/tdlib/build-android.sh " +
+                "(see third_party/tdlib/README.md). An APK without it would have no Telegram."
+        )
+    }
+}
+// The tasks that write an APK or a bundle, nothing that unit tests or lint run.
+val packagingTasks = setOf("packageRelease", "packageReleaseBundle") +
+    (if (requireTdlibEverywhere) setOf("packageDebug", "packageDebugBundle") else emptySet())
+tasks.matching { it.name in packagingTasks }.configureEach { dependsOn(checkTdlib) }

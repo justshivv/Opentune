@@ -43,3 +43,7 @@
 -dontwarn com.google.re2j.**
 -dontwarn jdk.dynalink.**
 -dontwarn java.lang.management.**
+
+# TDLib's JNI library registers its natives on org.drinkless.tdlib.JsonClient by name when it loads,
+# the log handler interface included: all of it stays, or loading fails.
+-keep class org.drinkless.tdlib.** { *; }

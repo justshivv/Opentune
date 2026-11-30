@@ -58,8 +58,11 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
         java.util.Locale.setDefault(com.opentune.ui.theme.AppLanguages.wrap(this).resources.configuration.locales[0])
         // The words on every screen, in the chosen language (the phone's own when none is chosen).
         com.opentune.i18n.Tr.use(this, com.opentune.ui.theme.AppLanguages.selected(this).tag)
-        // Telegram as a music source runs on TDLib, which only the phone app carries.
-        com.opentune.data.telegram.Telegram.clientFactory = { com.opentune.telegram.TdlTelegramClient() }
+        // Telegram as a music source runs on TDLib, which only the phone app carries, and only a
+        // build with the library in it (see third_party/tdlib): without it Telegram shows as unavailable.
+        if (com.opentune.telegram.TdlibPresence.packaged(this)) {
+            com.opentune.data.telegram.Telegram.clientFactory = { com.opentune.telegram.TdlTelegramClient() }
+        }
         com.opentune.data.Core.init(this)
         // Tips at first use: which were seen, and none while the welcome is up.
         com.opentune.data.tips.Tips.init(this)
