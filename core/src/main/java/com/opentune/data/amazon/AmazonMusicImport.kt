@@ -135,17 +135,23 @@ object AmazonMusicImport {
         private val songs = HashMap<String, Song?>()
         /** Songs this run couldn't ask about, so nothing is known of them yet. */
         private val failed = HashSet<String>()
+        /** Misses an older import kept without knowing its search had answered, asked about again now. */
+        private val reasked = HashSet<String>()
+        /** Of those, the ones this run found: the plays behind them come back with them. */
+        private val recovered = HashSet<String>()
         private val gate = Semaphore(PARALLEL)
 
         suspend fun find(track: AmazonMusicBackup.Track): Song? {
             val key = AmazonMusicMatches.keyOf(track.title, track.artist)
             synchronized(songs) { if (key in songs) return songs[key] }
-            // Settled by an earlier import: read that rather than search for it again.
-            if (book.has(key)) {
+            // Settled by an earlier import: read that rather than search for it again. A miss kept
+            // before a failed search was told from a real one is not settled, and is asked about once.
+            if (book.settled(key)) {
                 val kept = book[key]
                 synchronized(songs) { songs[key] = kept }
                 return kept
             }
+            val again = book.has(key)
             val answer = gate.withPermit {
                 runCatching { look(track) }
                     .onFailure {
@@ -157,10 +163,24 @@ object AmazonMusicImport {
             synchronized(songs) {
                 songs[key] = song
                 // Only what the search answered is kept: a failed one is asked again next import.
-                if (answer.isSuccess) book.put(key, song) else failed += key
+                if (answer.isSuccess) {
+                    book.put(key, song)
+                    if (again) {
+                        reasked += key
+                        if (song != null) recovered += key
+                    }
+                } else {
+                    failed += key
+                }
             }
             return song
         }
+
+        /** How many misses an older import kept this run asked about again. */
+        internal fun reaskedCount(): Int = synchronized(songs) { reasked.size }
+
+        /** The ones of those the search found, whose plays come back with them. */
+        internal fun recovered(): Set<String> = synchronized(songs) { recovered.toSet() }
 
         /** True when asking about [track] failed, so the song is neither found nor missing. */
         internal fun unasked(track: AmazonMusicBackup.Track): Boolean =
@@ -363,6 +383,9 @@ object AmazonMusicImport {
             _progress.update { it?.copy(done = index, found = played.count { it.value != null }) }
         }
         var misses = 0
+        // The misses an older import may have kept from a search that never answered, and what of them is there.
+        val recovered = finder.recovered()
+        var broughtBack = 0
         val records = backup.history.mapNotNull { play ->
             val song = played[play.track.asin ?: AmazonMusicBackup.key(play.track.title)]
             if (song == null) {
@@ -375,6 +398,7 @@ object AmazonMusicImport {
                 }
                 return@mapNotNull null
             }
+            if (keyOf(play.track) in recovered) broughtBack++
             PlayRecord(
                 videoId = song.videoId,
                 title = song.title,
@@ -392,6 +416,9 @@ object AmazonMusicImport {
         val playsAdded = History.addImported(records)
         summary = summary.copy(plays = playsAdded, playsMissed = misses)
         Log.d(TAG, "plays: $playsAdded new of ${backup.history.size}")
+        if (finder.reaskedCount() > 0) {
+            Log.d(TAG, "asked again about ${finder.reaskedCount()} songs kept as missing before: ${recovered.size} found, $broughtBack plays come back")
+        }
 
         // Kept for the review page: what wasn't found can still be matched by hand. What the
         // run before left on the list stays, and a song this one found comes off it.
