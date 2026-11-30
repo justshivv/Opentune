@@ -124,6 +124,10 @@ class AmazonMusicRepeatImportTest {
         val kept = AmazonMusicMatches.parse("""{"$golden":null,"$tacos":null}""")
         assertEquals(2, kept.songs.size)
         assertEquals(setOf(golden, tacos), kept.unverified)
+        // Saved before the asking is done, the file still says so: a run cut short, or a song picked
+        // by hand in between, must not settle a miss nobody asked about.
+        val halfSaved = AmazonMusicMatches.parse(AmazonMusicMatches.format(kept.songs, kept.unverified))
+        assertEquals(setOf(golden, tacos), halfSaved.unverified)
         val book = AmazonMusicMatches.Book()
         book.fill(kept.songs, kept.unverified)
 
@@ -149,7 +153,8 @@ class AmazonMusicRepeatImportTest {
     fun aMissKeptOnceASearchCouldBeTrustedIsBelievedRatherThanAskedAgain() {
         History.clear()
         val golden = AmazonMusicMatches.keyOf("Golden", "Harry Styles")
-        val kept = AmazonMusicMatches.parse("""{"version":2,"songs":{"$golden":null}}""")
+        // What an import of this build leaves: a stamped file, every miss in it one a search answered.
+        val kept = AmazonMusicMatches.parse(AmazonMusicMatches.format(mapOf(golden to null), emptySet()))
         assertTrue(kept.unverified.isEmpty())
         val book = AmazonMusicMatches.Book()
         book.fill(kept.songs, kept.unverified)
