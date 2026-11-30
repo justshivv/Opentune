@@ -193,6 +193,18 @@ class TelegramSessionTest {
         assertEquals(1, signedOutCount)
     }
 
+    @Test fun aClientThatClosesBeforeSignInStopsInsteadOfGoingRound() {
+        val s = session()
+        s.connect("12345678", hash)
+        eventually("the phone step") { s.state.value == TelegramState.EnterPhone }
+        clients.single().endedElsewhere()
+        eventually("back at the keys") { s.state.value == TelegramState.NeedsKeys }
+        Thread.sleep(100)
+        assertEquals(1, clients.size)
+        assertTrue(s.problem.value is TelegramProblem.Other)
+        assertFalse(keys.stored())
+    }
+
     @Test fun aStartWithKeysThatCantOpenDeletesTheOldDatabase() {
         keys.save(12345678, hash)
         File(root, "db").mkdirs()

@@ -92,6 +92,7 @@ class TelegramSession(
         Log.i(TAG, "Starting")
         watching?.cancel()
         lastAuth = null
+        signedInOnce = false
         watching = scope.launch {
             // Listening before TDLib is asked anything: its updates aren't kept for late listeners.
             launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
@@ -109,6 +110,8 @@ class TelegramSession(
 
     /** The last step handled: the same step reported twice (an update and an ask) is handled once. */
     private var lastAuth: TgAuth? = null
+    /** This client got as far as being signed in: a close after that is the account ending this session. */
+    @Volatile private var signedInOnce = false
 
     private suspend fun onAuth(c: TelegramClient, auth: TgAuth) {
         synchronized(this) {
@@ -129,6 +132,7 @@ class TelegramSession(
                 }.onFailure { fail(it) }
             }
             TgAuth.Ready -> {
+                signedInOnce = true
                 name = runCatching { c.me().name }.getOrNull() ?: name
                 runCatching { c.stayOffline() }
                 _problem.value = null
@@ -146,13 +150,17 @@ class TelegramSession(
         client = null
         watching?.cancel()
         val wasLeaving = leaving
+        // Only a session that was signed in starts over by itself; a TDLib that closes on its own
+        // before that would close again, so it stops here instead of going round.
+        val again = !wasLeaving && signedInOnce
         val stored = current
         wipeData()
         name = null
         onSignedOut()
-        if (wasLeaving || stored == null) {
+        if (!again || stored == null) {
             keys.clear()
             current = null
+            if (!wasLeaving) _problem.value = TelegramProblem.Other("Telegram closed before signing in finished")
             _state.value = TelegramState.NeedsKeys
             Log.i(TAG, "Signed out; local data deleted")
         } else {

@@ -222,7 +222,7 @@ object Telegram {
         val c = session?.client ?: return
         scope.launch {
             delay(RELEASE_GRACE_MS)
-            if (!inUse.isOpen(uniqueId) && uniqueId !in inUse.all()) runCatching { c.cancelDownload(fileId) }
+            if (!inUse.isOpen(uniqueId)) runCatching { c.cancelDownload(fileId) }
         }
     }
 
