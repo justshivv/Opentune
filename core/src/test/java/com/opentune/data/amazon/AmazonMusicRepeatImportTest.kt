@@ -44,8 +44,8 @@ class AmazonMusicRepeatImportTest {
     private var lastFinder: AmazonMusicImport.Finder? = null
 
     /** The import's listening-history stage over [search] instead of the network, reading [book] as it goes. */
-    private fun importHistory(book: AmazonMusicMatches.Book, search: Search): Int = runBlocking {
-        val finder = AmazonMusicImport.Finder(book) { search.find(it) }
+    private fun importHistory(book: AmazonMusicMatches.Book, search: Search, reask: Set<String> = emptySet()): Int = runBlocking {
+        val finder = AmazonMusicImport.Finder(book, reask) { search.find(it) }
         lastFinder = finder
         val records = archive.history.mapNotNull { play ->
             finder.find(play.track)?.let { found ->
@@ -122,27 +122,26 @@ class AmazonMusicRepeatImportTest {
         val golden = AmazonMusicMatches.keyOf("Golden", "Harry Styles")
         val tacos = AmazonMusicMatches.keyOf("Raining Tacos", "Parry Gripp")
         val kept = AmazonMusicMatches.parse("""{"$golden":null,"$tacos":null}""")
-        assertEquals(2, kept.songs.size)
-        assertEquals(setOf(golden, tacos), kept.unverified)
-        // Saved before the asking is done, the file still says so: a run cut short, or a song picked
-        // by hand in between, must not settle a miss nobody asked about.
-        val halfSaved = AmazonMusicMatches.parse(AmazonMusicMatches.format(kept.songs, kept.unverified))
-        assertEquals(setOf(golden, tacos), halfSaved.unverified)
+        assertEquals(setOf(golden, tacos), kept.reask)
+        // Nothing in the file says a search ever answered, so neither miss is read as an answer: a run
+        // cut short, or a song picked by hand in between, saves the file without them and the next
+        // import asks just the same.
+        assertTrue(kept.songs.isEmpty())
         val book = AmazonMusicMatches.Book()
-        book.fill(kept.songs, kept.unverified)
+        book.fill(kept.songs)
 
         // The next import asks about both again: one is there after all, and its play comes back.
         val first = Search(mapOf("A1" to song("golden", "Golden", "Harry Styles"), "A2" to null))
-        assertEquals(1, importHistory(book, first))
+        assertEquals(1, importHistory(book, first, kept.reask))
         assertEquals(2, first.asked)
         assertEquals(setOf(golden), lastFinder!!.recovered())
         assertEquals(2, lastFinder!!.reaskedCount())
 
         // Kept as settled now: the next run reads it rather than asking, and adds nothing.
-        val saved = AmazonMusicMatches.parse(AmazonMusicMatches.format(book.snapshot(), book.unverified()))
-        assertTrue(saved.unverified.isEmpty())
+        val saved = AmazonMusicMatches.parse(AmazonMusicMatches.format(book.snapshot()))
+        assertTrue(saved.reask.isEmpty())
         val after = AmazonMusicMatches.Book()
-        after.fill(saved.songs, saved.unverified)
+        after.fill(saved.songs)
         val second = Search(mapOf("A1" to song("golden-live", "Golden (Live)", "Harry Styles"), "A2" to song("tacos", "Raining Tacos", "Parry Gripp")))
         assertEquals(0, importHistory(after, second))
         assertEquals(0, second.asked)
@@ -154,10 +153,10 @@ class AmazonMusicRepeatImportTest {
         History.clear()
         val golden = AmazonMusicMatches.keyOf("Golden", "Harry Styles")
         // What an import of this build leaves: a stamped file, every miss in it one a search answered.
-        val kept = AmazonMusicMatches.parse(AmazonMusicMatches.format(mapOf(golden to null), emptySet()))
-        assertTrue(kept.unverified.isEmpty())
+        val kept = AmazonMusicMatches.parse(AmazonMusicMatches.format(mapOf(golden to null)))
+        assertTrue(kept.reask.isEmpty())
         val book = AmazonMusicMatches.Book()
-        book.fill(kept.songs, kept.unverified)
+        book.fill(kept.songs)
 
         // The search would land it now; the miss it kept was a real no-result, so it is not asked about.
         val search = Search(mapOf("A1" to song("golden", "Golden", "Harry Styles")))

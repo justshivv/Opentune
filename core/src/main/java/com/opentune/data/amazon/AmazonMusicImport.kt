@@ -130,6 +130,7 @@ object AmazonMusicImport {
      */
     internal class Finder(
         private val book: AmazonMusicMatches.Book,
+        private val reask: Set<String> = emptySet(),
         private val look: suspend (AmazonMusicBackup.Track) -> Song?,
     ) {
         private val songs = HashMap<String, Song?>()
@@ -144,14 +145,13 @@ object AmazonMusicImport {
         suspend fun find(track: AmazonMusicBackup.Track): Song? {
             val key = AmazonMusicMatches.keyOf(track.title, track.artist)
             synchronized(songs) { if (key in songs) return songs[key] }
-            // Settled by an earlier import: read that rather than search for it again. A miss kept
-            // before a failed search was told from a real one is not settled, and is asked about once.
-            if (book.settled(key)) {
+            // Settled by an earlier import: read that rather than search for it again.
+            if (book.has(key)) {
                 val kept = book[key]
                 synchronized(songs) { songs[key] = kept }
                 return kept
             }
-            val again = book.has(key)
+            val again = key in reask
             val answer = gate.withPermit {
                 runCatching { look(track) }
                     .onFailure {
@@ -247,7 +247,7 @@ object AmazonMusicImport {
     private suspend fun run(app: Context, backup: AmazonMusicBackup.Backup) {
         // What earlier imports settled, read instead of searched for.
         AmazonMusicMatches.init(app)
-        val finder = Finder(AmazonMusicMatches.current()) { match(it) }
+        val finder = Finder(AmazonMusicMatches.current(), AmazonMusicMatches.reask()) { match(it) }
         // The songs too thin to search for, by the same key the misses are kept under.
         fun keyOf(track: AmazonMusicBackup.Track) = AmazonMusicMatches.keyOf(track.title, track.artist)
         val skipped = LinkedHashSet<String>()
