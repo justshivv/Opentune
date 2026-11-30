@@ -72,15 +72,17 @@ License 2.0). How it is built is in `third_party/ffmpeg-dolby`.
 The phone app's Telegram music source runs on [TDLib](https://github.com/tdlib/td)
 1.8.70 (commit `23383aef218a3123f02b744bfa91bde21056a814`), Telegram's
 client library, by Aliaksei Levin and Arseny Smirnov, under the Boost
-Software License 1.0. It comes as the prebuilt `libtdjsonjava.so` in
-[tdl-coroutines](https://github.com/g000sha256/tdl-coroutines) 18.0.0 by
-Georgii Ippolitov (Apache License 2.0), from Maven Central, pinned by
-version and SHA-256 (`gradle/verification-metadata.xml`). TDLib statically
-links [OpenSSL](https://www.openssl.org) 1.1.1w (OpenSSL and SSLeay
-licences) and carries [SQLite](https://sqlite.org) (public domain) with
-[SQLCipher](https://www.zetetic.net/sqlcipher/)'s encryption (BSD-style
-licence). Where it comes from and how it is checked is in
-`third_party/tdlib/README.md`.
+Software License 1.0. It is built from that commit by
+`third_party/tdlib/build-android.sh` into `libtdjsonjava.so`, TDLib's JSON
+interface over JNI; TDLib's own `JsonClient.java` from the same commit is
+in `third_party/tdlib/java`. The library statically links
+[OpenSSL](https://www.openssl.org) 3.5.9 (tag `openssl-3.5.9`, commit
+`45e844fa2a14ec92d146bd8f5778ac130b6625fb`), built from source by the same
+script, under the Apache License 2.0, and TDLib's copy of
+[SQLite](https://sqlite.org) (public domain) with
+[SQLCipher](https://www.zetetic.net/sqlcipher/)'s encryption (Copyright (c)
+2008, Zetetic LLC, BSD-3-Clause). Where each comes from and how it is
+checked is in `third_party/tdlib/README.md`.
 
 > Boost Software License - Version 1.0 - August 17th, 2003
 >
@@ -105,6 +107,33 @@ licence). Where it comes from and how it is checked is in
 > FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
 > ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 > DEALINGS IN THE SOFTWARE.
+
+SQLCipher's licence, as TDLib carries it (`sqlite/sqlite/LICENSE`):
+
+> Copyright (c) 2008, ZETETIC LLC
+> All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without
+> modification, are permitted provided that the following conditions are met:
+>     * Redistributions of source code must retain the above copyright
+>       notice, this list of conditions and the following disclaimer.
+>     * Redistributions in binary form must reproduce the above copyright
+>       notice, this list of conditions and the following disclaimer in the
+>       documentation and/or other materials provided with the distribution.
+>     * Neither the name of the ZETETIC LLC nor the
+>       names of its contributors may be used to endorse or promote products
+>       derived from this software without specific prior written permission.
+>
+> THIS SOFTWARE IS PROVIDED BY ZETETIC LLC ''AS IS'' AND ANY
+> EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+> WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+> DISCLAIMED. IN NO EVENT SHALL ZETETIC LLC BE LIABLE FOR ANY
+> DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+> (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+> LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+> ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+> (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+> SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## BitChord browser player and audio compatibility fixes
 

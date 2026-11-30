@@ -4,61 +4,89 @@ The phone app's Telegram music source signs in to Telegram, reads the chats the 
 and streams their audio files through [TDLib](https://core.telegram.org/tdlib), Telegram's own
 client library. Only the phone app carries it; the TV, watch and desktop apps don't.
 
-## Where it comes from
+Everything here is built from pinned sources. No prebuilt native code from a third party ships.
 
-A prebuilt artifact from Maven Central, pinned by exact version and checked by SHA-256 on every
-build:
+## What's built from where
 
-| | |
-|---|---|
-| Artifact | `dev.g000sha256:tdl-coroutines:18.0.0` (Android variant `tdl-coroutines-android-18.0.0.aar`) |
-| What's in it | TDLib 1.8.70, commit [`23383aef218a3123f02b744bfa91bde21056a814`](https://github.com/tdlib/td/commit/23383aef218a3123f02b744bfa91bde21056a814), built with TDLib's own `TD_JSON_JAVA` JNI interface as `libtdjsonjava.so` for arm64-v8a, armeabi-v7a, x86 and x86_64; and the [tdl-coroutines](https://github.com/g000sha256/tdl-coroutines) Kotlin bindings over it (TDLib's JSON API as Kotlin classes) |
-| Licences | TDLib: Boost Software License 1.0. tdl-coroutines: Apache License 2.0. TDLib links OpenSSL 1.1.1w statically (OpenSSL and SSLeay licences) and carries SQLite with SQLCipher's encryption (public domain; BSD-style) |
-| AAR SHA-256 | `ccc89420c0c803a87e807b031ac8488066ce7c12f088f4c44926aa3fd80df211` |
-| Signed by | Georgii Ippolitov, PGP key `59EE D3BB 0080 1E2B 8EE4 564B 792A DCB4 5B15 13AA` |
+| | Source | Pinned at | Licence |
+|---|---|---|---|
+| TDLib 1.8.70 | `https://github.com/tdlib/td` | commit `23383aef218a3123f02b744bfa91bde21056a814` | Boost Software License 1.0 |
+| OpenSSL 3.5.9 (LTS) | `https://github.com/openssl/openssl` | tag `openssl-3.5.9`, commit `45e844fa2a14ec92d146bd8f5778ac130b6625fb` | Apache License 2.0 |
+| SQLite with SQLCipher's encryption | inside TDLib's tree (`sqlite/`) | with TDLib | public domain; BSD-3-Clause (Zetetic) |
+| Android NDK | Google's Android SDK | `27.2.12479018` | — |
 
-`gradle/verification-metadata.xml` holds the SHA-256 of the AAR and of its `.pom` and `.module`
-files; Gradle refuses to build with any other bytes, and `app/build.gradle.kts` asks for
-`strictly("18.0.0")`, so nothing can move it to another version unseen. Every other dependency is
-left unverified, as before.
+`build-android.sh` fetches each repository with git (`git fetch --depth 1` of the commit, or of
+the tag), and refuses to go on unless what arrived is exactly the pinned commit; git checks every
+object it fetches against its hash, so the tree built is the tree committed. Nothing else is
+downloaded. Each run resets both trees to the pin before building.
 
-The sums were taken when the dependency was added and checked three ways: against the `.sha256`
-files Maven Central publishes next to each file, against the same files on Google's mirror of
-Maven Central, and against the publisher's detached PGP signatures (`.asc`), which verify with the
-key above (published on keyserver.ubuntu.com).
+It then builds, per ABI (arm64-v8a, armeabi-v7a, x86_64; 32-bit x86 is left out, as no phone runs
+on it):
 
-The native library loads only when Telegram is first used, so a listener who never connects it
-never runs TDLib.
+1. TDLib's generated sources, with host tools from TDLib's own tree (`TD_GENERATE_SOURCE_FILES`,
+   needs `gperf` and `php`), then TDLib's `SplitSource.php` so the biggest files compile in parts
+   (about 2 GB of memory per job).
+2. OpenSSL as static libraries (`no-shared no-tests no-apps no-docs no-module`) for Android API 26,
+   the app's minSdk.
+3. TDLib's `example/android` CMake project with `TD_ANDROID_JSON_JAVA=ON`: `libtdjsonjava.so`,
+   TDLib's JSON interface over JNI (`example/java/td_jni.cpp`), OpenSSL and the C++ library linked
+   in statically, thin LTO, stripped, 16 KB pages.
 
-## Why this and not a build from source
+The libraries land in `third_party/tdlib/out/jniLibs/<abi>/` (not checked in) with `SHA256SUMS` and
+`BUILD-INFO`; `app/build.gradle.kts` packages them from there. Build paths are mapped out of the
+binaries (`-ffile-prefix-map`, and OpenSSL configured with a fixed `/opt/openssl` prefix and a
+relative path to its sources), so the output doesn't depend on where it was built.
 
-The most trustworthy option would be building TDLib from a pinned commit in CI. TDLib's Android
-build (`example/android/build.sh`) compiles OpenSSL and TDLib for each processor, which takes well
-over an hour on a CI runner, and its sources come from GitHub. The build machine this was set up on
-can't reach GitHub's source archives, so a from-source build couldn't be run and checked here, and
-an unchecked CI recipe would be worse than a checked artifact.
+`java/org/drinkless/tdlib/JsonClient.java` is TDLib's own class that the library registers its
+native methods on (`example/java/org/drinkless/tdlib/JsonClient.java` at the commit above,
+unchanged). `build-android.sh --check-java` fetches TDLib at the pin and compares it, and CI runs
+that check. The app speaks TDLib's JSON API through it with a small hand-written mapping
+(`app/src/main/java/com/opentune/telegram/TdJson.kt`) of the few calls and types it uses; there
+are no other bindings.
 
-The artifact used is the next best thing: built from a named TDLib commit by a public, open-source
-project, published to Maven Central with signatures, and pinned here by hash. The native library
-it ships is TDLib's own JSON JNI interface (`org.drinkless.tdlib.JsonClient`), not a fork.
+### How this differs from TDLib's example scripts
 
-To move to a from-source build later: build TDLib at the commit above with
-`example/android/build.sh` (or `-DTD_JSON_JAVA=ON` per ABI with the NDK), check the commit hash,
-and put `libtdjsonjava.so` under `app/src/main/jniLibs/<abi>/`; the bindings can stay.
+TDLib's `example/android/build-openssl.sh` downloads an OpenSSL release archive from GitHub
+unchecked, and defaults to OpenSSL 1.1.1w. Here OpenSSL comes by git at a pinned commit, and it is
+3.5.9 from the 3.5 long-term-support line: 1.1.1 has had no public security fixes since September
+2023, and TDLib builds and links against OpenSSL 3 as is (its own script names 3.x as the
+alternative). TDLib's `build-tdlib.sh` builds every host tool and all of TDLib for the host first;
+here only the source generators are built for the host. The app's minSdk (26) is the API level, not
+TDLib's default 16.
+
+## Building
+
+```
+third_party/tdlib/build-android.sh                 # all three ABIs, 2 jobs
+third_party/tdlib/build-android.sh --jobs 4 arm64-v8a
+third_party/tdlib/build-android.sh --key           # what the output depends on (the CI cache key)
+```
+
+Needs git, cmake 3.22+, make, perl, php, gperf, a host C/C++ compiler and the NDK above (found
+through `ANDROID_SDK_ROOT`, `ANDROID_HOME`, or `--sdk`). Sources and objects go to
+`third_party/tdlib/.work` (or `--work`); an ABI whose library was built from the same key is skipped.
+A first build of one ABI took 26 minutes with two jobs (arm64-v8a, OpenSSL included), peaking near 3 GB of memory while linking.
+
+Without the libraries the app still compiles, its unit tests and lint run, and a local debug APK
+builds, with Telegram shown as unavailable. A release APK or bundle (and, on CI or with
+`-PrequireTdlib=true`, any APK) fails to build until all three are there, so nothing ships without
+Telegram unnoticed.
+
+## CI
+
+`.github/workflows/tdlib.yml` runs the script and caches `third_party/tdlib/out` under the key
+`--key` prints: the TDLib commit, the OpenSSL tag and commit, the NDK, the API level and the
+script's own hash. A change to any of them builds again; otherwise the cached libraries are used. It
+also runs `--check-java`, then hands the libraries on as the `tdlib-android` artifact. Every
+workflow that builds the phone APK (CI, Test APK, Release, Prepare store package, Verified add-on
+clients) calls it first and downloads the artifact into `third_party/tdlib/out`.
 
 ## Updating
 
-1. Pick the new `tdl-coroutines` version and note the TDLib version and commit it states
-   (`TdlClient.TDL_VERSION`, `TdlClient.TDL_GIT_COMMIT_HASH`).
-2. Download the `.aar`, `.pom` and `.module` (and the root `tdl-coroutines` `.pom` and `.module`)
-   with their `.asc` and `.sha256` from Maven Central; check `sha256sum` against the published sums
-   and `gpg --verify` against the key above.
-3. Put the new sums in `gradle/verification-metadata.xml` and the version in
-   `app/build.gradle.kts` and here.
-
-## Size
-
-`libtdjsonjava.so` is 18.8 MB on arm64-v8a, 15.4 MB on armeabi-v7a and 22.0 MB on x86_64, stored
-uncompressed in the APK like the app's other native libraries. The 32-bit x86 copy (23.9 MB) is
-left out of the universal APK (`packaging.jniLibs.excludes` in `app/build.gradle.kts`): no phone
-runs on it, and there Telegram says it isn't available.
+1. Pick the TDLib commit (a "Update version to …" commit on `master`) and, if needed, the next
+   OpenSSL 3.5 tag; get the tag's commit with `git ls-remote --tags https://github.com/openssl/openssl`.
+2. Change `TDLIB_COMMIT`, `OPENSSL_TAG` and `OPENSSL_COMMIT` in `build-android.sh`.
+3. Copy `example/java/org/drinkless/tdlib/JsonClient.java` from the new TDLib commit into `java/`,
+   and run `build-android.sh --check-java`.
+4. Check td_api.tl at the new commit for changes to the calls and types `TdJson.kt` maps, and
+   update the versions named here and in THIRD_PARTY_NOTICES.md.
