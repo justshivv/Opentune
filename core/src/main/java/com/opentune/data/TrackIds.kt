@@ -11,4 +11,5 @@ import com.opentune.data.subsonic.Subsonic
  * loudness by YouTube.
  */
 fun isYouTubeId(id: String): Boolean = !LocalMusic.isLocal(id) && !Subsonic.isSubsonic(id) && !Radio.isRadio(id) && !id.startsWith("book:") && !id.startsWith("pod:") &&
-    !com.opentune.data.telegram.Telegram.isTelegram(id)
+    // Telegram's own prefix (TelegramStore.PREFIX), spelled out: the desktop app compiles this file without the Telegram source.
+    !id.startsWith("tg:")

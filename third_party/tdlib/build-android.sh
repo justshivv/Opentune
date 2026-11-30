@@ -107,6 +107,7 @@ case "$(uname -s)" in
   *) die "builds on Linux or macOS only" ;;
 esac
 TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG"
+SYSROOT="$TOOLCHAIN/sysroot"
 for tool in git cmake make perl php gperf cc c++; do
   command -v "$tool" >/dev/null || die "needs $tool"
 done
@@ -166,6 +167,14 @@ for abi in ${todo[@]+"${todo[@]}"}; do
   )
 
   echo "$abi: TDLib ${TDLIB_COMMIT:0:12}"
+  # Android's own libz.so, named outright. Left to find_package, CMake 4 picks the NDK's static
+  # libz.a, whose LTO objects clash with TDLib's ThinLTO at link time (CMake 3.28 picked the .so).
+  case "$abi" in
+    arm64-v8a) triple=aarch64-linux-android ;;
+    armeabi-v7a) triple=arm-linux-androideabi ;;
+    x86_64) triple=x86_64-linux-android ;;
+  esac
+  [ -f "$SYSROOT/usr/lib/$triple/$ANDROID_API/libz.so" ] || die "no libz.so for $abi in the NDK"
   build="$WORK/build-$abi"
   rm -rf "$build"
   cmake -S "$TD/example/android" -B "$build" -G Ninja -DCMAKE_MAKE_PROGRAM="$NINJA" \
@@ -174,6 +183,7 @@ for abi in ${todo[@]+"${todo[@]}"}; do
     -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DOPENSSL_ROOT_DIR="$ossl" -DOPENSSL_USE_STATIC_LIBS=TRUE \
+    -DZLIB_INCLUDE_DIR="$SYSROOT/usr/include" -DZLIB_LIBRARY="$SYSROOT/usr/lib/$triple/$ANDROID_API/libz.so" \
     -DTD_ANDROID_JSON_JAVA=ON -DTD_ENABLE_PCH=ON \
     -DCMAKE_C_FLAGS="$MAP" -DCMAKE_CXX_FLAGS="$MAP" \
     -DCMAKE_SHARED_LINKER_FLAGS="-Wl,--thinlto-jobs=$JOBS -Wl,-z,max-page-size=16384" >/dev/null
