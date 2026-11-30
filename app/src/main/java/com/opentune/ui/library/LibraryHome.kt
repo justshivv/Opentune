@@ -130,6 +130,8 @@ class LibraryNav(
     val browse: (String) -> Unit,
     val server: () -> Unit,
     val radio: () -> Unit,
+    /** The music in the Telegram chats picked. */
+    val telegram: () -> Unit = {},
     val together: () -> Unit = {},
     val importPlaylist: () -> Unit = {},
     val wrapped: () -> Unit = {},
@@ -491,6 +493,8 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     val libraryFace: @Composable () -> Unit = { LazyColumn(state = libraryListState, contentPadding = facePadding, modifier = Modifier.fillMaxSize()) {
         item {
             val server by Subsonic.server.collectAsState()
+            val telegram by com.opentune.data.telegram.Telegram.state.collectAsState()
+            val telegramSongs = com.opentune.data.telegram.Telegram.library.collectAsState().value.tracks.size
             val room by com.opentune.data.together.Together.room.collectAsState()
             val podcastShows by com.opentune.data.podcasts.Podcasts.subscriptions.collectAsState()
             // Live stations are on the Radio tab; with that tab turned off, they're reached from here.
@@ -504,6 +508,12 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                     ImageVector.vectorResource(AppIcons.Dns), "Music server",
                     server?.let { it.url.substringAfter("://").trimEnd('/') } ?: "Your own server",
                     nav.server,
+                ),
+                // Telegram, where the app has it (not on a phone it can't run on).
+                if (telegram == com.opentune.data.telegram.TelegramState.Unavailable) null else LibraryShortcut(
+                    ImageVector.vectorResource(AppIcons.Send), "Telegram",
+                    if (telegramSongs > 0) songCount(telegramSongs) else com.opentune.i18n.Tr.t("Music in your chats"),
+                    nav.telegram,
                 ),
                 LibraryShortcut(
                     ImageVector.vectorResource(AppIcons.Groups), "Listen together",

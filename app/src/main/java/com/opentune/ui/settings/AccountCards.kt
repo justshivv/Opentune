@@ -61,10 +61,12 @@ internal fun ServiceMark(kind: ServiceKind, size: androidx.compose.ui.unit.Dp = 
         ServiceKind.ListenBrainz -> Monogram("LB", Color(0xFFEB743B), Color(0xFF353070), size)
         ServiceKind.Server -> IconMark(ImageVector.vectorResource(AppIcons.Dns), MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, size)
         ServiceKind.Devices -> IconMark(ImageVector.vectorResource(AppIcons.Devices), MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, size)
+        // A paper plane on Telegram's blue: the app's own icon, not Telegram's logo.
+        ServiceKind.Telegram -> IconMark(ImageVector.vectorResource(AppIcons.Send), com.opentune.ui.telegram.TelegramBlue, Color.White, size)
     }
 }
 
-internal enum class ServiceKind { YouTubeMusic, Spotify, Discord, LastFm, ListenBrainz, Server, Devices }
+internal enum class ServiceKind { YouTubeMusic, Spotify, Discord, LastFm, ListenBrainz, Server, Devices, Telegram }
 
 @Composable
 private fun Monogram(text: String, background: Color, foreground: Color, size: androidx.compose.ui.unit.Dp) {

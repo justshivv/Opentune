@@ -49,10 +49,10 @@ internal val GROUP_NOTES = mapOf(
  */
 internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
-        "account", "Account & integrations", "YouTube Music, Spotify, scrobbling, Discord and your other devices", AppIcons.Person,
+        "account", "Account & integrations", "YouTube Music, Spotify, Telegram, scrobbling, Discord and your other devices", AppIcons.Person,
         listOf(
             "YouTube Music" to listOf("YouTube Music account", "Listen as", "Other accounts", "Add another account", "Sign out"),
-            "Connected services" to listOf("Spotify account", "Spotify", "Show on Discord", "Last.fm scrobbling", "ListenBrainz", "Music server"),
+            "Connected services" to listOf("Spotify account", "Spotify", "Show on Discord", "Last.fm scrobbling", "ListenBrainz", "Music server", "Telegram"),
             "Other devices" to listOf("Your devices", "Link a device"),
         ),
     ),
@@ -190,6 +190,7 @@ internal val SECTION_HOME = mapOf(
     "Storage" to "data",
     "Your data" to "data",
     "Your music server" to "account",
+    "Telegram" to "account",
     "Last.fm (optional)" to "account",
     "Discord" to "account",
     "ListenBrainz (optional)" to "account",

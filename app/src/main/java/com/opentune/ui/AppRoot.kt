@@ -417,6 +417,7 @@ fun AppRoot(vm: PlayerViewModel) {
         playlist = { id -> pages.open("playlist/${Uri.encode(id)}") },
         browse = { id -> nav.openBrowse(id) },
         server = { pages.open("server") },
+        telegram = { pages.open("telegram/library") },
         radio = { pages.open("radio") },
         together = { pages.open("together") },
         importPlaylist = { pages.open("import") },
@@ -426,6 +427,13 @@ fun AppRoot(vm: PlayerViewModel) {
         newSmart = { pages.open("smart-edit") },
         podcasts = { pages.open("podcasts/library") },
     ) }
+    val telegramNav = remember(nav) {
+        com.opentune.ui.telegram.TelegramNav(
+            album = { id -> pages.open("telegram/album/${Uri.encode(id)}") },
+            artist = { id -> pages.open("telegram/artist/${Uri.encode(id)}") },
+            settings = { pages.open("telegram") },
+        )
+    }
     val serverNav = remember(nav) {
         ServerNav(
             album = { id -> pages.open("server/album/${Uri.encode(id)}") },
@@ -875,6 +883,7 @@ fun AppRoot(vm: PlayerViewModel) {
                                 onOpenDevices = { pages.open("devices") },
                                 onOpenDiscord = { pages.open("discord-login") },
                                 onOpenConnect = { pages.open("connect") },
+                                onOpenTelegram = { pages.open("telegram") },
                             )
                         }
                         page("discord-login") { entry ->
@@ -969,6 +978,18 @@ fun AppRoot(vm: PlayerViewModel) {
                             com.opentune.ui.together.TogetherScreen(content, entry.arguments?.getString("code"), onBack = { nav.popBackStack() })
                         }
                         page("server") { ServerScreen(content, actions, serverNav, onBack = { nav.popBackStack() }) }
+                        page("telegram") {
+                            com.opentune.ui.telegram.TelegramScreen(content, onBack = { nav.popBackStack() },
+                                onPickChats = { pages.open("telegram/chats") }, onOpenLibrary = { pages.open("telegram/library") })
+                        }
+                        page("telegram/chats") { com.opentune.ui.telegram.TelegramChatPicker(content, onBack = { nav.popBackStack() }) }
+                        page("telegram/library") { com.opentune.ui.telegram.TelegramLibraryScreen(content, actions, telegramNav, onBack = { nav.popBackStack() }) }
+                        page("telegram/album/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                            com.opentune.ui.telegram.TelegramAlbumScreen(e.arguments?.getString("id").orEmpty(), content, actions, telegramNav, onBack = { nav.popBackStack() })
+                        }
+                        page("telegram/artist/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
+                            com.opentune.ui.telegram.TelegramArtistScreen(e.arguments?.getString("id").orEmpty(), content, actions, telegramNav, onBack = { nav.popBackStack() })
+                        }
                         page("server/artists") { ServerArtistsScreen(content, serverNav, onBack = { nav.popBackStack() }) }
                         page("server/album/{id}", listOf(navArgument("id") { type = NavType.StringType })) { e ->
                             ServerAlbumScreen(e.arguments?.getString("id").orEmpty(), content, actions, onBack = { nav.popBackStack() }, onArtist = serverNav.artist)

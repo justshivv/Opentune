@@ -161,6 +161,8 @@ fun SettingsScreen(
     onOpenDiscord: () -> Unit = {},
     /** Your devices (Connect): the phone, computers and watches that see and control each other. */
     onOpenConnect: () -> Unit = {},
+    /** Telegram as a music source: signing in, its chats and its cache. */
+    onOpenTelegram: () -> Unit = {},
     /** A page to open on (its key, "account" for Account & integrations); the main list when null. */
     startPage: String? = null,
 ) {
@@ -170,7 +172,7 @@ fun SettingsScreen(
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val updatePending = com.opentune.ui.components.updatePending()
-    val sections = settingsSections(onOpenEqualizer, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect)
+    val sections = settingsSections(onOpenEqualizer, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram)
     val placed = remember(sections) { place(sections) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
     if (sourcesOpen) AudioAddonsSheet { sourcesOpen = false }
@@ -497,6 +499,7 @@ private fun settingsSections(
     onOpenDevices: () -> Unit,
     onOpenDiscord: () -> Unit,
     onOpenConnect: () -> Unit,
+    onOpenTelegram: () -> Unit,
 ): List<Section> {
     // Read so a configuration pushed from the dashboard redraws the links below.
     com.opentune.data.config.RemoteConfig.state.collectAsState().value
@@ -539,6 +542,8 @@ private fun settingsSections(
     val listenBrainz by ListenBrainz.account.collectAsState()
     val listensWaiting by ListenBrainz.queued.collectAsState()
     val musicServer by Subsonic.server.collectAsState()
+    val telegram by com.opentune.data.telegram.Telegram.state.collectAsState()
+    val telegramLibrary by com.opentune.data.telegram.Telegram.library.collectAsState()
     var lyricsAnimationDialog by remember { mutableStateOf(false) }
     var dockMotionDialog by remember { mutableStateOf(false) }
     var dockLensDialog by remember { mutableStateOf(false) }
@@ -2175,6 +2180,30 @@ private fun settingsSections(
                             ServiceAction("Disconnect", danger = true) { Subsonic.disconnect() },
                         ),
                         chevron = false,
+                    )
+                },
+            ),
+        ),
+        Section(
+            "Telegram",
+            listOfNotNull(
+                Entry("Telegram", "telegram chats saved messages music source flac mp3 cloud library cache sign out disconnect") {
+                    val ready = telegram as? com.opentune.data.telegram.TelegramState.Ready
+                    ServiceRow(
+                        ServiceKind.Telegram, "Telegram",
+                        connectedAs = ready?.let { com.opentune.i18n.Tr.f("Connected as {0}", it.name.ifBlank { com.opentune.i18n.Tr.t("you") }) },
+                        detail = when {
+                            telegram == com.opentune.data.telegram.TelegramState.Unavailable -> "Not available on this device"
+                            ready == null -> "Play the music in your chats, such as Saved Messages, streamed as it plays"
+                            telegramLibrary.sources.isEmpty() -> "Pick the chats to play music from"
+                            else -> com.opentune.i18n.Tr.f("{0} songs from {1} chats", telegramLibrary.tracks.size, telegramLibrary.sources.size)
+                        },
+                        onClick = onOpenTelegram,
+                        enabled = telegram != com.opentune.data.telegram.TelegramState.Unavailable,
+                        actions = listOf(
+                            ServiceAction("Chats and cache", onClick = onOpenTelegram),
+                            ServiceAction("Sync now") { com.opentune.data.telegram.Telegram.syncInBackground() },
+                        ),
                     )
                 },
             ),
