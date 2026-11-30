@@ -26,6 +26,16 @@ class AmazonMusicCoverTest {
     }
 
     @Test
+    fun aNameOneLetterOffIsAnotherAct() {
+        // A karaoke take credited "REMONES" stood in for two Ramones plays, one
+        // letter from the name it was copying; a letter changed is a different
+        // name, and only a letter left out is the same one written another way.
+        assertFalse(kept("Blitzkrieg Bop", "Ramones", "Blitzkrieg Bop", "REMONES"))
+        assertFalse(kept("Sedated", "Ramones", "Sedated", "Remones"))
+        assertTrue(kept("Just Give Me a Reason", "Pink", "Just Give Me a Reason", "Pnk"))
+    }
+
+    @Test
     fun aCoverOrAKaraokeTakeByAnotherActIsPassedOver() {
         assertFalse(kept("Break Free", "Ariana Grande", "Break Free", "NYE Party Band"))
         assertFalse(kept("Umbrella", "Rihanna", "Umbrella", "The Gem Singers"))
