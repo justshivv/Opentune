@@ -40,9 +40,13 @@ class AmazonMusicRepeatImportTest {
         }
     }
 
+    /** The finder the last [importHistory] built, so a test can read what it asked again and what it found. */
+    private var lastFinder: AmazonMusicImport.Finder? = null
+
     /** The import's listening-history stage over [search] instead of the network, reading [book] as it goes. */
     private fun importHistory(book: AmazonMusicMatches.Book, search: Search): Int = runBlocking {
         val finder = AmazonMusicImport.Finder(book) { search.find(it) }
+        lastFinder = finder
         val records = archive.history.mapNotNull { play ->
             finder.find(play.track)?.let { found ->
                 PlayRecord(
@@ -108,6 +112,54 @@ class AmazonMusicRepeatImportTest {
         assertEquals(2, importHistory(book, online))
         assertEquals(2, online.asked)
         assertEquals(2, History.records.value.size)
+    }
+
+    @Test
+    fun aMissKeptBeforeAFailedSearchWasToldApartIsAskedAgainOnceAndThenLeftAlone() {
+        History.clear()
+        // What the phone holds today: a bare map from before a failed search could be told from a
+        // real one, so a miss in it may be a search that never answered at all.
+        val golden = AmazonMusicMatches.keyOf("Golden", "Harry Styles")
+        val tacos = AmazonMusicMatches.keyOf("Raining Tacos", "Parry Gripp")
+        val kept = AmazonMusicMatches.parse("""{"$golden":null,"$tacos":null}""")
+        assertEquals(2, kept.songs.size)
+        assertEquals(setOf(golden, tacos), kept.unverified)
+        val book = AmazonMusicMatches.Book()
+        book.fill(kept.songs, kept.unverified)
+
+        // The next import asks about both again: one is there after all, and its play comes back.
+        val first = Search(mapOf("A1" to song("golden", "Golden", "Harry Styles"), "A2" to null))
+        assertEquals(1, importHistory(book, first))
+        assertEquals(2, first.asked)
+        assertEquals(setOf(golden), lastFinder!!.recovered())
+        assertEquals(2, lastFinder!!.reaskedCount())
+
+        // Kept as settled now: the next run reads it rather than asking, and adds nothing.
+        val saved = AmazonMusicMatches.parse(AmazonMusicMatches.format(book.snapshot(), book.unverified()))
+        assertTrue(saved.unverified.isEmpty())
+        val after = AmazonMusicMatches.Book()
+        after.fill(saved.songs, saved.unverified)
+        val second = Search(mapOf("A1" to song("golden-live", "Golden (Live)", "Harry Styles"), "A2" to song("tacos", "Raining Tacos", "Parry Gripp")))
+        assertEquals(0, importHistory(after, second))
+        assertEquals(0, second.asked)
+        assertEquals(1, History.records.value.size)
+    }
+
+    @Test
+    fun aMissKeptOnceASearchCouldBeTrustedIsBelievedRatherThanAskedAgain() {
+        History.clear()
+        val golden = AmazonMusicMatches.keyOf("Golden", "Harry Styles")
+        val kept = AmazonMusicMatches.parse("""{"version":2,"songs":{"$golden":null}}""")
+        assertTrue(kept.unverified.isEmpty())
+        val book = AmazonMusicMatches.Book()
+        book.fill(kept.songs, kept.unverified)
+
+        // The search would land it now; the miss it kept was a real no-result, so it is not asked about.
+        val search = Search(mapOf("A1" to song("golden", "Golden", "Harry Styles")))
+        assertEquals(0, importHistory(book, search))
+        // Only the song nothing is known of was asked about; the kept miss was read as it is.
+        assertEquals(listOf("Raining Tacos"), search.titles)
+        assertEquals(0, History.records.value.size)
     }
 
     @Test
