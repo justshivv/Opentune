@@ -64,34 +64,31 @@ internal fun sameArtist(one: String, other: String): Boolean {
     val mine = actParts(one)
     val theirs = actParts(other)
     if (mine.isEmpty() || theirs.isEmpty()) return false
-    return mine.any { it in theirs } || aLetterOrTwoApart(mine, theirs)
+    return mine.any { it in theirs } || aLetterOrTwoLeftOut(mine, theirs)
 }
 
 /**
- * True when one name's singer sits a letter or two from another's and no
- * further, as "pnk" does from "pink" and "keha" from "kesha": a name written
- * differently, not another act.
+ * True when one name is the other with a letter or two left out, as "pnk" is
+ * "pink" and "keha" is "kesha": a name written differently, not another act. A
+ * letter changed rather than left out is a different name — "REMONES" for
+ * "Ramones" is the karaoke act that stood in for two plays — so it never counts.
  */
-private fun aLetterOrTwoApart(one: List<String>, other: List<String>): Boolean {
+private fun aLetterOrTwoLeftOut(one: List<String>, other: List<String>): Boolean {
     val longest = maxOf(one.maxOf { it.length }, other.maxOf { it.length })
+    // Three letters or fewer are too few to lose one and still be the same name.
     if (longest < 4) return false
     val room = if (longest <= 8) 1 else 2
-    return one.any { mine -> other.any { theirs -> distance(mine, theirs) <= room } }
+    return one.any { mine -> other.any { theirs -> leftOut(mine, theirs, room) } }
 }
 
-/** How many letters it takes to turn [one] into [other]. */
-private fun distance(one: String, other: String): Int {
-    var above = IntArray(other.length + 1) { it }
-    for (i in 1..one.length) {
-        val row = IntArray(other.length + 1)
-        row[0] = i
-        for (j in 1..other.length) {
-            val changed = if (one[i - 1] == other[j - 1]) 0 else 1
-            row[j] = minOf(row[j - 1] + 1, above[j] + 1, above[j - 1] + changed)
-        }
-        above = row
-    }
-    return above[other.length]
+/** True when one name is the other with no more than [room] of its letters left out. */
+private fun leftOut(one: String, other: String, room: Int): Boolean {
+    val fewer = if (one.length <= other.length) one else other
+    val more = if (one.length <= other.length) other else one
+    if (more.length - fewer.length > room) return false
+    var at = 0
+    for (letter in more) if (at < fewer.length && fewer[at] == letter) at++
+    return at == fewer.length
 }
 
 /**
