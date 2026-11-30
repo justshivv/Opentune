@@ -167,7 +167,12 @@ jobs:
         run: ./gradlew --no-daemon assembleDebug testDebugUnitTest :shared:jvmTest lintDebug
 
       - name: Release build (R8 shrinking)
-        run: ./gradlew --no-daemon assembleRelease
+        run: ./gradlew --no-daemon --stacktrace assembleRelease
+
+      # What the runner had left when a build fails, since packaging can fail without saying why.
+      - name: Disk and memory on failure
+        if: failure()
+        run: df -h; free -m; du -sh ~/.gradle app/build 2>/dev/null || true
 
       - name: Test and lint reports
         if: always()
