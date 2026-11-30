@@ -1551,6 +1551,7 @@ class PlaybackService : MediaLibraryService() {
             ) {
                 extendQueueIfNeeded()
                 warmNeighbours()
+                tellTelegram()
             }
         }
 
@@ -2943,6 +2944,7 @@ class PlaybackService : MediaLibraryService() {
             uri?.scheme == "file" -> uri.path?.let { java.io.File(it).length() }?.takeIf { it > 0 }
             LocalMusic.isLocal(item.mediaId) -> contentResolver.query(LocalMusic.contentUri(item.mediaId), arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
                 ?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }?.takeIf { it > 0 }
+            com.opentune.data.telegram.Telegram.isTelegram(item.mediaId) -> com.opentune.data.telegram.Telegram.track(item.mediaId)?.size?.takeIf { it > 0 }
             else -> uri?.let { u -> cacheKeyOf(withoutStartup(selectedUri(u))) }?.let { key ->
                 androidx.media3.datasource.cache.ContentMetadata.getContentLength(AudioCache.get(this).getContentMetadata(key))
             }?.takeIf { it > 0 }
@@ -2969,6 +2971,7 @@ class PlaybackService : MediaLibraryService() {
             Radio.isRadio(item.mediaId) -> "Internet radio"
             com.opentune.data.podcasts.PodcastFeeds.isFeedEpisode(item.mediaId) -> "Podcast feed"
             Subsonic.isSubsonic(item.mediaId) -> "Your music server"
+            com.opentune.data.telegram.Telegram.isTelegram(item.mediaId) -> "Telegram"
             uri?.scheme == "file" -> downloaded?.source?.let { "$it · downloaded" } ?: "Downloaded file"
             else -> StreamResolver.engineFor(item.mediaId, uri?.let(::isUpgradedUri) == true)?.let { "YouTube · $it" } ?: "YouTube · cached stream or resolving"
         }
@@ -3036,6 +3039,18 @@ class PlaybackService : MediaLibraryService() {
             if (durationUs > 0) ExoPlayer.PreloadConfiguration(durationUs) else ExoPlayer.PreloadConfiguration.DEFAULT
         if (AppSettings.playback.value.preloadUpcoming) warmNeighbours()
         PreloadPlanner.poke()
+    }
+
+    /**
+     * The queue's Telegram songs: their files stay out of cache clearing, and the next one's
+     * start is fetched ahead when Preload upcoming songs is on (and Data saver allows).
+     */
+    private fun tellTelegram() {
+        val player = mediaSession?.player ?: return
+        val ids = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+        if (ids.none(com.opentune.data.telegram.Telegram::isTelegram) && com.opentune.data.telegram.Telegram.inUse.all().isEmpty()) return
+        val next = if (AppSettings.playback.value.preloadUpcoming) player.upcomingPlayOrder().getOrNull(1)?.let { player.getMediaItemAt(it).mediaId } else null
+        com.opentune.data.telegram.Telegram.onQueue(ids, player.currentMediaItem?.mediaId, next)
     }
 
     private fun warmNeighbours() {

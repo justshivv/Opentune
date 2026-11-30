@@ -43,6 +43,9 @@ private const val EXTRA_VIDEO = "video"
  */
 fun trackUri(videoId: String): Uri = when {
     LocalMusic.isLocal(videoId) -> LocalMusic.contentUri(videoId)
+    // A song from Telegram streams through TDLib from its message; Uri.EMPTY fails the item
+    // cleanly when it's gone from the library or Telegram has been signed out since.
+    com.opentune.data.telegram.Telegram.isTelegram(videoId) -> com.opentune.data.telegram.Telegram.uriOf(videoId)
     // Your own server streams the stored file directly; Uri.EMPTY fails the
     // item cleanly if the server has been disconnected since it was queued.
     Subsonic.isSubsonic(videoId) -> Subsonic.streamUrl(videoId)?.let(Uri::parse) ?: Uri.EMPTY

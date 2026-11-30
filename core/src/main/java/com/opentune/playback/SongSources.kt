@@ -23,7 +23,8 @@ import kotlinx.coroutines.runBlocking
 /**
  * Where songs are read from: an `opentune://track/<id>` item through the
  * song cache and, on a miss, [resolveTrack]; files, content:// and direct
- * http (a song on your own server) straight from the platform source.
+ * http (a song on your own server) straight from the platform source, and
+ * `telegram://` songs through TDLib ([TelegramDataSource]).
  *
  * [PlaybackService]'s player reads through these, and so do short-lived
  * players elsewhere (the music behind Wrapped), so they play songs exactly
@@ -61,9 +62,13 @@ internal class SongSources(context: Context) {
     // app's one OkHttp client. Named as the app: some podcast hosts (Buzzsprout among them)
     // refuse OkHttp's own "okhttp/…" agent, so their episodes wouldn't play. A request that
     // brings its own User-Agent keeps it.
-    val direct: DataSource.Factory = DefaultDataSource.Factory(
-        context,
-        OkHttpDataSource.Factory(Http.client).setDefaultRequestProperties(mapOf("User-Agent" to DIRECT_AGENT)),
+    // Songs from Telegram stream through TDLib (see TelegramDataSource), in front of the rest.
+    val direct: DataSource.Factory = TelegramRoutingDataSource.Factory(
+        TelegramDataSource.Factory(),
+        DefaultDataSource.Factory(
+            context,
+            OkHttpDataSource.Factory(Http.client).setDefaultRequestProperties(mapOf("User-Agent" to DIRECT_AGENT)),
+        ),
     )
 
     val routing: DataSource.Factory = SchemeRoutingDataSource.Factory(streams = cached, local = direct)

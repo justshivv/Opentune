@@ -58,6 +58,8 @@ object Core {
         com.opentune.data.connect.Connect.init(app, form)
         LastFm.init(app)
         Subsonic.init(app)
+        // Only where the app set a Telegram client (the phone); a no-op elsewhere.
+        com.opentune.data.telegram.Telegram.init(app)
         ListenBrainz.init(app)
         com.opentune.data.discord.DiscordRpc.init(app)
         com.opentune.data.config.HomeDismissals.init(app)
@@ -114,6 +116,7 @@ object Core {
         History.flush()
         com.opentune.data.history.ListenedCollections.flush()
         Downloads.flush()
+        com.opentune.data.telegram.Telegram.flush()
         com.opentune.data.settings.AppSettings.flush()
     }
 }
