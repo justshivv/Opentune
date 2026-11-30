@@ -73,6 +73,13 @@ android {
             isUniversalApk = true
         }
     }
+    packaging {
+        jniLibs {
+            // TDLib for 32-bit x86 (24 MB) would only ever reach the universal APK, and no phone
+            // runs on it any more; there Telegram says it isn't available on this device.
+            excludes += "lib/x86/libtdjsonjava.so"
+        }
+    }
     // No encrypted dependency report in the APK: only Google can read it, and
     // F-Droid-style repositories (IzzyOnDroid) flag it.
     dependenciesInfo {
@@ -129,6 +136,12 @@ dependencies {
 
     // Services, library, settings and the player service, shared with the watch app.
     implementation(project(":core"))
+
+    // ---- Telegram as a music source: TDLib, Telegram's own client library (BSL-1.0), with its
+    // coroutine bindings (Apache 2.0), from Maven Central. Pinned to this exact version and checked
+    // against the SHA-256 sums in gradle/verification-metadata.xml; see third_party/tdlib/README.md.
+    // The phone app only: the TV and watch apps don't carry it.
+    implementation("dev.g000sha256:tdl-coroutines") { version { strictly("18.0.0") } }
 
     // ---- QR codes: the Listen together invite and the TV's sign-in code, drawn and read. No Android parts. ----
     implementation("com.google.zxing:core:3.5.4")
