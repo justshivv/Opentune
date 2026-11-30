@@ -158,8 +158,9 @@ class PlayerFlowTest {
             onStarted = {}, onEnd = {}, onError = {}, out = out)
         waitFor(3_000, "the FLAC playing") { out.bytes > 0 }
         Player.takeOver(flac)
-        var openedAt = 0L
-        AudioBus.deviceFactory = { openedAt = System.nanoTime(); device }
+        // Set on the mixer's thread, read on this one.
+        val openedAt = java.util.concurrent.atomic.AtomicLong()
+        AudioBus.deviceFactory = { openedAt.set(System.nanoTime()); device }
         val before = device.frames
         val began = System.nanoTime()
         Player.next()
@@ -168,7 +169,8 @@ class PlayerFlowTest {
         assertEquals(1, Player.index.value)
         // The next song plays on the bus, opened only once the FLAC gave the device back.
         waitFor(4_000, "the next song heard") { device.frames > before + 9_600 }
-        assertTrue("the bus opened before the FLAC's device closed", out.closedAt in 1..openedAt)
+        assertTrue("the bus opened before the FLAC's device closed (closed at ${out.closedAt}, opened at ${openedAt.get()}, 0: not opened again)",
+            out.closedAt in 1..openedAt.get())
     }
 
     /**

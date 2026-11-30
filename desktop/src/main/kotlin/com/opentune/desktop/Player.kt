@@ -608,6 +608,10 @@ object Player {
         val next = _queue.value[nextIndex]
         val fade = crossfadeMs.takeIf { it > 0 && length > it * 3 }
         val p = synchronized(gate) {
+            // The engine read above may have been replaced since (a bit-perfect FLAC taking the
+            // device, a skip): preparing for it now would open the bus under the new one, the FLAC
+            // still holding the device alone.
+            if (engine !== e) return
             prepared?.takeIf { it.song.videoId != next.videoId || it.failed != null }?.let { dropPrepared() }
             if (prepared == null && left <= PREPARE_AHEAD_MS + (fade ?: 0)) prepared = prepare(next)
             prepared
