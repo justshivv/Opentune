@@ -122,12 +122,19 @@ object AmazonMusicImport {
      * settled it: [book] keeps what those runs found, or found nothing of, so a
      * repeat import reads last run's answers instead of asking a search that
      * doesn't answer the same way twice.
+     *
+     * A search that failed — no network, a timeout — settled nothing, and says
+     * nothing about whether the song is there: keeping it as a miss would drop
+     * its plays for good, so only an answer is kept and a failure is asked
+     * again by the next import.
      */
     internal class Finder(
         private val book: AmazonMusicMatches.Book,
         private val look: suspend (AmazonMusicBackup.Track) -> Song?,
     ) {
         private val songs = HashMap<String, Song?>()
+        /** Songs this run couldn't ask about, so nothing is known of them yet. */
+        private val failed = HashSet<String>()
         private val gate = Semaphore(PARALLEL)
 
         suspend fun find(track: AmazonMusicBackup.Track): Song? {
@@ -139,15 +146,28 @@ object AmazonMusicImport {
                 synchronized(songs) { songs[key] = kept }
                 return kept
             }
-            val song = gate.withPermit {
+            val answer = gate.withPermit {
                 runCatching { look(track) }
-                    .onFailure { if (it is CancellationException) throw it }
-                    .getOrNull()
+                    .onFailure {
+                        if (it is CancellationException) throw it
+                        Log.w(TAG, "couldn't ask for ${track.title} — ${track.artist.orEmpty()}", it)
+                    }
             }
-            book.put(key, song)
-            synchronized(songs) { songs[key] = song }
+            val song = answer.getOrNull()
+            synchronized(songs) {
+                songs[key] = song
+                // Only what the search answered is kept: a failed one is asked again next import.
+                if (answer.isSuccess) book.put(key, song) else failed += key
+            }
             return song
         }
+
+        /** True when asking about [track] failed, so the song is neither found nor missing. */
+        internal fun unasked(track: AmazonMusicBackup.Track): Boolean =
+            synchronized(songs) { AmazonMusicMatches.keyOf(track.title, track.artist) in failed }
+
+        /** How many songs this run couldn't ask about. */
+        internal fun unaskedCount(): Int = synchronized(songs) { failed.size }
     }
 
     /**
@@ -276,7 +296,8 @@ object AmazonMusicImport {
                     likesKnown++
                 } else {
                     val song = finder.find(track)
-                    if (song != null) likes += song else { likesMissed++; noteMiss(track, liked = true) }
+                    // A song whose search failed isn't one YouTube Music didn't have.
+                    if (song != null) likes += song else if (!finder.unasked(track)) { likesMissed++; noteMiss(track, liked = true) }
                 }
             }
             index++
@@ -299,7 +320,7 @@ object AmazonMusicImport {
             val found = playlist.tracks.map { track ->
                 val ignored = skip(track)
                 val song = if (ignored) null else finder.find(track)
-                if (song == null && !ignored) { playlistMissed++; noteMiss(track, playlist = playlist.name) }
+                if (song == null && !ignored && !finder.unasked(track)) { playlistMissed++; noteMiss(track, playlist = playlist.name) }
                 playlistIndex++
                 _progress.update { it?.copy(done = playlistIndex, found = songsAdded) }
                 song
@@ -345,8 +366,10 @@ object AmazonMusicImport {
         val records = backup.history.mapNotNull { play ->
             val song = played[play.track.asin ?: AmazonMusicBackup.key(play.track.title)]
             if (song == null) {
-                // A song left alone isn't one that wasn't found, so it isn't counted or listed.
-                if (keyOf(play.track) !in skipped) {
+                // A song left alone isn't one that wasn't found, and a search that failed
+                // says nothing either: neither is counted or listed, and the next import
+                // asks again.
+                if (keyOf(play.track) !in skipped && !finder.unasked(play.track)) {
                     misses++
                     noteMiss(play.track, play = play)
                 }
@@ -375,6 +398,9 @@ object AmazonMusicImport {
         AmazonMusicMatches.save()
         AmazonMusicUnmatched.merge(app, missed.values.toList(), AmazonMusicMatches.current().found())
         Log.d(TAG, "left to match: ${AmazonMusicUnmatched.items.value.size} (${missed.size} missing this run)")
+        if (finder.unaskedCount() > 0) {
+            Log.w(TAG, "couldn't ask about ${finder.unaskedCount()} songs; the next import asks again")
+        }
         Log.d(TAG, "skipped ${skipped.size} titles too thin to search")
 
         _progress.value = Progress("Done", finished = true, summary = summary.copy(skipped = skipped.size, missed = missed.values.map { listOfNotNull(it.title, it.artist).joinToString(" — ") }))
