@@ -494,19 +494,20 @@ object Player {
      */
     private fun startBase(song: Song, gen: Int, atMs: Long = 0, kind: Streams.Kind = Streams.Kind.OPUS) {
         val address = addressOf(song.videoId, kind) ?: return fail(song, gen)
-        lateinit var e: FfmpegEngine
-        e = FfmpegEngine(
+        val late = Late<FfmpegEngine>()
+        val e = FfmpegEngine(
             address, startAtMs = { atMs }, autoplay = wanted,
             onReady = { ms ->
-                if (current(gen, e)) {
+                if (current(gen, late.v)) {
                     if (ms > 0) _durationOf.value = song.videoId to ms
                     if (_quality.value == null) _quality.value = baseQuality(song, kind)
                 }
             },
-            onStarted = { if (current(gen, e)) _loading.value = false },
-            onPlaying = { on -> if (current(gen, e)) { _playing.value = on; if (on) _loading.value = false } },
-            onEnd = { if (current(gen, e)) ended() },
+            onStarted = { if (current(gen, late.v)) _loading.value = false },
+            onPlaying = { on -> if (current(gen, late.v)) { _playing.value = on; if (on) _loading.value = false } },
+            onEnd = { if (current(gen, late.v)) ended() },
             onError = { message ->
+                val e = late.v
                 val mine = synchronized(gate) { (gen == generation && engine === e).also { if (it) engine = null } }
                 val at = runCatching { e.positionMs() }.getOrDefault(atMs)
                 e.dispose()
@@ -523,9 +524,10 @@ object Player {
         )
         e.voice.gain = loudnessGain(song.videoId)
         synchronized(gate) {
-            if (gen != generation) return e.dispose()
+            if (gen != generation) { late.set(e); return e.dispose() }
             engine = e
         }
+        late.set(e)
     }
 
     private fun baseQuality(song: Song, kind: Streams.Kind): Quality = when {
@@ -535,6 +537,19 @@ object Player {
     }
 
     private fun current(gen: Int, e: Engine) = synchronized(gate) { gen == generation && engine === e }
+
+    /**
+     * An engine its own callbacks name. They run on its threads, which start inside its constructor,
+     * so one can fire (an error opening the stream, say) before the constructor has returned, or
+     * before the engine is made the playing one: it waits until it's in place. Before, it found a
+     * lateinit not set yet, or took itself for a stale engine and dropped the error.
+     */
+    private class Late<T : Any> {
+        private val made = java.util.concurrent.CountDownLatch(1)
+        @Volatile private var value: T? = null
+        fun set(v: T): T { value = v; made.countDown(); return v }
+        val v: T get() { made.await(); return value!! }
+    }
 
     private fun fail(song: Song, gen: Int) {
         if (synchronized(gate) { gen != generation }) return
@@ -644,24 +659,24 @@ object Player {
         val upgrade = upgrades[song.videoId]?.takeIf { System.currentTimeMillis() - it.at < UPGRADE_KEEP_MS && !(it.flac != null && bitPerfect) }
         val p = Prepared(song, upgrade)
         val address = upgrade?.flac?.url ?: upgrade?.saavn ?: addressOf(song.videoId, Streams.Kind.OPUS) ?: return null
-        lateinit var e: FfmpegEngine
-        e = FfmpegEngine(
+        val late = Late<FfmpegEngine>()
+        val e = late.set(FfmpegEngine(
             address, startAtMs = { 0 }, autoplay = false,
             onReady = { ms -> p.duration = ms },
-            onStarted = { if (current(p.gen, e)) _loading.value = false },
-            onPlaying = { on -> if (current(p.gen, e)) _playing.value = on },
-            onEnd = { if (current(p.gen, e)) ended() },
+            onStarted = { if (current(p.gen, late.v)) _loading.value = false },
+            onPlaying = { on -> if (current(p.gen, late.v)) _playing.value = on },
+            onEnd = { if (current(p.gen, late.v)) ended() },
             onError = { message ->
                 System.err.println("Player: ${song.videoId}: the next song didn't load ahead: $message")
                 p.failed = message ?: "failed"
-                if (current(p.gen, e)) {
+                if (current(p.gen, late.v)) {
                     synchronized(gate) { engine = null }
-                    startBase(song, p.gen, runCatching { e.positionMs() }.getOrDefault(0))
+                    startBase(song, p.gen, runCatching { late.v.positionMs() }.getOrDefault(0))
                 }
             },
             headers = upgrade?.flac?.headers ?: emptyMap(),
             queued = true,
-        )
+        ))
         e.voice.gain = if (upgrade == null) loudnessGain(song.videoId) else 1f
         p.engine = e
         return p
@@ -793,8 +808,9 @@ object Player {
             awaitDevice()
         }
         val startAt: () -> Long = { old?.positionMs() ?: from }
-        lateinit var e: Engine
+        val late = Late<Engine>()
         val onStarted: () -> Unit = {
+            val e = late.v
             val replaced = synchronized(gate) {
                 if (gen != generation || (incoming !== e && engine !== e)) return@synchronized null
                 val before = engine.takeIf { it !== e }
@@ -811,6 +827,7 @@ object Player {
             }
         }
         val onError: (String?) -> Unit = { message ->
+            val e = late.v
             System.err.println("Player: ${song.videoId}: upgrade failed: $message")
             upgrades.remove(song.videoId)
             val fallBack = synchronized(gate) {
@@ -829,8 +846,8 @@ object Player {
                 scope.launch(Dispatchers.IO) { awaitDevice(); startBase(song, gen, at) }
             }
         }
-        val onEnd: () -> Unit = { if (current(gen, e)) ended() }
-        e = if (direct) {
+        val onEnd: () -> Unit = { if (current(gen, late.v)) ended() }
+        val e = if (direct) {
             val f = upgrade.flac!!
             FlacEngine(
                 source = { download(f.url, f.headers) }, startAtMs = startAt, autoplay = wanted,
@@ -841,16 +858,17 @@ object Player {
             FfmpegEngine(
                 upgrade.flac?.url ?: upgrade.saavn!!, startAtMs = startAt, autoplay = wanted,
                 onReady = {}, onStarted = onStarted,
-                onPlaying = { on -> if (current(gen, e)) _playing.value = on },
+                onPlaying = { on -> if (current(gen, late.v)) _playing.value = on },
                 onEnd = onEnd, onError = onError,
                 headers = upgrade.flac?.headers ?: emptyMap(),
             )
         }
         e.setVolume(_volume.value * fade)
         synchronized(gate) {
-            if (gen != generation) return release(e)
+            if (gen != generation) { late.set(e); return release(e) }
             if (old != null) { incoming?.let(::release); incoming = e } else engine = e
         }
+        late.set(e)
     }
 
     private val files = Http.client.newBuilder().callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)

@@ -86,6 +86,27 @@ class PlayerFlowTest {
         }
     }
 
+    @Test fun aSourceThatFailsAtOnceIsReportedEveryTime() {
+        // An engine's callbacks run on its own thread, which starts inside its constructor: a file that
+        // fails to open can report it before the constructor returns. That used to throw on the engine's
+        // thread (a lateinit not set yet) and the song stayed stuck loading.
+        CaptureDevice.install(paced = true)
+        val crashed = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, t -> crashed.compareAndSet(null, t) }
+        try {
+            repeat(25) { i ->
+                val id = "gone-$i"
+                files[id] = Files.createTempDirectory("gone").resolve("missing.flac").toString()
+                Player.playAll(listOf(Song(id, "Gone $i", "Test", null)), 0)
+                waitFor(6_000, "the failure of $id") { Player.error.value == "Couldn't play Gone $i" }
+            }
+            assertNull(crashed.get())
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+    }
+
     @Test fun oneSongRunsIntoTheNextWithNoGap() {
         val device = CaptureDevice.install(paced = true)
         Player.playAll(listOf(song("flow-a", 440.0, 2.0), song("flow-b", 660.0, 2.0)), 0)
