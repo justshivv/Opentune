@@ -22,8 +22,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The Wrapped summary as a story-sized picture to share: a cream page with
- * a low terracotta sun, the year in a serif, the top artist's photo, the
+ * The Wrapped summary as a story-sized picture to share: the story's dark
+ * wash, the year in bold sans, the top artist's photo, the
  * five artists and five songs, the minutes and what kind of listener.
  */
 object WrappedPoster {
@@ -44,36 +44,35 @@ object WrappedPoster {
 
     /** The poster, [WIDTH] by [HEIGHT]. [songCovers] go with the top songs in order; any may be null. */
     fun draw(summary: Wrapped.Summary, title: String, artistPhoto: Bitmap?, songCovers: List<Bitmap?>): Bitmap {
-        val look = LOOKS[0]
-        val field = look.field.toArgb()
-        val sun = look.shape.toArgb()
-        val moon = look.accent.toArgb()
-        val ink = look.ink.toArgb()
-        val soft = (ink and 0x00FFFFFF) or (0x99 shl 24)
+        val look = paletteFor(null, Slide.INTRO.hue)
+        val sun = look.accent.toArgb()
+        val ink = android.graphics.Color.WHITE
+        val soft = (ink and 0x00FFFFFF) or (0xB0 shl 24)
         val w = WIDTH.toFloat()
         val h = HEIGHT.toFloat()
         val out = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
-        c.drawColor(field)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val image = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-        // The low sun, and a small moon above it.
-        paint.color = sun
-        c.drawCircle(w * 0.93f, h * 1.04f, w * 0.52f, paint)
-        paint.color = moon
-        c.drawCircle(w * 0.5f, h * 0.83f, w * 0.03f, paint)
+        // The story's dark wash, with its soft light up and to the right.
+        paint.shader = android.graphics.LinearGradient(0f, 0f, 0f, h, look.top.toArgb(), look.bottom.toArgb(), android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, h, paint)
+        val glow = look.glow.toArgb()
+        paint.shader = android.graphics.RadialGradient(w * 0.8f, h * 0.28f, w * 0.95f, (glow and 0x00FFFFFF) or (0xC0 shl 24), glow and 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, h, paint)
+        paint.shader = null
 
-        val serif = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+        val heavy = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         fun text(size: Float, color: Int, face: Typeface = Typeface.DEFAULT, spacing: Float = 0f) =
             TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; this.color = color; typeface = face; letterSpacing = spacing }
         val left = w * 0.083f
         val eyebrow = text(w * 0.022f, soft, Typeface.create(Typeface.DEFAULT, Typeface.BOLD), 0.2f)
 
         c.drawText("NEPTUNE", left, h * 0.075f, eyebrow)
-        c.drawText("My", left, h * 0.14f, text(w * 0.1f, ink, serif, -0.02f))
-        c.drawText(title, left, h * 0.2f, text(w * 0.13f, sun, serif, -0.02f))
-        c.drawText("Wrapped", left, h * 0.26f, text(w * 0.1f, ink, serif, -0.02f))
+        c.drawText("My", left, h * 0.13f, text(w * 0.1f, ink, heavy, -0.02f))
+        c.drawText(title, left, h * 0.2f, text(w * 0.13f, sun, heavy, -0.02f))
+        c.drawText("Wrapped", left, h * 0.26f, text(w * 0.1f, ink, heavy, -0.02f))
 
         // The top artist: a round photo and the name beside it.
         val top = summary.topArtists.firstOrNull()
@@ -97,7 +96,7 @@ object WrappedPoster {
         val nameX = photoRect.right + w * 0.05f
         c.drawText("TOP ARTIST", nameX, photoTop + photo * 0.38f, eyebrow)
         val nameMax = w - nameX - left
-        val namePaint = text(w * 0.06f, ink, serif, -0.02f)
+        val namePaint = text(w * 0.06f, ink, heavy, -0.02f)
         c.drawText(TextUtils.ellipsize(top?.title.orEmpty(), namePaint, nameMax, TextUtils.TruncateAt.END).toString(), nameX, photoTop + photo * 0.66f, namePaint)
         top?.let { c.drawText(com.opentune.i18n.Tr.f("{0} plays", it.plays), nameX, photoTop + photo * 0.86f, text(w * 0.026f, soft)) }
 
@@ -106,7 +105,7 @@ object WrappedPoster {
         val col = (w - left * 2) / 2f
         c.drawText("TOP ARTISTS", left, listTop, eyebrow)
         c.drawText("TOP SONGS", left + col, listTop, eyebrow)
-        val number = text(w * 0.034f, sun, serif)
+        val number = text(w * 0.034f, sun, heavy)
         val item = text(w * 0.03f, ink, Typeface.create(Typeface.DEFAULT, Typeface.BOLD))
         val sub = text(w * 0.022f, soft)
         val rowH = h * 0.052f
@@ -135,9 +134,9 @@ object WrappedPoster {
         // The minutes, large, and what kind of listener.
         val statsTop = listTop + rowH * 6.4f
         c.drawText("MINUTES", left, statsTop, eyebrow)
-        c.drawText("%,d".format(summary.minutes), left, statsTop + h * 0.07f, text(w * 0.12f, ink, serif, -0.02f))
+        c.drawText("%,d".format(summary.minutes), left, statsTop + h * 0.07f, text(w * 0.12f, ink, heavy, -0.02f))
         c.drawText("LISTENER", left, statsTop + h * 0.12f, eyebrow)
-        c.drawText(summary.clock.title, left, statsTop + h * 0.165f, text(w * 0.065f, ink, serif, -0.02f))
+        c.drawText(summary.clock.title, left, statsTop + h * 0.165f, text(w * 0.065f, ink, heavy, -0.02f))
         return out
     }
 }
