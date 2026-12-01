@@ -58,12 +58,12 @@ class SourcesTest {
 
     @Test fun thePublishedCatalogFoldsInLikeOnThePhone() {
         val published = Addons.publishedOf(
-            """{"sources":[{"id":"mono","name":"Monochrome","url":"https://addon-opentune.rethinknow.in/monochrome/manifest.json","enabled":true},
+            """{"sources":[{"id":"mono","name":"Monochrome","url":"https://addon.example/monochrome/manifest.json","enabled":true},
                {"id":"bad id!","name":"X","url":"https://x.example/manifest.json"},
-               {"id":"net","name":"NetEase","url":"https://addon-opentune.rethinknow.in/netease","enabled":false}]}""",
+               {"id":"net","name":"NetEase","url":"https://addon.example/netease","enabled":false}]}""",
         )
         assertEquals(listOf("mono", "net"), published.map { it.id })
-        assertEquals("https://addon-opentune.rethinknow.in/netease/manifest.json", published[1].url)
+        assertEquals("https://addon.example/netease/manifest.json", published[1].url)
         val mine = Addons.Source("mine", "Mine", "https://mine.example/manifest.json")
         val stale = Addons.Source("admin:gone", "Gone", "https://gone.example/manifest.json", admin = true)
         val turnedOff = Addons.Source("admin:mono", "Old name", "https://old.example/manifest.json", enabled = false, admin = true)
@@ -84,9 +84,7 @@ class SourcesTest {
         assertNull(Addons.flacInfo(ByteArray(64)))
     }
 
-    @Test fun onlyTheOfficialServersSearchesAreSigned() {
-        assertTrue(AddonPairing.protects("https://addon-opentune.rethinknow.in/monochrome/search?q=a"))
-        assertFalse(AddonPairing.protects("https://addon-opentune.rethinknow.in/monochrome/manifest.json"))
+    @Test fun publicServersAreNotSigned() {
         assertFalse(AddonPairing.protects("https://other.example/monochrome/search?q=a"))
         assertEquals(emptyMap<String, String>(), AddonPairing.headersFor("https://other.example/search?q=a"))
     }

@@ -33,8 +33,6 @@
          older saving the ringtone's copy to shared storage. -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
-    <!-- Installing an update downloaded from GitHub Releases; Android still asks each time. -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Dynamic Notch Mini-Player overlay when OpenTune plays in the background. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
@@ -108,26 +106,12 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="opentune" android:host="pair" />
             </intent-filter>
-            <intent-filter tools:ignore="AppLinkWarning">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="justshivv.github.io" android:pathPrefix="/Opentune/pair/" />
-            </intent-filter>
             <!-- Invites to a Listen together room: opentune://together/<code>. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="opentune" android:host="together" />
-            </intent-filter>
-            <!-- GitHub Pages cannot publish assetlinks.json at the domain root;
-                 browsers use the invite landing page when Android has no default handler. -->
-            <intent-filter tools:ignore="AppLinkWarning">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="justshivv.github.io" android:pathPrefix="/Opentune/together/" />
             </intent-filter>
             <!-- "Play … on OpenTune" from the Assistant. -->
             <intent-filter>

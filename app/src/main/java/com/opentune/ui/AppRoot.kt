@@ -182,22 +182,11 @@ fun AppRoot(vm: PlayerViewModel) {
         }
     }
 
-    // A newer release on GitHub, offered with an Update button. Checked each
-    // time the app comes to the front and periodically while it stays there (the
-    // check itself goes online at most every few hours), since a music app
-    // is rarely started afresh.
     val appContext = androidx.compose.ui.platform.LocalContext.current
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    var update by remember { mutableStateOf<com.opentune.data.UpdateCheck.Release?>(null) }
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            com.opentune.data.Usage.active()
-            com.opentune.ui.components.Support.usedToday(appContext)
             while (true) {
-                if (com.opentune.data.settings.AppSettings.ui.value.checkForUpdates && update == null) {
-                    update = com.opentune.data.UpdateCheck.checkIfDue(appContext)
-                }
-                com.opentune.data.config.RemoteConfig.refresh()
                 com.opentune.data.addons.AddonRefresh.refresh()
                 kotlinx.coroutines.delay(5 * 60 * 1000L)
             }
@@ -206,35 +195,8 @@ fun AppRoot(vm: PlayerViewModel) {
     // After an update, once: what's changed.
     var whatsNew by remember { mutableStateOf<List<Pair<String, List<com.opentune.ui.components.WhatsNew.Note>>>>(emptyList()) }
     LaunchedEffect(Unit) { whatsNew = com.opentune.ui.components.WhatsNew.due(appContext, com.opentune.BuildConfig.VERSION_NAME) }
-    if (whatsNew.isNotEmpty() && update == null) {
+    if (whatsNew.isNotEmpty()) {
         com.opentune.ui.components.WhatsNewSheet(whatsNew, com.opentune.BuildConfig.VERSION_NAME, onDismiss = { whatsNew = emptyList() })
-    }
-    // Once a month each, after some days of use, a GitHub star or Discord invitation,
-    // sliding up above the dock; never over an update or What's new, and not
-    // straight after opening.
-    var invite by remember { mutableStateOf<com.opentune.ui.components.Support.Invite?>(null) }
-    var askStar by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(45_000)
-        invite = com.opentune.ui.components.Support.due(appContext)
-        askStar = invite != null
-    }
-    val starCard: @Composable () -> Unit = {
-        val runtime by com.opentune.data.config.RemoteConfig.state.collectAsState()
-        androidx.compose.animation.AnimatedVisibility(
-            visible = askStar && runtime.communityPrompts && !playerOpen && update == null && whatsNew.isEmpty(),
-            enter = androidx.compose.animation.slideInVertically(spring(dampingRatio = 0.8f, stiffness = 300f)) { it } + fadeIn(),
-            exit = androidx.compose.animation.slideOutVertically(tween(220)) { it } + fadeOut(tween(180)),
-        ) {
-            invite?.let { com.opentune.ui.components.InviteCard(it, onDismiss = { askStar = false }) }
-        }
-    }
-    update?.let { r ->
-        com.opentune.ui.settings.UpdateDialog(
-            r,
-            onDismiss = { update = null },
-            onNotNow = { shown -> com.opentune.data.UpdateCheck.skip(appContext, shown.version); update = null },
-        )
     }
 
     val entry by nav.currentBackStackEntryAsState()
@@ -854,7 +816,6 @@ fun AppRoot(vm: PlayerViewModel) {
                 }
                 if (layout.nav == NavChrome.DOCK) {
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
-                        starCard()
                         BottomChrome(
                             inline = chromeScroll.inline,
                             tabs = chromeTabs,
@@ -889,7 +850,6 @@ fun AppRoot(vm: PlayerViewModel) {
                         Modifier.align(Alignment.BottomCenter).then(pageArea).fillMaxWidth()
                             .navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                     ) {
-                        starCard()
                         if (layout.nowPlaying == NowPlaying.BAR) {
                             MiniPlayerBar(vm, onExpand = { openPlayer(false) }, modifier = Modifier.fillMaxWidth().height(CHROME_MINI_HEIGHT))
                         }

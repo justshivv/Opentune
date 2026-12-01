@@ -3,34 +3,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/justshivv/Opentune/releases/latest"><b>Download</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://justshivv.github.io/Opentune/">Website</a>
-  &nbsp;·&nbsp;
-  <a href="https://justshivv.github.io/Opentune/player/">Web player</a>
-  &nbsp;·&nbsp;
-  <a href="docs/features.md">Features</a>
-  &nbsp;·&nbsp;
-  <a href="https://discord.gg/6udrCVh5n">Discord</a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/justshivv/Opentune/actions/workflows/ci.yml"><img src="https://github.com/justshivv/Opentune/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="GPL-3.0"></a>
-  <a href="https://justshivv.github.io/Opentune/usage/"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fopentune-usage.create-a-new-site-with-sites.workers.dev%2Fv1%2Fbadge%3Fmetric%3Dinstallations%26label%3Dinstalls&cacheSeconds=300" alt="Installations reported"></a>
-  <a href="https://justshivv.github.io/Opentune/usage/"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fopentune-usage.create-a-new-site-with-sites.workers.dev%2Fv1%2Fbadge%3Fmetric%3Ddaily%26label%3Dlistening%2520today&cacheSeconds=300" alt="Installations active today"></a>
-  <a href="https://justshivv.github.io/Opentune/usage/"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fopentune-usage.create-a-new-site-with-sites.workers.dev%2Fv1%2Fbadge%3Flabel%3Dactive%2520this%2520month&cacheSeconds=300" alt="Active installations this month"></a>
-</p>
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/311235?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-311235" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/311235/daily?language=Kotlin" alt="justshivv%2FOpentune | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/311235?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-311235" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/311235" alt="justshivv%2FOpentune | Trendshift" width="250" height="55"/></a>
-</p>
-
-<p align="center">
-  <a href="https://rookieenough.github.io/Orion-Data/redirect.html?id=opentune&icon=https%3A%2F%2Fjustshivv.github.io%2FOpentune%2Ficon-512.png"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/refs/heads/main/assets/orion-badge.png" alt="Get it on Orion Store" height="52"></a>
 </p>
 
 # OpenTune
@@ -47,19 +22,12 @@ and in the browser. Sign in only if you want your likes and playlists.
   <img src="site/img/app/radio.webp" alt="Live radio stations near you" width="19%">
 </p>
 
-## Get it
+## Platforms
 
-| Where | How |
-|---|---|
-| **Android phone or tablet** | Download the APK from the [latest release](https://github.com/justshivv/Opentune/releases/latest), open it and allow the install. Android 8.0 or newer. |
-| **Android TV, Google TV** | Install `OpenTune-TV-<version>.apk` from the [releases](https://github.com/justshivv/Opentune/releases) and sign in by scanning a code with your phone. [More](docs/install.md#android-tv) |
-| **Windows, macOS, Linux** | Desktop builds are attached to the [latest release](https://github.com/justshivv/Opentune/releases/latest). |
-| **Browser** | Open the [web player](https://justshivv.github.io/Opentune/player/). It needs a small companion extension. [More](docs/install.md#web-player-preview) |
-| **iPhone, iPad** (early build) | Through SideStore or AltStore, with your own Apple ID. [Steps](docs/install.md#iphone-and-ipad) |
-
-On Android, `arm64-v8a` fits almost every recent phone and `universal` runs on
-anything. Each release lists the SHA-256 checksums of its files, and the app
-checks for updates once a day and can update itself.
+- **Android phone or tablet**: Android 8.0 or newer.
+- **Android TV, Google TV**: Dedicated TV layout with QR sign-in. [More](docs/install.md#android-tv)
+- **Windows, macOS, Linux**: Compose Desktop build.
+- **iPhone, iPad**: Early build for sideloading. [Steps](docs/install.md#iphone-and-ipad)
 
 ## What it does
 
@@ -124,16 +92,7 @@ signing and the project layout are in [docs/building.md](docs/building.md).
 
 ## Privacy
 
-OpenTune has no ads and needs no account. Usage counting sends a random
-installation ID, the app version and daily play totals; never song names,
-accounts or listening history. You can turn it off under Settings › About.
-[What is counted](docs/usage-counts.md) · [Privacy policy](https://justshivv.github.io/Opentune/privacy/)
-
-## Community
-
-Questions, ideas and bug reports are welcome on
-[Discord](https://discord.gg/6udrCVh5n) and in the
-[issues](https://github.com/justshivv/Opentune/issues).
+OpenTune has no ads and needs no account. Usage telemetry is disabled.
 
 ## Disclaimer
 

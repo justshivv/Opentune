@@ -29,8 +29,7 @@ object PairingLinks {
     fun receive(intent: Intent?): Boolean {
         val uri = intent?.data ?: return false
         val own = uri.scheme == "opentune" && uri.host == "pair"
-        val site = uri.scheme == "https" && uri.host == "justshivv.github.io" && uri.path == "/Opentune/pair/"
-        if (!own && !site) return false
+        if (!own) return false
         pending.value = runCatching { PairingOffer.parse(uri.fragment.orEmpty()) }.getOrNull()
         return true
     }

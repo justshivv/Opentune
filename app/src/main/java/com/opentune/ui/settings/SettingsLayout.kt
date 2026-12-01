@@ -130,7 +130,7 @@ internal val SETTINGS_CATEGORIES = listOf(
         listOf(
             "Downloads" to listOf("Downloaded songs", "Smart downloads", "Keep today's mixes offline", "Smart download limit", "Smart download battery", "Stream downloads when online", "Export compatible downloads"),
             "Music on this phone" to listOf("Local music folder", "Filter non-music audio"),
-            "Space used" to listOf("Song cache limit", "Clear song cache", "Clear image cache", "Delete downloaded updates"),
+            "Space used" to listOf("Song cache limit", "Clear song cache", "Clear image cache"),
             "Backup" to listOf("Export data", "Import data"),
         ),
     ),
@@ -143,12 +143,10 @@ internal val SETTINGS_CATEGORIES = listOf(
         ),
     ),
     SettingsCategory(
-        "about", "About", "Updates, source code and diagnostics", Icons.Rounded.Info,
+        "about", "About", "Version and diagnostics", Icons.Rounded.Info,
         listOf(
-            "Updates" to listOf("What's new", "Check for updates", "Check for updates automatically"),
-            "Community" to listOf("OpenTune community", "Support OpenTune", "Star on GitHub", "Source code"),
-            "Developers" to listOf("justshivv", "aerluc"),
-            "Help" to listOf("Show the welcome again", "Count this phone in usage numbers", "Export diagnostics"),
+            "App" to listOf("What's new"),
+            "Help" to listOf("Show the welcome again", "Export diagnostics"),
         ),
     ),
 )

@@ -74,11 +74,6 @@ class MainActivity : ComponentActivity() {
             OpenTuneTheme(theme, artworkSeed = rememberArtworkSeed(song?.thumbnailUrl)) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     androidx.compose.foundation.layout.Box {
-                    // More than two releases behind, the app is only its update screen until it's updated.
-                    val required by com.opentune.data.UpdateLock.required.collectAsState()
-                    val behind by com.opentune.data.UpdateLock.behind.collectAsState()
-                    LaunchedEffect(required) { if (required != null && vm.isPlaying.value) vm.togglePlayPause() }
-                    if (required != null) com.opentune.ui.settings.UpdateRequiredScreen(required!!, behind) else {
                     // A fresh install's welcome comes first; Home, built after it, starts from the picks.
                     androidx.compose.animation.AnimatedContent(
                         ui.welcome == WelcomeState.DUE,
@@ -99,7 +94,6 @@ class MainActivity : ComponentActivity() {
                         }
                         page()
                     }
-                    }
                     com.opentune.ui.account.ConfirmPairing()
                     }
                 }
@@ -116,8 +110,6 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launchWhenStarted {
             com.opentune.data.addons.AddonRefresh.refresh()
         }
-        // Whether this version is still allowed to run (UpdateLock), at most once an hour.
-        lifecycleScope.launch { com.opentune.data.UpdateLock.refresh(this@MainActivity) }
         // Playlist changes that couldn't reach YouTube Music last time try again.
         if (com.opentune.data.library.PlaylistSync.pending.value.isNotEmpty()) com.opentune.data.library.PlaylistSync.flush()
     }

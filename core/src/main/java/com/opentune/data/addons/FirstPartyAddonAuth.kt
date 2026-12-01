@@ -39,15 +39,12 @@ import kotlin.coroutines.resumeWithException
  */
 object FirstPartyAddonAuth {
     class VerificationFailure(message: String, cause: Throwable? = null) : IOException(message, cause)
-    /** The add-on on OpenTune's own server (services/lossless-addon/vps); browsers pair through it. */
-    const val ORIGIN = "https://addon-opentune.rethinknow.in"
-    /** The same add-on as a Cloudflare Worker, where it ran first. */
-    const val WORKER_ORIGIN = "https://opentune-lossless-addon.create-a-new-site-with-sites.workers.dev"
-    val ORIGINS = listOf(ORIGIN, WORKER_ORIGIN)
-    private val HOSTS = ORIGINS.map { it.removePrefix("https://") }.toSet()
+    const val ORIGIN = ""
+    const val WORKER_ORIGIN = ""
+    val ORIGINS = emptyList<String>()
+    private val HOSTS = emptySet<String>()
     private const val ALIAS = "opentune.addon.attestation.v1"
-    /** The Worker keeps the key and session made before there were two servers. */
-    private fun aliasFor(origin: String) = if (origin == WORKER_ORIGIN) ALIAS else "$ALIAS.${origin.removePrefix("https://")}"
+    private fun aliasFor(origin: String) = "$ALIAS.${origin.removePrefix("https://")}"
     private val mutexes = ConcurrentHashMap<String, Mutex>()
     private lateinit var dir: File
     private val http by lazy { OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
@@ -56,9 +53,8 @@ object FirstPartyAddonAuth {
     private val blockedUntil = ConcurrentHashMap<String, Long>()
     private val blockedReason = ConcurrentHashMap<String, String>()
     fun init(context: Context) { dir = context.noBackupFilesDir }
-    private fun fileFor(origin: String) = File(dir, if (origin == WORKER_ORIGIN) "addon-device-session.json" else "addon-device-session-${origin.removePrefix("https://")}.json")
-    fun protects(url: okhttp3.HttpUrl): Boolean = url.scheme == "https" && url.host in HOSTS && url.port == 443 &&
-        !url.encodedPath.endsWith("/manifest.json") && !url.encodedPath.endsWith("/health") && url.encodedPath != "/"
+    private fun fileFor(origin: String) = File(dir, "addon-device-session-${origin.removePrefix("https://")}.json")
+    fun protects(url: okhttp3.HttpUrl): Boolean = false
     private fun b64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
     private fun sha(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
     private fun sign(alias: String, value: String): String = Signature.getInstance("SHA256withECDSA").run {

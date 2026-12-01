@@ -126,9 +126,8 @@ internal object Addons {
 
     // ---- The published catalog ---------------------------------------------------
 
-    /** Where the website says the owner's server is; the catalog is only ever read from one of these. */
-    private const val CONFIG_URL = "https://justshivv.github.io/Opentune/usage-config.json"
-    private val CATALOG_HOSTS = setOf("addon-opentune.rethinknow.in", "opentune-usage.create-a-new-site-with-sites.workers.dev")
+    private const val CONFIG_URL = ""
+    private val CATALOG_HOSTS = emptySet<String>()
     private const val REFRESH_MS = 15 * 60_000L
     @Volatile private var lastCheck = 0L
 
@@ -169,26 +168,7 @@ internal object Addons {
      * owner's server (its /control/ page) decides; only when it carries no
      * list is the older catalog behind the website's usage address asked.
      */
-    suspend fun syncPublished(force: Boolean = false): Boolean = withContext(Dispatchers.IO) {
-        if (!force && System.currentTimeMillis() - lastCheck < REFRESH_MS) return@withContext true
-        runCatching {
-            runCatching { com.opentune.data.config.RemoteConfig.refresh(force) }
-            val managed = com.opentune.data.config.RemoteConfig.current.sources
-            val published = if (managed != null) {
-                managed.mapNotNull { s ->
-                    val url = runCatching { manifestUrl(s.url) }.getOrNull() ?: return@mapNotNull null
-                    Published(s.id, s.name.take(80), url, s.enabled)
-                }
-            } else {
-                val base = JSONObject(text(CONFIG_URL)).getString("apiBase").toHttpUrl()
-                require(base.isHttps && base.host in CATALOG_HOSTS) { "Unexpected source catalog address" }
-                publishedOf(text(base.newBuilder().encodedPath("/v1/addons").build().toString()))
-            }
-            lastCheck = System.currentTimeMillis()
-            val merged = merge(saved.value.sources, published)
-            if (merged != saved.value.sources) save { it.copy(sources = merged) }
-        }.onFailure { System.err.println("Addons: catalog: ${it.message}") }.isSuccess
-    }
+    suspend fun syncPublished(force: Boolean = false): Boolean = true
 
     // ---- Finding a FLAC ------------------------------------------------------------
 
@@ -306,7 +286,7 @@ internal object Addons {
  * signed with it. Access lasts up to 12 hours; the key never leaves this computer.
  */
 internal object AddonPairing {
-    const val OFFICIAL = "https://addon-opentune.rethinknow.in"
+    const val OFFICIAL = ""
     /** The Origin this app pairs under; the server and the phone know it (services/lossless-addon/auth.mjs). */
     private const val ORIGIN = "opentune-desktop://app"
 
@@ -391,12 +371,7 @@ internal object AddonPairing {
         _until.value = stored()?.takeIf { it.expires > now(it) }?.expires ?: 0L
     }
 
-    /** Whether [url] is one of the official server's protected addresses (not its manifests). */
-    fun protects(url: String): Boolean {
-        val u = url.toHttpUrl()
-        return u.isHttps && "https://${u.host}" == OFFICIAL && u.port == 443 &&
-            !u.encodedPath.endsWith("/manifest.json") && !u.encodedPath.endsWith("/health") && u.encodedPath != "/"
-    }
+    fun protects(url: String): Boolean = false
 
     /** The signed headers [url] needs, none for any other server; throws when this computer isn't verified. */
     fun headersFor(url: String): Map<String, String> {

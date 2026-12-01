@@ -23,7 +23,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * acknowledgements and out-of-order retries cannot inflate plays. Up to 30 days offline.
  */
 object Usage {
-    private const val CONFIG = "https://justshivv.github.io/Opentune/usage-config.json"
+    private const val CONFIG = ""
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
     private var prefs: SharedPreferences? = null
@@ -32,16 +32,8 @@ object Usage {
     private var lastAttempt = 0L
     private val client by lazy { Http.client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build() }
 
-    fun init(context: Context) {
-        if (prefs == null) prefs = context.applicationContext.getSharedPreferences("usage_v2", Context.MODE_PRIVATE)
-        if (!BuildConfig.DEBUG) {
-            UsageUploadWorker.schedule(context)
-            // A new installation is counted as soon as there's a network, even if the
-            // app is closed straight away; plays after that wait for the four-hour batch.
-            if (prefs?.getLong("last-report", 0L) == 0L) UsageUploadWorker.scheduleFirst(context)
-        }
-    }
-    private val enabled get() = !BuildConfig.DEBUG && AppSettings.ui.value.countUsage && prefs != null
+    fun init(context: Context) = Unit
+    private val enabled get() = false
 
     fun active(now: Long = System.currentTimeMillis()) = record(false, now)
     fun played(now: Long = System.currentTimeMillis()) = record(true, now)
@@ -160,20 +152,7 @@ object Usage {
         return id to pending
     }
 
-    private fun endpoint(now: Long): String? {
-        if (configAt != 0L && now - configAt < 3600000) return api
-        client.newCall(Request.Builder().url(CONFIG).build()).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val source = response.body?.source() ?: return null
-            source.request(4097)
-            if (source.buffer.size > 4096) return null
-            val value = Json.parseToJsonElement(source.readUtf8()).jsonObject["apiBase"]?.jsonPrimitive?.contentOrNull
-            val url = value?.toHttpUrlOrNull()
-            api = url?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null }?.toString()?.trimEnd('/')
-            configAt = now
-            return api
-        }
-    }
+    private fun endpoint(now: Long): String? = null
 
     /** The counters a phone adds itself to at [now], once each. */
     internal fun periodKeys(now: Long, version: String): List<String> = listOf(

@@ -32,19 +32,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material.icons.rounded.Watch
 import com.opentune.ui.theme.Icon
 import androidx.compose.material3.MaterialTheme
 import com.opentune.ui.theme.Text
@@ -78,17 +71,15 @@ import com.opentune.ui.components.rememberHaptics
 /** The other screens OpenTune can reach from this one. */
 internal enum class LinkTarget(val label: String, val icon: ImageVector) {
     TV("TV", Icons.Rounded.Tv),
-    COMPUTER("Computer", Icons.Rounded.Laptop),
     SPEAKER("Speaker", Icons.Rounded.Speaker),
     FRIEND("Friend", Icons.Rounded.Groups),
-    WATCH("Watch", Icons.Rounded.Watch),
 }
 
 /**
  * Link a device: one place for everything that reaches past this phone.
  * A row of devices at the top picks one; under it, that device's steps in
- * order, each with the button that does it. Signing a TV in, the web player,
- * casting, listening together and the watch app all start from here.
+ * order, each with the button that does it. Signing a TV in, casting, and
+ * listening together all start from here.
  */
 @Composable
 fun LinkDeviceScreen(
@@ -115,14 +106,6 @@ fun LinkDeviceScreen(
     val signedIn by AccountStore.signedIn.collectAsState()
     if (casting) com.opentune.ui.cast.CastSheet { casting = false }
 
-    fun open(url: String) {
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
-            .onFailure { Pills.error("No app here can open that link", context) }
-    }
-    fun share(text: String) {
-        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-        runCatching { context.startActivity(Intent.createChooser(send, "Send the link")) }
-    }
     fun camera() {
         // Scanned here, in the app; a phone without a camera can still scan with any other phone's camera app.
         if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) scanning = true
@@ -133,7 +116,7 @@ fun LinkDeviceScreen(
         item { PageHeader("Link a device", onBack = onBack) }
         item {
             Text(
-                "Sign in your TV, open OpenTune on a computer, play on a speaker or listen with a friend.",
+                "Sign in your TV, play on a speaker or listen with a friend.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
@@ -152,29 +135,7 @@ fun LinkDeviceScreen(
             ) { shown ->
                 Column(Modifier.padding(top = 20.dp)) {
                     when (shown) {
-                        LinkTarget.TV -> TvSteps(signedIn, onSignIn, ::camera, ::open, ::share, onRemote)
-                        LinkTarget.COMPUTER -> DeviceCard(
-                            "In your browser",
-                            "Browse, search and listen on a computer. Your library there stays in that browser.",
-                        ) {
-                            Step(1, "Open the web player", "On the computer, go to the address below, or send it there from this phone.") {
-                                Text(
-                                    WEB_PLAYER.removePrefix("https://"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                                Buttons(
-                                    { SheetButton("Share", onClick = { share(WEB_PLAYER) }, icon = Icons.Rounded.Share, tone = SheetTone.Primary) },
-                                    { SheetButton("Open here", onClick = { open(WEB_PLAYER) }, icon = Icons.AutoMirrored.Rounded.OpenInNew) },
-                                )
-                            }
-                            Step(2, "Add the companion extension", "It lets the page reach YouTube Music from your own browser. Choose Get the Extension in the web player.", last = true)
-                            Note(Icons.Rounded.Lock, "A preview. What you save there stays in that browser; it doesn't sync with this phone.")
-                        }
+                        LinkTarget.TV -> TvSteps(signedIn, onSignIn, ::camera, onRemote)
                         LinkTarget.SPEAKER -> DeviceCard(
                             "On a speaker or smart TV",
                             "Send what's playing to a Chromecast, a Google speaker or a TV that plays over the network.",
@@ -193,14 +154,6 @@ fun LinkDeviceScreen(
                                 Buttons({ SheetButton("Listen together", onClick = onTogether, icon = Icons.Rounded.Groups, tone = SheetTone.Primary) })
                             }
                         }
-                        LinkTarget.WATCH -> DeviceCard(
-                            "On your watch",
-                            "A separate Wear OS app plays on the watch itself, over its Wi-Fi or LTE and Bluetooth headphones, with no phone needed.",
-                        ) {
-                            Step(1, "Build the watch app", "It isn't in the releases yet. It's the wear folder in the source code.", last = true) {
-                                Buttons({ SheetButton("Source code", onClick = { open(SOURCE) }, icon = Icons.Rounded.Code) })
-                            }
-                        }
                     }
                 }
             }
@@ -215,22 +168,14 @@ private fun TvSteps(
     signedIn: Boolean,
     onSignIn: () -> Unit,
     camera: () -> Unit,
-    open: (String) -> Unit,
-    share: (String) -> Unit,
     onRemote: () -> Unit,
 ) {
     DeviceCard("Remote control", "Use this phone as a trackpad and remote for OpenTune on the TV: a cursor you steer with a finger, or a pad of buttons.", compact = true) {
         Buttons({ SheetButton("Control the TV", onClick = onRemote, icon = Icons.Rounded.Tv, tone = SheetTone.Primary) })
     }
     DeviceCard("Android TV", "Sign the TV in with this phone's YouTube Music account. No typing with the remote.") {
-        Step(1, "Install OpenTune for TV", "A separate app made for the remote. Get OpenTune-TV from the latest release.") {
-            Buttons(
-                { SheetButton("Get the app", onClick = { open(RELEASES) }, icon = Icons.Rounded.Download) },
-                { SheetButton("Share", onClick = { share(RELEASES) }, icon = Icons.Rounded.Share) },
-            )
-        }
-        Step(2, "Show the code on the TV", "On the TV, open Settings, then Account, and choose Sign in.")
-        Step(3, "Scan it with this phone", "Scan it right here in OpenTune, or with the phone's own camera app, then approve on this phone.", last = true) {
+        Step(1, "Show the code on the TV", "On the TV, open Settings, then Account, and choose Sign in.")
+        Step(2, "Scan it with this phone", "Scan it right here in OpenTune, or with the phone's own camera app, then approve on this phone.", last = true) {
             if (signedIn) {
                 Buttons({ SheetButton("Open the camera", onClick = camera, icon = Icons.Rounded.CameraAlt, tone = SheetTone.Primary) })
             } else {
@@ -242,7 +187,6 @@ private fun TvSteps(
                 Buttons({ SheetButton("Sign in", onClick = onSignIn, tone = SheetTone.Primary) })
             }
         }
-        Buttons({ SheetButton("TV information", onClick = { open(com.opentune.data.config.RemoteConfig.current.tv) }, icon = Icons.AutoMirrored.Rounded.OpenInNew) })
         Note(Icons.Rounded.Lock, "Both on the same Wi-Fi. The code lasts two minutes, and the session goes straight to the TV, encrypted. Each keeps its own library.")
     }
 }
@@ -353,6 +297,3 @@ private fun Note(icon: ImageVector, text: String) {
     }
 }
 
-private val WEB_PLAYER get() = com.opentune.data.config.RemoteConfig.current.web
-private const val RELEASES = "https://github.com/justshivv/Opentune/releases/latest"
-private const val SOURCE = "https://github.com/justshivv/Opentune/tree/main/wear"

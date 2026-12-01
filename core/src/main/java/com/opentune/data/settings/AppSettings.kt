@@ -532,10 +532,8 @@ data class InterfaceSettings(
     val homeMovingCovers: Boolean = true,
     /** How strong taps and buzzes are, 0 (off) to 1. */
     val hapticStrength: Float = 0.6f,
-    /** Look for a new release once a day when the app opens. */
-    val checkForUpdates: Boolean = true,
-    /** Add this phone to the app's anonymous usage counts (see Usage). */
-    val countUsage: Boolean = true,
+    val checkForUpdates: Boolean = false,
+    val countUsage: Boolean = false,
     /** How the glass of the dock, buttons and bars looks. */
     val glassStyle: GlassStyle = GlassStyle.LIQUID,
     /** Whether a list of choices in Settings opens as a page of its own or a popup sheet. */

@@ -33,8 +33,8 @@ import okhttp3.Request
 object UpdateLock {
     /** How many releases the installed version may trail the newest one by. */
     const val MAX_BEHIND = 2
-    private const val SITE_LIST = "https://justshivv.github.io/Opentune/releases.json"
-    private const val API_LIST = "https://api.github.com/repos/justshivv/Opentune/releases?per_page=20"
+    private const val SITE_LIST = ""
+    private const val API_LIST = ""
     private const val EVERY_MS = 60L * 60 * 1000
     private const val PREFS = "update-lock"
     private const val K_VERSIONS = "versions"
@@ -56,47 +56,12 @@ object UpdateLock {
     internal fun behind(published: List<String>, current: String): Int =
         published.distinct().count { UpdateCheck.isNewer(it, current) }
 
-    /** The lock from what the last check remembered, before anything goes online. */
     fun init(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val versions = prefs.getString(K_VERSIONS, null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
-        val latest = prefs.getString(K_LATEST, null)?.split(SEP)
-        apply(versions, latest?.let(::releaseOf))
+        _behind.value = 0
+        _required.value = null
     }
 
-    /** Checks the releases again, at most once an hour unless [force]d. */
-    suspend fun refresh(context: Context, force: Boolean = false) = withContext(Dispatchers.IO) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        if (!force && now - prefs.getLong(K_CHECKED, 0) < EVERY_MS) return@withContext
-        val list = runCatching { fetch(SITE_LIST) }.getOrNull()
-            ?: runCatching { fetch(API_LIST) }.onFailure { Log.w(TAG, "Couldn't read the releases: ${it.message}") }.getOrNull()
-            ?: return@withContext
-        val releases = list.mapNotNull { it as? JsonObject }
-            .filter { r -> r.bool("draft") != true && r.bool("prerelease") != true }
-            .mapNotNull { r -> UpdateCheck.parse(r, Build.SUPPORTED_ABIS.toList())?.let { it to r } }
-            // Only Android releases count: a tag with no APK (the iPhone build's) isn't one.
-            .filter { (release, _) -> release.apk != null && release.version.firstOrNull()?.isDigit() == true }
-        if (releases.isEmpty()) return@withContext
-        val versions = releases.map { it.first.version }
-        val newest = releases.maxWithOrNull { a, b -> if (UpdateCheck.isNewer(a.first.version, b.first.version)) 1 else -1 }!!
-        // The site's list carries the release's highlights rather than its full notes.
-        val notes = newest.second["highlights"]?.let { h -> (h as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } }
-            ?.joinToString("\n") { "• $it" }
-        val latest = if (notes != null && newest.first.notes.isBlank()) newest.first.copy(notes = notes) else newest.first
-        prefs.edit {
-            putLong(K_CHECKED, now)
-            putString(K_VERSIONS, versions.joinToString(","))
-            putString(K_LATEST, listOf(latest.version, latest.page, latest.notes, latest.apk?.name, latest.apk?.url, latest.apk?.bytes, latest.sums?.url).joinToString(SEP) { it?.toString().orEmpty() })
-        }
-        apply(versions, latest)
-    }
-
-    private fun apply(versions: List<String>, latest: UpdateCheck.Release?) {
-        val count = behind(versions, BuildConfig.VERSION_NAME)
-        _behind.value = count
-        _required.value = latest?.takeIf { count > MAX_BEHIND && UpdateCheck.isNewer(it.version, BuildConfig.VERSION_NAME) }
-    }
+    suspend fun refresh(context: Context, force: Boolean = false) = Unit
 
     private fun fetch(url: String): JsonArray =
         Http.client.newCall(Request.Builder().url(url).header("Accept", "application/vnd.github+json").build()).execute().use { r ->

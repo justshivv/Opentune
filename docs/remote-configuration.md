@@ -8,7 +8,7 @@ This extends the VPS service on `claude/wizardly-sagan-8ge2ek`. It does not repl
 2. Copy and unpack `opentune-addon-vps.tar.gz` on your VPS. Run its `sudo bash install.sh`. The installer preserves existing settings and databases. This step deploys server code; it is not performed by merely merging this change.
 3. Edit `/etc/opentune-addon.env` using `sudoedit`. Set `CONTROL_ADMIN_USERNAME` (at least 3 characters) and a unique `CONTROL_ADMIN_PASSWORD` (at least 16 characters). Quote values containing spaces using systemd EnvironmentFile syntax. Never commit this file or put its credentials in the app.
 4. Run `sudo systemctl restart opentune-addon`.
-5. Open **https://addon-opentune.rethinknow.in/control/** and sign in. The usage dashboard also links here. Its login is separate from the usage dashboard's login.
+5. Open **https://<your-addon-host>/control/** and sign in. The usage dashboard also links here. Its login is separate from the usage dashboard's login.
 
 Owner credentials stay on the server. The browser keeps its four-hour bearer session only in memory; reloading requires sign-in. Changing either credential invalidates existing sessions. Empty credentials disable login, without taking down the last published configuration or audio APIs.
 
@@ -35,13 +35,13 @@ Native home sections are `speed-dial`, `quick-picks`, `mixes`, `spotify-mixes`, 
 Example banner:
 
 ```json
-[{"id":"community","enabled":true,"title":"Made for music. Built together.","body":"Share your ideas with the community.","action":"Join Discord","url":"https://discord.gg/6udrCVh5n","platforms":["android","tv","web"]}]
+[{"id":"community","enabled":true,"title":"Made for music.","body":"Share your ideas with the community.","action":"Learn more","url":"https://example.com","platforms":["android","tv","web"]}]
 ```
 
 Example admin catalog:
 
 ```json
-[{"id":"monochrome","name":"OpenTune Monochrome","url":"https://addon-opentune.rethinknow.in/monochrome/manifest.json","enabled":true}]
+[{"id":"monochrome","name":"OpenTune Monochrome","url":"https://<your-addon-host>/monochrome/manifest.json","enabled":true}]
 ```
 
 Use stable IDs. Updating a URL/name preserves the listener's order and their on/off choice. `enabled:false` pauses that admin source without changing the listener's switch; enabling it again respects their previous choice. Personal sources remain untouched. URLs are public configuration, hidden only in the app's presentation: **do not include secrets or promise that users cannot inspect them**.

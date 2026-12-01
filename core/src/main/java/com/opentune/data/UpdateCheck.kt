@@ -43,10 +43,10 @@ import okhttp3.Request
  * such limit, and the APK's address is built from the release's file names.
  */
 object UpdateCheck {
-    private const val LATEST = "https://api.github.com/repos/justshivv/Opentune/releases/latest"
-    private const val LATEST_PAGE = "https://github.com/justshivv/Opentune/releases/latest"
-    private const val DOWNLOADS = "https://github.com/justshivv/Opentune/releases/download"
-    const val RELEASES_PAGE = "https://github.com/justshivv/Opentune/releases"
+    private const val LATEST = ""
+    private const val LATEST_PAGE = ""
+    private const val DOWNLOADS = ""
+    const val RELEASES_PAGE = ""
     /** How often the automatic check goes online, at most. */
     private const val AUTO_EVERY_MS = 6L * 60 * 60 * 1000
     /**
@@ -79,30 +79,7 @@ object UpdateCheck {
         data class Failed(val reason: String) : Result
     }
 
-    suspend fun check(): Result = withContext(Dispatchers.IO) {
-        val abis = Build.SUPPORTED_ABIS.toList()
-        val viaApi = runCatching {
-            Http.client.newCall(
-                Request.Builder().url(LATEST).header("Accept", "application/vnd.github+json").build(),
-            ).execute().use { r ->
-                if (r.code == 404) return@use Result.NoReleases
-                if (!r.isSuccessful) return@use Result.Failed("GitHub answered ${r.code}")
-                val release = parse(Json.parseToJsonElement(r.body?.string().orEmpty()).jsonObject, abis)
-                    ?: return@use Result.NoReleases
-                compare(release)
-            }
-        }.getOrElse { Result.Failed(it.message ?: "No connection") }
-        if (viaApi !is Result.Failed) return@withContext viaApi
-        // The API said no (usually its hourly limit); the release page's redirect has none.
-        Log.w(TAG, "Release API failed (${viaApi.reason}); reading the releases page")
-        runCatching {
-            Http.client.newCall(Request.Builder().url(LATEST_PAGE).build()).execute().use { r ->
-                if (!r.isSuccessful) return@use Result.Failed("GitHub answered ${r.code}")
-                val release = fromPage(r.request.url.toString(), abis) ?: return@use Result.NoReleases
-                compare(release)
-            }
-        }.getOrElse { viaApi }
-    }
+    suspend fun check(): Result = Result.UpToDate
 
     private fun compare(release: Release): Result =
         if (isNewer(release.version, BuildConfig.VERSION_NAME)) Result.Newer(release) else Result.UpToDate
@@ -171,25 +148,7 @@ object UpdateCheck {
      * so a release found while the app was closed is still offered when it
      * opens. Null when there's nothing newer, or the user said "not now" to it.
      */
-    suspend fun checkIfDue(context: Context): Release? {
-        val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val every = if (found(prefs) != null) RECHECK_FOUND_MS else AUTO_EVERY_MS
-        if (now - prefs.getLong("checkedAt", 0) >= every) {
-            val result = check()
-            if (result !is Result.Failed) prefs.edit { putLong("checkedAt", now) }
-            when (result) {
-                is Result.Newer -> remember(prefs, result.release)
-                Result.UpToDate, Result.NoReleases -> forget(prefs)
-                is Result.Failed -> Log.w(TAG, "Update check failed: ${result.reason}")
-            }
-        }
-        val release = found(prefs)?.takeIf { isNewer(it.version, BuildConfig.VERSION_NAME) } ?: return null
-        _pending.value = release
-        // A version the user said "not now" to isn't offered again until the next one.
-        if (prefs.getString("skipped", null) == release.version) return null
-        return release
-    }
+    suspend fun checkIfDue(context: Context): Release? = null
 
     fun skip(context: Context, version: String) =
         context.getSharedPreferences("updates", Context.MODE_PRIVATE).edit { putString("skipped", version) }
@@ -230,15 +189,7 @@ object UpdateCheck {
     /** Background checks, twice a day while automatic checks are on. */
     fun schedule(context: Context) {
         val work = runCatching { WorkManager.getInstance(context) }.getOrNull() ?: return
-        if (!com.opentune.data.settings.AppSettings.ui.value.checkForUpdates) {
-            work.cancelUniqueWork(WORK)
-            return
-        }
-        val request = PeriodicWorkRequestBuilder<Worker>(12, TimeUnit.HOURS)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setInitialDelay(2, TimeUnit.HOURS)
-            .build()
-        work.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, request)
+        work.cancelUniqueWork(WORK)
     }
 
     private const val WORK = "update-check"

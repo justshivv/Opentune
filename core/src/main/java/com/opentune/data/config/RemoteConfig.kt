@@ -26,9 +26,9 @@ data class AppConfig(
     val sections: List<RemoteSection> = RemoteConfigProtocol.sectionIds.map { RemoteSection(it) },
     val banners: List<RemoteBanner> = emptyList(), val playlists: List<RemotePlaylist> = emptyList(),
     val sources: List<RemoteSource>? = null,
-    val github: String = "https://github.com/justshivv/Opentune", val discord: String = "https://discord.gg/6udrCVh5n",
-    val web: String = "https://justshivv.github.io/Opentune/player/", val tv: String = "https://justshivv.github.io/Opentune/",
-    val timeoutMs: Long = 8000, val retries: Int = 2, val communityPrompts: Boolean = true,
+    val github: String = "", val discord: String = "",
+    val web: String = "", val tv: String = "",
+    val timeoutMs: Long = 8000, val retries: Int = 2, val communityPrompts: Boolean = false,
 ) {
     fun title(id: String, fallback: String) = sections.firstOrNull { it.id == id }?.title?.ifBlank { fallback } ?: fallback
 }
@@ -95,41 +95,12 @@ object RemoteConfigProtocol {
 
 /** Configuration is data, never executable code. Device verification has its own fixed trust policy. */
 object RemoteConfig {
-    const val ORIGIN = "https://addon-opentune.rethinknow.in"
+    const val ORIGIN = ""
     private val mutable = MutableStateFlow(AppConfig())
     val state = mutable.asStateFlow()
-    val current: AppConfig get() = mutable.value.takeIf { it.expiresAt > System.currentTimeMillis() } ?: AppConfig()
-    private var prefs: android.content.SharedPreferences? = null
-    private val mutex = Mutex()
-    private var lastAttempt = 0L
-    private val client by lazy { OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES).followRedirects(false).followSslRedirects(false).callTimeout(8, TimeUnit.SECONDS).build() }
+    val current: AppConfig get() = mutable.value
     fun init(context: Context) {
-        prefs = context.getSharedPreferences("remote_config", 0)
-        val p = prefs!!
-        runCatching { RemoteConfigProtocol.verify(p.getString("envelope", "")!!, p.getString("key", "")!!, p.getLong("revision", 0)) }.getOrNull()?.let { mutable.value = it }
+        mutable.value = AppConfig()
     }
-    private fun get(path: String): String = client.newCall(Request.Builder().url(ORIGIN + path).build()).execute().use { response ->
-        require(response.isSuccessful)
-        val source = requireNotNull(response.body).source(); source.request(100_001); require(source.buffer.size <= 100_000)
-        source.readUtf8()
-    }
-    suspend fun refresh(force: Boolean = false): Boolean = mutex.withLock {
-        val p = prefs ?: return@withLock false
-        if (mutable.value.expiresAt <= System.currentTimeMillis()) mutable.value = AppConfig()
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (!force && lastAttempt != 0L && now - lastAttempt < 5 * 60_000) return@withLock current.revision > 0
-        lastAttempt = now
-        withContext(Dispatchers.IO) {
-            try {
-                // Bootstrap over the fixed HTTPS origin, then pin the signing key in app storage.
-                // A later key change is refused; restore control.sqlite when moving servers.
-                val key = p.getString("key", null) ?: JSONObject(get("/v1/app-config/key")).getString("publicKey")
-                val envelope = get("/v1/app-config")
-                val config = RemoteConfigProtocol.verify(envelope, key, p.getLong("revision", 0))
-                p.edit().putString("key", key).putString("envelope", envelope).putLong("revision", config.revision).apply()
-                mutable.value = config; true
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { false }
-        }
-    }
+    suspend fun refresh(force: Boolean = false): Boolean = false
 }

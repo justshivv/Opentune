@@ -39,7 +39,6 @@ object Core {
             }
         })
         AppSettings.init(app)
-        com.opentune.data.config.RemoteConfig.init(app)
         com.opentune.data.addons.AddonStore.init(app)
         com.opentune.data.addons.AddonOutput.init(app)
         com.opentune.data.addons.AddonStore.onChanged = com.opentune.data.lossless.ExternalStreams::retryLookups
@@ -64,10 +63,6 @@ object Core {
         if (phone) {
             com.opentune.data.addons.AddonRefreshWorker.schedule(app)
             com.opentune.data.releases.NewReleases.init(app)
-            com.opentune.data.UpdateCheck.init(app)
-            com.opentune.data.UpdateLock.init(app)
-            com.opentune.data.UpdateCheck.schedule(app)
-            com.opentune.data.Usage.init(app)
         }
         // Spotify sign-in is gone; drop any tokens an earlier version kept.
         app.deleteSharedPreferences("spotify")
