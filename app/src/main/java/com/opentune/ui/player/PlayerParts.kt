@@ -100,6 +100,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -939,6 +942,14 @@ internal fun SeekTaps(
     scale: Float,
     modifier: Modifier,
     /**
+     * Where the picture tapped is, in the window, when it's smaller than the taps' area (the music
+     * video's box inside the square the cover takes): the taps and their ripple stay inside it.
+     * Null: the whole area, rounded at 28dp.
+     */
+    area: (() -> androidx.compose.ui.geometry.Rect?)? = null,
+    /** [area]'s corners. */
+    areaCorner: androidx.compose.ui.unit.Dp = 28.dp,
+    /**
      * What the taps go round. Wrapped, not covered: a layer laid over a cover took its
      * touches, so the swipes under it (next song, up to lyrics and the queue) never saw them.
      */
@@ -955,10 +966,18 @@ internal fun SeekTaps(
     // or it kept the song's length from when the player opened (0 then, or the last song's),
     // and every jump was clamped to the start.
     val seekBy by androidx.compose.runtime.rememberUpdatedState(onSeekBy)
+    val areaNow by androidx.compose.runtime.rememberUpdatedState(area)
+    // Its own place in the window, to read [area] in its own coordinates.
+    val origin = remember { arrayOf(Offset.Zero) }
+    var boxSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    fun local(): androidx.compose.ui.geometry.Rect? = areaNow?.invoke()?.translate(-origin[0])
     Box(
-        modifier.pointerInput(Unit) {
+        modifier.onGloballyPositioned { origin[0] = it.boundsInRoot().topLeft; boxSize = it.size }.pointerInput(Unit) {
             detectTapGestures(onDoubleTap = { o ->
-                val s = if (o.x < size.width / 2f) -1 else 1
+                val inside = local()
+                // Off the picture (the empty band above or below a wide video): not a seek.
+                if (inside != null && !inside.contains(o)) return@detectTapGestures
+                val s = if (o.x < (inside?.center?.x ?: (size.width / 2f))) -1 else 1
                 val now = android.os.SystemClock.uptimeMillis()
                 total = if (s == side && now - lastTap < 1_200) total + 10 else 10
                 side = s
@@ -977,13 +996,19 @@ internal fun SeekTaps(
         content()
         val p = ripple.value
         if (p < 1f && side != 0) {
-            val shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)
-            Canvas(Modifier.matchParentSize().graphicsLayer { scaleX = scale; scaleY = scale; clip = true; this.shape = shape }) {
-                // Only the half that was tapped.
-                val left = if (side < 0) 0f else size.width / 2f
-                clipRect(left = left, right = left + size.width / 2f) {
-                    drawRect(Color.Black.copy(alpha = 0.18f * (1f - p)))
-                    drawCircle(Color.White.copy(alpha = 0.28f * (1f - p)), size.width * 0.75f * p, at)
+            val inside = local()
+            Canvas(Modifier.matchParentSize().graphicsLayer { scaleX = scale; scaleY = scale }) {
+                val r = inside ?: androidx.compose.ui.geometry.Rect(Offset.Zero, size)
+                val corner = (if (inside != null) areaCorner else 28.dp).toPx()
+                clipPath(androidx.compose.ui.graphics.Path().apply {
+                    addRoundRect(androidx.compose.ui.geometry.RoundRect(r, androidx.compose.ui.geometry.CornerRadius(corner)))
+                }) {
+                    // Only the half that was tapped.
+                    val left = if (side < 0) r.left else r.center.x
+                    clipRect(left = left, top = r.top, right = left + r.width / 2f, bottom = r.bottom) {
+                        drawRect(Color.Black.copy(alpha = 0.18f * (1f - p)))
+                        drawCircle(Color.White.copy(alpha = 0.28f * (1f - p)), r.width * 0.75f * p, at)
+                    }
                 }
             }
             val label = if (side < 0) "« $total s" else "$total s »"
@@ -995,7 +1020,14 @@ internal fun SeekTaps(
                 modifier = Modifier
                     .align(if (side < 0) Alignment.CenterStart else Alignment.CenterEnd)
                     .padding(horizontal = 36.dp)
-                    .graphicsLayer { translationX = side * 10.dp.toPx() * p },
+                    .graphicsLayer {
+                        translationX = side * 10.dp.toPx() * p
+                        // Level with the picture's middle and in from its side, when it's smaller than the area.
+                        inside?.let { a ->
+                            translationX += if (side < 0) a.left else a.right - boxSize.width
+                            translationY = a.center.y - boxSize.height / 2f
+                        }
+                    },
             )
         }
     }

@@ -260,6 +260,52 @@ class VideoBoxTest {
         assertEquals(listOf(92_000L + 10_000L), seeks)
     }
 
+    // The seek's ripple used to cover the whole square the cover takes: a dark panel stood out
+    // above and below a wide video's box.
+    @Test fun aDoubleTapOnTheVideoShadesOnlyTheVideo() {
+        val seeks = mutableListOf<Long>()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            OpenTuneTheme(ThemeSettings()) {
+                PlayerLayout(
+                    state(), position = { 92_000 }, buffered = { 140_000 },
+                    actions = PlayerActions({}, {}, {}, {}, {}, { seeks += it }, {}, {}, {}),
+                    videoSurface = picture(frame()),
+                    videoPage = VideoPage(boxPicture(frame()), aspect = 16f / 9f),
+                )
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_500)
+        val box = compose.onNodeWithTag("video-cover-box").getBoundsInRoot()
+        val density = compose.activity.resources.displayMetrics.density
+        // On the right half of the square, 30dp above the box: empty space, not picture.
+        val probeX = ((box.left.value + (box.right.value - box.left.value) * 0.8f) * density).toInt()
+        val above = ((box.top.value - 30f) * density).toInt()
+        val inside = (((box.top.value + box.bottom.value) / 2f) * density).toInt()
+        val before = capture()
+        compose.onRoot().performTouchInput { doubleClick(Offset(probeX.toFloat(), inside.toFloat())) }
+        compose.mainClock.advanceTimeBy(60)
+        val after = capture()
+        assertEquals(listOf(92_000L + 10_000L), seeks)
+        fun lum(c: Int) = android.graphics.Color.red(c) + android.graphics.Color.green(c) + android.graphics.Color.blue(c)
+        // Above the box: as it was.
+        assertEquals("above the video", lum(before.getPixel(probeX, above)).toFloat(), lum(after.getPixel(probeX, above)).toFloat(), 6f)
+        // On the picture itself: the ripple shows.
+        assertTrue("on the video", lum(after.getPixel(probeX - (20 * density).toInt(), inside)) != lum(before.getPixel(probeX - (20 * density).toInt(), inside)))
+        // A double tap in the empty band above the picture isn't a seek.
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onRoot().performTouchInput { doubleClick(Offset(probeX.toFloat(), above.toFloat())) }
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(1, seeks.size)
+    }
+
+    private fun capture(): Bitmap {
+        val view = compose.activity.window.decorView
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { view.draw(android.graphics.Canvas(bitmap)) }
+        return bitmap
+    }
+
     @Test fun noButtonWhereThePhoneDoesNotAllowIt() {
         show(state(), pip = null)
         compose.onNodeWithTag("video-pip-button").assertDoesNotExist()

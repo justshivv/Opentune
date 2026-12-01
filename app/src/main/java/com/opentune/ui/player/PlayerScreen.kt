@@ -1738,7 +1738,12 @@ fun PlayerLayout(
                                                 picture = boxPicture,
                                             )
                                         }
-                                        if (state.ui.doubleTapSeek && videoBox) SeekTaps(seekBy, 1f, Modifier.matchParentSize()) { videoPane() } else videoPane()
+                                        if (state.ui.doubleTapSeek && videoBox) SeekTaps(
+                                            seekBy, 1f, Modifier.matchParentSize(),
+                                            // The video's box, shorter than the square the cover takes.
+                                            area = { videoBoxAt[0] },
+                                            areaCorner = videoBoxCorner(fullStyle, state.ui.coverCornerDp.dp),
+                                        ) { videoPane() } else videoPane()
                                     }
                                 }
                                 if (state.videoAvailable) {
