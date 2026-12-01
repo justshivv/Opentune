@@ -93,6 +93,63 @@ class TelegramEnricherTest {
         assertFalse(store.track("u5")!!.tagsRead)
     }
 
+    /** A file whose tags name the song but carry no picture. */
+    private val bareTags = TagReader { media ->
+        media.readAt(0, ByteArray(1024), 0, 1024)
+        EmbeddedTags(TrackInfo(title = "One Love", artist = "Shubh", durationMs = 160_000), null)
+    }
+
+    @Test fun aSongWithNoPictureGetsTheCoverItsNameAndLengthMatch() = runBlocking {
+        post(thumb = false)
+        val asked = mutableListOf<Pair<String, Long>>()
+        val e = TelegramEnricher(
+            client, store, files, reader, bareTags, artDir, saving = { false },
+            coversOn = { true },
+            findCover = { song, ms -> asked += "${song.artist} - ${song.title}" to ms; TelegramEnricher.CoverMatch("https://covers.example/one-love.jpg", answered = true) },
+        )
+        e.run()
+        val t = store.track("u5")!!
+        // Asked with the tags' name and length, not the file's.
+        assertEquals(listOf("Shubh - One Love" to 160_000L), asked)
+        assertEquals("https://covers.example/one-love.jpg", t.art)
+        assertEquals("https://covers.example/one-love.jpg", t.toSong().thumbnailUrl)
+        // Asked once.
+        e.run()
+        assertEquals(1, asked.size)
+    }
+
+    @Test fun anUnansweredLookupIsTriedAgainAndAPictureInTheFileIsNeverReplaced() = runBlocking {
+        post(thumb = false)
+        var answered = false
+        var asks = 0
+        val e = TelegramEnricher(
+            client, store, files, reader, bareTags, artDir, saving = { false },
+            coversOn = { true },
+            findCover = { _, _ -> asks++; TelegramEnricher.CoverMatch(null, answered) },
+        )
+        e.run()
+        assertFalse(store.track("u5")!!.coverLooked)
+        answered = true
+        e.run()
+        assertTrue(store.track("u5")!!.coverLooked)
+        assertNull(store.track("u5")!!.art)
+        assertEquals(2, asks)
+
+        // The file's own picture: no lookup at all.
+        val other = TelegramEnricher(client, store, files, reader, tags, tmp.newFolder("art3"), saving = { false },
+            coversOn = { true }, findCover = { _, _ -> fail("a song with a picture isn't looked up"); TelegramEnricher.CoverMatch(null, true) })
+        store.updateTrack("u5") { it.copy(tagsRead = false, coverLooked = false) }
+        other.run()
+        assertTrue(store.track("u5")!!.art!!.endsWith("-p.img"))
+    }
+
+    @Test fun withAlbumCoversOffNothingIsLookedUp() = runBlocking {
+        post(thumb = false)
+        TelegramEnricher(client, store, files, reader, bareTags, artDir, saving = { false },
+            coversOn = { false }, findCover = { _, _ -> fail("covers are off"); TelegramEnricher.CoverMatch(null, true) }).run()
+        assertNull(store.track("u5")!!.art)
+    }
+
     @Test fun aReaderThatWouldReadTheWholeFileIsStopped() {
         client.addFile(9, "u9", bytes)
         val media = TelegramRangeMedia(client, reader, 9, bytes.size.toLong(), budget = 512 * 1024)

@@ -110,7 +110,14 @@ object Telegram {
         val f = TelegramFiles(client, s, gone)
         val r = TelegramFileReader(client)
         val sync = TelegramSync(client, s, onGone = gone)
-        val e = TelegramEnricher(client, s, f, r, PlatformTagReader, artDir(), saving = DataPolicy::saving, playing = inUse::isOpen)
+        val e = TelegramEnricher(
+            client, s, f, r, PlatformTagReader, artDir(), saving = DataPolicy::saving, playing = inUse::isOpen,
+            coversOn = { com.opentune.data.settings.AppSettings.ui.value.albumCovers },
+            findCover = { song, ms ->
+                val url = com.opentune.data.covers.AlbumCovers.coverFor(song, ms)
+                TelegramEnricher.CoverMatch(url, answered = url != null || com.opentune.data.covers.AlbumCovers.answered(song))
+            },
+        )
         files = f; reader = r; syncer = sync; enricher = e
         cache = TelegramCache(client, s, inUse)
         running?.cancel()

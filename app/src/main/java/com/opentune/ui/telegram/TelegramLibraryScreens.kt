@@ -87,8 +87,8 @@ fun TelegramLibraryScreen(contentPadding: PaddingValues, actions: SongActions, n
         }
         item {
             val line = listOfNotNull(
-                Tr.f("{0} songs", tracks.size),
-                library.sources.size.takeIf { it > 0 }?.let { Tr.f("from {0} chats", it) },
+                com.opentune.ui.library.songCount(tracks.size),
+                library.sources.size.takeIf { it > 0 }?.let { if (it == 1) Tr.t("from 1 chat") else Tr.f("from {0} chats", it) },
                 syncing?.let { Tr.f("reading {0}…", it.chat) },
                 if (state !is TelegramState.Ready) Tr.t("not connected") else null,
             ).joinToString(" · ")
@@ -160,7 +160,7 @@ fun TelegramAlbumScreen(id: String, contentPadding: PaddingValues, actions: Song
                 Column(Modifier.padding(start = 16.dp)) {
                     Text(album.artist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.clickable { TelegramLibraryView.artists(library.tracks).firstOrNull { it.name == album.artist }?.let { nav.artist(it.id) } })
-                    Text(listOfNotNull(album.year?.toString(), Tr.f("{0} songs", album.songs.size)).joinToString(" · "),
+                    Text(listOfNotNull(album.year?.toString(), com.opentune.ui.library.songCount(album.songs.size)).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -224,6 +224,6 @@ private fun AlbumShelf(title: String, albums: List<TgAlbum>, nav: TelegramNav) {
 @Composable
 private fun ArtistShelf(title: String, artists: List<TgArtist>, nav: TelegramNav) {
     Shelf(title = title, items = artists) { a ->
-        ItemCard(a.name, Tr.f("{0} songs", a.songs.size), a.art, BrowseType.ARTIST, onClick = { nav.artist(a.id) })
+        ItemCard(a.name, com.opentune.ui.library.songCount(a.songs.size), a.art, BrowseType.ARTIST, onClick = { nav.artist(a.id) })
     }
 }

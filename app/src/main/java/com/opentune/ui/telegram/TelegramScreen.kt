@@ -347,7 +347,7 @@ private fun SourcesSection(onPickChats: () -> Unit, onOpenLibrary: () -> Unit) {
         val count = library.tracks.count { t -> t.refs.any { it.chatId == source.chatId } }
         val skipped = source.skipped.values.sum()
         val status = listOfNotNull(
-            Tr.f("{0} songs", count),
+            com.opentune.ui.library.songCount(count),
             if (!source.scanned) Tr.t("not read to the end yet") else null,
             if (skipped > 0) Tr.f("{0} skipped ({1}): NepTune can't play these formats", skipped, source.skipped.keys.sorted().joinToString(", ")) else null,
         ).joinToString(" · ")
@@ -367,7 +367,7 @@ private fun SourcesSection(onPickChats: () -> Unit, onOpenLibrary: () -> Unit) {
     }
     NavRow("Choose chats", onPickChats, summary = "Saved Messages, private chats, groups and channels you're in", icon = ImageVector.vectorResource(AppIcons.Chat))
     if (library.sources.isNotEmpty()) {
-        NavRow("Open your Telegram library", onOpenLibrary, summary = Tr.f("{0} songs", library.tracks.size), icon = ImageVector.vectorResource(AppIcons.LibraryMusic))
+        NavRow("Open your Telegram library", onOpenLibrary, summary = com.opentune.ui.library.songCount(library.tracks.size), icon = ImageVector.vectorResource(AppIcons.LibraryMusic))
         NavRow("Sync now", { Telegram.syncInBackground() }, summary = "Looks for music added since the last sync", icon = ImageVector.vectorResource(AppIcons.Sync), busy = syncing != null)
         NavRow("Check every chat again", { Telegram.syncInBackground(full = true) }, summary = "Reads each chat to the end and drops songs no longer there",
             icon = ImageVector.vectorResource(AppIcons.Refresh), busy = syncing != null)

@@ -26,14 +26,24 @@ class TelegramEnricher(
     private val saving: () -> Boolean,
     /** Songs the player has open: their file is being streamed, so their tags wait for the next run. */
     private val playing: (String) -> Boolean = { false },
+    /** Whether covers are looked up for songs without a picture (the Album covers setting). */
+    private val coversOn: () -> Boolean = { false },
+    /** Looks up a cover for a song by its name and length in ms. */
+    private val findCover: suspend (com.opentune.data.model.Song, Long) -> CoverMatch = { _, _ -> CoverMatch(null, answered = false) },
 ) {
     data class Progress(val done: Int, val total: Int)
+
+    /** A cover lookup's result: [answered] when every catalogue replied, so a miss is final. */
+    data class CoverMatch(val url: String?, val answered: Boolean)
 
     private val _progress = MutableStateFlow<Progress?>(null)
     val progress: StateFlow<Progress?> = _progress.asStateFlow()
     private val running = Mutex()
 
-    fun wants(t: TgTrack) = !t.tagsRead || t.thumbnailPending
+    fun wants(t: TgTrack) = !t.tagsRead || t.thumbnailPending || wantsCover(t)
+
+    /** No picture in the file or from Telegram, and the catalogues not yet asked. */
+    private fun wantsCover(t: TgTrack) = coversOn() && !t.coverLooked && t.art == null && !t.thumbnailPending
 
     suspend fun run() = running.withLock {
         val todo = store.tracks.filter(::wants)
@@ -80,6 +90,16 @@ class TelegramEnricher(
                 runCatching { artFile(track.uniqueId, "p").apply { parentFile?.mkdirs() }.also { it.writeBytes(bytes) } }.getOrNull()
             }
             store.updateTrack(track.uniqueId) { it.copy(tagsRead = true, tags = found?.info, tagArt = picture?.toUriString() ?: it.tagArt) }
+        }
+        // Matched after the tags, which usually name the song better than the file does.
+        store.track(track.uniqueId)?.takeIf(::wantsCover)?.let { t ->
+            val length = t.info.durationMs
+            val match = runCatching { findCover(t.toSong(), length) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrNull()
+            // Without a length only MusicBrainz is asked; the player asks again with the real one.
+            val settled = match?.url != null || match?.answered == true || (match != null && length <= 0)
+            if (settled) store.updateTrack(t.uniqueId) { it.copy(coverLooked = true, matchedArt = match?.url ?: it.matchedArt) }
         }
         ok
     }

@@ -93,6 +93,9 @@ object AlbumCovers {
         return listOf(primaryArtist(cleaned.artist), cleaned.title, song.albumName.orEmpty()).joinToString("|") { it.lowercase(Locale.ROOT) }
     }
 
+    /** Whether [song] was looked up and every catalogue answered (a cover or a firm "none"). */
+    fun answered(song: Song): Boolean = wants(song) && cache.containsKey(keyOf(song))
+
     /** A previously resolved cover, ready before the player displays anything. */
     fun cached(song: Song): String? = if (wants(song)) cache[keyOf(song)]?.ifEmpty { null } else null
 

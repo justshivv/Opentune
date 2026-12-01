@@ -41,11 +41,15 @@ data class TgTrack(
     /** Telegram's thumbnail and the file's own picture, as file:// uris of copies the app keeps. */
     val thumbArt: String? = null,
     val tagArt: String? = null,
+    /** A cover found by matching the song's title, artist and length (Apple, Deezer, MusicBrainz), for songs with neither picture. */
+    val matchedArt: String? = null,
+    /** The catalogues gave a full answer for it, cover or not, so it isn't asked again. */
+    val coverLooked: Boolean = false,
     /** When the first copy was posted, in epoch seconds: Recently added sorts by it. */
     val addedAt: Long = 0,
 ) {
     @Transient val info: TrackInfo = TelegramMetadata.merge(telegram, tags, fileName)
-    val art: String? get() = TelegramMetadata.art(tagArt, thumbArt)
+    val art: String? get() = TelegramMetadata.art(tagArt, thumbArt) ?: matchedArt
     val songId: String get() = TelegramStore.PREFIX + uniqueId
 
     fun toSong(): Song = Song(
