@@ -109,9 +109,9 @@ internal fun sameArtist(one: String, other: String): Boolean {
  * A name without the marks its letters wear, so the same name spelled with and
  * without them — "Beyoncé" and "Beyonce", "Björk" and "Bjork" — reads as one.
  * Only the marks go: a letter of its own still makes another name, which is
- * what keeps "REMONES" off "Ramones".
+ * what keeps "REMONES" off "Ramones". A play's key reads its song the same way.
  */
-private fun unaccented(name: String): String =
+internal fun unaccented(name: String): String =
     Normalizer.normalize(name, Normalizer.Form.NFD)
         .filterNot { Character.getType(it) == Character.NON_SPACING_MARK.toInt() }
 

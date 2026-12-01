@@ -4,6 +4,7 @@ import android.content.Context
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.library.actWords
 import com.opentune.data.library.songTitle
+import com.opentune.data.library.unaccented
 import com.opentune.data.model.Song
 import com.opentune.data.model.durationMillis
 import java.io.File
@@ -51,9 +52,14 @@ data class PlayRecord(
  */
 private data class PlayKey(val playedAt: Long, val song: String)
 
-/** A song as imports read it: its name without the bracketed asides, and its act's words. */
+/**
+ * A song as imports read it: its name without the bracketed asides, and its act's
+ * words, both without the marks their letters wear. One import can write a song
+ * "Beyoncé" and the next "Beyonce" — whoever the search answered with — and
+ * that is one play at one moment, not two.
+ */
 private fun playKey(r: PlayRecord): PlayKey =
-    PlayKey(r.playedAt, songTitle(r.title) + "\u0000" + actWords(r.artist).joinToString(" "))
+    PlayKey(r.playedAt, unaccented(songTitle(r.title)) + "\u0000" + unaccented(actWords(r.artist).joinToString(" ")))
 
 data class TopEntry(val key: String, val title: String, val subtitle: String, val thumbnailUrl: String?, val plays: Int, val listenedMs: Long, val song: Song?)
 

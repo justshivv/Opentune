@@ -36,6 +36,22 @@ class PlayDedupeTest {
         assertEquals("real", History.records.value.single().videoId)
     }
 
+    /**
+     * The two halves of the key are read without the marks their letters wear:
+     * one import writes a song as the search spelled it and the next writes the
+     * other spelling, and both are the same play at the same moment.
+     */
+    @Test
+    fun oneMomentWrittenWithAndWithoutItsMarksIsOnePlay() {
+        History.clear()
+        assertEquals(1, History.addImported(listOf(play("first", "Halo", "Beyonce"))))
+        assertEquals(0, History.addImported(listOf(play("second", "Halo", "Beyoncé"))))
+        // And the title wears them the other way round.
+        assertEquals(1, History.addImported(listOf(play("third", "Jóga", "Björk"))))
+        assertEquals(0, History.addImported(listOf(play("fourth", "Joga", "Bjork"))))
+        assertEquals(2, History.records.value.size)
+    }
+
     @Test
     fun aSongHeardTwiceKeepsBothPlays() {
         History.clear()
