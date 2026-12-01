@@ -9,6 +9,7 @@ import com.opentune.data.model.LikeStatus
 import com.opentune.data.model.PlaylistPrivacy
 import com.opentune.data.model.Song
 import java.io.File
+import java.text.Normalizer
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -95,11 +96,24 @@ internal fun sameArtist(one: String, other: String): Boolean {
     // left over on the longer one may be an article or a second singer, never
     // anything else the name adds on its own — "Made famous by Black eyed peas"
     // says it is copying the peas, so it is some other act however it reads.
-    val mine = actParts(one)
-    val theirs = actParts(other)
+    // The marks a letter wears are not part of the name it spells: "Beyoncé"
+    // and "Beyonce" are one act's name written twice, so the words are
+    // compared without them.
+    val mine = actParts(one).map(::unaccented)
+    val theirs = actParts(other).map(::unaccented)
     if (mine.isEmpty() || theirs.isEmpty()) return false
     return mine.any { it in theirs } || aLetterOrTwoLeftOut(mine, theirs)
 }
+
+/**
+ * A name without the marks its letters wear, so the same name spelled with and
+ * without them — "Beyoncé" and "Beyonce", "Björk" and "Bjork" — reads as one.
+ * Only the marks go: a letter of its own still makes another name, which is
+ * what keeps "REMONES" off "Ramones".
+ */
+private fun unaccented(name: String): String =
+    Normalizer.normalize(name, Normalizer.Form.NFD)
+        .filterNot { Character.getType(it) == Character.NON_SPACING_MARK.toInt() }
 
 /**
  * True when one name is the other with a letter or two left out, as "pnk" is
