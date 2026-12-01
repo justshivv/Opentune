@@ -36,6 +36,19 @@ class AmazonMusicCoverTest {
     }
 
     @Test
+    fun aNameWrittenWithoutItsMarksIsTheSameAct() {
+        // One service writes the marks a name's letters wear and the other leaves
+        // them off, far more often than they disagree over a letter. The marks
+        // aren't part of the name, so the plays are still the artist's own, and
+        // that holds whichever side is the one missing them.
+        assertTrue(kept("Halo", "Beyoncé", "Halo", "Beyonce"))
+        assertTrue(kept("Halo", "Beyonce", "Halo", "Beyoncé"))
+        assertTrue(kept("Jóga", "Björk", "Jóga", "Bjork"))
+        // A letter of its own is still another name, marks or no marks.
+        assertFalse(kept("Blitzkrieg Bop", "Ramones", "Blitzkrieg Bop", "REMONES"))
+    }
+
+    @Test
     fun aCoverOrAKaraokeTakeByAnotherActIsPassedOver() {
         assertFalse(kept("Break Free", "Ariana Grande", "Break Free", "NYE Party Band"))
         assertFalse(kept("Umbrella", "Rihanna", "Umbrella", "The Gem Singers"))
