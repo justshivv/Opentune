@@ -61,8 +61,11 @@ internal fun sameArtist(one: String, other: String): Boolean {
     // left over on the longer one may be an article or a second singer, never
     // anything else the name adds on its own — "Made famous by Black eyed peas"
     // says it is copying the peas, so it is some other act however it reads.
-    val mine = actParts(one)
-    val theirs = actParts(other)
+    // The marks a letter wears are not part of the name it spells: "Beyoncé"
+    // and "Beyonce" are one act's name written twice, so the words are
+    // compared without them.
+    val mine = actParts(one).map(::unaccented)
+    val theirs = actParts(other).map(::unaccented)
     if (mine.isEmpty() || theirs.isEmpty()) return false
     return mine.any { it in theirs } || aLetterOrTwoLeftOut(mine, theirs)
 }
