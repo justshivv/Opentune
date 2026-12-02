@@ -208,7 +208,7 @@ internal fun PageRoundButton(
 
 /**
  * A bare 20dp icon that a soft disc comes up behind under the pointer, the icon brightening to
- * the text colour; [lit] keeps it bright (a liked heart).
+ * the text colour; [lit] keeps it in the accent (a liked heart).
  */
 @Composable
 internal fun PageIconButton(
@@ -224,7 +224,7 @@ internal fun PageIconButton(
     val hovered by source.collectIsHoveredAsState()
     val focused by source.collectIsFocusedAsState()
     val on = hovered || focused
-    val ink by animateColorAsState(if (on || lit) PageInk.text else PageInk.grey, tween(PAGE_HOVER_MS), label = "icon ink")
+    val ink by animateColorAsState(if (lit) keyColour() else if (on) PageInk.text else PageInk.grey, tween(PAGE_HOVER_MS), label = "icon ink")
     val fill by animateColorAsState(if (on) PageInk.hover else PageInk.hover.copy(alpha = 0f), tween(PAGE_HOVER_MS), label = "icon fill")
     Box(
         modifier.pressScale(source).size(size).clip(CircleShape).background(fill)

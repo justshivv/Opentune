@@ -902,11 +902,12 @@ private fun ChromeLcd(song: Song?, onOpenPlayer: () -> Unit, modifier: Modifier)
             }
             // A new song's names come in with a short fade and a rise of a few pixels.
             val rise = with(LocalDensity.current) { 6.dp.toPx() }.toInt()
-            AnimatedContent(
+            // Too small a box for its names keeps its cover alone, with the line under it.
+            if (maxWidth >= 150.dp) AnimatedContent(
                 song.videoId,
                 transitionSpec = {
                     if (ui.reduceAnimation) fadeIn(tween(120)) togetherWith fadeOut(tween(90))
-                    else (fadeIn(tween(280, easing = Motion.Emphasized)) + slideInVertically(tween(280, easing = Motion.Emphasized)) { rise }) togetherWith fadeOut(tween(100))
+                    else (fadeIn(tween(Timing.PAGE, easing = Timing.EaseOut)) + slideInVertically(tween(Timing.PAGE, easing = Timing.EaseOut)) { rise }) togetherWith fadeOut(tween(100))
                 },
                 contentAlignment = Alignment.Center,
                 label = "bar names",

@@ -505,7 +505,7 @@ internal fun CollectionLayout(
     BoxWithConstraints(Modifier.fillMaxSize().background(base)) {
         // A wash of the cover's colour behind the head, as the web's .ot-wash: strongest at the top
         // left behind the cover, easing into the page's own colour by the first rows.
-        val strength = if (darkTheme()) 0.38f else 0.2f
+        val strength = if (darkTheme()) 0.26f else 0.14f
         Box(
             Modifier.fillMaxWidth().height(640.dp)
                 .background(Brush.verticalGradient(0f to tint(accent, base, strength), 0.55f to tint(accent, base, strength * 0.45f), 1f to base))
