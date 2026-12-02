@@ -20,4 +20,11 @@ object PlaybackHooks {
      * closed, and so the media controls showing that device (the watch's).
      */
     @Volatile var keepRemote = false
+    /**
+     * Loads the covers the media session shows (notification, lock screen, car). Unset, Media3's
+     * own loader is used, which keeps no copy on disk and fetches a song's cover again each time
+     * it starts; the phone app sets one that reads through its image cache.
+     */
+    @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+    @Volatile var sessionArtwork: ((Context) -> androidx.media3.common.util.BitmapLoader)? = null
 }

@@ -51,6 +51,8 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
             com.opentune.widget.NowPlayingWidget.refresh(context, player)
             com.opentune.lyrics.LyricsOutside.onPlayer(player)
         }
+        // The notification's covers through the app's image cache, shared with the player's.
+        com.opentune.playback.PlaybackHooks.sessionArtwork = { SessionArtwork(it) }
         com.opentune.data.AppHooks.onPlayerStopped = { context ->
             com.opentune.widget.NowPlayingWidget.stopped(context)
             com.opentune.lyrics.LyricsOutside.onPlayer(null)

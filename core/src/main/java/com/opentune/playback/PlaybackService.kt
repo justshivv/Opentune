@@ -853,6 +853,7 @@ class PlaybackService : MediaLibraryService() {
 
         mediaSession = MediaLibrarySession.Builder(this, FadingSessionPlayer(player, fades) { mediaSession?.controllerForCurrentRequest != null }, sessionCallback)
             .setSessionActivity(sessionActivity)
+            .apply { PlaybackHooks.sessionArtwork?.let { setBitmapLoader(it(this@PlaybackService)) } }
             .build()
         // Another of the person's devices playing (Connect): the notification shows and controls that one.
         scope.launch { com.opentune.data.connect.Connect.controlling.collect { showRemote(it, sessionActivity) } }
@@ -1130,6 +1131,7 @@ class PlaybackService : MediaLibraryService() {
         if (session == null) {
             remoteSession = MediaSession.Builder(this, player)
                 .setId("connect")
+                .apply { PlaybackHooks.sessionArtwork?.let { setBitmapLoader(it(this@PlaybackService)) } }
                 .setSessionActivity(sessionActivity)
                 .setCallback(remoteCallback)
                 .setMediaButtonPreferences(remoteButtons(device))
