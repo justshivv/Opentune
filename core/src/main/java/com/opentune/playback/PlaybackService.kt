@@ -958,24 +958,46 @@ class PlaybackService : MediaLibraryService() {
         QueueTimeline.playedUser(tiers, player.currentMediaItemIndex).asReversed().forEach(player::removeMediaItem)
     }
 
-    /** Saves the queue every few seconds while it changes or plays. */
+    /**
+     * Saves the queue a few seconds after it changes, and the place of a song playing on once a
+     * minute (see [QueueStore.due]); the service saves it once more when it closes.
+     */
     private suspend fun keepQueueSaved(player: ExoPlayer) {
         var last: QueueStore.Saved? = null
-        while (true) {
-            delay(QUEUE_SAVE_MS)
-            if (player.mediaItemCount == 0) {
-                // The player was emptied — dismissed, or the queue cleared:
-                // forget the saved queue, or the next start brings it back.
-                if (last != null) {
-                    last = null
-                    withContext(Dispatchers.IO) { QueueStore.clear() }
-                }
-                continue
+        var touched = true
+        var savedAt = 0L
+        val watch = object : Player.Listener {
+            override fun onEvents(p: Player, events: Player.Events) {
+                if (events.containsAny(
+                        Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_POSITION_DISCONTINUITY,
+                        Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED,
+                    )
+                ) touched = true
             }
-            val saved = savedQueue(player)
-            if (saved == last) continue
-            last = saved
-            withContext(Dispatchers.IO) { QueueStore.save(saved) }
+        }
+        player.addListener(watch)
+        try {
+            while (true) {
+                delay(QUEUE_SAVE_MS)
+                if (!QueueStore.due(touched, player.isPlaying, SystemClock.elapsedRealtime() - savedAt)) continue
+                touched = false
+                savedAt = SystemClock.elapsedRealtime()
+                if (player.mediaItemCount == 0) {
+                    // The player was emptied — dismissed, or the queue cleared:
+                    // forget the saved queue, or the next start brings it back.
+                    if (last != null) {
+                        last = null
+                        withContext(Dispatchers.IO) { QueueStore.clear() }
+                    }
+                    continue
+                }
+                val saved = savedQueue(player)
+                if (saved == last) continue
+                last = saved
+                withContext(Dispatchers.IO) { QueueStore.save(saved) }
+            }
+        } finally {
+            player.removeListener(watch)
         }
     }
 

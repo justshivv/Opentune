@@ -50,4 +50,40 @@ class QueueStoreTest {
         assertEquals(QueueTier.USER, kept.tiers!![kept.index + 1])
         assertEquals("id301", kept.songs[kept.index + 1].videoId)
     }
+
+    /** Saves over [minutes] of a song playing on untouched, checked every [checkMs] as the service does. */
+    private fun savesWhilePlaying(minutes: Int, checkMs: Long = 5_000L, touchedAt: Set<Long> = emptySet()): Int {
+        var saves = 0
+        var savedAt = -1_000_000L
+        var touched = false
+        var t = 0L
+        while (t < minutes * 60_000L) {
+            t += checkMs
+            if (t in touchedAt) touched = true
+            if (QueueStore.due(touched, playing = true, sinceSaveMs = t - savedAt)) {
+                saves++
+                touched = false
+                savedAt = t
+            }
+        }
+        return saves
+    }
+
+    @Test
+    fun aSongPlayingOnSavesItsPlaceOnceAMinute() {
+        // Before: every five-second check wrote the queue, 120 writes in ten minutes of music.
+        assertEquals(10, savesWhilePlaying(minutes = 10))
+    }
+
+    @Test
+    fun aChangeIsSavedAtTheNextCheck() {
+        // A skip or a seek half a minute after the last save is saved then, not a minute later.
+        assertEquals(1 + 1, savesWhilePlaying(minutes = 1, touchedAt = setOf(30_000L)))
+        assertEquals(true, QueueStore.due(touched = true, playing = false, sinceSaveMs = 5_000L))
+    }
+
+    @Test
+    fun aPausedQueueThatDoesNotChangeIsLeftAlone() {
+        assertEquals(false, QueueStore.due(touched = false, playing = false, sinceSaveMs = 3_600_000L))
+    }
 }

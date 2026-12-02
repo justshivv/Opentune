@@ -63,6 +63,19 @@ object QueueStore {
         )
     }
 
+    /**
+     * Whether the queue should be looked at and saved again on this check. [touched]: the songs,
+     * the song playing, shuffle, repeat or the place changed by a seek, a pause or a play since
+     * the last save; those are saved at the next check. A song simply playing on only moves its
+     * place, and that is saved every [PLAYING_PLACE_MS]: saved on every check, the whole queue
+     * was written to the phone's storage every few seconds for as long as music played.
+     */
+    fun due(touched: Boolean, playing: Boolean, sinceSaveMs: Long): Boolean =
+        touched || (playing && sinceSaveMs >= PLAYING_PLACE_MS)
+
+    /** While a song plays on with nothing else changing, how often its place is saved. */
+    const val PLAYING_PLACE_MS = 60_000L
+
     /** Forgets the saved queue: the next start opens with no player. */
     fun clear() {
         runCatching { file?.delete() }
