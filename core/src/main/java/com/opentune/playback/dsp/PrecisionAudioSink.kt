@@ -247,7 +247,7 @@ class PrecisionAudioSink(
                 }
             }
         }
-        if (!com.opentune.playback.AudioLevels.listening) return
+        if (!com.opentune.playback.AudioLevels.measuring) return
         val songUs = presentationTimeUs - levelsBaseUs
         com.opentune.playback.AudioLevels.measure(songUs, frames, channels, sampleRate) { i ->
             when (inputEncoding) {

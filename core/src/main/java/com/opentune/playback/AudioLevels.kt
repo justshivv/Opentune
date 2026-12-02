@@ -11,7 +11,7 @@ import kotlin.math.sqrt
  * song decoded in a burst (a download, a fast cache) reads exactly like one
  * that trickled in, and only the main player measures, so no other player's
  * decoding can poison what the screen reads. Nothing is measured unless
- * something is [listening].
+ * something is [listening] and the app is on screen ([measuring]).
  *
  * Positions are kept in microseconds, and a slice's start is carried in
  * floating point: at 44.1 kHz a slice is 23.219… ms, and stamping in whole
@@ -20,8 +20,16 @@ import kotlin.math.sqrt
  * read window, and the levels would read as silence from then on.
  */
 object AudioLevels {
-    /** Set while an effect is on screen; measuring costs nothing otherwise. */
+    /** Set while an effect that reads the levels is shown; measuring costs nothing otherwise. */
     @Volatile var listening = false
+
+    /**
+     * Whether the sink measures now: something [listening], and the app on screen. The player
+     * screen stays composed when the app goes to the background or the screen turns off, so its
+     * hold stays too; without the second check every sample of every song was still run through
+     * the filters on the audio thread for effects nobody could see.
+     */
+    val measuring: Boolean get() = listening && AppOnScreen.shown.value
 
     private var holders = 0
 
@@ -81,7 +89,7 @@ object AudioLevels {
      * the buffer starting at [startPositionUs] in the song.
      */
     inline fun measure(startPositionUs: Long, frames: Int, channels: Int, sampleRate: Int, sample: (Int) -> Float) {
-        if (!listening || channels <= 0 || sampleRate <= 0 || frames <= 0) return
+        if (!measuring || channels <= 0 || sampleRate <= 0 || frames <= 0) return
         begin(startPositionUs, sampleRate)
         // One-pole low-passes: about 150 Hz keeps the kick and the bass line;
         // about 1.5 kHz splits the snare and voice band from the hats above it.

@@ -54,6 +54,34 @@ class AudioLevelsTest {
         assertNull(AudioLevels.at(500L))
     }
 
+    @Test fun nothingIsMeasuredWhileTheAppIsOffScreen() {
+        // The player's effects keep their hold while the app is in the background (the screen
+        // stays composed); the audio thread must still skip the work then.
+        AudioLevels.hold()
+        AppOnScreen.shown.value = false
+        try {
+            assertTrue(AudioLevels.listening)
+            assertTrue(!AudioLevels.measuring)
+            tone(0L, 60.0, 0.8f, 1.0)
+            assertNull(AudioLevels.at(500L))
+            // Back on screen: measured again from the next sound.
+            AppOnScreen.shown.value = true
+            tone(1_000L, 60.0, 0.8f, 1.0)
+            assertNotNull(AudioLevels.at(1_500L))
+        } finally {
+            AppOnScreen.shown.value = true
+            AudioLevels.release()
+        }
+    }
+
+    @Test fun aReadOnTheSystemClockFindsNothing() {
+        // Levels are kept on the song's own clock: a read at System.nanoTime() (what the
+        // ambient lights did) is hours past any song, so it never found a level.
+        tone(0L, 60.0, 0.8f, 1.0)
+        assertNotNull(AudioLevels.at(500L))
+        assertNull(AudioLevels.at(System.nanoTime()))
+    }
+
     @Test fun aSeekForgetsWhatWasQueued() {
         tone(0L, 60.0, 0.8f, 1.0)
         AudioLevels.flush()

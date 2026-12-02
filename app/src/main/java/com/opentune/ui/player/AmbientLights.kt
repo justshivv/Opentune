@@ -5,7 +5,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -24,7 +23,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
-import com.opentune.playback.AudioLevels
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -32,9 +30,12 @@ import kotlin.math.sin
 /**
  * Soft light in the lower part of the player: a few wide glows in the
  * song's colours, drifting slowly on paths of their own so they meet, mix
- * and part again, fading upward into the gradient above. The music lifts
- * them a little; paused, they keep drifting, dimmer. [animate] false holds
- * them still.
+ * and part again, fading upward into the gradient above. Paused, they keep
+ * drifting, slower and dimmer. [animate] false holds them still.
+ *
+ * They don't read the music's levels: the lift they once took from them asked
+ * for the level at the system clock rather than the song's place, so it never
+ * found any, while the hold kept every sample measured on the audio thread.
  */
 @Composable
 fun AmbientLights(
@@ -51,10 +52,6 @@ fun AmbientLights(
         .mapIndexed { i, c -> animateColorAsState(c, tween(1_400), label = "glow$i") }
     // The system's "Remove animations" holds them still too, as the app's own Reduce animation does.
     val moving = animate && android.animation.ValueAnimator.areAnimatorsEnabled()
-    DisposableEffect(moving) {
-        if (moving) AudioLevels.hold()
-        onDispose { if (moving) AudioLevels.release() }
-    }
     // On a phone that can't keep up (Lite mode, or glass gone lighter), a dozen steps a second,
     // as the mesh backdrop takes them; and no blur where blur is turned down: the blur is worked
     // out again over the whole area on every step, the costliest part of the lights.
@@ -62,12 +59,10 @@ fun AmbientLights(
     val blurs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         !com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceBlur
     val time = remember { mutableFloatStateOf(0f) }
-    val swell = remember { mutableFloatStateOf(0f) }
     val bright = remember { mutableFloatStateOf(if (playing) 1f else 0.6f) }
     LaunchedEffect(moving, playing, smooth) {
         if (!moving) return@LaunchedEffect
         var last = 0L
-        var peak = 0.05f
         while (true) {
             if (!smooth) kotlinx.coroutines.delay(MESH_STEP_MS)
             withFrameNanos { now ->
@@ -76,11 +71,6 @@ fun AmbientLights(
                 // Slower while paused, as if the room went quiet.
                 time.floatValue += dt * if (playing) 1f else 0.4f
                 bright.floatValue += ((if (playing) 1f else 0.6f) - bright.floatValue) * (dt * 1.5f).coerceAtMost(1f)
-                val level = if (playing) AudioLevels.at(System.nanoTime())?.let { it.bass * 0.7f + it.level * 0.3f } ?: 0f else 0f
-                peak = maxOf(level, peak * (1f - dt * 0.3f)).coerceAtLeast(0.02f)
-                val target = (level / peak).coerceIn(0f, 1f)
-                // Heavily smoothed: the light breathes with the music, it doesn't flash.
-                swell.floatValue += (target - swell.floatValue) * (dt * if (target > swell.floatValue) 3f else 1.2f).coerceAtMost(1f)
             }
         }
     }
@@ -102,15 +92,14 @@ fun AmbientLights(
         val w = size.width
         val h = size.height
         val t = time.floatValue
-        val lift = 1f + 0.15f * swell.floatValue
         val light = bright.floatValue
         // A pale wash rising from the bottom edge, the way light pools at the foot of a sky.
         val wash = lerp(shown[1], Color.White, 0.35f)
         if (!field) drawRect(
             Brush.verticalGradient(
                 0f to wash.copy(alpha = 0f),
-                0.55f to wash.copy(alpha = 0.10f * light * lift),
-                1f to wash.copy(alpha = 0.38f * light * lift),
+                0.55f to wash.copy(alpha = 0.10f * light),
+                1f to wash.copy(alpha = 0.38f * light),
             ),
         )
         for (i in 0 until GLOWS) {
@@ -119,7 +108,7 @@ fun AmbientLights(
             val x = w * (path[0] + 0.24f * sin(t * path[2] + path[4]) + 0.1f * cos(t * path[3] * 1.7f + i))
             val rest = if (field) FIELD_Y[i] else path[1]
             val y = h * (rest + (if (field) 0.2f else 0.14f) * cos(t * path[3] + path[4]) + 0.05f * sin(t * path[2] * 1.3f + i * 2))
-            val r = w * (0.72f + 0.08f * sin(t * 0.21f + i)) * lift
+            val r = w * (0.72f + 0.08f * sin(t * 0.21f + i))
             val c = lerp(shown[i], Color.White, 0.15f)
             val a = ((if (field) 0.34f else 0.42f) * light).coerceIn(0f, 1f)
             // A falloff close to a bell curve, so no glow shows an edge.
