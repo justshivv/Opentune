@@ -1054,4 +1054,42 @@ internal object Glyph {
             "M12 17L12 21",
         )
     }
+
+    /** Lucide's pin: the mini player kept above other windows. */
+    val Pin: ImageVector by lazy {
+        outline(
+            "Pin",
+            "M12 17v5",
+            "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+        )
+    }
+
+    /** Lucide's pin, filled: kept on top. */
+    val PinFilled: ImageVector by lazy {
+        solid(
+            "PinFilled",
+            "M12 17v5",
+            "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+        )
+    }
+
+    /** Lucide's picture-in-picture-2 (its rect written as a path): the mini player. */
+    val PictureInPicture: ImageVector by lazy {
+        outline(
+            "PictureInPicture",
+            "M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4",
+            "M14 13h6a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z",
+        )
+    }
+
+    /** Lucide's shrink: back to the small strip. */
+    val Shrink: ImageVector by lazy {
+        outline(
+            "Shrink",
+            "m15 15 6 6m-6-6v4.8m0-4.8h4.8",
+            "M9 19.8V15m0 0H4.2M9 15l-6 6",
+            "M15 4.2V9m0 0h4.8M15 9l6-6",
+            "M9 4.2V9m0 0H4.2M9 9 3 3",
+        )
+    }
 }

@@ -31,25 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.automirrored.rounded.VolumeDown
-import androidx.compose.material.icons.automirrored.rounded.VolumeMute
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloseFullscreen
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -240,17 +221,17 @@ private fun MiniCompact(info: MiniInfo, pinned: Boolean, actions: MiniActions, a
                         MiniLike(info, idle, wash, small = true)
                         MiniVolume(info.volume, idle, wash, small = true)
                         MiniPin(pinned, actions.togglePin, idle, wash, small = true)
-                        MiniButton(Icons.AutoMirrored.Rounded.OpenInNew, "Back to NepTune", actions.backToApp, idle, wash, small = true)
-                        MiniButton(Icons.Rounded.Close, "Close the mini player", actions.close, idle, wash, small = true)
+                        MiniButton(Glyph.External, "Back to NepTune", actions.backToApp, idle, wash, small = true)
+                        MiniButton(Glyph.Close, "Close the mini player", actions.close, idle, wash, small = true)
                     }
                 }
             }
             Spacer(Modifier.width(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 val wash = ink.copy(alpha = 0.09f)
-                MiniButton(Icons.Rounded.SkipPrevious, "Previous", Player::previous, ink, wash, enabled = song != null, size = 34.dp, iconSize = 22.dp)
+                MiniButton(Glyph.Previous, "Previous", Player::previous, ink, wash, enabled = song != null, size = 34.dp, iconSize = 22.dp)
                 MiniPlay(info, fill = ink, glyph = MaterialTheme.colorScheme.surfaceContainer, size = 40.dp)
-                MiniButton(Icons.Rounded.SkipNext, "Next", Player::next, ink, wash, enabled = song != null, size = 34.dp, iconSize = 22.dp)
+                MiniButton(Glyph.Next, "Next", Player::next, ink, wash, enabled = song != null, size = 34.dp, iconSize = 22.dp)
             }
         }
         MiniLine(
@@ -271,7 +252,7 @@ private fun MiniArtwork(info: MiniInfo, pinned: Boolean, actions: MiniActions, a
     Box(Modifier.fillMaxSize()) {
         if (song?.thumbnailUrl != null) Artwork(song.thumbnailUrl, Modifier.fillMaxSize(), RectangleShape)
         else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.MusicNote, null, tint = ChromeInk.secondary(), modifier = Modifier.size(48.dp))
+            Icon(Glyph.Music, null, tint = ChromeInk.secondary(), modifier = Modifier.size(48.dp))
         }
         Box(Modifier.matchParentSize().then(actions.drag))
         // The fades, under everything that sits on them.
@@ -288,11 +269,11 @@ private fun MiniArtwork(info: MiniInfo, pinned: Boolean, actions: MiniActions, a
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            MiniButton(Icons.Rounded.CloseFullscreen, "Compact player", actions.toggleMode, white, wash, small = true)
+            MiniButton(Glyph.Shrink, "Compact player", actions.toggleMode, white, wash, small = true)
             Spacer(Modifier.weight(1f))
             MiniPin(pinned, actions.togglePin, white, wash, small = true, lit = white)
-            MiniButton(Icons.AutoMirrored.Rounded.OpenInNew, "Back to NepTune", actions.backToApp, white, wash, small = true)
-            MiniButton(Icons.Rounded.Close, "Close the mini player", actions.close, white, wash, small = true)
+            MiniButton(Glyph.External, "Back to NepTune", actions.backToApp, white, wash, small = true)
+            MiniButton(Glyph.Close, "Close the mini player", actions.close, white, wash, small = true)
         }
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
@@ -308,9 +289,9 @@ private fun MiniArtwork(info: MiniInfo, pinned: Boolean, actions: MiniActions, a
                 MiniLike(info, white.copy(alpha = 0.85f), wash, small = false, lit = white)
                 Spacer(Modifier.weight(1f))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MiniButton(Icons.Rounded.SkipPrevious, "Previous", Player::previous, white, wash, enabled = song != null, size = 38.dp, iconSize = 26.dp)
+                    MiniButton(Glyph.Previous, "Previous", Player::previous, white, wash, enabled = song != null, size = 38.dp, iconSize = 26.dp)
                     MiniPlay(info, fill = white, glyph = Color(0xFF151211), size = 46.dp)
-                    MiniButton(Icons.Rounded.SkipNext, "Next", Player::next, white, wash, enabled = song != null, size = 38.dp, iconSize = 26.dp)
+                    MiniButton(Glyph.Next, "Next", Player::next, white, wash, enabled = song != null, size = 38.dp, iconSize = 26.dp)
                 }
                 Spacer(Modifier.weight(1f))
                 MiniVolume(info.volume, white.copy(alpha = 0.85f), wash, small = false)
@@ -345,11 +326,11 @@ private fun MiniCover(url: String?, size: Dp, label: String, onClick: () -> Unit
             contentAlignment = Alignment.Center,
         ) {
             if (url != null) Artwork(url, Modifier.fillMaxSize(), RectangleShape)
-            else Icon(Icons.Rounded.MusicNote, null, tint = ChromeInk.secondary(), modifier = Modifier.size(size * 0.4f))
+            else Icon(Glyph.Music, null, tint = ChromeInk.secondary(), modifier = Modifier.size(size * 0.4f))
             Box(
                 Modifier.matchParentSize().graphicsLayer { alpha = dim }.background(Color.Black.copy(alpha = 0.42f)),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.OpenInFull, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+            ) { Icon(Glyph.Expand, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
         }
     }
 }
@@ -429,7 +410,7 @@ private fun MiniPlay(info: MiniInfo, fill: Color, glyph: Color, size: Dp) {
         ) {
             if (info.loading && enabled) CircularProgressIndicator(Modifier.size(size * 0.4f), strokeWidth = 2.dp, color = glyph)
             else Icon(
-                if (info.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null,
+                if (info.playing) Glyph.Pause else Glyph.Play, null,
                 tint = if (enabled) glyph else fill.copy(alpha = 0.45f), modifier = Modifier.size(size * 0.56f),
             )
         }
@@ -440,7 +421,7 @@ private fun MiniPlay(info: MiniInfo, fill: Color, glyph: Color, size: Dp) {
 private fun MiniLike(info: MiniInfo, tint: Color, wash: Color, small: Boolean, lit: Color = keyColour()) {
     val song = info.song
     MiniButton(
-        if (info.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+        if (info.liked) Glyph.HeartFilled else Glyph.Heart,
         if (info.liked) "Remove from liked songs" else "Like",
         { if (song != null) Library.setLiked(song, !info.liked) },
         if (info.liked) lit else tint, wash, enabled = song != null, small = small,
@@ -452,10 +433,10 @@ private fun MiniLike(info: MiniInfo, tint: Color, wash: Color, small: Boolean, l
 private fun MiniVolume(volume: Double, tint: Color, wash: Color, small: Boolean) {
     var before by remember { mutableStateOf(0.8) }
     val icon = when {
-        volume <= 0.0 -> Icons.AutoMirrored.Rounded.VolumeOff
-        volume < 0.35 -> Icons.AutoMirrored.Rounded.VolumeMute
-        volume < 0.7 -> Icons.AutoMirrored.Rounded.VolumeDown
-        else -> Icons.AutoMirrored.Rounded.VolumeUp
+        volume <= 0.0 -> Glyph.VolumeOff
+        volume < 0.35 -> Glyph.VolumeMute
+        volume < 0.7 -> Glyph.VolumeLow
+        else -> Glyph.VolumeHigh
     }
     val percent = (volume * 100).toInt()
     MiniButton(
@@ -468,7 +449,7 @@ private fun MiniVolume(volume: Double, tint: Color, wash: Color, small: Boolean)
 @Composable
 private fun MiniPin(pinned: Boolean, onClick: () -> Unit, tint: Color, wash: Color, small: Boolean, lit: Color = keyColour()) =
     MiniButton(
-        if (pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+        if (pinned) Glyph.PinFilled else Glyph.Pin,
         if (pinned) "Kept on top: click to let other windows cover it" else "Keep on top of other windows",
         onClick, if (pinned) lit else tint, wash, small = small,
     )
@@ -539,7 +520,7 @@ private fun MiniTip(label: String, content: @Composable () -> Unit) {
 }
 
 /** The mini player's sign, for the button that opens it. */
-internal val MiniPlayerIcon: ImageVector get() = Icons.Rounded.PictureInPictureAlt
+internal val MiniPlayerIcon: ImageVector get() = Glyph.PictureInPicture
 
 private val MINI_RADIUS = 14.dp
 private val COVER_RADIUS = 10.dp
