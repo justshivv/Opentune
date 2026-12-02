@@ -197,6 +197,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val duration = withTimeoutOrNull(20_000) {
                     player.durationOf.first { (id, ms) -> id == song.videoId && ms > 0 }.second
                 } ?: 0L
+                // The catalogue cover, the animated cover and the Canvas are only ever shown in
+                // the app: with it off screen (music in the background, the screen off) they're
+                // looked up when it comes back, and not at all for songs heard only meanwhile.
+                com.opentune.playback.AppOnScreen.awaitShown()
                 kotlinx.coroutines.coroutineScope {
                     if (ui.albumCovers && betterCover.value?.first != song.videoId) launch {
                         com.opentune.data.covers.AlbumCovers.coverFor(song, duration)?.let {
