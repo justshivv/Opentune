@@ -94,6 +94,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -158,6 +159,7 @@ private data class Page(val tab: Tab, val shelf: Shelf? = null, val opened: Any?
  * pictures). Clicking the song in the bar opens the full player.
  */
 @Composable
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false, startSearch: String? = null, startSearched: Boolean = false) {
     // Back goes through what was opened, the way it came, each page as it was left.
     val (stack, saved) = rememberPageStack(Page(if (startSearch != null) Tab.SEARCH else Tab.HOME))
@@ -174,6 +176,7 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
     val ui by AppSettings.ui.collectAsState()
     fun go(to: Page) { stack.go(to) }
     val back: () -> Unit = { stack.back() }
+    val forward: () -> Unit = { stack.forward() }
     var helpOpen by remember { mutableStateOf(false) }
     var accountOpen by remember { mutableStateOf(startAccountMenu) }
     // What a room has to say ("Only the host can skip"), as a notice.
@@ -205,6 +208,8 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                 Shortcuts.Command.CLOSE -> if (helpOpen) helpOpen = false else if (accountOpen) accountOpen = false else playerOpen = false
                 Shortcuts.Command.HELP -> helpOpen = true
                 Shortcuts.Command.TOGETHER -> { playerOpen = false; go(Page(Tab.TOGETHER)) }
+                Shortcuts.Command.BACK -> if (!playerOpen) stack.back()
+                Shortcuts.Command.FORWARD -> if (!playerOpen) stack.forward()
             }
         }
     }
@@ -239,7 +244,16 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                 androidx.compose.foundation.LocalContextMenuRepresentation provides
                     if (dark) androidx.compose.foundation.DarkDefaultContextMenuRepresentation else androidx.compose.foundation.LightDefaultContextMenuRepresentation,
             ) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                Modifier.fillMaxSize().onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press) { e ->
+                    // A mouse's own back and forward buttons go back and forward through the pages.
+                    when {
+                        playerOpen -> Unit
+                        e.button == androidx.compose.ui.input.pointer.PointerButton.Back -> stack.back()
+                        e.button == androidx.compose.ui.input.pointer.PointerButton.Forward -> stack.forward()
+                    }
+                },
+            ) {
                 val roomForPanel = maxWidth >= 1100.dp
                 val panelShown = panel != null && song != null && roomForPanel
                 // Folded to its rail on a narrow window, or as the button at its head last left it.
@@ -249,7 +263,7 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                 // the page is laid out again on each frame of it.
                 val fold by animateFloatAsState(
                     if (folded) 1f else 0f,
-                    if (ui.reduceAnimation) androidx.compose.animation.core.snap() else tween(380, easing = Motion.Settle),
+                    if (ui.reduceAnimation) androidx.compose.animation.core.snap() else tween(Timing.PANEL + 20, easing = Timing.EaseOut),
                     label = "fold",
                 )
                 val haze = rememberHazeState()
@@ -314,6 +328,8 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                                 onQueuePage = { go(Page(Tab.QUEUE)) },
                                 onAccount = { accountOpen = !accountOpen },
                                 accountOpen = accountOpen,
+                                canGoForward = stack.canGoForward,
+                                onForward = forward,
                             )
                             // Songs picked on the page: what can be done with them, over its foot.
                             PageSelectionBar(page, Modifier.align(Alignment.BottomCenter))
@@ -325,7 +341,7 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                     // isn't laid out again on every frame of the slide.
                     AnimatedVisibility(
                         visible = panelShown,
-                        enter = if (ui.reduceAnimation) fadeIn(tween(140)) else slideInHorizontally(tween(300, easing = Motion.Panel)) { it } + fadeIn(tween(200)),
+                        enter = if (ui.reduceAnimation) fadeIn(tween(140)) else slideInHorizontally(tween(Timing.PANEL, easing = Timing.EaseOut)) { it } + fadeIn(tween(Timing.CONTROL)),
                         exit = if (ui.reduceAnimation) fadeOut(tween(120)) else slideOutHorizontally(tween(220, easing = Motion.Exit)) { it } + fadeOut(tween(220, easing = Motion.Exit)),
                     ) {
                         if (song != null && shown != null) RightPanel(
@@ -393,14 +409,17 @@ private fun Pages(
     AnimatedContent(
         entry,
         transitionSpec = {
-            // A desktop page changes with a fade and a short rise, as the web player's pages come in
-            // (10px over 320ms on its emphasized curve), not the phone's full-page slides and scales:
-            // moving a whole window of covers each frame stutters.
+            // A desktop page changes with a quick fade and a short rise (a short drop going back), 220ms
+            // easing out with no bounce, not the phone's full-page slides and scales: moving a whole
+            // window of covers each frame stutters. With smooth motion off, a plain short fade.
             val back = isBack(initialState, targetState)
-            val rise = (if (still) 0 else if (back) -8 else 10) * pxPerDp
-            (fadeIn(tween(if (still) 120 else 220, delayMillis = if (still) 0 else 30)) +
-                slideInVertically(tween(320, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) { rise.toInt() }) togetherWith
-                fadeOut(tween(if (still) 90 else 120))
+            if (still) fadeIn(tween(110)) togetherWith fadeOut(tween(80))
+            else {
+                val rise = (if (back) -6 else 8) * pxPerDp
+                (fadeIn(tween(Timing.PAGE - 40, delayMillis = 20, easing = Timing.EaseOut)) +
+                    slideInVertically(tween(Timing.PAGE, easing = Timing.EaseOut)) { rise.toInt() }) togetherWith
+                    fadeOut(tween(100, easing = Timing.EaseIn))
+            }
         },
         label = "page",
         modifier = Modifier.fillMaxSize(),
@@ -926,7 +945,7 @@ internal fun Card(item: ShelfItem, onClick: () -> Unit) {
     val align = if (round) TextAlign.Center else TextAlign.Start
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val zoom by animateFloatAsState(if (hovered) 1.07f else 1f, tween(420, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)), label = "card zoom")
+    val zoom by animateFloatAsState(if (hovered) 1.04f else 1f, tween(260, easing = Timing.EaseOut), label = "card zoom")
     val shade by animateFloatAsState(if (hovered) 1f else 0f, tween(220), label = "card shade")
     val shape = if (round) CircleShape else RoundedCornerShape(12.dp)
     Column(
@@ -936,7 +955,7 @@ internal fun Card(item: ShelfItem, onClick: () -> Unit) {
             Cover(item.thumbnailUrl, 172.dp, shape, Modifier.graphicsLayer { scaleX = zoom; scaleY = zoom })
             Box(Modifier.matchParentSize().graphicsLayer { alpha = shade }.background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.55f))))
             androidx.compose.animation.AnimatedVisibility(
-                hovered, enter = fadeIn(Motion.fade(160)) + slideInVertically(Motion.soft()) { it / 2 }, exit = fadeOut(Motion.fade(120)) + slideOutVertically(tween(160)) { it / 2 },
+                hovered, enter = fadeIn(tween(Timing.HOVER)) + slideInVertically(tween(Timing.CONTROL, easing = Timing.EaseOut)) { it / 3 }, exit = fadeOut(tween(100)) + slideOutVertically(tween(120)) { it / 3 },
                 modifier = Modifier.align(if (round) Alignment.Center else Alignment.BottomEnd).padding(10.dp),
             ) {
                 Box(Modifier.size(44.dp).shadow(12.dp, CircleShape).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {

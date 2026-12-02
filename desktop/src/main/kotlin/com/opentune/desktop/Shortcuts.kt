@@ -57,7 +57,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 internal object Shortcuts {
     /** What the window itself does for a key: open a page or a panel, close the player, show help. */
-    enum class Command { SEARCH, LYRICS, QUEUE, CLOSE, HELP, SETTINGS, TOGETHER }
+    enum class Command { SEARCH, LYRICS, QUEUE, CLOSE, HELP, SETTINGS, TOGETHER, BACK, FORWARD }
 
     /** Asks the window for [c], as a key would: for a button outside the pages (the top bar's room pill). */
     fun ask(c: Command) { _commands.tryEmit(c) }
@@ -80,6 +80,8 @@ internal object Shortcuts {
             "Shift ←" to "10 seconds back",
             "$mod ↑" to "Volume up",
             "$mod ↓" to "Volume down",
+            (if (DesktopWindow.isMac) "⌘ [" else "Alt ←") to "Back",
+            (if (DesktopWindow.isMac) "⌘ ]" else "Alt →") to "Forward",
             "M" to "Mute",
             "S" to "Shuffle",
             "R" to "Repeat",
@@ -100,7 +102,12 @@ internal object Shortcuts {
         if (e.type != KeyEventType.KeyDown) return false
         val mod = if (DesktopWindow.isMac) e.isMetaPressed else e.isCtrlPressed
         val plain = !e.isCtrlPressed && !e.isMetaPressed && !e.isAltPressed
+        val alt = e.isAltPressed && !e.isCtrlPressed && !e.isMetaPressed
         when {
+            alt && e.key == Key.DirectionLeft -> _commands.tryEmit(Command.BACK)
+            alt && e.key == Key.DirectionRight -> _commands.tryEmit(Command.FORWARD)
+            mod && e.key == Key.LeftBracket -> _commands.tryEmit(Command.BACK)
+            mod && e.key == Key.RightBracket -> _commands.tryEmit(Command.FORWARD)
             mod && e.key == Key.DirectionRight -> Player.next()
             mod && e.key == Key.DirectionLeft -> Player.previous()
             mod && e.key == Key.DirectionUp -> Player.setVolume(Player.volume.value + 0.05)

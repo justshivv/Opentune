@@ -285,7 +285,7 @@ internal fun WindowBackdrop(cover: String?, clear: Boolean = false) {
     val seed = rememberCoverColor(cover, page)
     // Over Windows' material the wash fades out to nothing, leaving the material below it.
     val base = if (clear) page.copy(alpha = 0f) else page
-    val wash by animateColorAsState(if (cover == null) base else tint(seed, page, 0.22f), tween(800), label = "window wash")
+    val wash by animateColorAsState(if (cover == null) base else tint(seed, page, 0.14f), tween(800), label = "window wash")
     Box(Modifier.fillMaxWidth().height(BACKDROP_HEIGHT)) {
         // The picture itself only where blur is welcome; the wash alone carries the colour otherwise.
         if (cover != null && !ui.reduceBlur) {
@@ -313,8 +313,8 @@ internal fun WindowBackdrop(cover: String?, clear: Boolean = false) {
         Box(
             Modifier.matchParentSize().background(
                 Brush.verticalGradient(
-                    0f to wash.copy(alpha = 0.3f),
-                    0.5f to androidx.compose.ui.graphics.lerp(wash, page, 0.6f).copy(alpha = if (clear) 0.35f else 0.8f),
+                    0f to wash.copy(alpha = 0.45f),
+                    0.5f to androidx.compose.ui.graphics.lerp(wash, page, 0.7f).copy(alpha = if (clear) 0.4f else 0.88f),
                     1f to base,
                 ),
             ),
@@ -322,8 +322,9 @@ internal fun WindowBackdrop(cover: String?, clear: Boolean = false) {
     }
 }
 
-private val BACKDROP_HEIGHT = 560.dp
-private val COVER_BLUR = 110.dp
-private const val COVER_ALPHA = 0.75f
+private val BACKDROP_HEIGHT = 520.dp
+private val COVER_BLUR = 120.dp
+/** Kept faint: the cover's colour is a breath across the top of the window, not a picture. */
+private const val COVER_ALPHA = 0.42f
 /** Full strength over the top half of the box, gone by its foot. */
 private val COVER_FADE = Brush.verticalGradient(0f to Color.Black, 0.45f to Color.Black, 1f to Color.Transparent)

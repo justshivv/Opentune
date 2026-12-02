@@ -139,26 +139,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** How wide the sidebar is (folded to a rail of icons on a narrow window, or by hand), and the column on the right. */
-internal val SIDEBAR_WIDTH = 260.dp
-internal val SIDEBAR_FOLDED = 72.dp
+internal val SIDEBAR_WIDTH = 244.dp
+internal val SIDEBAR_FOLDED = 64.dp
 internal val PANEL_WIDTH = 320.dp
 /** How tall the player bar across the top of the page is, under the window's own title bar. */
-internal val TOP_BAR_HEIGHT = 64.dp
+internal val TOP_BAR_HEIGHT = 60.dp
 
 /** How tall the sidebar's head is where it stands in for the window's title bar. */
-private val CAPTION_HEIGHT = 40.dp
+private val CAPTION_HEIGHT = 38.dp
 
 /** The colour that marks the page showing: the theme's own accent. */
 @Composable
 internal fun railAccent(): Color {
     val theme by AppSettings.theme.collectAsState()
     return Color(theme.seedColor)
-}
-
-/** The chrome's type, in the theme's own face (Outfit unless another is chosen). */
-private object ChromeType {
-    @Composable fun body(size: Int = 13, line: Int = 16, weight: FontWeight = FontWeight.Normal): TextStyle =
-        MaterialTheme.typography.bodyMedium.copy(fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = 0.sp)
 }
 
 /** Where on the window the avatar at the top bar's right end is, so the account menu can open under it. */
@@ -169,11 +163,11 @@ internal object ChromeAnchor {
 // ---- The sidebar -------------------------------------------------------------
 
 /** How tall one row of the sidebar is, how far apart, and how far in from its sides. */
-private val CHROME_ROW = 40.dp
-private val CHROME_ROW_GAP = 2.dp
-private val CHROME_SIDE_INSET = 12.dp
+private val CHROME_ROW = 34.dp
+private val CHROME_ROW_GAP = 1.dp
+private val CHROME_SIDE_INSET = 10.dp
 /** The corners of a row and of the pill under the page showing. */
-private val CHROME_ROW_RADIUS = 12.dp
+private val CHROME_ROW_RADIUS = 8.dp
 
 /**
  * Where each of the sidebar's rows sits on the window, so the grey pill can slide from the row
@@ -189,11 +183,13 @@ private class ChromePillTrack {
 }
 
 /**
- * Down the left, full height: the search field at the very top (what's typed there drives the
- * Search page), then Home, Explore, Library and Search; a hairline; History, Liked songs, your
- * playlists' page and Listen together; another hairline; then every playlist, in a list that
- * scrolls on its own. Settings is pinned at the foot over a hairline, beside the button that
- * folds the sidebar. The page showing sits on a grey pill that slides from row to row.
+ * Down the left, full height, on a translucent panel (Windows' Mica where it's on, else the
+ * cover-tinted backdrop through a frosted tint): NepTune's mark, the search field (what's typed
+ * there drives the Search page), then Home, Explore, Library and Search; under "Your music",
+ * History, Liked songs, your playlists' page and Listen together; under "Playlists", every
+ * playlist in a list that scrolls on its own. Settings is pinned at the foot beside the button
+ * that folds the sidebar. Each row's glyph is in the accent, as a Mac's sidebar has them; the
+ * page showing sits on a soft neutral pill that slides from row to row.
  *
  * Folded, it's a rail of icons: [fold] runs from 0 (open) to 1 (folded) as it goes, its drawn
  * width easing between the two while [folded], the room it takes in the window, changes in one
@@ -220,10 +216,11 @@ internal fun Sidebar(
     // The names come back once the sidebar has mostly opened, and go at once when it folds.
     val names by animateFloatAsState(
         if (folded) 0f else 1f,
-        when { ui.reduceAnimation -> snap(); folded -> tween(120); else -> tween(220, delayMillis = 140) },
+        when { ui.reduceAnimation -> snap(); folded -> tween(100); else -> tween(180, delayMillis = 120, easing = Timing.EaseOut) },
         label = "side names",
     )
     val drawn = lerp(SIDEBAR_WIDTH, SIDEBAR_FOLDED, fold)
+    val sideEdge = Ink.hairline
     val track = remember { ChromePillTrack() }
     val field = remember { FocusRequester() }
     // "/" or Ctrl F: the cursor goes into the field at the top, while it's there to take it.
@@ -242,6 +239,8 @@ internal fun Sidebar(
             // meets the page: its own slightly deeper tone is the edge.
             Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(drawn).fillMaxHeight()
                 .chromeSidebarSurface(haze)
+                // A hairline where the panel meets the page, as a Mac's sidebar has.
+                .drawBehind { drawRect(sideEdge, Offset(size.width - 1.dp.toPx(), 0f), Size(1.dp.toPx(), size.height)) }
                 .onGloballyPositioned { track.origin = it.positionInWindow() }
                 .semantics { contentDescription = "Main" },
         ) {
@@ -255,19 +254,19 @@ internal fun Sidebar(
                         WindowButtons(Modifier.align(if (folded) Alignment.Center else Alignment.CenterStart).padding(start = if (folded) 0.dp else 16.dp))
                     }
                 } else {
-                    Box(Modifier.fillMaxWidth().height(10.dp).windowDrag())
+                    Box(Modifier.fillMaxWidth().height(12.dp).windowDrag())
                 }
                 // NepTune's mark and name, which go Home; folded, the mark alone in the middle of the rail.
                 ChromeWordmark(folded, fold, names) { onPick(Tab.HOME) }
                 ChromeSearchField(
                     query, onQuery, onSearch, folded, fold, names, field,
-                    Modifier.padding(horizontal = 12.dp),
+                    Modifier.padding(horizontal = CHROME_SIDE_INSET),
                     onOpen = { onPick(Tab.SEARCH) },
                 )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 Column(Modifier.padding(horizontal = CHROME_SIDE_INSET).selectableGroup(), verticalArrangement = Arrangement.spacedBy(CHROME_ROW_GAP)) {
                     row(Glyph.Home, "Home", Tab.HOME)
-                    row(Glyph.Compass, "Explore", Tab.NEW)
+                    row(Glyph.Grid, "Explore", Tab.NEW)
                     row(Glyph.Library, "Library", Tab.LIBRARY)
                     row(Glyph.Search, "Search", Tab.SEARCH)
                 }
@@ -275,7 +274,7 @@ internal fun Sidebar(
                 Column(Modifier.padding(horizontal = CHROME_SIDE_INSET).selectableGroup(), verticalArrangement = Arrangement.spacedBy(CHROME_ROW_GAP)) {
                     row(Glyph.History, "History", Shelf.RECENT)
                     row(Glyph.Heart, "Liked songs", Shelf.LIKED)
-                    row(if (playlists.isEmpty()) Glyph.Add else Glyph.Queue, if (playlists.isEmpty()) "New playlist" else "Playlists", Shelf.PLAYLISTS)
+                    row(if (playlists.isEmpty()) Glyph.Add else Glyph.PlayList, if (playlists.isEmpty()) "New playlist" else "Playlists", Shelf.PLAYLISTS)
                     row(Glyph.People, "Listen together", Tab.TOGETHER)
                 }
                 if (playlists.isNotEmpty()) ChromeGroupLabel("Playlists", names, fold, Modifier.graphicsLayer { alpha = 1f - fold })
@@ -289,7 +288,7 @@ internal fun Sidebar(
                             Modifier.fillMaxWidth().height(lerp(CHROME_ROW + CHROME_ROW_GAP, 0.dp, fold)).clipToBounds().graphicsLayer { alpha = 1f - fold },
                         ) {
                             ChromeNavRow(
-                                Glyph.Queue, p.title, p.key, selected == p.key, folded, names, track, iconSize = 18.dp,
+                                Glyph.Queue, p.title, p.key, selected == p.key, folded, names, track, iconSize = 16.dp,
                             ) {
                                 when (p) {
                                     is LibPlaylist.Local -> onPick(p.key)
@@ -302,18 +301,27 @@ internal fun Sidebar(
                 }
                 // Settings, always in reach, and the button that folds the sidebar.
                 if (!folded) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = CHROME_SIDE_INSET, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .drawBehind { drawRect(sideEdge, Offset(CHROME_SIDE_INSET.toPx(), 0f), Size(size.width - CHROME_SIDE_INSET.toPx() * 2, 1.dp.toPx())) }
+                            .padding(horizontal = CHROME_SIDE_INSET, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Box(Modifier.weight(1f)) { row(Glyph.Settings, "Settings", Tab.SETTINGS) }
                         Spacer(Modifier.width(4.dp))
-                        HoverIcon(
-                            Glyph.SidebarClose, "Collapse sidebar", size = 36.dp, iconSize = 18.dp, shape = RoundedCornerShape(CHROME_ROW_RADIUS),
-                            modifier = Modifier.graphicsLayer { alpha = names }, onClick = onFold,
-                        )
+                        ChromeTip("Collapse sidebar") {
+                            HoverIcon(
+                                Glyph.SidebarClose, "Collapse sidebar", size = CHROME_ROW, iconSize = 17.dp, shape = RoundedCornerShape(CHROME_ROW_RADIUS),
+                                modifier = Modifier.graphicsLayer { alpha = names }, onClick = onFold,
+                            )
+                        }
                     }
                 } else {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = CHROME_SIDE_INSET, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(CHROME_ROW_GAP)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = CHROME_SIDE_INSET, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(CHROME_ROW_GAP)) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            HoverIcon(Glyph.SidebarOpen, "Expand sidebar", size = 36.dp, iconSize = 18.dp, shape = RoundedCornerShape(CHROME_ROW_RADIUS), onClick = onFold)
+                            ChromeTip("Expand sidebar") {
+                                HoverIcon(Glyph.SidebarOpen, "Expand sidebar", size = CHROME_ROW, iconSize = 17.dp, shape = RoundedCornerShape(CHROME_ROW_RADIUS), onClick = onFold)
+                            }
                         }
                         row(Glyph.Settings, "Settings", Tab.SETTINGS)
                     }
@@ -331,12 +339,12 @@ internal fun Sidebar(
 @Composable
 private fun ChromeGroupLabel(label: String, names: Float, fold: Float, modifier: Modifier = Modifier) {
     Box(
-        modifier.fillMaxWidth().height(lerp(42.dp, 14.dp, fold)).padding(start = CHROME_SIDE_INSET + 14.dp, end = CHROME_SIDE_INSET, bottom = 6.dp),
+        modifier.fillMaxWidth().height(lerp(36.dp, 12.dp, fold)).padding(start = CHROME_SIDE_INSET + 10.dp, end = CHROME_SIDE_INSET, bottom = 5.dp),
         contentAlignment = Alignment.BottomStart,
     ) {
         Text(
-            label, maxLines = 1, softWrap = false, color = ChromeInk.secondary(),
-            style = ChromeType.body(12, 16, FontWeight.SemiBold),
+            label, maxLines = 1, softWrap = false, color = Ink.secondary,
+            style = Type.subhead.copy(fontWeight = FontWeight(maxOf(600, Type.subhead.fontWeight?.weight ?: 600))),
             modifier = Modifier.graphicsLayer { alpha = names }.semantics { heading() },
         )
     }
@@ -347,28 +355,28 @@ private fun ChromeGroupLabel(label: String, names: Float, fold: Float, modifier:
 private fun ChromeWordmark(folded: Boolean, fold: Float, names: Float, onHome: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(CHROME_ROW_RADIUS)
-    Box(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = CHROME_SIDE_INSET), contentAlignment = Alignment.CenterStart) {
+    Box(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = CHROME_SIDE_INSET), contentAlignment = Alignment.CenterStart) {
         Row(
-            Modifier.height(40.dp).pressGive(hover).clip(shape).hoverable(hover)
+            Modifier.height(36.dp).pressGive(hover).clip(shape).hoverable(hover)
                 .clickable(interactionSource = hover, indication = FocusRing(shape), role = Role.Button, onClick = onHome)
                 .semantics { contentDescription = "NepTune, Home" }
-                .padding(start = lerp(10.dp, 11.dp, fold), end = if (folded) 11.dp else 12.dp),
+                .padding(start = lerp(8.dp, 9.dp, fold), end = if (folded) 9.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(keyColour()), contentAlignment = Alignment.Center) {
-                LogoMark(18.dp, MaterialTheme.colorScheme.onPrimary)
+            Box(Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).background(railAccent()), contentAlignment = Alignment.Center) {
+                LogoMark(16.dp, inkOn(railAccent()))
             }
             if (!folded) Text(
                 "NepTune", maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.onSurface,
-                style = ChromeType.body(18, 22, FontWeight.Bold).copy(letterSpacing = (-0.2).sp),
-                modifier = Modifier.padding(start = 10.dp).graphicsLayer { alpha = names },
+                style = Type.title3,
+                modifier = Modifier.padding(start = 9.dp).graphicsLayer { alpha = names },
             )
         }
     }
 }
 
 /**
- * The pill under the page showing, a soft wash of the key colour. Picking another row slides it there over 340ms, its
+ * The pill under the page showing, a soft neutral fill. Picking another row slides it there over 240ms, its
  * height and width easing too; with nothing in the sidebar showing (an album opened), it fades.
  * Under a playlist, it's cut to the playlists' list, so it scrolls out of sight with its row.
  */
@@ -380,7 +388,7 @@ private fun ChromePill(track: ChromePillTrack, selected: Any?, still: Boolean) {
     // Where this slide starts, read as the choice changes, so the first frame of it is already right.
     val from = remember(selected) { track.drawn.takeIf { shown > 0.05f } }
     val move = remember(selected) { Animatable(if (from == null || still) 1f else 0f) }
-    LaunchedEffect(selected) { move.animateTo(1f, tween(340, easing = Motion.Settle)) }
+    LaunchedEffect(selected) { move.animateTo(1f, tween(Timing.PANEL, easing = Timing.EaseOut)) }
     Box(
         Modifier.fillMaxSize().drawBehind {
             val target = selected?.let { track.rows[it] }
@@ -403,9 +411,10 @@ private fun ChromePill(track: ChromePillTrack, selected: Any?, still: Boolean) {
 }
 
 /**
- * One row of the sidebar: 42dp, a 20dp outline glyph and the name in 15sp, 14dp in from the
- * pill's edges. The one showing is in white on the pill (drawn by [ChromePill]); the others in
- * a grey-white, with a faint fill under the pointer.
+ * One row of the sidebar: 34dp, an 18dp glyph in the accent and the name in the body size,
+ * 10dp in from the pill's edges. The one showing is on the pill (drawn by [ChromePill]) in the
+ * full ink; the others a shade softer, with a faint fill under the pointer and the keyboard's
+ * ring when focused.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -417,13 +426,14 @@ private fun ChromeNavRow(
     folded: Boolean,
     names: Float,
     track: ChromePillTrack,
-    iconSize: Dp = 20.dp,
+    iconSize: Dp = 18.dp,
     onClick: () -> Unit,
 ) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val ink by animateColorAsState(if (selected || hovered) MaterialTheme.colorScheme.onSurface else ChromeInk.idle(), tween(160), label = "side ink")
-    val wash by animateColorAsState(if (hovered && !selected) ChromeInk.hover() else ChromeInk.hover().copy(alpha = 0f), tween(if (hovered) 90 else 180), label = "side wash")
+    val ink by animateColorAsState(if (selected || hovered) MaterialTheme.colorScheme.onSurface else ChromeInk.idle(), tween(Timing.HOVER), label = "side ink")
+    val wash by animateColorAsState(if (hovered && !selected) Ink.hover else Ink.hover.copy(alpha = 0f), tween(if (hovered) 60 else Timing.CONTROL), label = "side wash")
+    val glyphInk = keyColour()
     DisposableEffect(key) { onDispose { track.rows.remove(key) } }
     val shape = RoundedCornerShape(CHROME_ROW_RADIUS)
     val body = @Composable {
@@ -433,41 +443,44 @@ private fun ChromeNavRow(
                 .clip(shape).background(wash)
                 .hoverable(hover)
                 .selectable(selected, interactionSource = hover, indication = FocusRing(shape), role = Role.Tab, onClick = onClick)
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = if (selected) keyColour() else ink, modifier = Modifier.size(iconSize))
+                Icon(icon, null, tint = glyphInk, modifier = Modifier.size(iconSize))
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             // Folded, the name only fades: it stays for screen readers, and the tooltip names the icon.
             Text(
                 label, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, color = ink,
-                style = ChromeType.body(14, 20, if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                style = if (selected) Type.bodyEmph else Type.body,
                 modifier = Modifier.graphicsLayer { alpha = names },
             )
         }
     }
     if (!folded) body() else TooltipArea(
-        tooltip = { ChromeTooltip(label) },
+        tooltip = { Tooltip(label) },
         delayMillis = 450,
         tooltipPlacement = TooltipPlacement.ComponentRect(Alignment.CenterEnd, Alignment.CenterEnd, DpOffset(8.dp, 0.dp)),
     ) { body() }
 }
 
+/** [content] with a tooltip naming it, under it after a short wait: for the bars' bare icons. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChromeTooltip(label: String) {
-    Text(
-        label, style = ChromeType.body(12, 15, FontWeight.Medium), color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.shadow(6.dp, RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(horizontal = 10.dp, vertical = 6.dp),
-    )
+internal fun ChromeTip(label: String, content: @Composable () -> Unit) {
+    TooltipArea(
+        tooltip = { Tooltip(label) },
+        delayMillis = 600,
+        tooltipPlacement = TooltipPlacement.ComponentRect(Alignment.BottomCenter, Alignment.BottomCenter, DpOffset(0.dp, 6.dp)),
+    ) { content() }
 }
 
 /**
- * The search field at the top of the sidebar: 40dp, 10dp corners on a faint white fill, the
- * magnifier and "Search". Typing opens the Search page and drives it; Enter searches; Escape
- * clears it. Folded to the rail, it's a button that opens the Search page.
+ * The search field at the top of the sidebar: 32dp, 8dp corners on a faint fill, the magnifier
+ * and "Search", ringed in the accent while it has the keyboard. Typing opens the Search page and
+ * drives it; Enter searches; Escape clears it. Folded to the rail, it's a button that opens the
+ * Search page.
  */
 @Composable
 private fun ChromeSearchField(
@@ -487,26 +500,27 @@ private fun ChromeSearchField(
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
-    val base = ChromeInk.field()
-    val fill by animateColorAsState(base.copy(alpha = base.alpha + if (focused) 0.03f else if (hovered) 0.02f else 0f), tween(150), label = "field fill")
-    val ring by animateColorAsState(ink.copy(alpha = if (focused) 0.22f else 0f), tween(150), label = "field ring")
+    val base = Ink.control
+    val fill by animateColorAsState(if (hovered && !focused) Ink.controlHover else base, tween(Timing.HOVER), label = "field fill")
+    val key = keyColour()
+    val ring by animateColorAsState(key.copy(alpha = if (focused) 0.75f else 0f), tween(Timing.HOVER), label = "field ring")
     Row(
-        modifier.fillMaxWidth().height(40.dp).clip(shape).background(fill).border(1.dp, ring, shape).hoverable(hover)
+        modifier.fillMaxWidth().height(32.dp).clip(shape).background(fill).border(1.5.dp, ring, shape).hoverable(hover)
             .then(
                 if (folded) Modifier.clickable(interactionSource = hover, indication = FocusRing(shape), role = Role.Button, onClick = onOpen)
                     .semantics { contentDescription = "Search" }
                 else Modifier,
             )
-            .padding(start = lerp(12.dp, 15.dp, fold), end = 6.dp),
+            .padding(start = lerp(10.dp, 13.dp, fold), end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Glyph.Search, null, tint = if (focused) ink else muted, modifier = Modifier.size(18.dp))
+        Icon(Glyph.Search, null, tint = if (focused) ink else muted, modifier = Modifier.size(15.dp))
         if (folded) return@Row
-        Box(Modifier.weight(1f).padding(start = 10.dp).graphicsLayer { alpha = names }, contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) Text("Search", color = muted, maxLines = 1, style = ChromeType.body(15, 20))
+        Box(Modifier.weight(1f).padding(start = 8.dp).graphicsLayer { alpha = names }, contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) Text("Search", color = muted, maxLines = 1, style = Type.body)
             BasicTextField(
                 query, onQuery, singleLine = true,
-                textStyle = ChromeType.body(15, 20).copy(color = ink),
+                textStyle = Type.body.copy(color = ink),
                 cursorBrush = SolidColor(ink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
@@ -522,20 +536,21 @@ private fun ChromeSearchField(
                     },
             )
         }
-        if (query.isNotEmpty()) HoverIcon(Glyph.Close, "Clear search", size = 26.dp, iconSize = 15.dp, shape = RoundedCornerShape(7.dp)) { onQuery("") }
+        if (query.isNotEmpty()) HoverIcon(Glyph.Close, "Clear search", size = 24.dp, iconSize = 13.dp, shape = RoundedCornerShape(6.dp)) { onQuery("") }
     }
 }
 
 // ---- The player bar ----------------------------------------------------------
 
 /**
- * Across the top of the page, 64dp, over what scrolls under it: back, then shuffle, previous,
- * play (a solid disc), next and repeat, every one a 36dp button; the song in the middle in a
- * rounded pill (its cover inset at the left, the names centred, a slim line along its foot that
- * seeks; click it for the full player); then the speaker and a slim volume slider, where the
- * sound goes, the lyrics, Up next and your account's picture, which opens the account menu.
- * As the bar narrows, the slider goes first, then shuffle and repeat, then the output button,
- * so the song keeps its room. NepTune's mark is at the top of the sidebar.
+ * Across the top of the page, 60dp, frosted over what scrolls under it: back and forward, then
+ * the transport, its play button the one solid thing on the bar, previous and next a step
+ * quieter and shuffle and repeat quieter still; the song in the middle in a rounded box (its
+ * cover inset at the left, the names centred, a thin line along its foot that thickens under the
+ * pointer and seeks; click it for the full player); then the speaker and a slim volume slider,
+ * where the sound goes, the lyrics, Up next and your account's picture, which opens the account
+ * menu. As the bar narrows, the slider goes first, then shuffle, repeat and forward, then the
+ * output button, so the song keeps its room. Every bare icon names itself in a tooltip.
  */
 @Composable
 internal fun TopBar(
@@ -551,13 +566,15 @@ internal fun TopBar(
     onQueuePage: () -> Unit = {},
     onAccount: () -> Unit = {},
     accountOpen: Boolean = false,
+    canGoForward: Boolean = false,
+    onForward: () -> Unit = {},
 ) {
     val playing by Player.playing.collectAsState()
     val loading by Player.loading.collectAsState()
     val shuffled by Player.shuffled.collectAsState()
     val repeat by Player.repeat.collectAsState()
     val has = song != null
-    val frost = MaterialTheme.colorScheme.background.copy(alpha = 0.86f)
+    val frost = MaterialTheme.colorScheme.background.copy(alpha = 0.8f)
     BoxWithConstraints(modifier.fillMaxWidth().height(TOP_BAR_HEIGHT + DesktopWindow.topInset)) {
         // Frosted over the page sliding under it; solid with blur turned off. Drawn a hair past the
         // bar's top and sides, so the glass's hairline shows only along its foot, where the page meets it.
@@ -578,57 +595,62 @@ internal fun TopBar(
         // Its empty parts move the window, where the app draws the title bar.
         Box(Modifier.matchParentSize().windowDrag())
         Row(
-            Modifier.fillMaxSize().padding(top = DesktopWindow.topInset).padding(horizontal = 16.dp),
+            Modifier.fillMaxSize().padding(top = DesktopWindow.topInset).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Back stands apart from the music's own controls.
-            ChromeBarIcon(Glyph.ChevronLeft, "Back", enabled = canGoBack, onClick = onBack)
-            Spacer(Modifier.width(if (roomy) 14.dp else 6.dp))
+            // Back and forward stand apart from the music's own controls.
+            ChromeBarIcon(Glyph.ChevronLeft, "Back", enabled = canGoBack, iconSize = 18.dp, onClick = onBack)
+            if (full) ChromeBarIcon(Glyph.ChevronRight, "Forward", enabled = canGoForward, iconSize = 18.dp, onClick = onForward)
+            Spacer(Modifier.width(if (roomy) 16.dp else 6.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CHROME_ICON_GAP)) {
-                if (full) ChromeBarIcon(Glyph.Shuffle, if (shuffled) "Shuffle on" else "Shuffle", enabled = has, lit = shuffled, iconSize = 18.dp, onClick = Player::toggleShuffle)
-                ChromeBarIcon(Glyph.Previous, "Previous", enabled = has, iconSize = 22.dp, onClick = Player::previous)
+                if (full) ChromeBarIcon(Glyph.Shuffle, if (shuffled) "Shuffle on" else "Shuffle", enabled = has, lit = shuffled, iconSize = 16.dp, quiet = true, onClick = Player::toggleShuffle)
+                ChromeBarIcon(Glyph.Previous, "Previous", enabled = has, iconSize = 18.dp, onClick = Player::previous)
                 ChromePlayButton(playing, loading, has)
-                ChromeBarIcon(Glyph.Next, "Next", enabled = has, iconSize = 22.dp, onClick = Player::next)
+                ChromeBarIcon(Glyph.Next, "Next", enabled = has, iconSize = 18.dp, onClick = Player::next)
                 if (full) ChromeBarIcon(
                     if (repeat == Player.Repeat.ONE) Glyph.RepeatOne else Glyph.Repeat,
                     when (repeat) { Player.Repeat.OFF -> "Repeat off"; Player.Repeat.ALL -> "Repeat all"; Player.Repeat.ONE -> "Repeat this song" },
-                    enabled = has, lit = repeat != Player.Repeat.OFF, iconSize = 18.dp, onClick = Player::cycleRepeat,
+                    enabled = has, lit = repeat != Player.Repeat.OFF, iconSize = 16.dp, quiet = true, onClick = Player::cycleRepeat,
                 )
             }
             // The song, centred in what's left between the controls either side.
-            Box(Modifier.weight(1f).padding(horizontal = if (full) 24.dp else 10.dp), contentAlignment = Alignment.Center) {
-                ChromeLcd(song, onOpenPlayer, Modifier.widthIn(max = 650.dp).fillMaxWidth())
+            Box(Modifier.weight(1f).padding(horizontal = if (full) 20.dp else 10.dp), contentAlignment = Alignment.Center) {
+                ChromeLcd(song, onOpenPlayer, Modifier.widthIn(max = 640.dp).fillMaxWidth())
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CHROME_ICON_GAP)) {
                 // In a Listen together room: who's in, and the way to the room.
                 RoomChip { Shortcuts.ask(Shortcuts.Command.TOGETHER) }
                 if (!tight) Row(verticalAlignment = Alignment.CenterVertically) {
                     ChromeSpeaker()
-                    if (slider) ChromeVolumeSlider(Modifier.padding(start = 4.dp, end = 4.dp).width(100.dp))
+                    if (slider) ChromeVolumeSlider(Modifier.padding(start = 2.dp, end = 6.dp).width(92.dp))
                 }
                 if (roomy) ChromeOutputButton()
-                if (!tight) ChromeBarIcon(Glyph.Lyrics, "Lyrics", enabled = has, lit = panel == SidePanel.LYRICS, iconSize = 19.dp) {
+                if (!tight) ChromeBarIcon(Glyph.Lyrics, "Lyrics", enabled = has, lit = panel == SidePanel.LYRICS) {
                     if (panelRoom) onPanel(SidePanel.LYRICS) else onOpenPlayer()
                 }
                 ChromeBarIcon(Glyph.List, "Up next", lit = panel == SidePanel.QUEUE) {
                     if (panelRoom && has) onPanel(SidePanel.QUEUE) else onQueuePage()
                 }
-                Spacer(Modifier.width(2.dp))
+                Spacer(Modifier.width(6.dp))
                 ChromeAvatar(accountOpen, onAccount)
             }
         }
     }
 }
 
-/** How far apart the bar's buttons are: 36dp discs with 4dp between, so 20dp glyphs stand about 20dp apart. */
-private val CHROME_ICON_GAP = 4.dp
+/** How far apart the bar's buttons are: 34dp targets with 2dp between, so 18dp glyphs stand about 18dp apart. */
+private val CHROME_ICON_GAP = 2.dp
 
-/** Every button on the bar is this size, its glyph 20dp (22 for previous and next), so they line up and are as easy to hit. */
-private val CHROME_HIT = 36.dp
+/** Every button on the bar is this size, its glyph 18dp (16 for the quieter switches), so they line up and are as easy to hit. */
+private val CHROME_HIT = 34.dp
+
+/** The play button, larger than the rest: the one thing the bar is for. */
+private val CHROME_PLAY = 40.dp
 
 /**
- * Play and pause, the one solid thing on the bar: a disc in the page's ink with the page's colour
- * on it, a touch lighter under the pointer, giving a little when pressed; a spinner while loading.
+ * Play and pause, the one solid thing on the bar: a 40dp disc in the page's ink with the page's
+ * colour on it, a touch lighter under the pointer, giving a little when pressed; a spinner while
+ * loading.
  */
 @Composable
 private fun ChromePlayButton(playing: Boolean, loading: Boolean, enabled: Boolean) {
@@ -638,57 +660,65 @@ private fun ChromePlayButton(playing: Boolean, loading: Boolean, enabled: Boolea
     val page = MaterialTheme.colorScheme.background
     val fill by animateColorAsState(
         when { !enabled -> ink.copy(alpha = 0.18f); hovered -> androidx.compose.ui.graphics.lerp(ink, page, 0.12f); else -> ink },
-        tween(150), label = "play fill",
+        tween(Timing.HOVER), label = "play fill",
     )
     Box(
-        Modifier.size(CHROME_HIT).pressGive(hover, enabled).clip(CircleShape).background(fill).hoverable(hover)
+        Modifier.size(CHROME_PLAY).pressGive(hover, enabled).clip(CircleShape).background(fill).hoverable(hover)
             .clickable(enabled = enabled, interactionSource = hover, indication = FocusRing(CircleShape), role = Role.Button, onClick = Player::toggle)
             .semantics { contentDescription = if (playing) "Pause" else "Play" },
         contentAlignment = Alignment.Center,
     ) {
         if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = page)
-        else Icon(if (playing) Glyph.Pause else Glyph.Play, null, tint = if (enabled) page else ink.copy(alpha = 0.4f), modifier = Modifier.size(22.dp))
+        // The play triangle sits a hair right of centre, so it looks centred in the disc.
+        else Icon(
+            if (playing) Glyph.Pause else Glyph.Play, null, tint = if (enabled) page else ink.copy(alpha = 0.4f),
+            modifier = Modifier.padding(start = if (playing) 0.dp else 2.dp).size(17.dp),
+        )
     }
 }
 
 /**
- * A plain icon on the bar: a grey-white that turns to the full ink under the pointer with a soft
- * disc coming up behind it, giving a little when pressed; tinted the key colour on a faint disc
- * of it when it's a switch that's on; faded while it can't be used.
+ * A plain icon on the bar: a soft ink that turns to the full ink under the pointer with a faint
+ * disc coming up behind it, giving a little when pressed; [quiet] ones (shuffle, repeat) start
+ * greyer. A switch that's on is in the key colour on a faint disc of it; one that can't be used
+ * is faded. A tooltip names it.
  */
 @Composable
-private fun ChromeBarButton(label: String, enabled: Boolean = true, lit: Boolean = false, onClick: () -> Unit, content: @Composable (Color) -> Unit) {
+private fun ChromeBarButton(label: String, enabled: Boolean = true, lit: Boolean = false, quiet: Boolean = false, onClick: () -> Unit, content: @Composable (Color) -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val key = keyColour()
     val ink by animateColorAsState(
         when {
-            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+            !enabled -> Ink.tertiary.copy(alpha = Ink.tertiary.alpha * 0.7f)
             lit -> key
             hovered -> MaterialTheme.colorScheme.onSurface
+            quiet -> Ink.secondary
             else -> ChromeInk.idle()
         },
-        tween(150), label = "bar ink",
+        tween(Timing.HOVER), label = "bar ink",
     )
     val wash by animateColorAsState(
         when {
-            lit && enabled -> key.copy(alpha = if (hovered) 0.22f else 0.14f)
-            hovered && enabled -> ChromeInk.hover().copy(alpha = ChromeInk.hover().alpha * 1.8f)
+            lit && enabled -> key.copy(alpha = if (hovered) 0.2f else 0.13f)
+            hovered && enabled -> Ink.controlHover
             else -> Color.Transparent
         },
-        tween(150), label = "bar wash",
+        tween(Timing.HOVER), label = "bar wash",
     )
-    Box(
-        Modifier.size(CHROME_HIT).pressGive(hover, enabled).clip(CircleShape).background(wash).hoverable(hover)
-            .clickable(enabled = enabled, interactionSource = hover, indication = FocusRing(CircleShape), role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) { content(ink) }
+    ChromeTip(label) {
+        Box(
+            Modifier.size(CHROME_HIT).pressGive(hover, enabled).clip(CircleShape).background(wash).hoverable(hover)
+                .clickable(enabled = enabled, interactionSource = hover, indication = FocusRing(CircleShape), role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) { content(ink) }
+    }
 }
 
 @Composable
-private fun ChromeBarIcon(icon: ImageVector, label: String, enabled: Boolean = true, lit: Boolean = false, iconSize: Dp = 20.dp, onClick: () -> Unit) =
-    ChromeBarButton(label, enabled, lit, onClick) { ink -> Icon(icon, null, tint = ink, modifier = Modifier.size(iconSize)) }
+private fun ChromeBarIcon(icon: ImageVector, label: String, enabled: Boolean = true, lit: Boolean = false, iconSize: Dp = 18.dp, quiet: Boolean = false, onClick: () -> Unit) =
+    ChromeBarButton(label, enabled, lit, quiet, onClick) { ink -> Icon(icon, null, tint = ink, modifier = Modifier.size(iconSize)) }
 
 /** The speaker: mutes on click, and the wheel over it turns the music up or down. */
 @Composable
@@ -791,13 +821,13 @@ private fun ChromeAvatar(open: Boolean, onClick: () -> Unit) {
     val hovered by hover.collectIsHoveredAsState()
     val ring by animateColorAsState(MaterialTheme.colorScheme.onSurface.copy(alpha = if (open) 0.7f else if (hovered) 0.35f else 0f), tween(150), label = "avatar ring")
     Box(
-        Modifier.size(34.dp)
+        Modifier.size(32.dp)
             .onGloballyPositioned { ChromeAnchor.avatar = Rect(it.positionInWindow(), it.size.toSize()) }
             .pressGive(hover).clip(CircleShape).border(1.5.dp, ring, CircleShape).hoverable(hover)
             .clickable(interactionSource = hover, indication = FocusRing(CircleShape), role = Role.Button, onClickLabel = "Open the account menu", onClick = onClick)
             .semantics { contentDescription = if (signedIn) "Account, ${account?.name.orEmpty()}" else "Account" },
         contentAlignment = Alignment.Center,
-    ) { ChromeAccountPicture(account?.thumbnailUrl, account?.name, 30.dp) }
+    ) { ChromeAccountPicture(account?.thumbnailUrl, account?.name, 28.dp) }
 }
 
 /** An account's picture, round; its initial on the key colour when it has none, or a person without an account. */
@@ -806,7 +836,7 @@ internal fun ChromeAccountPicture(url: String?, name: String?, size: Dp) {
     when {
         url != null -> Cover(url, size, CircleShape)
         !name.isNullOrBlank() -> Box(Modifier.size(size).clip(CircleShape).background(keyColour().copy(alpha = 0.3f)), contentAlignment = Alignment.Center) {
-            Text(name.trim().take(1).uppercase(), style = ChromeType.body((size.value * 0.45f).toInt(), (size.value * 0.55f).toInt(), FontWeight.SemiBold))
+            Text(name.trim().take(1).uppercase(), style = Type.custom(size.value * 0.45f, size.value * 0.55f, 600))
         }
         else -> Box(Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
             Icon(Glyph.Person, null, tint = ChromeInk.idle(), modifier = Modifier.size(size * 0.6f))
@@ -815,12 +845,12 @@ internal fun ChromeAccountPicture(url: String?, name: String?, size: Dp) {
 }
 
 /** The now-playing pill: how tall, how round, and how far its cover sits in from its edges. */
-private val LCD_HEIGHT = 52.dp
-private val LCD_RADIUS = 16.dp
-private val LCD_INSET = 6.dp
+private val LCD_HEIGHT = 46.dp
+private val LCD_RADIUS = 10.dp
+private val LCD_INSET = 5.dp
 
 /**
- * The song in the middle of the bar: a pill up to 650dp wide and 52dp tall with 16dp corners on a
+ * The song in the middle of the bar: a box up to 640dp wide and 46dp tall with 10dp corners on a
  * faint fill with a hairline rim. Playing, the cover sits inset at its left with its own rounded
  * corners (dimmed under the pointer, with the sign that it opens the full player), the title over
  * the artist centred in the rest, and a slim rounded line along its foot that seeks; with the
@@ -841,7 +871,7 @@ private fun ChromeLcd(song: Song?, onOpenPlayer: () -> Unit, modifier: Modifier)
     val lineHovered by onLine.collectIsHoveredAsState()
     var scrub by remember { mutableStateOf<Float?>(null) }
     val base = ChromeInk.lcd()
-    val fill by animateColorAsState(base.copy(alpha = base.alpha + if (hovered && song != null) 0.025f else 0f), tween(150), label = "lcd fill")
+    val fill by animateColorAsState(if (hovered && song != null) Ink.controlHover else base, tween(Timing.HOVER), label = "lcd fill")
     BoxWithConstraints(
         modifier.height(LCD_HEIGHT).clip(shape).background(fill).border(0.75.dp, glassEdge(), shape)
             .hoverable(hover)
@@ -849,7 +879,7 @@ private fun ChromeLcd(song: Song?, onOpenPlayer: () -> Unit, modifier: Modifier)
             .semantics { contentDescription = song?.let { "${it.title}, ${it.artist}" } ?: "Nothing playing" },
     ) {
         if (song == null) {
-            Icon(Glyph.Music, null, tint = ChromeInk.secondary(), modifier = Modifier.align(Alignment.Center).size(22.dp))
+            Icon(Glyph.Music, null, tint = Ink.tertiary, modifier = Modifier.align(Alignment.Center).size(18.dp))
             return@BoxWithConstraints
         }
         val progress = rememberProgress(song)
@@ -868,7 +898,7 @@ private fun ChromeLcd(song: Song?, onOpenPlayer: () -> Unit, modifier: Modifier)
                 Box(
                     Modifier.matchParentSize().graphicsLayer { alpha = dim }.background(Color.Black.copy(alpha = 0.5f)),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Glyph.Expand, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
+                ) { Icon(Glyph.Expand, null, tint = Color.White, modifier = Modifier.size(14.dp)) }
             }
             // A new song's names come in with a short fade and a rise of a few pixels.
             val rise = with(LocalDensity.current) { 6.dp.toPx() }.toInt()
@@ -880,27 +910,27 @@ private fun ChromeLcd(song: Song?, onOpenPlayer: () -> Unit, modifier: Modifier)
                 },
                 contentAlignment = Alignment.Center,
                 label = "bar names",
-                modifier = Modifier.weight(1f).padding(horizontal = if (roomy) 44.dp else 8.dp)
+                modifier = Modifier.weight(1f).padding(start = if (roomy) 40.dp else 8.dp, end = if (roomy) 40.dp else 8.dp, bottom = 3.dp)
                     .graphicsLayer { alpha = 1f - 0.7f * soften }
                     .then(if (ui.reduceBlur) Modifier else Modifier.blur((3f * soften).dp)),
             ) { _ ->
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         song.title.ifBlank { if (loading) "Loading…" else "" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface, style = ChromeType.body(14, 18, FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface, style = Type.calloutEmph,
                     )
                     val problem = error
                     if (problem != null) {
                         // What went wrong, and the two ways on: try again, or move to the next song.
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(problem, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.error, style = ChromeType.body(12, 16, FontWeight.Medium), modifier = Modifier.weight(1f, fill = false))
+                            Text(problem, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.error, style = Type.subhead, modifier = Modifier.weight(1f, fill = false))
                             LcdLink("Try again", Player::toggle)
                             LcdLink("Skip", Player::next)
                         }
                     } else {
                         Text(
                             song.artist.ifBlank { if (loading) "Loading…" else "" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = ChromeInk.secondary(), style = ChromeType.body(13, 17),
+                            color = Ink.secondary, style = Type.subhead,
                         )
                     }
                 }
@@ -908,24 +938,24 @@ private fun ChromeLcd(song: Song?, onOpenPlayer: () -> Unit, modifier: Modifier)
         }
         if (heart > 0f) {
             Box(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).graphicsLayer { alpha = heart }) {
-                LikeButton(isLiked, { Library.setLiked(song, !isLiked) }, idle = ChromeInk.secondary(), size = 18.dp)
+                LikeButton(isLiked, { Library.setLiked(song, !isLiked) }, idle = Ink.secondary, size = 16.dp)
             }
         }
-        ChromeLcdLine(progress, Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = LCD_HEIGHT + 8.dp, end = 14.dp), onLine) { scrub = it }
+        ChromeLcdLine(progress, Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = LCD_HEIGHT + 6.dp, end = 12.dp), onLine) { scrub = it }
         if (soften > 0f) {
             val at = scrub?.let { (it * progress.durationMs).toLong() } ?: progress.positionMs
-            val timeStyle = ChromeType.body(11, 13, FontWeight.SemiBold)
-            Text(Time.format(at), style = timeStyle, modifier = Modifier.align(Alignment.BottomStart).padding(start = LCD_HEIGHT + 8.dp, bottom = 10.dp).graphicsLayer { alpha = soften })
+            val timeStyle = Type.caption
+            Text(Time.format(at), style = timeStyle, modifier = Modifier.align(Alignment.BottomStart).padding(start = LCD_HEIGHT + 6.dp, bottom = 9.dp).graphicsLayer { alpha = soften })
             Text(
                 "-" + Time.format((progress.durationMs - at).coerceAtLeast(0)), style = timeStyle,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 10.dp).graphicsLayer { alpha = soften },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 9.dp).graphicsLayer { alpha = soften },
             )
         }
     }
 }
 
 /**
- * The thin line along the foot of the song's box: 2dp on its bottom edge, 4dp under the pointer;
+ * The thin line along the foot of the song's box: 2dp at rest, 4.5dp under the pointer;
  * click or drag along it to move through the song. [hover] tells the box when the pointer is on
  * it, and [onScrub] where a drag has got to (null once let go), so the times can show.
  */
@@ -934,8 +964,8 @@ private fun ChromeLcdLine(progress: Progress, modifier: Modifier, hover: Mutable
     var width by remember { mutableFloatStateOf(1f) }
     var dragging by remember { mutableStateOf<Float?>(null) }
     val hovered by hover.collectIsHoveredAsState()
-    val thick by animateFloatAsState(if (hovered || dragging != null) 1f else 0.5f, tween(150, easing = Motion.Emphasized), label = "lcd line")
-    val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    val thick by animateFloatAsState(if (hovered || dragging != null) 1f else 0f, tween(Timing.CONTROL, easing = Timing.EaseOut), label = "lcd line")
+    val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
     val played by animateColorAsState(
         if (hovered || dragging != null) keyColour() else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f), tween(150), label = "lcd played",
     )
@@ -954,9 +984,9 @@ private fun ChromeLcdLine(progress: Progress, modifier: Modifier, hover: Mutable
                 ) { change, _ -> scrub((change.position.x / width).coerceIn(0f, 1f)) }
             }
             .drawBehind {
-                // A rounded line a few dp above the pill's foot, 3dp thick and 5dp under the pointer.
-                val h = 5.dp.toPx() * (0.4f + 0.6f * thick)
-                val y = size.height - 4.dp.toPx() - h
+                // A rounded line a few dp above the box's foot, 2dp thick and 4.5dp under the pointer, growing about its middle.
+                val h = 2.dp.toPx() + 2.5.dp.toPx() * thick
+                val y = size.height - 4.dp.toPx() - 1.dp.toPx() - h / 2
                 val r = CornerRadius(h / 2)
                 drawRoundRect(track, Offset(0f, y), Size(size.width, h), r)
                 drawRoundRect(played, Offset(0f, y), Size(size.width * shown.coerceIn(0f, 1f), h), r)
@@ -970,7 +1000,7 @@ private fun LcdLink(text: String, onClick: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     Text(
-        text, maxLines = 1, style = ChromeType.body(12, 15, FontWeight.Medium).copy(
+        text, maxLines = 1, style = Type.subhead.copy(
             textDecoration = if (hovered) androidx.compose.ui.text.style.TextDecoration.Underline else null,
         ),
         modifier = Modifier.padding(start = 8.dp).hoverable(hover).clickable(interactionSource = hover, indication = null, role = Role.Button, onClick = onClick),
@@ -1033,10 +1063,10 @@ internal fun RightPanel(
 @Composable
 private fun PanelSwitch(selected: SidePanel, modifier: Modifier, onPick: (SidePanel) -> Unit) {
     val still = AppSettings.ui.collectAsState().value.reduceAnimation
-    val at by animateFloatAsState(selected.ordinal.toFloat(), if (still) snap() else tween(340, easing = Motion.Settle), label = "switch thumb")
+    val at by animateFloatAsState(selected.ordinal.toFloat(), if (still) snap() else tween(Timing.PAGE, easing = Timing.EaseOut), label = "switch thumb")
     val dark = darkTheme()
-    val thumb = if (dark) androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface, 0.12f) else Color.White
-    BoxWithConstraints(modifier.height(34.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.08f else 0.06f)).padding(3.dp)) {
+    val thumb = if (dark) MaterialTheme.colorScheme.surfaceContainerHighest else Color.White
+    BoxWithConstraints(modifier.height(30.dp).clip(Radius.medium).background(Ink.control).padding(2.dp)) {
         // Each section as wide as its name needs, so "Now playing" isn't squeezed into a third.
         val total = SWITCH_WEIGHTS.sum()
         val widths = SWITCH_WEIGHTS.map { maxWidth * (it / total) }
@@ -1046,7 +1076,7 @@ private fun PanelSwitch(selected: SidePanel, modifier: Modifier, onPick: (SidePa
         val t = at - from
         Box(
             Modifier.offset { IntOffset(lerp(starts[from], starts[to], t).roundToPx(), 0) }.width(lerp(widths[from], widths[to], t)).fillMaxHeight()
-                .shadow(2.dp, CircleShape).clip(CircleShape).background(thumb),
+                .shadow(if (dark) 0.dp else 1.dp, Radius.small).clip(Radius.small).background(thumb),
         )
         Row(Modifier.fillMaxSize().selectableGroup()) {
             SidePanel.entries.forEachIndexed { i, p ->
@@ -1057,10 +1087,10 @@ private fun PanelSwitch(selected: SidePanel, modifier: Modifier, onPick: (SidePa
                     if (chosen || hovered) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, tween(200), label = "switch ink",
                 )
                 Box(
-                    Modifier.width(widths[i]).fillMaxHeight().clip(CircleShape).hoverable(hover)
-                        .selectable(chosen, interactionSource = hover, indication = FocusRing(CircleShape), role = Role.Tab) { onPick(p) },
+                    Modifier.width(widths[i]).fillMaxHeight().clip(Radius.small).hoverable(hover)
+                        .selectable(chosen, interactionSource = hover, indication = FocusRing(Radius.small), role = Role.Tab) { onPick(p) },
                     contentAlignment = Alignment.Center,
-                ) { Text(p.label, color = ink, maxLines = 1, softWrap = false, style = ChromeType.body(13, 16, FontWeight.SemiBold)) }
+                ) { Text(p.label, color = ink, maxLines = 1, softWrap = false, style = Type.calloutEmph) }
             }
         }
     }
@@ -1090,11 +1120,11 @@ private fun UpNextPanel(queue: List<Song>, index: Int) {
             Text(
                 from?.let { "Playing from $it" } ?: if (upcoming.size == 1) "1 song after this one" else "${upcoming.size} songs after this one",
                 maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = ChromeType.body(12, 15), modifier = Modifier.weight(1f),
+                style = Type.subhead, modifier = Modifier.weight(1f),
             )
             if (upcoming.isNotEmpty()) {
                 Text(
-                    "Clear", color = key, style = ChromeType.body(14, 20, FontWeight.Medium),
+                    "Clear", color = key, style = Type.bodyEmph,
                     modifier = Modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(6.dp))
                         .clickable(role = Role.Button) { Player.clearUpcoming(); Notice.show("Queue cleared") }
                         .padding(horizontal = 6.dp, vertical = 3.dp),
@@ -1115,10 +1145,10 @@ private fun UpNextPanel(queue: List<Song>, index: Int) {
                 Box(Modifier.padding(bottom = 14.dp).size(56.dp).clip(CircleShape).background(key.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
                     Icon(Glyph.Queue, null, tint = key, modifier = Modifier.size(26.dp))
                 }
-                Text("Nothing in Up next", style = ChromeType.body(15, 20, FontWeight.Bold))
+                Text("Nothing in Up next", style = Type.headline)
                 Text(
                     if (playback.autoplay) "AutoPlay will find similar music when this song ends." else "Songs you play next show here.",
-                    style = ChromeType.body(13, 18), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = Type.callout, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 6.dp),
                 )
             }
@@ -1147,14 +1177,14 @@ private fun UpNextPanel(queue: List<Song>, index: Int) {
             }
             if (upcoming.isEmpty()) item(key = "nothing next") {
                 Text(
-                    "Nothing in Up next", style = ChromeType.body(12, 16), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    "Nothing in Up next", style = Type.subhead, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 )
             }
             if (played.isNotEmpty()) {
                 item(key = "played label") {
                     Text(
-                        "Played", style = ChromeType.body(12, 16, FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        "Played", style = Type.subhead, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 4.dp),
                     )
                 }
@@ -1200,12 +1230,12 @@ private fun UpNextRow(song: Song, at: Int, modifier: Modifier, lifted: Boolean) 
                 }
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = ChromeType.body())
-                Text(song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, style = ChromeType.body())
+                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = Type.callout)
+                Text(song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant, style = Type.callout)
             }
             Box(Modifier.width(40.dp), contentAlignment = Alignment.CenterEnd) {
                 Text(
-                    song.durationText.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = ChromeType.body(),
+                    song.durationText.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = Type.callout,
                     modifier = Modifier.graphicsLayer { alpha = 1f - tools },
                 )
                 // Always there, only faded out, so its menu stays open once the pointer moves onto it.
@@ -1244,8 +1274,8 @@ private fun NowPlayingCards(song: Song, queue: List<Song>, index: Int, onLyrics:
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))))
                 Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 16.dp, end = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.Bottom) {
                     Column(Modifier.weight(1f).padding(bottom = 4.dp)) {
-                        Text(song.title, color = Color.White, style = ChromeType.body(17, 22, FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(song.artist, color = Color.White.copy(alpha = 0.75f), style = ChromeType.body(13, 18), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(song.title, color = Color.White, style = Type.title3, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(song.artist, color = Color.White.copy(alpha = 0.75f), style = Type.callout, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     LikeButton(isLiked, { Library.setLiked(song, !isLiked) }, idle = Color.White.copy(alpha = 0.85f), size = 22.dp)
                 }
@@ -1256,7 +1286,7 @@ private fun NowPlayingCards(song: Song, queue: List<Song>, index: Int, onLyrics:
         val next = queue.drop(index + 1).take(4)
         if (next.isNotEmpty()) item(key = "next") {
             Column(Modifier.fillMaxWidth().clip(card).background(cardFill).padding(vertical = 12.dp)) {
-                Text("Next up", style = ChromeType.body(15, 20, FontWeight.Bold), modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                Text("Next up", style = Type.headline, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 next.forEachIndexed { i, s ->
                     val hover = remember { MutableInteractionSource() }
                     Row(
@@ -1267,8 +1297,8 @@ private fun NowPlayingCards(song: Song, queue: List<Song>, index: Int, onLyrics:
                     ) {
                         Artwork(s.thumbnailUrl, Modifier.size(40.dp), RoundedCornerShape(10.dp))
                         Column(Modifier.padding(start = 12.dp)) {
-                            Text(s.title, style = ChromeType.body(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(s.artist, style = ChromeType.body(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(s.title, style = Type.callout, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(s.artist, style = Type.callout, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -1291,7 +1321,7 @@ private fun LyricsPreview(song: Song, colour: Color, onMore: () -> Unit) {
     }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colour).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Lyrics", style = ChromeType.body(15, 20, FontWeight.SemiBold), color = Color.White.copy(alpha = 0.85f), modifier = Modifier.weight(1f))
+            Text("Lyrics", style = Type.headline, color = Color.White.copy(alpha = 0.85f), modifier = Modifier.weight(1f))
             if (lyrics != null) CardChip("Show more", onMore)
         }
         Spacer(Modifier.height(10.dp))
@@ -1305,7 +1335,7 @@ private fun LyricsPreview(song: Song, colour: Color, onMore: () -> Unit) {
                         shown.forEachIndexed { i, line ->
                             Text(
                                 lyricDisplayText(line).ifBlank { "♪" },
-                                style = ChromeType.body(17, 23, FontWeight.Bold),
+                                style = Type.title3,
                                 color = Color.White.copy(alpha = if (i == 0) 1f else 0.55f - i * 0.12f),
                                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 2.dp),
                             )
@@ -1313,8 +1343,8 @@ private fun LyricsPreview(song: Song, colour: Color, onMore: () -> Unit) {
                     }
                 }
             }
-            lyrics is Lyrics.Plain -> Text(lyrics.text.lines().filter { it.isNotBlank() }.take(3).joinToString("\n"), style = ChromeType.body(15, 21, FontWeight.SemiBold), color = Color.White, maxLines = 3)
-            else -> Text("No lyrics for this one", style = ChromeType.body(13, 18), color = Color.White.copy(alpha = 0.7f))
+            lyrics is Lyrics.Plain -> Text(lyrics.text.lines().filter { it.isNotBlank() }.take(3).joinToString("\n"), style = Type.headline, color = Color.White, maxLines = 3)
+            else -> Text("No lyrics for this one", style = Type.callout, color = Color.White.copy(alpha = 0.7f))
         }
     }
 }
@@ -1326,7 +1356,7 @@ private fun CardChip(text: String, onClick: () -> Unit, ink: Color = Color.White
     val hovered by hover.collectIsHoveredAsState()
     val back by animateColorAsState(fill.copy(alpha = if (hovered) 0.24f else 0.14f), tween(150), label = "chip")
     Text(
-        text, style = ChromeType.body(12, 15, FontWeight.SemiBold), color = ink,
+        text, style = Type.subhead, color = ink,
         modifier = Modifier.pressGive(hover, to = 0.96f).clip(CircleShape).background(back).hoverable(hover)
             .clickable(interactionSource = hover, indication = FocusRing(CircleShape), role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1352,11 +1382,11 @@ private fun AboutArtist(song: Song, fill: Color, onOpenArtist: (ShelfItem) -> Un
         Box(Modifier.fillMaxWidth().height(170.dp)) {
             Artwork(apple ?: page?.thumbnailUrl ?: song.thumbnailUrl, Modifier.fillMaxSize(), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.6f))))
-            Text("About the artist", style = ChromeType.body(15, 20, FontWeight.SemiBold), color = Color.White, modifier = Modifier.padding(16.dp))
+            Text("About the artist", style = Type.headline, color = Color.White, modifier = Modifier.padding(16.dp))
         }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(name, style = ChromeType.body(17, 22, FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(name, style = Type.title3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (artistId != null) {
                     CardChip(
                         "View artist", { onOpenArtist(ShelfItem(name, "Artist", page?.thumbnailUrl, null, artistId)) },
@@ -1365,10 +1395,10 @@ private fun AboutArtist(song: Song, fill: Color, onOpenArtist: (ShelfItem) -> Un
                 }
             }
             (page?.monthlyListenerCount ?: page?.subscriberCountText)?.let {
-                Text(it, style = ChromeType.body(12, 15), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(it, style = Type.subhead, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             page?.description?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = ChromeType.body(13, 18), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                Text(it, style = Type.callout, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 5, overflow = TextOverflow.Ellipsis)
             }
         }
     }

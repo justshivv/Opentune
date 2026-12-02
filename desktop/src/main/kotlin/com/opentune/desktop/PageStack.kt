@@ -23,6 +23,8 @@ internal class PageStack<P>(start: P, private val limit: Int = 30) {
 
     private var nextKey = 1
     private val behind = mutableStateListOf<Entry<P>>()
+    /** The pages gone back from, nearest first, for Forward: each opens afresh. */
+    private val ahead = mutableStateListOf<P>()
     var current by mutableStateOf(Entry(start, 0))
         private set
 
@@ -30,12 +32,15 @@ internal class PageStack<P>(start: P, private val limit: Int = 30) {
     var onDrop: (Int) -> Unit = {}
 
     val canGoBack: Boolean get() = behind.isNotEmpty()
+    val canGoForward: Boolean get() = ahead.isNotEmpty()
     val page: P get() = current.page
     /** The pages behind this one, oldest first. */
     val history: List<P> get() = behind.map { it.page }
 
-    /** Opens [to] over what's showing; nothing happens when it's showing already. */
-    fun go(to: P): Boolean {
+    /** Opens [to] over what's showing; nothing happens when it's showing already. A new way on clears Forward. */
+    fun go(to: P): Boolean = open(to).also { if (it) ahead.clear() }
+
+    private fun open(to: P): Boolean {
         if (to == current.page) return false
         behind.add(current)
         if (behind.size > limit) onDrop(behind.removeAt(0).key)
@@ -47,8 +52,15 @@ internal class PageStack<P>(start: P, private val limit: Int = 30) {
     fun back(): Boolean {
         val previous = behind.removeLastOrNull() ?: return false
         onDrop(current.key)
+        ahead.add(0, current.page)
         current = previous
         return true
+    }
+
+    /** On to the page last gone back from, opened afresh. */
+    fun forward(): Boolean {
+        val next = ahead.removeFirstOrNull() ?: return false
+        return open(next)
     }
 
     /** Whether showing [to] after [from] is going back. */
