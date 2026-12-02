@@ -889,6 +889,8 @@ private fun ChromeLcd(song: Song?, onOpenPlayer: () -> Unit, modifier: Modifier)
         val isLiked = song.videoId in liked
         // A small box keeps its names, without the room either side for the heart.
         val roomy = maxWidth >= 300.dp
+        // Too small a box for its names keeps its cover alone, with the line under it.
+        val namesFit = maxWidth >= 150.dp
         val heart by animateFloatAsState(if (roomy && (hovered || isLiked)) 1f else 0f, tween(150), label = "lcd heart")
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.padding(start = LCD_INSET).size(LCD_HEIGHT - LCD_INSET * 2).clip(RoundedCornerShape(LCD_RADIUS - LCD_INSET))) {
@@ -902,8 +904,7 @@ private fun ChromeLcd(song: Song?, onOpenPlayer: () -> Unit, modifier: Modifier)
             }
             // A new song's names come in with a short fade and a rise of a few pixels.
             val rise = with(LocalDensity.current) { 6.dp.toPx() }.toInt()
-            // Too small a box for its names keeps its cover alone, with the line under it.
-            if (maxWidth >= 150.dp) AnimatedContent(
+            if (namesFit) AnimatedContent(
                 song.videoId,
                 transitionSpec = {
                     if (ui.reduceAnimation) fadeIn(tween(120)) togetherWith fadeOut(tween(90))

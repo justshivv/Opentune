@@ -945,7 +945,7 @@ internal fun Card(item: ShelfItem, onClick: () -> Unit) {
     val align = if (round) TextAlign.Center else TextAlign.Start
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val zoom by animateFloatAsState(if (hovered) 1.04f else 1f, tween(260, easing = Timing.EaseOut), label = "card zoom")
+    val zoom by animateFloatAsState(if (hovered && !stillMotion()) 1.04f else 1f, tween(260, easing = Timing.EaseOut), label = "card zoom")
     val shade by animateFloatAsState(if (hovered) 1f else 0f, tween(220), label = "card shade")
     val shape = if (round) CircleShape else RoundedCornerShape(12.dp)
     Column(

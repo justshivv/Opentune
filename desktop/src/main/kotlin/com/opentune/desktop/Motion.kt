@@ -129,7 +129,9 @@ internal fun Modifier.hoverWash(source: MutableInteractionSource, shape: android
  */
 internal fun Modifier.appear(index: Int, since: Long = 0L): Modifier = composed {
     val fresh = since == 0L || System.nanoTime() - since < 600_000_000L
-    val shown = remember { Animatable(if (index < 14 && fresh) 0f else 1f) }
+    // With smooth motion off, rows are simply there.
+    val still = com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceAnimation
+    val shown = remember { Animatable(if (index < 14 && fresh && !still) 0f else 1f) }
     LaunchedEffect(Unit) {
         if (shown.value < 1f) {
             delay(index * 18L)
