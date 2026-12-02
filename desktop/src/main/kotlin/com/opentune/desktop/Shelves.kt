@@ -248,7 +248,7 @@ internal fun <T> LazyListScope.shelfItems(items: List<T>, kind: ShelfKind, since
 // ---- Lockups -----------------------------------------------------------------
 
 /** A card's corners: generous, as the phone's and the web's artwork. */
-internal val CardShape = RoundedCornerShape(14.dp)
+internal val CardShape = RoundedCornerShape(10.dp)
 
 /**
  * A card's artwork: under the pointer it lifts a little with a soft shadow, the cover eases
@@ -273,8 +273,8 @@ internal fun LockupArt(
 ) {
     val still = stillMotion()
     // As the web's .ot-lockup-art: 4dp of lift with a long soft shadow, the cover easing larger in its frame.
-    val lift by animateFloatAsState(if (hovered && !still) 1f else 0f, tween(320, easing = Web.Settle), label = "lift")
-    val zoom by animateFloatAsState(if (hovered && !still) 1.05f else 1f, tween(560, easing = Web.Settle), label = "zoom")
+    val lift by animateFloatAsState(if (hovered && !still) 1f else 0f, tween(Timing.CONTROL, easing = Timing.EaseOut), label = "lift")
+    val zoom by animateFloatAsState(if (hovered && !still) 1.035f else 1f, tween(300, easing = Timing.EaseOut), label = "zoom")
     val shade by animateFloatAsState(if (hovered) 1f else 0f, tween(if (still) 0 else 200), label = "shade")
     val source = remember { MutableInteractionSource() }
     Box(
@@ -554,7 +554,7 @@ internal fun MoodTile(title: String, colour: Color, cover: String?, onOpen: () -
     val still = stillMotion()
     val grow by animateFloatAsState(if (lit && !still) 1.02f else 1f, tween(160, easing = Web.Settle), label = "tile grow")
     val glow by animateFloatAsState(if (lit) 1f else 0f, tween(PAGE_HOVER_MS), label = "tile glow")
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(12.dp)
     val deep = androidx.compose.ui.graphics.lerp(colour, Color.Black, 0.35f)
     Box(
         modifier.height(height)

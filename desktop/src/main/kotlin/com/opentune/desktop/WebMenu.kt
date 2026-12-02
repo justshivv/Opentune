@@ -103,7 +103,7 @@ internal fun WebMenu(anchor: MenuAnchor, onDismiss: () -> Unit, label: String, c
     }
     val still = stillMotion()
     val grown = remember { Animatable(if (still) 1f else 0f) }
-    LaunchedEffect(Unit) { grown.animateTo(1f, tween(160, easing = Web.Emph)) }
+    LaunchedEffect(Unit) { grown.animateTo(1f, tween(Timing.HOVER + 20, easing = Timing.EaseOut)) }
     val panel = remember { FocusRequester() }
     Popup(
         popupPositionProvider = provider,
@@ -132,7 +132,7 @@ internal fun WebMenu(anchor: MenuAnchor, onDismiss: () -> Unit, label: String, c
                     .clip(shape)
                     .background(material)
                     .border(0.5.dp, WebInk.vibrantDivider, shape)
-                    .widthIn(min = 185.dp, max = 300.dp)
+                    .widthIn(min = 185.dp, max = 320.dp)
                     .width(IntrinsicSize.Max)
                     .heightIn(max = 560.dp)
                     .verticalScroll(rememberScrollState())
@@ -208,6 +208,7 @@ internal fun WebMenuItem(
     destructive: Boolean = false,
     checked: Boolean? = null,
     trailing: String? = null,
+    detail: String? = null,
     onClick: () -> Unit,
 ) {
     val close = LocalMenuClose.current
@@ -221,7 +222,7 @@ internal fun WebMenuItem(
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 28.dp).clip(RoundedCornerShape(5.dp))
-            .background(if ((hovered || focused) && enabled) WebInk.quinary else Color.Transparent)
+            .background(if ((hovered || focused) && enabled) Ink.controlHover else Color.Transparent)
             .hoverable(source, enabled)
             .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.Button) { close(); onClick() }
             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -234,7 +235,11 @@ internal fun WebMenuItem(
         if (icon != null) Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = if (destructive && enabled) ink else WebInk.secondary.copy(alpha = if (enabled) 1f else 0.5f), modifier = Modifier.size(15.dp))
         }
-        Text(label, style = WebType.body, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (detail == null) Text(label, style = WebType.body, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        else Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
+            Text(label, style = WebType.body, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, style = Type.subhead, color = WebInk.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         if (trailing != null) Text(trailing, style = WebType.body, color = WebInk.secondary, maxLines = 1)
     }
 }

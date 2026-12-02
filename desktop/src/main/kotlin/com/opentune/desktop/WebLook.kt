@@ -36,27 +36,23 @@ internal fun darkTheme(): Boolean = MaterialTheme.colorScheme.background.luminan
 /** The web's quinary fill: the soft wash under a hovered row or button. */
 @Composable
 @ReadOnlyComposable
-internal fun quinaryFill(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (darkTheme()) 0.05f else 0.045f)
+internal fun quinaryFill(): Color = Ink.hover
 
 /** The web's quaternary fill: a hovered button that already has a soft fill, or a track a line runs along. */
 @Composable
 @ReadOnlyComposable
-internal fun quaternaryFill(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+internal fun quaternaryFill(): Color = Ink.controlHover
 
 /**
  * The web's key colour, made from the theme's accent as opentune.css makes it:
  * pale on dark, deep on light, so it reads on the glass either way.
  */
 @Composable
-internal fun keyColour(): Color {
-    val seed = railAccent()
-    return if (darkTheme()) lerp(Color(0xFFFFE0D5), seed, 0.32f) else lerp(Color(0xFF44211B), seed, 0.65f)
-}
+internal fun keyColour(): Color = readableKey(railAccent(), darkTheme())
 
 /** The fill under the page showing in the sidebar (navSidebarSelectedState). */
 @Composable
-internal fun selectedFill(): Color =
-    if (darkTheme()) keyColour().copy(alpha = 0.17f) else railAccent().copy(alpha = 0.14f)
+internal fun selectedFill(): Color = Ink.selected
 
 /** OpenTune's mark, the wave alone without its tile, in [tint], as the web's sidebar and player show it bare. */
 @Composable
@@ -101,35 +97,37 @@ internal fun glassEdge(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha
 internal object ChromeInk {
     /** The ink of a row or icon that isn't chosen: a grey-white, not the full white. */
     @Composable @ReadOnlyComposable
-    fun idle(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (darkTheme()) 0.78f else 0.74f)
+    fun idle(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (darkTheme()) 0.84f else 0.82f)
 
     /** Second lines: an artist, a handle. */
     @Composable @ReadOnlyComposable
-    fun secondary(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+    fun secondary(): Color = Ink.secondary
 
     /** The search field's fill and the now-playing box's. */
     @Composable @ReadOnlyComposable
-    fun field(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (darkTheme()) 0.07f else 0.06f)
+    fun field(): Color = Ink.control
 
     @Composable @ReadOnlyComposable
-    fun lcd(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (darkTheme()) 0.06f else 0.05f)
+    fun lcd(): Color = Ink.control
 
     /** The grey pill under the page showing. */
     @Composable @ReadOnlyComposable
-    fun pill(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (darkTheme()) 0.10f else 0.08f)
+    fun pill(): Color = Ink.selected
 
     /** The faint fill under the pointer. */
     @Composable @ReadOnlyComposable
-    fun hover(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (darkTheme()) 0.05f else 0.045f)
+    fun hover(): Color = Ink.hover
 
     /** Hairlines: the sidebar's edge, its dividers, the line over Settings. */
     @Composable @ReadOnlyComposable
-    fun hairline(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (darkTheme()) 0.09f else 0.11f)
+    fun hairline(): Color = Ink.hairline
 }
 
 /**
- * The sidebar's own surface: the page's grey a shade darker, nearly solid, so the cover's
- * colour behind the window barely tints it. Thinner over Windows' material, which then shows.
+ * The sidebar's own surface, a vibrancy panel as a Mac's sidebar is: over Windows 11's Mica (or
+ * Acrylic) a thin tint that lets the material show; otherwise what's behind the window (the
+ * playing cover's soft wash) blurred under a tint a step deeper than the page in dark and a
+ * pale grey in light, so the page beside it reads as lifted. A plain fill with blur turned off.
  */
 @Composable
 internal fun Modifier.chromeSidebarSurface(haze: HazeState?): Modifier {
@@ -137,10 +135,15 @@ internal fun Modifier.chromeSidebarSurface(haze: HazeState?): Modifier {
     val material by WindowsFrame.activeMaterial.collectAsState()
     val over = material != WindowsFrame.Material.OFF
     val page = MaterialTheme.colorScheme.background
-    val base = if (darkTheme()) lerp(page, Color.Black, 0.12f) else lerp(page, Color.Black, 0.025f)
-    if (haze == null || ui.reduceBlur) return background(base.copy(alpha = if (over) 0.4f else 1f))
+    val dark = darkTheme()
+    val base = if (dark) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surfaceContainer
+    if (haze == null || ui.reduceBlur) return background(base.copy(alpha = if (over) 0.42f else 1f))
     return hazeEffect(
         haze,
-        HazeStyle(backgroundColor = page, tint = HazeTint(base.copy(alpha = if (over) 0.4f else 0.9f)), blurRadius = 36.dp, noiseFactor = 0f),
+        HazeStyle(
+            backgroundColor = page,
+            tint = HazeTint(base.copy(alpha = if (over) 0.38f else if (dark) 0.8f else 0.74f)),
+            blurRadius = 48.dp, noiseFactor = 0f,
+        ),
     )
 }

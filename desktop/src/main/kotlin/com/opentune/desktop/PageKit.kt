@@ -44,6 +44,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,64 +77,77 @@ import androidx.compose.ui.window.DialogProperties
  * one. A 1.2 step between sizes, as product type wants: no tiny spaced-out capitals anywhere.
  */
 internal object PageType {
-    val heading @Composable get() = webType(24f, 30f, 700, -0.005f)
-    val pageTitle @Composable get() = webType(34f, 40f, 700, -0.01f)
+    val heading @Composable get() = Type.title2
+    val pageTitle @Composable get() = Type.largeTitle
     /** The quiet line over a list's title ("Playlist"), in sentence case. */
-    val kicker @Composable get() = webType(13f, 18f, 600)
-    @Composable fun bigTitle(size: Float) = webType(size, size * 1.1f, 700, -0.012f)
-    val owner @Composable get() = webType(16f, 22f, 600)
+    val kicker @Composable get() = Type.subhead
+    @Composable fun bigTitle(size: Float) = Type.display(size)
+    val owner @Composable get() = Type.title3
     /** A section's subtitle and a list's facts: quiet, never shouting in capitals. */
-    val meta @Composable get() = webType(14f, 19f)
-    val rowTitle @Composable get() = webType(15f, 20f, 500)
-    val row @Composable get() = webType(14f, 19f)
-    val small @Composable get() = webType(13f, 17f)
-    val cardTitle @Composable get() = webType(15f, 20f, 600)
-    val cardLine @Composable get() = webType(13f, 18f)
-    val tab @Composable get() = webType(15f, 20f, 600)
-    val field @Composable get() = webType(15f, 20f)
-    val emptyTitle @Composable get() = webType(20f, 26f, 700, -0.01f)
-    val emptyLine @Composable get() = webType(15f, 21f)
-    val button @Composable get() = webType(14f, 20f, 600)
+    val meta @Composable get() = Type.callout
+    val rowTitle @Composable get() = Type.bodyEmph
+    val row @Composable get() = Type.body
+    val small @Composable get() = Type.callout
+    val cardTitle @Composable get() = Type.bodyEmph
+    val cardLine @Composable get() = Type.callout
+    val tab @Composable get() = Type.headline
+    val field @Composable get() = Type.body
+    val emptyTitle @Composable get() = Type.title2
+    val emptyLine @Composable get() = Type.body
+    val button @Composable get() = Type.headline
 }
 
 /** The pages' ink and fills, from the theme's own text colour so a light theme works too. */
 internal object PageInk {
     private val on @Composable get() = MaterialTheme.colorScheme.onSurface
-    val text @Composable get() = on
-    /** Grey lines: about 60% of the text colour. */
-    val grey @Composable get() = on.copy(alpha = 0.6f)
-    /** A row's artist column, between white and grey. */
-    val soft @Composable get() = on.copy(alpha = 0.78f)
+    val text @Composable get() = Ink.primary
+    /** Grey lines, at least 4.5:1 on the page. */
+    val grey @Composable get() = Ink.secondary
+    /** A row's artist column, between the text and the grey. */
+    val soft @Composable get() = on.copy(alpha = 0.8f)
     /** What a track list's rows stand on at rest: nothing, so the list reads as one calm column. */
     val stripe @Composable get() = on.copy(alpha = 0f)
     /** A row under the pointer. */
-    val hover @Composable get() = on.copy(alpha = 0.065f)
+    val hover @Composable get() = Ink.hover
     /** The row playing now: a breath of the key colour. */
-    val current @Composable get() = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+    val current @Composable get() = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
     /** A round button at rest, and under the pointer. */
-    val button @Composable get() = on.copy(alpha = 0.09f)
-    val buttonHover @Composable get() = on.copy(alpha = 0.16f)
+    val button @Composable get() = Ink.control
+    val buttonHover @Composable get() = Ink.controlHover
     /** A text field's fill. */
-    val field @Composable get() = on.copy(alpha = 0.065f)
-    val hairline @Composable get() = on.copy(alpha = 0.1f)
+    val field @Composable get() = Ink.control
+    val hairline @Composable get() = Ink.hairline
+}
+
+/** A tooltip's label: small, on a raised surface with a hairline rim, as a system tooltip is. */
+@Composable
+internal fun Tooltip(label: String) {
+    Text(
+        label, style = Type.subhead, color = Ink.primary, maxLines = 1,
+        modifier = Modifier.shadow(8.dp, Radius.small, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f))
+            .clip(Radius.small).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .border(0.5.dp, Ink.rim, Radius.small)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    )
 }
 
 /** The pages' side margin: room to breathe, as the web's 40px gutter on a wide window. */
 internal val PageGutter = 32.dp
 
 /** Hover and press changes: quick, as the reference's are. */
-internal const val PAGE_HOVER_MS = 130
+internal const val PAGE_HOVER_MS = Timing.HOVER
 
 /**
- * A round button by a list's head: [solid] is Play, the text colour as its fill with the page's
- * colour on it; the others a faint fill. Each brightens under the pointer and gives when pressed.
+ * A round button by a list's head: [solid] is filled with the accent, its own ink on it; the
+ * others a faint fill. Each brightens under the pointer, gives when pressed and is ringed in the
+ * accent while it has the keyboard.
  */
 @Composable
 internal fun PageRoundButton(
     icon: ImageVector,
     label: String,
     solid: Boolean = false,
-    size: Dp = 52.dp,
+    size: Dp = 36.dp,
     iconSize: Dp = size * 0.45f,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -141,10 +157,10 @@ internal fun PageRoundButton(
     val focused by source.collectIsFocusedAsState()
     val lit = (hovered || focused) && enabled
     val ink = MaterialTheme.colorScheme.onSurface
-    val page = MaterialTheme.colorScheme.background
+    val accent = railAccent()
     val fill by animateColorAsState(
         when {
-            solid -> if (lit) lerp(ink, page, 0.12f) else ink
+            solid -> if (lit) lerp(accent, Color.White, 0.1f) else accent
             lit -> PageInk.buttonHover
             else -> PageInk.button
         },
@@ -153,10 +169,10 @@ internal fun PageRoundButton(
     Box(
         Modifier.pressScale(source).size(size).clip(CircleShape).background(fill)
             .hoverable(source)
-            .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, interactionSource = source, indication = com.opentune.ui.components.FocusRing(CircleShape), role = Role.Button, onClick = onClick)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f },
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, tint = if (solid) page else ink, modifier = Modifier.size(iconSize)) }
+    ) { Icon(icon, label, tint = if (solid) inkOn(accent) else ink, modifier = Modifier.size(iconSize)) }
 }
 
 /**
@@ -168,8 +184,8 @@ internal fun PageIconButton(
     icon: ImageVector,
     label: String,
     lit: Boolean = false,
-    iconSize: Dp = 20.dp,
-    size: Dp = 34.dp,
+    iconSize: Dp = 18.dp,
+    size: Dp = 32.dp,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -182,14 +198,15 @@ internal fun PageIconButton(
     Box(
         modifier.pressScale(source).size(size).clip(CircleShape).background(fill)
             .hoverable(source)
-            .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick),
+            .clickable(interactionSource = source, indication = com.opentune.ui.components.FocusRing(CircleShape), role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, tint = ink, modifier = Modifier.size(iconSize)) }
 }
 
 /**
- * A search box: 44dp tall, 8dp corners on a faint fill, the magnifier, the hint in grey, and a
- * cross to clear it once something's typed. [focus] takes the keyboard when given.
+ * A search box: 36dp tall, 8dp corners on a faint fill, the magnifier, the hint in grey, and a
+ * cross to clear it once something's typed; ringed in the accent while it has the keyboard.
+ * [focus] takes the keyboard when given.
  */
 @Composable
 internal fun PageSearchField(
@@ -202,11 +219,14 @@ internal fun PageSearchField(
     icon: Boolean = true,
 ) {
     val ink = PageInk.text
+    var focused by remember { mutableStateOf(false) }
+    val ring by animateColorAsState(keyColour().copy(alpha = if (focused) 0.75f else 0f), tween(PAGE_HOVER_MS), label = "field ring")
     Row(
-        modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(PageInk.field).padding(start = if (icon) 12.dp else 14.dp, end = 6.dp),
+        modifier.height(36.dp).clip(Radius.medium).background(PageInk.field).border(1.5.dp, ring, Radius.medium)
+            .padding(start = if (icon) 11.dp else 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon) Icon(Glyph.Search, null, tint = PageInk.grey, modifier = Modifier.padding(end = 10.dp).size(20.dp))
+        if (icon) Icon(Glyph.Search, null, tint = PageInk.grey, modifier = Modifier.padding(end = 8.dp).size(16.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) Text(hint, style = PageType.field, color = PageInk.grey, maxLines = 1)
             BasicTextField(
@@ -216,74 +236,72 @@ internal fun PageSearchField(
                 keyboardOptions = KeyboardOptions(imeAction = if (onEnter != null) ImeAction.Done else ImeAction.Search),
                 keyboardActions = KeyboardActions(onDone = { onEnter?.invoke() }),
                 modifier = Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+                    .onFocusChanged { focused = it.isFocused }
                     .onPreviewKeyEvent { e ->
                         val enter = e.type == KeyEventType.KeyDown && (e.key == Key.Enter || e.key == Key.NumPadEnter)
                         if (enter && onEnter != null) { onEnter(); true } else false
                     },
             )
         }
-        if (value.isNotEmpty()) PageIconButton(Glyph.Close, "Clear", iconSize = 16.dp, size = 30.dp) { onValue("") }
+        if (value.isNotEmpty()) PageIconButton(Glyph.Close, "Clear", iconSize = 14.dp, size = 28.dp) { onValue("") }
         else Spacer(Modifier.width(6.dp))
     }
 }
 
 /**
- * Tabs spread evenly across the width, their names in 16sp, the chosen one in the text colour
- * with a 3dp underline that slides to it over a hairline the width of the page.
+ * Tabs as a segmented control, as a Mac's views switch: the choices side by side in a soft
+ * track up to 560dp wide, the chosen one on a raised thumb that slides to the next one picked
+ * (a cut with smooth motion off). Each is a tab to screen readers and takes the keyboard's ring.
  */
 @Composable
 internal fun PageTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val still = stillMotion()
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val each = maxWidth / labels.size.coerceAtLeast(1)
-        val at by animateDpAsState(each * selected, if (still) tween(0) else tween(240, easing = Web.Emph), label = "tab underline")
-        Column {
-            Row(Modifier.fillMaxWidth()) {
+    val dark = darkTheme()
+    val thumb = if (dark) MaterialTheme.colorScheme.surfaceContainerHighest else Color.White
+    Box(modifier.fillMaxWidth()) {
+        BoxWithConstraints(
+            Modifier.widthIn(max = 560.dp).fillMaxWidth().height(34.dp).clip(Radius.medium).background(Ink.control).padding(2.dp),
+        ) {
+            val each = maxWidth / labels.size.coerceAtLeast(1)
+            val at by animateDpAsState(each * selected, Timing.spec(Timing.CONTROL + 40, still), label = "tab thumb")
+            Box(
+                Modifier.offset(x = at).width(each).fillMaxHeight()
+                    .shadow(if (dark) 0.dp else 1.dp, Radius.small).clip(Radius.small).background(thumb),
+            )
+            Row(Modifier.fillMaxSize()) {
                 labels.forEachIndexed { i, label ->
                     val source = remember { MutableInteractionSource() }
                     val hovered by source.collectIsHoveredAsState()
                     val chosen = i == selected
                     val ink by animateColorAsState(
-                        when { chosen -> PageInk.text; hovered -> PageInk.text.copy(alpha = 0.85f); else -> PageInk.grey },
+                        when { chosen || hovered -> PageInk.text; else -> PageInk.grey },
                         tween(PAGE_HOVER_MS), label = "tab ink",
                     )
                     Box(
-                        Modifier.weight(1f).height(48.dp).hoverable(source)
-                            .clickable(interactionSource = source, indication = null, role = Role.Tab) { onSelect(i) }
+                        Modifier.weight(1f).fillMaxHeight().clip(Radius.small).hoverable(source)
+                            .clickable(interactionSource = source, indication = com.opentune.ui.components.FocusRing(Radius.small), role = Role.Tab) { onSelect(i) }
                             .semantics { this.selected = chosen },
                         contentAlignment = Alignment.Center,
-                    ) { Text(label, style = PageType.tab, color = ink, maxLines = 1) }
+                    ) { Text(label, style = if (chosen) Type.calloutEmph else Type.callout, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
-            }
-            Box(Modifier.fillMaxWidth().height(3.dp)) {
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(1.dp).background(PageInk.hairline))
-                Box(Modifier.offset(x = at + each * 0.25f).width(each * 0.5f).height(3.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
             }
         }
     }
 }
 
 /**
- * A list with nothing in it: its icon on a soft disc of the key colour with a faint ring around
- * it, a bold line and a quieter one under it, centred and rising in, 72dp down.
+ * A list with nothing in it, as a Mac says so: its glyph large and quiet, a title and a line
+ * under it in the secondary ink, centred and rising in, 72dp down.
  */
 @Composable
 internal fun PageEmpty(icon: ImageVector, title: String, line: String?, modifier: Modifier = Modifier) {
-    val key = MaterialTheme.colorScheme.primary
     Column(
-        modifier.fillMaxWidth().padding(top = 72.dp, bottom = 40.dp, start = PageGutter, end = PageGutter).riseIn(distance = 8.dp),
+        modifier.fillMaxWidth().padding(top = 72.dp, bottom = 40.dp, start = PageGutter, end = PageGutter).riseIn(distance = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            Modifier.size(88.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(key.copy(alpha = 0.16f), key.copy(alpha = 0.04f)))),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.size(56.dp).clip(CircleShape).background(key.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = key, modifier = Modifier.size(28.dp))
-            }
-        }
-        Text(title, style = PageType.emptyTitle, color = PageInk.text, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 20.dp))
-        line?.let { Text(it, style = PageType.emptyLine, color = PageInk.grey, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp).widthIn(max = 440.dp)) }
+        Icon(icon, null, tint = Ink.tertiary, modifier = Modifier.size(44.dp))
+        Text(title, style = Type.title3, color = PageInk.text, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
+        line?.let { Text(it, style = Type.body, color = PageInk.grey, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp).widthIn(max = 420.dp)) }
     }
 }
 
@@ -307,55 +325,73 @@ internal fun PageTextToggle(label: String, on: Boolean, description: String, onC
     val ink by animateColorAsState(if (on || hovered) PageInk.text else PageInk.grey, tween(PAGE_HOVER_MS), label = "toggle ink")
     val fill by animateColorAsState(if (on) PageInk.button else if (hovered) PageInk.hover else PageInk.hover.copy(alpha = 0f), tween(PAGE_HOVER_MS), label = "toggle fill")
     Box(
-        Modifier.pressScale(source).height(44.dp).clip(RoundedCornerShape(8.dp)).background(fill).hoverable(source)
-            .clickable(interactionSource = source, indication = null, role = Role.Switch, onClick = onClick)
+        Modifier.pressScale(source).height(32.dp).clip(Radius.small).background(fill).hoverable(source)
+            .clickable(interactionSource = source, indication = com.opentune.ui.components.FocusRing(Radius.small), role = Role.Switch, onClick = onClick)
             .semantics { contentDescription = description; selected = on }
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = PageType.button, color = ink, maxLines = 1) }
 }
 
 /**
- * A pill button for the pages' dialogs: [primary] in the text colour with the page's on it,
- * [destructive] in red, or else a faint fill.
+ * A push button for the pages and their dialogs, 32dp with 8dp corners: [primary] filled with
+ * the accent, [destructive] in red, or else a faint fill; a little brighter under the pointer,
+ * ringed while it has the keyboard.
  */
 @Composable
 internal fun PageButton(label: String, primary: Boolean = false, destructive: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     val ink = MaterialTheme.colorScheme.onSurface
-    val page = MaterialTheme.colorScheme.background
-    val base = when { destructive -> Studio.Destructive; primary -> ink; else -> PageInk.button }
-    val fill by animateColorAsState(if (hovered && enabled) lerp(base, if (primary) page else ink, 0.1f) else base, tween(PAGE_HOVER_MS), label = "button fill")
+    val accent = railAccent()
+    val base = when { destructive -> Studio.Destructive; primary -> accent; else -> PageInk.button }
+    val fill by animateColorAsState(
+        when {
+            !hovered || !enabled -> base
+            primary || destructive -> lerp(base, Color.White, 0.1f)
+            else -> PageInk.buttonHover
+        },
+        tween(PAGE_HOVER_MS), label = "button fill",
+    )
     Box(
-        Modifier.pressScale(source).height(40.dp).clip(CircleShape).background(fill).hoverable(source)
-            .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+        Modifier.pressScale(source).height(32.dp).widthIn(min = 76.dp).clip(Radius.medium).background(fill).hoverable(source)
+            .clickable(enabled = enabled, interactionSource = source, indication = com.opentune.ui.components.FocusRing(Radius.medium), role = Role.Button, onClick = onClick)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, style = PageType.button, color = when { destructive -> Color.White; primary -> page; else -> ink }, maxLines = 1) }
+    ) { Text(label, style = Type.calloutEmph, color = when { destructive -> Color.White; primary -> inkOn(accent); else -> ink }, maxLines = 1) }
 }
 
 /**
- * A small dialog in the pages' look rather than stock Material: a raised panel with 24dp corners,
- * a soft shadow and a hairline rim, its title in bold 20sp, [content] under it and [buttons] at
- * its foot on the right. Escape or a click outside closes it.
+ * A small dialog in the pages' look rather than stock Material: a raised panel with 14dp corners,
+ * a soft shadow and a hairline rim, its title in the scale's title 3, [content] under it and
+ * [buttons] at its foot on the right. It fades and grows in from 0.97 (a plain fade with smooth
+ * motion off); Escape or a click outside closes it.
  */
 @Composable
 internal fun PageDialog(title: String, onDismiss: () -> Unit, buttons: @Composable () -> Unit, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        val shape = RoundedCornerShape(24.dp)
+        val shape = Radius.xlarge
+        val still = stillMotion()
+        val shown = remember { androidx.compose.animation.core.Animatable(if (still) 1f else 0f) }
+        LaunchedEffect(Unit) { shown.animateTo(1f, tween(Timing.CONTROL, easing = Timing.EaseOut)) }
         Column(
-            Modifier.widthIn(min = 360.dp, max = 460.dp)
-                .shadow(28.dp, shape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.5f))
+            Modifier.graphicsLayer {
+                alpha = shown.value
+                val grow = 0.97f + 0.03f * shown.value
+                scaleX = grow; scaleY = grow
+            }
+                .padding(16.dp)
+                .widthIn(min = 340.dp, max = 440.dp)
+                .shadow(32.dp, shape, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .border(0.75.dp, PageInk.hairline, shape)
-                .padding(28.dp),
+                .border(0.5.dp, Ink.rim, shape)
+                .padding(22.dp),
         ) {
-            Text(title, style = PageType.emptyTitle, color = PageInk.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Box(Modifier.padding(top = 14.dp)) { content() }
-            Row(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) { buttons() }
+            Text(title, style = Type.title3, color = PageInk.text, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+            Box(Modifier.padding(top = 12.dp)) { content() }
+            Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) { buttons() }
         }
     }
 }
@@ -410,8 +446,8 @@ internal fun PagePrivacyChoice(selected: PlaylistPrivacy, onPick: (PlaylistPriva
                     tween(PAGE_HOVER_MS), label = "privacy fill",
                 )
                 Row(
-                    Modifier.pressScale(source).height(36.dp).clip(CircleShape).background(fill).hoverable(source)
-                        .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.RadioButton) { onPick(p) }
+                    Modifier.pressScale(source).height(32.dp).clip(Radius.medium).background(fill).hoverable(source)
+                        .clickable(enabled = enabled, interactionSource = source, indication = com.opentune.ui.components.FocusRing(Radius.medium), role = Role.RadioButton) { onPick(p) }
                         .semantics { this.selected = chosen }
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,

@@ -62,10 +62,10 @@ import kotlinx.coroutines.delay
  */
 internal object Web {
     // Artwork and rows: opentune.css's radii, not tokens.css's smaller Apple ones.
-    val ArtSmall = 12.dp
-    val ArtMedium = 20.dp
-    val ArtLarge = 28.dp
-    val TrackRow = 14.dp
+    val ArtSmall = 8.dp
+    val ArtMedium = 10.dp
+    val ArtLarge = 14.dp
+    val TrackRow = 8.dp
 
     /** The space between a shelf's cards. */
     val ShelfGap = 17.dp
@@ -110,56 +110,50 @@ internal fun webType(size: Float, line: Float, weight: Int = 400, tracking: Floa
     )
 }
 
-/** tokens.css's named type, with opentune.css's larger title-2. */
+/** The web's names for type, now steps of the one scale (Tokens.kt's [Type]). */
 internal object WebType {
-    val title2 @Composable get() = webType(22f, 28f, 700, -0.01f)
-    val title3 @Composable get() = webType(15f, 20f)
-    val title3Emph @Composable get() = webType(15f, 20f, 600)
-    val largeTitle @Composable get() = webType(26f, 30f)
-    val largeTitleEmph @Composable get() = webType(26f, 30f, 700)
-    val body @Composable get() = webType(13f, 16f)
-    val bodyEmph @Composable get() = webType(13f, 16f, 600)
-    val bodyTall @Composable get() = webType(13f, 18f)
-    val callout @Composable get() = webType(12f, 15f)
-    val calloutEmph @Composable get() = webType(12f, 15f, 600)
-    val subheadEmph @Composable get() = webType(11f, 14f, 600)
+    val title2 @Composable get() = Type.title2
+    val title3 @Composable get() = Type.body
+    val title3Emph @Composable get() = Type.headline
+    val largeTitle @Composable get() = Type.title1
+    val largeTitleEmph @Composable get() = Type.title1
+    val body @Composable get() = Type.callout
+    val bodyEmph @Composable get() = Type.calloutEmph
+    val bodyTall @Composable get() = Type.callout
+    val callout @Composable get() = Type.subhead
+    val calloutEmph @Composable get() = Type.subhead
+    val subheadEmph @Composable get() = Type.caption
 
-    /** A page's big title, 800 weight at [size], 1.1 line height. */
-    @Composable fun header(size: Float, tracking: Float = 0f) = webType(size, size * 1.1f, 800, tracking)
+    /** A page's big title: the scale's large title, whatever size was asked. */
+    @Suppress("UNUSED_PARAMETER")
+    @Composable fun header(size: Float, tracking: Float = 0f) = Type.largeTitle
 }
 
-/** The web's label colours and fills (opentune.css), from the theme's own ink. */
+/** The web's names for inks and fills, now the desktop's own (Tokens.kt's [Ink]). */
 internal object WebInk {
     private val dark @Composable get() = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val primary @Composable get() = MaterialTheme.colorScheme.onSurface
-    val secondary @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-    val tertiary @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-    /** --systemQuinary: the faintest fill, a button at rest. */
-    val quinary @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.05f else 0.045f)
-    /** --systemQuaternary: a button under the pointer, a hairline ring. */
-    val quaternary @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
-    /** --tracklistHoverColor. */
-    val rowHover @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.06f else 0.05f)
-    /** --labelDivider: the hairline between rows. */
-    val divider @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.11f else 0.12f)
-    /** --vibrantDivider: a menu's ring and separators. */
-    val vibrantDivider @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.19f else 0.19f)
-    /** --radiosityShadowColor: the shadow under lifted artwork. */
-    val radiosity @Composable get() = Color.Black.copy(alpha = if (dark) 0.3f else 0.1f)
-    /** --containerInnerStroke at its alpha: artwork's hairline edge. */
-    val artworkStroke @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.2f else 0.12f)
+    val primary @Composable get() = Ink.primary
+    val secondary @Composable get() = Ink.secondary
+    val tertiary @Composable get() = Ink.tertiary
+    /** The faintest fill, a button at rest. */
+    val quinary @Composable get() = Ink.control
+    /** A button under the pointer, a ring. */
+    val quaternary @Composable get() = Ink.controlHover
+    val rowHover @Composable get() = Ink.hover
+    /** The hairline between rows. */
+    val divider @Composable get() = Ink.hairline
+    /** A menu's ring and separators. */
+    val vibrantDivider @Composable get() = Ink.rim
+    /** The shadow under lifted artwork. */
+    val radiosity @Composable get() = Color.Black.copy(alpha = if (dark) 0.32f else 0.12f)
+    /** Artwork's hairline edge, so a white cover holds its shape on a white page. */
+    val artworkStroke @Composable get() = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.1f else 0.08f)
 
-    /** --keyColor: the accent as text, pale on dark pages and deep on light ones. */
-    val key: Color @Composable get() {
-        val seed = railAccent()
-        return if (dark) lerp(Color(0xFFFFE0D5), seed, 0.32f) else lerp(Color(0xFF44211B), seed, 0.65f)
-    }
+    /** The accent as text or a line: lifted on dark, deepened on light. */
+    val key: Color @Composable get() = keyColour()
 
-    /** --keyColorBG: the accent as a fill under white text. */
-    val keyFill: Color @Composable get() {
-        val seed = railAccent()
-        return if (dark) lerp(seed, Color.Black, 0.18f) else lerp(Color(0xFF44211B), seed, 0.65f)
-    }
+    /** The accent as a fill under its own ink. */
+    val keyFill: Color @Composable get() = railAccent()
 }
 
 /**
@@ -169,8 +163,8 @@ internal object WebInk {
  */
 internal fun Modifier.riseIn(
     delayMs: Int = 0,
-    durationMs: Int = 500,
-    distance: Dp = 10.dp,
+    durationMs: Int = 280,
+    distance: Dp = 8.dp,
     fromScale: Float = 1f,
     since: Long = 0L,
 ): Modifier = composed {
@@ -180,7 +174,7 @@ internal fun Modifier.riseIn(
     LaunchedEffect(Unit) {
         if (shown.value < 1f) {
             delay(delayMs.toLong())
-            shown.animateTo(1f, tween(durationMs, easing = Web.Emph))
+            shown.animateTo(1f, tween(durationMs, easing = Timing.EaseOut))
         }
     }
     graphicsLayer {
@@ -245,40 +239,40 @@ internal fun CircleButton(
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     val focused by source.collectIsFocusedAsState()
-    val fill by animateColorAsState(if ((hovered || focused) && enabled) WebInk.quaternary else WebInk.quinary, tween(150), label = "circle fill")
+    val fill by animateColorAsState(if ((hovered || focused) && enabled) WebInk.quaternary else WebInk.quinary, tween(Timing.HOVER), label = "circle fill")
     Box(
         Modifier.pressScale(source).size(size).clip(CircleShape).background(fill)
-            .then(if (ring) Modifier.border(0.75.dp, WebInk.quaternary, CircleShape) else Modifier)
+            .then(if (ring) Modifier.border(0.5.dp, Ink.rim, CircleShape) else Modifier)
             .hoverable(source)
-            .clickable(enabled = enabled, interactionSource = source, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, interactionSource = source, indication = com.opentune.ui.components.FocusRing(CircleShape), role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
             .graphicsLayer { alpha = if (enabled) 1f else 0.5f },
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, tint = WebInk.primary, modifier = iconModifier.size(iconSize)) }
 }
 
 /**
- * The web's Play pill (detailButton.pill): 40px tall, at least 150 wide, the page's ink as its
- * fill with the page's colour on it, a soft shadow under it; a little brighter under the pointer.
+ * The main button on a page (Play): 36dp tall with 8dp corners, filled with the accent and its
+ * own ink on it, as a Mac's Music app has Play; a little brighter under the pointer, ringed while
+ * it has the keyboard.
  */
 @Composable
-internal fun PillButton40(label: String, icon: ImageVector, enabled: Boolean = true, minWidth: Dp = 150.dp, onClick: () -> Unit) {
+internal fun PillButton40(label: String, icon: ImageVector, enabled: Boolean = true, minWidth: Dp = 112.dp, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
-    val ink = MaterialTheme.colorScheme.onSurface
-    val page = MaterialTheme.colorScheme.background
-    val fill by animateColorAsState(if (hovered && enabled) lerp(ink, page, 0.1f) else ink, tween(150), label = "pill fill")
-    val shape = RoundedCornerShape(24.dp)
+    val accent = railAccent()
+    val ink = inkOn(accent)
+    val fill by animateColorAsState(if (hovered && enabled) lerp(accent, Color.White, 0.1f) else accent, tween(Timing.HOVER), label = "pill fill")
+    val shape = Radius.medium
     Row(
-        Modifier.pressScale(source).height(40.dp).defaultMinSize(minWidth = minWidth)
-            .shadow(if (enabled) 10.dp else 0.dp, shape, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
+        Modifier.pressScale(source).height(36.dp).defaultMinSize(minWidth = minWidth)
             .clip(shape).background(fill.copy(alpha = if (enabled) 1f else 0.4f))
             .hoverable(source)
-            .clickable(enabled = enabled, interactionSource = source, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .clickable(enabled = enabled, interactionSource = source, indication = com.opentune.ui.components.FocusRing(shape), role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
-        Icon(icon, null, tint = page, modifier = Modifier.size(18.dp))
-        Text(label, style = WebType.title3Emph, color = page, maxLines = 1, softWrap = false)
+        Icon(icon, null, tint = ink, modifier = Modifier.size(15.dp))
+        Text(label, style = Type.headline, color = ink, maxLines = 1, softWrap = false)
     }
 }

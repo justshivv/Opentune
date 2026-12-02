@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -111,17 +112,17 @@ internal fun ScrollPage(
             LazyColumn(state = state, contentPadding = PaddingValues(top = LocalPageTop.current, bottom = LocalPageBottom.current), verticalArrangement = Arrangement.spacedBy(spacing)) {
                 if (title != null) item(key = "page-title") {
                     Row(
-                        Modifier.fillMaxWidth().padding(start = gutter, end = gutter, top = if (webGutter) 24.dp else if (eyebrow != null) 36.dp else 32.dp).riseIn(),
+                        Modifier.fillMaxWidth().padding(start = gutter, end = gutter, top = if (webGutter) 22.dp else if (eyebrow != null) 28.dp else 24.dp).riseIn(),
                         verticalAlignment = if (webGutter) Alignment.CenterVertically else Alignment.Bottom,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            eyebrow?.let { Text(it, style = if (webGutter) PageType.kicker else webType(13f, 16f, 600), color = if (webGutter) PageInk.grey else WebInk.key, modifier = Modifier.padding(bottom = if (webGutter) 4.dp else 9.dp)) }
+                            eyebrow?.let { Text(it, style = PageType.kicker, color = if (webGutter) PageInk.grey else WebInk.key, modifier = Modifier.padding(bottom = 4.dp)) }
                             Text(
                                 title,
-                                style = if (webGutter) PageType.pageTitle else WebType.header(Web.headerSize(width), if (eyebrow != null) -0.03f else 0f),
+                                style = Type.largeTitle,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },
                             )
-                            subtitle?.let { Text(it, style = if (webGutter) PageType.cardLine else WebType.title3, color = if (webGutter) PageInk.grey else WebInk.secondary, modifier = Modifier.padding(top = 6.dp)) }
+                            subtitle?.let { Text(it, style = Type.body, color = PageInk.grey, modifier = Modifier.padding(top = 4.dp)) }
                         }
                         trailing?.let { Box(Modifier.padding(start = 16.dp)) { it() } }
                     }
@@ -162,8 +163,8 @@ internal fun CollectionHero(
     val gutter = LocalGutter.current
     val width = LocalPageWidth.current
     val stacked = width < 600.dp
-    val coverSize = if (stacked) 240.dp else (width * 0.27f).coerceIn(200.dp, 360.dp)
-    val titleSize = if (stacked) 30f else (width.value * 0.033f).coerceIn(30f, 44f)
+    val coverSize = if (stacked) 220.dp else (width * 0.24f).coerceIn(190.dp, 300.dp)
+    val titleSize = if (stacked) 26f else (width.value * 0.03f).coerceIn(26f, 36f)
     val shape: Shape = if (round) CircleShape else RoundedCornerShape(Web.ArtMedium)
     val ready = !songs.isNullOrEmpty()
     val kinds = kind.split(" • ", " · ").map { it.trim() }.filter { it.isNotEmpty() }
@@ -174,28 +175,28 @@ internal fun CollectionHero(
     val align = if (stacked) Alignment.CenterHorizontally else Alignment.Start
     val textAlign = if (stacked) TextAlign.Center else TextAlign.Start
     // The cover stands on a soft glow of its own colour rather than a grey shadow.
-    val glow = coverAccent(coverUrl).copy(alpha = if (darkTheme()) 0.55f else 0.35f)
+    val glow = coverAccent(coverUrl).copy(alpha = if (darkTheme()) 0.4f else 0.25f)
 
     val art = @Composable {
-        Box(Modifier.riseIn(durationMs = 500, distance = 12.dp, fromScale = 0.96f).size(coverSize)) {
-            Box(Modifier.matchParentSize().shadow(36.dp, shape, ambientColor = glow, spotColor = glow))
+        Box(Modifier.riseIn(durationMs = 320, distance = 8.dp, fromScale = 0.98f).size(coverSize)) {
+            Box(Modifier.matchParentSize().shadow(24.dp, shape, ambientColor = glow, spotColor = glow))
             cover(Modifier.matchParentSize().clip(shape).semantics { contentDescription = "$title cover" })
             Box(Modifier.matchParentSize().border(0.5.dp, WebInk.artworkStroke, shape))
         }
     }
     val words = @Composable {
         Column(Modifier.riseIn(delayMs = 60), horizontalAlignment = align) {
-            if (kicker.isNotBlank()) Text(kicker, style = PageType.kicker, color = PageInk.text.copy(alpha = 0.72f), maxLines = 1)
+            if (kicker.isNotBlank()) Text(kicker, style = PageType.kicker, color = PageInk.grey, maxLines = 1)
             Text(
                 title, style = PageType.bigTitle(titleSize), color = PageInk.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 textAlign = textAlign, modifier = Modifier.padding(top = 4.dp).semantics { heading() },
             )
-            if (subtitle.isNotBlank()) Text(subtitle, style = PageType.owner, color = PageInk.text, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = textAlign, modifier = Modifier.padding(top = 10.dp))
+            if (subtitle.isNotBlank()) Text(subtitle, style = PageType.owner, color = keyColour(), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = textAlign, modifier = Modifier.padding(top = 6.dp))
             if (meta.isNotBlank()) Text(meta, style = PageType.meta, color = PageInk.grey, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = textAlign, modifier = Modifier.padding(top = 4.dp))
-            Row(Modifier.padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                PageRoundButton(Glyph.Play, "Play", solid = true, size = 56.dp, iconSize = 30.dp, enabled = ready) { songs?.let { Player.playAll(it, 0) } }
-                PageRoundButton(Glyph.Shuffle, "Shuffle", size = 44.dp, iconSize = 20.dp, enabled = ready) { songs?.let { Player.playAll(it.shuffled(), 0) } }
-                if (filter != null) PageRoundButton(Glyph.Search, if (filter.open) "Close search" else "Search in $title", size = 44.dp, iconSize = 20.dp, enabled = ready) {
+            Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                PrimaryButton("Play", Glyph.Play, enabled = ready) { songs?.let { Player.playAll(it, 0) } }
+                SecondaryButton("Shuffle", Glyph.Shuffle, enabled = ready) { songs?.let { Player.playAll(it.shuffled(), 0) } }
+                if (filter != null) PageRoundButton(Glyph.Search, if (filter.open) "Close search" else "Search in $title", size = 36.dp, iconSize = 16.dp, enabled = ready) {
                     filter.open = !filter.open
                     if (!filter.open) filter.query = ""
                 }
@@ -270,25 +271,26 @@ internal fun PrimaryButton(label: String, icon: ImageVector, enabled: Boolean = 
 }
 
 /**
- * A quiet pill beside the main one, as Home's links on the web (.ot-home-links): the faintest
- * fill, a stronger one under the pointer, 40px tall to stand level with Play.
+ * A quiet button beside the main one: the faint control fill with the words in the accent, as a
+ * Mac's Music app has Shuffle beside Play; a stronger fill under the pointer, 36dp to stand
+ * level with Play.
  */
 @Composable
 internal fun SecondaryButton(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
-    val fill by animateColorAsState(if (hovered && enabled) WebInk.quaternary else WebInk.quinary, tween(150), label = "secondary")
-    val ink = WebInk.primary.copy(alpha = if (enabled) 1f else 0.4f)
+    val fill by animateColorAsState(if (hovered && enabled) Ink.controlHover else Ink.control, tween(Timing.HOVER), label = "secondary")
+    val ink = keyColour().copy(alpha = if (enabled) 1f else 0.4f)
     Row(
-        Modifier.pressScale(source).height(40.dp).clip(RoundedCornerShape(24.dp)).background(fill)
+        Modifier.pressScale(source).height(36.dp).defaultMinSize(minWidth = 112.dp).clip(Radius.medium).background(fill)
             .hoverable(source)
-            .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, interactionSource = source, indication = com.opentune.ui.components.FocusRing(Radius.medium), role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
-        Icon(icon, null, tint = ink, modifier = Modifier.size(18.dp))
-        Text(label, color = ink, style = WebType.bodyEmph, maxLines = 1, softWrap = false)
+        Icon(icon, null, tint = ink, modifier = Modifier.size(15.dp))
+        Text(label, color = ink, style = Type.headline, maxLines = 1, softWrap = false)
     }
 }
 
@@ -300,8 +302,8 @@ internal fun SecondaryButton(label: String, icon: ImageVector, enabled: Boolean 
 internal data class PageTrackColumns(val title: Dp, val artist: Dp?, val album: Dp?, val right: Dp)
 
 /** A track row's cover, and how tall the row is around it. */
-private val TRACK_COVER = 44.dp
-private val TRACK_HEIGHT = 60.dp
+private val TRACK_COVER = 40.dp
+private val TRACK_HEIGHT = 54.dp
 
 /** Index (40), a gap, the 44dp cover and the gap after it. */
 private val TRACK_LEAD = 40.dp + 6.dp + TRACK_COVER + 14.dp
@@ -379,13 +381,13 @@ internal fun TrackRow(i: Int, song: Song, songs: List<Song>, onRemove: ((Song) -
             Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
                 when {
                     pick != null && (lit || picking) -> PickBox(picked, song.title, onToggle = pick::toggle)
-                    lit -> Icon(if (current && playing) Glyph.Pause else Glyph.Play, if (current && playing) "Pause" else "Play", tint = PageInk.text, modifier = Modifier.size(20.dp))
+                    lit -> Icon(if (current && playing) Glyph.Pause else Glyph.Play, if (current && playing) "Pause" else "Play", tint = PageInk.text, modifier = Modifier.size(14.dp))
                     current -> PlayingBars(playing)
                     else -> Text("${i + 1}", style = PageType.small.copy(fontFeatureSettings = "tnum"), color = PageInk.grey, maxLines = 1)
                 }
             }
             Spacer(Modifier.width(6.dp))
-            Box(Modifier.size(TRACK_COVER).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(TRACK_COVER).clip(Radius.small).background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                 CoverFill(song.thumbnailUrl, Modifier.fillMaxSize())
                 // The number's place holds the box then, so the play mark comes up over the cover.
                 if (pick != null && lit && !picking) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
@@ -460,7 +462,7 @@ internal fun LazyListScope.trackPlaceholders() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Spacer(Modifier.width(46.dp))
-            Placeholder(Modifier.size(TRACK_COVER), RoundedCornerShape(8.dp))
+            Placeholder(Modifier.size(TRACK_COVER), Radius.small)
             Column(Modifier.padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Placeholder(Modifier.width(240.dp).height(14.dp), RoundedCornerShape(6.dp))
                 Placeholder(Modifier.width(150.dp).height(12.dp), RoundedCornerShape(5.dp))

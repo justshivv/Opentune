@@ -48,11 +48,9 @@ import androidx.compose.ui.unit.sp
 internal val LocalArtworkSeed = staticCompositionLocalOf<Color?> { null }
 
 /**
- * The desktop's theme, in NepTune's own language as the phone and the web player speak it
- * (web/app/src/styles/opentune.css): warm tonal surfaces leaning a few percent toward the
- * accent, a warm off-white ink, the accent as the key colour for what's chosen and playing, so
- * the covers bring the rest of the colour; a light version in light mode, and the chosen
- * typeface. The phone's true-black setting is left to the player here: a whole desktop window
+ * The desktop's theme: calm neutral surfaces (dark and light alike first-class), the accent as
+ * the key colour for what's chosen and playing so the covers bring the rest of the colour, and
+ * the chosen typeface on one type scale (see Tokens.kt). The phone's true-black setting is left to the player here: a whole desktop window
  * of black is harsh on a big screen.
  */
 @Composable
@@ -62,7 +60,12 @@ fun DesktopTheme(artworkSeed: Color? = null, content: @Composable () -> Unit) {
     val scheme = studioScheme(dark, Color(settings.seedColor))
     val type = rememberType(settings)
     MaterialTheme(colorScheme = scheme, typography = type, shapes = AppShapes) {
-        CompositionLocalProvider(LocalArtworkSeed provides artworkSeed, content = content)
+        // The keyboard's ring in the accent, readable on light pages as well as dark.
+        CompositionLocalProvider(
+            LocalArtworkSeed provides artworkSeed,
+            com.opentune.ui.components.LocalFocusRingColor provides readableKey(Color(settings.seedColor), dark),
+            content = content,
+        )
     }
 }
 
@@ -75,69 +78,72 @@ internal object Studio {
 private fun lean(base: Long, seed: Color, amount: Float): Color = androidx.compose.ui.graphics.lerp(Color(base), seed, amount)
 
 /**
- * The window's scheme from the accent [seed]: dark is a warm near-black (the web's #11100f,
- * a step lighter for a big screen) with layers rising in small steps, light a warm white.
- * The key colour, as the web's --keyColor, is pale on dark and deep on light.
+ * The window's scheme from the accent [seed]: a calm neutral grey in dark (the page #1C1C1E,
+ * the sidebar a step deeper, raised layers a step lighter each) and white pages on a pale grey
+ * in light, leaning only a hair toward the accent so the covers bring the colour. The key
+ * colour is the accent itself, lifted or deepened until it reads as text on the page.
  */
 internal fun studioScheme(dark: Boolean, seed: Color = Color(0xFFE53935)): ColorScheme = if (dark) {
-    val page = lean(0xFF151211, seed, 0.035f)
-    val key = androidx.compose.ui.graphics.lerp(Color(0xFFFFE0D5), seed, 0.32f)
+    val page = lean(0xFF1C1C1E, seed, 0.012f)
+    val key = readableKey(seed, dark = true)
+    val ink = Color(0xFFF5F5F7)
     darkColorScheme(
         primary = key,
-        onPrimary = Color(0xFF26110D),
+        onPrimary = inkOn(key),
         primaryContainer = key.copy(alpha = 0.18f),
-        onPrimaryContainer = Color(0xFFF6EDE9),
-        secondary = Color(0xFFD9CCC6),
-        onSecondary = Color(0xFF211511),
-        secondaryContainer = lean(0xFF2A2422, seed, 0.05f),
-        onSecondaryContainer = Color(0xFFF6EDE9),
-        tertiary = Color(0xFFD9CCC6),
-        tertiaryContainer = lean(0xFF2A2422, seed, 0.05f),
-        onTertiaryContainer = Color(0xFFF6EDE9),
+        onPrimaryContainer = ink,
+        secondary = Color(0xFFC7C7CC),
+        onSecondary = Color(0xFF1C1C1E),
+        secondaryContainer = lean(0xFF2C2C2E, seed, 0.015f),
+        onSecondaryContainer = ink,
+        tertiary = Color(0xFFC7C7CC),
+        tertiaryContainer = lean(0xFF2C2C2E, seed, 0.015f),
+        onTertiaryContainer = ink,
         background = page,
-        onBackground = Color(0xFFF6EDE9),
+        onBackground = ink,
         surface = page,
-        onSurface = Color(0xFFF6EDE9),
-        surfaceVariant = lean(0xFF2A2422, seed, 0.05f),
-        onSurfaceVariant = Color(0xFFB9ACA6),
-        surfaceContainerLowest = lean(0xFF0D0B0A, seed, 0.02f),
-        surfaceContainerLow = lean(0xFF110F0E, seed, 0.03f),
-        surfaceContainer = lean(0xFF1C1817, seed, 0.04f),
-        surfaceContainerHigh = lean(0xFF25201F, seed, 0.05f),
-        surfaceContainerHighest = lean(0xFF302A28, seed, 0.05f),
-        outline = Color(0xFF5C504C),
-        outlineVariant = Color(0xFF2E2725),
+        onSurface = ink,
+        surfaceVariant = lean(0xFF2C2C2E, seed, 0.015f),
+        onSurfaceVariant = Color(0xFFA1A1A6),
+        surfaceContainerLowest = lean(0xFF0F0F10, seed, 0.01f),
+        surfaceContainerLow = lean(0xFF161618, seed, 0.012f),
+        surfaceContainer = lean(0xFF232325, seed, 0.012f),
+        surfaceContainerHigh = lean(0xFF2C2C2E, seed, 0.015f),
+        surfaceContainerHighest = lean(0xFF3A3A3C, seed, 0.015f),
+        outline = Color(0xFF545458),
+        outlineVariant = Color(0xFF38383A),
         error = Studio.Destructive,
         surfaceTint = key,
     )
 } else {
-    val page = lean(0xFFFFFAF6, seed, 0.025f)
-    val key = androidx.compose.ui.graphics.lerp(Color(0xFF44211B), seed, 0.65f)
+    val page = Color.White
+    val key = readableKey(seed, dark = false)
+    val ink = Color(0xFF1D1D1F)
     lightColorScheme(
         primary = key,
-        onPrimary = Color.White,
+        onPrimary = inkOn(key),
         primaryContainer = key.copy(alpha = 0.12f),
-        onPrimaryContainer = Color(0xFF201A19),
-        secondary = Color(0xFF4A3E3A),
-        secondaryContainer = lean(0xFFEDE4DF, seed, 0.03f),
-        onSecondaryContainer = Color(0xFF201A19),
-        tertiary = Color(0xFF4A3E3A),
-        tertiaryContainer = lean(0xFFEDE4DF, seed, 0.03f),
-        onTertiaryContainer = Color(0xFF201A19),
+        onPrimaryContainer = ink,
+        secondary = Color(0xFF48484A),
+        secondaryContainer = lean(0xFFEFEFF1, seed, 0.01f),
+        onSecondaryContainer = ink,
+        tertiary = Color(0xFF48484A),
+        tertiaryContainer = lean(0xFFEFEFF1, seed, 0.01f),
+        onTertiaryContainer = ink,
         background = page,
-        onBackground = Color(0xFF201A19),
+        onBackground = ink,
         surface = page,
-        onSurface = Color(0xFF201A19),
-        surfaceVariant = lean(0xFFEDE4DF, seed, 0.03f),
-        onSurfaceVariant = Color(0xFF655854),
+        onSurface = ink,
+        surfaceVariant = lean(0xFFEFEFF1, seed, 0.01f),
+        onSurfaceVariant = Color(0xFF6E6E73),
         surfaceContainerLowest = Color.White,
-        surfaceContainerLow = lean(0xFFF7F0EB, seed, 0.03f),
-        surfaceContainer = lean(0xFFF1E9E4, seed, 0.03f),
-        surfaceContainerHigh = lean(0xFFEBE1DB, seed, 0.03f),
-        surfaceContainerHighest = lean(0xFFE2D7D0, seed, 0.03f),
-        outline = Color(0xFFBFB1AB),
-        outlineVariant = Color(0xFFE6DCD6),
-        error = Color(0xFFE5332A),
+        surfaceContainerLow = lean(0xFFF4F4F6, seed, 0.01f),
+        surfaceContainer = lean(0xFFEFEFF1, seed, 0.01f),
+        surfaceContainerHigh = lean(0xFFE8E8EB, seed, 0.01f),
+        surfaceContainerHighest = lean(0xFFDEDEE2, seed, 0.01f),
+        outline = Color(0xFFC6C6C8),
+        outlineVariant = Color(0xFFE5E5EA),
+        error = Color(0xFFD70015),
         surfaceTint = key,
     )
 }
@@ -173,7 +179,9 @@ private fun rememberType(settings: com.opentune.data.settings.ThemeSettings): Ty
         // the system's sans (DejaVu on Linux, Segoe on Windows) looked unlike the rest of NepTune.
         else -> Outfit
     }
-    return remember(family, settings.textWeight) { readableType(family, settings.textWeight.minimum) }
+    // The weight floor a little lighter than the phone's for Medium: Outfit at 500 reads heavy at a desktop's sizes.
+    val floor = when (settings.textWeight) { com.opentune.data.settings.TextWeight.REGULAR -> 400; com.opentune.data.settings.TextWeight.MEDIUM -> 450; else -> 600 }
+    return remember(family, settings.textWeight) { readableType(family, floor) }
 }
 
 /** As on the phone: true black, with greys that don't lean toward the accent. */
@@ -259,7 +267,8 @@ private val outfitData: ByteArray by lazy {
 /** Outfit, OpenTune's typeface (SIL Open Font License; see third_party/outfit), one variable file. */
 private val Outfit: FontFamily by lazy {
     FontFamily(
-        listOf(400, 500, 600, 700, 800).map { w ->
+        // Every 50 from 300 to 800, so the scale's in-between weights (450, 650) are drawn as asked.
+        (300..800 step 50).map { w ->
             Font("Outfit-$w", outfitData, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
         },
     )
@@ -267,44 +276,44 @@ private val Outfit: FontFamily by lazy {
 
 private val base = Typography()
 
-private fun TextStyle.outfit(weight: FontWeight? = null, spacing: Float? = null) =
-    copy(fontFamily = Outfit, fontWeight = weight ?: fontWeight, letterSpacing = spacing?.sp ?: letterSpacing)
-
-private val Type: Typography by lazy {
+/** Material's names, set to the desktop's one scale (Tokens.kt's Type) for the places that still ask Material. */
+private val BaseType: Typography by lazy {
+    fun step(size: Int, line: Int, weight: Int, tracking: Float = 0f) =
+        base.bodyMedium.copy(fontFamily = Outfit, fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight(weight), letterSpacing = (tracking * size).sp)
     Typography(
-        displayLarge = base.displayLarge.outfit(FontWeight.Bold, -1.2f),
-        displayMedium = base.displayMedium.outfit(FontWeight.Bold, -1f),
-        displaySmall = base.displaySmall.outfit(FontWeight.Bold, -0.6f),
-        headlineLarge = base.headlineLarge.outfit(FontWeight.Bold, -0.4f),
-        headlineMedium = base.headlineMedium.outfit(FontWeight.SemiBold, -0.3f),
-        headlineSmall = base.headlineSmall.outfit(FontWeight.SemiBold, -0.2f),
-        titleLarge = base.titleLarge.outfit(FontWeight.SemiBold, -0.1f),
-        titleMedium = base.titleMedium.outfit(FontWeight.Medium),
-        titleSmall = base.titleSmall.outfit(FontWeight.Medium),
-        bodyLarge = base.bodyLarge.outfit(),
-        bodyMedium = base.bodyMedium.outfit(),
-        bodySmall = base.bodySmall.outfit(),
-        labelLarge = base.labelLarge.outfit(FontWeight.Medium),
-        labelMedium = base.labelMedium.outfit(FontWeight.Medium),
-        labelSmall = base.labelSmall.outfit(FontWeight.Medium),
+        displayLarge = step(40, 46, 650, -0.026f),
+        displayMedium = step(34, 40, 650, -0.024f),
+        displaySmall = step(30, 36, 650, -0.022f),
+        headlineLarge = step(28, 34, 650, -0.02f),
+        headlineMedium = step(24, 30, 650, -0.016f),
+        headlineSmall = step(20, 26, 600, -0.012f),
+        titleLarge = step(17, 22, 600, -0.006f),
+        titleMedium = step(15, 20, 500),
+        titleSmall = step(14, 19, 600),
+        bodyLarge = step(15, 21, 400),
+        bodyMedium = step(14, 20, 400),
+        bodySmall = step(13, 18, 400),
+        labelLarge = step(14, 18, 500),
+        labelMedium = step(12, 16, 500),
+        labelSmall = step(11, 14, 500, 0.01f),
     )
 }
 
 private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(14.dp),
+    extraLarge = RoundedCornerShape(20.dp),
 )
 
 private fun readableType(family: FontFamily, minimum: Int): Typography {
     fun TextStyle.readable() = copy(fontFamily = family, fontWeight = FontWeight(maxOf(fontWeight?.weight ?: 400, minimum)))
     return Typography(
-        displayLarge = Type.displayLarge.readable(), displayMedium = Type.displayMedium.readable(), displaySmall = Type.displaySmall.readable(),
-        headlineLarge = Type.headlineLarge.readable(), headlineMedium = Type.headlineMedium.readable(), headlineSmall = Type.headlineSmall.readable(),
-        titleLarge = Type.titleLarge.readable(), titleMedium = Type.titleMedium.readable(), titleSmall = Type.titleSmall.readable(),
-        bodyLarge = Type.bodyLarge.readable(), bodyMedium = Type.bodyMedium.readable(), bodySmall = Type.bodySmall.readable(),
-        labelLarge = Type.labelLarge.readable(), labelMedium = Type.labelMedium.readable(), labelSmall = Type.labelSmall.readable(),
+        displayLarge = BaseType.displayLarge.readable(), displayMedium = BaseType.displayMedium.readable(), displaySmall = BaseType.displaySmall.readable(),
+        headlineLarge = BaseType.headlineLarge.readable(), headlineMedium = BaseType.headlineMedium.readable(), headlineSmall = BaseType.headlineSmall.readable(),
+        titleLarge = BaseType.titleLarge.readable(), titleMedium = BaseType.titleMedium.readable(), titleSmall = BaseType.titleSmall.readable(),
+        bodyLarge = BaseType.bodyLarge.readable(), bodyMedium = BaseType.bodyMedium.readable(), bodySmall = BaseType.bodySmall.readable(),
+        labelLarge = BaseType.labelLarge.readable(), labelMedium = BaseType.labelMedium.readable(), labelSmall = BaseType.labelSmall.readable(),
     )
 }

@@ -88,7 +88,7 @@ internal object Motion {
      */
     fun swap(still: Boolean, liftPx: Float): ContentTransform =
         if (still) fadeIn(tween(120)) togetherWith fadeOut(tween(90))
-        else (fadeIn(tween(260, easing = Panel)) + slideInVertically(tween(260, easing = Panel)) { liftPx.toInt() }) togetherWith
+        else (fadeIn(tween(200, easing = Timing.EaseOut)) + slideInVertically(tween(Timing.PAGE, easing = Timing.EaseOut)) { (liftPx * 0.7f).toInt() }) togetherWith
             fadeOut(tween(90, easing = Exit))
 }
 
@@ -109,7 +109,7 @@ internal fun Modifier.hoverLift(source: MutableInteractionSource, grow: Float = 
     val pressed by source.collectIsPressedAsState()
     // With smooth motion off, things stay their size.
     val still = com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceAnimation
-    val scale by animateFloatAsState(if (still) 1f else if (pressed) 0.97f else if (hovered) grow else 1f, Motion.soft(), label = "lift")
+    val scale by animateFloatAsState(if (still) 1f else if (pressed) 0.97f else if (hovered) grow else 1f, tween(Timing.CONTROL, easing = Timing.EaseOut), label = "lift")
     hoverable(source).graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
@@ -117,7 +117,7 @@ internal fun Modifier.hoverLift(source: MutableInteractionSource, grow: Float = 
 internal fun Modifier.hoverWash(source: MutableInteractionSource, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(10.dp)): Modifier = composed {
     val hovered by source.collectIsHoveredAsState()
     val wash by animateColorAsState(
-        if (hovered) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f) else Color.Transparent, Motion.fade(160), label = "wash",
+        if (hovered) Ink.hover else Color.Transparent, tween(Timing.HOVER), label = "wash",
     )
     hoverable(source).clip(shape).background(wash)
 }
@@ -132,13 +132,13 @@ internal fun Modifier.appear(index: Int, since: Long = 0L): Modifier = composed 
     val shown = remember { Animatable(if (index < 14 && fresh) 0f else 1f) }
     LaunchedEffect(Unit) {
         if (shown.value < 1f) {
-            delay(index * 24L)
-            shown.animateTo(1f, Motion.fade(280))
+            delay(index * 18L)
+            shown.animateTo(1f, tween(Timing.PAGE, easing = Timing.EaseOut))
         }
     }
     graphicsLayer {
         alpha = shown.value
-        translationY = (1f - shown.value) * 14.dp.toPx()
+        translationY = (1f - shown.value) * 8.dp.toPx()
     }
 }
 
@@ -203,8 +203,8 @@ internal fun LikeButton(liked: Boolean, onToggle: () -> Unit, idle: Color = Mate
     var last by remember { mutableStateOf(liked) }
     LaunchedEffect(liked) {
         if (liked && !last) {
-            pop.animateTo(1.35f, tween(110))
-            pop.animateTo(1f, Motion.bouncy())
+            pop.animateTo(1.22f, tween(100, easing = Timing.EaseOut))
+            pop.animateTo(1f, tween(Timing.CONTROL, easing = Timing.EaseOut))
         }
         last = liked
     }
