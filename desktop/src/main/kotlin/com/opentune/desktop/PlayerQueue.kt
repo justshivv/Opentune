@@ -111,7 +111,7 @@ internal fun PlayerQueuePanel(queue: List<Song>, index: Int, modifier: Modifier 
     ) {
         item(key = "heading") {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Queue", color = Color.White, style = playerQueueType(26, 32, FontWeight.Bold), modifier = Modifier.weight(1f))
+                Text("Queue", color = Color.White, style = Type.custom(24f, 30f, 650, -0.016f), modifier = Modifier.weight(1f))
                 if (upcoming.isNotEmpty()) PlayerTextButton("Clear") { Player.clearUpcoming(); Notice.show("Queue cleared") }
             }
         }
@@ -213,7 +213,7 @@ private fun playerQueueType(size: Int, line: Int, weight: FontWeight = FontWeigh
 @Composable
 private fun PlayerQueueLabel(text: String) {
     Text(
-        text, color = Color.White.copy(alpha = 0.55f), style = playerQueueType(20, 26, FontWeight.Medium),
+        text, color = Color.White.copy(alpha = 0.6f), style = Type.custom(15f, 20f, 600),
         modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp),
     )
 }
@@ -255,7 +255,7 @@ private fun PlayerQueueRow(
             }
             Artwork(song.thumbnailUrl, Modifier.size(56.dp), RoundedCornerShape(4.dp))
             Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-                Text(song.title, color = Color.White, style = playerQueueType(18, 24, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.title, color = Color.White, style = Type.custom(16f, 21f, 500), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(song.artist, color = Color.White.copy(alpha = 0.6f), style = playerQueueType(16, 22), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(verticalAlignment = Alignment.CenterVertically) { trailing() }
@@ -281,7 +281,7 @@ private fun PlayerAutoPlayRow(on: Boolean, onToggle: () -> Unit) {
             Icon(Glyph.Infinity, null, tint = Color.White, modifier = Modifier.size(28.dp))
         }
         Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-            Text("AutoPlay", color = Color.White, style = playerQueueType(18, 24, FontWeight.Medium), maxLines = 1)
+            Text("AutoPlay", color = Color.White, style = Type.custom(16f, 21f, 500), maxLines = 1)
             Text("Similar music, selected to play next", color = Color.White.copy(alpha = 0.6f), style = playerQueueType(16, 22), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Switch(

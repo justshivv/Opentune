@@ -542,7 +542,7 @@ private fun PlayerTitleRow(song: Song) {
     val ui by AppSettings.ui.collectAsState()
     val isLiked = song.videoId in liked
     val rise = with(LocalDensity.current) { 6.dp.toPx() }.toInt()
-    Row(Modifier.fillMaxWidth().padding(top = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(top = 26.dp), verticalAlignment = Alignment.CenterVertically) {
         AnimatedContent(
             song.videoId,
             transitionSpec = {
@@ -555,14 +555,14 @@ private fun PlayerTitleRow(song: Song) {
             Column {
                 Text(
                     song.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp),
+                    style = Type.custom(20f, 25f, 650, -0.01f),
                 )
                 val openArtist = rememberOpenArtist()
                 val artistHover = remember { MutableInteractionSource() }
                 val artistHovered by artistHover.collectIsHoveredAsState()
                 Text(
                     error ?: song.artist,
-                    fontSize = 16.sp, lineHeight = 21.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = Type.custom(16f, 21f, 400), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (error != null) MaterialTheme.colorScheme.error else Color.White.copy(alpha = if (artistHovered) 0.9f else 0.62f),
                     textDecoration = if (artistHovered && error == null) androidx.compose.ui.text.style.TextDecoration.Underline else null,
                     // The artist's page, found first when the song doesn't say; it closes the player on the way.
@@ -587,9 +587,9 @@ private fun PlayerTitleRow(song: Song) {
 private fun PlayerSeekRow(song: Song) {
     val quality by Player.quality.collectAsState()
     val progress = rememberProgress(song)
-    SeekBar(progress, Modifier.padding(top = 6.dp))
+    SeekBar(progress, Modifier.padding(top = 10.dp))
     Box(Modifier.fillMaxWidth()) {
-        val times = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontFeatureSettings = "tnum")
+        val times = Type.caption.copy(fontFeatureSettings = "tnum")
         val grey = Color.White.copy(alpha = 0.6f)
         Text(Time.format(progress.positionMs), style = times, color = grey, modifier = Modifier.align(Alignment.CenterStart))
         QualityLabel(quality, Modifier.align(Alignment.Center))
@@ -609,9 +609,9 @@ private fun PlayerTransport(song: Song) {
     val index by Player.index.collectAsState()
     val ui by AppSettings.ui.collectAsState()
     val progress = rememberProgress(song)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { PlayerSleepButton() }
-        PlayerPlainControls(playing, loading, hasNext = index < queue.lastIndex, Modifier.width(236.dp))
+        PlayerPlainControls(playing, loading, hasNext = index < queue.lastIndex, Modifier.width(220.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { PlayerVolume() }
     }
 }
@@ -623,7 +623,7 @@ private fun PlayerSleepButton() {
     var open by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box {
-            HoverIcon(Glyph.Moon, "Sleep timer", lit = sleep != null, litColour = Color.White, size = 40.dp, iconSize = 21.dp) { open = true }
+            HoverIcon(Glyph.Moon, "Sleep timer", lit = sleep != null, litColour = Color.White, size = 36.dp, iconSize = 18.dp) { open = true }
             DropdownMenu(open, onDismissRequest = { open = false }) {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 300.dp)) { SleepChips(sleep) }
             }
@@ -639,7 +639,7 @@ private fun PlayerSleepButton() {
         }
         if (left != null) Text(
             left, color = Color.White.copy(alpha = 0.7f), maxLines = 1,
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), modifier = Modifier.padding(start = 4.dp),
+            style = Type.subhead.copy(fontFeatureSettings = "tnum"), modifier = Modifier.padding(start = 4.dp),
         )
     }
 }
@@ -657,7 +657,7 @@ private fun PlayerVolume() {
                 level < 0.5f -> Glyph.VolumeLow
                 else -> Glyph.VolumeHigh
             },
-            if (level <= 0.001f) "Unmute" else "Mute", size = 36.dp, iconSize = 20.dp,
+            if (level <= 0.001f) "Unmute" else "Mute", size = 34.dp, iconSize = 18.dp,
         ) { Player.toggleMute() }
         LineBar(
             level, { level = it; Player.setVolume(it.toDouble()) }, Color.White, Color.White.copy(alpha = 0.2f),
@@ -676,7 +676,7 @@ private fun PlayerVolume() {
 private fun PlayerControlRow(panel: PlayerPanel?, onPanel: (PlayerPanel?) -> Unit, onOpenTogether: (() -> Unit)?) {
     val device by AudioDevices.selected.collectAsState()
     val lyrics = panel == PlayerPanel.LYRICS
-    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         PlayerRoundToggle(PlayerIcons.Lyrics, if (lyrics) "Hide lyrics" else "Show lyrics", on = lyrics) {
             onPanel(if (lyrics) null else PlayerPanel.LYRICS)
         }
@@ -712,7 +712,7 @@ private fun PlayerControlRow(panel: PlayerPanel?, onPanel: (PlayerPanel?) -> Uni
             }
             Text(
                 device.ifBlank { "System default" }, color = Color.White.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+                style = Type.subhead,
                 modifier = Modifier.padding(top = 6.dp).widthIn(max = 240.dp),
             )
         }
@@ -723,7 +723,7 @@ private fun PlayerControlRow(panel: PlayerPanel?, onPanel: (PlayerPanel?) -> Uni
     }
 }
 
-/** A 56dp round button, filled a soft white while [on]. */
+/** A 44dp round button, filled a soft white while [on]. */
 @Composable
 private fun PlayerRoundToggle(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
@@ -732,24 +732,24 @@ private fun PlayerRoundToggle(icon: androidx.compose.ui.graphics.vector.ImageVec
         Color.White.copy(alpha = when { on && hovered -> 0.2f; on -> 0.15f; hovered -> 0.08f; else -> 0f }), tween(180), label = "round toggle",
     )
     Box(
-        Modifier.size(56.dp).pressGive(hover).clip(CircleShape).background(fill).hoverable(hover)
+        Modifier.size(44.dp).pressGive(hover).clip(CircleShape).background(fill).hoverable(hover)
             .clickable(interactionSource = hover, indication = FocusRing(CircleShape), role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, tint = Color.White.copy(alpha = if (on || hovered) 1f else 0.78f), modifier = Modifier.size(24.dp)) }
+    ) { Icon(icon, label, tint = Color.White.copy(alpha = if (on || hovered) 1f else 0.72f), modifier = Modifier.size(20.dp)) }
 }
 
-/** Two or three buttons joined in one 56dp pill on a soft white, thin lines between them. */
+/** Two or three buttons joined in one 44dp pill on a soft white, thin lines between them. */
 @Composable
 private fun PlayerPill(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     Row(
-        Modifier.height(56.dp).clip(RoundedCornerShape(28.dp)).background(Color.White.copy(alpha = 0.12f)),
+        Modifier.height(44.dp).clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = 0.1f)),
         verticalAlignment = Alignment.CenterVertically, content = content,
     )
 }
 
 @Composable
 private fun PlayerPillDivider() {
-    Box(Modifier.width(1.dp).height(24.dp).background(Color.White.copy(alpha = 0.16f)))
+    Box(Modifier.width(1.dp).height(18.dp).background(Color.White.copy(alpha = 0.14f)))
 }
 
 /**
@@ -761,14 +761,14 @@ private fun PlayerPillButton(icon: androidx.compose.ui.graphics.vector.ImageVect
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val wash by animateColorAsState(Color.White.copy(alpha = if (hovered) 0.08f else 0f), tween(150), label = "pill hover")
-    val lit by animateFloatAsState(if (active) 1f else 0f, tween(200, easing = Motion.Settle), label = "pill on")
+    val lit by animateFloatAsState(if (active) 1f else 0f, tween(Timing.CONTROL, easing = Timing.EaseOut), label = "pill on")
     Box(
-        Modifier.size(64.dp, 56.dp).background(wash).hoverable(hover)
-            .clickable(interactionSource = hover, indication = FocusRing(RoundedCornerShape(28.dp)), role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
+        Modifier.size(54.dp, 44.dp).background(wash).hoverable(hover)
+            .clickable(interactionSource = hover, indication = FocusRing(RoundedCornerShape(22.dp)), role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.matchParentSize().graphicsLayer { alpha = lit }.background(Color.White.copy(alpha = 0.22f)))
-        Icon(icon, label, tint = Color.White.copy(alpha = if (active) 1f else if (hovered) 0.85f else 0.58f), modifier = Modifier.size(22.dp))
+        Icon(icon, label, tint = Color.White.copy(alpha = if (active) 1f else if (hovered) 0.88f else 0.62f), modifier = Modifier.size(18.dp))
     }
 }
 
@@ -859,17 +859,24 @@ private fun PlayerTogetherButton(onOpenTogether: (() -> Unit)?) {
 }
 
 /**
- * The phone's seek bar: a rounded track that thickens while it's dragged,
- * the played part in the accent (or white, or a gradient, as chosen), a dot
- * riding it, and a band of light running along it until the length is known.
+ * The seek bar: a thin rounded track (as thick as Settings has it) that thickens under the
+ * pointer and more while it's dragged, the played part in the accent (or white, or a gradient,
+ * as chosen), a dot riding it only under the pointer, and a band of light running along it
+ * until the length is known.
  */
 @Composable
 private fun SeekBar(progress: Progress, modifier: Modifier = Modifier) {
     val look by AppSettings.ui.collectAsState()
     var dragging by remember { mutableStateOf<Float?>(null) }
-    val base = look.seekbarThickness.dp.dp
-    val thickness by animateDpAsState(if (dragging != null) base * 2 else base, label = "track")
-    val thumb by animateDpAsState(if (dragging != null) maxOf(9.dp, base + 5.dp) else maxOf(7.dp, base * 0.9f + 3.dp), label = "thumb")
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val base = look.seekbarThickness.dp.dp * 0.75f
+    val thickness by animateDpAsState(
+        when { dragging != null -> base * 2.2f; hovered -> base * 1.7f; else -> base }, tween(Timing.CONTROL, easing = Timing.EaseOut), label = "track",
+    )
+    val thumb by animateDpAsState(
+        when { dragging != null -> maxOf(8.dp, base + 5.dp); hovered -> maxOf(6.dp, base + 3.dp); else -> 0.dp }, tween(Timing.CONTROL, easing = Timing.EaseOut), label = "thumb",
+    )
     val scheme = MaterialTheme.colorScheme
     val active = if (look.seekbarColor == SeekbarColor.PLAIN) scheme.onSurface else scheme.primary
     val end = if (look.seekbarColor == SeekbarColor.GRADIENT) scheme.tertiary else active
@@ -880,7 +887,7 @@ private fun SeekBar(progress: Progress, modifier: Modifier = Modifier) {
     val sheen = scheme.onSurface.copy(alpha = 0.55f)
     val shown by animateFloatAsState(progress.fraction(), tween(260, easing = LinearEasing), label = "seekAlong")
     Canvas(
-        modifier.fillMaxWidth().height(maxOf(36.dp, base * 6f))
+        modifier.fillMaxWidth().height(maxOf(28.dp, base * 6f)).hoverable(hover)
             .pointerInput(progress.durationMs) {
                 detectTapGestures { at -> if (progress.durationMs > 0) Player.seekTo(((at.x / size.width).coerceIn(0f, 1f) * progress.durationMs).toLong()) }
             }
@@ -909,7 +916,7 @@ private fun SeekBar(progress: Progress, modifier: Modifier = Modifier) {
         }
         val x = (size.width * f).coerceAtLeast(h / 2)
         drawLine(Brush.horizontalGradient(listOf(active, end), endX = size.width), Offset(h / 2, y), Offset(x, y), strokeWidth = h, cap = StrokeCap.Round)
-        drawCircle(lerp(active, end, f), thumb.toPx(), Offset(x, y))
+        if (thumb > 0.5.dp) drawCircle(lerp(active, end, f), thumb.toPx(), Offset(x, y))
     }
 }
 
@@ -917,7 +924,7 @@ private fun SeekBar(progress: Progress, modifier: Modifier = Modifier) {
 @Composable
 private fun LineBar(value: Float, onChange: (Float) -> Unit, active: Color, track: Color, modifier: Modifier = Modifier) {
     var held by remember { mutableStateOf(false) }
-    val thickness by animateDpAsState(if (held) 8.dp else 5.dp, label = "lineBar")
+    val thickness by animateDpAsState(if (held) 6.dp else 4.dp, tween(Timing.CONTROL), label = "lineBar")
     Canvas(
         modifier.height(32.dp)
             .pointerInput(Unit) { detectTapGestures { onChange((it.x / size.width).coerceIn(0f, 1f)) } }
@@ -1033,17 +1040,17 @@ private fun MoreButton(song: Song) {
 @Composable
 private fun PlayerPlainControls(playing: Boolean, loading: Boolean, hasNext: Boolean, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        PlayerPlainButton(Glyph.Rewind, "Previous", 44.dp, onClick = Player::previous)
+        PlayerPlainButton(Glyph.Rewind, "Previous", 34.dp, quiet = true, onClick = Player::previous)
         Box(contentAlignment = Alignment.Center) {
-            PlayerPlainButton(if (playing) Glyph.Pause else Glyph.Play, if (playing) "Pause" else "Play", 64.dp, onClick = Player::toggle)
-            if (loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(72.dp), color = Color.White.copy(alpha = 0.6f), strokeWidth = 2.dp)
+            PlayerPlainButton(if (playing) Glyph.Pause else Glyph.Play, if (playing) "Pause" else "Play", 50.dp, onClick = Player::toggle)
+            if (loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(62.dp), color = Color.White.copy(alpha = 0.6f), strokeWidth = 2.dp)
         }
-        PlayerPlainButton(Glyph.FastForward, "Next", 44.dp, enabled = hasNext, onClick = Player::next)
+        PlayerPlainButton(Glyph.FastForward, "Next", 34.dp, enabled = hasNext, quiet = true, onClick = Player::next)
     }
 }
 
 @Composable
-private fun PlayerPlainButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, size: androidx.compose.ui.unit.Dp, enabled: Boolean = true, onClick: () -> Unit) {
+private fun PlayerPlainButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, size: androidx.compose.ui.unit.Dp, enabled: Boolean = true, quiet: Boolean = false, onClick: () -> Unit) {
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     Box(
@@ -1054,7 +1061,7 @@ private fun PlayerPlainButton(icon: androidx.compose.ui.graphics.vector.ImageVec
         androidx.compose.animation.Crossfade(icon, animationSpec = androidx.compose.animation.core.tween(160), label = "plain button") { shown ->
             Icon(
                 shown, label, modifier = Modifier.size(size),
-                tint = Color.White.copy(alpha = when { !enabled -> 0.35f; hovered -> 1f; else -> 0.92f }),
+                tint = Color.White.copy(alpha = when { !enabled -> 0.35f; hovered -> 1f; quiet -> 0.82f; else -> 0.96f }),
             )
         }
     }

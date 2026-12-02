@@ -468,11 +468,12 @@ internal fun PlayerLyricsPanel(song: Song, modifier: Modifier = Modifier, overri
 private fun playerLyricType(size: Int, line: Int, weight: FontWeight = FontWeight.Normal): androidx.compose.ui.text.TextStyle =
     MaterialTheme.typography.bodyLarge.copy(fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = 0.sp)
 
-/** The big lyric face: the theme's (Outfit) at its heaviest, lines set tight. */
+/** The big lyric face: the theme's (Outfit) bold, lines set a little tight and tracked in, as large type wants. */
 @Composable
 private fun playerBigLyric(size: androidx.compose.ui.unit.TextUnit): androidx.compose.ui.text.TextStyle =
     MaterialTheme.typography.displaySmall.copy(
-        fontSize = size, lineHeight = size * 1.25f, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.01f * size.value).sp,
+        fontSize = size, lineHeight = size * 1.24f, fontWeight = FontWeight(maxOf(700, MaterialTheme.typography.bodyMedium.fontWeight?.weight ?: 400)),
+        letterSpacing = (-0.016f * size.value).sp,
     )
 
 /** Three soft bars where the lines will be, while the sources are asked. */
