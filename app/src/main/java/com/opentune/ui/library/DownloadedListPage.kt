@@ -477,7 +477,12 @@ private fun RowState(entry: DownloadEntry?) {
         null -> com.opentune.i18n.Tr.t("Not downloaded") to colors.onSurfaceVariant
         DownloadState.FAILED -> com.opentune.i18n.Tr.t("Failed") to colors.error
         DownloadState.DOWNLOADING -> com.opentune.i18n.Tr.f("Downloading {0}%", (entry.progress * 100).toInt()) to colors.onSurface
-        else -> com.opentune.i18n.Tr.t(if (Downloads.waitingForWifi(context)) "Waiting for Wi-Fi" else "Waiting") to colors.onSurfaceVariant
+        else -> com.opentune.i18n.Tr.t(when (Downloads.waitReason(context, entry)) {
+            Downloads.WaitReason.WIFI -> "Waiting for Wi-Fi"
+            Downloads.WaitReason.STORAGE -> "Needs free space"
+            Downloads.WaitReason.RETRYING -> "Trying again soon"
+            null -> "Waiting"
+        }) to colors.onSurfaceVariant
     }
     val shape = RoundedCornerShape(5.dp)
     Text(

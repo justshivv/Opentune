@@ -187,7 +187,12 @@ fun SongMenuSheet(
             if (!local) {
                 val (icon, label) = when (download?.state) {
                     DownloadState.DONE -> ImageVector.vectorResource(AppIcons.DeleteOutline) to "Remove"
-                    DownloadState.QUEUED -> ImageVector.vectorResource(AppIcons.Close) to if (Downloads.waitingForWifi(context)) "Needs Wi-Fi" else "Waiting"
+                    DownloadState.QUEUED -> ImageVector.vectorResource(AppIcons.Close) to when (Downloads.waitReason(context, download)) {
+                        Downloads.WaitReason.WIFI -> "Needs Wi-Fi"
+                        Downloads.WaitReason.STORAGE -> "Needs space"
+                        Downloads.WaitReason.RETRYING -> "Retrying"
+                        null -> "Waiting"
+                    }
                     DownloadState.DOWNLOADING -> ImageVector.vectorResource(AppIcons.Close) to "${(download.progress * 100).toInt()}%"
                     DownloadState.FAILED -> ImageVector.vectorResource(AppIcons.Download) to "Retry"
                     null -> ImageVector.vectorResource(AppIcons.Download) to "Download"

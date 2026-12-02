@@ -334,6 +334,25 @@ object Downloads {
         return !com.opentune.data.UnmeteredNetwork.available(cm)
     }
 
+    /** Why a download sits waiting, as far as the app can tell. */
+    enum class WaitReason { WIFI, STORAGE, RETRYING }
+
+    /**
+     * What [entry], queued, is waiting for: Wi-Fi, room on the phone (the job asks for storage
+     * that isn't low, and Android holds it until there is), or another go after a failed try.
+     * Null when it's simply next in line. Each used to show as plain "Waiting", which looked stuck.
+     */
+    fun waitReason(context: Context, entry: DownloadEntry): WaitReason? = when {
+        waitingForWifi(context) -> WaitReason.WIFI
+        context.filesDir.let { storageLow(it.totalSpace, it.usableSpace) } -> WaitReason.STORAGE
+        entry.error != null -> WaitReason.RETRYING
+        else -> null
+    }
+
+    /** Android's "storage low": under 5% free, at most 500 MB. */
+    internal fun storageLow(total: Long, usable: Long): Boolean =
+        total > 0 && usable < minOf(total / 20, 500L * 1024 * 1024)
+
     /** Whether the phone is behind a metered VPN on Wi-Fi, as of the last network change seen. */
     @Volatile private var behindVpn: Boolean? = null
 
