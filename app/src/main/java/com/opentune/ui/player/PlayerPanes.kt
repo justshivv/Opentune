@@ -1030,6 +1030,7 @@ fun sleepTimerLabel(): String? {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(state) {
         while (state is SleepTimer.State.At) {
+            com.opentune.playback.AppOnScreen.awaitShown()
             now = System.currentTimeMillis()
             delay(1_000)
         }

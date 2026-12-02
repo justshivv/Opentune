@@ -148,14 +148,15 @@ import com.opentune.ui.components.posterGlass
 /**
  * The playback position, refreshed every frame while playing and the caller
  * is on screen (MediaController extrapolates between updates, so this is
- * smooth), and a few times a second while paused, to catch seeks.
+ * smooth), and a few times a second while paused, to catch seeks. With the
+ * app off screen neither runs: no frames come, and the paused check waits.
  */
 @Composable
 fun rememberPlaybackPosition(vm: PlayerViewModel): () -> Long {
     val position = remember { mutableLongStateOf(vm.positionMs()) }
     LaunchedEffect(vm) {
         while (true) {
-            if (vm.isPlaying.value) withFrameMillis { } else delay(250)
+            if (vm.isPlaying.value) withFrameMillis { } else { com.opentune.playback.AppOnScreen.awaitShown(); delay(250) }
             // Through a quality switch, where the song is heard rather than the main player's stalled reading.
             position.longValue =
                 if (com.opentune.data.connect.Connect.controlling.value != null) vm.positionMs()

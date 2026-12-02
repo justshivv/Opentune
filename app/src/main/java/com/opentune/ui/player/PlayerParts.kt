@@ -1953,6 +1953,8 @@ internal fun OutputVolumeBar(receiver: com.opentune.cast.Receiver?, modifier: Mo
     LaunchedEffect(am) {
         if (receiver != null) return@LaunchedEffect
         while (true) {
+            // Off screen the slider can't be seen: it's read again when the app comes back.
+            com.opentune.playback.AppOnScreen.awaitShown()
             if (!dragging) volume = (am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0).toFloat() / max
             delay(400)
         }

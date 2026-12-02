@@ -1120,4 +1120,14 @@ private object ShuffleMemory {
 /** Whether the app is on screen, set by the activity that shows it: off it, the UI's polling waits. */
 object AppOnScreen {
     val shown = MutableStateFlow(true)
+
+    /**
+     * Returns at once while the app is on screen, otherwise when it comes back. For loops on a
+     * timer in the screens: the screens stay composed while the app is in the background or the
+     * screen is off, and a plain delay loop kept waking the phone all that time, though nothing it
+     * updated could be seen. (Loops that wait for frames stop by themselves: no frames come then.)
+     */
+    suspend fun awaitShown() {
+        if (!shown.value) shown.first { it }
+    }
 }

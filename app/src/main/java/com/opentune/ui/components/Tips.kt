@@ -200,6 +200,8 @@ fun BoxScope.TipHost(reduceMotion: Boolean) {
         LaunchedEffect(Unit) {
             while (true) {
                 delay(RETRY_MS)
+                // Nothing to point at with the app off screen: waits for it to come back.
+                com.opentune.playback.AppOnScreen.awaitShown()
                 TipAnchors.retry()
             }
         }

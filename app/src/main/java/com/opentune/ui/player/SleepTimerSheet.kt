@@ -167,6 +167,7 @@ private fun Running(state: SleepTimer.State, still: Boolean, onAdd: () -> Unit, 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(state) {
         while (state is SleepTimer.State.At) {
+            com.opentune.playback.AppOnScreen.awaitShown()
             now = System.currentTimeMillis()
             delay(250)
         }

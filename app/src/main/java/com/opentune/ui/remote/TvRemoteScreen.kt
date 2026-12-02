@@ -323,7 +323,9 @@ internal fun RemotePad(
 private fun NowStrip(now: RemoteMessage.Now?) {
     val received = remember(now) { SystemClock.elapsedRealtime() }
     var tick by remember { mutableLongStateOf(received) }
-    LaunchedEffect(now?.playing) { while (now?.playing == true) { tick = SystemClock.elapsedRealtime(); delay(250) } }
+    LaunchedEffect(now?.playing) {
+        while (now?.playing == true) { com.opentune.playback.AppOnScreen.awaitShown(); tick = SystemClock.elapsedRealtime(); delay(250) }
+    }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(10.dp),
