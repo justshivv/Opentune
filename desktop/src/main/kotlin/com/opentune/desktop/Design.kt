@@ -129,6 +129,7 @@ internal fun ScrollPage(
                 }
                 content()
             }
+            PageScrollbar(state)
         }
     }
 }
@@ -537,6 +538,7 @@ internal fun CollectionLayout(
                     else -> tracks(shown, onRemove, album = album)
                 }
             }
+            PageScrollbar(state, top = 0.dp)
         }
     }
 }

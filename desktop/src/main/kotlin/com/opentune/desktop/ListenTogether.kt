@@ -540,12 +540,12 @@ private fun ChatLine(line: Together.ChatLine, firstOfRun: Boolean) {
                 .clip(RoundedCornerShape(big, big, if (line.mine) small else big, if (line.mine) big else small))
                 .background(fill).padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            if (!line.mine && firstOfRun) Text(line.name, style = PageType.small.copy(fontWeight = FontWeight.Bold), color = avatarColour(line.name))
+            if (!line.mine && firstOfRun) Text(line.name, style = Type.calloutEmph, color = avatarColour(line.name))
             Text(
                 if (line.voice != null) "🎙 Sent a voice note. Hear it on a phone." else line.text,
-                style = webType(14f, 19f), color = if (line.mine) Color.White else PageInk.text,
+                style = Type.body, color = if (line.mine) Color.White else PageInk.text,
             )
-            Text(time, style = webType(11f, 14f), color = if (line.mine) Color.White.copy(alpha = 0.7f) else PageInk.grey, modifier = Modifier.align(Alignment.End))
+            Text(time, style = Type.caption, color = if (line.mine) Color.White.copy(alpha = 0.7f) else PageInk.grey, modifier = Modifier.align(Alignment.End))
         }
     }
 }
@@ -590,7 +590,7 @@ private fun FieldLabel(text: String) {
 @Composable
 private fun Badge(text: String, colour: Color) {
     Text(
-        text, style = webType(11f, 14f, 700), color = colour, maxLines = 1,
+        text, style = Type.caption.copy(fontWeight = FontWeight(maxOf(650, Type.caption.fontWeight?.weight ?: 650))), color = colour, maxLines = 1,
         modifier = Modifier.padding(start = 8.dp).clip(CircleShape).background(colour.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 2.dp),
     )
 }
@@ -677,6 +677,6 @@ internal fun RoomChip(onOpen: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Glyph.People, null, tint = tone, modifier = Modifier.size(17.dp))
-        Text("$people", style = PageType.small.copy(fontWeight = FontWeight.Bold), color = tone, modifier = Modifier.padding(start = 5.dp))
+        Text("$people", style = Type.calloutEmph, color = tone, modifier = Modifier.padding(start = 5.dp))
     }
 }

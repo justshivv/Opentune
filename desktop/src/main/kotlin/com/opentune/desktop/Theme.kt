@@ -64,6 +64,11 @@ fun DesktopTheme(artworkSeed: Color? = null, content: @Composable () -> Unit) {
         CompositionLocalProvider(
             LocalArtworkSeed provides artworkSeed,
             com.opentune.ui.components.LocalFocusRingColor provides readableKey(Color(settings.seedColor), dark),
+            // Thin, rounded scroll bars in the theme's ink, a little stronger under the pointer.
+            androidx.compose.foundation.LocalScrollbarStyle provides androidx.compose.foundation.ScrollbarStyle(
+                minimalHeight = 32.dp, thickness = 6.dp, shape = RoundedCornerShape(3.dp), hoverDurationMillis = 160,
+                unhoverColor = scheme.onSurface.copy(alpha = if (dark) 0.2f else 0.18f), hoverColor = scheme.onSurface.copy(alpha = if (dark) 0.4f else 0.36f),
+            ),
             content = content,
         )
     }

@@ -131,6 +131,37 @@ internal fun Tooltip(label: String) {
     )
 }
 
+/**
+ * A page's scroll bar, at its right edge below the top bar: a thin rounded thumb (the theme's
+ * ScrollbarStyle, see DesktopTheme) that darkens under the pointer, shown only when the list is
+ * longer than the window.
+ */
+@Composable
+internal fun androidx.compose.foundation.layout.BoxScope.PageScrollbar(state: androidx.compose.foundation.lazy.LazyListState, top: Dp = LocalPageTop.current) {
+    androidx.compose.foundation.VerticalScrollbar(
+        androidx.compose.foundation.rememberScrollbarAdapter(state),
+        Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(top = top + 4.dp, bottom = 4.dp, end = 3.dp),
+    )
+}
+
+/** A choice among a few, as a chip: a soft fill, the chosen one in the accent with its own ink; ringed while it has the keyboard. */
+@Composable
+internal fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val accent = railAccent()
+    val fill by animateColorAsState(
+        when { selected -> accent; hovered -> PageInk.buttonHover; else -> PageInk.button }, tween(PAGE_HOVER_MS), label = "chip fill",
+    )
+    Text(
+        label, style = Type.calloutEmph, color = if (selected) inkOn(accent) else PageInk.text, maxLines = 1,
+        modifier = Modifier.pressScale(source).height(28.dp).clip(Radius.medium).background(fill).hoverable(source)
+            .clickable(interactionSource = source, indication = com.opentune.ui.components.FocusRing(Radius.medium), role = Role.RadioButton, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+    )
+}
+
 /** The pages' side margin: room to breathe, as the web's 40px gutter on a wide window. */
 internal val PageGutter = 32.dp
 

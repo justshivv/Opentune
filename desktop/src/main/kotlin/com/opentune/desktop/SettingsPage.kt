@@ -188,7 +188,9 @@ internal fun SettingsPage(start: String? = null, startQuery: String = "") {
                             }
                         }
                         item(key = g) {
-                            Box(Modifier.widthIn(max = PANE).fillMaxWidth()) {
+                            // A group found by its own name shows as it is; one found by its rows lights them.
+                            val lit = if (g.label.lowercase().contains(q)) "" else q
+                            Box(Modifier.widthIn(max = PANE).fillMaxWidth()) { androidx.compose.runtime.CompositionLocalProvider(LocalSettingsQuery provides lit) {
                                 when (g) {
                                     Group.LOOK -> AppearanceSection()
                                     Group.PLAYBACK -> PlaybackSection()
@@ -199,10 +201,11 @@ internal fun SettingsPage(start: String? = null, startQuery: String = "") {
                                     Group.SERVER -> ServerSection()
                                     Group.ABOUT -> AboutSection()
                                 }
-                            }
+                            } }
                         }
                     }
                 }
+                Box(Modifier.fillMaxSize()) { PageScrollbar(list, top = 0.dp) }
             }
         }
     }
@@ -331,14 +334,15 @@ internal fun Sections(title: String, content: @Composable ColumnScope.() -> Unit
 @Composable
 internal fun SwitchRow(title: String, summary: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onChange(!checked) }.padding(vertical = 4.dp),
+        Modifier.fillMaxWidth().clip(Radius.medium).toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            summary?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Text(title, style = Type.body)
+            summary?.let { Text(it, style = Type.callout, color = Ink.secondary) }
         }
-        Switch(checked, onChange)
+        Spacer(Modifier.width(12.dp))
+        WebSwitch(checked)
     }
 }
 
@@ -410,13 +414,13 @@ private fun SleepRow(sleep: Player.Sleep?) {
 @Composable
 internal fun SleepChips(sleep: Player.Sleep?) {
     Column {
-        Text("Sleep timer", style = MaterialTheme.typography.bodyLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-            FilterChip(sleep == null, { Player.sleepIn(null) }, label = { Text("Off") })
+        Text("Sleep timer", style = Type.headline)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
+            Chip("Off", sleep == null) { Player.sleepIn(null) }
             SLEEP_MINUTES.forEach { m ->
-                FilterChip((sleep as? Player.Sleep.At)?.minutes == m, { Player.sleepIn(m) }, label = { Text("$m min") })
+                Chip("$m min", (sleep as? Player.Sleep.At)?.minutes == m) { Player.sleepIn(m) }
             }
-            FilterChip(sleep == Player.Sleep.EndOfSong, { Player.sleepAtEndOfSong() }, label = { Text("End of song") })
+            Chip("End of song", sleep == Player.Sleep.EndOfSong) { Player.sleepAtEndOfSong() }
         }
     }
 }

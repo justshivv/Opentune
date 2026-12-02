@@ -285,8 +285,8 @@ internal fun SettingRow(
 internal fun Modifier.searchLit(title: String, detail: String? = null): Modifier {
     val q = LocalSettingsQuery.current
     if (q.isEmpty()) return this
-    val lit = title.lowercase().contains(q) || detail?.lowercase()?.contains(q) == true
-    return if (lit) this.background(keyColour().copy(alpha = 0.13f)) else this
+    val lit = title.lowercase().contains(q) || (q.length > 3 && detail?.lowercase()?.contains(q) == true)
+    return if (lit) this.background(keyColour().copy(alpha = if (darkTheme()) 0.14f else 0.09f)) else this
 }
 
 /** The padding every row shares, at least 44dp tall, and the 26dp icon square with 12dp after it. */

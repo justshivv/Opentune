@@ -254,7 +254,7 @@ internal fun QueueList(queue: List<Song>, index: Int, header: Boolean = true) {
         if (header) item(key = "head") {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Up next", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Up next", style = Type.title3)
                     val left = (queue.size - index - 1).coerceAtLeast(0)
                     Text(if (left == 1) "1 song after this one" else "$left songs after this one",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

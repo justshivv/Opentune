@@ -207,12 +207,12 @@ private fun CommentRow(c: SongComments.Comment) {
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    c.author, style = PageType.small.copy(fontWeight = FontWeight.Bold),
+                    c.author, style = Type.calloutEmph,
                     color = if (c.byCreator) WebInk.key else PageInk.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 c.published?.let { Text(" · $it", style = PageType.small, color = PageInk.grey, maxLines = 1) }
             }
-            Text(c.text, style = webType(15f, 21f), color = PageInk.text, modifier = Modifier.padding(top = 3.dp))
+            Text(c.text, style = Type.body, color = PageInk.text, modifier = Modifier.padding(top = 3.dp))
             c.likes?.let { n ->
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Glyph.ThumbUp, null, tint = PageInk.grey, modifier = Modifier.size(14.dp))

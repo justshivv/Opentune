@@ -172,8 +172,8 @@ private fun SignInWithPhone(onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            if (failed) TextButton(onClick = { attempt++ }) { Text("New code") }
-            else TextButton(onClick = onClose) { Text(if (done) "Done" else "Cancel") }
+            if (failed) PageButton("New code") { attempt++ }
+            else PageButton(if (done) "Done" else "Cancel", primary = done, onClick = onClose)
         },
     )
 }

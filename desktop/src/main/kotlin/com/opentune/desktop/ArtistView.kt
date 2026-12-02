@@ -207,7 +207,7 @@ private fun NameOrSignature(name: String, signature: ArtistSignature?, pageWidth
             val size = ((pageWidth + Web.Sidebar).value * 0.05f).coerceIn(34f, 64f)
             Text(
                 name, color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = webType(size, size * 1.05f, 800).copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(0f, 2f), 20f)),
+                style = Type.display(size).copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.35f), androidx.compose.ui.geometry.Offset(0f, 2f), 20f)),
                 modifier = Modifier.semantics { heading() },
             )
         }

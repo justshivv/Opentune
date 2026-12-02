@@ -236,8 +236,8 @@ private fun ChromeAccountMenuRows(onDismiss: () -> Unit, onSettings: () -> Unit,
 }
 
 @Composable
-private fun chromeMenuType(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) =
-    MaterialTheme.typography.bodyMedium.copy(fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = 0.sp)
+@Suppress("UNUSED_PARAMETER")
+private fun chromeMenuType(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) = Type.near(size, weight)
 
 @Composable
 private fun ChromeMenuDivider() {

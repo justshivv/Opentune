@@ -89,7 +89,7 @@ private fun ServerAlbum(album: Subsonic.Album, onBack: () -> Unit) {
         Row(Modifier.padding(horizontal = GUTTER, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Cover(album.cover, 132.dp, MaterialTheme.shapes.medium)
             Column(Modifier.padding(start = 20.dp).width(520.dp)) {
-                Text(album.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(album.name, style = Type.title1, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(album.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 if (!found.isNullOrEmpty()) {
                     Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

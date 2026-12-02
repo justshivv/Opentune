@@ -571,7 +571,7 @@ internal fun SearchPage(
                 if (recentSearches.isNotEmpty()) item(key = "recent") { Box(Modifier.padding(top = 14.dp)) { RecentSearches(recentSearches) { onQuery(it); onSearch() } } }
                 if (moods.isNotEmpty()) item(key = "browse") {
                     Column(Modifier.padding(top = 22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Browse all", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = GUTTER))
+                        Text("Browse all", style = Type.title2, modifier = Modifier.padding(horizontal = GUTTER))
                         BrowseTiles(moods) { onOpenAny(MoodKey(it.title, it.browseId, it.params)) }
                     }
                 }
@@ -617,18 +617,18 @@ private object SearchMemory {
 private fun SearchField(query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, focus: androidx.compose.ui.focus.FocusRequester) {
     val onSurface = MaterialTheme.colorScheme.onSurface
     val muted = ChromeInk.secondary()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = Radius.medium
     Row(
-        Modifier.padding(horizontal = GUTTER).padding(top = 16.dp, bottom = 8.dp).widthIn(max = 720.dp).fillMaxWidth().height(48.dp)
-            .clip(shape).background(ChromeInk.field()).padding(start = 16.dp, end = 8.dp),
+        Modifier.padding(horizontal = GUTTER).padding(top = 16.dp, bottom = 8.dp).widthIn(max = 720.dp).fillMaxWidth().height(40.dp)
+            .clip(shape).background(ChromeInk.field()).padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Glyph.Search, null, tint = muted, modifier = Modifier.size(20.dp))
-        Box(Modifier.weight(1f).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) Text("Search", color = muted, style = MaterialTheme.typography.bodyLarge)
+        Icon(Glyph.Search, null, tint = muted, modifier = Modifier.size(16.dp))
+        Box(Modifier.weight(1f).padding(start = 10.dp), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) Text("Search", color = muted, style = Type.body)
             androidx.compose.foundation.text.BasicTextField(
                 query, onQuery, singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = onSurface),
+                textStyle = Type.body.copy(color = onSurface),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(onSurface),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
@@ -657,8 +657,8 @@ private fun BrowseTiles(moods: List<com.opentune.data.model.MoodGenre>, onOpen: 
 private fun RecentSearches(queries: List<String>, onPick: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.padding(horizontal = GUTTER), verticalAlignment = Alignment.CenterVertically) {
-            Text("Recent searches", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = AppSettings::clearRecentSearches) { Text("Clear") }
+            Text("Recent searches", style = Type.title2, modifier = Modifier.weight(1f))
+            PageTextToggle("Clear", on = false, description = "Clear recent searches", onClick = AppSettings::clearRecentSearches)
         }
         androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = GUTTER), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             queries.forEach { q ->
@@ -671,8 +671,8 @@ private fun RecentSearches(queries: List<String>, onPick: (String) -> Unit) {
                         .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Glyph.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                    Text(q, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp))
+                    Icon(Glyph.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                    Text(q, style = Type.callout, modifier = Modifier.padding(horizontal = 8.dp))
                     HoverIcon(Glyph.Close, "Remove", size = 24.dp, iconSize = 14.dp) { AppSettings.removeRecentSearch(q) }
                 }
             }
@@ -1006,10 +1006,10 @@ internal fun Loading() {
 @Composable
 internal fun Message(title: String, message: String?, icon: ImageVector? = null, action: Pair<String, () -> Unit>? = null) {
     Column(Modifier.appear(0).fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        icon?.let { Icon(it, null, Modifier.size(40.dp).padding(bottom = 8.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp)) }
-        action?.let { (label, run) -> TextButton(onClick = run) { Text(label) } }
+        icon?.let { Icon(it, null, Modifier.size(44.dp).padding(bottom = 10.dp), tint = Ink.tertiary) }
+        Text(title, style = Type.title3, textAlign = TextAlign.Center)
+        message?.let { Text(it, style = Type.body, color = Ink.secondary, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp)) }
+        action?.let { (label, run) -> Box(Modifier.padding(top = 14.dp)) { PageButton(label, onClick = run) } }
     }
 }
 

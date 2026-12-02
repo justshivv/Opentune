@@ -229,5 +229,5 @@ internal fun ChromeItemResultRow(item: ShelfItem, kind: String? = null, onClick:
 }
 
 @Composable
-private fun resultType(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) =
-    MaterialTheme.typography.bodyMedium.copy(fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = 0.sp)
+@Suppress("UNUSED_PARAMETER")
+private fun resultType(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) = Type.near(size, weight)

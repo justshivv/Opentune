@@ -56,6 +56,25 @@ internal object Type {
     /** A hero's title, sized with the window: tight, as a large title is. */
     @Composable fun display(size: Float) = style(size, size * 1.12f, 650, -0.024f)
 
+    /**
+     * The step of the scale nearest [size] at [weight], for the older helpers that asked for a
+     * size outright: so they land on the scale rather than beside it.
+     */
+    @Composable fun near(size: Int, weight: FontWeight = FontWeight.Normal): TextStyle {
+        val strong = weight.weight >= 600
+        val medium = weight.weight == 500
+        return when {
+            size <= 11 -> caption
+            size == 12 -> subhead
+            size == 13 -> if (strong) calloutEmph else callout
+            size <= 15 -> if (strong) headline else if (medium) bodyEmph else body
+            size <= 18 -> if (strong) title3 else custom(16f, 21f, if (medium) 500 else 400)
+            size <= 21 -> title2
+            size <= 26 -> title1
+            else -> largeTitle
+        }
+    }
+
     /** [size] on [line] at [weight], for the few places drawn at a size of their own (lyrics, the player). */
     @Composable fun custom(size: Float, line: Float, weight: Int = 400, tracking: Float = 0f) = style(size, line, weight, tracking)
 

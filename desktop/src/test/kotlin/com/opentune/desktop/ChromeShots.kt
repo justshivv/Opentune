@@ -98,6 +98,9 @@ class ChromeShots {
         try {
             shoot("chrome-light-queue", 1700, 1000) { DesktopApp(startPanel = SidePanel.QUEUE) }
             shoot("chrome-light-xwide", 2400, 1400) { DesktopApp() }
+            // The light sidebar folded to its rail, and the full player's column in light.
+            shoot("chrome-light-narrow", 640, 900) { DesktopApp() }
+            shoot("chrome-light-wide-song", 1440, 900) { DesktopApp() }
         } finally {
             AppSettings.updateTheme { it.copy(mode = ThemeMode.DARK) }
         }
