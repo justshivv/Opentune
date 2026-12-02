@@ -29,6 +29,7 @@ internal fun ApplicationScope.TrayMenu(onShow: () -> Unit, onQuit: () -> Unit) {
     val queue by Player.queue.collectAsState()
     val index by Player.index.collectAsState()
     val playing by Player.playing.collectAsState()
+    val mini by MiniWindow.open.collectAsState()
     val song = queue.getOrNull(index)
     Tray(
         icon = rememberLogo(Logo.APP),
@@ -41,6 +42,7 @@ internal fun ApplicationScope.TrayMenu(onShow: () -> Unit, onQuit: () -> Unit) {
             Item("Previous", enabled = song != null, onClick = Player::previous)
             Separator()
             Item("Show NepTune", onClick = onShow)
+            Item(if (mini) "Close the mini player" else "Mini player", onClick = MiniWindow::toggle)
             // A window that opens and stays black (an older Intel graphics driver) is still
             // running, so the start guard never moves it to another renderer. From here the
             // listener can, without the window: Software draws on any computer.

@@ -89,6 +89,7 @@ internal object Shortcuts {
             "Q" to "Up next",
             "/  or  $mod F" to "Search",
             "$mod ," to "Settings",
+            "$mod Shift M" to "Mini player",
             "$mod A" to "Select every song in the list",
             "$mod click" to "Select a song",
             "Shift click" to "Select a run of songs",
@@ -104,6 +105,7 @@ internal object Shortcuts {
         val plain = !e.isCtrlPressed && !e.isMetaPressed && !e.isAltPressed
         val alt = e.isAltPressed && !e.isCtrlPressed && !e.isMetaPressed
         when {
+            mod && e.isShiftPressed && e.key == Key.M -> MiniWindow.toggle()
             alt && e.key == Key.DirectionLeft -> _commands.tryEmit(Command.BACK)
             alt && e.key == Key.DirectionRight -> _commands.tryEmit(Command.FORWARD)
             mod && e.key == Key.LeftBracket -> _commands.tryEmit(Command.BACK)

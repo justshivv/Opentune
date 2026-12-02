@@ -610,6 +610,7 @@ private fun AppearanceSection() {
                     val tray by TrayPrefs.keepPlaying.collectAsState()
                     ToggleRow("Keep playing in the tray", "Closing the window leaves the music playing; the tray icon brings it back or quits", tray, TrayPrefs::setKeepPlaying)
                 }
+                ToggleRow("Minimise when the mini player opens", "The mini player stands in for the window; its Back to NepTune button brings the window back", MiniWindow.minimiseApp.collectAsState().value, MiniWindow::setMinimiseApp)
                 if (WindowsFrame.isWindows) WindowRows()
             }
         }

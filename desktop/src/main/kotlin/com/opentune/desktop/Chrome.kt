@@ -625,6 +625,8 @@ internal fun TopBar(
                     if (slider) ChromeVolumeSlider(Modifier.padding(start = 2.dp, end = 6.dp).width(92.dp))
                 }
                 if (roomy) ChromeOutputButton()
+                // The mini player (MiniWindow): a small window over the others; lit while it's open.
+                if (!tight) ChromeBarIcon(MiniPlayerIcon, "Mini player", lit = MiniWindow.open.collectAsState().value, onClick = MiniWindow::toggle)
                 if (!tight) ChromeBarIcon(Glyph.Lyrics, "Lyrics", enabled = has, lit = panel == SidePanel.LYRICS) {
                     if (panelRoom) onPanel(SidePanel.LYRICS) else onOpenPlayer()
                 }

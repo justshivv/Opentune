@@ -94,7 +94,8 @@ fun main(args: Array<String>) {
         var shown by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
         val inTray by TrayPrefs.keepPlaying.collectAsState()
         val trayed = inTray && TrayPrefs.supported
-        val close: () -> Unit = { if (trayed) shown = false else exitApplication() }
+        // With the mini player open, closing the window only hides it: the music carries on there.
+        val close: () -> Unit = { if (trayed || MiniWindow.open.value) shown = false else exitApplication() }
         DesktopWindow.show = { shown = true }
         if (TrayPrefs.supported) TrayMenu(onShow = { shown = true }, onQuit = ::exitApplication)
         // An error inside the window (Compose's own layout has a bug in this version that throws
@@ -136,6 +137,8 @@ fun main(args: Array<String>) {
             }
             DesktopApp()
         }
+        // The mini player, a window of its own while it's open (see MiniWindow).
+        MiniPlayerWindow(appShown = shown, keepsRunning = trayed, showApp = { shown = true })
         }
     }
 }
