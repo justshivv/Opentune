@@ -2385,6 +2385,11 @@ class PlaybackService : MediaLibraryService() {
             (0 until p.mediaItemCount).mapTo(HashSet()) { p.getMediaItemAt(it).mediaId }
         }
 
+        override fun keptWhole(videoId: String): Boolean {
+            val cache = preloadCache?.cache ?: return false
+            return cacheKeyOf(streamUri(videoId, false))?.let { AudioCache.holdsWhole(cache, it) } == true
+        }
+
         override suspend fun fetchStart(song: com.opentune.data.model.Song, bytes: Long): Long {
             val factory = preloadCache ?: return 0L
             val id = song.videoId
@@ -3097,6 +3102,11 @@ class PlaybackService : MediaLibraryService() {
             .distinct()
         if (ids.isEmpty()) return
         if (warmedAt.size > 64) warmedAt.entries.removeAll { now - it.value > WARM_TTL_MS }
+        // A song the cache holds whole (the one just played, a song coming round again on
+        // repeat) plays from the phone and never asks for its address: looking it up anyway
+        // was a request to YouTube for nothing.
+        val cache = runCatching { AudioCache.get(this) }.getOrNull()
+        val addresses = ids.filterNot { id -> cache != null && cacheKeyOf(streamUri(id, false))?.let { AudioCache.holdsWhole(cache, it) } == true }
 
         val songs = indices.map { player.getMediaItemAt(it).toSong() }.filter { it.videoId in ids }.distinctBy { it.videoId }
         warmJob?.cancel()
@@ -3113,7 +3123,7 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
             // One at a time: these compete with the playing track for bandwidth.
-            for (id in ids) {
+            for (id in addresses) {
                 ensureActive()
                 runCatching {
                     StreamResolver.resolve(id)

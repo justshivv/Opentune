@@ -53,6 +53,8 @@ object PreloadPlanner {
         suspend fun queued(): Set<String>
         /** Fetches the first [bytes] of [song]'s audio, from the source it would start on, into the song cache; the bytes fetched. */
         suspend fun fetchStart(song: Song, bytes: Long): Long
+        /** Whether the song cache holds all of [videoId]'s YouTube stream, so it plays without an address. */
+        fun keptWhole(videoId: String): Boolean = false
     }
 
     private const val TAG = "Preload"
@@ -246,8 +248,11 @@ object PreloadPlanner {
             // (each keeps running for whoever asks next), so starting them together starts the song sooner.
             if (gated && h != null) awaitGate(h)
             val length = song.durationMillis()
+            // A song the cache holds whole (a favourite on the speed dial, often) plays from the
+            // phone: its address would never be used.
+            val kept = h?.keptWhole(id) == true
             kotlinx.coroutines.coroutineScope {
-                val address = async { StreamResolver.resolve(id) }
+                val address = if (kept) null else async { StreamResolver.resolve(id) }
                 if (JioSaavnStreamSource.eligible()) launch {
                     try { withTimeoutOrNull(SAAVN_WAIT_MS) { ExternalStreams.findJioSaavn(song, length) } }
                     catch (e: CancellationException) { throw e } catch (e: Exception) { DebugLog.w(TAG, "$id: JioSaavn ahead: ${e.message}") }
@@ -256,7 +261,7 @@ object PreloadPlanner {
                     try { LyricsRepository.prefetch(id, song.title, song.artist, length) }
                     catch (e: CancellationException) { throw e } catch (e: Exception) { DebugLog.w(TAG, "$id: lyrics ahead: ${e.message}") }
                 }
-                address.await()
+                address?.await()
             }
             var fetched = 0L
             if (h != null && want.audio && !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()) {
@@ -269,7 +274,7 @@ object PreloadPlanner {
                 }
             }
             readied.readied(id)
-            DebugLog.d(TAG, "$id readied $why (chance ${"%.2f".format(want.chance)}): address, " +
+            DebugLog.d(TAG, "$id readied $why (chance ${"%.2f".format(want.chance)}): ${if (kept) "kept whole" else "address"}, " +
                     (if (JioSaavnStreamSource.eligible()) "JioSaavn, " else "") + "lyrics" +
                     (if (fetched > 0) ", ${fetched / 1024} kB of audio" else "") + " in ${SystemClock.elapsedRealtime() - started} ms")
         } catch (e: CancellationException) {
