@@ -35,23 +35,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -188,7 +171,7 @@ internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit) {
         banners.forEach { b -> item(key = "banner:${b.id}") { DashboardBanner(b) } }
         if (recent.isNotEmpty()) item(key = "recents") {
             SongGrid("Recents", recent.take(40), actions = {
-                PageIconButton(Icons.Rounded.Shuffle, "Shuffle recents") { Player.playAll(recent.shuffled(), 0) }
+                PageIconButton(Glyph.Shuffle, "Shuffle recents") { Player.playAll(recent.shuffled(), 0) }
             })
         }
         if (mixes.isNotEmpty() || speedDial.isNotEmpty()) item(key = "picks") {
@@ -196,7 +179,7 @@ internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit) {
         }
         if (featured.isNotEmpty()) item(key = "featured") {
             ShelfSection(runtime.title("featured-playlists", "From the community"), action = {
-                PageIconButton(Icons.Rounded.Close, "Hide these playlists") {
+                PageIconButton(Glyph.Close, "Hide these playlists") {
                     com.opentune.data.config.HomeDismissals.dismissPlaylists(featured.map { it.id })
                 }
             }) {
@@ -235,7 +218,7 @@ private fun RefreshButton(spinning: Boolean, onClick: () -> Unit) {
         rememberInfiniteTransition(label = "refresh").animateFloat(0f, 360f, infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "refresh turn").value
     } else 0f
     CircleButton(
-        Icons.Rounded.Refresh, "Refresh recommendations", enabled = !spinning, size = 40.dp, iconSize = 20.dp, ring = false,
+        Glyph.Refresh, "Refresh recommendations", enabled = !spinning, size = 40.dp, iconSize = 20.dp, ring = false,
         iconModifier = Modifier.graphicsLayer { rotationZ = turn }, onClick = onClick,
     )
 }
@@ -276,7 +259,7 @@ private fun DashboardBanner(banner: com.opentune.data.config.RemoteBanner) {
         }
         // The cross in the corner, closing the banner for good.
         Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-            PageIconButton(Icons.Rounded.Close, "Dismiss ${banner.title}") { com.opentune.data.config.HomeDismissals.dismissBanner(banner.id) }
+            PageIconButton(Glyph.Close, "Dismiss ${banner.title}") { com.opentune.data.config.HomeDismissals.dismissBanner(banner.id) }
         }
     }
 }
@@ -459,7 +442,7 @@ internal fun NewPage(onOpen: (ShelfItem) -> Unit) {
         when (val loaded = shelves) {
             null -> items(2, key = { "wait$it" }) { ShelfPlaceholder() }
             else -> if (loaded.isEmpty()) {
-                if (moods?.isEmpty() == true) item(key = "none") { PageEmpty(Icons.Rounded.SearchOff, "Couldn't load Explore", "Check your connection and try again.") }
+                if (moods?.isEmpty() == true) item(key = "none") { PageEmpty(Glyph.SearchOff, "Couldn't load Explore", "Check your connection and try again.") }
             } else items(loaded, key = { "new:" + it.title }) { shelf ->
                     if (isSongShelf(shelf)) SongGrid(shelf.title, shelf.items.mapNotNull(Pages::songOf), subtitle = shelf.subtitle) else ShelfRow(shelf, onOpen)
                 }
@@ -487,7 +470,7 @@ internal fun MoodPage(mood: MoodKey, onOpen: (ShelfItem) -> Unit) {
     ScrollPage(mood.title, eyebrow = "Mood & genre", webGutter = true, spacing = 44.dp) {
         when (val loaded = shelves) {
             null -> items(3) { ShelfPlaceholder() }
-            else -> if (loaded.isEmpty()) item { PageEmpty(Icons.Rounded.SearchOff, "Nothing here right now", "Try another mood or genre.") }
+            else -> if (loaded.isEmpty()) item { PageEmpty(Glyph.SearchOff, "Nothing here right now", "Try another mood or genre.") }
                 else items(loaded) { ShelfRow(it, onOpen) }
         }
     }
@@ -596,7 +579,7 @@ private fun LibraryFrame(
                         PageTextToggle("A–Z", az, if (az) "Sorted A to Z" else "Sort A to Z") { az = !az }
                         Spacer(Modifier.width(4.dp))
                         PageIconButton(
-                            if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                            if (grid) Glyph.List else Glyph.Grid,
                             if (grid) "Show as a list" else "Show as a grid", size = 44.dp, iconSize = 22.dp,
                         ) { grid = !grid }
                     }
@@ -606,8 +589,8 @@ private fun LibraryFrame(
                 }
                 when (shown) {
                     LibTab.SONGS -> songsTab(songs, shownSongs, ctx, empty, loading)
-                    LibTab.ARTISTS -> entriesTab(artists, shownArtists, ctx, Triple(Icons.Rounded.Person, "No artists", "The artists you follow, and those of songs you keep, show up here."), "artist", loading)
-                    LibTab.ALBUMS -> entriesTab(albums, shownAlbums, ctx, Triple(Icons.Rounded.Album, "No albums", "Albums you save, and the albums of songs you keep, show up here."), "album", loading)
+                    LibTab.ARTISTS -> entriesTab(artists, shownArtists, ctx, Triple(Glyph.Person, "No artists", "The artists you follow, and those of songs you keep, show up here."), "artist", loading)
+                    LibTab.ALBUMS -> entriesTab(albums, shownAlbums, ctx, Triple(Glyph.Album, "No albums", "Albums you save, and the albums of songs you keep, show up here."), "album", loading)
                     LibTab.PLAYLISTS -> playlists?.invoke(this, ctx)
                     LibTab.OVERVIEW -> overview?.invoke(this)
                 }
@@ -652,7 +635,7 @@ private fun libraryAlbums(songs: List<Song>, saved: List<ShelfItem>): List<LibEn
 }
 
 private fun LazyListScope.noMatches(ctx: LibContext) {
-    item(key = "no-match") { PageEmpty(Icons.Rounded.SearchOff, "No matches", "Nothing in ${ctx.label} matches “${ctx.query.trim()}”.") }
+    item(key = "no-match") { PageEmpty(Glyph.SearchOff, "No matches", "Nothing in ${ctx.label} matches “${ctx.query.trim()}”.") }
 }
 
 /** The Songs tab: the striped rows (songs read best as rows; the grid view is for the other tabs). */
@@ -775,9 +758,9 @@ private fun rememberPlaylistCards(
 ): List<LibCard> {
     val gradient = { colours: List<Color>, icon: ImageVector -> @Composable { m: Modifier -> IconCover(icon, colours, m) } }
     val newArt = remember { @Composable { m: Modifier ->
-        Box(m.background(WebInk.quinary), contentAlignment = Alignment.Center) { VectorGlyph(Icons.Rounded.Add, PageInk.grey, Modifier.size(48.dp)) }
+        Box(m.background(WebInk.quinary), contentAlignment = Alignment.Center) { VectorGlyph(Glyph.Add, PageInk.grey, Modifier.size(48.dp)) }
     } }
-    val likedArt = remember { gradient(listOf(Color(0xFF5B3CFF), Color(0xFFB7A6FF)), Icons.Rounded.Favorite) }
+    val likedArt = remember { gradient(listOf(Color(0xFF5B3CFF), Color(0xFFB7A6FF)), Glyph.HeartFilled) }
     return remember(liked, entries) {
         buildList {
             add(LibCard("new", "New playlist", "Start one here", null, onOpen = onNew, art = newArt))
@@ -819,8 +802,8 @@ private fun LibHead(title: String, songs: List<Song>, line: String? = null, extr
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             extra?.invoke()
-            PageRoundButton(Icons.Rounded.Shuffle, "Shuffle $title", size = 52.dp, enabled = songs.isNotEmpty()) { Player.playAll(songs.shuffled(), 0) }
-            PageRoundButton(Icons.Rounded.PlayArrow, "Play $title", solid = true, size = 52.dp, iconSize = 28.dp, enabled = songs.isNotEmpty()) { Player.playAll(songs, 0) }
+            PageRoundButton(Glyph.Shuffle, "Shuffle $title", size = 52.dp, enabled = songs.isNotEmpty()) { Player.playAll(songs.shuffled(), 0) }
+            PageRoundButton(Glyph.Play, "Play $title", solid = true, size = 52.dp, iconSize = 28.dp, enabled = songs.isNotEmpty()) { Player.playAll(songs, 0) }
         }
     }
 }
@@ -860,7 +843,7 @@ internal fun LibraryHome(onShelf: (Shelf) -> Unit, onPlaylist: (String) -> Unit,
         label = "your library",
         songs = kept,
         tabs = listOf(LibTab.SONGS, LibTab.ARTISTS, LibTab.ALBUMS, LibTab.PLAYLISTS, LibTab.OVERVIEW),
-        empty = Triple(Icons.Rounded.LibraryMusic, "No songs", "Songs you like or add to a playlist show up here."),
+        empty = Triple(Glyph.Library, "No songs", "Songs you like or add to a playlist show up here."),
         followed = account.artists, saved = account.albums,
         loading = account.loading,
         playlists = { ctx -> playlistsTab(cards, ctx) },
@@ -868,10 +851,10 @@ internal fun LibraryHome(onShelf: (Shelf) -> Unit, onPlaylist: (String) -> Unit,
             section("year") { YearCard(year) }
             section("shortcuts") {
                 Tiles {
-                    Shortcut(Icons.Rounded.Favorite, "Liked songs", songCount(liked.size), heart = true) { onShelf(Shelf.LIKED) }
-                    Shortcut(Icons.Rounded.History, "Recently played", if (recent.isEmpty()) "Nothing yet" else songCount(recent.size)) { onShelf(Shelf.RECENT) }
-                    server?.let { s -> Shortcut(Icons.Rounded.Storage, "Your server", s.url.substringAfter("://").substringBefore('/')) { onShelf(Shelf.SERVER) } }
-                    Shortcut(Icons.AutoMirrored.Rounded.QueueMusic, "All playlists", songCountOf(entries.size, "playlist")) { onShelf(Shelf.PLAYLISTS) }
+                    Shortcut(Glyph.HeartFilled, "Liked songs", songCount(liked.size), heart = true) { onShelf(Shelf.LIKED) }
+                    Shortcut(Glyph.History, "Recently played", if (recent.isEmpty()) "Nothing yet" else songCount(recent.size)) { onShelf(Shelf.RECENT) }
+                    server?.let { s -> Shortcut(Glyph.Server, "Your server", s.url.substringAfter("://").substringBefore('/')) { onShelf(Shelf.SERVER) } }
+                    Shortcut(Glyph.Queue, "All playlists", songCountOf(entries.size, "playlist")) { onShelf(Shelf.PLAYLISTS) }
                 }
             }
             if (mixes.isNotEmpty()) section("mixes") {
@@ -929,17 +912,17 @@ internal fun LibraryShelfPage(shelf: Shelf, onShelf: (Shelf) -> Unit, onPlaylist
     when (shelf) {
         Shelf.LIKED -> LibraryFrame(
             label = "Liked songs", songs = liked, tabs = listOf(LibTab.SONGS, LibTab.ARTISTS, LibTab.ALBUMS),
-            empty = Triple(Icons.Rounded.FavoriteBorder, "No liked songs", "Click the heart on any song and it shows up here."),
+            empty = Triple(Glyph.Heart, "No liked songs", "Click the heart on any song and it shows up here."),
             head = { LibHead("Liked songs", liked, line = if (account.signedIn) "On this computer and YouTube Music" else null) },
             loading = account.loading,
         )
         Shelf.RECENT -> LibraryFrame(
             label = "Recently played", songs = played, tabs = listOf(LibTab.SONGS, LibTab.ARTISTS, LibTab.ALBUMS),
-            empty = Triple(Icons.Rounded.History, "Nothing here yet", "Songs you play show up here."),
+            empty = Triple(Glyph.History, "Nothing here yet", "Songs you play show up here."),
             head = {
                 LibHead("Recently played", played, line = "On this computer", extra = if (account.signedIn) ({
                     // What the account played anywhere, as YouTube Music keeps it: its own page.
-                    PageRoundButton(Icons.Rounded.History, "Your YouTube Music history", size = 52.dp) {
+                    PageRoundButton(Glyph.History, "Your YouTube Music history", size = 52.dp) {
                         onOpenAny(ShelfItem("Your YouTube Music history", "History • YouTube Music", null, null, "FEmusic_history"))
                     }
                 }) else null)

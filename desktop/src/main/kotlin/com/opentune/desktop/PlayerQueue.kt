@@ -29,10 +29,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AllInclusive
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -255,7 +251,7 @@ private fun PlayerQueueRow(
                 Box(
                     handleModifier.size(40.dp, PLAYER_QUEUE_ROW).pointerHoverIcon(PointerIcon.Hand),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.DragHandle, "Drag to move", tint = Color.White.copy(alpha = if (hovered || lifted) 0.8f else 0.45f), modifier = Modifier.size(22.dp)) }
+                ) { Icon(Glyph.GripHorizontal, "Drag to move", tint = Color.White.copy(alpha = if (hovered || lifted) 0.8f else 0.45f), modifier = Modifier.size(22.dp)) }
             }
             Artwork(song.thumbnailUrl, Modifier.size(56.dp), RoundedCornerShape(4.dp))
             Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
@@ -282,7 +278,7 @@ private fun PlayerAutoPlayRow(on: Boolean, onToggle: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(56.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.AllInclusive, null, tint = Color.White, modifier = Modifier.size(28.dp))
+            Icon(Glyph.Infinity, null, tint = Color.White, modifier = Modifier.size(28.dp))
         }
         Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             Text("AutoPlay", color = Color.White, style = playerQueueType(18, 24, FontWeight.Medium), maxLines = 1)
@@ -308,7 +304,7 @@ private fun PlayerRowCross(label: String, onClick: () -> Unit) {
         Modifier.size(40.dp).pressGive(hover).clip(CircleShape).background(fill).hoverable(hover)
             .clickable(interactionSource = hover, indication = FocusRing(CircleShape), role = Role.Button, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Rounded.Close, label, tint = Color.White.copy(alpha = if (hovered) 1f else 0.6f), modifier = Modifier.size(20.dp)) }
+    ) { Icon(Glyph.Close, label, tint = Color.White.copy(alpha = if (hovered) 1f else 0.6f), modifier = Modifier.size(20.dp)) }
 }
 
 /** Grey text that acts, brighter under the pointer (Clear). */

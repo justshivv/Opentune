@@ -19,10 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.NorthWest
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -110,12 +106,12 @@ internal fun ChromeSuggestionRow(text: String, onPick: () -> Unit, onFill: () ->
             .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Search, null, tint = ChromeInk.secondary(), modifier = Modifier.size(20.dp))
+        Icon(Glyph.Search, null, tint = ChromeInk.secondary(), modifier = Modifier.size(20.dp))
         Text(
             text, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface,
             style = resultType(16, 22, FontWeight.Bold), modifier = Modifier.weight(1f).padding(start = 16.dp),
         )
-        HoverIcon(Icons.Rounded.NorthWest, "Fill in “$text”", size = 36.dp, iconSize = 18.dp, shape = RoundedCornerShape(8.dp), onClick = onFill)
+        HoverIcon(Glyph.ArrowUpLeft, "Fill in “$text”", size = 36.dp, iconSize = 18.dp, shape = RoundedCornerShape(8.dp), onClick = onFill)
     }
 }
 
@@ -185,7 +181,7 @@ private fun ChromeResultRow(
             if (shade > 0f && !picking) Box(
                 Modifier.size(64.dp).clip(shape).graphicsLayer { alpha = shade }.background(Color.Black.copy(alpha = 0.45f)),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(28.dp)) }
+            ) { Icon(Glyph.Play, null, tint = Color.White, modifier = Modifier.size(28.dp)) }
         }
         Column(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp)) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface, style = resultType(17, 22, FontWeight.Bold))

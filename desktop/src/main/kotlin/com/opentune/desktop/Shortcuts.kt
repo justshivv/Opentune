@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -164,7 +162,7 @@ internal fun ShortcutsDialog(onDismiss: () -> Unit) {
         ) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Keyboard Shortcuts", style = WebType.title2, modifier = Modifier.weight(1f).semantics { heading() })
-                CircleButton(Icons.Rounded.Close, "Close", size = 30.dp, iconSize = 16.dp, ring = false, onClick = onDismiss)
+                CircleButton(Glyph.Close, "Close", size = 30.dp, iconSize = 16.dp, ring = false, onClick = onDismiss)
             }
             Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
                 val divider = WebInk.divider

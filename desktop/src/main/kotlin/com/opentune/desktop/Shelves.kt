@@ -35,12 +35,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -148,8 +142,8 @@ private fun BoxScope.ShelfArrows(state: LazyListState, hover: MutableInteraction
         val target = (Math.round(at / step) + direction * count).coerceAtLeast(0) * step
         if (still) state.scrollBy(target - at) else state.animateScrollBy(target - at, tween(480, easing = Web.Emph))
     }
-    ShelfArrow(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous page", hovered, state.canScrollBackward, Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { page(-1) }
-    ShelfArrow(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next page", hovered, state.canScrollForward, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { page(1) }
+    ShelfArrow(Glyph.ChevronLeft, "Previous page", hovered, state.canScrollBackward, Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { page(-1) }
+    ShelfArrow(Glyph.ChevronRight, "Next page", hovered, state.canScrollForward, Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { page(1) }
 }
 
 /**
@@ -207,7 +201,7 @@ internal fun ShelfHeader(title: String, onSeeAll: (() -> Unit)? = null, subtitle
                 ) {
                     Text(title, style = PageType.heading, color = PageInk.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     Icon(
-                        Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = ink,
+                        Glyph.ChevronRight, null, tint = ink,
                         modifier = Modifier.padding(start = 2.dp).size(28.dp).graphicsLayer { translationX = nudge * density },
                     )
                 }
@@ -342,7 +336,7 @@ private fun PlayPlatter(shown: Boolean, label: String, modifier: Modifier, onPla
             .hoverable(press)
             .clickable(interactionSource = press, indication = null, role = Role.Button, onClick = onPlay),
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Rounded.PlayArrow, label, tint = Color.White, modifier = Modifier.size(26.dp)) }
+    ) { Icon(Glyph.Play, label, tint = Color.White, modifier = Modifier.size(26.dp)) }
 }
 
 /**
@@ -461,7 +455,7 @@ internal fun TrackLockup(
                 CoverFill(song.thumbnailUrl, Modifier.fillMaxSize())
                 // The play mark under the pointer; bars while it's the song playing.
                 Box(Modifier.matchParentSize().graphicsLayer { alpha = if (current) 1f else mark }.background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-                    if (current && !lit) PlayingBars(playing) else Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                    if (current && !lit) PlayingBars(playing) else Icon(Glyph.Play, null, tint = Color.White, modifier = Modifier.size(26.dp))
                 }
                 // Its box: in the cover's corner under the pointer, over the whole cover while picking.
                 if (pick != null && picking) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = if (picked) 0.2f else 0.4f)), contentAlignment = Alignment.Center) {
@@ -506,7 +500,7 @@ internal fun TrackShelf(
     ShelfSection(title, subtitle, onSeeAll, action = {
         actions?.invoke()
         if (songs.size > perColumn) PageIconButton(
-            if (spread) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+            if (spread) Glyph.List else Glyph.Grid,
             if (spread) "Show $title as a row" else "Show all of $title", lit = spread,
         ) { spread = !spread }
     }) {

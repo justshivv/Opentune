@@ -12,10 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -88,7 +84,7 @@ internal fun AccountSection(integrations: @Composable () -> Unit) {
                     "Add another account", nested,
                     leading = {
                         Box(Modifier.size(PHOTO).clip(CircleShape).background(fillQuaternary()), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Add, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
+                            Icon(Glyph.Add, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
                         }
                     },
                     leadingSize = PHOTO,
@@ -112,7 +108,7 @@ private val PHOTO = 32.dp
 @Composable
 private fun Photo(url: String?) {
     if (url != null) Cover(url, PHOTO, CircleShape)
-    else Icon(Icons.Rounded.AccountCircle, null, Modifier.size(PHOTO), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    else Icon(Glyph.Account, null, Modifier.size(PHOTO), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /**
@@ -169,7 +165,7 @@ private fun SignInWithPhone(onClose: () -> Unit) {
             Column(Modifier.widthIn(max = 420.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 val offer = receiver?.offer
                 when {
-                    done -> Icon(Icons.Rounded.Check, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
+                    done -> Icon(Glyph.Check, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
                     offer != null -> Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White).padding(16.dp)) { QrCode(offer.link, 220.dp) }
                 }
                 Text(status, style = MaterialTheme.typography.bodyMedium)

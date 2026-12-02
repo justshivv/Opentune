@@ -26,8 +26,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -231,7 +229,7 @@ internal fun WebMenuItem(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (checked != null) Box(Modifier.width(14.dp), contentAlignment = Alignment.Center) {
-            if (checked) Icon(Icons.Rounded.Check, "Chosen", tint = WebInk.key, modifier = Modifier.size(14.dp))
+            if (checked) Icon(Glyph.Check, "Chosen", tint = WebInk.key, modifier = Modifier.size(14.dp))
         }
         if (icon != null) Box(Modifier.width(20.dp), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = if (destructive && enabled) ink else WebInk.secondary.copy(alpha = if (enabled) 1f else 0.5f), modifier = Modifier.size(15.dp))

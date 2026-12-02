@@ -28,9 +28,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -85,8 +82,8 @@ private fun BoxScope.PageArrows(state: ScrollableState, hover: MutableInteractio
     val hovered by hover.collectIsHoveredAsState()
     val scope = rememberCoroutineScope()
     fun page(direction: Int) = scope.launch { state.animateScrollBy(direction * width() * 0.8f, tween(560, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))) }
-    Arrow(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Back", hovered && state.canScrollBackward, Modifier.align(Alignment.CenterStart).padding(start = 10.dp)) { page(-1) }
-    Arrow(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "More", hovered && state.canScrollForward, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)) { page(1) }
+    Arrow(Glyph.ChevronLeft, "Back", hovered && state.canScrollBackward, Modifier.align(Alignment.CenterStart).padding(start = 10.dp)) { page(-1) }
+    Arrow(Glyph.ChevronRight, "More", hovered && state.canScrollForward, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)) { page(1) }
 }
 
 @Composable

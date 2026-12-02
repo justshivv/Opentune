@@ -11,8 +11,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -311,7 +309,7 @@ internal fun PickBox(picked: Boolean, title: String, modifier: Modifier = Modifi
                 .then(if (picked) Modifier else Modifier.border(1.5.dp, PageInk.text.copy(alpha = if (hovered) 0.9f else 0.55f), shape)),
             contentAlignment = Alignment.Center,
         ) {
-            if (picked) Icon(Icons.Rounded.Check, null, tint = MaterialTheme.colorScheme.background, modifier = Modifier.size(size * 0.8f))
+            if (picked) Icon(Glyph.Check, null, tint = MaterialTheme.colorScheme.background, modifier = Modifier.size(size * 0.8f))
         }
     }
 }

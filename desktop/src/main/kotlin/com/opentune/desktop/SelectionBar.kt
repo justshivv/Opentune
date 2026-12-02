@@ -26,20 +26,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Deselect
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
-import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -125,54 +111,54 @@ internal fun SelectionBarBody(selection: SongSelection, wide: Boolean) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        BarIcon(Icons.Rounded.Close, "Clear the selection", onClick = done)
+        BarIcon(Glyph.Close, "Clear the selection", onClick = done)
         Text(
             if (count == 1) "1 selected" else "$count selected", style = WebType.title3Emph, color = PageInk.text, maxLines = 1, softWrap = false,
             modifier = Modifier.padding(start = 4.dp, end = 6.dp).widthIn(min = 82.dp),
         )
         val everything = selection.all
         BarButton(
-            if (everything) Icons.Rounded.Deselect else Icons.Rounded.SelectAll, if (everything) "Select none" else "Select all", wide,
+            if (everything) Glyph.Deselect else Glyph.SelectAll, if (everything) "Select none" else "Select all", wide,
         ) { if (everything) selection.clear() else selection.selectAll() }
         BarDivider()
         if (selection.forQueue) {
             val picked = selection.indicesIn(queue).filter { it != index }
-            BarButton(Icons.Rounded.PlayArrow, "Play", true, solid = true, enabled = songs.isNotEmpty()) {
+            BarButton(Glyph.Play, "Play", true, solid = true, enabled = songs.isNotEmpty()) {
                 selection.indicesIn(queue).firstOrNull()?.let(Player::playAt); done()
             }
-            BarButton(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play next", wide, enabled = picked.isNotEmpty()) {
+            BarButton(Glyph.PlayList, "Play next", wide, enabled = picked.isNotEmpty()) {
                 QueueEdit.apply(QueueEdit.playNext(queue.size, index, picked.toSet())); Notice.show("Playing next"); done()
             }
-            BarButton(Icons.Rounded.VerticalAlignBottom, "Move to end", wide, enabled = picked.isNotEmpty()) {
+            BarButton(Glyph.ToBottom, "Move to end", wide, enabled = picked.isNotEmpty()) {
                 QueueEdit.apply(QueueEdit.toEnd(queue.size, index, picked.toSet())); Notice.show("Moved to the end"); done()
             }
-            BarButton(Icons.Rounded.RemoveCircleOutline, "Remove from queue", wide, enabled = picked.isNotEmpty()) {
+            BarButton(Glyph.RemoveCircle, "Remove from queue", wide, enabled = picked.isNotEmpty()) {
                 QueueEdit.remove(picked); Notice.show(if (picked.size == 1) "Removed 1 song" else "Removed ${picked.size} songs"); done()
             }
         } else {
-            BarButton(Icons.Rounded.PlayArrow, "Play", true, solid = true, enabled = songs.isNotEmpty()) { Player.playAll(songs, 0); done() }
-            BarButton(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play next", wide, enabled = songs.isNotEmpty()) {
+            BarButton(Glyph.Play, "Play", true, solid = true, enabled = songs.isNotEmpty()) { Player.playAll(songs, 0); done() }
+            BarButton(Glyph.PlayList, "Play next", wide, enabled = songs.isNotEmpty()) {
                 Player.playNext(songs); Notice.show("Playing next"); done()
             }
-            BarButton(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue", wide, enabled = songs.isNotEmpty()) {
+            BarButton(Glyph.Queue, "Add to queue", wide, enabled = songs.isNotEmpty()) {
                 Player.addToQueue(songs); Notice.show(if (songs.size == 1) "Added to queue" else "Added ${songs.size} songs to the queue"); done()
             }
-            if (room != null) BarButton(Icons.Rounded.Groups, "Add to the room", wide, enabled = songs.isNotEmpty()) {
+            if (room != null) BarButton(Glyph.People, "Add to the room", wide, enabled = songs.isNotEmpty()) {
                 val taken = songs.count { com.opentune.data.together.Together.suggest(it) }
                 Notice.show(if (taken > 0) "Added $taken to the room" else "The room can't play these"); done()
             }
         }
         Box {
-            BarButton(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", wide, enabled = songs.isNotEmpty()) { adding = true }
+            BarButton(Glyph.ListAdd, "Add to playlist", wide, enabled = songs.isNotEmpty()) { adding = true }
             AddSongsToPlaylistMenu(songs, adding, onDismiss = { adding = false }, onAdded = done)
         }
-        BarButton(if (allLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (allLiked) "Unlike" else "Like", wide, enabled = songs.isNotEmpty()) {
+        BarButton(if (allLiked) Glyph.HeartFilled else Glyph.Heart, if (allLiked) "Unlike" else "Like", wide, enabled = songs.isNotEmpty()) {
             songs.forEach { Library.setLiked(it, !allLiked) }
             Notice.show(if (allLiked) "Removed ${songs.size} from Liked songs" else if (songs.size == 1) "Liked 1 song" else "Liked ${songs.size} songs")
             done()
         }
         val remover = selection.remover
-        if (remover != null && !selection.forQueue) BarButton(Icons.Rounded.RemoveCircleOutline, selection.removeLabel, wide, enabled = songs.isNotEmpty()) {
+        if (remover != null && !selection.forQueue) BarButton(Glyph.RemoveCircle, selection.removeLabel, wide, enabled = songs.isNotEmpty()) {
             remover(songs); Notice.show(if (songs.size == 1) "Removed 1 song" else "Removed ${songs.size} songs"); done()
         }
     }
@@ -248,7 +234,7 @@ internal fun AddSongsToPlaylistMenu(songs: List<Song>, open: Boolean, onDismiss:
     val many = if (songs.size == 1) songs.first().title else "${songs.size} songs"
     if (open) {
         WebMenu(MenuAnchor.BelowEnd, onDismiss = onDismiss, label = "Add $many to a playlist") {
-            WebMenuItem("New playlist…", Icons.Rounded.Add) { naming = true }
+            WebMenuItem("New playlist…", Glyph.Add) { naming = true }
             if (playlists.isNotEmpty()) {
                 WebMenuSeparator()
                 WebMenuHeader("Your playlists")
@@ -256,7 +242,7 @@ internal fun AddSongsToPlaylistMenu(songs: List<Song>, open: Boolean, onDismiss:
             playlists.forEach { p ->
                 val have = p.songs.count { it.id in ids }
                 val full = have >= ids.size
-                WebMenuItem(p.name, Icons.AutoMirrored.Rounded.QueueMusic, enabled = !full, trailing = if (full) "Added" else if (have > 0) "$have of ${ids.size}" else null) {
+                WebMenuItem(p.name, Glyph.Queue, enabled = !full, trailing = if (full) "Added" else if (have > 0) "$have of ${ids.size}" else null) {
                     val there = p.songs.mapTo(HashSet()) { it.id }
                     val fresh = songs.filter { it.videoId !in there }.distinctBy { it.videoId }
                     fresh.forEach { Library.addToPlaylist(p.id, it) }
@@ -272,7 +258,7 @@ internal fun AddSongsToPlaylistMenu(songs: List<Song>, open: Boolean, onDismiss:
                     mine == null -> WebMenuItem("Loading your playlists…", enabled = false) {}
                     mine.isEmpty() -> WebMenuItem("No playlists to add to", enabled = false) {}
                     else -> mine.forEach { p ->
-                        WebMenuItem(p.title, Icons.AutoMirrored.Rounded.PlaylistPlay) {
+                        WebMenuItem(p.title, Glyph.PlayList) {
                             AccountPlaylists.add(p, songs)
                             onAdded()
                         }

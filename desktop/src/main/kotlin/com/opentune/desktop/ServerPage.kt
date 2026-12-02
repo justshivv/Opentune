@@ -12,10 +12,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -89,7 +85,7 @@ private fun ServerAlbum(album: Subsonic.Album, onBack: () -> Unit) {
     }
     val found = songs
     Column(Modifier.fillMaxSize()) {
-        GlassCircle(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack, Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp))
+        GlassCircle(Glyph.ChevronLeft, "Back", onBack, Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp))
         Row(Modifier.padding(horizontal = GUTTER, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Cover(album.cover, 132.dp, MaterialTheme.shapes.medium)
             Column(Modifier.padding(start = 20.dp).width(520.dp)) {
@@ -97,8 +93,8 @@ private fun ServerAlbum(album: Subsonic.Album, onBack: () -> Unit) {
                 Text(album.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 if (!found.isNullOrEmpty()) {
                     Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillButton("Play", Icons.Rounded.PlayArrow) { Player.playAll(found, 0) }
-                        IconButton(onClick = { Player.playAll(found.shuffled(), 0) }) { Icon(Icons.Rounded.Shuffle, "Shuffle") }
+                        PillButton("Play", Glyph.Play) { Player.playAll(found, 0) }
+                        IconButton(onClick = { Player.playAll(found.shuffled(), 0) }) { Icon(Glyph.Shuffle, "Shuffle") }
                     }
                 }
             }

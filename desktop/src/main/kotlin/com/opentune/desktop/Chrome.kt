@@ -51,43 +51,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.automirrored.rounded.MenuOpen
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.VolumeDown
-import androidx.compose.material.icons.automirrored.rounded.VolumeMute
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AllInclusive
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -303,17 +266,17 @@ internal fun Sidebar(
                 )
                 Spacer(Modifier.height(14.dp))
                 Column(Modifier.padding(horizontal = CHROME_SIDE_INSET).selectableGroup(), verticalArrangement = Arrangement.spacedBy(CHROME_ROW_GAP)) {
-                    row(Icons.Outlined.Home, "Home", Tab.HOME)
-                    row(Icons.Outlined.Explore, "Explore", Tab.NEW)
-                    row(Icons.Outlined.LibraryMusic, "Library", Tab.LIBRARY)
-                    row(Icons.Outlined.Search, "Search", Tab.SEARCH)
+                    row(Glyph.Home, "Home", Tab.HOME)
+                    row(Glyph.Compass, "Explore", Tab.NEW)
+                    row(Glyph.Library, "Library", Tab.LIBRARY)
+                    row(Glyph.Search, "Search", Tab.SEARCH)
                 }
                 ChromeGroupLabel("Your music", names, fold)
                 Column(Modifier.padding(horizontal = CHROME_SIDE_INSET).selectableGroup(), verticalArrangement = Arrangement.spacedBy(CHROME_ROW_GAP)) {
-                    row(Icons.Outlined.History, "History", Shelf.RECENT)
-                    row(Icons.Outlined.FavoriteBorder, "Liked songs", Shelf.LIKED)
-                    row(if (playlists.isEmpty()) Icons.Rounded.Add else Icons.AutoMirrored.Outlined.QueueMusic, if (playlists.isEmpty()) "New playlist" else "Playlists", Shelf.PLAYLISTS)
-                    row(Icons.Outlined.Groups, "Listen together", Tab.TOGETHER)
+                    row(Glyph.History, "History", Shelf.RECENT)
+                    row(Glyph.Heart, "Liked songs", Shelf.LIKED)
+                    row(if (playlists.isEmpty()) Glyph.Add else Glyph.Queue, if (playlists.isEmpty()) "New playlist" else "Playlists", Shelf.PLAYLISTS)
+                    row(Glyph.People, "Listen together", Tab.TOGETHER)
                 }
                 if (playlists.isNotEmpty()) ChromeGroupLabel("Playlists", names, fold, Modifier.graphicsLayer { alpha = 1f - fold })
                 // Each playlist has the same glyph, so the folded rail leaves them out.
@@ -326,7 +289,7 @@ internal fun Sidebar(
                             Modifier.fillMaxWidth().height(lerp(CHROME_ROW + CHROME_ROW_GAP, 0.dp, fold)).clipToBounds().graphicsLayer { alpha = 1f - fold },
                         ) {
                             ChromeNavRow(
-                                Icons.AutoMirrored.Rounded.QueueMusic, p.title, p.key, selected == p.key, folded, names, track, iconSize = 18.dp,
+                                Glyph.Queue, p.title, p.key, selected == p.key, folded, names, track, iconSize = 18.dp,
                             ) {
                                 when (p) {
                                     is LibPlaylist.Local -> onPick(p.key)
@@ -340,19 +303,19 @@ internal fun Sidebar(
                 // Settings, always in reach, and the button that folds the sidebar.
                 if (!folded) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = CHROME_SIDE_INSET, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { row(Icons.Outlined.Settings, "Settings", Tab.SETTINGS) }
+                        Box(Modifier.weight(1f)) { row(Glyph.Settings, "Settings", Tab.SETTINGS) }
                         Spacer(Modifier.width(4.dp))
                         HoverIcon(
-                            Icons.AutoMirrored.Rounded.MenuOpen, "Collapse sidebar", size = 36.dp, iconSize = 18.dp, shape = RoundedCornerShape(CHROME_ROW_RADIUS),
+                            Glyph.SidebarClose, "Collapse sidebar", size = 36.dp, iconSize = 18.dp, shape = RoundedCornerShape(CHROME_ROW_RADIUS),
                             modifier = Modifier.graphicsLayer { alpha = names }, onClick = onFold,
                         )
                     }
                 } else {
                     Column(Modifier.fillMaxWidth().padding(horizontal = CHROME_SIDE_INSET, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(CHROME_ROW_GAP)) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            HoverIcon(Icons.Rounded.Menu, "Expand sidebar", size = 36.dp, iconSize = 18.dp, shape = RoundedCornerShape(CHROME_ROW_RADIUS), onClick = onFold)
+                            HoverIcon(Glyph.SidebarOpen, "Expand sidebar", size = 36.dp, iconSize = 18.dp, shape = RoundedCornerShape(CHROME_ROW_RADIUS), onClick = onFold)
                         }
-                        row(Icons.Outlined.Settings, "Settings", Tab.SETTINGS)
+                        row(Glyph.Settings, "Settings", Tab.SETTINGS)
                     }
                 }
             }
@@ -537,7 +500,7 @@ private fun ChromeSearchField(
             .padding(start = lerp(12.dp, 15.dp, fold), end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Search, null, tint = if (focused) ink else muted, modifier = Modifier.size(18.dp))
+        Icon(Glyph.Search, null, tint = if (focused) ink else muted, modifier = Modifier.size(18.dp))
         if (folded) return@Row
         Box(Modifier.weight(1f).padding(start = 10.dp).graphicsLayer { alpha = names }, contentAlignment = Alignment.CenterStart) {
             if (query.isEmpty()) Text("Search", color = muted, maxLines = 1, style = ChromeType.body(15, 20))
@@ -559,7 +522,7 @@ private fun ChromeSearchField(
                     },
             )
         }
-        if (query.isNotEmpty()) HoverIcon(Icons.Rounded.Close, "Clear search", size = 26.dp, iconSize = 15.dp, shape = RoundedCornerShape(7.dp)) { onQuery("") }
+        if (query.isNotEmpty()) HoverIcon(Glyph.Close, "Clear search", size = 26.dp, iconSize = 15.dp, shape = RoundedCornerShape(7.dp)) { onQuery("") }
     }
 }
 
@@ -619,15 +582,15 @@ internal fun TopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Back stands apart from the music's own controls.
-            ChromeBarIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", enabled = canGoBack, onClick = onBack)
+            ChromeBarIcon(Glyph.ChevronLeft, "Back", enabled = canGoBack, onClick = onBack)
             Spacer(Modifier.width(if (roomy) 14.dp else 6.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CHROME_ICON_GAP)) {
-                if (full) ChromeBarIcon(Icons.Rounded.Shuffle, if (shuffled) "Shuffle on" else "Shuffle", enabled = has, lit = shuffled, iconSize = 18.dp, onClick = Player::toggleShuffle)
-                ChromeBarIcon(Icons.Rounded.SkipPrevious, "Previous", enabled = has, iconSize = 22.dp, onClick = Player::previous)
+                if (full) ChromeBarIcon(Glyph.Shuffle, if (shuffled) "Shuffle on" else "Shuffle", enabled = has, lit = shuffled, iconSize = 18.dp, onClick = Player::toggleShuffle)
+                ChromeBarIcon(Glyph.Previous, "Previous", enabled = has, iconSize = 22.dp, onClick = Player::previous)
                 ChromePlayButton(playing, loading, has)
-                ChromeBarIcon(Icons.Rounded.SkipNext, "Next", enabled = has, iconSize = 22.dp, onClick = Player::next)
+                ChromeBarIcon(Glyph.Next, "Next", enabled = has, iconSize = 22.dp, onClick = Player::next)
                 if (full) ChromeBarIcon(
-                    if (repeat == Player.Repeat.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                    if (repeat == Player.Repeat.ONE) Glyph.RepeatOne else Glyph.Repeat,
                     when (repeat) { Player.Repeat.OFF -> "Repeat off"; Player.Repeat.ALL -> "Repeat all"; Player.Repeat.ONE -> "Repeat this song" },
                     enabled = has, lit = repeat != Player.Repeat.OFF, iconSize = 18.dp, onClick = Player::cycleRepeat,
                 )
@@ -644,10 +607,10 @@ internal fun TopBar(
                     if (slider) ChromeVolumeSlider(Modifier.padding(start = 4.dp, end = 4.dp).width(100.dp))
                 }
                 if (roomy) ChromeOutputButton()
-                if (!tight) ChromeBarIcon(Icons.Outlined.ChatBubbleOutline, "Lyrics", enabled = has, lit = panel == SidePanel.LYRICS, iconSize = 19.dp) {
+                if (!tight) ChromeBarIcon(Glyph.Lyrics, "Lyrics", enabled = has, lit = panel == SidePanel.LYRICS, iconSize = 19.dp) {
                     if (panelRoom) onPanel(SidePanel.LYRICS) else onOpenPlayer()
                 }
-                ChromeBarIcon(Icons.AutoMirrored.Rounded.FormatListBulleted, "Up next", lit = panel == SidePanel.QUEUE) {
+                ChromeBarIcon(Glyph.List, "Up next", lit = panel == SidePanel.QUEUE) {
                     if (panelRoom && has) onPanel(SidePanel.QUEUE) else onQueuePage()
                 }
                 Spacer(Modifier.width(2.dp))
@@ -684,7 +647,7 @@ private fun ChromePlayButton(playing: Boolean, loading: Boolean, enabled: Boolea
         contentAlignment = Alignment.Center,
     ) {
         if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = page)
-        else Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = if (enabled) page else ink.copy(alpha = 0.4f), modifier = Modifier.size(22.dp))
+        else Icon(if (playing) Glyph.Pause else Glyph.Play, null, tint = if (enabled) page else ink.copy(alpha = 0.4f), modifier = Modifier.size(22.dp))
     }
 }
 
@@ -733,10 +696,10 @@ private fun ChromeSpeaker() {
     val volume by Player.volume.collectAsState()
     var before by remember { mutableStateOf(0.8) }
     val icon = when {
-        volume <= 0.0 -> Icons.AutoMirrored.Rounded.VolumeOff
-        volume < 0.35 -> Icons.AutoMirrored.Rounded.VolumeMute
-        volume < 0.7 -> Icons.AutoMirrored.Rounded.VolumeDown
-        else -> Icons.AutoMirrored.Rounded.VolumeUp
+        volume <= 0.0 -> Glyph.VolumeOff
+        volume < 0.35 -> Glyph.VolumeMute
+        volume < 0.7 -> Glyph.VolumeLow
+        else -> Glyph.VolumeHigh
     }
     Box(Modifier.volumeWheel()) {
         ChromeBarIcon(icon, if (volume <= 0.0) "Unmute" else "Mute") {
@@ -808,7 +771,7 @@ private fun ChromeOutputButton() {
     var devices by remember { mutableStateOf(emptyList<AudioDevices.Device>()) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     Box {
-        ChromeBarIcon(Icons.Outlined.Headphones, "Play on") { open = true; scope.launch { devices = AudioDevices.read() } }
+        ChromeBarIcon(Glyph.Headphones, "Play on") { open = true; scope.launch { devices = AudioDevices.read() } }
         if (open) WebMenu(MenuAnchor.BelowEnd, { open = false }, "Play on") {
             WebMenuHeader("Play on")
             WebMenuItem("The system's default", checked = selected.isBlank()) { AudioDevices.select("") }
@@ -846,7 +809,7 @@ internal fun ChromeAccountPicture(url: String?, name: String?, size: Dp) {
             Text(name.trim().take(1).uppercase(), style = ChromeType.body((size.value * 0.45f).toInt(), (size.value * 0.55f).toInt(), FontWeight.SemiBold))
         }
         else -> Box(Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Person, null, tint = ChromeInk.idle(), modifier = Modifier.size(size * 0.6f))
+            Icon(Glyph.Person, null, tint = ChromeInk.idle(), modifier = Modifier.size(size * 0.6f))
         }
     }
 }
@@ -886,7 +849,7 @@ private fun ChromeLcd(song: Song?, onOpenPlayer: () -> Unit, modifier: Modifier)
             .semantics { contentDescription = song?.let { "${it.title}, ${it.artist}" } ?: "Nothing playing" },
     ) {
         if (song == null) {
-            Icon(Icons.Rounded.MusicNote, null, tint = ChromeInk.secondary(), modifier = Modifier.align(Alignment.Center).size(22.dp))
+            Icon(Glyph.Music, null, tint = ChromeInk.secondary(), modifier = Modifier.align(Alignment.Center).size(22.dp))
             return@BoxWithConstraints
         }
         val progress = rememberProgress(song)
@@ -905,7 +868,7 @@ private fun ChromeLcd(song: Song?, onOpenPlayer: () -> Unit, modifier: Modifier)
                 Box(
                     Modifier.matchParentSize().graphicsLayer { alpha = dim }.background(Color.Black.copy(alpha = 0.5f)),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.OpenInFull, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
+                ) { Icon(Glyph.Expand, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
             }
             // A new song's names come in with a short fade and a rise of a few pixels.
             val rise = with(LocalDensity.current) { 6.dp.toPx() }.toInt()
@@ -1050,7 +1013,7 @@ internal fun RightPanel(
         Row(Modifier.fillMaxWidth().height(TOP_BAR_HEIGHT).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             PanelSwitch(panel, Modifier.weight(1f)) { onPanel(it) }
             Spacer(Modifier.width(6.dp))
-            HoverIcon(Icons.Rounded.Close, "Close", size = 30.dp, iconSize = 17.dp, shape = RoundedCornerShape(8.dp)) { onPanel(null) }
+            HoverIcon(Glyph.Close, "Close", size = 30.dp, iconSize = 17.dp, shape = RoundedCornerShape(8.dp)) { onPanel(null) }
         }
         AnimatedContent(panel, transitionSpec = { Motion.swap(ui.reduceAnimation, lift) }, label = "right panel", modifier = Modifier.fillMaxSize()) { p ->
             when (p) {
@@ -1138,7 +1101,7 @@ private fun UpNextPanel(queue: List<Song>, index: Int) {
                 )
             }
             HoverIcon(
-                Icons.Rounded.AllInclusive, if (playback.autoplay) "AutoPlay on" else "AutoPlay", lit = playback.autoplay, litColour = key,
+                Glyph.Infinity, if (playback.autoplay) "AutoPlay on" else "AutoPlay", lit = playback.autoplay, litColour = key,
                 size = 30.dp, iconSize = 17.dp, shape = RoundedCornerShape(8.dp),
             ) { AppSettings.setAutoplay(!playback.autoplay) }
         }
@@ -1150,7 +1113,7 @@ private fun UpNextPanel(queue: List<Song>, index: Int) {
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
             ) {
                 Box(Modifier.padding(bottom = 14.dp).size(56.dp).clip(CircleShape).background(key.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, tint = key, modifier = Modifier.size(26.dp))
+                    Icon(Glyph.Queue, null, tint = key, modifier = Modifier.size(26.dp))
                 }
                 Text("Nothing in Up next", style = ChromeType.body(15, 20, FontWeight.Bold))
                 Text(
@@ -1233,7 +1196,7 @@ private fun UpNextRow(song: Song, at: Int, modifier: Modifier, lifted: Boolean) 
                             .clickable(role = Role.Button) { Player.removeAt(at) }
                             .semantics { contentDescription = "Remove ${song.title}" },
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.Close, null, tint = ink, modifier = Modifier.size(12.dp)) }
+                    ) { Icon(Glyph.Close, null, tint = ink, modifier = Modifier.size(12.dp)) }
                 }
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {

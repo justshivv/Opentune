@@ -16,12 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Extension
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,7 +79,7 @@ internal fun SourcesSection() {
                 "Lossless from add-ons",
                 "Verified FLAC, sent to your sound card at its own sample rate and bit depth. The equalizer and speed don't change it.",
                 lossless, Addons::setLossless,
-                leading = { IconTile(Icons.Rounded.GraphicEq, Color(0xFFE5483A)) },
+                leading = { IconTile(Glyph.AudioLines, Color(0xFFE5483A)) },
             )
         }
         // The add-ons only matter with lossless on; they fold away with it (or cut, with smooth motion off).
@@ -129,11 +123,11 @@ private fun SourceRow(source: Addons.Source, first: Boolean, last: Boolean) {
         source.enabled && !source.ownerOff,
         { Addons.setEnabled(source.id, it) },
         enabled = !source.ownerOff,
-        leading = { IconTile(Icons.Rounded.Extension, fillQuaternary(), MaterialTheme.colorScheme.onSurface) },
+        leading = { IconTile(Glyph.Puzzle, fillQuaternary(), MaterialTheme.colorScheme.onSurface) },
         extra = {
-            SmallIconButton(Icons.Rounded.KeyboardArrowUp, "Ask ${source.name} earlier", enabled = !first) { Addons.move(source.id, -1) }
-            SmallIconButton(Icons.Rounded.KeyboardArrowDown, "Ask ${source.name} later", enabled = !last) { Addons.move(source.id, 1) }
-            if (!source.admin) SmallIconButton(Icons.Rounded.Close, "Remove ${source.name}") { Addons.remove(source.id) }
+            SmallIconButton(Glyph.ChevronUp, "Ask ${source.name} earlier", enabled = !first) { Addons.move(source.id, -1) }
+            SmallIconButton(Glyph.ChevronDown, "Ask ${source.name} later", enabled = !last) { Addons.move(source.id, 1) }
+            if (!source.admin) SmallIconButton(Glyph.Close, "Remove ${source.name}") { Addons.remove(source.id) }
         },
     )
 }

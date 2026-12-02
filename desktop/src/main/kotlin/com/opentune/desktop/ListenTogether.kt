@@ -32,20 +32,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PersonRemove
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -132,7 +118,7 @@ private fun StartScreen(wide: Boolean) {
         Spacer(Modifier.height(28.dp))
         val start = @Composable { m: Modifier ->
             RoomCard(m, glow = true) {
-                RoomHeading("Start a room", Icons.Rounded.Groups)
+                RoomHeading("Start a room", Glyph.People)
                 Text(
                     "You're the host: whatever you play, everyone in the room hears, from where you are. Share the code, link or QR code, " +
                         "let people in, and hand them the controls if you like. Guests add songs to your queue.",
@@ -146,7 +132,7 @@ private fun StartScreen(wide: Boolean) {
         }
         val join = @Composable { m: Modifier ->
             RoomCard(m) {
-                RoomHeading("Join with a code", Icons.Rounded.Link)
+                RoomHeading("Join with a code", Glyph.Link)
                 Text(
                     "Type the 12-letter code a friend shared, or paste their invite link.",
                     style = PageType.cardLine, color = PageInk.grey, modifier = Modifier.padding(top = 8.dp),
@@ -158,7 +144,7 @@ private fun StartScreen(wide: Boolean) {
                         onEnter = { parsed?.let { Together.join(it, name.ifBlank { "Listener" }) } },
                     )
                     Spacer(Modifier.width(8.dp))
-                    PageIconButton(Icons.Rounded.ContentPaste, "Paste", size = 44.dp, iconSize = 20.dp) { code = clipboardText().orEmpty().trim().take(200) }
+                    PageIconButton(Glyph.Paste, "Paste", size = 44.dp, iconSize = 20.dp) { code = clipboardText().orEmpty().trim().take(200) }
                 }
                 if (code.isNotBlank() && parsed == null) Text("That isn't a room code or link.", style = PageType.small, color = Studio.Destructive, modifier = Modifier.padding(top = 6.dp))
                 if (parsed != null) Text("Room ${parsed.pretty}", style = PageType.small, color = PageInk.grey, modifier = Modifier.padding(top = 6.dp))
@@ -314,7 +300,7 @@ private fun NowInRoom(r: Together.Room) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(132.dp).clip(RoundedCornerShape(10.dp)).background(PageInk.field), contentAlignment = Alignment.Center) {
-                if (cover != null) CoverFill(cover, Modifier.fillMaxSize()) else Icon(Icons.Rounded.MusicNote, null, tint = PageInk.grey, modifier = Modifier.size(44.dp))
+                if (cover != null) CoverFill(cover, Modifier.fillMaxSize()) else Icon(Glyph.Music, null, tint = PageInk.grey, modifier = Modifier.size(44.dp))
             }
             Column(Modifier.weight(1f).padding(start = 20.dp)) {
                 Text("Playing in the room", style = PageType.kicker, color = PageInk.text.copy(alpha = 0.7f))
@@ -324,9 +310,9 @@ private fun NowInRoom(r: Together.Room) {
                 )
                 if (artist != null) Text(artist, style = PageType.owner, color = PageInk.text.copy(alpha = 0.78f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                 Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PageRoundButton(Icons.Rounded.SkipPrevious, "Previous", size = 40.dp, enabled = canPlay, onClick = Player::previous)
-                    PageRoundButton(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", solid = true, size = 48.dp, enabled = canPlay || r.holding, onClick = Player::toggle)
-                    PageRoundButton(Icons.Rounded.SkipNext, "Next", size = 40.dp, enabled = canPlay, onClick = Player::next)
+                    PageRoundButton(Glyph.Previous, "Previous", size = 40.dp, enabled = canPlay, onClick = Player::previous)
+                    PageRoundButton(if (playing) Glyph.Pause else Glyph.Play, if (playing) "Pause" else "Play", solid = true, size = 48.dp, enabled = canPlay || r.holding, onClick = Player::toggle)
+                    PageRoundButton(Glyph.Next, "Next", size = 40.dp, enabled = canPlay, onClick = Player::next)
                 }
             }
         }
@@ -418,7 +404,7 @@ private fun Listeners(r: Together.Room) {
                     if (m.id == r.myId) Badge("You", PageInk.grey)
                     if (m.id in r.talking) Text("talking", style = PageType.small, color = Color(0xFF32D74B), modifier = Modifier.padding(start = 8.dp))
                     Spacer(Modifier.weight(1f))
-                    if (r.hosting && !m.host && m.id != r.myId) PageIconButton(Icons.Rounded.PersonRemove, "Remove ${m.name}") { removing = m }
+                    if (r.hosting && !m.host && m.id != r.myId) PageIconButton(Glyph.PersonRemove, "Remove ${m.name}") { removing = m }
                 }
             }
         }
@@ -478,10 +464,10 @@ private fun Invite(r: Together.Room) {
                     modifier = Modifier.padding(top = 14.dp).semantics { contentDescription = "Room code ${r.code.pretty}" },
                 )
                 Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KeyPill(if (copied == "link") "Copied" else "Copy invite link", if (copied == "link") Icons.Rounded.Check else Icons.Rounded.Link) {
+                    KeyPill(if (copied == "link") "Copied" else "Copy invite link", if (copied == "link") Glyph.Check else Glyph.Link) {
                         copyText("Listen with me on NepTune. Room code: ${r.code.pretty}\n${r.code.link}"); copied = "link"
                     }
-                    QuietPill(if (copied == "code") "Copied" else "Copy code", if (copied == "code") Icons.Rounded.Check else Icons.Rounded.ContentCopy) {
+                    QuietPill(if (copied == "code") "Copied" else "Copy code", if (copied == "code") Glyph.Check else Glyph.Copy) {
                         copyText(r.code.pretty); copied = "code"
                     }
                 }
@@ -526,7 +512,7 @@ private fun Chat(r: Together.Room, modifier: Modifier) {
         ) {
             PageSearchField(text, { text = it.take(300) }, if (live) "Message the room" else "The chat opens once you're in", Modifier.weight(1f), icon = false, onEnter = send)
             Spacer(Modifier.width(8.dp))
-            PageRoundButton(Icons.AutoMirrored.Rounded.Send, "Send", solid = true, size = 44.dp, iconSize = 20.dp, enabled = live && text.isNotBlank(), onClick = send)
+            PageRoundButton(Glyph.Send, "Send", solid = true, size = 44.dp, iconSize = 20.dp, enabled = live && text.isNotBlank(), onClick = send)
         }
     }
 }
@@ -629,7 +615,7 @@ private fun DangerPill(label: String, onClick: () -> Unit) {
             .clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick).padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.AutoMirrored.Rounded.Logout, null, tint = red, modifier = Modifier.size(18.dp))
+        Icon(Glyph.SignOut, null, tint = red, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(label, style = PageType.button, color = red, maxLines = 1)
     }
@@ -690,7 +676,7 @@ internal fun RoomChip(onOpen: () -> Unit) {
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Groups, null, tint = tone, modifier = Modifier.size(17.dp))
+        Icon(Glyph.People, null, tint = tone, modifier = Modifier.size(17.dp))
         Text("$people", style = PageType.small.copy(fontWeight = FontWeight.Bold), color = tone, modifier = Modifier.padding(start = 5.dp))
     }
 }

@@ -29,10 +29,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -146,10 +142,10 @@ internal fun ArtistView(item: ShelfItem, onOpen: (ShelfItem) -> Unit) {
                     }
                     // Shuffle · Play · Radio, as the web's artist page has them.
                     Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RoundButton(Icons.Rounded.Shuffle, "Shuffle $name", 48.dp, solid = false, enabled = songs.isNotEmpty()) { Player.playAll(songs.shuffled(), 0) }
-                        RoundButton(Icons.Rounded.PlayArrow, "Play $name", 62.dp, solid = true, enabled = songs.isNotEmpty()) { Player.playAll(songs, 0) }
+                        RoundButton(Glyph.Shuffle, "Shuffle $name", 48.dp, solid = false, enabled = songs.isNotEmpty()) { Player.playAll(songs.shuffled(), 0) }
+                        RoundButton(Glyph.Play, "Play $name", 62.dp, solid = true, enabled = songs.isNotEmpty()) { Player.playAll(songs, 0) }
                         // A radio from the artist's best-known song: their music and music like it.
-                        RoundButton(Icons.Rounded.Radio, "$name radio", 48.dp, solid = false, enabled = songs.isNotEmpty()) {
+                        RoundButton(Glyph.Radio, "$name radio", 48.dp, solid = false, enabled = songs.isNotEmpty()) {
                             Player.startRadio(songs.first()); Notice.show("Radio from $name")
                         }
                     }

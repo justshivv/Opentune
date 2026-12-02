@@ -40,23 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -104,16 +88,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.AllInclusive
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.VolumeDown
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.foundation.layout.offset
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
@@ -228,7 +202,7 @@ internal fun NowPlaying(
                 // The full player closes by its grab bar (see PlayerOverlay); docked beside the
                 // page, it has no bar, so it keeps a button to hide it.
                 if (docked) HoverIcon(
-                    Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Hide player",
+                    Glyph.ChevronRight, "Hide player",
                     size = 40.dp, iconSize = 26.dp,
                     modifier = Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = DesktopWindow.topInset + 10.dp),
                     onClick = onClose,
@@ -649,7 +623,7 @@ private fun PlayerSleepButton() {
     var open by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box {
-            HoverIcon(Icons.Rounded.Bedtime, "Sleep timer", lit = sleep != null, litColour = Color.White, size = 40.dp, iconSize = 21.dp) { open = true }
+            HoverIcon(Glyph.Moon, "Sleep timer", lit = sleep != null, litColour = Color.White, size = 40.dp, iconSize = 21.dp) { open = true }
             DropdownMenu(open, onDismissRequest = { open = false }) {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 300.dp)) { SleepChips(sleep) }
             }
@@ -679,9 +653,9 @@ private fun PlayerVolume() {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.volumeWheel()) {
         HoverIcon(
             when {
-                level <= 0.001f -> Icons.AutoMirrored.Rounded.VolumeOff
-                level < 0.5f -> Icons.AutoMirrored.Rounded.VolumeDown
-                else -> Icons.AutoMirrored.Rounded.VolumeUp
+                level <= 0.001f -> Glyph.VolumeOff
+                level < 0.5f -> Glyph.VolumeLow
+                else -> Glyph.VolumeHigh
             },
             if (level <= 0.001f) "Unmute" else "Mute", size = 36.dp, iconSize = 20.dp,
         ) { Player.toggleMute() }
@@ -722,15 +696,15 @@ private fun PlayerControlRow(panel: PlayerPanel?, onPanel: (PlayerPanel?) -> Uni
                         val shuffled by Player.shuffled.collectAsState()
                         val repeat by Player.repeat.collectAsState()
                         val playback by AppSettings.playback.collectAsState()
-                        PlayerPillButton(Icons.Rounded.Shuffle, if (shuffled) "Shuffle on" else "Shuffle", shuffled, Player::toggleShuffle)
+                        PlayerPillButton(Glyph.Shuffle, if (shuffled) "Shuffle on" else "Shuffle", shuffled, Player::toggleShuffle)
                         PlayerPillDivider()
                         PlayerPillButton(
-                            if (repeat == Player.Repeat.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                            if (repeat == Player.Repeat.ONE) Glyph.RepeatOne else Glyph.Repeat,
                             when (repeat) { Player.Repeat.OFF -> "Repeat off"; Player.Repeat.ALL -> "Repeat all"; Player.Repeat.ONE -> "Repeat this song" },
                             repeat != Player.Repeat.OFF, Player::cycleRepeat,
                         )
                         PlayerPillDivider()
-                        PlayerPillButton(Icons.Rounded.AllInclusive, if (playback.autoplay) "AutoPlay on" else "AutoPlay", playback.autoplay) {
+                        PlayerPillButton(Glyph.Infinity, if (playback.autoplay) "AutoPlay on" else "AutoPlay", playback.autoplay) {
                             AppSettings.setAutoplay(!playback.autoplay)
                         }
                     }
@@ -743,7 +717,7 @@ private fun PlayerControlRow(panel: PlayerPanel?, onPanel: (PlayerPanel?) -> Uni
             )
         }
         val queue = panel == PlayerPanel.QUEUE
-        PlayerRoundToggle(Icons.AutoMirrored.Rounded.QueueMusic, if (queue) "Hide queue" else "Show queue", on = queue) {
+        PlayerRoundToggle(Glyph.Queue, if (queue) "Hide queue" else "Show queue", on = queue) {
             onPanel(if (queue) null else PlayerPanel.QUEUE)
         }
     }
@@ -806,7 +780,7 @@ private fun PlayerDevicesButton() {
     var devices by remember { mutableStateOf(emptyList<AudioDevices.Device>()) }
     val scope = rememberCoroutineScope()
     Box {
-        PlayerPillButton(Icons.Rounded.Headphones, "Output device", selected.isNotBlank()) { open = true; scope.launch { devices = AudioDevices.read() } }
+        PlayerPillButton(Glyph.Headphones, "Output device", selected.isNotBlank()) { open = true; scope.launch { devices = AudioDevices.read() } }
         DropdownMenu(open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(min = 240.dp, max = 360.dp)) {
             Text(
                 "Play on", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -823,7 +797,7 @@ private fun PlayerDevicesButton() {
                             }
                         }
                     },
-                    leadingIcon = { if (d.name == selected) Icon(Icons.Rounded.Check, null) else Spacer(Modifier.size(24.dp)) },
+                    leadingIcon = { if (d.name == selected) Icon(Glyph.Check, null) else Spacer(Modifier.size(24.dp)) },
                     onClick = { open = false; AudioDevices.select(d.name) },
                 )
             }
@@ -841,7 +815,7 @@ private fun PlayerTogetherButton(onOpenTogether: (() -> Unit)?) {
     val room by com.opentune.data.together.Together.room.collectAsState()
     var open by remember { mutableStateOf(false) }
     Box {
-        PlayerPillButton(if (room != null) Icons.Rounded.Groups else Icons.Rounded.PersonAdd, "Listen together", room != null) { open = true }
+        PlayerPillButton(if (room != null) Glyph.People else Glyph.PersonAdd, "Listen together", room != null) { open = true }
         DropdownMenu(open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(min = 240.dp, max = 320.dp)) {
             val r = room
             val grey = MaterialTheme.colorScheme.onSurfaceVariant
@@ -853,11 +827,11 @@ private fun PlayerTogetherButton(onOpenTogether: (() -> Unit)?) {
                 )
                 val name = com.opentune.data.together.Together.savedName.ifBlank { com.opentune.data.account.AccountStore.account.value?.name.orEmpty() }
                 if (name.isNotBlank()) DropdownMenuItem(
-                    text = { Text("Start a room") }, leadingIcon = { Icon(Icons.Rounded.PersonAdd, null) },
+                    text = { Text("Start a room") }, leadingIcon = { Icon(Glyph.PersonAdd, null) },
                     onClick = { open = false; com.opentune.data.together.Together.create(name); Notice.show("Room started") },
                 )
                 if (onOpenTogether != null) DropdownMenuItem(
-                    text = { Text(if (name.isBlank()) "Start or join a room" else "Join a friend's room") }, leadingIcon = { Icon(Icons.Rounded.Groups, null) },
+                    text = { Text(if (name.isBlank()) "Start or join a room" else "Join a friend's room") }, leadingIcon = { Icon(Glyph.People, null) },
                     onClick = { open = false; onOpenTogether() },
                 )
             } else {
@@ -868,15 +842,15 @@ private fun PlayerTogetherButton(onOpenTogether: (() -> Unit)?) {
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
                 )
                 DropdownMenuItem(
-                    text = { Text("Copy invite link") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                    text = { Text("Copy invite link") }, leadingIcon = { Icon(Glyph.Copy, null) },
                     onClick = { open = false; copyText(r.code.link); Notice.show("Invite link copied") },
                 )
                 if (onOpenTogether != null) DropdownMenuItem(
-                    text = { Text("Open the room") }, leadingIcon = { Icon(Icons.Rounded.Groups, null) },
+                    text = { Text("Open the room") }, leadingIcon = { Icon(Glyph.People, null) },
                     onClick = { open = false; onOpenTogether() },
                 )
                 DropdownMenuItem(
-                    text = { Text(if (r.hosting) "End the room" else "Leave") }, leadingIcon = { Icon(Icons.Rounded.Close, null) },
+                    text = { Text(if (r.hosting) "End the room" else "Leave") }, leadingIcon = { Icon(Glyph.Close, null) },
                     onClick = { open = false; com.opentune.data.together.Together.leave() },
                 )
             }
@@ -990,7 +964,7 @@ private fun HeartButton(liked: Boolean, onClick: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                if (liked) Glyph.HeartFilled else Glyph.Heart,
                 if (liked) "Remove from Liked" else "Like",
                 Modifier.size(20.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
                 tint = if (liked) Color(0xFFFF4D6D) else LocalContentColor.current,
@@ -1038,7 +1012,7 @@ private fun MoreButton(song: Song) {
             Modifier.size(ROUND_BUTTON).pressGive(press, to = 0.94f).clip(CircleShape).background(roundFill(press)).hoverable(press)
                 .clickable(interactionSource = press, indication = FocusRing(CircleShape)) { open = true },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.MoreHoriz, "More", Modifier.size(22.dp)) }
+        ) { Icon(Glyph.More, "More", Modifier.size(22.dp)) }
         // The same actions as a song's right-click menu, as on the web player.
         val actions = songActions(song) { adding = true }
         DropdownMenu(open, onDismissRequest = { open = false }) {
@@ -1059,12 +1033,12 @@ private fun MoreButton(song: Song) {
 @Composable
 private fun PlayerPlainControls(playing: Boolean, loading: Boolean, hasNext: Boolean, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        PlayerPlainButton(Icons.Rounded.FastRewind, "Previous", 44.dp, onClick = Player::previous)
+        PlayerPlainButton(Glyph.Rewind, "Previous", 44.dp, onClick = Player::previous)
         Box(contentAlignment = Alignment.Center) {
-            PlayerPlainButton(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", 64.dp, onClick = Player::toggle)
+            PlayerPlainButton(if (playing) Glyph.Pause else Glyph.Play, if (playing) "Pause" else "Play", 64.dp, onClick = Player::toggle)
             if (loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(72.dp), color = Color.White.copy(alpha = 0.6f), strokeWidth = 2.dp)
         }
-        PlayerPlainButton(Icons.Rounded.FastForward, "Next", 44.dp, enabled = hasNext, onClick = Player::next)
+        PlayerPlainButton(Glyph.FastForward, "Next", 44.dp, enabled = hasNext, onClick = Player::next)
     }
 }
 

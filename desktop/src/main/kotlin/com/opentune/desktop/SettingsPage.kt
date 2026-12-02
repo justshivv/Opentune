@@ -36,26 +36,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Equalizer
-import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.ArrowOutward
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -111,14 +91,14 @@ private enum class Group(val label: String, val colour: Color) {
 
 /** Each group's glyph, white on its colour, as the web player's settings list has them. */
 private val Group.icon: androidx.compose.ui.graphics.vector.ImageVector get() = when (this) {
-    Group.LOOK -> androidx.compose.material.icons.Icons.Rounded.Palette
-    Group.PLAYBACK -> androidx.compose.material.icons.Icons.Rounded.PlayArrow
-    Group.SOURCES -> androidx.compose.material.icons.Icons.Rounded.GraphicEq
-    Group.SOUND -> androidx.compose.material.icons.Icons.Rounded.Equalizer
-    Group.LYRICS -> androidx.compose.material.icons.Icons.Rounded.Lyrics
-    Group.ACCOUNTS -> androidx.compose.material.icons.Icons.Rounded.Link
-    Group.SERVER -> androidx.compose.material.icons.Icons.Rounded.Storage
-    Group.ABOUT -> androidx.compose.material.icons.Icons.Rounded.Info
+    Group.LOOK -> Glyph.Palette
+    Group.PLAYBACK -> Glyph.Play
+    Group.SOURCES -> Glyph.AudioLines
+    Group.SOUND -> Glyph.Sliders
+    Group.LYRICS -> Glyph.Lyrics
+    Group.ACCOUNTS -> Glyph.Link
+    Group.SERVER -> Glyph.Server
+    Group.ABOUT -> Glyph.Info
 }
 
 /**
@@ -430,8 +410,8 @@ private fun LyricsSection() {
                     leading = { Text("${i + 1}", style = rowDetailStyle().copy(fontWeight = FontWeight.SemiBold), color = inkTertiary()) },
                     leadingSize = 18.dp,
                     extra = {
-                        SmallIconButton(Icons.Rounded.KeyboardArrowUp, "Move ${entry.source.label} up", enabled = i > 0) { move(i, -1) }
-                        SmallIconButton(Icons.Rounded.KeyboardArrowDown, "Move ${entry.source.label} down", enabled = i < order.lastIndex) { move(i, 1) }
+                        SmallIconButton(Glyph.ChevronUp, "Move ${entry.source.label} up", enabled = i > 0) { move(i, -1) }
+                        SmallIconButton(Glyph.ChevronDown, "Move ${entry.source.label} down", enabled = i < order.lastIndex) { move(i, 1) }
                     },
                 )
             }
@@ -460,7 +440,7 @@ private fun ServerSection() {
     ) {
         IntegrationRow(
             "Music server", if (s != null) "Connected" else "Not connected",
-            tile = { IconTile(Icons.Rounded.Storage, Brand.Server) },
+            tile = { IconTile(Glyph.Server, Brand.Server) },
             detail = s?.let { "${it.url} as ${it.user}" },
         ) { if (s != null) RowAction("Disconnect", Subsonic::disconnect) }
         if (s != null) return@Section
@@ -575,7 +555,7 @@ private fun AccentRow(chosen: Int) {
                         .semantics { contentDescription = ACCENT_NAMES.getOrElse(i) { "Accent ${i + 1}" } },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (on) Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = inkOn(colour))
+                    if (on) Icon(Glyph.Check, null, Modifier.size(16.dp), tint = inkOn(colour))
                 }
             }
         }
@@ -758,19 +738,19 @@ private fun AboutSection() {
         SavedSignInsRow()
         UpdateAndUsageRows()
         listOf(
-            Triple("Source code", "GitHub", config.github) to (Icons.Rounded.Code to Color(0xFF24292F)),
+            Triple("Source code", "GitHub", config.github) to (Glyph.Code to Color(0xFF24292F)),
             Triple("Community", "Discord", config.discord) to (null to Brand.Discord),
-            Triple("NepTune for Android", "Download", "${config.github.trimEnd('/')}/releases/latest") to (Icons.Rounded.Smartphone to Color(0xFF2FA84F)),
-            Triple("NepTune on TV", null, config.tv) to (Icons.Rounded.Tv to Color(0xFF3478F6)),
-            Triple("Web player", null, config.web) to (Icons.Rounded.Language to Color(0xFF8E5BD8)),
-            Triple("Build an add-on", null, "https://justshivv.github.io/Opentune/addons/") to (Icons.Rounded.Build to Color(0xFFE5483A)),
+            Triple("NepTune for Android", "Download", "${config.github.trimEnd('/')}/releases/latest") to (Glyph.Phone to Color(0xFF2FA84F)),
+            Triple("NepTune on TV", null, config.tv) to (Glyph.Tv to Color(0xFF3478F6)),
+            Triple("Web player", null, config.web) to (Glyph.Globe to Color(0xFF8E5BD8)),
+            Triple("Build an add-on", null, "https://justshivv.github.io/Opentune/addons/") to (Glyph.Wrench to Color(0xFFE5483A)),
         ).plus(
             // The website, social accounts, donation page and privacy policy, each only when the dashboard sets it.
-            listOfNotNull(config.website?.let { Triple("Website", null, it) to (Icons.Rounded.Language to Color(0xFF2F7D6D)) }) +
-                config.socials.map { (key, url) -> Triple(SOCIAL_NAMES[key] ?: key, null, url) to (Icons.Rounded.ArrowOutward to Color(0xFF55575E)) } +
+            listOfNotNull(config.website?.let { Triple("Website", null, it) to (Glyph.Globe to Color(0xFF2F7D6D)) }) +
+                config.socials.map { (key, url) -> Triple(SOCIAL_NAMES[key] ?: key, null, url) to (Glyph.ArrowUpRight to Color(0xFF55575E)) } +
                 listOfNotNull(
-                    config.donate?.let { Triple("Donate", null, it) to (Icons.Rounded.Favorite to Color(0xFFE0457B)) },
-                    config.privacy?.let { Triple("Privacy policy", null, it) to (Icons.Rounded.Lock to Color(0xFF55575E)) },
+                    config.donate?.let { Triple("Donate", null, it) to (Glyph.HeartFilled to Color(0xFFE0457B)) },
+                    config.privacy?.let { Triple("Privacy policy", null, it) to (Glyph.Lock to Color(0xFF55575E)) },
                 ),
         ).forEach { (link, look) ->
             val (title, value, url) = link
@@ -782,7 +762,7 @@ private fun AboutSection() {
                 role = Role.Button,
             ) {
                 value?.let { Text(it, style = rowDetailStyle().copy(fontSize = 14.sp), color = inkSecondary()) }
-                Icon(Icons.Rounded.ArrowOutward, "Opens in your browser", Modifier.size(16.dp), tint = inkTertiary())
+                Icon(Glyph.ArrowUpRight, "Opens in your browser", Modifier.size(16.dp), tint = inkTertiary())
             }
         }
     }

@@ -33,12 +33,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -78,13 +72,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.opentune.data.model.Song
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.lazy.items
@@ -206,9 +193,9 @@ internal fun CollectionHero(
             if (subtitle.isNotBlank()) Text(subtitle, style = PageType.owner, color = PageInk.text, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = textAlign, modifier = Modifier.padding(top = 10.dp))
             if (meta.isNotBlank()) Text(meta, style = PageType.meta, color = PageInk.grey, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = textAlign, modifier = Modifier.padding(top = 4.dp))
             Row(Modifier.padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                PageRoundButton(Icons.Rounded.PlayArrow, "Play", solid = true, size = 56.dp, iconSize = 30.dp, enabled = ready) { songs?.let { Player.playAll(it, 0) } }
-                PageRoundButton(Icons.Rounded.Shuffle, "Shuffle", size = 44.dp, iconSize = 20.dp, enabled = ready) { songs?.let { Player.playAll(it.shuffled(), 0) } }
-                if (filter != null) PageRoundButton(Icons.Rounded.Search, if (filter.open) "Close search" else "Search in $title", size = 44.dp, iconSize = 20.dp, enabled = ready) {
+                PageRoundButton(Glyph.Play, "Play", solid = true, size = 56.dp, iconSize = 30.dp, enabled = ready) { songs?.let { Player.playAll(it, 0) } }
+                PageRoundButton(Glyph.Shuffle, "Shuffle", size = 44.dp, iconSize = 20.dp, enabled = ready) { songs?.let { Player.playAll(it.shuffled(), 0) } }
+                if (filter != null) PageRoundButton(Glyph.Search, if (filter.open) "Close search" else "Search in $title", size = 44.dp, iconSize = 20.dp, enabled = ready) {
                     filter.open = !filter.open
                     if (!filter.open) filter.query = ""
                 }
@@ -392,7 +379,7 @@ internal fun TrackRow(i: Int, song: Song, songs: List<Song>, onRemove: ((Song) -
             Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) {
                 when {
                     pick != null && (lit || picking) -> PickBox(picked, song.title, onToggle = pick::toggle)
-                    lit -> Icon(if (current && playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (current && playing) "Pause" else "Play", tint = PageInk.text, modifier = Modifier.size(20.dp))
+                    lit -> Icon(if (current && playing) Glyph.Pause else Glyph.Play, if (current && playing) "Pause" else "Play", tint = PageInk.text, modifier = Modifier.size(20.dp))
                     current -> PlayingBars(playing)
                     else -> Text("${i + 1}", style = PageType.small.copy(fontFeatureSettings = "tnum"), color = PageInk.grey, maxLines = 1)
                 }
@@ -402,7 +389,7 @@ internal fun TrackRow(i: Int, song: Song, songs: List<Song>, onRemove: ((Song) -
                 CoverFill(song.thumbnailUrl, Modifier.fillMaxSize())
                 // The number's place holds the box then, so the play mark comes up over the cover.
                 if (pick != null && lit && !picking) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-                    Icon(if (current && playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    Icon(if (current && playing) Glyph.Pause else Glyph.Play, null, tint = Color.White, modifier = Modifier.size(22.dp))
                 }
             }
             Spacer(Modifier.width(14.dp))
@@ -431,15 +418,15 @@ internal fun TrackRow(i: Int, song: Song, songs: List<Song>, onRemove: ((Song) -
                 Spacer(Modifier.width(12.dp))
                 // Faded out rather than left out, so they keep their places and stay in reach of the keyboard.
                 if (onRemove != null) Box(Modifier.graphicsLayer { alpha = tools }) {
-                    PageIconButton(Icons.Rounded.RemoveCircleOutline, "Remove ${song.title} from this playlist", iconSize = 18.dp) { onRemove(song) }
+                    PageIconButton(Glyph.RemoveCircle, "Remove ${song.title} from this playlist", iconSize = 18.dp) { onRemove(song) }
                 }
                 Box(Modifier.graphicsLayer { alpha = if (isLiked) 1f else tools }) {
-                    PageIconButton(if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (isLiked) "Unlike ${song.title}" else "Like ${song.title}", lit = isLiked, iconSize = 18.dp) {
+                    PageIconButton(if (isLiked) Glyph.HeartFilled else Glyph.Heart, if (isLiked) "Unlike ${song.title}" else "Like ${song.title}", lit = isLiked, iconSize = 18.dp) {
                         Library.setLiked(song, !isLiked)
                     }
                 }
                 Box(Modifier.graphicsLayer { alpha = tools }) {
-                    PageIconButton(Icons.Rounded.Add, "Add ${song.title} to a playlist or the queue", iconSize = 18.dp) { adding = true }
+                    PageIconButton(Glyph.Add, "Add ${song.title} to a playlist or the queue", iconSize = 18.dp) { adding = true }
                     AddToPlaylistMenu(song, adding, withQueue = true) { adding = false }
                 }
                 Box(Modifier.graphicsLayer { alpha = tools }) { SongMoreButton(song, size = 34.dp) }
@@ -541,10 +528,10 @@ internal fun CollectionLayout(
                     )
                 }
                 when {
-                    failed -> item(key = "failed") { PageEmpty(Icons.Rounded.CloudOff, "Couldn't open $title", "Check your connection and try again.") }
+                    failed -> item(key = "failed") { PageEmpty(Glyph.CloudOff, "Couldn't open $title", "Check your connection and try again.") }
                     shown == null -> trackPlaceholders()
-                    songs.isNullOrEmpty() -> item(key = "empty") { PageEmpty(Icons.Rounded.MusicNote, "Nothing here yet", empty) }
-                    shown.isEmpty() -> item(key = "none") { PageEmpty(Icons.Rounded.SearchOff, "No matches", "Nothing in $title matches “$query”.") }
+                    songs.isNullOrEmpty() -> item(key = "empty") { PageEmpty(Glyph.Music, "Nothing here yet", empty) }
+                    shown.isEmpty() -> item(key = "none") { PageEmpty(Glyph.SearchOff, "No matches", "Nothing in $title matches “$query”.") }
                     else -> tracks(shown, onRemove, album = album)
                 }
             }

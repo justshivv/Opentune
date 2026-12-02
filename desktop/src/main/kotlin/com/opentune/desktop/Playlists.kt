@@ -17,14 +17,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,7 +44,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.runtime.rememberCoroutineScope
 import com.opentune.data.innertube.InnertubeParser
 import com.opentune.data.model.ShelfItem
@@ -79,18 +70,18 @@ internal fun AddToPlaylistMenu(song: Song, open: Boolean, at: IntOffset? = null,
         WebMenu(at?.let { MenuAnchor.At(it) } ?: MenuAnchor.BelowEnd, onDismiss = onDismiss, label = "Add ${song.title} to a playlist") {
             // From a track row's + button: the queue first, then the playlists.
             if (withQueue) {
-                WebMenuItem("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay) { Player.playNext(listOf(song)); Notice.show("Playing next") }
-                WebMenuItem("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) { Player.addToQueue(listOf(song)); Notice.show("Added to queue") }
+                WebMenuItem("Play next", Glyph.PlayList) { Player.playNext(listOf(song)); Notice.show("Playing next") }
+                WebMenuItem("Add to queue", Glyph.Queue) { Player.addToQueue(listOf(song)); Notice.show("Added to queue") }
                 WebMenuSeparator()
             }
-            WebMenuItem("New playlist…", Icons.Rounded.Add) { naming = true }
+            WebMenuItem("New playlist…", Glyph.Add) { naming = true }
             if (playlists.isNotEmpty()) {
                 WebMenuSeparator()
                 WebMenuHeader(if (account.signedIn && youTube && onAccount.isNotEmpty()) "On this computer" else "Add to")
             }
             playlists.forEach { p ->
                 val has = p.songs.any { it.id == song.videoId }
-                WebMenuItem(p.name, Icons.AutoMirrored.Rounded.QueueMusic, enabled = !has, trailing = if (has) "Added" else null) {
+                WebMenuItem(p.name, Glyph.Queue, enabled = !has, trailing = if (has) "Added" else null) {
                     Library.addToPlaylist(p.id, song)
                     Notice.show("Added to ${p.name}")
                 }
@@ -99,7 +90,7 @@ internal fun AddToPlaylistMenu(song: Song, open: Boolean, at: IntOffset? = null,
             if (account.signedIn && youTube && onAccount.isNotEmpty()) {
                 WebMenuSeparator()
                 WebMenuHeader("YouTube Music")
-                onAccount.forEach { p -> WebMenuItem(p.title, Icons.AutoMirrored.Rounded.QueueMusic) { AccountLibrary.addToPlaylist(p, song) } }
+                onAccount.forEach { p -> WebMenuItem(p.title, Glyph.Queue) { AccountLibrary.addToPlaylist(p, song) } }
             }
         }
     }
@@ -187,9 +178,9 @@ internal fun PlaylistPage(id: String, onBack: () -> Unit) {
             coverUrl = playlist.covers.firstOrNull(), kind = "Playlist", title = playlist.name, subtitle = "On this computer", songs = songs,
         ) {
             ListMoreButton(songs, link = null) {
-                WebMenuItem("Rename…", Icons.Rounded.Edit) { renaming = true }
-                if (account.signedIn) WebMenuItem("Save to YouTube Music…", Icons.Rounded.CloudUpload) { copying = true }
-                WebMenuItem("Delete playlist…", Icons.Rounded.Delete) { deleting = true }
+                WebMenuItem("Rename…", Glyph.Edit) { renaming = true }
+                if (account.signedIn) WebMenuItem("Save to YouTube Music…", Glyph.Upload) { copying = true }
+                WebMenuItem("Delete playlist…", Glyph.Delete) { deleting = true }
             }
         }
     }
@@ -240,7 +231,7 @@ internal fun Mosaic(covers: List<String>, modifier: Modifier, shape: androidx.co
     Box(modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         when {
             covers.isEmpty() -> Icon(
-                Icons.AutoMirrored.Rounded.QueueMusic, null,
+                Glyph.Queue, null,
                 Modifier.align(Alignment.Center).size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             covers.size < 4 -> AsyncImage(covers.first(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

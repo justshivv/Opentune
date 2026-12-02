@@ -26,25 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Comment
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DragIndicator
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -150,36 +131,36 @@ internal fun songActions(song: Song, queueIndex: Int? = null, onAddToPlaylist: (
     val room by com.opentune.data.together.Together.room.collectAsState()
     return buildList {
         // In a room: the song goes to the room's queue, for everyone.
-        if (room != null && queueIndex == null) add(SongAction("Add to the room's queue", Icons.Rounded.Groups) {
+        if (room != null && queueIndex == null) add(SongAction("Add to the room's queue", Glyph.People) {
             if (com.opentune.data.together.Together.suggest(song)) Notice.show("Added to the room")
         })
         if (queueIndex == null) {
-            add(SongAction("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay) { Player.playNext(listOf(song)); Notice.show("Playing next") })
-            add(SongAction("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) { Player.addToQueue(listOf(song)); Notice.show("Added to queue") })
+            add(SongAction("Play next", Glyph.PlayList) { Player.playNext(listOf(song)); Notice.show("Playing next") })
+            add(SongAction("Add to queue", Glyph.Queue) { Player.addToQueue(listOf(song)); Notice.show("Added to queue") })
         } else if (queueIndex != index) {
-            add(SongAction("Play", Icons.Rounded.PlayArrow) { Player.playAt(queueIndex) })
-            if (queueIndex != index + 1) add(SongAction("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay) {
+            add(SongAction("Play", Glyph.Play) { Player.playAt(queueIndex) })
+            if (queueIndex != index + 1) add(SongAction("Play next", Glyph.PlayList) {
                 Player.move(queueIndex, if (queueIndex < index) index else index + 1)
             })
-            if (queueIndex > 0) add(SongAction("Move up", Icons.Rounded.ArrowUpward) { Player.move(queueIndex, queueIndex - 1) })
-            if (queueIndex < queue.lastIndex) add(SongAction("Move down", Icons.Rounded.ArrowDownward) { Player.move(queueIndex, queueIndex + 1) })
-            add(SongAction("Remove from queue", Icons.Rounded.Close) { Player.removeAt(queueIndex) })
+            if (queueIndex > 0) add(SongAction("Move up", Glyph.ArrowUp) { Player.move(queueIndex, queueIndex - 1) })
+            if (queueIndex < queue.lastIndex) add(SongAction("Move down", Glyph.ArrowDown) { Player.move(queueIndex, queueIndex + 1) })
+            add(SongAction("Remove from queue", Glyph.Close) { Player.removeAt(queueIndex) })
         }
-        if (youTube) add(SongAction("Start radio", Icons.Rounded.Radio, 0) { Player.startRadio(song); Notice.show("Radio from ${song.title}") })
+        if (youTube) add(SongAction("Start radio", Glyph.Radio, 0) { Player.startRadio(song); Notice.show("Radio from ${song.title}") })
         add(
-            if (isLiked) SongAction("Remove from Liked songs", Icons.Rounded.Favorite, 1) { Library.setLiked(song, false) }
-            else SongAction("Like", Icons.Rounded.FavoriteBorder, 1) { Library.setLiked(song, true) },
+            if (isLiked) SongAction("Remove from Liked songs", Glyph.HeartFilled, 1) { Library.setLiked(song, false) }
+            else SongAction("Like", Glyph.Heart, 1) { Library.setLiked(song, true) },
         )
-        add(SongAction("Add to playlist…", Icons.AutoMirrored.Rounded.PlaylistAdd, 1, onAddToPlaylist))
+        add(SongAction("Add to playlist…", Glyph.ListAdd, 1, onAddToPlaylist))
         // Found first when the song doesn't carry its artist's or album's id (see SongLinks).
         if (song.artistId?.startsWith("UC") == true || (youTube && song.artist.isNotBlank())) {
-            add(SongAction("Go to artist", Icons.Rounded.Person, 2) { openArtist(song, null) })
+            add(SongAction("Go to artist", Glyph.Person, 2) { openArtist(song, null) })
         }
         if (song.albumId != null || youTube) {
-            add(SongAction("Go to album", Icons.Rounded.Album, 2) { openAlbum(song) })
+            add(SongAction("Go to album", Glyph.Album, 2) { openAlbum(song) })
         }
-        if (youTube) add(SongAction("Comments", Icons.AutoMirrored.Rounded.Comment, 3) { Comments.open(song) })
-        if (youTube) add(SongAction("Copy link", Icons.Rounded.Link, 3) {
+        if (youTube) add(SongAction("Comments", Glyph.Comments, 3) { Comments.open(song) })
+        if (youTube) add(SongAction("Copy link", Glyph.Link, 3) {
             copyText("https://music.youtube.com/watch?v=${song.videoId}")
             Notice.show("Link copied")
         })
@@ -245,8 +226,8 @@ internal fun SongMoreButton(song: Song, queueIndex: Int? = null, size: androidx.
     var adding by remember { mutableStateOf(false) }
     val actions = songActions(song, queueIndex) { adding = true }
     Box {
-        if (vertical) PageIconButton(Icons.Rounded.MoreVert, "More options for ${song.title}", iconSize = 22.dp, size = size) { open = true }
-        else HoverIcon(Icons.Rounded.MoreHoriz, "More options for ${song.title}", size = size, iconSize = 19.dp) { open = true }
+        if (vertical) PageIconButton(Glyph.MoreVertical, "More options for ${song.title}", iconSize = 22.dp, size = size) { open = true }
+        else HoverIcon(Glyph.More, "More options for ${song.title}", size = size, iconSize = 19.dp) { open = true }
         if (open) WebMenu(MenuAnchor.BelowEnd, onDismiss = { open = false }, label = song.title) { SongActionItems(actions) }
         AddToPlaylistMenu(song, adding) { adding = false }
     }
@@ -319,11 +300,11 @@ internal fun QueueList(queue: List<Song>, index: Int, header: Boolean = true) {
                     }
                     Row(Modifier.graphicsLayer { alpha = if (hovered || lifted) 1f else 0f }, verticalAlignment = Alignment.CenterVertically) {
                         SongMoreButton(song, queueIndex = i, size = 30.dp)
-                        if (!isCurrent) HoverIcon(Icons.Rounded.Close, "Remove", size = 30.dp, iconSize = 17.dp) { Player.removeAt(i) }
+                        if (!isCurrent) HoverIcon(Glyph.Close, "Remove", size = 30.dp, iconSize = 17.dp) { Player.removeAt(i) }
                     }
                     // Dragged by its handle: let go, and the song takes the place it's over.
                     Icon(
-                        Icons.Rounded.DragIndicator, "Drag to reorder",
+                        Glyph.GripVertical, "Drag to reorder",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(28.dp).padding(4.dp).pointerInput(i, queue.size) {
                             detectDragGestures(
@@ -351,7 +332,7 @@ internal fun QueueList(queue: List<Song>, index: Int, header: Boolean = true) {
 internal fun QueuePage(queue: List<Song>, index: Int) {
     Column(Modifier.fillMaxSize().padding(top = LocalPageTop.current)) {
         if (queue.isEmpty()) {
-            Message("The queue is empty", "Play something, or add songs to the queue from any song's menu.", icon = Icons.AutoMirrored.Rounded.QueueMusic)
+            Message("The queue is empty", "Play something, or add songs to the queue from any song's menu.", icon = Glyph.Queue)
         } else {
             Box(Modifier.padding(horizontal = GUTTER - 16.dp).widthIn(max = 960.dp).fillMaxSize()) { QueueList(queue, index) }
         }
@@ -366,13 +347,13 @@ internal fun QueuePage(queue: List<Song>, index: Int) {
 internal fun ListMoreButton(songs: List<Song>, link: String?, size: androidx.compose.ui.unit.Dp = 44.dp, more: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
     Box {
-        PageRoundButton(Icons.Rounded.MoreHoriz, "More options", size = size, iconSize = 20.dp, enabled = songs.isNotEmpty() || link != null || more != null) { open = true }
+        PageRoundButton(Glyph.More, "More options", size = size, iconSize = 20.dp, enabled = songs.isNotEmpty() || link != null || more != null) { open = true }
         if (open) WebMenu(MenuAnchor.BelowEnd, onDismiss = { open = false }, label = "More options") {
-            WebMenuItem("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay, enabled = songs.isNotEmpty()) { Player.playNext(songs); Notice.show("Playing next") }
-            WebMenuItem("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic, enabled = songs.isNotEmpty()) { Player.addToQueue(songs); Notice.show("Added to queue") }
+            WebMenuItem("Play next", Glyph.PlayList, enabled = songs.isNotEmpty()) { Player.playNext(songs); Notice.show("Playing next") }
+            WebMenuItem("Add to queue", Glyph.Queue, enabled = songs.isNotEmpty()) { Player.addToQueue(songs); Notice.show("Added to queue") }
             if (link != null) {
                 WebMenuSeparator()
-                WebMenuItem("Copy link", Icons.Rounded.Link) { copyText(link); Notice.show("Link copied") }
+                WebMenuItem("Copy link", Glyph.Link) { copyText(link); Notice.show("Link copied") }
             }
             if (more != null) {
                 WebMenuSeparator()

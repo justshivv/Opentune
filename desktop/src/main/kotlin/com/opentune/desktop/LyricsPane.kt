@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.ui.draw.blur
 
 import androidx.compose.animation.animateColorAsState
@@ -28,10 +26,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,7 +60,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.ui.draw.drawWithContent
 import com.opentune.data.lyrics.LyricLine
 import com.opentune.data.lyrics.Lyrics
@@ -190,7 +183,7 @@ private fun HeaderChip(text: String, onClick: () -> Unit, lit: Boolean = false, 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, color = ink, maxLines = 1, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold))
-        if (menu) Icon(Icons.Rounded.ExpandMore, null, tint = ink, modifier = Modifier.padding(start = 2.dp).size(15.dp))
+        if (menu) Icon(Glyph.ChevronDown, null, tint = ink, modifier = Modifier.padding(start = 2.dp).size(15.dp))
     }
 }
 
@@ -211,13 +204,13 @@ private fun LyricsHeader(song: Song, lyrics: Lyrics?, offset: Long) {
                 val chosen = settings.chosen[song.videoId]
                 DropdownMenuItem(
                     text = { Text("Best match") },
-                    leadingIcon = { if (chosen == null) Icon(Icons.Rounded.Check, null) else Spacer(Modifier.size(24.dp)) },
+                    leadingIcon = { if (chosen == null) Icon(Glyph.Check, null) else Spacer(Modifier.size(24.dp)) },
                     onClick = { AppSettings.setLyricsSource(song.videoId, null); picking = false },
                 )
                 LyricsSource.entries.forEach { source ->
                     DropdownMenuItem(
                         text = { Text(source.label) },
-                        leadingIcon = { if (chosen == source) Icon(Icons.Rounded.Check, null) else Spacer(Modifier.size(24.dp)) },
+                        leadingIcon = { if (chosen == source) Icon(Glyph.Check, null) else Spacer(Modifier.size(24.dp)) },
                         onClick = { AppSettings.setLyricsSource(song.videoId, source); picking = false },
                     )
                 }
@@ -234,7 +227,7 @@ private fun LyricsHeader(song: Song, lyrics: Lyrics?, offset: Long) {
             // Earlier or later by a tenth of a second, kept for this song, as the phone's "Lyrics offset":
             // a positive shift shows the words earlier. A 0 set here is kept when it overrides the automatic shift.
             fun set(ms: Long) = AppSettings.setLyricsOffset(song.videoId, ms.coerceIn(-10_000, 10_000), keepZero = lyrics.autoOffsetMs != 0L)
-            HoverIcon(Icons.Rounded.Remove, "Lyrics later", size = 28.dp, iconSize = 16.dp, shape = RoundedCornerShape(8.dp)) { set(offset - 100) }
+            HoverIcon(Glyph.Minus, "Lyrics later", size = 28.dp, iconSize = 16.dp, shape = RoundedCornerShape(8.dp)) { set(offset - 100) }
             Text(
                 when {
                     offset == 0L -> "In step"
@@ -246,7 +239,7 @@ private fun LyricsHeader(song: Song, lyrics: Lyrics?, offset: Long) {
                 // Clicking it goes back to the automatic shift.
                 modifier = Modifier.width(80.dp).clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "Back to the automatic timing") { AppSettings.setLyricsOffset(song.videoId, 0) },
             )
-            HoverIcon(Icons.Rounded.Add, "Lyrics earlier", size = 28.dp, iconSize = 16.dp, shape = RoundedCornerShape(8.dp)) { set(offset + 100) }
+            HoverIcon(Glyph.Add, "Lyrics earlier", size = 28.dp, iconSize = 16.dp, shape = RoundedCornerShape(8.dp)) { set(offset + 100) }
         }
     }
 }
@@ -369,7 +362,7 @@ private fun TranslateButton(current: String, last: String) {
             (languages.filter { it.code == last } + languages.filter { it.code != last }).forEach { l ->
                 DropdownMenuItem(
                     text = { Text(l.name) },
-                    leadingIcon = { if (l.code == current) Icon(Icons.Rounded.Check, null) else Spacer(Modifier.size(24.dp)) },
+                    leadingIcon = { if (l.code == current) Icon(Glyph.Check, null) else Spacer(Modifier.size(24.dp)) },
                     onClick = { pick(l.code) },
                 )
             }
@@ -664,7 +657,7 @@ private fun PlayerLyricsFooter(song: Song, lyrics: Lyrics?, offset: Long) {
     var translating by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
-            PlayerLyricCircle(Icons.Rounded.Language, "Lyrics source and timing", lit = settings.chosen[song.videoId] != null) { picking = true }
+            PlayerLyricCircle(Glyph.Globe, "Lyrics source and timing", lit = settings.chosen[song.videoId] != null) { picking = true }
             PlayerLyricsSourceMenu(song, lyrics, offset, picking) { picking = false }
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -681,7 +674,7 @@ private fun PlayerLyricsFooter(song: Song, lyrics: Lyrics?, offset: Long) {
             )
         }
         Box {
-            PlayerLyricCircle(Icons.Rounded.Translate, "Translate lyrics", lit = settings.translateTo.isNotBlank()) { translating = true }
+            PlayerLyricCircle(Glyph.Translate, "Translate lyrics", lit = settings.translateTo.isNotBlank()) { translating = true }
             PlayerTranslateMenu(settings.translateTo, settings.translateTarget, translating) { translating = false }
         }
     }
@@ -714,13 +707,13 @@ private fun PlayerLyricsSourceMenu(song: Song, lyrics: Lyrics?, offset: Long, op
         )
         DropdownMenuItem(
             text = { Text("Best match") },
-            leadingIcon = { if (chosen == null) Icon(Icons.Rounded.Check, null) else Spacer(Modifier.size(24.dp)) },
+            leadingIcon = { if (chosen == null) Icon(Glyph.Check, null) else Spacer(Modifier.size(24.dp)) },
             onClick = { AppSettings.setLyricsSource(song.videoId, null); onDismiss() },
         )
         LyricsSource.entries.forEach { source ->
             DropdownMenuItem(
                 text = { Text(source.label) },
-                leadingIcon = { if (chosen == source) Icon(Icons.Rounded.Check, null) else Spacer(Modifier.size(24.dp)) },
+                leadingIcon = { if (chosen == source) Icon(Glyph.Check, null) else Spacer(Modifier.size(24.dp)) },
                 onClick = { AppSettings.setLyricsSource(song.videoId, source); onDismiss() },
             )
         }
@@ -739,7 +732,7 @@ private fun PlayerLyricsSourceMenu(song: Song, lyrics: Lyrics?, offset: Long, op
             fun set(ms: Long) = AppSettings.setLyricsOffset(song.videoId, ms.coerceIn(-10_000, 10_000), keepZero = lyrics.autoOffsetMs != 0L)
             Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Timing", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(end = 12.dp))
-                HoverIcon(Icons.Rounded.Remove, "Lyrics later", size = 30.dp, iconSize = 16.dp, shape = RoundedCornerShape(8.dp)) { set(offset - 100) }
+                HoverIcon(Glyph.Minus, "Lyrics later", size = 30.dp, iconSize = 16.dp, shape = RoundedCornerShape(8.dp)) { set(offset - 100) }
                 Text(
                     when {
                         offset == 0L -> "In step"
@@ -750,7 +743,7 @@ private fun PlayerLyricsSourceMenu(song: Song, lyrics: Lyrics?, offset: Long, op
                     modifier = Modifier.width(92.dp).clip(RoundedCornerShape(6.dp))
                         .clickable(onClickLabel = "Back to the automatic timing") { AppSettings.setLyricsOffset(song.videoId, 0) },
                 )
-                HoverIcon(Icons.Rounded.Add, "Lyrics earlier", size = 30.dp, iconSize = 16.dp, shape = RoundedCornerShape(8.dp)) { set(offset + 100) }
+                HoverIcon(Glyph.Add, "Lyrics earlier", size = 30.dp, iconSize = 16.dp, shape = RoundedCornerShape(8.dp)) { set(offset + 100) }
             }
         }
     }
@@ -769,7 +762,7 @@ private fun PlayerTranslateMenu(current: String, last: String, open: Boolean, on
         (languages.filter { it.code == last } + languages.filter { it.code != last }).forEach { l ->
             DropdownMenuItem(
                 text = { Text(l.name) },
-                leadingIcon = { if (l.code == current) Icon(Icons.Rounded.Check, null) else Spacer(Modifier.size(24.dp)) },
+                leadingIcon = { if (l.code == current) Icon(Glyph.Check, null) else Spacer(Modifier.size(24.dp)) },
                 onClick = { pick(l.code) },
             )
         }

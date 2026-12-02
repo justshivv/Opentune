@@ -21,12 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CommentsDisabled
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -164,15 +158,15 @@ internal fun CommentsDialog(song: Song, onDismiss: () -> Unit) {
                         style = PageType.small, color = PageInk.grey, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                PageIconButton(Icons.Rounded.Close, "Close", onClick = onDismiss)
+                PageIconButton(Glyph.Close, "Close", onClick = onDismiss)
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(PageInk.hairline))
             Box(Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(min = 240.dp)) {
                 when {
                     loading -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 2.5.dp, color = PageInk.text)
-                    failed -> PageEmpty(Icons.Rounded.CloudOff, "Comments didn't load", "Check your connection and try again.", Modifier.align(Alignment.Center))
+                    failed -> PageEmpty(Glyph.CloudOff, "Comments didn't load", "Check your connection and try again.", Modifier.align(Alignment.Center))
                     comments.isEmpty() -> PageEmpty(
-                        Icons.Rounded.CommentsDisabled,
+                        Glyph.CommentsOff,
                         if (thread?.turnedOff == true) "Comments are turned off" else "No comments yet",
                         if (thread?.turnedOff == true) "YouTube doesn't show comments on this song." else null,
                         Modifier.align(Alignment.Center),
@@ -221,7 +215,7 @@ private fun CommentRow(c: SongComments.Comment) {
             Text(c.text, style = webType(15f, 21f), color = PageInk.text, modifier = Modifier.padding(top = 3.dp))
             c.likes?.let { n ->
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.ThumbUp, null, tint = PageInk.grey, modifier = Modifier.size(14.dp))
+                    Icon(Glyph.ThumbUp, null, tint = PageInk.grey, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(n, style = PageType.small, color = PageInk.grey)
                 }
@@ -249,6 +243,6 @@ private fun CommentBox(params: String, onPosted: (SongComments.Comment?) -> Unit
     Box(Modifier.fillMaxWidth().height(1.dp).background(PageInk.hairline))
     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         PageSearchField(text, { text = it.take(2_000) }, "Add a public comment", Modifier.weight(1f), icon = false, onEnter = { send() })
-        PageRoundButton(Icons.AutoMirrored.Rounded.Send, "Post", solid = true, size = 44.dp, iconSize = 20.dp, enabled = text.isNotBlank() && !sending) { send() }
+        PageRoundButton(Glyph.Send, "Post", solid = true, size = 44.dp, iconSize = 20.dp, enabled = text.isNotBlank() && !sending) { send() }
     }
 }

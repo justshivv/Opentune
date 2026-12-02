@@ -33,11 +33,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -216,7 +211,7 @@ internal fun LikeButton(liked: Boolean, onToggle: () -> Unit, idle: Color = Mate
     val ink by animateColorAsState(if (liked) MaterialTheme.colorScheme.primary else idle, Motion.fade(), label = "heart")
     IconButton(onClick = onToggle) {
         Icon(
-            if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Unlike" else "Like", tint = ink,
+            if (liked) Glyph.HeartFilled else Glyph.Heart, if (liked) "Unlike" else "Like", tint = ink,
             modifier = Modifier.size(size).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
         )
     }

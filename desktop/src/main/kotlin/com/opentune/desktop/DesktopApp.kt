@@ -57,37 +57,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilterChip
@@ -163,13 +132,13 @@ import kotlinx.coroutines.launch
 
 /** The sidebar's pages; an opened album, playlist or artist goes over them. */
 internal enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
-    HOME("Home", Icons.Outlined.Home, Icons.Rounded.Home),
-    NEW("Explore", Icons.Rounded.GridView, Icons.Rounded.GridView),
-    SEARCH("Search", Icons.Rounded.Search, Icons.Rounded.Search),
-    LIBRARY("Library", Icons.Outlined.LibraryMusic, Icons.Rounded.LibraryMusic),
-    QUEUE("Up next", Icons.AutoMirrored.Outlined.QueueMusic, Icons.AutoMirrored.Rounded.QueueMusic),
-    TOGETHER("Listen together", Icons.Rounded.Groups, Icons.Rounded.Groups),
-    SETTINGS("Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),
+    HOME("Home", Glyph.Home, Glyph.Home),
+    NEW("Explore", Glyph.Grid, Glyph.Grid),
+    SEARCH("Search", Glyph.Search, Glyph.Search),
+    LIBRARY("Library", Glyph.Library, Glyph.Library),
+    QUEUE("Up next", Glyph.Queue, Glyph.Queue),
+    TOGETHER("Listen together", Glyph.People, Glyph.People),
+    SETTINGS("Settings", Glyph.Settings, Glyph.Settings),
 }
 
 /** A playlist made here, opened from the sidebar or Library. */
@@ -587,9 +556,9 @@ internal fun SearchPage(
                         BrowseTiles(moods) { onOpenAny(MoodKey(it.title, it.browseId, it.params)) }
                     }
                 }
-                if (recentSearches.isEmpty() && moods.isEmpty()) item(key = "hint") { Message("Find something to play", "Type a song or an artist and press Enter.", icon = Icons.Rounded.Search) }
+                if (recentSearches.isEmpty() && moods.isEmpty()) item(key = "hint") { Message("Find something to play", "Type a song or an artist and press Enter.", icon = Glyph.Search) }
             }
-            found.isEmpty -> item(key = "none") { Message("No results for “$shownFor”", "Try different words.", icon = Icons.Rounded.SearchOff) }
+            found.isEmpty -> item(key = "none") { Message("No results for “$shownFor”", "Try different words.", icon = Glyph.SearchOff) }
             else -> {
                 // Each kind under its heading, the first few at once and the rest on asking.
                 fun section(title: String, count: Int, few: Int, row: androidx.compose.foundation.lazy.LazyListScope.(Int) -> Unit) {
@@ -635,7 +604,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, onSearch: () -
             .clip(shape).background(ChromeInk.field()).padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Search, null, tint = muted, modifier = Modifier.size(20.dp))
+        Icon(Glyph.Search, null, tint = muted, modifier = Modifier.size(20.dp))
         Box(Modifier.weight(1f).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
             if (query.isEmpty()) Text("Search", color = muted, style = MaterialTheme.typography.bodyLarge)
             androidx.compose.foundation.text.BasicTextField(
@@ -653,7 +622,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, onSearch: () -
                     },
             )
         }
-        if (query.isNotEmpty()) HoverIcon(Icons.Rounded.Close, "Clear", size = 30.dp, iconSize = 18.dp) { onQuery("") }
+        if (query.isNotEmpty()) HoverIcon(Glyph.Close, "Clear", size = 30.dp, iconSize = 18.dp) { onQuery("") }
     }
 }
 
@@ -683,9 +652,9 @@ private fun RecentSearches(queries: List<String>, onPick: (String) -> Unit) {
                         .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    Icon(Glyph.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     Text(q, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp))
-                    HoverIcon(Icons.Rounded.Close, "Remove", size = 24.dp, iconSize = 14.dp) { AppSettings.removeRecentSearch(q) }
+                    HoverIcon(Glyph.Close, "Remove", size = 24.dp, iconSize = 14.dp) { AppSettings.removeRecentSearch(q) }
                 }
             }
         }
@@ -714,17 +683,42 @@ internal fun IconCover(icon: ImageVector, colours: List<Color>, modifier: Modifi
 }
 
 /**
- * [icon] drawn straight onto the canvas as a filled path in [tint], sized to [modifier]: no
+ * [icon] drawn straight onto the canvas in [tint], sized to [modifier]: its lines stroked (a
+ * little lighter than at icon size, as a large symbol is drawn) and its filled shapes filled. No
  * picture of it is cached or drawn offscreen, so it's drawn cleanly at any scale.
  */
 @Composable
 internal fun VectorGlyph(icon: ImageVector, tint: Color, modifier: Modifier) {
-    val path = remember(icon) { glyphPath(icon) }
+    val parts = remember(icon) { glyphParts(icon) }
     Canvas(modifier) {
         val sx = size.width / icon.viewportWidth
         val sy = size.height / icon.viewportHeight
-        scale(sx, sy, pivot = Offset.Zero) { drawPath(path, tint) }
+        val line = Stroke(width = GLYPH_STROKE * 0.8f, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+        scale(sx, sy, pivot = Offset.Zero) {
+            parts.forEach { (path, filled, stroked) ->
+                if (filled) drawPath(path, tint)
+                if (stroked) drawPath(path, tint, style = line)
+            }
+        }
     }
+}
+
+/** Each path of [icon] in its viewport's units, with whether it's filled and whether it's stroked. */
+private fun glyphParts(icon: ImageVector): List<Triple<androidx.compose.ui.graphics.Path, Boolean, Boolean>> {
+    val out = mutableListOf<Triple<androidx.compose.ui.graphics.Path, Boolean, Boolean>>()
+    fun walk(group: androidx.compose.ui.graphics.vector.VectorGroup) {
+        group.forEach { node ->
+            when (node) {
+                is androidx.compose.ui.graphics.vector.VectorPath -> out += Triple(
+                    androidx.compose.ui.graphics.vector.PathParser().addPathNodes(node.pathData).toPath().apply { fillType = node.pathFillType },
+                    node.fill != null, node.stroke != null,
+                )
+                is androidx.compose.ui.graphics.vector.VectorGroup -> walk(node)
+            }
+        }
+    }
+    walk(icon.root)
+    return out
 }
 
 /** Every path of [icon] as one, in its viewport's units. */
@@ -808,9 +802,9 @@ internal fun CollectionPage(item: ShelfItem, onBack: () -> Unit = {}) {
             songs = songs,
             extra = {
                 ListMoreButton(songs.orEmpty(), linkOf(id), more = if (!owned) null else ({
-                    WebMenuItem("Rename…", Icons.Rounded.Edit) { renaming = true }
-                    WebMenuItem("Who can see it…", Icons.Rounded.Lock) { choosing = true }
-                    WebMenuItem("Delete playlist…", Icons.Rounded.Delete) { deleting = true }
+                    WebMenuItem("Rename…", Glyph.Edit) { renaming = true }
+                    WebMenuItem("Who can see it…", Glyph.Lock) { choosing = true }
+                    WebMenuItem("Delete playlist…", Glyph.Delete) { deleting = true }
                 }))
             },
         )
@@ -904,7 +898,7 @@ internal fun SongList(songs: List<Song>, current: Int = -1, onRemove: ((Song) ->
                 }
                 Box {
                     IconButton(onClick = { adding = true }) {
-                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Glyph.ListAdd, "Add to playlist", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     AddToPlaylistMenu(song, adding) { adding = false }
                 }
@@ -912,7 +906,7 @@ internal fun SongList(songs: List<Song>, current: Int = -1, onRemove: ((Song) ->
                 SongMoreButton(song, size = 36.dp)
                 if (onRemove != null) {
                     IconButton(onClick = { onRemove(song) }) {
-                        Icon(Icons.Rounded.Close, "Remove", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Glyph.Close, "Remove", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -946,7 +940,7 @@ internal fun Card(item: ShelfItem, onClick: () -> Unit) {
                 modifier = Modifier.align(if (round) Alignment.Center else Alignment.BottomEnd).padding(10.dp),
             ) {
                 Box(Modifier.size(44.dp).shadow(12.dp, CircleShape).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(26.dp))
+                    Icon(Glyph.Play, null, tint = Color.Black, modifier = Modifier.size(26.dp))
                 }
             }
         }

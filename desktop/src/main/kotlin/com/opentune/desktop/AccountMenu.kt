@@ -29,12 +29,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Login
-import androidx.compose.material.icons.outlined.ManageAccounts
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -209,7 +203,7 @@ private fun ChromeAccountMenuRows(onDismiss: () -> Unit, onSettings: () -> Unit,
             }
         }
         accounts.forEach { a ->
-            val tick: (@Composable () -> Unit)? = if (a.active) { { Icon(Icons.Rounded.Check, "Active", tint = ink, modifier = Modifier.size(20.dp)) } } else null
+            val tick: (@Composable () -> Unit)? = if (a.active) { { Icon(Glyph.Check, "Active", tint = ink, modifier = Modifier.size(20.dp)) } } else null
             ChromeMenuRow(
                 leading = { ChromeAccountPicture(a.thumbnailUrl, a.name, 40.dp) },
                 title = a.name.ifBlank { "YouTube Music account" },
@@ -222,22 +216,22 @@ private fun ChromeAccountMenuRows(onDismiss: () -> Unit, onSettings: () -> Unit,
             }
         }
         ChromeMenuDivider()
-        ChromeMenuRow(Icons.Rounded.Add, "Add account") { onDismiss(); onAccounts() }
-        ChromeMenuRow(Icons.Outlined.ManageAccounts, "Manage accounts") { onDismiss(); onAccounts() }
-        ChromeMenuRow(Icons.Outlined.Settings, "Settings") { onDismiss(); onSettings() }
+        ChromeMenuRow(Glyph.Add, "Add account") { onDismiss(); onAccounts() }
+        ChromeMenuRow(Glyph.AccountSettings, "Manage accounts") { onDismiss(); onAccounts() }
+        ChromeMenuRow(Glyph.Settings, "Settings") { onDismiss(); onSettings() }
     } else {
         Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 6.dp)) {
             Text("Account", color = ink, style = chromeMenuType(18, 24, FontWeight.Bold), modifier = Modifier.semantics { heading() })
             Text("Not signed in", color = ChromeInk.secondary(), style = chromeMenuType(13, 18), modifier = Modifier.padding(top = 2.dp))
         }
         ChromeMenuRow(
-            leading = { ChromeMenuGlyph(Icons.AutoMirrored.Outlined.Login) },
+            leading = { ChromeMenuGlyph(Glyph.SignIn) },
             title = "Sign in",
             subtitle = "With YouTube Music on your phone",
             label = "Sign in",
         ) { onDismiss(); onAccounts() }
         ChromeMenuDivider()
-        ChromeMenuRow(Icons.Outlined.Settings, "Settings") { onDismiss(); onSettings() }
+        ChromeMenuRow(Glyph.Settings, "Settings") { onDismiss(); onSettings() }
     }
 }
 

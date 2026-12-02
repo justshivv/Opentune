@@ -28,12 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Search
 import com.opentune.data.model.PlaylistPrivacy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -212,7 +206,7 @@ internal fun PageSearchField(
         modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(PageInk.field).padding(start = if (icon) 12.dp else 14.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon) Icon(Icons.Rounded.Search, null, tint = PageInk.grey, modifier = Modifier.padding(end = 10.dp).size(20.dp))
+        if (icon) Icon(Glyph.Search, null, tint = PageInk.grey, modifier = Modifier.padding(end = 10.dp).size(20.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (value.isEmpty()) Text(hint, style = PageType.field, color = PageInk.grey, maxLines = 1)
             BasicTextField(
@@ -228,7 +222,7 @@ internal fun PageSearchField(
                     },
             )
         }
-        if (value.isNotEmpty()) PageIconButton(Icons.Rounded.Close, "Clear", iconSize = 16.dp, size = 30.dp) { onValue("") }
+        if (value.isNotEmpty()) PageIconButton(Glyph.Close, "Clear", iconSize = 16.dp, size = 30.dp) { onValue("") }
         else Spacer(Modifier.width(6.dp))
     }
 }
@@ -390,9 +384,9 @@ internal val PlaylistPrivacy.meaning: String
 
 private val PlaylistPrivacy.icon: ImageVector
     get() = when (this) {
-        PlaylistPrivacy.PRIVATE -> Icons.Rounded.Lock
-        PlaylistPrivacy.UNLISTED -> Icons.Rounded.Link
-        PlaylistPrivacy.PUBLIC -> Icons.Rounded.Public
+        PlaylistPrivacy.PRIVATE -> Glyph.Lock
+        PlaylistPrivacy.UNLISTED -> Glyph.Link
+        PlaylistPrivacy.PUBLIC -> Glyph.Earth
     }
 
 /**

@@ -2,15 +2,6 @@ package com.opentune.desktop
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -88,17 +79,17 @@ class PageShots {
             Page {
                 Box(Modifier.fillMaxSize()) {
                     WebMenu(MenuAnchor.At(IntOffset(120, 90)), onDismiss = {}, label = "Blinding Lights") {
-                        WebMenuItem("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay) {}
-                        WebMenuItem("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) {}
-                        WebMenuItem("Start radio", Icons.Rounded.Radio) {}
+                        WebMenuItem("Play next", Glyph.PlayList) {}
+                        WebMenuItem("Add to queue", Glyph.Queue) {}
+                        WebMenuItem("Start radio", Glyph.Radio) {}
                         WebMenuSeparator()
-                        WebMenuItem("Like", Icons.Rounded.FavoriteBorder) {}
-                        WebMenuItem("Add to playlist…", Icons.AutoMirrored.Rounded.PlaylistAdd) {}
+                        WebMenuItem("Like", Glyph.Heart) {}
+                        WebMenuItem("Add to playlist…", Glyph.ListAdd) {}
                         WebMenuSeparator()
-                        WebMenuItem("Go to artist", Icons.Rounded.Person) {}
-                        WebMenuItem("Go to album", Icons.Rounded.Album, enabled = false) {}
+                        WebMenuItem("Go to artist", Glyph.Person) {}
+                        WebMenuItem("Go to album", Glyph.Album, enabled = false) {}
                         WebMenuSeparator()
-                        WebMenuItem("Copy link", Icons.Rounded.Link) {}
+                        WebMenuItem("Copy link", Glyph.Link) {}
                     }
                 }
             }

@@ -5,8 +5,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Text
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
@@ -88,7 +86,7 @@ class LibraryDataTest {
 
     /** A cover's glyph is the icon's own outline, in its 24-unit viewport, drawn without a cached picture. */
     @Test fun aCoversGlyphIsTheIconsPath() {
-        val heart = Icons.Rounded.Favorite
+        val heart = Glyph.HeartFilled
         val bounds = glyphPath(heart).getBounds()
         assertFalse(bounds.isEmpty)
         assertTrue(bounds.left >= 0f && bounds.top >= 0f && bounds.right <= heart.viewportWidth && bounds.bottom <= heart.viewportHeight)

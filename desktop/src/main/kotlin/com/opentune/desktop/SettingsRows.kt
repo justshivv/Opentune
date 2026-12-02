@@ -32,9 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -479,7 +476,7 @@ internal fun <T> MenuRow(
                     label(selected), style = valueStyle(), color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp),
                 )
-                Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.padding(start = 6.dp).size(18.dp), tint = inkTertiary())
+                Icon(Glyph.ChevronDown, null, Modifier.padding(start = 6.dp).size(18.dp), tint = inkTertiary())
             }
             DropdownMenu(open, onDismissRequest = { open = false }, shape = RoundedCornerShape(12.dp)) {
                 choices.forEach { c ->
@@ -490,7 +487,7 @@ internal fun <T> MenuRow(
                                 summary?.invoke(c)?.let { Text(it, style = rowDetailStyle(), color = inkSecondary()) }
                             }
                         },
-                        leadingIcon = { Box(Modifier.size(18.dp)) { if (c == selected) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = accentKey()) } },
+                        leadingIcon = { Box(Modifier.size(18.dp)) { if (c == selected) Icon(Glyph.Check, null, Modifier.size(18.dp), tint = accentKey()) } },
                         onClick = { open = false; onPick(c) },
                     )
                 }

@@ -3,11 +3,6 @@ package com.opentune.desktop
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BarChart
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -82,7 +77,7 @@ internal fun SavedSignInsRow() {
     SettingRow(
         "Saved sign-ins",
         detail = detail,
-        leading = { IconTile(Icons.Rounded.Key, Color(0xFF8E8E93)) },
+        leading = { IconTile(Glyph.Key, Color(0xFF8E8E93)) },
         onClick = if (mode != SecretVault.Mode.Keystore) ({ asking = true }) else null,
         role = Role.Button,
     )
@@ -108,7 +103,7 @@ internal fun UpdateBanner(modifier: Modifier = Modifier) {
         Text("NepTune ${f.version} is out", style = PageType.cardLine, color = PageInk.text)
         PageButton("Get it", primary = true) { runCatching { links.openUri(f.page) } }
         androidx.compose.material3.IconButton(onClick = { Updates.dismiss(f.version) }) {
-            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Not now", tint = inkSecondary())
+            androidx.compose.material3.Icon(Glyph.Close, "Not now", tint = inkSecondary())
         }
     }
 }
@@ -131,7 +126,7 @@ internal fun UpdateAndUsageRows() {
     }
     ToggleRow(
         "Check for updates", status, enabled, Updates::setEnabled,
-        leading = { IconTile(androidx.compose.material.icons.Icons.Rounded.SystemUpdate, Color(0xFF34C759)) },
+        leading = { IconTile(Glyph.Download, Color(0xFF34C759)) },
         extra = {
             val f = found
             if (enabled && f != null) PageButton("Get it", primary = true) { runCatching { links.openUri(f.page) } }
@@ -143,6 +138,6 @@ internal fun UpdateAndUsageRows() {
         "Off unless you turn it on. Once a day it sends a random ID made on this computer and the app's version, so the " +
             "project knows how many people use it. No songs, no account, nothing else.",
         counting, DesktopUsage::setEnabled,
-        leading = { IconTile(androidx.compose.material.icons.Icons.Rounded.BarChart, Color(0xFF5E5CE6)) },
+        leading = { IconTile(Glyph.Chart, Color(0xFF5E5CE6)) },
     )
 }
