@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -64,6 +67,7 @@ import androidx.compose.ui.layout.ParentDataModifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -79,11 +83,11 @@ import com.opentune.data.settings.AppSettings
 import com.opentune.ui.components.FocusRing
 
 /*
- * The web player's grouped inset rows (web/app/src/pages/settingsStyles.ts), for the
- * desktop's Settings: a soft 18dp card of rows, each a title (and a quieter detail line)
- * with its control at the right, a hairline between rows inset to where the text starts.
- * The switch, the segmented control, the select and the pill buttons are the web's too,
- * drawn here rather than taken from Material so the two players read alike.
+ * Settings' grouped inset rows, as a Mac's System Settings draws them: a card of rows with a
+ * 12dp corner on the faintest fill and a hairline rim, each row at least 44dp, its title (and a
+ * quieter description) at the left and its control at the right, a hairline between rows inset
+ * to where the words start. The switch, the segmented control, the pop-up button, the slider
+ * and the buttons are drawn here from the design tokens rather than taken from Material.
  */
 
 // ---- The web's greys --------------------------------------------------------------------
@@ -94,23 +98,23 @@ private fun isDark() = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
 /** systemSecondary: a row's detail, a value. */
 @Composable
-internal fun inkSecondary() = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark()) 0.64f else 0.56f)
+internal fun inkSecondary() = Ink.secondary
 
 /** systemTertiary: chevrons, placeholders, a disabled arrow. */
 @Composable
-internal fun inkTertiary() = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark()) 0.4f else 0.48f)
+internal fun inkTertiary() = Ink.tertiary
 
 /** systemQuaternary: the off switch, a field, a quiet button. */
 @Composable
-internal fun fillQuaternary() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
+internal fun fillQuaternary() = Ink.control
 
 /** systemQuinary: the card the rows sit on. */
 @Composable
-internal fun fillQuinary() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+internal fun fillQuinary() = Ink.group
 
 /** labelDivider: the hairline between two rows. */
 @Composable
-private fun hairlineColour() = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark()) 0.1f else 0.15f)
+private fun hairlineColour() = Ink.hairline
 
 /** The key colour the web fills a switch and the main button with: here, the chosen accent. */
 @Composable
@@ -130,26 +134,29 @@ private val Settle = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 /** A row's name: the web's title-3, 15 on 20. */
 @Composable
-internal fun rowTitleStyle(): TextStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 20.sp)
+internal fun rowTitleStyle(): TextStyle = Type.body
 
 /** A row's detail line: the web's callout, a touch larger so it reads at a desktop's distance. */
 @Composable
-internal fun rowDetailStyle(): TextStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp)
+internal fun rowDetailStyle(): TextStyle = Type.callout
 
 /** A value or a field's text: the web's body-reduced, 14 on 20. */
 @Composable
-private fun valueStyle(): TextStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp)
+private fun valueStyle(): TextStyle = Type.body
 
 /** A button's label: the web's body-emphasized. */
 @Composable
-private fun buttonStyle(size: Int = 13): TextStyle =
-    MaterialTheme.typography.labelLarge.copy(fontSize = size.sp, lineHeight = (size + 3).sp, fontWeight = FontWeight.SemiBold)
+private fun buttonStyle(size: Int = 13): TextStyle = when {
+    size <= 12 -> Type.subhead
+    size == 13 -> Type.calloutEmph
+    else -> Type.headline
+}
 
 // ---- The card and its hairlines -------------------------------------------------------------
 
 /** How far in a row's hairline starts: past the padding for a plain row, past the icon for one with an icon square. */
-internal val TEXT_INSET = 16.dp
-internal val ICON_INSET = 56.dp
+internal val TEXT_INSET = 14.dp
+internal val ICON_INSET = 52.dp
 
 /** A row's hairline inset, read by [Rows]; null draws no hairline above that row. */
 private class HairlineInset(val start: Dp?) : ParentDataModifier {
@@ -200,30 +207,30 @@ private fun Rows(modifier: Modifier = Modifier, content: @Composable () -> Unit)
 }
 
 /**
- * A soft rounded card of rows, as the web's settings group (rounded-[18px] bg-quinary), with a
- * faint rim so the group holds its shape on the warm page without a heavier fill.
+ * An inset card of rows: the faintest fill and a hairline rim with 12dp corners, so the group
+ * holds its shape while the hairlines between rows do the rest.
  */
 @Composable
 internal fun RowsCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    Rows(modifier.fillMaxWidth().clip(shape).background(fillQuinary()).border(0.75.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f), shape), content)
+    val shape = Radius.large
+    Rows(modifier.fillMaxWidth().clip(shape).background(fillQuinary()).border(0.5.dp, Ink.hairline, shape), content)
 }
 
-/** A small heading between two cards of one group, as the web's section header. */
+/** A section's heading over its card, as a Mac's settings head each group: the headline weight in the full ink. */
 @Composable
 internal fun CardHeading(text: String) {
     Text(
-        text, style = buttonStyle(14), color = inkSecondary(),
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp),
+        text, style = Type.headline, color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 22.dp, bottom = 8.dp).semantics { heading() },
     )
 }
 
-/** A note under a card, as the web's footer: what the rows above mean, or what they need. */
+/** A note under a card: what the rows above mean, or what they need, in the secondary ink. */
 @Composable
 internal fun CardFooter(text: String, modifier: Modifier = Modifier) {
     Text(
-        text, style = rowDetailStyle().copy(lineHeight = 18.sp), color = inkSecondary(),
-        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).fillMaxWidth(0.92f),
+        text, style = Type.callout, color = inkSecondary(),
+        modifier = modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp).fillMaxWidth(0.94f),
     )
 }
 
@@ -241,7 +248,7 @@ internal fun SettingRow(
     detail: String? = null,
     detailColour: Color = Color.Unspecified,
     leading: (@Composable () -> Unit)? = null,
-    leadingSize: Dp = 28.dp,
+    leadingSize: Dp = 26.dp,
     onClick: (() -> Unit)? = null,
     role: Role = Role.Button,
     enabled: Boolean = true,
@@ -254,10 +261,10 @@ internal fun SettingRow(
     } else Modifier
     // The hairline starts where the words do: past the padding, and past the icon or photo when there's one.
     val inset = if (leading != null) TEXT_INSET + leadingSize + 12.dp else TEXT_INSET
-    RowFrame(modifier.hairline(inset).then(clickable), leading, leadingSize, enabled) {
+    RowFrame(modifier.hairline(inset).searchLit(title, detail).then(clickable), leading, leadingSize, enabled) {
         SideBySide(
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(title, style = rowTitleStyle(), color = MaterialTheme.colorScheme.onSurface)
                     detail?.let {
                         Text(it, style = rowDetailStyle(), color = if (detailColour == Color.Unspecified) inkSecondary() else detailColour)
@@ -270,11 +277,23 @@ internal fun SettingRow(
     }
 }
 
-/** The padding every row shares (px-4 py-[13px]), and the 28dp icon square with 12dp after it. */
+/**
+ * A row lit with a breath of the accent while what's typed in Settings' search is in its title
+ * or description, so the rows found stand out in their groups.
+ */
+@Composable
+internal fun Modifier.searchLit(title: String, detail: String? = null): Modifier {
+    val q = LocalSettingsQuery.current
+    if (q.isEmpty()) return this
+    val lit = title.lowercase().contains(q) || detail?.lowercase()?.contains(q) == true
+    return if (lit) this.background(keyColour().copy(alpha = 0.13f)) else this
+}
+
+/** The padding every row shares, at least 44dp tall, and the 26dp icon square with 12dp after it. */
 @Composable
 private fun RowFrame(modifier: Modifier, leading: (@Composable () -> Unit)?, leadingSize: Dp, enabled: Boolean, content: @Composable () -> Unit) {
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp).alpha(if (enabled) 1f else 0.5f),
+        modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 10.dp).alpha(if (enabled) 1f else 0.5f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading?.let {
@@ -336,7 +355,7 @@ internal fun ToggleRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
-    leadingSize: Dp = 28.dp,
+    leadingSize: Dp = 26.dp,
     extra: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val source = remember { MutableInteractionSource() }
@@ -351,19 +370,19 @@ internal fun ToggleRow(
 }
 
 /**
- * The web's switch: 44 by 26, the key colour when on, a white knob that slides across on the
- * settle curve and widens a touch while held. It only draws; the row around it is the control.
+ * The switch: 38 by 22, the accent when on and a soft grey when off, a white knob that slides
+ * across easing out and widens a touch while held. It only draws; the row around it is the control.
  */
 @Composable
 internal fun WebSwitch(checked: Boolean, pressed: Boolean = false) {
     val still = still()
-    val track by animateColorAsState(if (checked) accentKey() else fillQuaternary(), if (still) snap() else tween(200), label = "switch track")
-    val x by animateDpAsState(if (checked) 21.dp else 3.dp, if (still) snap() else tween(250, easing = Settle), label = "switch knob")
-    val grow by animateFloatAsState(if (pressed && !still) 1.1f else 1f, tween(150), label = "switch press")
-    Box(Modifier.size(44.dp, 26.dp).clip(RoundedCornerShape(13.dp)).background(track)) {
+    val track by animateColorAsState(if (checked) accentKey() else Ink.controlHover.copy(alpha = Ink.controlHover.alpha * 1.6f), if (still) snap() else tween(Timing.CONTROL), label = "switch track")
+    val x by animateDpAsState(if (checked) 18.dp else 2.dp, if (still) snap() else tween(Timing.CONTROL + 20, easing = Timing.EaseOut), label = "switch knob")
+    val grow by animateFloatAsState(if (pressed && !still) 1.12f else 1f, tween(Timing.HOVER), label = "switch press")
+    Box(Modifier.size(38.dp, 22.dp).clip(RoundedCornerShape(11.dp)).background(track)) {
         Box(
-            Modifier.offset(x = x, y = 3.dp).size(20.dp).scale(grow, 1f)
-                .shadow(1.5.dp, CircleShape).background(Color.White, CircleShape),
+            Modifier.offset(x = x, y = 2.dp).size(18.dp).scale(grow, 1f)
+                .shadow(1.dp, CircleShape).background(Color.White, CircleShape),
         )
     }
 }
@@ -371,19 +390,19 @@ internal fun WebSwitch(checked: Boolean, pressed: Boolean = false) {
 /** An integration's coloured app-icon square, as the web's Glyph: 28dp, 9dp corners, the glyph in [ink]. */
 @Composable
 internal fun AppTile(colour: Color, content: @Composable BoxScope.() -> Unit) {
-    Box(Modifier.size(28.dp).clip(RoundedCornerShape(9.dp)).background(colour), contentAlignment = Alignment.Center, content = content)
+    Box(Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)).background(colour), contentAlignment = Alignment.Center, content = content)
 }
 
 /** An [AppTile] holding one icon. */
 @Composable
-internal fun IconTile(icon: ImageVector, colour: Color, ink: Color = Color.White, size: Dp = 16.dp) {
+internal fun IconTile(icon: ImageVector, colour: Color, ink: Color = Color.White, size: Dp = 15.dp) {
     AppTile(colour) { Icon(icon, null, Modifier.size(size), tint = ink) }
 }
 
 /** An [AppTile] holding a letter or two, as the web marks JioSaavn with its J. */
 @Composable
 internal fun LetterTile(text: String, colour: Color, ink: Color) {
-    AppTile(colour) { Text(text, color = ink, fontSize = 13.sp, lineHeight = 13.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1) }
+    AppTile(colour) { Text(text, color = ink, style = Type.calloutEmph.copy(lineHeight = 13.sp), maxLines = 1) }
 }
 
 /**
@@ -415,30 +434,30 @@ internal fun LiveDot() {
 // ---- Choices ---------------------------------------------------------------------------------
 
 /**
- * The web's segmented control: the choices in a grey pill, the picked one raised on its own
- * lighter pill. A radio group to the keyboard and to screen readers.
+ * A segmented control, as a Mac's: the choices side by side in a soft track with 8dp corners,
+ * the picked one raised on a lighter thumb. A radio group to the keyboard and to screen readers.
  */
 @Composable
 internal fun <T> Segmented(name: String, choices: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) {
     val still = still()
-    val raised = if (isDark()) Color(0xFF636366) else Color.White
+    val raised = if (isDark()) Color(0xFF5A5A5E) else Color.White
     Row(
-        Modifier.clip(CircleShape).background(fillQuaternary()).padding(3.dp).selectableGroup().semantics { contentDescription = name },
+        Modifier.clip(Radius.medium).background(fillQuaternary()).padding(2.dp).selectableGroup().semantics { contentDescription = name },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         choices.forEach { c ->
             val on = c == selected
             val source = remember { MutableInteractionSource() }
             val hovered by source.collectIsHoveredAsState()
-            val fill by animateColorAsState(if (on) raised else Color.Transparent, if (still) snap() else tween(200), label = "segment")
+            val fill by animateColorAsState(if (on) raised else if (hovered) Ink.hover else Color.Transparent, if (still) snap() else tween(Timing.CONTROL), label = "segment")
             val ink by animateColorAsState(
-                if (on || hovered) MaterialTheme.colorScheme.onSurface else inkSecondary(), if (still) snap() else tween(200), label = "segment ink",
+                if (on || hovered) MaterialTheme.colorScheme.onSurface else inkSecondary(), if (still) snap() else tween(Timing.CONTROL), label = "segment ink",
             )
             Text(
-                label(c), style = buttonStyle(14), color = ink, maxLines = 1, softWrap = false,
-                modifier = Modifier.shadow(if (on) 2.dp else 0.dp, CircleShape).clip(CircleShape).background(fill)
-                    .hoverable(source).selectable(on, source, FocusRing(CircleShape), role = Role.RadioButton) { onPick(c) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                label(c), style = if (on) Type.calloutEmph else Type.callout, color = ink, maxLines = 1, softWrap = false,
+                modifier = Modifier.shadow(if (on && !isDark()) 1.dp else 0.dp, Radius.small).clip(Radius.small).background(fill)
+                    .hoverable(source).selectable(on, source, FocusRing(Radius.small), role = Role.RadioButton) { onPick(c) }
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
             )
         }
     }
@@ -451,8 +470,9 @@ internal fun <T> SegmentedRow(title: String, detail: String? = null, choices: Li
 }
 
 /**
- * A row whose choice is the web's select: the picked one in a small grey field with a chevron,
- * the others in a menu under it. For a longer list than a segmented control holds.
+ * A row whose choice is a pop-up button, as a Mac's: the picked one in a small grey field with
+ * a chevron, the others in the app's own menu under it, each with its description where it has
+ * one. For a longer list than a segmented control holds.
  */
 @Composable
 internal fun <T> MenuRow(
@@ -469,27 +489,18 @@ internal fun <T> MenuRow(
     SettingRow(title, detail = detail, onClick = { onOpen?.invoke(); open = true }, role = Role.DropdownList) {
         Box {
             Row(
-                Modifier.clip(RoundedCornerShape(10.dp)).background(fillQuaternary()).padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                Modifier.height(28.dp).clip(Radius.small).background(fillQuaternary()).padding(start = 10.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     label(selected), style = valueStyle(), color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp),
                 )
-                Icon(Glyph.ChevronDown, null, Modifier.padding(start = 6.dp).size(18.dp), tint = inkTertiary())
+                Icon(Glyph.ChevronDown, null, Modifier.padding(start = 6.dp).size(14.dp), tint = inkSecondary())
             }
-            DropdownMenu(open, onDismissRequest = { open = false }, shape = RoundedCornerShape(12.dp)) {
+            if (open) WebMenu(MenuAnchor.BelowEnd, { open = false }, title) {
                 choices.forEach { c ->
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(label(c), style = valueStyle())
-                                summary?.invoke(c)?.let { Text(it, style = rowDetailStyle(), color = inkSecondary()) }
-                            }
-                        },
-                        leadingIcon = { Box(Modifier.size(18.dp)) { if (c == selected) Icon(Glyph.Check, null, Modifier.size(18.dp), tint = accentKey()) } },
-                        onClick = { open = false; onPick(c) },
-                    )
+                    WebMenuItem(label(c), checked = c == selected, detail = summary?.invoke(c)) { onPick(c) }
                 }
             }
         }
@@ -510,10 +521,10 @@ internal fun SliderRow(
     reset: (() -> Unit)? = null,
     onChange: (Float) -> Unit,
 ) {
-    Column(Modifier.hairline(TEXT_INSET).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 6.dp)) {
+    Column(Modifier.hairline(TEXT_INSET).searchLit(title, detail).fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 11.dp, bottom = 4.dp)) {
         SideBySide(
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(title, style = rowTitleStyle())
                     detail?.let { Text(it, style = rowDetailStyle(), color = inkSecondary()) }
                 }
@@ -539,11 +550,11 @@ internal fun WebSlider(value: Float, range: ClosedFloatingPointRange<Float>, nam
     Slider(
         value, onChange, valueRange = range, interactionSource = source,
         modifier = modifier.semantics { contentDescription = name },
-        thumb = { Box(Modifier.size(18.dp).shadow(2.dp, CircleShape).background(Color.White, CircleShape)) },
+        thumb = { Box(Modifier.size(16.dp).shadow(1.5.dp, CircleShape).background(Color.White, CircleShape).border(0.5.dp, Color.Black.copy(alpha = 0.08f), CircleShape)) },
         track = { state ->
             SliderDefaults.Track(
                 sliderState = state, colors = colours, thumbTrackGapSize = 0.dp, drawStopIndicator = null,
-                modifier = Modifier.padding(vertical = 0.dp).size(width = Dp.Unspecified, height = 4.dp),
+                modifier = Modifier.padding(vertical = 0.dp).size(width = Dp.Unspecified, height = 3.dp),
             )
         },
     )
@@ -566,18 +577,24 @@ internal fun WebField(
     error: Boolean = false,
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
+    var focused by remember { mutableStateOf(false) }
+    val ring = when {
+        error -> MaterialTheme.colorScheme.error
+        focused -> keyColour().copy(alpha = 0.75f)
+        else -> Color.Transparent
+    }
     BasicTextField(
         value, onChange, singleLine = true,
         textStyle = valueStyle().copy(color = ink),
         cursorBrush = SolidColor(ink),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
-        modifier = modifier.semantics { contentDescription = name },
+        modifier = modifier.semantics { contentDescription = name }.onFocusChanged { focused = it.isFocused },
         decorationBox = { field ->
             Box(
-                Modifier.clip(RoundedCornerShape(10.dp)).background(fillQuaternary())
-                    .then(if (error) Modifier.border(1.dp, MaterialTheme.colorScheme.error, RoundedCornerShape(10.dp)) else Modifier)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                Modifier.clip(Radius.small).background(fillQuaternary())
+                    .border(if (error) 1.dp else 1.5.dp, ring, Radius.small)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, style = valueStyle(), color = inkTertiary(), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -611,7 +628,7 @@ internal fun FieldRow(
 internal fun NoteRow(text: String, modifier: Modifier = Modifier, colour: Color = Color.Unspecified, inset: Dp = TEXT_INSET) {
     Text(
         text, style = rowDetailStyle().copy(lineHeight = 18.sp), color = if (colour == Color.Unspecified) inkSecondary() else colour,
-        modifier = modifier.hairline(inset).fillMaxWidth().padding(start = inset, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        modifier = modifier.hairline(inset).fillMaxWidth().padding(start = inset, end = 14.dp, top = 11.dp, bottom = 11.dp),
     )
 }
 
@@ -632,9 +649,9 @@ internal fun KeyPill(label: String, onClick: () -> Unit, modifier: Modifier = Mo
     val fill = if (hovered && enabled) androidx.compose.ui.graphics.lerp(key, Color.White, 0.08f) else key
     Text(
         label, style = buttonStyle(), color = inkOn(key), maxLines = 1, softWrap = false,
-        modifier = modifier.press(source).alpha(if (enabled) 1f else 0.45f).clip(CircleShape).background(fill)
-            .hoverable(source).clickable(source, FocusRing(CircleShape), enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+        modifier = modifier.press(source).alpha(if (enabled) 1f else 0.45f).clip(Radius.small).background(fill)
+            .hoverable(source).clickable(source, FocusRing(Radius.small), enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
     )
 }
 
@@ -645,10 +662,10 @@ internal fun QuietPill(label: String, onClick: () -> Unit, modifier: Modifier = 
     val hovered by source.collectIsHoveredAsState()
     Text(
         label, style = buttonStyle(), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false,
-        modifier = modifier.press(source).alpha(if (enabled) 1f else 0.45f).clip(CircleShape)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = if (hovered && enabled) 0.15f else 0.1f))
-            .hoverable(source).clickable(source, FocusRing(CircleShape), enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.press(source).alpha(if (enabled) 1f else 0.45f).clip(Radius.small)
+            .background(if (hovered && enabled) Ink.controlHover else Ink.control)
+            .hoverable(source).clickable(source, FocusRing(Radius.small), enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
     )
 }
 
@@ -659,9 +676,9 @@ internal fun RowAction(label: String, onClick: () -> Unit, enabled: Boolean = tr
     val hovered by source.collectIsHoveredAsState()
     Text(
         label, style = buttonStyle(12), color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false,
-        modifier = Modifier.press(source).alpha(if (enabled) 1f else 0.5f).clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = if (hovered && enabled) 0.16f else 0.1f))
-            .hoverable(source).clickable(source, FocusRing(RoundedCornerShape(12.dp)), enabled = enabled, role = Role.Button, onClick = onClick)
+        modifier = Modifier.press(source).alpha(if (enabled) 1f else 0.5f).clip(Radius.small)
+            .background(if (hovered && enabled) Ink.controlHover else Ink.control)
+            .hoverable(source).clickable(source, FocusRing(Radius.small), enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
@@ -672,11 +689,11 @@ internal fun SmallIconButton(icon: ImageVector, label: String, enabled: Boolean 
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     Box(
-        Modifier.size(30.dp).clip(CircleShape).background(if (hovered && enabled) fillQuaternary() else Color.Transparent)
+        Modifier.size(28.dp).clip(Radius.small).background(if (hovered && enabled) fillQuaternary() else Color.Transparent)
             .hoverable(source).clickable(source, FocusRing(CircleShape), enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, label, Modifier.size(20.dp), tint = if (enabled) inkSecondary() else inkTertiary().copy(alpha = 0.25f))
+        Icon(icon, label, Modifier.size(16.dp), tint = if (enabled) inkSecondary() else inkTertiary().copy(alpha = 0.25f))
     }
 }
 
@@ -684,7 +701,7 @@ internal fun SmallIconButton(icon: ImageVector, label: String, enabled: Boolean 
 @Composable
 internal fun ButtonsRow(modifier: Modifier = Modifier, inset: Dp = TEXT_INSET, content: @Composable RowScope.() -> Unit) {
     Row(
-        modifier.hairline(inset).fillMaxWidth().padding(start = inset, end = 16.dp, top = 12.dp, bottom = 14.dp),
+        modifier.hairline(inset).fillMaxWidth().padding(start = inset, end = 14.dp, top = 10.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = content,
     )
 }

@@ -36,6 +36,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.semantics.heading
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -77,7 +81,7 @@ import com.opentune.data.settings.ThemeMode
 import com.opentune.data.subsonic.Subsonic
 import kotlinx.coroutines.launch
 
-/** The groups of settings, in the bar at the top and down the page. */
+/** The groups of settings, down the list at the left (or across the top on a narrow window). */
 private enum class Group(val label: String, val colour: Color) {
     LOOK("Appearance", Color(0xFF8E5BD8)),
     PLAYBACK("Playback", Color(0xFF2FA84F)),
@@ -89,7 +93,7 @@ private enum class Group(val label: String, val colour: Color) {
     ABOUT("About", Color(0xFF636366)),
 }
 
-/** Each group's glyph, white on its colour, as the web player's settings list has them. */
+/** Each group's glyph, white on its colour, as a Mac's System Settings list has them. */
 private val Group.icon: androidx.compose.ui.graphics.vector.ImageVector get() = when (this) {
     Group.LOOK -> Glyph.Palette
     Group.PLAYBACK -> Glyph.Play
@@ -102,123 +106,203 @@ private val Group.icon: androidx.compose.ui.graphics.vector.ImageVector get() = 
 }
 
 /**
- * Settings, as the web player lays them out: on a wide window the list of groups stays at the
- * left while their cards scroll beside it, a click gliding to one; on a narrow one the groups are
- * a frosted bar of chips over the cards. Each group is a heading over a soft card of its rows.
+ * The words each group's rows are known by, for Settings' search: their names, what they're
+ * about and the words someone might look for them by. A group is found when its name or any of
+ * these holds what's typed.
  */
-@Composable
-internal fun SettingsPage() {
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val at by androidx.compose.runtime.remember { androidx.compose.runtime.derivedStateOf { (list.firstVisibleItemIndex - 1).coerceIn(0, Group.entries.lastIndex) } }
-    val top = LocalPageTop.current
-    val haze = dev.chrisbanes.haze.rememberHazeState()
-    val blur = !AppSettings.ui.collectAsState().value.reduceBlur
-    // Asked for from the account menu: the Accounts section.
-    val toAccounts by ChromeSettingsJump.accounts.collectAsState()
-    androidx.compose.runtime.LaunchedEffect(toAccounts) {
-        if (toAccounts) { ChromeSettingsJump.accounts.value = false; list.animateScrollToItem(Group.ACCOUNTS.ordinal + 1, 0) }
-    }
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 1020.dp
-        androidx.compose.foundation.lazy.LazyColumn(
-            state = list,
-            contentPadding = PaddingValues(top = top + (if (wide) 28.dp else GROUP_BAR + 24.dp), bottom = LocalPageBottom.current),
-            verticalArrangement = Arrangement.spacedBy(26.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.fillMaxSize().then(if (blur) Modifier.hazeSource(haze) else Modifier),
-        ) {
-            item { Column(Modifier.column(wide)) { Text("Settings", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold) } }
-            Group.entries.forEach { g ->
-                item(key = g) {
-                    Box(Modifier.column(wide)) {
-                        when (g) {
-                            Group.LOOK -> AppearanceSection()
-                            Group.PLAYBACK -> PlaybackSection()
-                            Group.SOURCES -> SourcesSection()
-                            Group.SOUND -> EqualizerSection()
-                            Group.LYRICS -> LyricsSection()
-                            Group.ACCOUNTS -> AccountSection { ConnectedRows() }
-                            Group.SERVER -> ServerSection()
-                            Group.ABOUT -> AboutSection()
-                        }
-                    }
-                }
-            }
-        }
-        if (wide) {
-            // The groups at the left of the frame, staying put while the cards scroll beside them.
-            Box(Modifier.fillMaxWidth().padding(top = top + 28.dp), contentAlignment = Alignment.TopCenter) {
-                Box(Modifier.padding(horizontal = 32.dp).widthIn(max = FRAME).fillMaxWidth()) {
-                    Column(Modifier.width(SIDE).padding(top = 64.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Group.entries.forEachIndexed { i, g ->
-                            SideGroup(g, at == i) { scope.launch { list.animateScrollToItem(i + 1, 0) } }
-                        }
-                    }
-                }
-            }
-        } else {
-            // The groups, frosted over the cards, each gliding to its card.
-            androidx.compose.runtime.CompositionLocalProvider(com.opentune.ui.components.LocalHazeState provides haze.takeIf { blur }) {
-                Box(
-                    Modifier.padding(top = top).fillMaxWidth().height(GROUP_BAR)
-                        .glass(androidx.compose.ui.graphics.RectangleShape, MaterialTheme.colorScheme.background.copy(alpha = 0.72f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Row(
-                        Modifier.column(false).horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Group.entries.forEachIndexed { i, g ->
-                            Segment(g.label, at == i) { scope.launch { list.animateScrollToItem(i + 1, 0) } }
-                        }
-                    }
-                }
-            }
-        }
-    }
+private val Group.keywords: String get() = when (this) {
+    Group.LOOK -> "theme system light dark mode pure black colour color from the song artwork accent font outfit serif monospace " +
+        "text weight bold blur effects glass frosted liquid smooth motion animation reduce artist signatures signature service " +
+        "now playing player background player opens tray keep playing window title bar renderer opengl direct3d window material mica acrylic"
+    Group.PLAYBACK -> "autoplay queue output device speakers headphones crossfade even out loudness normalization volume level " +
+        "bit-perfect lossless exclusive flac speed tempo sleep timer"
+    Group.SOURCES -> "audio sources youtube jiosaavn lossless add-ons addons flac manifest source quality nep tune bridge"
+    Group.SOUND -> "equalizer eq preset bands bass treble preamp balance sound"
+    Group.LYRICS -> "lyrics word-by-word synced karaoke sources lrclib lrc kugou netease musixmatch better lyrics simpmusic paxsenix youtube captions"
+    Group.ACCOUNTS -> "accounts integrations youtube music sign in sign out google discord rich presence application id listen button " +
+        "lead with the song last.fm lastfm scrobble scrobbling api key shared secret"
+    Group.SERVER -> "your music server subsonic navidrome gonic airsonic address user password connect disconnect"
+    Group.ABOUT -> "about version updates check for updates saved sign-ins keyring vault usage source code github community discord " +
+        "android phone tv web player build an add-on website donate privacy policy"
 }
 
-/** One group in the settings list: its glyph on a tile of its colour, its name; the one in view is lit. */
-@Composable
-private fun SideGroup(g: Group, current: Boolean, onClick: () -> Unit) {
-    // The group in view on a wash of the key colour, as the sidebar marks the page showing; a faint fill under the pointer.
-    val hover = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
-    val fill by androidx.compose.animation.animateColorAsState(
-        when { current -> selectedFill(); hovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f); else -> Color.Transparent },
-        androidx.compose.animation.core.tween(160), label = "sideGroup",
-    )
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(fill)
-            .hoverable(hover).clickable(interactionSource = hover, indication = null, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)).background(g.colour), contentAlignment = Alignment.Center) {
-            androidx.compose.material3.Icon(g.icon, null, Modifier.size(16.dp), tint = Color.White)
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(g.label, style = MaterialTheme.typography.titleMedium, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal)
-    }
-}
+private fun Group.matches(query: String) = query.isBlank() || label.lowercase().contains(query) || keywords.contains(query)
 
-/** How tall the bar of setting groups is, on a narrow window. */
-private val GROUP_BAR = 56.dp
+/** What's typed in Settings' search, lower-cased; the rows whose words hold it are lit. */
+internal val LocalSettingsQuery = androidx.compose.runtime.compositionLocalOf { "" }
 
-/** The list of groups beside the cards on a wide window, and the frame the two share. */
-private val SIDE = 204.dp
-private val FRAME = 204.dp + 48.dp + 680.dp
-
-/** The settings column: beside the list of groups on a wide window, centred in the page on a narrow one. */
-private fun Modifier.column(wide: Boolean): Modifier =
-    if (wide) this.padding(horizontal = 32.dp).widthIn(max = FRAME).fillMaxWidth().padding(start = SIDE + 48.dp)
-    else this.padding(horizontal = 32.dp).widthIn(max = 880.dp).fillMaxWidth()
+/** True inside a pane, whose title already names the group: the group's own heading is left out. */
+private val LocalInPane = androidx.compose.runtime.compositionLocalOf { false }
 
 /**
- * A group of settings as the web player draws one: its name above, its rows on a soft card
- * with hairlines between them, and an optional note under the card.
+ * Settings, laid out as a Mac's System Settings: on a wide window the groups in a list at the
+ * left under a search field, each with its glyph on a tile of its colour, and the chosen group's
+ * pane beside it, its sections inset cards of rows under clear headings. On a narrow window the
+ * groups are a row of choices over the pane. Typing in the search field lists the groups that
+ * hold what's typed and shows them all, the matching rows lit; picking a group clears it.
+ * [start] opens on a group by name and [startQuery] with a search, for pictures.
+ */
+@Composable
+internal fun SettingsPage(start: String? = null, startQuery: String = "") {
+    var picked by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(start ?: Group.LOOK.name) }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(startQuery) }
+    val group = Group.entries.firstOrNull { it.name == picked } ?: Group.LOOK
+    val q = query.trim().lowercase()
+    val found = remember(q) { Group.entries.filter { it.matches(q) } }
+    val top = LocalPageTop.current
+    val still = stillMotion()
+    // Asked for from the account menu: the Accounts pane.
+    val toAccounts by ChromeSettingsJump.accounts.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(toAccounts) {
+        if (toAccounts) { ChromeSettingsJump.accounts.value = false; query = ""; picked = Group.ACCOUNTS.name }
+    }
+    val pick: (Group) -> Unit = { picked = it.name; query = "" }
+    val pane = @Composable { modifier: Modifier, gutter: androidx.compose.ui.unit.Dp, padTop: androidx.compose.ui.unit.Dp ->
+        androidx.compose.animation.AnimatedContent(
+            if (q.isBlank()) group.name else "?$q",
+            transitionSpec = { androidx.compose.animation.fadeIn(Timing.spec(Timing.CONTROL, still)) togetherWith androidx.compose.animation.fadeOut(Timing.spec(90, still)) },
+            label = "settings pane", modifier = modifier,
+        ) { shown ->
+            val list = androidx.compose.foundation.lazy.rememberLazyListState()
+            androidx.compose.runtime.CompositionLocalProvider(LocalSettingsQuery provides q, LocalInPane provides true) {
+                androidx.compose.foundation.lazy.LazyColumn(
+                    state = list,
+                    contentPadding = PaddingValues(start = gutter, end = gutter, top = padTop, bottom = LocalPageBottom.current + 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    val groups = if (shown.startsWith("?")) found else listOf(group)
+                    if (groups.isEmpty()) item(key = "none") {
+                        PageEmpty(Glyph.SearchOff, "No results", "Nothing in Settings matches “${query.trim()}”.")
+                    }
+                    groups.forEachIndexed { i, g ->
+                        item(key = "head:$g") {
+                            Row(
+                                Modifier.widthIn(max = PANE).fillMaxWidth().padding(top = if (i == 0) 0.dp else 26.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                GroupTile(g, 30.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Text(g.label, style = Type.title1, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
+                            }
+                        }
+                        item(key = g) {
+                            Box(Modifier.widthIn(max = PANE).fillMaxWidth()) {
+                                when (g) {
+                                    Group.LOOK -> AppearanceSection()
+                                    Group.PLAYBACK -> PlaybackSection()
+                                    Group.SOURCES -> SourcesSection()
+                                    Group.SOUND -> EqualizerSection()
+                                    Group.LYRICS -> LyricsSection()
+                                    Group.ACCOUNTS -> AccountSection { ConnectedRows() }
+                                    Group.SERVER -> ServerSection()
+                                    Group.ABOUT -> AboutSection()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 760.dp
+        if (wide) {
+            Row(Modifier.fillMaxSize()) {
+                // The list of groups, which stays put while the pane beside it scrolls.
+                Column(Modifier.width(SIDE).fillMaxHeight().padding(top = top + 18.dp, start = 18.dp, end = 14.dp)) {
+                    Text("Settings", style = Type.largeTitle, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(start = 4.dp, bottom = 14.dp).semantics { heading() })
+                    PageSearchField(query, { query = it }, "Search settings", Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(12.dp))
+                    Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState()).selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        found.forEach { g -> SideGroup(g, current = q.isBlank() && g == group) { pick(g) } }
+                        if (found.isEmpty()) Text("No groups match", style = Type.callout, color = Ink.secondary, modifier = Modifier.padding(start = 8.dp, top = 6.dp))
+                    }
+                }
+                Box(Modifier.padding(top = top).width(1.dp).fillMaxHeight().background(Ink.hairline))
+                pane(Modifier.weight(1f).fillMaxHeight(), 32.dp, top + 26.dp)
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxWidth().padding(top = top + 16.dp, start = 24.dp, end = 24.dp)) {
+                    Text("Settings", style = Type.largeTitle, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
+                    PageSearchField(query, { query = it }, "Search settings", Modifier.padding(top = 12.dp).fillMaxWidth())
+                }
+                // The groups as a row of choices, sliding sideways when they don't fit.
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp).selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    found.forEach { g -> GroupChip(g, q.isBlank() && g == group) { pick(g) } }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Ink.hairline))
+                pane(Modifier.weight(1f).fillMaxWidth(), 24.dp, 20.dp)
+            }
+        }
+    }
+}
+
+/** A group's glyph, white on a rounded tile of its colour. */
+@Composable
+private fun GroupTile(g: Group, size: androidx.compose.ui.unit.Dp = 22.dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.27f)).background(g.colour), contentAlignment = Alignment.Center) {
+        Icon(g.icon, null, Modifier.size(size * 0.6f), tint = Color.White)
+    }
+}
+
+/** One group in the list: its tile and name, 32dp; the one showing on a soft neutral pill, a faint fill under the pointer. */
+@Composable
+private fun SideGroup(g: Group, current: Boolean, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val fill by androidx.compose.animation.animateColorAsState(
+        when { current -> Ink.selected; hovered -> Ink.hover; else -> Color.Transparent },
+        tween(Timing.HOVER), label = "sideGroup",
+    )
+    Row(
+        Modifier.fillMaxWidth().height(32.dp).clip(Radius.medium).background(fill)
+            .hoverable(hover).selectable(current, hover, FocusRing(Radius.medium), role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GroupTile(g)
+        Spacer(Modifier.width(10.dp))
+        Text(g.label, style = if (current) Type.bodyEmph else Type.body, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+    }
+}
+
+/** A group as a choice in the narrow window's row: its tile and name on a soft fill, the one showing on a stronger one. */
+@Composable
+private fun GroupChip(g: Group, current: Boolean, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val fill by androidx.compose.animation.animateColorAsState(
+        when { current -> Ink.selected; hovered -> Ink.controlHover; else -> Ink.control }, tween(Timing.HOVER), label = "group chip",
+    )
+    Row(
+        Modifier.height(30.dp).clip(Radius.medium).background(fill)
+            .hoverable(hover).selectable(current, hover, FocusRing(Radius.medium), role = Role.Tab, onClick = onClick)
+            .padding(start = 5.dp, end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GroupTile(g, 20.dp)
+        Spacer(Modifier.width(7.dp))
+        Text(g.label, style = if (current) Type.calloutEmph else Type.callout, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false)
+    }
+}
+
+/** The list of groups beside the pane on a wide window, and how wide the pane's column grows. */
+private val SIDE = 236.dp
+private val PANE = 720.dp
+
+/**
+ * A section of settings: its rows on an inset card with hairlines between them, and an optional
+ * note under the card. Inside a pane the group's title already heads it.
  */
 @Composable
 internal fun Section(title: String, footer: String? = null, content: @Composable () -> Unit) {
@@ -228,13 +312,13 @@ internal fun Section(title: String, footer: String? = null, content: @Composable
     }
 }
 
-/** A group with more than one card under its name, as the web's Appearance has Now Playing below the rest. */
+/** A group with more than one card, under its name (left out inside a pane, which names it already). */
 @Composable
 internal fun Sections(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        Text(
-            title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
+        if (!LocalInPane.current) Text(
+            title, style = Type.headline, color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp).semantics { heading() },
         )
         content()
     }
