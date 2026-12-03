@@ -65,8 +65,9 @@ class ReplayStoryLayoutTest {
                 ReplayStory(summary, ReplayRange.YEAR, onDismiss = {})
             }
         }
+        // Each page caught three seconds in, once its motion has settled.
         for (page in 0 until 7) {
-            compose.mainClock.advanceTimeBy(if (page == 0) 1_500 else 6_000)
+            compose.mainClock.advanceTimeBy(if (page == 0) 3_000 else 6_000)
             save("$device-$data-$page", topWindow() ?: compose.activity.window.decorView)
         }
     }
