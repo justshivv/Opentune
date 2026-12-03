@@ -17,6 +17,10 @@ object ArtistFaces {
 
     fun cached(name: String): String? = found[key(name)]?.url
 
+    /** Keeps [url] as [name]'s photo without looking it up: for pictures of the app made in tests. */
+    @androidx.annotation.VisibleForTesting
+    fun keep(name: String, url: String) { found[key(name)] = Optional(url) }
+
     /** [name]'s photo, looked up once; [artistId] is their YouTube Music id when a song gave it. */
     suspend fun photoFor(name: String, artistId: String?): String? {
         found[key(name)]?.let { return it.url }

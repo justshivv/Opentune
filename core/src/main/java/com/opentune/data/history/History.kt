@@ -216,7 +216,8 @@ object History {
             albumCount = window.mapNotNull { it.albumName?.takeIf { a -> a.isNotBlank() } }.distinct().size,
             topSongs = top({ it.videoId }, { p -> p.first().title to p.first().artist }, songOf = true),
             topArtists = top({ Wrapped.mainArtist(it.artist) }, { p -> Wrapped.mainArtist(p.first().artist) to "" }, songOf = true),
-            topAlbums = top({ it.albumName }, { p -> (p.first().albumName ?: "") to p.first().artist }, songOf = false),
+            // Each album keeps one of its songs, so its page can be found from it.
+            topAlbums = top({ it.albumName }, { p -> (p.first().albumName ?: "") to p.first().artist }, songOf = true),
             byHour = clock.let { c ->
                 val hours = LongArray(24)
                 window.forEach { r -> c.timeInMillis = r.playedAt; hours[c.get(java.util.Calendar.HOUR_OF_DAY)] += r.listenedMs }
