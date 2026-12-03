@@ -86,8 +86,8 @@ import kotlin.random.Random
 // ---- Type and motion ---------------------------------------------------------
 
 internal val Ease = CubicBezierEasing(0.2f, 0f, 0f, 1f)
-private val Overshoot = CubicBezierEasing(0.34f, 1.45f, 0.64f, 1f)
-private val Soft = Color.White.copy(alpha = 0.72f)
+internal val Overshoot = CubicBezierEasing(0.34f, 1.45f, 0.64f, 1f)
+internal val Soft = Color.White.copy(alpha = 0.72f)
 
 /** The story's type: the app's own sans, white, set tight. */
 internal fun type(size: TextUnit, weight: FontWeight = FontWeight.Bold, color: Color = Color.White) = TextStyle(
@@ -104,26 +104,26 @@ private val body = type(16.sp, FontWeight.Normal).copy(lineHeight = 22.sp)
 
 /** Milliseconds since the page came in, running on to [endMs]; at [endMs] at once with less motion. */
 @Composable
-private fun timeline(endMs: Int, still: Boolean): Float {
+internal fun timeline(endMs: Int, still: Boolean): Float {
     val a = remember { Animatable(if (still) endMs.toFloat() else 0f) }
     LaunchedEffect(Unit) { if (!still) a.animateTo(endMs.toFloat(), tween(endMs, easing = LinearEasing)) }
     return a.value
 }
 
 /** How far a step that starts at [startMs] and takes [lengthMs] has got at [t], eased. */
-private fun step(t: Float, startMs: Int, lengthMs: Int, easing: Easing = Ease): Float =
+internal fun step(t: Float, startMs: Int, lengthMs: Int, easing: Easing = Ease): Float =
     easing.transform(((t - startMs) / lengthMs).coerceIn(0f, 1f))
 
 /** A slow loop from 0 to 1 every [ms], for drifting and turning; still at [rest] with less motion. */
 @Composable
-private fun loop(ms: Int, still: Boolean, rest: Float = 0.1f, mode: RepeatMode = RepeatMode.Restart): Float {
+internal fun loop(ms: Int, still: Boolean, rest: Float = 0.1f, mode: RepeatMode = RepeatMode.Restart): Float {
     if (still) return rest
     val v by rememberInfiniteTransition(label = "loop").animateFloat(0f, 1f, infiniteRepeatable(tween(ms, easing = LinearEasing), mode), label = "t")
     return v
 }
 
 /** Fades up from a little below as [v] goes 0 to 1. */
-private fun Modifier.rise(v: Float) = graphicsLayer {
+internal fun Modifier.rise(v: Float) = graphicsLayer {
     alpha = v.coerceIn(0f, 1f)
     translationY = (1f - v) * 22.dp.toPx()
 }
@@ -163,7 +163,7 @@ private fun hourName(h: Int): String = when {
 }
 
 /** Small bright specks flung out from [center] and falling away as [p] goes 0 to 1. */
-private fun DrawScope.burst(center: Offset, radius: Float, p: Float, colors: List<Color>, seed: Int) {
+internal fun DrawScope.burst(center: Offset, radius: Float, p: Float, colors: List<Color>, seed: Int) {
     if (p <= 0f || p >= 1f) return
     val random = Random(seed)
     val out = 1f - (1f - p) * (1f - p) * (1f - p)
@@ -262,10 +262,9 @@ internal fun BoxScope.IntroSlide(s: Wrapped.Summary, period: WrappedPeriod, year
  * drifting slowly the other way from the one above it.
  */
 @Composable
-private fun CoverWall(covers: List<String>, still: Boolean, modifier: Modifier) {
+internal fun CoverWall(covers: List<String>, still: Boolean, modifier: Modifier, tile: androidx.compose.ui.unit.Dp = 84.dp) {
     val drift = loop(30_000, still, 0.5f, RepeatMode.Reverse)
-    val tile = 84.dp
-    val gap = 10.dp
+    val gap = tile * 0.12f
     // A band of rows, not a full page: its slanted edges show it's turned.
     val rows = 4
     val perRow = 9
@@ -275,15 +274,14 @@ private fun CoverWall(covers: List<String>, still: Boolean, modifier: Modifier) 
                 val way = if (row % 2 == 0) 1f else -1f
                 for (col in 0 until perRow) {
                     val url = covers[(col * 2 + row * 3) % covers.size]
-                    Artwork(
-                        hiRes(url),
+                    ArtTile(
+                        hiRes(url), "",
                         Modifier
                             .offset { IntOffset(((tile + gap) * col + (tile + gap) * 0.45f * row).roundToPx() - (tile + gap).roundToPx() * 2, ((tile + gap) * row).roundToPx()) }
                             .offset { IntOffset(((drift - 0.5f) * way * 70.dp.toPx()).roundToInt(), 0) }
                             .size(tile)
                             .shadow(10.dp, RoundedCornerShape(8.dp)),
                         RoundedCornerShape(8.dp),
-                        containerColor = Color.White.copy(alpha = 0.08f),
                     )
                 }
             }
@@ -329,10 +327,49 @@ internal fun BoxScope.MinutesSlide(s: Wrapped.Summary, period: WrappedPeriod, lo
     }
     val hours = s.minutes / 60
     val v = step(t, 2_300, 700)
-    when {
-        hours >= 48 -> Line(Tr.f("That's {0} hours, about {1} days.", "%,d".format(hours), hours / 24), "%,d".format(hours), Modifier.align(Alignment.BottomStart).rise(v))
-        hours >= 2 -> Line(Tr.f("That's about {0} hours.", hours), "$hours", Modifier.align(Alignment.BottomStart).rise(v))
-        else -> Line(Tr.t("A good start."), "", Modifier.align(Alignment.BottomStart).rise(v))
+    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
+        // The months, when there's more than one to compare.
+        if (period != WrappedPeriod.MONTH && s.months.count { it.second > 0 } >= 2) {
+            MonthBars(s.months, look, step(t, 1_600, 900), Modifier.fillMaxWidth().rise(step(t, 1_500, 700)))
+            Spacer(Modifier.height(18.dp))
+        }
+        when {
+            hours >= 48 -> Line(Tr.f("That's {0} hours, about {1} days.", "%,d".format(hours), hours / 24), "%,d".format(hours), Modifier.rise(v))
+            hours >= 2 -> Line(Tr.f("That's about {0} hours.", hours), "$hours", Modifier.rise(v))
+            else -> Line(Tr.t("A good start."), "", Modifier.rise(v))
+        }
+    }
+}
+
+/** Minutes in each of the last twelve months as rounded bars, the busiest white, growing in as [grow] goes 0 to 1. */
+@Composable
+private fun MonthBars(months: List<Pair<String, Long>>, look: Palette, grow: Float, modifier: Modifier) {
+    val top = (months.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(1L)
+    val peak = months.indexOfFirst { it.second == top }
+    Column(modifier) {
+        Text("Month by month", style = type(14.sp, FontWeight.SemiBold, Soft))
+        Spacer(Modifier.height(10.dp))
+        Canvas(Modifier.fillMaxWidth().height(64.dp)) {
+            val gap = 6.dp.toPx()
+            val bw = (size.width - gap * (months.size - 1)) / months.size
+            val r = minOf(bw / 2f, 4.dp.toPx())
+            months.forEachIndexed { i, (_, m) ->
+                val f = m.toFloat() / top
+                val h = maxOf(size.height * f * grow, r * 2)
+                val color = when {
+                    i == peak -> Color.White
+                    m > 0 -> look.accent.copy(alpha = 0.35f + 0.45f * f)
+                    else -> Color.White.copy(alpha = 0.12f)
+                }
+                drawRoundRect(color, Offset(i * (bw + gap), size.height - h), Size(bw, h), androidx.compose.ui.geometry.CornerRadius(r))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            months.forEach { (name, _) ->
+                Text(name.take(1), Modifier.weight(1f), style = type(11.sp, FontWeight.Medium, Color.White.copy(alpha = 0.55f)).copy(textAlign = TextAlign.Center), maxLines = 1)
+            }
+        }
     }
 }
 
@@ -419,8 +456,10 @@ private fun gridStart(period: WrappedPeriod, since: Long, now: Long, day: Long):
 internal fun BoxScope.ClockSlide(s: Wrapped.Summary, look: Palette, still: Boolean) {
     val t = timeline(3_000, still)
     val max = (s.hours.maxOrNull() ?: 0L).coerceAtLeast(1L).toFloat()
-    Heading("You listened most around", t, Modifier.align(Alignment.TopStart))
-    Box(Modifier.align(Alignment.TopCenter).padding(top = 64.dp).fillMaxWidth(0.74f).aspectRatio(1f), contentAlignment = Alignment.Center) {
+    Column(Modifier.fillMaxSize()) {
+    Heading("You listened most around", t)
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(minOf(maxWidth * 0.82f, maxHeight * 0.92f)), contentAlignment = Alignment.Center) {
         val sweep = step(t, 250, 1_400, LinearEasing)
         val lit = step(t, 1_600, 500)
         Canvas(Modifier.fillMaxSize()) {
@@ -444,10 +483,12 @@ internal fun BoxScope.ClockSlide(s: Wrapped.Summary, look: Palette, still: Boole
         }
         Text(hourName(s.clockHour), style = type(30.sp, FontWeight.SemiBold), modifier = Modifier.rise(lit))
     }
-    Column(Modifier.align(Alignment.BottomStart).rise(step(t, 1_800, 700))) {
+    }
+    Column(Modifier.padding(top = 12.dp).rise(step(t, 1_800, 700))) {
         Text(s.clock.title, style = type(44.sp, FontWeight.Bold, look.accent))
         Spacer(Modifier.height(4.dp))
         Text(s.clock.line, style = body.copy(color = Soft))
+    }
     }
 }
 
@@ -457,7 +498,7 @@ internal fun BoxScope.ClockSlide(s: Wrapped.Summary, look: Palette, still: Boole
 internal fun BoxScope.GenresSlide(s: Wrapped.Summary, look: Palette, still: Boolean) {
     val t = timeline(3_200, still)
     Heading("The genres you played most", t, Modifier.align(Alignment.TopStart))
-    Column(Modifier.align(Alignment.TopStart).padding(top = 76.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.align(Alignment.CenterStart).offset(y = (-24).dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         s.genres.take(5).forEachIndexed { i, (genre, _) ->
             val v = step(t, 350 + i * 320, 700)
             Row(
@@ -487,46 +528,50 @@ internal fun BoxScope.TopArtistSlide(s: Wrapped.Summary, look: Palette, still: B
     val reveal = 500 + teasers.size * 850
     val t = timeline(reveal + 2_400, still)
     val orbit = loop(16_000, still)
-    Heading("The artist you played most", t, Modifier.align(Alignment.TopStart))
-    teasers.forEachIndexed { i, (rank, e) ->
-        val at = 500 + i * 850
-        val a = step(t, at, 250) * (1f - step(t, at + 600, 250))
-        if (a > 0f) {
-            Text(
-                "#$rank  ${e.title}",
-                style = type(24.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.8f)), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.Center).offset(y = (-40).dp).graphicsLayer { alpha = a; translationX = (1f - a) * 12.dp.toPx() * if (t > at + 600) -1 else 1 },
-            )
-        }
-    }
-    val photo = step(t, reveal, 800, Overshoot)
-    val ring = step(t, reveal + 150, 1_100)
-    Box(Modifier.align(Alignment.Center).offset(y = (-36).dp).fillMaxWidth(0.66f).aspectRatio(1f), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = 1.5.dp.toPx()
-            val r = size.minDimension / 2f - w
-            if (ring > 0f) {
-                drawArc(Color.White.copy(alpha = 0.5f), orbit * 360f - 90f, 300f * ring, false, Offset(center.x - r, center.y - r), Size(r * 2, r * 2), style = Stroke(w, cap = StrokeCap.Round))
-                val r2 = r * 0.93f
-                drawArc(look.accent.copy(alpha = 0.6f), -orbit * 540f + 40f, 120f * ring, false, Offset(center.x - r2, center.y - r2), Size(r2 * 2, r2 * 2), style = Stroke(w, cap = StrokeCap.Round))
+    Column(Modifier.fillMaxSize()) {
+        Heading("The artist you played most", t)
+        // The photo takes the room between the heading and the name, as large as it fits.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val side = minOf(maxWidth * 0.8f, maxHeight * 0.9f)
+            teasers.forEachIndexed { i, (rank, e) ->
+                val at = 500 + i * 850
+                val a = step(t, at, 250) * (1f - step(t, at + 600, 250))
+                if (a > 0f) {
+                    Text(
+                        "#$rank  ${e.title}",
+                        style = type(24.sp, FontWeight.SemiBold, Color.White.copy(alpha = 0.8f)), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.graphicsLayer { alpha = a; translationX = (1f - a) * 12.dp.toPx() * if (t > at + 600) -1 else 1 },
+                    )
+                }
+            }
+            val photo = step(t, reveal, 800, Overshoot)
+            val ring = step(t, reveal + 150, 1_100)
+            Box(Modifier.size(side), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val w = 1.5.dp.toPx()
+                    val r = size.minDimension / 2f - w
+                    if (ring > 0f) {
+                        drawArc(Color.White.copy(alpha = 0.5f), orbit * 360f - 90f, 300f * ring, false, Offset(center.x - r, center.y - r), Size(r * 2, r * 2), style = Stroke(w, cap = StrokeCap.Round))
+                        val r2 = r * 0.93f
+                        drawArc(look.accent.copy(alpha = 0.6f), -orbit * 540f + 40f, 120f * ring, false, Offset(center.x - r2, center.y - r2), Size(r2 * 2, r2 * 2), style = Stroke(w, cap = StrokeCap.Round))
+                    }
+                }
+                ArtTile(
+                    hiRes(top.thumbnailUrl), top.title,
+                    Modifier.fillMaxSize(0.84f).graphicsLayer {
+                        alpha = step(t, reveal, 300)
+                        val k = 0.6f + 0.4f * photo
+                        scaleX = k
+                        scaleY = k
+                    },
+                    CircleShape,
+                )
+                Canvas(Modifier.fillMaxSize()) {
+                    burst(Offset(center.x, size.height * 0.82f), size.minDimension * 0.6f, (t - reveal - 250f) / 1_500f, listOf(look.accent, Color.White, look.glow), 11)
+                }
             }
         }
-        Artwork(
-            hiRes(top.thumbnailUrl),
-            Modifier.fillMaxSize(0.84f).graphicsLayer {
-                alpha = step(t, reveal, 300)
-                val k = 0.6f + 0.4f * photo
-                scaleX = k
-                scaleY = k
-            },
-            CircleShape,
-            containerColor = Color.White.copy(alpha = 0.1f),
-        )
-        Canvas(Modifier.fillMaxSize()) {
-            burst(Offset(center.x, size.height * 0.82f), size.minDimension * 0.6f, (t - reveal - 250f) / 1_500f, listOf(look.accent, Color.White, look.glow), 11)
-        }
-    }
-    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
+        Spacer(Modifier.height(12.dp))
         Text(top.title, style = type(42.sp, FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.rise(step(t, reveal + 500, 700)))
         Spacer(Modifier.height(4.dp))
         Text(
@@ -567,11 +612,10 @@ private fun RankList(items: List<Rank>, firstRank: Int, round: Boolean, look: Pa
                     style = type(if (lead) 34.sp else 24.sp, FontWeight.SemiBold, if (lead) look.accent else Color.White),
                     modifier = Modifier.width(40.dp),
                 )
-                Artwork(
-                    hiRes(item.image),
+                ArtTile(
+                    hiRes(item.image), item.title,
                     Modifier.size(if (lead) 80.dp else 58.dp).shadow(if (round) 0.dp else 8.dp, if (round) CircleShape else RoundedCornerShape(6.dp)),
                     if (round) CircleShape else RoundedCornerShape(6.dp),
-                    containerColor = Color.White.copy(alpha = 0.1f),
                 )
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
@@ -594,55 +638,59 @@ internal fun BoxScope.TopSongSlide(s: Wrapped.Summary, look: Palette, still: Boo
     val t = timeline(flipAt + 2_200, still)
     val wobble = loop(1_100, still || t >= flipAt, 0f)
     val orbit = loop(20_000, still)
-    Heading("The song you played most", t, Modifier.align(Alignment.TopStart))
     val flip = step(t, flipAt, 750)
     val after = step(t, flipAt + 400, 1_000)
-    Box(Modifier.align(Alignment.TopCenter).padding(top = 56.dp).fillMaxWidth(0.86f).aspectRatio(1f), contentAlignment = Alignment.Center) {
-        // A glow and two thin rings once the cover's shown.
-        Canvas(Modifier.fillMaxSize()) {
-            if (after <= 0f) return@Canvas
-            drawCircle(Brush.radialGradient(listOf(look.accent.copy(alpha = 0.32f * after), Color.Transparent), center, size.minDimension * 0.55f), size.minDimension * 0.55f, center)
-            val w = 1.5.dp.toPx()
-            listOf(0.47f to 1f, 0.5f to -0.7f).forEachIndexed { i, (f, speed) ->
-                val r = size.minDimension * f * (0.92f + 0.08f * after)
-                drawArc(look.accent.copy(alpha = 0.5f * after), orbit * 360f * speed + i * 160f, if (i == 0) 250f else 150f, false, Offset(center.x - r, center.y - r), Size(r * 2, r * 2), style = Stroke(w, cap = StrokeCap.Round))
-            }
-        }
-        val angle = 180f * flip
-        Box(
-            Modifier.fillMaxSize(0.72f).graphicsLayer {
-                rotationY = angle
-                cameraDistance = 14f * density
-                rotationZ = if (t < flipAt) sin(wobble * 2f * PI.toFloat()) * 5f else 0f
-                val k = if (t < flipAt) 1f + 0.03f * sin(wobble * 4f * PI.toFloat()) else 1f
-                scaleX = k
-                scaleY = k
-                alpha = step(t, 150, 450)
-            },
-        ) {
-            if (angle < 90f) {
+    Column(Modifier.fillMaxSize()) {
+        Heading("The song you played most", t)
+        // The card, then the cover, as large as the room between the heading and the title allows.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val side = minOf(maxWidth, maxHeight * 0.96f)
+            Box(Modifier.size(side), contentAlignment = Alignment.Center) {
+                // A glow and two thin rings once the cover's shown.
+                Canvas(Modifier.fillMaxSize()) {
+                    if (after <= 0f) return@Canvas
+                    drawCircle(Brush.radialGradient(listOf(look.accent.copy(alpha = 0.32f * after), Color.Transparent), center, size.minDimension * 0.55f), size.minDimension * 0.55f, center)
+                    val w = 1.5.dp.toPx()
+                    listOf(0.47f to 1f, 0.5f to -0.7f).forEachIndexed { i, (f, speed) ->
+                        val r = size.minDimension * f * (0.92f + 0.08f * after)
+                        drawArc(look.accent.copy(alpha = 0.5f * after), orbit * 360f * speed + i * 160f, if (i == 0) 250f else 150f, false, Offset(center.x - r, center.y - r), Size(r * 2, r * 2), style = Stroke(w, cap = StrokeCap.Round))
+                    }
+                }
+                val angle = 180f * flip
                 Box(
-                    Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)).border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center,
-                ) { Text("?", style = type(84.sp, FontWeight.Bold, Color.White.copy(alpha = 0.85f))) }
-            } else {
-                Artwork(
-                    hiRes(song.thumbnailUrl),
-                    Modifier.fillMaxSize().graphicsLayer { rotationY = 180f }.shadow(24.dp, RoundedCornerShape(10.dp)),
-                    RoundedCornerShape(10.dp),
-                    containerColor = Color.White.copy(alpha = 0.1f),
-                )
+                    Modifier.fillMaxSize(0.82f).graphicsLayer {
+                        rotationY = angle
+                        cameraDistance = 14f * density
+                        rotationZ = if (t < flipAt) sin(wobble * 2f * PI.toFloat()) * 5f else 0f
+                        val k = if (t < flipAt) 1f + 0.03f * sin(wobble * 4f * PI.toFloat()) else 1f
+                        scaleX = k
+                        scaleY = k
+                        alpha = step(t, 150, 450)
+                    },
+                ) {
+                    if (angle < 90f) {
+                        Box(
+                            Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.14f)).border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) { Text("?", style = type(84.sp, FontWeight.Bold, Color.White.copy(alpha = 0.85f))) }
+                    } else {
+                        ArtTile(
+                            hiRes(song.thumbnailUrl), song.title,
+                            Modifier.fillMaxSize().graphicsLayer { rotationY = 180f }.shadow(24.dp, RoundedCornerShape(10.dp)),
+                            RoundedCornerShape(10.dp),
+                        )
+                    }
+                }
             }
         }
-    }
-    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()) {
+        Spacer(Modifier.height(12.dp))
         Text(song.title, style = type(36.sp, FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.rise(step(t, flipAt + 500, 700)))
         Spacer(Modifier.height(4.dp))
         Text(song.subtitle, style = type(17.sp, FontWeight.Medium, look.accent), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.rise(step(t, flipAt + 700, 700)))
         Spacer(Modifier.height(4.dp))
         Text(
             if (song.plays == 1) Tr.t("Played once") else Tr.f("Played {0} times", song.plays),
-            style = type(15.sp, FontWeight.Medium),
+            style = type(15.sp, FontWeight.Medium, Soft),
             modifier = Modifier.rise(step(t, flipAt + 900, 700)),
         )
     }
@@ -669,7 +717,7 @@ internal fun BoxScope.AlbumsSlide(s: Wrapped.Summary, look: Palette, still: Bool
 @Composable
 internal fun BoxScope.SummarySlide(title: String, s: Wrapped.Summary, look: Palette, still: Boolean, onPlay: () -> Unit, onShuffle: () -> Unit, onShare: () -> Unit, onAgain: () -> Unit) {
     val t = timeline(1_600, still)
-    Column(Modifier.align(Alignment.TopStart).fillMaxWidth()) {
+    Column(Modifier.align(Alignment.Center).offset(y = (-20).dp).fillMaxWidth()) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -680,7 +728,7 @@ internal fun BoxScope.SummarySlide(title: String, s: Wrapped.Summary, look: Pale
                 .padding(22.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Artwork(hiRes(s.topArtists.firstOrNull()?.thumbnailUrl ?: s.covers.firstOrNull()), Modifier.size(64.dp), CircleShape, containerColor = Color.White.copy(alpha = 0.1f))
+                ArtTile(hiRes(s.topArtists.firstOrNull()?.thumbnailUrl ?: s.covers.firstOrNull()), s.topArtists.firstOrNull()?.title ?: title, Modifier.size(64.dp), CircleShape)
                 Spacer(Modifier.width(14.dp))
                 Text(Tr.f("Your {0} Wrapped", title), style = type(28.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

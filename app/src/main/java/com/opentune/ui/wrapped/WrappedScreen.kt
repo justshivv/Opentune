@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -389,7 +391,7 @@ fun WrappedScreen(
                 drawLayer(picture)
             },
         ) {
-            Wash(top, glow, bottom, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().wash(top, glow, bottom))
             if (s == null) {
                 Gathering(still, Modifier.fillMaxSize())
             } else {
@@ -431,35 +433,20 @@ fun WrappedScreen(
                     },
                 )
             }
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onBack)
-                    .semantics { role = Role.Button; contentDescription = "Close" },
-                contentAlignment = Alignment.Center,
-            ) { Icon(ImageVector.vectorResource(AppIcons.Close), null, tint = Color.White, modifier = Modifier.size(24.dp)) }
+            StoryClose(onBack)
         }
         StoryBar(slides.size.coerceAtLeast(1), index, { if (s == null) 0f else progress }, Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 46.dp))
         if (s != null) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 16.dp, bottom = 16.dp)
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .clickable {
-                        scope.launch {
-                            val bitmap = runCatching { picture.toImageBitmap().asAndroidBitmap() }
-                                .onFailure { com.opentune.data.DebugLog.w("Wrapped", "couldn't take the page", it) }.getOrNull()
-                            com.opentune.ui.share.ShareCard.sendImage(context, bitmap, "NepTune-Wrapped.png", null, "Wrapped")
-                        }
+            StoryShareButton(
+                onClick = {
+                    scope.launch {
+                        val bitmap = runCatching { picture.toImageBitmap().asAndroidBitmap() }
+                            .onFailure { com.opentune.data.DebugLog.w("Wrapped", "couldn't take the page", it) }.getOrNull()
+                        com.opentune.ui.share.ShareCard.sendImage(context, bitmap, "NepTune-Wrapped.png", null, "Wrapped")
                     }
-                    .semantics { role = Role.Button; contentDescription = "Share this page" },
-                contentAlignment = Alignment.Center,
-            ) { Icon(ImageVector.vectorResource(AppIcons.IosShare), null, tint = Color.White, modifier = Modifier.size(22.dp)) }
+                },
+                modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp),
+            )
         }
     }
 }
@@ -482,16 +469,6 @@ private fun periodStart(period: WrappedPeriod, now: Long): Long = when (period) 
 
 // ---- Story chrome ------------------------------------------------------------
 
-/** The page's wash: dark at the foot, its colour at the head, with a soft light up and to the right. */
-@Composable
-private fun Wash(top: Color, glow: Color, bottom: Color, modifier: Modifier) {
-    Canvas(modifier) {
-        drawRect(Brush.verticalGradient(0f to top, 0.55f to androidx.compose.ui.graphics.lerp(top, bottom, 0.55f), 1f to bottom))
-        drawRect(Brush.radialGradient(listOf(glow.copy(alpha = 0.75f), glow.copy(alpha = 0f)), Offset(size.width * 0.78f, size.height * 0.3f), size.width * 0.95f))
-        drawRect(Brush.radialGradient(listOf(glow.copy(alpha = 0.35f), glow.copy(alpha = 0f)), Offset(size.width * 0.1f, size.height * 0.82f), size.width * 0.8f))
-    }
-}
-
 /** While the year is being summed up: a ring of arcs turning, and what's happening. */
 @Composable
 private fun Gathering(still: Boolean, modifier: Modifier) {
@@ -512,22 +489,6 @@ private fun Gathering(still: Boolean, modifier: Modifier) {
         }
         Spacer(Modifier.height(28.dp))
         Text("Gathering your year…", style = type(18.sp, FontWeight.SemiBold))
-    }
-}
-
-/** "Wrapped 26" at the left and the NepTune mark and name at the right, on every page and every shared picture. */
-@Composable
-private fun NameRow(label: String, modifier: Modifier) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = type(14.sp, FontWeight.SemiBold), modifier = Modifier.weight(1f))
-        val mark = remember { markPath() }
-        Canvas(Modifier.size(width = 20.dp, height = 15.dp)) {
-            // The mark's own box in the icon's 108-unit square: 27.8 to 80.3 across, 34.9 to 73.1 down.
-            val k = size.height / (73.1f - 34.9f)
-            translate(-27.8f * k, -34.9f * k) { scale(k, k, Offset.Zero) { drawPath(mark, Color.White) } }
-        }
-        Spacer(Modifier.width(6.dp))
-        Text("NepTune", style = type(14.sp, FontWeight.SemiBold))
     }
 }
 
@@ -566,58 +527,63 @@ private fun MusicButton(offer: Boolean, on: Boolean, onToggle: () -> Unit, onOff
     }
 }
 
+/**
+ * A card that opens the Wrapped story: a dark wash in the colour of your covers, a tilted
+ * wall of them at the right, the title, a line, and a white Watch pill. Drawn still: a card
+ * in a list shouldn't move under the reader.
+ */
 @Composable
-private fun StoryBar(count: Int, index: Int, progress: () -> Float, modifier: Modifier) {
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        repeat(count) { i ->
-            Box(
-                Modifier.weight(1f).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f))
-                    .drawWithContent {
-                        val f = when {
-                            i < index -> 1f
-                            i == index -> progress()
-                            else -> 0f
-                        }
-                        if (f > 0f) drawRect(Color.White, size = Size(size.width * f, size.height))
-                    },
-            )
-        }
-    }
-}
-
-/** A card that opens the Wrapped story: a dark wash with a tilted wall of tiles, and the title. */
-@Composable
-fun WrappedBanner(heading: String, line: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val look = remember { paletteFor(null, Slide.INTRO.hue) }
+fun WrappedBanner(heading: String, line: String, onClick: () -> Unit, modifier: Modifier = Modifier, covers: List<String> = emptyList()) {
+    val seed = com.opentune.ui.theme.rememberArtworkSeed(covers.firstOrNull())
+    val look = remember(seed) { paletteFor(seed, Slide.INTRO.hue) }
     Box(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(Brush.linearGradient(listOf(look.glow, look.bottom)))
+            .height(184.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .wash(look.glow, look.top, look.bottom)
             .clickable(onClick = onClick)
             .semantics { role = Role.Button },
     ) {
-        // Drawn still: a card in a list shouldn't move under the reader.
-        Canvas(Modifier.matchParentSize()) {
-            val side = size.height * 0.34f
-            val gap = side * 0.16f
-            rotate(-14f, Offset(size.width * 0.85f, size.height * 0.5f)) {
-                for (row in -2..2) for (col in -2..2) {
-                    val x = size.width * 0.85f + col * (side + gap) + row * side * 0.4f - side / 2
-                    val y = size.height * 0.5f + row * (side + gap) - side / 2
-                    drawRoundRect(look.accent.copy(alpha = 0.10f + 0.06f * ((row + col + 4) % 3)), Offset(x, y), Size(side, side), androidx.compose.ui.geometry.CornerRadius(side * 0.12f))
+        if (covers.isNotEmpty()) {
+            // The wall, turned, its tiles running off the card's right and bottom edges.
+            Box(
+                Modifier.align(Alignment.CenterEnd).offset(x = 70.dp).size(width = 300.dp, height = 300.dp)
+                    .graphicsLayer { rotationZ = -14f },
+            ) {
+                val tile = 58.dp
+                val gap = 8.dp
+                for (row in 0 until 5) for (col in 0 until 5) {
+                    val url = covers[(row * 3 + col * 2) % covers.size]
+                    ArtTile(
+                        hiRes(url), "",
+                        Modifier.offset((tile + gap) * col + (tile + gap) * 0.4f * row - 20.dp, (tile + gap) * row - 10.dp).size(tile),
+                        RoundedCornerShape(8.dp),
+                    )
                 }
             }
+            // The wall fades out behind the words.
+            Box(
+                Modifier.matchParentSize().background(
+                    Brush.horizontalGradient(0f to look.bottom, 0.45f to look.bottom.copy(alpha = 0.92f), 0.72f to look.bottom.copy(alpha = 0.25f), 1f to Color.Transparent),
+                ),
+            )
         }
-        Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(heading, style = type(24.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.fillMaxHeight().padding(22.dp).widthIn(max = 230.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Column {
+                Text("Wrapped", style = type(12.sp, FontWeight.SemiBold, look.accent).copy(letterSpacing = 1.4.sp))
                 Spacer(Modifier.height(6.dp))
-                Text(line, style = type(14.sp, FontWeight.Normal, Color.White.copy(alpha = 0.75f)).copy(lineHeight = 19.sp), maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 240.dp))
+                Text(heading, style = type(26.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                Text(line, style = type(14.sp, FontWeight.Normal, Color.White.copy(alpha = 0.75f)).copy(lineHeight = 19.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.width(12.dp))
-            Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                Icon(ImageVector.vectorResource(AppIcons.ArrowForward), null, tint = look.bottom, modifier = Modifier.size(22.dp))
+            Row(
+                Modifier.clip(CircleShape).background(Color.White).padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(ImageVector.vectorResource(AppIcons.PlayArrow), null, tint = look.bottom, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Watch", style = type(14.sp, FontWeight.SemiBold, look.bottom))
             }
         }
     }
