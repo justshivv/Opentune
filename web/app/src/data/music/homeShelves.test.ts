@@ -1,12 +1,23 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { YTMusic } from 'youtubei.js';
 import { mapHome } from './mappers';
 import { tidyHomeResponse } from './homeShelves';
 
-const fixture = () =>
-  JSON.parse(readFileSync(fileURLToPath(new URL('../../../../fixtures/innertube/browse-home.json', import.meta.url)), 'utf8'));
+// A Home page in YouTube Music's own shape, cut down to what YouTube.js and mapHome read. (The
+// captured fixtures are kept out of git, so this test carries its own.)
+const playlist = (n: number) => ({ musicTwoRowItemRenderer: {
+  title: { runs: [{ text: `Mix ${n}` }] },
+  subtitle: { runs: [{ text: 'Artist' }] },
+  thumbnailRenderer: { musicThumbnailRenderer: { thumbnail: { thumbnails: [{ url: `https://i.example.test/${n}=w226-h226`, width: 226, height: 226 }] } } },
+  navigationEndpoint: { browseEndpoint: { browseId: `VLPL${n}`, browseEndpointContextSupportedConfigs: {
+    browseEndpointContextMusicConfig: { pageType: 'MUSIC_PAGE_TYPE_PLAYLIST' } } } },
+} });
+const carousel = (title: string, from: number) => ({ musicCarouselShelfRenderer: {
+  header: { musicCarouselShelfBasicHeaderRenderer: { title: { runs: [{ text: title }] } } },
+  contents: [0, 1, 2, 3].map((i) => playlist(from + i)),
+} });
+const fixture = () => ({ contents: { singleColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { selected: true, content: {
+  sectionListRenderer: { contents: [carousel('Mixed for you', 0), carousel('Trending', 10)] } } } }] } } });
 const actions = { session: { context: { client: {} } } } as never;
 const sections = (data: any) => data.contents.singleColumnBrowseResultsRenderer.tabs[0].tabRenderer.content.sectionListRenderer.contents;
 
