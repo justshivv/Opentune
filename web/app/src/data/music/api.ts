@@ -1,7 +1,8 @@
-import type { YTMusic, YTNodes } from 'youtubei.js/web';
+import { YTMusic, type YTNodes } from 'youtubei.js/web';
 import type { Candidate } from '@/playback/queue/builder';
 import { getInnertube, getMusicClient, getSignedInnertube } from '@/playback/youtube/innertube';
 import { isExactArtistMatch, normalizedArtistName } from '@/lib/artistCredits';
+import { tidyHomeResponse } from './homeShelves';
 import { isConnectPlaylistTitle, LIBRARY_SECTIONS, LIKED_MUSIC_PLAYLIST, type LibrarySection } from './library';
 import {
   mapAlbum,
@@ -60,9 +61,23 @@ function homePage(feed: YTMusic.HomeFeed): Paged<Shelf[]> {
   };
 }
 
+/**
+ * Home, as yt.music.getHomeFeed() reads it, but with each response tidied first (homeShelves.ts):
+ * one shelf YouTube.js doesn't know would otherwise fail the whole page. The feed's own requests
+ * for more pages go through the same tidying.
+ */
 export async function fetchHome(): Promise<Paged<Shelf[]>> {
   const yt = await getMusicClient();
-  return homePage(await yt.music.getHomeFeed());
+  const actions = yt.actions;
+  const tidied = new Proxy(actions, {
+    get(target, key, receiver) {
+      if (key === 'execute') return async (...args: Parameters<typeof actions.execute>) => tidyHomeResponse(await target.execute(...args));
+      const value = Reflect.get(target, key, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const response = await tidied.execute('/browse', { browseId: 'FEmusic_home', client: 'YTMUSIC' });
+  return homePage(new YTMusic.HomeFeed(response, tidied));
 }
 
 /** The New page: YouTube Music's Explore, minus its podcast and mood carousels (mappers drop those). */
