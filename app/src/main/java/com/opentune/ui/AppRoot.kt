@@ -11,6 +11,8 @@ import com.opentune.ui.server.ServerArtistScreen
 import com.opentune.ui.server.ServerArtistsScreen
 import com.opentune.ui.server.ServerNav
 import com.opentune.ui.server.ServerPlaylistScreen
+import com.opentune.playback.bestVoiceMatch
+import com.opentune.playback.spokenSongs
 import com.opentune.ui.server.ServerScreen
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.EnterExitState
@@ -402,8 +404,11 @@ fun AppRoot(vm: PlayerViewModel) {
                 vm.player.connected.first { it }
                 val named = com.opentune.data.links.MusicLinks.resolve(link.url)
                 val match = named?.let { n ->
-                    runCatching { MusicRepository.search("${n.title} ${n.artist}".trim(), SearchFilter.SONGS) }.getOrDefault(emptyList())
-                        .firstNotNullOfOrNull { (it as? SearchResult.TopTrack)?.song ?: (it as? SearchResult.Track)?.song }
+                    // The song the link names, not simply YouTube's first result for it.
+                    val songs = runCatching { MusicRepository.search("${n.title} ${n.artist}".trim(), SearchFilter.SONGS) }
+                        .getOrDefault(emptyList())
+                        .mapNotNull { (it as? SearchResult.TopTrack)?.song ?: (it as? SearchResult.Track)?.song }
+                    bestVoiceMatch(songs, "", n.title, n.artist)
                 }
                 when {
                     match != null -> { vm.play(match, "Shared link"); playerOpen = true }
@@ -417,14 +422,17 @@ fun AppRoot(vm: PlayerViewModel) {
             is LinkTarget.Player -> playerOpen = true
             is LinkTarget.PlaySearch -> {
                 vm.player.connected.first { it }
-                if (link.query.isBlank()) {
+                val request = link.request
+                val text = request.text
+                if (text.isBlank()) {
                     val recent = com.opentune.data.history.History.recents(com.opentune.data.history.History.records.value, 50)
                     if (recent.isNotEmpty()) vm.playAll(recent, 0, true, "Recently played")
                 } else {
-                    // YouTube's best match leads the mixed search; autoplay follows it with radio.
-                    val match = runCatching { MusicRepository.search(link.query, SearchFilter.ALL) }.getOrDefault(emptyList())
-                        .firstNotNullOfOrNull { (it as? SearchResult.TopTrack)?.song ?: (it as? SearchResult.Track)?.song }
-                    if (match != null) vm.play(match, link.query) else com.opentune.data.Pills.error(com.opentune.i18n.Tr.f("Nothing found for \"{0}\"", link.query))
+                    // The song the request named, not just the first of the mixed search, with
+                    // radio following it.
+                    val songs = runCatching { spokenSongs(request) }.getOrDefault(emptyList())
+                    if (songs.isEmpty()) com.opentune.data.Pills.error(com.opentune.i18n.Tr.f("Nothing found for \"{0}\"", text))
+                    else vm.play(songs.first(), text)
                 }
             }
             null -> return@LaunchedEffect

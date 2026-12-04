@@ -9,6 +9,7 @@ import com.opentune.data.model.LikeStatus
 import com.opentune.data.model.PlaylistPrivacy
 import com.opentune.data.model.Song
 import java.io.File
+import java.text.Normalizer
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,156 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+
+/**
+ * A song's name as imports compare it: case and the bracketed asides Amazon
+ * hangs on a title ("[2024 Remaster]", "(Radio Edit)") taken off, spaces
+ * folded, so the same song found on another video still reads as there.
+ * Brackets inside brackets — "((Cinematic Version))", "(Album Version
+ * (Edited))" — are taken off a layer at a time until none is left, and a
+ * bracket with no pair takes itself off too.
+ */
+internal fun songTitle(title: String): String {
+    val plain = title.lowercase()
+    var name = plain
+    while (true) {
+        val stripped = name.replace(bracketed, " ")
+        if (stripped == name) break
+        name = stripped
+    }
+    val bare = name.replace(bracketStrays, " ").replace(spaces, " ").trim()
+    // A title that is nothing but a bracketed aside — "[Explicit]", "(Intro)" —
+    // keeps its own words rather than becoming no name at all, which every such
+    // title would then share with every other.
+    return bare.ifEmpty { plain.replace(spaces, " ").trim() }
+}
+
+/**
+ * An act's name word by word: no case, punctuation or bracketed aside, so
+ * "P!nk" and "Pink" come down to words to compare, and "will.i.am" to
+ * "will i am". An ampersand or a plus is read as the "and" it stands for, so a
+ * duet reads as one, and an article is dropped, since it never names an act.
+ */
+internal fun actWords(artist: String): List<String> =
+    artist.lowercase().replace(bracketed, "-")
+        .replace(singersJoined, " and ")
+        .split(wordBreaks)
+        .filter { it.isNotEmpty() && it !in articles }
+
+/**
+ * The singers a name owns: "Daddy Yankee & Luis Fonsi" holds two, "Ariana
+ * Grande feat. Zedd" holds a guest, and a plain name holds one. Everything a
+ * name says besides its singers is kept in with them, so "Made famous by Black
+ * eyed peas" is one act of its own and not the peas.
+ */
+internal fun actParts(artist: String): List<String> {
+    val parts = ArrayList<String>()
+    val singer = StringBuilder()
+    actWords(artist).forEach { word ->
+        if (word in guests) {
+            if (singer.isNotEmpty()) parts += singer.toString()
+            singer.setLength(0)
+        } else {
+            singer.append(word)
+        }
+    }
+    if (singer.isNotEmpty()) parts += singer.toString()
+    return parts
+}
+
+/**
+ * True when Amazon's and YouTube Music's names for a song read as the same act,
+ * which they do only when what one names beyond the other is no more than an
+ * article or a further singer: "The Black Eyed Peas" and "Black Eyed Peas",
+ * "Daddy Yankee & Luis Fonsi" and "Luis Fonsi", "P!nk" and "Pink" are each one
+ * act. A name carrying any other word of its own is another act — "LMFAO" and
+ * "The True Star", or "Made famous by Black eyed peas" for the peas — which is
+ * how a cover or a karaoke take is kept from standing in for the song.
+ */
+internal fun sameArtist(one: String, other: String): Boolean {
+    // Names are the same act only when they run out of things to say: the words
+    // left over on the longer one may be an article or a second singer, never
+    // anything else the name adds on its own — "Made famous by Black eyed peas"
+    // says it is copying the peas, so it is some other act however it reads.
+    // The marks a letter wears are not part of the name it spells: "Beyoncé"
+    // and "Beyonce" are one act's name written twice, so the words are
+    // compared without them.
+    val mine = actParts(one).map(::unaccented)
+    val theirs = actParts(other).map(::unaccented)
+    if (mine.isEmpty() || theirs.isEmpty()) return false
+    return mine.any { it in theirs } || aLetterOrTwoLeftOut(mine, theirs)
+}
+
+/**
+ * A name without the marks its letters wear, so the same name spelled with and
+ * without them — "Beyoncé" and "Beyonce", "Björk" and "Bjork" — reads as one.
+ * Only the marks go: a letter of its own still makes another name, which is
+ * what keeps "REMONES" off "Ramones". A play's key reads its song the same way.
+ */
+internal fun unaccented(name: String): String =
+    Normalizer.normalize(name, Normalizer.Form.NFD)
+        .filterNot { Character.getType(it) == Character.NON_SPACING_MARK.toInt() }
+
+/**
+ * True when one name is the other with a letter or two left out, as "pnk" is
+ * "pink" and "keha" is "kesha": a name written differently, not another act. A
+ * letter changed rather than left out is a different name — "REMONES" for
+ * "Ramones" is the karaoke act that stood in for two plays — so it never counts.
+ */
+private fun aLetterOrTwoLeftOut(one: List<String>, other: List<String>): Boolean {
+    val longest = maxOf(one.maxOf { it.length }, other.maxOf { it.length })
+    // Three letters or fewer are too few to lose one and still be the same name.
+    if (longest < 4) return false
+    val room = if (longest <= 8) 1 else 2
+    return one.any { mine -> other.any { theirs -> leftOut(mine, theirs, room) } }
+}
+
+/** True when one name is the other with no more than [room] of its letters left out. */
+private fun leftOut(one: String, other: String, room: Int): Boolean {
+    val fewer = if (one.length <= other.length) one else other
+    val more = if (one.length <= other.length) other else one
+    if (more.length - fewer.length > room) return false
+    var at = 0
+    for (letter in more) if (at < fewer.length && fewer[at] == letter) at++
+    return at == fewer.length
+}
+
+/**
+ * The songs already here, as an import looks them up: a song under the same
+ * title and by an act whose name reads the same is one it already has, however
+ * differently the two services name the video.
+ */
+internal class SongNames(songs: List<SongRef> = emptyList()) {
+    private val byTitle = HashMap<String, MutableList<String>>()
+
+    init {
+        songs.forEach { add(it) }
+    }
+
+    fun add(song: SongRef) {
+        byTitle.getOrPut(songTitle(song.title)) { mutableListOf() } += song.artist
+    }
+
+    fun add(song: Song) = add(SongRef.of(song))
+
+    /** True when [title] is here, sung by [artist] — or by anyone, when nobody is named. */
+    fun holds(title: String, artist: String): Boolean {
+        val singers = byTitle[songTitle(title)] ?: return false
+        return artist.isBlank() || singers.any { sameArtist(artist, it) }
+    }
+}
+
+private val bracketed = Regex("\\([^)]*\\)|\\[[^\\]]*\\]|\\{[^}]*\\}")
+private val bracketStrays = Regex("[()\\[\\]{}]")
+private val spaces = Regex("\\s+")
+private val wordBreaks = Regex("[^\\p{L}\\p{N}]+")
+private val singersJoined = Regex("[&+]")
+
+/** Articles: they never name one act rather than another. */
+private val articles = setOf("the", "a", "an")
+
+/** The words that say a name holds a further singer: a featuring or a duet. */
+private val guests = setOf("feat", "ft", "featuring", "with", "and", "duet", "vs", "x")
 
 /** A track as stored on the device: enough to show it and play it again. */
 @Serializable
@@ -249,6 +400,39 @@ object LibraryStore {
                     .onFailure { Log.w("LibraryStore", "Couldn't rate ${song.videoId} down on YouTube Music", it) }
             }
         }
+    }
+
+    /**
+     * Adds [songs] to Liked here in one go, newest first, without rating each
+     * one on YouTube Music: these are an import's songs, not hearts tapped one
+     * by one. The next liked sync carries them over to the account.
+     *
+     * A song already liked under its name stays as it is, even when the find
+     * landed on another video of it, so a repeat import adds nothing.
+     *
+     * @return how many of [songs] were new.
+     */
+    @Synchronized
+    fun addLiked(songs: List<Song>): Int {
+        if (songs.isEmpty()) return 0
+        var added = 0
+        update { d ->
+            val have = d.liked.mapTo(HashSet()) { it.videoId }
+            val named = SongNames(d.liked)
+            val fresh = songs.filter { song ->
+                if (song.videoId in have || named.holds(song.title, song.artist)) {
+                    false
+                } else {
+                    named.add(song)
+                    true
+                }
+            }
+            if (fresh.isEmpty()) return@update d
+            added = fresh.size
+            val ids = fresh.mapTo(HashSet()) { it.videoId }
+            d.copy(liked = fresh.asReversed().map(SongRef::of) + d.liked, disliked = d.disliked - ids)
+        }
+        return added
     }
 
     fun setLiked(song: Song, liked: Boolean) {

@@ -3,6 +3,7 @@ package com.opentune.data.spotify
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.MusicRepository
 import com.opentune.data.library.LibraryStore
+import com.opentune.data.library.sameArtist
 import com.opentune.data.model.SearchFilter
 import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
@@ -114,38 +115,52 @@ object PlaylistImport {
     }
 
     /** The YouTube Music song for [track], or null when nothing is close enough. */
-    suspend fun match(track: Spotify.Track, exactLength: Boolean = false): Song? {
+    suspend fun match(track: Spotify.Track, exactLength: Boolean = false, titleOnly: Boolean = false): Song? {
         val artist = track.artists.firstOrNull().orEmpty()
-        val rows = MusicRepository.search("${track.title} $artist".trim(), SearchFilter.SONGS)
+        // The shop's label on a title is no help to the search, and can keep the song off the first page.
+        val query = "${track.title.replace(PACKAGING, "")} $artist".trim()
+        val rows = MusicRepository.search(query, SearchFilter.SONGS)
         val candidates = rows.mapNotNull { (it as? SearchResult.Track)?.song ?: (it as? SearchResult.TopTrack)?.song }
-        return best(track, candidates, exactLength)
+        val pick = best(track, candidates, exactLength, titleOnly)
+        // What the search answered with, so a song that didn't come over can be looked at.
+        if (pick == null) Log.d(TAG, "no match for \"$query\": " + candidates.take(6).joinToString("; ") { "${it.title} · ${it.artist} · ${it.durationText}" })
+        return pick
     }
 
     /**
      * The candidate whose title and artist match [track], preferring one
-     * whose length is within a few seconds. Null when no title matches.
+     * whose length is within a few seconds. Null when no title matches, and
+     * null when [track] names an artist and the candidate is somebody else.
      * With [exactLength] and the track's length known, only a candidate
      * within 3 s of it counts, so a live, sped-up or cover version isn't
      * taken for the studio one.
      */
-    internal fun best(track: Spotify.Track, candidates: List<Song>, exactLength: Boolean = false): Song? {
+    internal fun best(track: Spotify.Track, candidates: List<Song>, exactLength: Boolean = false, titleOnly: Boolean = false): Song? {
+        // Neither artist nor length to go on: the first result of exactly that name is the song.
+        if (titleOnly) return candidates.firstOrNull { key(it.title) == key(track.title) }
         val strict = exactLength && track.durationMs > 0
         val wantTitle = key(track.title)
         val wantArtists = track.artists.map(::key).filter { it.isNotEmpty() }
+        val namesArtist = wantArtists.isNotEmpty()
         val pick = candidates
             .map { song ->
                 val title = key(song.title)
                 val artist = key(song.artist)
                 var score = 0
                 if (title == wantTitle) score += 4 else if (title.contains(wantTitle) || wantTitle.contains(title)) score += 2 else return@map song to -1
-                val sameArtist = wantArtists.any { artist.contains(it) || it.contains(artist) }
-                if (sameArtist) score += 3
+                // The find has to be credited to an act the track names, however differently the
+                // two catalogues spell it. A cover, a karaoke take or a tribute is another act, and
+                // the same title and length must not bring it in on their own.
+                val sameAct = wantArtists.any { artist.contains(it) || it.contains(artist) } ||
+                    track.artists.any { sameArtist(it, song.artist) }
+                if (namesArtist && !sameAct && !placeholder(artist)) return@map song to -1
+                if (sameAct) score += 3
                 val seconds = durationSeconds(song.durationText)
                 val off = if (seconds != null && track.durationMs > 0) kotlin.math.abs(seconds * 1000 - track.durationMs) else null
                 // Whole seconds on YouTube Music, so half a second more for the rounding.
                 if (strict && (off == null || off > 3_500)) return@map song to -1
-                // Credited to someone else: only the very same title and length will do.
-                if (!sameArtist && !placeholder(artist) && (title != wantTitle || off == null || off > 3_500)) return@map song to -1
+                // Nobody named to go on: only the very same title and length will do.
+                if (!namesArtist && !placeholder(artist) && (title != wantTitle || off == null || off > 3_500)) return@map song to -1
                 if (off != null && off <= 7_000) score += 2
                 song to score
             }
@@ -159,9 +174,28 @@ object PlaylistImport {
     internal fun placeholder(artistKey: String) =
         com.opentune.data.model.isPlaceholderArtist(artistKey)
 
-    /** Lower-case letters and digits, with "(feat. …)", "- Remastered 2011" and similar taken off. */
+    /**
+     * "[Explicit]", "[Clean]", "(Album Version (Edited))": the shop's label on a
+     * song rather than its name, so it's no part of a name two catalogues share.
+     */
+    private val PACKAGING = Regex("""\s*[(\[]\s*(?:explicit|clean|edited|album version|parental advisory)[^)\]]*[)\]]""", RegexOption.IGNORE_CASE)
+
+    /**
+     * The title with every bracketed part taken off — "[Explicit]", "(feat. …)",
+     * "(from …)", "(Album Version (Edited))" — for a second look when the first
+     * finds nothing: a shop can hang more on a name than the name itself.
+     */
+    internal fun plainTitle(title: String): String =
+        title.replace(Regex("""\s*[(\[][^)\]]*[)\]]"""), " ")
+            // Brackets Amazon left unclosed, as in "(Album Version (Edited))", leave their tail behind.
+            .replace(Regex("""\s*[()\[\]]\s*"""), " ")
+            .trim()
+            .replace(Regex("""\s{2,}"""), " ")
+
+    /** Lower-case letters and digits, with "(feat. …)", "- Remastered 2011", "[Explicit]" and similar taken off. */
     internal fun key(s: String): String =
-        s.lowercase(Locale.ROOT)
+        s.replace(PACKAGING, "")
+            .lowercase(Locale.ROOT)
             .replace(Regex("""\s*[(\[](?:feat|ft|with|from|remaster|live|radio edit|mono|stereo)[^)\]]*[)\]]"""), "")
             .replace(Regex("""\s+-\s+.*(?:remaster|version|edit|mix|live|mono|stereo).*$"""), "")
             .filter { it.isLetterOrDigit() }

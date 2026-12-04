@@ -16,6 +16,7 @@ import com.opentune.data.account.AccountStore
 import com.opentune.data.download.Downloads
 import com.opentune.data.history.History
 import com.opentune.data.library.LibraryStore
+import com.opentune.data.local.LocalMusic
 import com.opentune.data.model.BrowseType
 import com.opentune.data.model.CARD_ART_PX
 import com.opentune.data.model.HomeShelf
@@ -25,6 +26,7 @@ import com.opentune.data.model.ShelfItem
 import com.opentune.data.model.Song
 import com.opentune.data.model.artworkAt
 import com.opentune.data.subsonic.Subsonic
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -42,7 +44,11 @@ import java.util.concurrent.ConcurrentHashMap
  * into the plain queue items the rest of the app uses.
  */
 @UnstableApi
-class CarLibrary(private val context: Context) {
+class CarLibrary(
+    private val context: Context,
+    /** YouTube search, given as an argument so a test can answer without the network. */
+    private val remoteSearch: suspend (String, SearchFilter) -> List<SearchResult> = MusicRepository::search,
+) {
     /** The songs last listed under each node, for queueing a tapped song's list. */
     private val listed = ConcurrentHashMap<String, List<Song>>()
 
@@ -83,6 +89,7 @@ class CarLibrary(private val context: Context) {
             parentId.startsWith(COLLECTION) ->
                 songs(parentId, MusicRepository.collection(parentId.removePrefix(COLLECTION)).songs)
             parentId.startsWith(ARTIST) -> artistItems(parentId)
+            parentId.startsWith(SEARCH_FILTER) -> filterResults(parentId)
             parentId == SERVER -> serverItems()
             parentId.startsWith(SERVER_ALBUM) -> songs(parentId, Subsonic.album(parentId.removePrefix(SERVER_ALBUM)).second)
             parentId.startsWith(SERVER_PLAYLIST) -> songs(parentId, Subsonic.playlist(parentId.removePrefix(SERVER_PLAYLIST)).second)
@@ -92,19 +99,30 @@ class CarLibrary(private val context: Context) {
         return items
     }
 
-    suspend fun search(query: String, browser: MediaSession.ControllerInfo): List<MediaItem> {
-        val results = MusicRepository.search(query, SearchFilter.ALL)
-        val tracks = results.mapNotNull(::songOf)
-        listed[SEARCH] = tracks
-        val items = results.mapNotNull { result ->
-            when (result) {
-                is SearchResult.TopTrack -> song(SEARCH, result.song)
-                is SearchResult.Track -> song(SEARCH, result.song)
-                is SearchResult.Browse -> browseFolder(result.item.browseId, result.item.title, result.item.subtitle, result.item.thumbnailUrl, null)
+    suspend fun search(query: String, browser: MediaSession.ControllerInfo?): List<MediaItem> {
+        val text = query.trim()
+        if (text.isEmpty()) return emptyList()
+        // What this device already has answers at once, so the car's list has something to play
+        // even while YouTube is being asked, or when it can't be reached.
+        val local = LocalMusic.search(context, text, MAX_LOCAL)
+        val remote = runCatching { remoteSearch(text, SearchFilter.ALL) }
+            .onFailure {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "Search for \"$text\" failed", it)
             }
-        }.take(MAX_SONGS)
-        grantArtwork(items, browser)
-        return items
+            .getOrDefault(emptyList())
+        // Songs lead: Android Auto draws search results as one flat list, and a song plays where
+        // a folder needs another tap. A song found on the device and on YouTube shows once.
+        val songs = (local + songsIn(remote)).distinctBy { it.videoId }
+        listed[SEARCH] = songs
+        // The app's filters head the results as pages of their own: the car draws a search as one
+        // flat list with no room for tabs, so a folder is how it can narrow one down.
+        val shown = (CAR_FILTERS.map { filter -> filterFolder(filter, text) } +
+            songs.map { song(SEARCH, it) } + remote.filterIsInstance<SearchResult.Browse>().map { result ->
+                browseFolder(result.item.browseId, result.item.title, result.item.subtitle, result.item.thumbnailUrl, null)
+            }).take(MAX_SONGS)
+        grantArtwork(shown, browser)
+        return shown
     }
 
     /**
@@ -115,8 +133,10 @@ class CarLibrary(private val context: Context) {
     suspend fun resolve(items: List<MediaItem>, startIndex: Int, startPositionMs: Long): MediaSession.MediaItemsWithStartPosition {
         val single = items.singleOrNull()
         if (single != null) {
-            val query = single.requestMetadata.searchQuery
-            if (single.mediaId.isEmpty() && query != null) return voice(query)
+            // Android Auto's voice search arrives this way too, often with a placeholder id.
+            if (isSpokenRequest(single)) {
+                return voice(single.requestMetadata.searchQuery?.toString().orEmpty(), single.requestMetadata.extras)
+            }
             val (parent, videoId) = split(single.mediaId) ?: (null to single.mediaId)
             if (parent != null) {
                 val songs = listed[parent] ?: run {
@@ -146,18 +166,78 @@ class CarLibrary(private val context: Context) {
         return song.toMediaItem()
     }
 
-    private suspend fun voice(query: String): MediaSession.MediaItemsWithStartPosition {
-        val songs = if (query.isBlank()) {
+    /** A spoken request ("play … on OpenTune") carries a query rather than a song. */
+    fun isSpokenRequest(item: MediaItem): Boolean = item.requestMetadata.searchQuery != null
+
+    private suspend fun voice(query: String, extras: Bundle?): MediaSession.MediaItemsWithStartPosition {
+        val request = spokenRequest(query, extras)
+        val text = request.text
+        val songs = if (text.isBlank()) {
             // "Play music": what was played lately, or the liked songs.
             History.recents(History.records.value, MAX_SONGS).ifEmpty { LibraryStore.liked.value.map { it.toSong() } }.shuffled()
         } else {
-            // The mixed search leads with YouTube's best match; songs only if it has none.
-            MusicRepository.search(query, SearchFilter.ALL).firstNotNullOfOrNull(::songOf)?.let(::listOf)
-                ?: MusicRepository.search(query, SearchFilter.SONGS).mapNotNull(::songOf).take(1)
+            // The song it named, not simply the first of the search's results.
+            spokenSongs(request, remoteSearch)
         }
-        Log.d(TAG, "voice request \"$query\": ${songs.size} song(s)")
+        // In logcat (debug builds), beside onSearch's line, so an Assistant request can be
+        // told from a typed car search. Before the guard, so a request that finds nothing
+        // still says what it asked for. What the Assistant sent beyond the query is logged
+        // too, since its title and artist settle the song.
+        Log.d(TAG, "Assistant search \"$text\": ${songs.size} song(s)")
+        Log.d(TAG, "Assistant search extras: ${extras?.texts() ?: "none"}")
+        // No match is no queue: handed over empty, it would end the song the car is playing
+        // and leave it showing nothing. Failing the request reports that to the car instead,
+        // and the session leaves the player untouched, so the queue that was there stays.
+        // "Play music" with no history and no liked songs has nothing to play either.
+        if (songs.isEmpty()) error(if (text.isBlank()) "Nothing to play" else "Nothing was found for \"$text\"")
         return MediaSession.MediaItemsWithStartPosition(songs.map { it.toMediaItem() }, 0, 0L)
     }
+
+    /**
+     * One filter's results: songs for the Songs filter (this device's matches first), the
+     * albums, artists or playlists YouTube found for the rest. The query travels in the id, so
+     * a later search cannot make an older list answer for the newer words.
+     */
+    private suspend fun filterResults(parentId: String): List<MediaItem> {
+        val (filter, text) = splitFilterId(parentId) ?: return emptyList()
+        val found = runCatching { remoteSearch(text, filter) }
+            .onFailure {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "Search for \"$text\" (${filter.label}) failed", it)
+            }
+            .getOrDefault(emptyList())
+        if (filter == SearchFilter.SONGS) {
+            val local = LocalMusic.search(context, text, MAX_LOCAL)
+            // A song found on the device and on YouTube shows once, as in the unfiltered list.
+            return songs(parentId, (local + songsIn(found)).distinctBy { it.videoId })
+        }
+        return found.filterIsInstance<SearchResult.Browse>().map { result ->
+            browseFolder(result.item.browseId, result.item.title, result.item.subtitle, result.item.thumbnailUrl, null)
+        }.take(MAX_SONGS)
+    }
+
+    /** One of the app's filters, as its own page under the query that opened it. */
+    private fun filterFolder(filter: SearchFilter, query: String): MediaItem =
+        folder(
+            filterId(filter, query),
+            filter.label,
+            subtitle = query,
+            browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM,
+        )
+
+    private fun filterId(filter: SearchFilter, query: String) = "$SEARCH_FILTER${filter.name}:$query"
+
+    private fun splitFilterId(parentId: String): Pair<SearchFilter, String>? {
+        val parts = parentId.removePrefix(SEARCH_FILTER).split(':', limit = 2)
+        val name = parts.getOrNull(0) ?: return null
+        val filter = SearchFilter.entries.firstOrNull { it.name == name } ?: return null
+        return filter to (parts.getOrNull(1) ?: return null)
+    }
+
+    /** What a request carried besides its query, as text: the title and artist it added. */
+    private fun Bundle.texts(): String = keySet().sorted().mapNotNull { key ->
+        getCharSequence(key)?.let { "$key=$it" }
+    }.joinToString().ifEmpty { "none" }
 
     private suspend fun homeItems(): List<MediaItem> {
         val now = System.currentTimeMillis()
@@ -304,12 +384,6 @@ class CarLibrary(private val context: Context) {
         Song(videoId = it, title = title, artist = com.opentune.data.innertube.InnertubeParser.artistFromSubtitle(subtitle), thumbnailUrl = thumbnailUrl)
     }
 
-    private fun songOf(result: SearchResult): Song? = when (result) {
-        is SearchResult.TopTrack -> result.song
-        is SearchResult.Track -> result.song
-        is SearchResult.Browse -> null
-    }
-
     private fun split(mediaId: String): Pair<String, String>? {
         val at = mediaId.lastIndexOf(SEP)
         return if (at <= 0) null else mediaId.substring(0, at) to mediaId.substring(at + 1)
@@ -324,6 +398,9 @@ class CarLibrary(private val context: Context) {
         const val LIKED = "liked"
         const val DOWNLOADS = "downloads"
         const val SEARCH = "search"
+        private const val SEARCH_FILTER = "search-filter:"
+        /** The app's search filters the car offers. Videos is left out: watching video while driving is a distraction. */
+        private val CAR_FILTERS = listOf(SearchFilter.SONGS, SearchFilter.ALBUMS, SearchFilter.ARTISTS, SearchFilter.PLAYLISTS)
         private const val HOME_SHELF = "home:"
         private const val PLAYLIST = "playlist:"
         private const val COLLECTION = "collection:"
@@ -334,6 +411,8 @@ class CarLibrary(private val context: Context) {
         private const val SERVER_PLAYLIST = "server-playlist:"
         private const val SEP = '|'
         private const val MAX_SONGS = 100
+        /** Songs already on the device put at the head of a search's results. */
+        private const val MAX_LOCAL = 20
         private const val MAX_SHELVES = 12
         private const val PER_SHELF = 8
         private const val HOME_FRESH_MS = 10 * 60 * 1000L

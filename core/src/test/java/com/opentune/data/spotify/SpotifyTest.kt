@@ -65,6 +65,23 @@ class SpotifyTest {
         assertEquals(live, PlaylistImport.best(want, listOf(live), exactLength = false))
     }
 
+    @Test fun aCoverOfTheSameTitleAndLengthIsStillAnotherAct() {
+        // What the Amazon run took: a cover credited to another act, the same title
+        // to the second and the same length, so only the artist says it isn't the song.
+        val want = Spotify.Track("Just Give Me a Reason", listOf("P!nk", "Nate Ruess"), null, 243_000)
+        val cover = Song("Duun2ozMxRw", "Just give Me a Reason", "Lunara Dara", null, durationText = "4:03")
+        assertNull(PlaylistImport.best(want, listOf(cover)))
+        assertNull(PlaylistImport.best(want, listOf(cover), exactLength = true))
+    }
+
+    @Test fun theSameActSpeltAnotherWayStillMatches() {
+        val want = Spotify.Track("Just Give Me a Reason", listOf("P!nk", "Nate Ruess"), null, 243_000)
+        val real = Song("real0000002", "Just Give Me a Reason", "Pink", null, durationText = "4:03")
+        assertEquals(real, PlaylistImport.best(want, listOf(real)))
+        // One of a duet's two names on the find is the same act as well.
+        assertEquals("real0000002", PlaylistImport.best(want, listOf(real.copy(artist = "Nate Ruess")))?.videoId)
+    }
+
     @Test fun aVariousArtistsUploadShowsWhoSings() {
         val want = Spotify.Track("Mast Kalander", listOf("Yo Yo Honey Singh", "Mika Singh"), null, 270_000)
         val upload = Song("vaupload001", "Mast Kalander", "Various Artist", null, durationText = "4:30")

@@ -42,6 +42,9 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.media3.common.Player
+import com.opentune.playback.ShuffleMode
 import androidx.compose.foundation.focusGroup
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
@@ -139,6 +142,7 @@ internal fun LandscapePlayer(
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().focusGroup()) {
             // Short screens drop the coming lines first, then the volume.
             val roomy = maxHeight >= 300.dp
+            var titleLines by remember { mutableIntStateOf(1) }
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.Top) {
                     // Lyrics or the queue in the cover's place: the cover stays in sight, small, before the title.
@@ -155,7 +159,18 @@ internal fun LandscapePlayer(
                             Spacer(Modifier.width(4.dp))
                             Icon(outputRoute.icon, null, Modifier.size(14.dp), tint = scheme.primary)
                         }
-                        Text(song.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // Two lines before it gives up: a long name ("I Remember Everything (feat. Kacey
+                        // Musgraves)") fits whole on one wide side of the phone, a short one still takes one.
+                        // Beside the lyrics or the queue the column is half as wide, so there the extra line
+                        // buys nothing and the taller header pushes the controls off the bottom.
+                        Text(
+                            song.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = if (side == null && roomy) 2 else 1,
+                            overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { titleLines = it.lineCount },
+                        )
                         Text(
                             listOfNotNull(song.artist.takeIf { it.isNotBlank() }, song.albumName?.takeIf { it.isNotBlank() }).joinToString(" — "),
                             style = MaterialTheme.typography.titleMedium,
@@ -171,9 +186,45 @@ internal fun LandscapePlayer(
                 if (state.ui.sourcePill) SourceQualityBadge(song.videoId, state.audioFormat, onClick = onSignal, modifier = Modifier.align(Alignment.CenterHorizontally))
                 // The line being sung and the next, together above the controls, in the lyrics' own type.
                 val lines = if (showLines) rememberLyricLines(state.lyrics, lyricsPosition) else null
-                if (lines != null) LyricsPeek(lines, next = roomy, animate = animate, onClick = onLyrics)
+                // The coming line gives way to a name that needs a second one: one line of height
+                // either way, and what is being sung matters more than what comes next.
+                if (lines != null) LyricsPeek(lines, next = roomy && titleLines < 2, animate = animate, onClick = onLyrics)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    RoundIcon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Unlike" else "Like", { haptics.pattern(if (liked) com.opentune.ui.components.Haptics.Pattern.OFF else com.opentune.ui.components.Haptics.Pattern.LIKE); onLike() }, tint = if (liked) scheme.primary else scheme.onSurface)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RoundIcon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Unlike" else "Like", { haptics.pattern(if (liked) com.opentune.ui.components.Haptics.Pattern.OFF else com.opentune.ui.components.Haptics.Pattern.LIKE); onLike() }, tint = if (liked) scheme.primary else scheme.onSurface)
+                        // The modes the portrait player's pill carries, beside the heart: on this side the
+                        // pill's place is taken by the lyrics, so they sit with the heart instead, and
+                        // all three stay within reach whichever way the phone is held.
+                        RoundIcon(
+                            Icons.Rounded.Shuffle,
+                            when (state.shuffleMode) {
+                                ShuffleMode.OFF -> "Shuffle off"
+                                ShuffleMode.ON -> "Shuffle on"
+                                ShuffleMode.SMART -> "Smart shuffle"
+                            },
+                            { haptics.pattern(com.opentune.ui.components.Haptics.Pattern.SHUFFLE); actions.toggleShuffle() },
+                            tint = if (state.shuffleMode == ShuffleMode.OFF) scheme.onSurface else scheme.primary,
+                        )
+                        RoundIcon(
+                            if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                            when (state.repeatMode) {
+                                Player.REPEAT_MODE_ONE -> "Repeat one"
+                                Player.REPEAT_MODE_ALL -> "Repeat all"
+                                else -> "Repeat off"
+                            },
+                            {
+                                haptics.pattern(
+                                    when (state.repeatMode) {
+                                        Player.REPEAT_MODE_OFF -> com.opentune.ui.components.Haptics.Pattern.REPEAT_ALL
+                                        Player.REPEAT_MODE_ALL -> com.opentune.ui.components.Haptics.Pattern.REPEAT_ONE
+                                        else -> com.opentune.ui.components.Haptics.Pattern.OFF
+                                    },
+                                )
+                                actions.cycleRepeat()
+                            },
+                            tint = if (state.repeatMode == Player.REPEAT_MODE_OFF) scheme.onSurface else scheme.primary,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
                         Tap("Previous", { haptics.pattern(com.opentune.ui.components.Haptics.Pattern.PREVIOUS); previousRolls++; actions.previous() }) { SkipGlyph(false, previousRolls, scheme.onSurface, animate, Modifier.size(38.dp)) }
                         Tap(if (state.isPlaying) "Pause" else "Play", { haptics.pattern(if (state.isPlaying) com.opentune.ui.components.Haptics.Pattern.PAUSE else com.opentune.ui.components.Haptics.Pattern.PLAY); actions.togglePlay() }) { PlayPauseGlyph(state.isPlaying, scheme.onSurface, animate, Modifier.size(54.dp)) }
