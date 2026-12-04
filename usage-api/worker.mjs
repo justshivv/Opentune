@@ -3,10 +3,11 @@ import { authorized, locked, privateHeaders, authRoute } from './auth.mjs';
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const VERSION = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]{1,32})?$/;
 const DAY = 86400000;
-// Older apps report today's plays so far after every song, and each saved change costs a row
-// written (daily_totals is recounted nightly, not by a trigger): D1's free plan allows 100,000 a
-// day. A day that's still going is saved at most once every SAVE_TODAY_EVERY_MS; days that are
-// over always are, and current apps only send those. The last binds are the reporting zone's today and that cutoff.
+// Older apps report today's plays so far, and each saved change costs a row written
+// (daily_totals is recounted nightly, not by a trigger): D1's free plan allows 100,000 a day.
+// ingest() writes today's row only when it first arrives (see there); this cutoff, a day that's
+// still going saved at most once every SAVE_TODAY_EVERY_MS, is only a backstop under it. Days that
+// are over always are saved. The last binds are the reporting zone's today and that cutoff.
 export const SAVE_TODAY_EVERY_MS = 2 * 3600000;
 export const activitySql = `INSERT INTO activity(installation,day,version,plays,received_at) VALUES(?,?,?,?,?)
  ON CONFLICT(installation,day,version) DO UPDATE SET plays=excluded.plays,received_at=excluded.received_at
@@ -69,13 +70,29 @@ export function validateActivity(body, now = new Date()) {
   return rows;
 }
 
+// Today's count is written once when it first arrives, so a new installation and an active day
+// show at once, and again when the day is over. In between, a higher count is turned down
+// (deferred: the route answers 429) rather than written: every app version keeps a day the
+// server didn't take and sends it again later, so the day's full count arrives once it's over.
+// 1.1.0 sends today's count every four hours, and each of those saves was a row written: about
+// 19,000 of D1's 100,000 a day (2026-12). A count that hasn't grown is taken as it is (nothing
+// to write), so the app stops sending it rather than trying again every few hours.
 export async function ingest(db, body, now = new Date()) {
   const rows = validateActivity(body, now);
-  const statements = rows.map((row,i) => db.prepare(body.days[i].timeZone === 'Asia/Kolkata' ? istActivitySql : activitySql).bind(...row));
+  const tables = body.days.map(d => d.timeZone === 'Asia/Kolkata' ? 'activity_ist' : 'activity');
+  const today = rows.map((row, i) => row[1] === row[5] ? i : -1).filter(i => i >= 0);
+  const stored = new Map();
+  if (today.length) {
+    const found = await db.batch(today.map(i => db.prepare(`SELECT plays FROM ${tables[i]} WHERE installation=? AND day=? AND version=?`)
+      .bind(rows[i][0], rows[i][1], rows[i][2])));
+    today.forEach((i, k) => { const row = found[k].results[0]; if (row) stored.set(i, row.plays); });
+  }
+  const deferred = rows.filter((row, i) => stored.has(i) && row[3] > stored.get(i)).length;
+  const statements = rows.flatMap((row, i) => stored.has(i) ? [] : [db.prepare(tables[i] === 'activity_ist' ? istActivitySql : activitySql).bind(...row)]);
   if (body.currentVersion !== undefined) statements.push(db.prepare(currentVersionSql)
     .bind(body.installationId.toLowerCase(),body.currentVersion,body.versionRevision,now.toISOString()));
-  await db.batch(statements);
-  return { accepted: rows.length };
+  if (statements.length) await db.batch(statements);
+  return deferred ? { accepted: rows.length - deferred, deferred } : { accepted: rows.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -802,7 +819,14 @@ export default {
           later.headers.set('Retry-After', String(REPORT_GAP_MS / 1000));
           return later;
         }
-        return json(await ingest(env.DB,body));
+        const taken = await ingest(env.DB,body);
+        if (taken.deferred) {
+          // The app keeps what wasn't taken and sends it with its next report, after the day is over.
+          const later = json({...taken, error:"Today's count is taken once the day is over; send it again then"},429);
+          later.headers.set('Retry-After', String(4 * 3600));
+          return later;
+        }
+        return json(taken);
       }
       if(!UUID.test(body?.browserId) || !VERSION.test(body?.release)) return json({error:'Invalid browser or release'},400);
       await env.DB.prepare(downloadSql).bind(body.browserId.toLowerCase(),body.release,new Date().toISOString()).run();

@@ -472,27 +472,39 @@ test('a day row counts an installation once, even when it updates that day, and 
   const db = database();
   await ingest(db, body(3, '0.4.2'), now);
   await ingest(db, body(2, '0.4.3'), now);                         // updated mid-day: same installation
-  await ingest(db, body(5, '0.4.2'), new Date(now.getTime() + SAVE_TODAY_EVERY_MS));  // more plays later on
+  await ingest(db, body(5, '0.4.2'), new Date(now.getTime() + 4 * 3600000));  // more plays later on: kept for the day's end
   await ingest(db, {...body(1), installationId: id.replace(/1$/, '2')}, now);
   const s = await summary(db, now);
-  assert.deepEqual({...s.today}, {active: 2, plays: 8});
-  assert.deepEqual(s.daily.map(d => [d.day, d.active, d.plays]), [['2026-10-09', 2, 8]]);
+  assert.deepEqual({...s.today}, {active: 2, plays: 6});
+  assert.deepEqual(s.daily.map(d => [d.day, d.active, d.plays]), [['2026-10-09', 2, 6]]);
 });
 
-test('today\'s row is saved at most once every two hours; a finished day always is', async () => {
+test('today\'s row is written when it first arrives and again once the day is over, never in between', async () => {
   const db = database();
   const plays = async () => (await db.batch([db.prepare("SELECT day,plays FROM activity WHERE installation=? ORDER BY day").bind(id)]))[0].results.map(r => [r.day, r.plays]);
-  await ingest(db, body(1), now);
-  await ingest(db, body(2), new Date(now.getTime() + 60_000));            // a song later: not saved yet
-  await ingest(db, body(3), new Date(now.getTime() + 30 * 60_000));
+  assert.deepEqual(await ingest(db, body(1), now), {accepted: 1});                       // first of the day: written, counted at once
+  assert.deepEqual(await ingest(db, body(3), new Date(now.getTime() + 4 * 3600000)), {accepted: 0, deferred: 1}); // grown: turned down, the app keeps it
+  assert.deepEqual(await ingest(db, body(1), new Date(now.getTime() + 5 * 3600000)), {accepted: 1}); // not grown: taken, nothing to write
   assert.deepEqual(await plays(), [['2026-10-09', 1]]);
-  await ingest(db, body(6), new Date(now.getTime() + SAVE_TODAY_EVERY_MS)); // two hours on: saved
-  assert.deepEqual(await plays(), [['2026-10-09', 6]]);
-  // The next day the finished day's final count is taken straight away, however recent the last save.
-  await ingest(db, {installationId: id, days: [{day: '2026-10-09', version: '0.4.2', plays: 7}]}, new Date('2026-10-10T00:10:00Z'));
+  // The next day the finished day's final count is taken straight away.
+  assert.deepEqual(await ingest(db, {installationId: id, days: [{day: '2026-10-09', version: '0.4.2', plays: 7}]}, new Date('2026-10-10T00:10:00Z')), {accepted: 1});
   assert.deepEqual(await plays(), [['2026-10-09', 7]]);
   const s = await summary(db, new Date('2026-10-10T00:10:00Z'));
   assert.equal(s.totals.plays, 7, 'the day total follows the saved row');
+});
+
+test('a report holding a grown count for today is answered 429, with its other days written', async () => {
+  const db = database(), env = {DB: db}, day = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - DAY_MS).toISOString().slice(0, 10);
+  // An installation not yet seen by this Worker, so the in-memory "moments ago" gate lets it through.
+  const installationId = id.replace(/1$/, '7');
+  await ingest(db, {installationId, days: [{day, version: '0.4.13', plays: 2}]}); // today's first report, earlier
+  const report = await worker.fetch(new Request('https://example.test/v1/activity', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({installationId, days: [{day: yesterday, version: '0.4.13', plays: 4}, {day, version: '0.4.13', plays: 5}]})}), env);
+  assert.equal(report.status, 429);
+  assert.deepEqual({...(await report.json()), error: undefined}, {accepted: 1, deferred: 1, error: undefined});
+  const rows = (await db.batch([db.prepare('SELECT day,plays FROM activity WHERE installation=? ORDER BY day').bind(installationId)]))[0].results.map(r => [r.day, r.plays]);
+  assert.deepEqual(rows, [[yesterday, 4], [day, 2]], "yesterday written; today's grown count left for the day's end");
 });
 
 test('the nightly clean-up drops rows past the retention but keeps the lifetime and daily figures', async () => {
