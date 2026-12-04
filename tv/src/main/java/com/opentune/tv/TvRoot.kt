@@ -133,8 +133,16 @@ class TvNav(val stack: SnapshotStateList<Dest>, val player: TvPlayer, val remote
         return true
     }
 
-    /** Plays [song] on its own and shows the player. */
-    fun play(song: Song, source: String) { player.play(song, source); open(Dest.NowPlaying) }
+    /**
+     * Plays [song] on its own and shows the player. The song already playing isn't started over:
+     * it carries on from where it is (picking it on Home sent it back to 0:00, issue #138), and
+     * plays on if it was paused.
+     */
+    fun play(song: Song, source: String) {
+        if (player.currentSong.value?.videoId != song.videoId) player.play(song, source)
+        else if (!player.isPlaying.value) player.togglePlayPause()
+        open(Dest.NowPlaying)
+    }
 
     /** Plays [songs] from [index], and shows the player. */
     fun playList(songs: List<Song>, index: Int, source: String, shuffle: Boolean = false) {
