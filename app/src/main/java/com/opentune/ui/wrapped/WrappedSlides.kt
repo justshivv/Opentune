@@ -78,7 +78,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -257,19 +256,48 @@ internal fun BoxScope.IntroSlide(s: Wrapped.Summary, period: WrappedPeriod, year
     }
 }
 
+/** How fast each row of the cover wall runs along its rail, in dp a second. */
+internal const val WALL_SPEED_DP = 22f
+
 /**
- * The covers played most, laid out as a wall turned a little off square, each row
- * drifting slowly the other way from the one above it.
+ * Where the tile at [col] of a row sits along its rail, in px from the band's left edge, after
+ * the rail has run [travel] px [way] (+1 right, -1 left). The row is [count] tiles of [pitch]
+ * each, laid end to end round a loop, so a tile leaving one end comes back in at the other:
+ * the result is always in [-pitch, pitch * (count - 1)).
+ */
+internal fun railX(col: Int, count: Int, pitch: Float, stagger: Float, travel: Float, way: Float): Float {
+    val span = pitch * count
+    val x = col * pitch + stagger + travel * way + pitch
+    return ((x % span) + span) % span - pitch
+}
+
+/**
+ * The covers played most, laid out as a wall turned a little off square. Each row runs
+ * steadily along its own rail, the rows taking turns going right and left, and a cover leaving
+ * one end comes round again at the other. The rail's distance is kept outside composition and
+ * read only where the tiles are drawn, in whole fractions of a pixel: rounded to whole pixels at
+ * this slow pace the rows stepped a pixel at a time, which on a tilted wall read as shaking.
  */
 @Composable
 internal fun CoverWall(covers: List<String>, still: Boolean, modifier: Modifier, tile: androidx.compose.ui.unit.Dp = 84.dp) {
-    val drift = loop(30_000, still, 0.5f, RepeatMode.Reverse)
     val gap = tile * 0.12f
+    val pitch = tile + gap
     // A band of rows, not a full page: its slanted edges show it's turned.
     val rows = 4
-    val perRow = 9
+    // Two more tiles than the band is wide, so one can wrap round out of sight at each end.
+    val perRow = 11
+    val travel = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    if (!still) LaunchedEffect(Unit) {
+        var last = androidx.compose.runtime.withFrameNanos { it }
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { now ->
+                travel.floatValue += (now - last) / 1_000_000_000f * WALL_SPEED_DP
+                last = now
+            }
+        }
+    }
     Box(modifier, contentAlignment = Alignment.Center) {
-        Box(Modifier.requiredSize((tile + gap) * perRow, (tile + gap) * rows).graphicsLayer { rotationZ = -13f }) {
+        Box(Modifier.requiredSize(pitch * (perRow - 2), pitch * rows).graphicsLayer { rotationZ = -13f }) {
             for (row in 0 until rows) {
                 val way = if (row % 2 == 0) 1f else -1f
                 for (col in 0 until perRow) {
@@ -277,8 +305,10 @@ internal fun CoverWall(covers: List<String>, still: Boolean, modifier: Modifier,
                     ArtTile(
                         hiRes(url), "",
                         Modifier
-                            .offset { IntOffset(((tile + gap) * col + (tile + gap) * 0.45f * row).roundToPx() - (tile + gap).roundToPx() * 2, ((tile + gap) * row).roundToPx()) }
-                            .offset { IntOffset(((drift - 0.5f) * way * 70.dp.toPx()).roundToInt(), 0) }
+                            .offset { IntOffset(0, (pitch * row).roundToPx()) }
+                            .graphicsLayer {
+                                translationX = railX(col, perRow, pitch.toPx(), pitch.toPx() * 0.45f * row, travel.floatValue.dp.toPx(), way)
+                            }
                             .size(tile)
                             .shadow(10.dp, RoundedCornerShape(8.dp)),
                         RoundedCornerShape(8.dp),
