@@ -482,6 +482,11 @@ data class PlaybackSettings(
      */
     val smartShuffle: Boolean = true,
     val stopOnTaskRemoved: Boolean = true,
+    /**
+     * TV: pause when NepTune leaves the screen (Home pressed, another app opened), keeping the
+     * queue where it is. Off by default, so music carries on in the background as before (#137).
+     */
+    val pauseWhenLeaving: Boolean = false,
     /** Swiping a song row plays it next (toward the end of the line) or adds it to the queue (toward the start). */
     val swipeToQueue: Boolean = true,
     /** Buffer the next track and resolve its neighbours early, for instant skips. */

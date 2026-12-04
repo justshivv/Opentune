@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -141,6 +142,13 @@ fun SettingsScreen(nav: TvNav) {
                 "Autoplay", playback.autoplay,
                 { on -> AppSettings.updatePlayback { it.copy(autoplay = on) } }, Modifier.safeSides(),
                 subtitle = "Keep playing similar songs when the queue ends", icon = Icons.Rounded.PlayCircle, focusKey = "autoplay",
+            )
+        }
+        item(key = "pause-leaving") {
+            TvToggleRow(
+                "Pause when leaving NepTune", playback.pauseWhenLeaving,
+                { on -> AppSettings.updatePlayback { it.copy(pauseWhenLeaving = on) } }, Modifier.safeSides(),
+                subtitle = "Going to the TV's home screen or another app pauses the music. Off, it keeps playing", icon = Icons.Rounded.PauseCircle, focusKey = "pause-leaving",
             )
         }
         item(key = "automix") {

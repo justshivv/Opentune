@@ -96,6 +96,7 @@ class TvPlayer @JvmOverloads constructor(
     fun playAll(songs: List<Song>, index: Int = 0, shuffle: Boolean = false, source: String? = null) =
         player.playAll(songs, index, shuffle, source)
     fun togglePlayPause() = player.togglePlayPause()
+    fun pause() = player.pause()
     fun skipNext() = player.skipNext()
     fun skipPrevious() = player.skipPrevious()
     fun seekTo(ms: Long) = player.seekTo(ms)

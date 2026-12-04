@@ -26,6 +26,14 @@ class MainActivity : ComponentActivity() {
         setContent { TvTheme { TvRoot(viewModel(), voice, remote) } }
     }
 
+    /** Leaving NepTune for the TV's home or another app pauses the music, when asked to (#137). */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && com.opentune.data.settings.AppSettings.playback.value.pauseWhenLeaving) {
+            androidx.lifecycle.ViewModelProvider(this)[TvPlayer::class.java].pause()
+        }
+    }
+
     override fun onDestroy() {
         remote.stop()
         super.onDestroy()
