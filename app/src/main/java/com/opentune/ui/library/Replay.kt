@@ -51,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.withFrameMillis
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,11 +107,22 @@ import com.opentune.data.model.CARD_ART_PX
 import com.opentune.data.model.PLAYER_ART_PX
 import com.opentune.data.model.artworkAt
 import com.opentune.data.settings.AppSettings
+import com.opentune.ui.components.rememberHaptics
+import com.opentune.ui.components.Haptics
 import com.opentune.i18n.Tr
 import com.opentune.ui.theme.AppIcons
 import com.opentune.ui.theme.Icon
 import com.opentune.ui.theme.Text
 import com.opentune.ui.wrapped.ArtTile
+import com.opentune.ui.wrapped.storyScale
+import com.opentune.ui.wrapped.fitted
+import com.opentune.ui.wrapped.barTimes
+import com.opentune.ui.wrapped.StorySharePicture
+import com.opentune.ui.wrapped.StoryMode
+import com.opentune.ui.wrapped.StoryCues
+import com.opentune.ui.wrapped.StoryBars
+import com.opentune.ui.wrapped.LocalStoryMode
+import com.opentune.ui.wrapped.Figures
 import com.opentune.ui.wrapped.CoverWall
 import com.opentune.ui.wrapped.Ease
 import com.opentune.ui.wrapped.NameRow
@@ -233,7 +245,7 @@ internal fun weekdayName(i: Int): String {
  * One page of the story: its name in a saved picture's file name, the picture it takes its
  * colours from (or a [hue] of its own), and what's on it: the words at the top, the picture
  * in the middle, which is given all the room left and sizes itself to it, what sits at the
- * foot, and anything drawn behind the lot.
+ * foot, and anything drawn behind the lot; and the [cues] felt as its motion shows things.
  */
 private class StoryPage(
     val id: String,
@@ -243,6 +255,7 @@ private class StoryPage(
     val stage: @Composable BoxWithConstraintsScope.() -> Unit,
     val foot: @Composable ColumnScope.() -> Unit = {},
     val backdrop: (@Composable BoxWithConstraintsScope.() -> Unit)? = null,
+    val cues: StoryCues.() -> Unit = {},
 )
 
 /**
@@ -257,23 +270,10 @@ private val LocalStory = compositionLocalOf { StoryMetrics(1f, 72.dp, STORY_MS.t
 /** How long a page's own motion runs once it's in: everything has arrived by then. */
 private const val STORY_MS = 2_600
 
-/** Words and rows grow with the page, measured against a 640dp-tall, 350dp-wide column. */
-internal fun storyScale(width: Dp, height: Dp, wide: Boolean): Float {
-    val k = if (wide) minOf(height / 380.dp, width / 2 / 350.dp) else minOf(height / 640.dp, width / 350.dp)
-    return k.coerceIn(0.8f, 1.3f)
-}
-
 /** A tablet's page keeps to a column about as wide as a large phone's. */
 private val MAX_COLUMN = 600.dp
 
 private const val PAGE_MS = 6_000
-
-/** The shared picture: a phone story's size, 9:16, the same on every phone. */
-internal const val SHARE_WIDTH = 1080
-internal const val SHARE_HEIGHT = 1920
-
-/** The shared picture is laid out as a 412dp-wide phone, at full scale and the standard font size, whatever this one is. */
-private val ShareDensity = Density(SHARE_WIDTH / 412f, fontScale = 1f)
 
 /**
  * The saved picture's file name: "NepTune-Replay-2026-top-album-20261129-201502.png", the
@@ -305,9 +305,11 @@ private fun rememberLooks(pages: List<StoryPage>): List<Palette> = pages.map { p
  * "Play your Replay": the period told a page at a time, as a story, in Wrapped's colours
  * and type. It moves on by itself; a tap on the right goes on, on the left goes back (the
  * remote's arrows too), and each page can be shared as a picture or saved to the phone's photos.
+ * Each page's feels play from the same clock as its motion ([onCue] stands in for the phone's
+ * vibrator in tests).
  */
 @Composable
-internal fun ReplayStory(summary: ReplaySummary, range: ReplayRange, onDismiss: () -> Unit, startPage: Int = 0) {
+internal fun ReplayStory(summary: ReplaySummary, range: ReplayRange, onDismiss: () -> Unit, startPage: Int = 0, onCue: ((Haptics.Cue) -> Unit)? = null) {
     // The artists with their own photos, not the cover of a song of theirs, once they're found.
     val withFaces = rememberArtistFaces(summary)
     val pages = remember(withFaces, range) { storyPages(withFaces, range) }
@@ -323,6 +325,7 @@ internal fun ReplayStory(summary: ReplaySummary, range: ReplayRange, onDismiss: 
     val context = LocalContext.current
     val ui by AppSettings.ui.collectAsState()
     val still = ui.reduceAnimation
+    val haptics = rememberHaptics()
     val picture = rememberGraphicsLayer()
     val focus = remember { FocusRequester() }
     // Timed by frames rather than an animation, so turning animations off in the
@@ -360,8 +363,10 @@ internal fun ReplayStory(summary: ReplaySummary, range: ReplayRange, onDismiss: 
         val (bitmap, name) = taken ?: return@rememberLauncherForActivityResult
         if (granted) save(bitmap, name) else com.opentune.data.Pills.error("Storage access is needed to save the picture", context)
     }
+    val mode = StoryMode(still = still, held = { held || menu }, feel = onCue ?: haptics::cue)
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        CompositionLocalProvider(LocalStoryMode provides mode) {
         val p = pages[page]
         val look = looks[page]
         // The wash eases from one page's colours to the next.
@@ -395,7 +400,7 @@ internal fun ReplayStory(summary: ReplaySummary, range: ReplayRange, onDismiss: 
             val wide = maxWidth > maxHeight * 1.15f
             key(page) {
                 StoryFace(
-                    p, look, range, wide, still,
+                    p, look, range, wide, still, name = true,
                     Modifier.fillMaxSize()
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .then(if (wide) Modifier.padding(start = 20.dp, end = 76.dp, top = 58.dp, bottom = 16.dp) else Modifier.padding(start = 20.dp, end = 20.dp, top = 58.dp, bottom = 76.dp)),
@@ -437,6 +442,7 @@ internal fun ReplayStory(summary: ReplaySummary, range: ReplayRange, onDismiss: 
             // "Saved", over the story: the app's own notes sit in the window under this one.
             com.opentune.ui.components.PillHost(ui.reduceAnimation, Modifier.align(Alignment.TopCenter))
         }
+        }
     }
 }
 
@@ -469,24 +475,13 @@ private fun showPicture(context: android.content.Context, uri: android.net.Uri) 
 
 /**
  * [page] laid out as the shared picture, [SHARE_WIDTH] by [SHARE_HEIGHT], and recorded into
- * [layer] without being drawn: the same page, finished, on its own wash, filling a story frame
- * edge to edge with even margins, and nothing kept clear for the bars and buttons that aren't on it.
+ * [layer] without being drawn: the same page, finished, on its own wash to every edge, the
+ * name row and mark at its top, and nothing kept clear for the bars and buttons that aren't on it.
  */
 @Composable
 private fun SharePicture(page: StoryPage, look: Palette, range: ReplayRange, layer: GraphicsLayer) {
-    CompositionLocalProvider(LocalDensity provides ShareDensity) {
-        Box(Modifier.size(0.dp).wrapContentSize(Alignment.TopStart, unbounded = true)) {
-            val size = with(ShareDensity) { Modifier.requiredSize(SHARE_WIDTH.toDp(), SHARE_HEIGHT.toDp()) }
-            StoryFace(
-                page, look, range, wide = false, still = true,
-                size.clearAndSetSemantics { }
-                    .drawWithContent { layer.record { this@drawWithContent.drawContent() } }
-                    .background(look.bottom)
-                    .wash(look)
-                    // About 7% of the width all round.
-                    .padding(horizontal = 28.dp, vertical = 30.dp),
-            )
-        }
+    StorySharePicture(look, Tr.f("Replay · {0}", range.heading()), layer) {
+        StoryFace(page, look, range, wide = false, still = true, name = false, Modifier.fillMaxSize())
     }
 }
 
@@ -506,18 +501,19 @@ internal fun replayPageCount(summary: ReplaySummary, range: ReplayRange): Int = 
 internal fun replayPageIds(summary: ReplaySummary, range: ReplayRange): List<String> = storyPages(summary, range).map { it.id }
 
 /**
- * A page in the room [modifier] leaves it: the name row and heading at the top, the page's
- * picture as large as the room between them and the foot allows, and the foot at the
- * bottom. [wide] (a phone on its side) puts the foot beside the picture instead. Its motion
- * starts when it's first shown, and is finished at once when [still].
+ * A page in the room [modifier] leaves it, laid out as Wrapped lays its pages: the name row
+ * (with [name]; the shared picture has its own) and heading at the top, the page's picture as
+ * large as the room between them and the foot allows, and the foot at the bottom. [wide] (a
+ * phone on its side) puts the foot beside the picture instead. Its motion starts when it's
+ * first shown, its feels with it, and is finished at once when [still].
  */
 @Composable
-private fun StoryFace(page: StoryPage, look: Palette, range: ReplayRange, wide: Boolean, still: Boolean, modifier: Modifier) {
-    val t = timeline(STORY_MS, still)
+private fun StoryFace(page: StoryPage, look: Palette, range: ReplayRange, wide: Boolean, still: Boolean, name: Boolean, modifier: Modifier) {
+    val t = timeline(STORY_MS, still, page.cues)
     BoxWithConstraints(modifier) {
         val column = if (wide) maxWidth else minOf(maxWidth, MAX_COLUMN)
         val k = storyScale(column, maxHeight, wide)
-        val chart = (maxHeight * if (wide) 0.18f else 0.11f).coerceIn(52.dp, 140.dp)
+        val chart = (maxHeight * if (wide) 0.2f else 0.15f).coerceIn(52.dp, 200.dp)
         CompositionLocalProvider(LocalStory provides StoryMetrics(k, chart, t, look, still)) {
             val label = Tr.f("Replay · {0}", range.heading())
             if (wide) {
@@ -526,8 +522,10 @@ private fun StoryFace(page: StoryPage, look: Palette, range: ReplayRange, wide: 
                     BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
                         page.backdrop?.invoke(this)
                         Column(Modifier.fillMaxSize()) {
-                            NameRow(label, size = 14.sp * k)
-                            Spacer(Modifier.height(14.dp * k))
+                            if (name) {
+                                NameRow(label, size = 14.sp * k)
+                                Spacer(Modifier.height(14.dp * k))
+                            }
                             page.heading()
                             Stage(page, Modifier.weight(1f))
                         }
@@ -537,8 +535,10 @@ private fun StoryFace(page: StoryPage, look: Palette, range: ReplayRange, wide: 
             } else {
                 page.backdrop?.invoke(this)
                 Column(Modifier.align(Alignment.TopCenter).width(column).fillMaxHeight()) {
-                    NameRow(label, size = 14.sp * k)
-                    Spacer(Modifier.height(16.dp * k))
+                    if (name) {
+                        NameRow(label, size = 14.sp * k)
+                        Spacer(Modifier.height(16.dp * k))
+                    }
                     page.heading()
                     Stage(page, Modifier.weight(1f))
                     page.foot(this)
@@ -551,7 +551,7 @@ private fun StoryFace(page: StoryPage, look: Palette, range: ReplayRange, wide: 
 /** The room for the page's picture, with a little air above and below it. */
 @Composable
 private fun Stage(page: StoryPage, modifier: Modifier) {
-    BoxWithConstraints(modifier.fillMaxWidth().padding(vertical = 16.dp * LocalStory.current.k), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(vertical = 14.dp * LocalStory.current.k), contentAlignment = Alignment.Center) {
         page.stage(this)
     }
 }
@@ -566,7 +566,7 @@ private fun Heading(vararg parts: Pair<String, Boolean>) {
                 if (bright) withStyle(SpanStyle(color = s.look.accent, fontWeight = FontWeight.Bold)) { append(text) } else append(text)
             }
         },
-        style = type(26.sp * s.k, FontWeight.SemiBold),
+        style = type(29.sp * s.k, FontWeight.SemiBold),
         modifier = Modifier.rise(step(s.t, 0, 600)),
     )
 }
@@ -574,8 +574,13 @@ private fun Heading(vararg parts: Pair<String, Boolean>) {
 @Composable
 private fun Footnote(text: String, modifier: Modifier = Modifier, delay: Int = 900) {
     val s = LocalStory.current
-    Text(text, modifier.rise(step(s.t, delay, 700)), style = type(14.sp * s.k, FontWeight.Normal, Soft).copy(lineHeight = 19.sp * s.k))
+    Text(text, modifier.rise(step(s.t, delay, 700)), style = type(16.sp * s.k, FontWeight.Normal, Soft).copy(lineHeight = 22.sp * s.k))
 }
+
+/** When the hero's picture lands, its name comes up, and each runner-up comes in. */
+private const val HERO_AT = 150
+private const val HERO_INFO_AT = 650
+private fun runnerAt(i: Int) = 800 + i * 140
 
 /**
  * The first of a ranking, as the page's centre: its picture as large as the room allows
@@ -587,10 +592,10 @@ private fun Footnote(text: String, modifier: Modifier = Modifier, delay: Int = 9
 private fun Hero(entry: TopEntry, round: Boolean, minutes: Long, plays: Int) {
     val s = LocalStory.current
     val k = s.k
-    val shape = if (round) CircleShape else RoundedCornerShape(12.dp * k)
+    val shape = if (round) CircleShape else RoundedCornerShape(14.dp * k)
     // How much of the width the picture may take: a circle looks larger than a square.
-    val cap = if (round) 0.74f else 0.82f
-    val pop = step(s.t, 150, 800, Overshoot)
+    val cap = if (round) 0.84f else 0.9f
+    val pop = step(s.t, HERO_AT, 800, Overshoot)
     val ring = step(s.t, 400, 1_100)
     SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
         val w = constraints.maxWidth
@@ -602,7 +607,7 @@ private fun Hero(entry: TopEntry, round: Boolean, minutes: Long, plays: Int) {
         val besideSide = minOf(h, (w * 0.46f).toInt())
         val beside = besideSide > stacked * 1.15f && besideSide >= 96.dp.roundToPx()
         val side = (if (beside) besideSide else stacked).coerceAtLeast(48.dp.roundToPx())
-        val halo = (side * 1.18f).toInt()
+        val halo = (side * 1.16f).toInt()
         val glow = subcompose("glow") {
             Canvas(Modifier.fillMaxSize()) {
                 drawCircle(Brush.radialGradient(listOf(s.look.accent.copy(alpha = 0.3f * ring), Color.Transparent), center, size.minDimension * 0.5f), size.minDimension * 0.5f, center)
@@ -620,12 +625,12 @@ private fun Hero(entry: TopEntry, round: Boolean, minutes: Long, plays: Int) {
                 entry.thumbnailUrl.artworkAt(PLAYER_ART_PX), entry.title,
                 Modifier.fillMaxSize()
                     .graphicsLayer {
-                        alpha = step(s.t, 150, 300)
+                        alpha = step(s.t, HERO_AT, 300)
                         val z = 0.7f + 0.3f * pop
                         scaleX = z
                         scaleY = z
                     }
-                    .then(if (round) Modifier else Modifier.shadow(22.dp, shape)),
+                    .then(if (round) Modifier else Modifier.shadow(24.dp, shape)),
                 shape,
             )
         }.map { it.measure(Constraints.fixed(side, side)) }
@@ -656,16 +661,16 @@ private fun HeroInfo(entry: TopEntry, round: Boolean, minutes: Long, plays: Int,
     val s = LocalStory.current
     val k = s.k
     val align = if (beside) TextAlign.Start else TextAlign.Center
-    Column(horizontalAlignment = if (beside) Alignment.Start else Alignment.CenterHorizontally, modifier = Modifier.rise(step(s.t, 650, 700))) {
-        Text(entry.title, style = type(30.sp * k, FontWeight.Bold).copy(textAlign = align),
+    Column(horizontalAlignment = if (beside) Alignment.Start else Alignment.CenterHorizontally, modifier = Modifier.rise(step(s.t, HERO_INFO_AT, 700))) {
+        Text(entry.title, style = type(34.sp * k, FontWeight.Bold).copy(textAlign = align),
             maxLines = if (beside) 3 else 2, overflow = TextOverflow.Ellipsis)
         if (!round && entry.subtitle.isNotBlank()) {
             Spacer(Modifier.height(2.dp * k))
-            Text(entry.subtitle, style = type(16.sp * k, FontWeight.Medium, s.look.accent).copy(textAlign = align),
+            Text(entry.subtitle, style = type(18.sp * k, FontWeight.Medium, s.look.accent).copy(textAlign = align),
                 maxLines = if (beside) 2 else 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(6.dp * k))
-        Text("${Tr.f("{0} min", grouped(minutes))} · ${plays(plays)}", style = type(15.sp * k, FontWeight.Medium, Soft), maxLines = 1)
+        Text("${Tr.f("{0} min", grouped(minutes))} · ${plays(plays)}", style = type(16.sp * k, FontWeight.Medium, Soft), maxLines = 1)
     }
 }
 
@@ -676,37 +681,22 @@ private fun RunnersUp(list: List<TopEntry>, round: Boolean) {
     val k = s.k
     val rest = list.drop(1).take(4)
     if (rest.isEmpty()) return
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp * k)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp * k)) {
         rest.forEachIndexed { i, e ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.graphicsLayer {
-                val v = step(s.t, 800 + i * 140, 600)
+                val v = step(s.t, runnerAt(i), 600)
                 alpha = v
                 translationX = (1f - v) * 24.dp.toPx()
             }) {
-                Text("${i + 2}", style = type(16.sp * k, FontWeight.SemiBold, Soft), modifier = Modifier.width(26.dp * k))
-                ArtTile(e.thumbnailUrl.artworkAt(CARD_ART_PX), e.title, Modifier.size(42.dp * k), if (round) CircleShape else RoundedCornerShape(6.dp * k))
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp * k)) {
-                    Text(e.title, style = type(15.sp * k, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!round && e.subtitle.isNotBlank()) Text(e.subtitle, style = type(12.sp * k, FontWeight.Normal, Soft), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${i + 2}", style = type(18.sp * k, FontWeight.SemiBold, Soft), modifier = Modifier.width(28.dp * k))
+                ArtTile(e.thumbnailUrl.artworkAt(CARD_ART_PX), e.title, Modifier.size(50.dp * k), if (round) CircleShape else RoundedCornerShape(8.dp * k))
+                Column(Modifier.weight(1f).padding(horizontal = 14.dp * k)) {
+                    Text(e.title, style = type(17.sp * k, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!round && e.subtitle.isNotBlank()) Text(e.subtitle, style = type(13.sp * k, FontWeight.Normal, Soft), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(Tr.f("{0} min", grouped(minutes(e.listenedMs))), style = type(13.sp * k, FontWeight.Medium, Soft), maxLines = 1)
+                Text(Tr.f("{0} min", grouped(minutes(e.listenedMs))), style = type(14.sp * k, FontWeight.Medium, Soft), maxLines = 1)
             }
         }
-    }
-}
-
-/** The text's size to fill [maxWidth] (and [maxHeight] less [below]), measured at 100sp, no larger than [cap]. */
-@Composable
-private fun fitted(text: String, weight: FontWeight, maxWidth: Dp, maxHeight: Dp, below: Dp, cap: TextUnit, floor: Float = 40f): TextUnit {
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val at100 = remember(text, density, weight) {
-        measurer.measure(text, type(100.sp, weight), maxLines = 1, softWrap = false).size
-    }
-    return with(density) {
-        val byWidth = maxWidth.toPx() * 0.96f / at100.width.coerceAtLeast(1)
-        val byHeight = (maxHeight - below).toPx() / at100.height.coerceAtLeast(1)
-        (100f * minOf(byWidth, byHeight)).coerceIn(floor, cap.value).sp
     }
 }
 
@@ -716,12 +706,12 @@ private fun BoxWithConstraintsScope.BigMinutes(value: Long) {
     val s = LocalStory.current
     val k = s.k
     val full = grouped(value)
-    val numberSize = fitted(full, FontWeight.ExtraBold, maxWidth, maxHeight, 40.dp * k, 150.sp * k)
+    val numberSize = fitted(full, FontWeight.ExtraBold, maxWidth, maxHeight - 44.dp * k, cap = 190.sp * k, floor = 40f)
     val draw = step(s.t, 200, 1_600)
     Canvas(Modifier.matchParentSize()) {
         val c = Offset(size.width * 0.62f, size.height * 0.48f)
         val w = 1.5.dp.toPx()
-        val unit = minOf(size.width, size.height)
+        val unit = minOf(size.width, size.height * 1.1f)
         listOf(Triple(0.46f, 20f, 260f), Triple(0.36f, 140f, 300f), Triple(0.54f, 250f, 120f)).forEach { (f, start, sweep) ->
             val r = unit * f
             drawArc(s.look.accent.copy(alpha = 0.5f), start, sweep * draw, false, Offset(c.x - r, c.y - r), Size(r * 2, r * 2), style = Stroke(w, cap = StrokeCap.Round))
@@ -731,83 +721,42 @@ private fun BoxWithConstraintsScope.BigMinutes(value: Long) {
     Column(Modifier.fillMaxWidth()) {
         Text(grouped(count), style = type(numberSize, FontWeight.ExtraBold).copy(shadow = Shadow(Color.Black.copy(alpha = 0.35f), Offset(0f, 4f), 20f)),
             maxLines = 1, softWrap = false, modifier = Modifier.rise(step(s.t, 150, 600)))
-        Text(if (value == 1L) Tr.t("minute") else Tr.t("minutes"), style = type(30.sp * k, FontWeight.SemiBold, s.look.accent),
+        Text(if (value == 1L) Tr.t("minute") else Tr.t("minutes"), style = type(36.sp * k, FontWeight.SemiBold, s.look.accent),
             modifier = Modifier.offset(y = (-4).dp * k).rise(step(s.t, 400, 600)))
     }
 }
 
-/** Three figures side by side, counting up, parted by hairlines. */
+/** Figures side by side, counting up once the page is in. */
 @Composable
-private fun Figures(vararg items: Pair<Long, String>) {
+private fun StoryFigures(vararg items: Pair<Long, String>) {
     val s = LocalStory.current
-    val k = s.k
-    val count = step(s.t, 500, 1_400)
-    Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).rise(step(s.t, 400, 700))) {
-        items.forEachIndexed { i, (value, label) ->
-            if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 4.dp).background(Color.White.copy(alpha = 0.16f)))
-            Column(Modifier.weight(1f).padding(start = if (i == 0) 0.dp else 14.dp * k)) {
-                Text(grouped((value * count).toLong()), style = type(26.sp * k, FontWeight.Bold), maxLines = 1)
-                Text(label, style = type(13.sp * k, FontWeight.Medium, Soft), maxLines = 1)
-            }
-        }
-    }
+    Figures(items.toList(), s.k, step(s.t, 500, 1_400), Modifier.rise(step(s.t, 400, 700)))
 }
 
-/**
- * Bars for when the listening happened, drawn as Wrapped draws its charts: rounded, in the
- * page's accent, the busiest white and named at the top right; they grow in once the page is in.
- */
+/** Bars for when the listening happened, growing in once the page is in. */
 @Composable
 private fun Bars(title: String, values: List<Long>, labels: List<String>, labelEvery: Int = 1, caption: String? = null) {
     val s = LocalStory.current
-    val k = s.k
-    val top = values.maxOrNull()?.takeIf { it > 0 } ?: 1L
-    val peak = values.indexOf(values.maxOrNull())
-    val grow = step(s.t, 600, 1_000)
-    Column(Modifier.fillMaxWidth().rise(step(s.t, 500, 700))) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = type(14.sp * k, FontWeight.SemiBold, Soft), modifier = Modifier.weight(1f), maxLines = 1)
-            if (caption != null) Text(caption, style = type(14.sp * k, FontWeight.SemiBold, s.look.accent), maxLines = 1)
-        }
-        Canvas(Modifier.fillMaxWidth().padding(top = 10.dp * k).height(s.chart)) {
-            val gap = (if (values.size > 12) 3.dp else 8.dp).toPx()
-            val bw = (size.width - gap * (values.size - 1)) / values.size
-            val r = minOf(bw / 2f, 4.dp.toPx())
-            drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
-            values.forEachIndexed { i, v ->
-                val f = (v.toFloat() / top)
-                val bh = maxOf(size.height * f * grow, r * 2)
-                val color = when {
-                    i == peak && v > 0 -> Color.White
-                    v > 0 -> s.look.accent.copy(alpha = 0.35f + 0.45f * f)
-                    else -> Color.White.copy(alpha = 0.12f)
-                }
-                drawRoundRect(color, Offset(i * (bw + gap), size.height - bh), Size(bw, bh), CornerRadius(r))
-            }
-        }
-        // One label for each group of bars, as wide as the group.
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp * k), horizontalArrangement = Arrangement.spacedBy(if (values.size > 12) 3.dp else 8.dp)) {
-            labels.chunked(labelEvery).forEach { group ->
-                Text(group.first(), Modifier.weight(group.size.toFloat()), style = type(11.sp * k, FontWeight.Medium, Color.White.copy(alpha = 0.55f)), maxLines = 1, softWrap = false)
-            }
-        }
-    }
+    StoryBars(title, values, labels, s.look, s.k, s.chart, step(s.t, BARS_AT, BARS_MS, LinearEasing), Modifier.rise(step(s.t, 500, 700)), labelEvery, caption)
 }
+
+private const val BARS_AT = 600
+private const val BARS_MS = 1_100
 
 /** The period, large, over the wall of covers, landing with a little burst. */
 @Composable
 private fun BoxWithConstraintsScope.Period(word: String) {
     val s = LocalStory.current
-    val wordSize = fitted(word, FontWeight.ExtraBold, maxWidth, maxHeight, 0.dp, 112.sp * s.k)
-    val burstSide = maxWidth * 0.7f
+    val wordSize = fitted(word, FontWeight.ExtraBold, maxWidth * 0.94f, maxHeight, cap = 180.sp * s.k, floor = 40f)
+    val burstSide = maxWidth * 0.9f
     val land = step(s.t, 500, 900, Overshoot)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(burstSide)) {
-            burst(center, size.minDimension * 0.62f, (s.t - 900f) / 1_400f, listOf(s.look.accent, Color.White, s.look.glow), 3)
+            burst(center, size.minDimension * 0.6f, (s.t - 900f) / 1_400f, listOf(s.look.accent, Color.White, s.look.glow), 3)
         }
         Text(
             word,
-            style = type(wordSize, FontWeight.ExtraBold).copy(shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 6f), 28f), textAlign = TextAlign.Center),
+            style = type(wordSize, FontWeight.ExtraBold).copy(shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 8f), 36f), textAlign = TextAlign.Center),
             maxLines = 1, softWrap = false,
             modifier = Modifier.graphicsLayer {
                 alpha = step(s.t, 500, 500)
@@ -826,33 +775,53 @@ private val WEEKDAYS = listOf("M", "T", "W", "T", "F", "S", "S")
 private fun covers(s: ReplaySummary): List<String> =
     (s.topSongs.map { it.thumbnailUrl } + s.topAlbums.map { it.thumbnailUrl }).filterNotNull().distinct().take(24)
 
+/** The cues of a page with a hero and runners-up: the picture landing, its name, then each row. */
+private fun StoryCues.heroCues(land: Haptics.Cue, runners: Int) {
+    at(HERO_AT, land)
+    at(HERO_INFO_AT, Haptics.Cue.TICK)
+    each(runnerAt(0), 140, runners)
+}
+
+/** A tick as every third bar of [n] grows (each one for a short row of them). */
+private fun StoryCues.barCues(n: Int) {
+    barTimes(n, BARS_AT, BARS_MS).forEachIndexed { i, ms -> if (n <= 12 || i % 3 == 0) at(ms, Haptics.Cue.TICK) }
+}
+
 private fun storyPages(s: ReplaySummary, range: ReplayRange): List<StoryPage> = buildList {
     val word = range.word
     val wall = covers(s)
     // The wall runs past the page's edges, turned, behind everything.
     val wallBackdrop: @Composable BoxWithConstraintsScope.() -> Unit = {
         val st = LocalStory.current
+        val rows = if (maxHeight > 560.dp) 5 else 4
         CoverWall(
             wall.map { it.artworkAt(CARD_ART_PX) ?: it }, still = st.still,
-            Modifier.align(Alignment.Center).requiredSize(maxWidth + 120.dp, maxHeight * 0.9f).graphicsLayer {
+            Modifier.align(Alignment.Center).requiredSize(maxWidth + 120.dp, maxHeight).graphicsLayer {
                 val v = step(st.t, 0, 1_400)
                 alpha = v
                 val z = 1.12f - 0.12f * v
                 scaleX = z
                 scaleY = z
             },
-            tile = (minOf(maxWidth, maxHeight * 0.6f) / 4.4f).coerceIn(60.dp, 120.dp),
+            tile = minOf(maxWidth / 3.2f, maxHeight * 0.7f / rows / 1.12f).coerceIn(56.dp, 150.dp),
+            rows = rows, fade = true,
         )
     }
+    val hasWall = s.totalPlays > 0 && wall.isNotEmpty()
     add(StoryPage(
         "intro", s.topSongs.firstOrNull()?.thumbnailUrl, 300.0,
         heading = { Heading("Your " to false, "Replay" to true, " is ready." to false) },
-        backdrop = if (s.totalPlays == 0 || wall.isEmpty()) null else wallBackdrop,
+        backdrop = if (hasWall) wallBackdrop else null,
         stage = {
             if (s.totalPlays == 0) Footnote("Nothing played yet. Listen for a while and come back.", Modifier.align(Alignment.TopStart), delay = 300)
             else Period(range.big())
         },
         foot = { Footnote("Built privately from your listening history on this device.", Modifier.padding(end = 56.dp)) },
+        cues = {
+            // The wall rumbles in; the period lands with a thud as its burst goes off.
+            if (hasWall) at(0, Haptics.Cue.RUMBLE)
+            if (s.totalPlays > 0) at(900, Haptics.Cue.THUD)
+        },
     ))
     if (s.totalPlays == 0) return@buildList
     val listened = minutes(s.listenedMs)
@@ -864,21 +833,27 @@ private fun storyPages(s: ReplaySummary, range: ReplayRange): List<StoryPage> = 
             val k = LocalStory.current.k
             val hours = TimeUnit.MILLISECONDS.toHours(s.listenedMs)
             // Under an hour, the hours say nothing: the plays and days are enough.
-            Figures(
+            StoryFigures(
                 *listOfNotNull(
                     (hours to if (hours == 1L) Tr.t("hour") else Tr.t("hours")).takeIf { hours > 0 },
                     s.totalPlays.toLong() to if (s.totalPlays == 1) Tr.t("play") else Tr.t("plays"),
                     s.activeDays.toLong() to if (s.activeDays == 1) Tr.t("day") else Tr.t("days"),
                 ).toTypedArray(),
             )
-            Spacer(Modifier.height(18.dp * k))
+            Spacer(Modifier.height(22.dp * k))
             val peak = s.byHour.indices.maxByOrNull { s.byHour[it] } ?: 0
             Bars(Tr.t("When you listen"), s.byHour, HOURS, labelEvery = 6, caption = Tr.f("Most at {0}", hourName(peak)))
             s.biggestDay?.let { (day, ms) ->
-                Spacer(Modifier.height(14.dp * k))
+                Spacer(Modifier.height(16.dp * k))
                 val date = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(day))
                 Footnote(Tr.f("Your biggest day was {0}, with {1} minutes.", date, grouped(minutes(ms))), Modifier.padding(end = 56.dp), delay = 1_100)
             }
+        },
+        cues = {
+            // The minutes tick as they climb and click as they land; the hours' bars tick as they grow.
+            count(300, 1_800, notches = 24)
+            barCues(24)
+            if (s.biggestDay != null) at(1_100, Haptics.Cue.TICK)
         },
     ))
     s.topArtists.firstOrNull()?.let { a ->
@@ -887,6 +862,7 @@ private fun storyPages(s: ReplaySummary, range: ReplayRange): List<StoryPage> = 
             heading = { Heading("${range.opening}, " to false, "one artist" to true, " kept coming back." to false) },
             stage = { Hero(a, round = true, minutes = minutes(a.listenedMs), plays = a.plays) },
             foot = { RunnersUp(s.topArtists, round = true) },
+            cues = { heroCues(Haptics.Cue.THUD, (s.topArtists.size - 1).coerceIn(0, 4)) },
         ))
     }
     s.topSongs.firstOrNull()?.let { t ->
@@ -895,6 +871,7 @@ private fun storyPages(s: ReplaySummary, range: ReplayRange): List<StoryPage> = 
             heading = { Heading("In total, " to false, songsWord(s.songCount) to true, Tr.f(" filled your {0}.", word) to false) },
             stage = { Hero(t, round = false, minutes = minutes(t.listenedMs), plays = t.plays) },
             foot = { RunnersUp(s.topSongs, round = false) },
+            cues = { heroCues(Haptics.Cue.CLICK, (s.topSongs.size - 1).coerceIn(0, 4)) },
         ))
     }
     s.topAlbums.firstOrNull()?.let { al ->
@@ -903,16 +880,17 @@ private fun storyPages(s: ReplaySummary, range: ReplayRange): List<StoryPage> = 
             heading = { Heading("This time, " to false, "one album" to true, " held your attention." to false) },
             stage = { Hero(al, round = false, minutes = minutes(al.listenedMs), plays = al.plays) },
             foot = { RunnersUp(s.topAlbums, round = false) },
+            cues = { heroCues(Haptics.Cue.CLICK, (s.topAlbums.size - 1).coerceIn(0, 4)) },
         ))
     }
     // With one artist, the top artist's page has said it all.
+    val faces = s.topArtists.distinctBy { it.thumbnailUrl ?: it.key }.take(12)
     if (s.topArtists.size >= 2) add(StoryPage(
         "explored", s.topArtists.getOrNull(1)?.thumbnailUrl ?: s.topArtists.first().thumbnailUrl, 15.0,
         heading = { Heading("You explored " to false, songsWord(s.songCount) to true, " from " to false, artistsWord(s.artistCount) to true, "." to false) },
         stage = {
             // The artists, as a wall of faces popping in one after another.
             val st = LocalStory.current
-            val faces = s.topArtists.distinctBy { it.thumbnailUrl ?: it.key }.take(12)
             val gap = 12.dp * st.k
             // As many to a row (two to four) as makes the faces largest in this room.
             fun sideFor(columns: Int): Dp {
@@ -920,7 +898,7 @@ private fun storyPages(s: ReplaySummary, range: ReplayRange): List<StoryPage> = 
                 return minOf((maxWidth - gap * (columns - 1)) / columns, if (rows > 0) (maxHeight - gap * (rows - 1)) / rows else maxHeight)
             }
             val columns = (if (faces.size >= 5) 3..4 else 2..4).filter { it <= maxOf(faces.size, 2) }.maxBy { sideFor(it) }
-            val side = sideFor(columns).coerceAtMost(maxWidth * 0.42f)
+            val side = sideFor(columns).coerceAtMost(maxWidth * 0.46f)
             Column(verticalArrangement = Arrangement.spacedBy(gap)) {
                 faces.chunked(columns).forEachIndexed { r, row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
@@ -943,73 +921,94 @@ private fun storyPages(s: ReplaySummary, range: ReplayRange): List<StoryPage> = 
         },
         foot = {
             val st = LocalStory.current
-            Figures(
+            StoryFigures(
                 s.songCount.toLong() to if (s.songCount == 1) Tr.t("song") else Tr.t("songs"),
                 s.artistCount.toLong() to if (s.artistCount == 1) Tr.t("artist") else Tr.t("artists"),
                 s.albumCount.toLong() to if (s.albumCount == 1) Tr.t("album") else Tr.t("albums"),
             )
-            Spacer(Modifier.height(18.dp * st.k))
+            Spacer(Modifier.height(22.dp * st.k))
             val busiest = s.byWeekday.indices.maxByOrNull { s.byWeekday[it] } ?: 0
             Bars(Tr.t("Your week"), s.byWeekday, WEEKDAYS, caption = Tr.f("Busiest on {0}", weekdayName(busiest)))
+        },
+        cues = {
+            // A tick as each face pops in, then each day's bar.
+            each(150, 90, faces.size)
+            barCues(7)
         },
     ))
     add(StoryPage(
         "summary", s.topSongs.firstOrNull()?.thumbnailUrl, 290.0,
         heading = { Heading("Your " to false, (if (range == ReplayRange.ALL) "music" else word) to true, " in music." to false) },
         stage = {
-            // The top four songs' covers, as a square as large as the room.
+            // The top artist's photo, and the top songs' covers beside it.
             val st = LocalStory.current
+            val k = st.k
+            val gap = 8.dp * k
+            val h = minOf(maxHeight, maxWidth * 1.05f)
+            val corner = RoundedCornerShape(18.dp * k)
+            val artist = s.topArtists.firstOrNull()
             val tops = s.topSongs.distinctBy { it.thumbnailUrl ?: it.key }.take(4)
-            val side = minOf(maxWidth, maxHeight)
-            val corner = RoundedCornerShape(14.dp * st.k)
-            val pop = Modifier.graphicsLayer {
-                val v = step(st.t, 150, 800, Ease)
-                alpha = v
-                scaleX = 0.92f + 0.08f * v
-                scaleY = 0.92f + 0.08f * v
-            }
-            if (tops.size >= 4) {
-                Column(pop.size(side).shadow(24.dp, corner).clip(corner)) {
-                    tops.chunked(2).forEach { row ->
-                        Row(Modifier.weight(1f)) {
-                            row.forEach { ArtTile(it.thumbnailUrl.artworkAt(CARD_ART_PX), it.title, Modifier.weight(1f).fillMaxHeight(), RoundedCornerShape(0.dp)) }
+            Row(
+                Modifier.fillMaxWidth().height(h).graphicsLayer {
+                    val v = step(st.t, 150, 800)
+                    alpha = v
+                    scaleX = 0.94f + 0.06f * v
+                    scaleY = 0.94f + 0.06f * v
+                },
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                if (artist != null) {
+                    Box(Modifier.weight(1f).fillMaxHeight().shadow(18.dp, corner).clip(corner)) {
+                        ArtTile(artist.thumbnailUrl.artworkAt(PLAYER_ART_PX), artist.title, Modifier.matchParentSize(), RoundedCornerShape(0.dp))
+                        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
+                        Column(Modifier.align(Alignment.BottomStart).padding(14.dp * k)) {
+                            Text("Top artist", style = type(13.sp * k, FontWeight.Medium, Soft))
+                            Text(artist.title, style = type(22.sp * k, FontWeight.Bold), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
-            } else tops.firstOrNull()?.let { ArtTile(it.thumbnailUrl.artworkAt(PLAYER_ART_PX), it.title, pop.size(side).shadow(24.dp, corner), corner) }
+                if (tops.isNotEmpty()) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gap)) {
+                        tops.chunked(2).forEach { pair ->
+                            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                                pair.forEach { ArtTile(it.thumbnailUrl.artworkAt(CARD_ART_PX), it.title, Modifier.weight(1f).fillMaxHeight(), RoundedCornerShape(12.dp * k)) }
+                            }
+                        }
+                    }
+                }
+            }
         },
         foot = {
             val st = LocalStory.current
             val k = st.k
-            Column(
-                Modifier.fillMaxWidth().rise(step(st.t, 500, 700)).clip(RoundedCornerShape(22.dp * k)).background(Color.Black.copy(alpha = 0.28f))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp * k)).padding(horizontal = 18.dp * k, vertical = 16.dp * k),
-                verticalArrangement = Arrangement.spacedBy(10.dp * k),
-            ) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Minutes", style = type(13.sp * k, FontWeight.Medium, Soft))
-                        Text(grouped(listened), style = type(30.sp * k, FontWeight.Bold, st.look.accent), maxLines = 1)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text("Plays", style = type(13.sp * k, FontWeight.Medium, Soft))
-                        Text(grouped(s.totalPlays.toLong()), style = type(30.sp * k, FontWeight.Bold), maxLines = 1)
-                    }
-                }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.14f)))
-                s.topSongs.firstOrNull()?.let { SummaryLine("Top song", it.title) }
-                s.topArtists.firstOrNull()?.let { SummaryLine("Top artist", it.title) }
-                s.topAlbums.firstOrNull()?.let { SummaryLine("Top album", it.title) }
+            Figures(
+                listOf(listened to Tr.t("minutes"), s.totalPlays.toLong() to Tr.t("plays"), s.songCount.toLong() to Tr.t("songs")),
+                k, step(st.t, 500, 1_400), Modifier.rise(step(st.t, 400, 700)), accent = st.look.accent,
+            )
+            Spacer(Modifier.height(16.dp * k))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.16f)))
+            Spacer(Modifier.height(14.dp * k))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp * k)) {
+                listOfNotNull(
+                    s.topSongs.firstOrNull()?.let { "Top song" to it.title },
+                    s.topArtists.firstOrNull()?.let { "Top artist" to it.title },
+                    s.topAlbums.firstOrNull()?.let { "Top album" to it.title },
+                ).forEachIndexed { i, (label, value) -> SummaryLine(label, value, Modifier.rise(step(st.t, 900 + i * 120, 600))) }
             }
+        },
+        cues = {
+            at(150, Haptics.Cue.CLICK)
+            count(500, 1_400, notches = 14)
+            each(900, 120, 3)
         },
     ))
 }
 
 @Composable
-private fun SummaryLine(label: String, value: String) {
+private fun SummaryLine(label: String, value: String, modifier: Modifier) {
     val k = LocalStory.current.k
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.width(96.dp * k), style = type(14.sp * k, FontWeight.Medium, Soft), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(value, style = type(16.sp * k, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(104.dp * k), style = type(16.sp * k, FontWeight.Medium, Soft), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, style = type(18.sp * k, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

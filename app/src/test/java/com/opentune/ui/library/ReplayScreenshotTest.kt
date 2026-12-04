@@ -19,6 +19,8 @@ import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.ThemeMode
 import com.opentune.data.settings.ThemeSettings
 import com.opentune.ui.browse.SongActions
+import com.opentune.ui.components.Haptics
+import org.junit.Assert.assertTrue
 import com.opentune.ui.theme.OpenTuneTheme
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +43,11 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = android.app.Application::class)
 class ReplayScreenshotTest {
+    companion object {
+        /** A tall phone, close to a Galaxy S25 Ultra's screen. */
+        const val TALL = "w412dp-h915dp-xxxhdpi"
+    }
+
     @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
     /** Made-up songs: title, artist, album. Every name here is invented. */
@@ -186,7 +193,15 @@ class ReplayScreenshotTest {
     }
 
     /** Every page of the story, settled, and one caught as it comes in. */
-    @Test fun story() {
+    @Test fun story() = story("replay/story")
+
+    /** On a tall phone, the shape of a Galaxy S25 Ultra's screen. */
+    @Test @Config(qualifiers = TALL) fun storyOnATallPhone() = story("replay/story-tall")
+
+    /** What the pages played, and when (the test clock's milliseconds); none reaches the phone's vibrator. */
+    private val felt = mutableListOf<Pair<Long, Haptics.Cue>>()
+
+    private fun story(folder: String) {
         listens()
         compose.mainClock.autoAdvance = false
         val summary = History.replay(History.records.value, ReplayRange.YEAR.since())
@@ -194,20 +209,54 @@ class ReplayScreenshotTest {
         assertEquals(listOf("intro", "minutes", "top-artist", "top-song", "top-album", "explored", "summary"), replayPageIds(summary, ReplayRange.YEAR))
         compose.setContent {
             OpenTuneTheme(ThemeSettings(mode = ThemeMode.DARK, dynamicColor = false)) {
-                ReplayStory(summary, ReplayRange.YEAR, onDismiss = {})
+                ReplayStory(summary, ReplayRange.YEAR, onDismiss = {}, onCue = { felt += compose.mainClock.currentTime to it })
             }
         }
         for (page in 0 until count) {
             if (page == 1) {
                 compose.mainClock.advanceTimeBy(700)
-                save("replay/story/%02d-arriving".format(page), topWindow() ?: compose.activity.window.decorView)
+                save("$folder/%02d-arriving".format(page), topWindow() ?: compose.activity.window.decorView)
                 compose.mainClock.advanceTimeBy(2_600)
             } else {
                 compose.mainClock.advanceTimeBy(3_300)
             }
-            save("replay/story/%02d".format(page), topWindow() ?: compose.activity.window.decorView)
+            save("$folder/%02d".format(page), topWindow() ?: compose.activity.window.decorView)
             compose.mainClock.advanceTimeBy(2_750)
         }
+        // Each page runs six seconds; its feels are those in its six, against the first (its arrival).
+        val first = felt.first().first
+        val pages = List(count) { i ->
+            val inPage = felt.filter { it.first - first in (i * 6_000L - 30)..((i + 1) * 6_000L - 31) }
+            val start = inPage.firstOrNull()?.first ?: 0L
+            inPage.map { (at, c) -> at - start to c }
+        }
+        File("build/screenshots/$folder/feels.txt").writeText(
+            replayPageIds(summary, ReplayRange.YEAR).zip(pages).joinToString("\n") { (id, cues) -> "$id: " + cues.joinToString(", ") { (at, c) -> "$c@$at" } },
+        )
+        // Every page is felt as it comes in, and each at the moments it shows something.
+        pages.forEachIndexed { i, cues -> assertTrue("page $i felt nothing", cues.isNotEmpty()) }
+        assertEquals(Haptics.Cue.RUMBLE, pages[0].first().second)
+        assertTrue(pages[0].any { it.second == Haptics.Cue.THUD && it.first in 860L..940L })
+        assertTrue(pages[1].count { it.second == Haptics.Cue.TICK } >= 8)
+        assertTrue(pages[1].any { it.second == Haptics.Cue.CLICK && it.first in 2_060L..2_140L })
+        assertTrue(pages[2].any { it.second == Haptics.Cue.THUD && it.first in 110L..200L })
+        // A tick for each runner-up as it comes in.
+        assertEquals(4, pages[2].count { it.second == Haptics.Cue.TICK && it.first in 780L..1_300L })
+    }
+
+    /** With less motion nothing is felt, and pages are finished at once. */
+    @Test fun noFeelsWithLessMotion() {
+        listens()
+        AppSettings.updateUi { it.copy(reduceAnimation = true) }
+        compose.mainClock.autoAdvance = false
+        val summary = History.replay(History.records.value, ReplayRange.YEAR.since())
+        compose.setContent {
+            OpenTuneTheme(ThemeSettings(mode = ThemeMode.DARK, dynamicColor = false)) {
+                ReplayStory(summary, ReplayRange.YEAR, onDismiss = {}, onCue = { felt += compose.mainClock.currentTime to it })
+            }
+        }
+        compose.mainClock.advanceTimeBy(20_000)
+        assertEquals(emptyList<Pair<Long, Haptics.Cue>>(), felt)
     }
 
     /** The story of one song played three times: the pages it can fill. */
