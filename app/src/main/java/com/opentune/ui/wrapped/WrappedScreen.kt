@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -49,7 +50,6 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -61,7 +61,6 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -198,6 +197,7 @@ fun WrappedScreen(
     nowMs: Long? = null,
     player: PlayerConnection? = null,
     lookups: WrappedLookups = WrappedLookups.Live,
+    onCue: ((com.opentune.ui.components.Haptics.Cue) -> Unit)? = null,
 ) {
     BackHandler(onBack = onBack)
     val records by History.records.collectAsState()
@@ -259,7 +259,6 @@ fun WrappedScreen(
     fun go(to: Int) {
         val next = to.coerceIn(0, (slides.size - 1).coerceAtLeast(0))
         if (next == index || slides.isEmpty()) return
-        haptics.tick()
         from = index
         forward = next > index
         index = next
@@ -337,8 +336,18 @@ fun WrappedScreen(
 
     val topSongs = remember(s) { s?.topSongs?.mapNotNull { it.song }.orEmpty() }
     val label = if (period == WrappedPeriod.YEAR) com.opentune.i18n.Tr.f("Wrapped {0}", "%02d".format(year % 100)) else "Wrapped"
-    // What a page shares: the page as it stands, its wash, words and the name, not the buttons.
+    // What a page shares: the page laid out again off screen as a 9:16 picture, finished,
+    // with the name and mark at its top and none of the buttons. Recorded, never drawn here.
     val picture = rememberGraphicsLayer()
+    fun share(summaryLine: Boolean) {
+        scope.launch {
+            val bitmap = runCatching { picture.toImageBitmap().asAndroidBitmap() }
+                .onFailure { com.opentune.data.DebugLog.w("Wrapped", "couldn't take the page", it) }.getOrNull()
+            WrappedPoster.share(context, bitmap, title, summaryLine)
+        }
+    }
+    // Each page's feels, from the same clock as its motion; none with less motion.
+    val mode = StoryMode(still = still, held = { held }, feel = onCue ?: haptics::cue)
 
     val page: @Composable (Int, Boolean, Modifier) -> Unit = { i, frozen, modifier ->
         val slide = slides.getOrNull(i)
@@ -347,29 +356,19 @@ fun WrappedScreen(
             val calm = still || frozen
             val look = palettes.getOrNull(i) ?: target
             Box(modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = CONTENT_TOP, bottom = 76.dp).padding(horizontal = 20.dp)) {
-                when (slide) {
-                    Slide.INTRO -> IntroSlide(sum, period, year, look, calm) { p -> if (p != period) { period = p; index = 0; from = -1 } }
-                    Slide.MINUTES -> MinutesSlide(sum, period, look, calm)
-                    Slide.DAY -> DaySlide(sum, period, now, look, calm)
-                    Slide.CLOCK -> ClockSlide(sum, look, calm)
-                    Slide.GENRES -> GenresSlide(sum, look, calm)
-                    Slide.TOP_ARTIST -> TopArtistSlide(sum, look, calm)
-                    Slide.ARTISTS -> TopArtistsSlide(sum, look, calm)
-                    Slide.TOP_SONG -> TopSongSlide(sum, look, calm)
-                    Slide.SONGS -> MoreSongsSlide(sum, look, calm)
-                    Slide.ALBUMS -> AlbumsSlide(sum, look, calm)
-                    Slide.SUMMARY -> SummarySlide(
-                        title, sum, look, calm,
-                        onPlay = { actions.playAll(topSongs, 0, false, WRAPPED_PLAYLIST) },
-                        onShuffle = { actions.playAll(topSongs, 0, true, WRAPPED_PLAYLIST) },
-                        onShare = { WrappedPoster.share(context, sum, title) },
-                        onAgain = { go(0) },
-                    )
-                }
+                WrappedSlide(
+                    slide, sum, period, year, now, title, look, calm,
+                    onPeriod = { p -> if (p != period) { period = p; index = 0; from = -1 } },
+                    onPlay = { actions.playAll(topSongs, 0, false, WRAPPED_PLAYLIST) },
+                    onShuffle = { actions.playAll(topSongs, 0, true, WRAPPED_PLAYLIST) },
+                    onShare = { share(summaryLine = true) },
+                    onAgain = { go(0) },
+                )
             }
         }
     }
 
+    CompositionLocalProvider(LocalStoryMode provides mode) {
     Box(
         Modifier
             .fillMaxSize()
@@ -385,12 +384,11 @@ fun WrappedScreen(
                 )
             },
     ) {
-        Box(
-            Modifier.fillMaxSize().drawWithContent {
-                picture.record { this@drawWithContent.drawContent() }
-                drawLayer(picture)
-            },
-        ) {
+        val shown = slides.getOrNull(index)
+        if (s != null && shown != null) {
+            WrappedSharePicture(shown, s, period, year, now, title, label, palettes.getOrNull(index) ?: target, picture)
+        }
+        Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().wash(top, glow, bottom))
             if (s == null) {
                 Gathering(still, Modifier.fillMaxSize())
@@ -438,16 +436,11 @@ fun WrappedScreen(
         StoryBar(slides.size.coerceAtLeast(1), index, { if (s == null) 0f else progress }, Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 46.dp))
         if (s != null) {
             StoryShareButton(
-                onClick = {
-                    scope.launch {
-                        val bitmap = runCatching { picture.toImageBitmap().asAndroidBitmap() }
-                            .onFailure { com.opentune.data.DebugLog.w("Wrapped", "couldn't take the page", it) }.getOrNull()
-                        com.opentune.ui.share.ShareCard.sendImage(context, bitmap, "NepTune-Wrapped.png", null, "Wrapped")
-                    }
-                },
+                onClick = { share(summaryLine = shown == Slide.SUMMARY) },
                 modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp),
             )
         }
+    }
     }
 }
 
@@ -476,9 +469,12 @@ private fun Gathering(still: Boolean, modifier: Modifier) {
         val v by rememberInfiniteTransition(label = "gather").animateFloat(0f, 360f, infiniteRepeatable(tween(1_400, easing = LinearEasing)), label = "spin")
         v
     }
-    Column(modifier, verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.size(104.dp)) {
-            val w = 2.dp.toPx()
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.padding(horizontal = 28.dp), contentAlignment = Alignment.Center) {
+    val k = storyScale(maxWidth, maxHeight)
+    val ring = minOf(maxWidth * 0.66f, maxHeight * 0.4f)
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.size(ring)) {
+            val w = 3.dp.toPx()
             listOf(Triple(1f, 1f, 250f), Triple(0.78f, -1.6f, 200f), Triple(0.56f, 2.2f, 150f)).forEach { (f, speed, sweep) ->
                 val r = size.minDimension / 2f * f - w
                 drawArc(
@@ -487,8 +483,11 @@ private fun Gathering(still: Boolean, modifier: Modifier) {
                 )
             }
         }
-        Spacer(Modifier.height(28.dp))
-        Text("Gathering your year…", style = type(18.sp, FontWeight.SemiBold))
+        Spacer(Modifier.height(40.dp * k))
+        Text("Gathering your year…", style = type(28.sp * k, FontWeight.SemiBold))
+        Spacer(Modifier.height(10.dp * k))
+        Text("Your songs, artists and hours, counted on this phone.", style = type(17.sp * k, FontWeight.Normal, Soft).copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center))
+    }
     }
 }
 

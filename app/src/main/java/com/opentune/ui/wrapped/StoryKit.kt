@@ -4,15 +4,32 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
+import com.opentune.ui.components.Haptics
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -174,6 +191,128 @@ internal fun Monogram(name: String, modifier: Modifier) {
         val side: Dp = minOf(maxWidth, maxHeight)
         val fontSize = with(LocalDensity.current) { (side * 0.44f).toSp() }
         if (letter.isNotEmpty()) Text(letter, style = type(fontSize, FontWeight.SemiBold, Color.White.copy(alpha = 0.92f)), maxLines = 1)
+    }
+}
+
+// ---- The one layout both stories use ----------------------------------------
+
+/**
+ * How the story is being shown: [still] with less motion (finished at once, no feels),
+ * [held] while a finger's down (the clocks stand still), [feel] to play a page's haptics
+ * (none in the shared picture, previews and tests), and [sharing] when the page is being
+ * laid out as the shared picture, without the buttons that only work on screen.
+ */
+internal class StoryMode(
+    val still: Boolean = false,
+    val held: () -> Boolean = { false },
+    val feel: ((Haptics.Cue) -> Unit)? = null,
+    val sharing: Boolean = false,
+)
+
+internal val LocalStoryMode = compositionLocalOf { StoryMode() }
+
+/**
+ * How large a page's words, rows and gaps are set for the room it has, measured against a
+ * 350dp-wide, 640dp-tall column: under 1 on a small phone, over on a tall one or a tablet.
+ * Width rules (a word can't be wider than the page); a tall page gets a little more as well,
+ * since it has the room to give.
+ */
+internal fun storyScale(width: Dp, height: Dp, wide: Boolean = false): Float {
+    if (wide) return minOf(height / 380.dp, width / 2 / 350.dp).coerceIn(0.8f, 1.3f)
+    val byWidth = width / 350.dp
+    val byHeight = height / 640.dp
+    return minOf(byWidth * (1f + 0.25f * (byHeight / byWidth - 1f).coerceIn(0f, 1f)), byHeight).coerceIn(0.8f, 1.35f)
+}
+
+/** The room a page has, and the scale [k] its words and rows are set at. */
+internal class Room(val width: Dp, val height: Dp) {
+    val k = storyScale(width, height)
+}
+
+/**
+ * The page laid out for its whole height, as both stories lay theirs: the [heading] at the
+ * top, the [hero] in all the room left between it and the [foot], sizing itself to that room,
+ * and the [foot] (the figures and lists that back the hero up) anchored at the bottom.
+ */
+@Composable
+internal fun StoryLayout(
+    modifier: Modifier = Modifier,
+    heading: @Composable ColumnScope.(Room) -> Unit,
+    foot: @Composable ColumnScope.(Room) -> Unit = {},
+    hero: @Composable BoxWithConstraintsScope.(Room) -> Unit,
+) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val room = Room(maxWidth, maxHeight)
+        Column(Modifier.fillMaxSize()) {
+            heading(room)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 14.dp * room.k), contentAlignment = Alignment.Center) {
+                hero(room)
+            }
+            foot(room)
+        }
+    }
+}
+
+/** The text's size to fill [maxWidth] (and [maxHeight]), measured at 100sp, between [floor] and [cap]. */
+@Composable
+internal fun fitted(text: String, weight: FontWeight, maxWidth: Dp, maxHeight: Dp = Dp.Infinity, cap: TextUnit, floor: Float = 24f): TextUnit {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val at100 = remember(text, density, weight) { measurer.measure(text, type(100.sp, weight), maxLines = 1, softWrap = false).size }
+    return with(density) {
+        val byWidth = maxWidth.toPx() * 0.97f / at100.width.coerceAtLeast(1)
+        val byHeight = if (maxHeight == Dp.Infinity) Float.MAX_VALUE else maxHeight.toPx() / at100.height.coerceAtLeast(1)
+        (100f * minOf(byWidth, byHeight)).coerceIn(floor, cap.value.coerceAtLeast(floor)).sp
+    }
+}
+
+/** Figures side by side, counting up as [count] goes 0 to 1, parted by hairlines. */
+@Composable
+internal fun Figures(items: List<Pair<Long, String>>, k: Float, count: Float, modifier: Modifier = Modifier, accent: Color? = null, unit: String = "") {
+    Row(modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        items.forEachIndexed { i, (value, label) ->
+            if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 4.dp).background(Color.White.copy(alpha = 0.16f)))
+            Column(Modifier.weight(1f).padding(start = if (i == 0) 0.dp else 14.dp * k)) {
+                Text("%,d".format((value * count).toLong()) + unit, style = type(30.sp * k, FontWeight.Bold, if (i == 0 && accent != null) accent else Color.White), maxLines = 1)
+                Text(label, style = type(14.sp * k, FontWeight.Medium, Soft), maxLines = 1)
+            }
+        }
+    }
+}
+
+// ---- The shared picture ------------------------------------------------------
+
+/** The shared picture: a phone story's size, 9:16, the same on every phone. */
+internal const val SHARE_WIDTH = 1080
+internal const val SHARE_HEIGHT = 1920
+
+/** The shared picture is laid out as a 412dp-wide phone, at full scale and the standard font size, whatever this one is. */
+internal val ShareDensity = Density(SHARE_WIDTH / 412f, fontScale = 1f)
+
+/**
+ * [content] laid out as the shared picture, [SHARE_WIDTH] by [SHARE_HEIGHT], and recorded
+ * into [layer] without being drawn: the page, finished, on its own wash to every edge, the
+ * name row and NepTune mark at the top, and nothing kept clear for the bars and buttons
+ * that aren't on it. The content is told it's [StoryMode.sharing], so it leaves its
+ * buttons out, and it plays no feels.
+ */
+@Composable
+internal fun StorySharePicture(look: Palette, label: String, layer: GraphicsLayer, content: @Composable BoxScope.() -> Unit) {
+    CompositionLocalProvider(LocalDensity provides ShareDensity, LocalStoryMode provides StoryMode(still = true, sharing = true)) {
+        Box(Modifier.size(0.dp).wrapContentSize(Alignment.TopStart, unbounded = true)) {
+            Column(
+                with(ShareDensity) { Modifier.requiredSize(SHARE_WIDTH.toDp(), SHARE_HEIGHT.toDp()) }
+                    .clearAndSetSemantics { }
+                    .drawWithContent { layer.record { this@drawWithContent.drawContent() } }
+                    .background(look.bottom)
+                    .wash(look)
+                    .padding(start = 24.dp, end = 24.dp, top = 30.dp, bottom = 28.dp),
+            ) {
+                NameRow(label, size = 15.sp)
+                Spacer(Modifier.height(18.dp))
+                Box(Modifier.weight(1f).fillMaxWidth(), content = content)
+            }
+        }
     }
 }
 
