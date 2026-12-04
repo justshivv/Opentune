@@ -23,6 +23,8 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
+                // The same picture asked for several times at once is downloaded once.
+                add(com.opentune.ui.components.OneFetchPerImage())
                 add(OkHttpNetworkFetcherFactory(callFactory = { Http.client }))
                 add(coil3.svg.SvgDecoder.Factory())
                 add(coil3.map.Mapper<String, String> { data, _ -> com.opentune.data.library.LibraryArtwork.local(data) })
@@ -87,7 +89,7 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
         // Last session's Home, shown at once and refreshed in the background.
         // Kept under the country and language it was made for: opened somewhere else, Home is fetched afresh.
         MusicRepository.init(this)?.let { saved ->
-            ScreenCache.put(com.opentune.ui.home.homeCacheKey(locale = MusicRepository.savedHomeLocale ?: MusicRepository.homeLocale()), saved, at = 0L)
+            ScreenCache.put(com.opentune.ui.home.homeCacheKey(locale = MusicRepository.savedHomeLocale ?: MusicRepository.homeLocale()), saved, at = MusicRepository.homeSavedAt)
         }
         // After history, library, downloads and account: they tell an existing user from a new one.
         com.opentune.data.Welcome.settle(this)

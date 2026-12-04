@@ -141,6 +141,7 @@ object MusicRepository {
     fun init(context: Context): List<HomeShelf>? {
         val f = File(context.filesDir, "home.json")
         homeFile = f
+        homeSavedAt = runCatching { f.lastModified() }.getOrDefault(0L)
         val text = runCatching { f.readText() }.getOrNull() ?: return null
         val saved = runCatching { json.decodeFromString(SavedHome.serializer(), text) }.getOrNull()
         // Copies saved before Home had more pages were a bare list.
@@ -151,6 +152,10 @@ object MusicRepository {
         _homeMore.value = saved.more
         return saved.first
     }
+
+    /** When the saved Home was fetched, so an open can tell a recent page from a stale one. */
+    @Volatile var homeSavedAt: Long = 0L
+        private set
 
     private val homeRefreshRequested = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -558,6 +563,7 @@ object MusicRepository {
             val tmp = File(f.parentFile, "home.json.tmp")
             tmp.writeText(json.encodeToString(SavedHome.serializer(), saved))
             tmp.renameTo(f)
+            homeSavedAt = f.lastModified()
         }
     }
 

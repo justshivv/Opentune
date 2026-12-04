@@ -136,11 +136,20 @@ open class NowPlayingWidget : AppWidgetProvider() {
             last = state
             save(context, state)
             render(context, state)
-            if (state.thumbnailUrl != coverFor) {
+            // The cover is fetched for a widget to show. With none placed it was fetched all
+            // the same, a picture a song; one put there later fetches its own as it's set up.
+            if (state.thumbnailUrl != coverFor && anyPlaced(context)) {
                 coverFor = state.thumbnailUrl
                 loadCover(context.applicationContext, state)
             }
         }
+
+        /** Whether any of the widget's designs is on a home screen. */
+        private fun anyPlaced(context: Context): Boolean = runCatching {
+            val manager = AppWidgetManager.getInstance(context) ?: return true
+            listOf(NowPlayingWidget::class.java, AlbumArtWidget::class.java, StudioWidget::class.java)
+                .any { manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() }
+        }.getOrDefault(true)
 
         /** The player has gone: keep the song shown, with Play rather than Pause. */
         fun stopped(context: Context) {

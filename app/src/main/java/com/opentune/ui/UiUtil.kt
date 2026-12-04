@@ -85,6 +85,17 @@ internal object ScreenCache {
     fun invalidate(key: String) { entries[key]?.let { entries[key] = Entry(it.value, 0L) } }
 
     const val FRESH_MS = 2 * 60 * 1000L
+
+    /**
+     * While data is being saved (see [com.opentune.data.DataPolicy]) a page counts as fresh for
+     * longer: coming back to it shows what's there rather than fetching it again. Asking to
+     * refresh still fetches at once.
+     */
+    const val SAVING_FRESH_MS = 30 * 60 * 1000L
+
+    /** How old a page may be, right now, before it's quietly fetched again. */
+    fun freshMs(): Long = if (com.opentune.data.DataPolicy.saving()) SAVING_FRESH_MS else FRESH_MS
+
     private const val MAX_ENTRIES = 48
 }
 
@@ -105,7 +116,7 @@ class LoaderViewModel<T>(private val key: String, private val load: suspend () -
         if (cached != null) {
             @Suppress("UNCHECKED_CAST")
             _state.value = UiState.Success(cached.first as T)
-            if (System.currentTimeMillis() - cached.second > ScreenCache.FRESH_MS) reload(keepContent = true, quiet = true)
+            if (System.currentTimeMillis() - cached.second > ScreenCache.freshMs()) reload(keepContent = true, quiet = true)
         } else {
             viewModelScope.launch {
                 saved()?.let { _state.value = UiState.Success(it) }

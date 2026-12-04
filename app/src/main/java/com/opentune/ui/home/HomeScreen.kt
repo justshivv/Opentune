@@ -154,13 +154,22 @@ fun HomeScreen(
     val newestListen = records.firstOrNull()?.playedAt
     var shownListen by remember { mutableStateOf(newestListen) }
     var lastListeningRefresh by remember { mutableStateOf(0L) }
+    var lastListeningReload by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(newestListen, covered) {
         if (!covered && newestListen != shownListen) {
             val wait = (60_000L - (android.os.SystemClock.elapsedRealtime() - lastListeningRefresh)).coerceAtLeast(0)
             kotlinx.coroutines.delay(wait)
             shownListen = newestListen
-            lastListeningRefresh = android.os.SystemClock.elapsedRealtime()
-            reloadHome(false)
+            val now = android.os.SystemClock.elapsedRealtime()
+            lastListeningRefresh = now
+            // While saving data, a listen refreshes the picks only. The whole page, the costly
+            // part, waits out its freshness (see ScreenCache); a pull still fetches it at once.
+            if (com.opentune.data.DataPolicy.saving() && now - lastListeningReload < com.opentune.ui.ScreenCache.SAVING_FRESH_MS) {
+                fresh.refresh(MusicRepository.refreshPicks())
+            } else {
+                lastListeningReload = now
+                reloadHome(false)
+            }
         }
     }
     val recents = rememberHomeDerived("recents", records, hideExplicit, initial = emptyList()) { ContentFilter.songs(History.recents(records, 100), hideExplicit) }

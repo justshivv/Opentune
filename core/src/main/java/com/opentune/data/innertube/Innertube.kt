@@ -20,6 +20,7 @@ import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import com.opentune.data.model.LikeStatus
 import com.opentune.data.model.PlaylistPrivacy
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -624,11 +625,46 @@ object Innertube {
      * The watch queue that YouTube Music would play after [videoId] — the
      * "RDAMVM" radio mix. Used to keep AutoPlay going past the last track.
      */
-    suspend fun next(videoId: String): JsonObject = postMusic("next") {
-        put("videoId", videoId)
-        put("playlistId", "RDAMVM$videoId")
-        put("isAudioOnly", true)
+    suspend fun next(videoId: String): JsonObject {
+        val account = cookie
+        val nowNanos = System.nanoTime()
+        val asked = synchronized(nextAnswers) {
+            nextAnswers.entries.removeAll { nowNanos - it.value.atNanos > NEXT_KEPT_NANOS }
+            nextAnswers[videoId]?.takeIf { it.account == account } ?: run {
+                val answer = nextScope.async {
+                    postMusic("next") {
+                        put("videoId", videoId)
+                        put("playlistId", "RDAMVM$videoId")
+                        put("isAudioOnly", true)
+                    }
+                }
+                NextAnswer(account, nowNanos, answer).also { kept ->
+                    nextAnswers[videoId] = kept
+                    // A failure is not an answer: whoever was waiting hears of it, and the next ask goes out again.
+                    answer.invokeOnCompletion { failure ->
+                        if (failure != null) synchronized(nextAnswers) { if (nextAnswers[videoId] === kept) nextAnswers.remove(videoId) }
+                    }
+                }
+            }
+        }
+        return asked.answer.await()
     }
+
+    /**
+     * [next]'s answers, by song, for a few minutes.
+     *
+     * One song starting used to send this request four or five times, some 46 KB each
+     * (measured, #119): autoplay, lyrics and the player each ask, and none knew of the
+     * others. The answer is the same for all of them, so the first to ask starts the
+     * request and the rest are given its answer, while it's in flight and for
+     * [NEXT_KEPT_NANOS] after. Kept against the account that asked: a different one
+     * gets its own. It runs on its own, so lyrics being dropped as the song changes
+     * doesn't take the answer away from autoplay, still waiting on it.
+     */
+    private class NextAnswer(val account: String?, val atNanos: Long, val answer: kotlinx.coroutines.Deferred<JsonObject>)
+    private val nextAnswers = HashMap<String, NextAnswer>()
+    private val nextScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private const val NEXT_KEPT_NANOS = 5L * 60 * 1_000_000_000L
 
     /**
      * A mix's songs as YouTube Music's player has them: the watch queue for
