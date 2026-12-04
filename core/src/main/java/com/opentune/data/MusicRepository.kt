@@ -688,8 +688,23 @@ object MusicRepository {
     }
 
     suspend fun search(query: String, filter: SearchFilter): List<SearchResult> = io {
-        val response = Innertube.search(query, filter.params)
-        ContentFilter.results(InnertubeParser.parseSearchPage(response, includeVideos = filter == SearchFilter.VIDEOS).rows)
+        val page = InnertubeParser.parseSearchPage(Innertube.search(query, filter.params), includeVideos = filter == SearchFilter.VIDEOS)
+        ContentFilter.results(songsOrVideos(query, filter, page) { Innertube.search(query, SearchFilter.VIDEOS.params) }.rows)
+    }
+
+    /**
+     * [page] as it is, except a Songs search YouTube Music answered with nothing: then the same
+     * search's videos, which play just the same. Some listeners (signed out in some places, or
+     * on some networks) are offered no song catalogue at all: no Songs or Albums chip on the
+     * site, and a Songs search says "No results" while the videos are there (issue #141).
+     */
+    internal suspend fun songsOrVideos(query: String, filter: SearchFilter, page: InnertubeParser.SearchPage, videos: suspend () -> kotlinx.serialization.json.JsonObject): InnertubeParser.SearchPage {
+        if (filter != SearchFilter.SONGS || page.rows.isNotEmpty() || query.isBlank()) return page
+        val fallback = runCatching { InnertubeParser.parseSearchPage(videos(), includeVideos = true) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrNull() ?: return page
+        if (fallback.rows.isNotEmpty()) DebugLog.i("Search", "No songs for this search here; showing its videos")
+        return fallback
     }
 
     /**
@@ -697,13 +712,16 @@ object MusicRepository {
      * there's no more, and always for the mixed All page, whose shelves don't page.
      */
     suspend fun searchPage(query: String, filter: SearchFilter): Pair<List<SearchResult>, String?> = io {
-        val page = InnertubeParser.parseSearchPage(Innertube.search(query, filter.params), includeVideos = filter == SearchFilter.VIDEOS)
+        val first = InnertubeParser.parseSearchPage(Innertube.search(query, filter.params), includeVideos = filter == SearchFilter.VIDEOS)
+        val page = songsOrVideos(query, filter, first) { Innertube.search(query, SearchFilter.VIDEOS.params) }
         ContentFilter.results(page.rows) to page.continuation.takeIf { filter != SearchFilter.ALL }
     }
 
     /** The page of a filtered search after [token], with the token for the one after it. */
     suspend fun searchMore(token: String, filter: SearchFilter): Pair<List<SearchResult>, String?> = io {
-        val page = InnertubeParser.parseSearchPage(Innertube.searchContinuation(token), includeVideos = filter == SearchFilter.VIDEOS)
+        // A Songs search may have fallen back to videos (see songsOrVideos), whose next pages are
+        // videos too; a real Songs page has no video rows, so reading them costs it nothing.
+        val page = InnertubeParser.parseSearchPage(Innertube.searchContinuation(token), includeVideos = filter == SearchFilter.VIDEOS || filter == SearchFilter.SONGS)
         // The same token again would only bring the same page back.
         ContentFilter.results(page.rows) to page.continuation?.takeIf { it != token }
     }
