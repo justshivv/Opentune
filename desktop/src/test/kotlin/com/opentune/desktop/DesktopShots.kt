@@ -67,6 +67,8 @@ class DesktopShots {
         AppSettings.updateTheme { it.copy(mode = com.opentune.data.settings.ThemeMode.DARK) }
         shoot("desktop-wide", 1280, 800, 9_000) { DesktopApp() }
         shoot("desktop-narrow", 640, 900, 9_000) { DesktopApp() }
+        // A tile in a tiling compositor (Niri, Sway): a third or half of a laptop screen (#140).
+        shoot("desktop-tile-480", 480, 760, 9_000) { DesktopApp() }
         // With a song loaded: the song in the top bar, the lyrics and queue column beside the page, the full player.
         val song = com.opentune.data.model.Song(
             "4NRXx6U8ABQ", "Blinding Lights", "The Weeknd",

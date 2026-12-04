@@ -118,7 +118,10 @@ fun main(args: Array<String>) {
             undecorated = WindowsFrame.drawn,
             transparent = WindowsFrame.transparent,
         ) {
-            window.minimumSize = java.awt.Dimension(760, 520)
+            // On Linux a tiling compositor (Niri, Sway, Hyprland) sizes the window to its tile, often a
+            // half or a third of the screen; a larger minimum left the app overflowing its tile (#140).
+            // The layout holds down to 480 wide (the sidebar folds to a rail).
+            window.minimumSize = if (System.getProperty("os.name").orEmpty().startsWith("Linux")) java.awt.Dimension(480, 480) else java.awt.Dimension(760, 520)
             // Which of Skia's renderers this window drew with (DirectX, OpenGL, Metal or software), for the log.
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 val api = runCatching { window.renderApi }.getOrNull()
