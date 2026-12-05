@@ -66,6 +66,12 @@ object AmazonMusicMatches {
     /** The misses an older file kept whose search may never have answered, to ask about once. */
     private var reask: Set<String> = emptySet()
     private val book = Book()
+    /**
+     * The book and its file as one step: an import saving and a song picked by hand are two
+     * threads, and neither may write the book as it was before the other's change. Taken before
+     * the book's own lock and never the other way round, so the two can't deadlock.
+     */
+    private val saveLock = Any()
 
     /** What earlier imports settled, to read instead of searching. */
     internal fun current(): Book = book
@@ -111,23 +117,34 @@ object AmazonMusicMatches {
 
     /** Keeps the song picked for [key] by hand, so the next import reads it rather than looking again. */
     fun remember(key: String, song: Song) {
-        book.put(key, song)
-        write()
+        synchronized(saveLock) {
+            book.put(key, song)
+            write()
+        }
     }
 
     /** Saves what this import settled, so the next one reads it. */
     fun save() = write()
 
     fun clear() {
-        book.fill(emptyMap())
-        reask = emptySet()
-        write()
+        synchronized(saveLock) {
+            book.fill(emptyMap())
+            reask = emptySet()
+            write()
+        }
     }
 
+    /**
+     * Writes the book as it is now, with the read of it and the save as one step: an import saving
+     * while a song is picked by hand would otherwise write the book as it stood before that pick,
+     * and the pick would be gone from the file the next import reads.
+     */
     private fun write() {
-        val store = saved ?: return
-        runCatching { store.write(format(book.snapshot())) }
-            .onFailure { Log.w(TAG, "Couldn't save what earlier imports matched", it) }
+        synchronized(saveLock) {
+            val store = saved ?: return
+            runCatching { store.write(format(book.snapshot())) }
+                .onFailure { Log.w(TAG, "Couldn't save what earlier imports matched", it) }
+        }
     }
 
     /** The file as it is written: a version, and the answers under it. */
