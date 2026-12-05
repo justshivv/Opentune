@@ -3795,5 +3795,6 @@
 "{0} · The folder you picked": "{0} · 你选择的文件夹",
 "Picked folder": "已选文件夹",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune 无法保留对该文件夹的访问权限。请重新选择，或选择其他文件夹。",
-"Reading your songs… {0} of {1}": "正在读取你的歌曲… {0} / {1}"
+"Reading your songs… {0} of {1}": "正在读取你的歌曲… {0} / {1}",
+"Switch to {0}": "切换到{0}"
 }

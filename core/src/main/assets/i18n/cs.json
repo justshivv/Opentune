@@ -3724,5 +3724,6 @@
 "{0} · The folder you picked": "{0} · Vámi vybraná složka",
 "Picked folder": "Vybraná složka",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune si nemohl ponechat přístup k této složce. Zkus ji vybrat znovu, nebo vyber jinou.",
-"Reading your songs… {0} of {1}": "Načítání skladeb… {0} z {1}"
+"Reading your songs… {0} of {1}": "Načítání skladeb… {0} z {1}",
+"Switch to {0}": "Přepnout na {0}"
 }

@@ -3795,5 +3795,6 @@
 "{0} · The folder you picked": "{0} · پوشه‌ای که انتخاب کردید",
 "Picked folder": "پوشهٔ انتخاب‌شده",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune نتوانست دسترسی به آن پوشه را نگه دارد. دوباره آن را انتخاب کنید یا پوشهٔ دیگری انتخاب کنید.",
-"Reading your songs… {0} of {1}": "در حال خواندن آهنگ‌های شما… {0} از {1}"
+"Reading your songs… {0} of {1}": "در حال خواندن آهنگ‌های شما… {0} از {1}",
+"Switch to {0}": "رفتن به {0}"
 }
