@@ -3795,5 +3795,6 @@
 "{0} · The folder you picked": "{0} · Ο φάκελος που επιλέξατε",
 "Picked folder": "Επιλεγμένος φάκελος",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "Το NepTune δεν μπόρεσε να διατηρήσει την πρόσβαση σε αυτόν τον φάκελο. Δοκίμασε να τον επιλέξεις ξανά ή επίλεξε άλλον.",
-"Reading your songs… {0} of {1}": "Ανάγνωση των τραγουδιών σου… {0} από {1}"
+"Reading your songs… {0} of {1}": "Ανάγνωση των τραγουδιών σου… {0} από {1}",
+"Switch to {0}": "Εναλλαγή σε {0}"
 }

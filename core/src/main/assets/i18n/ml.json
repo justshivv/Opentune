@@ -3724,5 +3724,6 @@
 "{0} · The folder you picked": "{0} · നിങ്ങൾ തിരഞ്ഞെടുത്ത ഫോൾഡർ",
 "Picked folder": "തിരഞ്ഞെടുത്ത ഫോൾഡർ",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "ആ ഫോൾഡറിലേക്കുള്ള ആക്‌സസ് നിലനിർത്താൻ NepTune-ന് കഴിഞ്ഞില്ല. വീണ്ടും തിരഞ്ഞെടുത്തു നോക്കൂ, അല്ലെങ്കിൽ മറ്റൊന്ന് തിരഞ്ഞെടുക്കൂ.",
-"Reading your songs… {0} of {1}": "നിങ്ങളുടെ പാട്ടുകൾ വായിക്കുന്നു… {1}-ൽ {0}"
+"Reading your songs… {0} of {1}": "നിങ്ങളുടെ പാട്ടുകൾ വായിക്കുന്നു… {1}-ൽ {0}",
+"Switch to {0}": "{0}-ലേക്ക് മാറുക"
 }

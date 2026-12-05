@@ -3736,5 +3736,6 @@
 "{0} · The folder you picked": "{0} · Вибрана вами папка",
 "Picked folder": "Вибрана папка",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune не вдалося зберегти доступ до цієї папки. Спробуйте вибрати її знову або виберіть іншу.",
-"Reading your songs… {0} of {1}": "Читання ваших пісень… {0} з {1}"
+"Reading your songs… {0} of {1}": "Читання ваших пісень… {0} з {1}",
+"Switch to {0}": "Перемкнутися на {0}"
 }

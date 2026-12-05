@@ -3724,5 +3724,6 @@
 "{0} · The folder you picked": "{0} · Thư mục bạn đã chọn",
 "Picked folder": "Thư mục đã chọn",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune không thể giữ quyền truy cập vào thư mục đó. Hãy thử chọn lại hoặc chọn thư mục khác.",
-"Reading your songs… {0} of {1}": "Đang đọc bài hát của bạn… {0} / {1}"
+"Reading your songs… {0} of {1}": "Đang đọc bài hát của bạn… {0} / {1}",
+"Switch to {0}": "Chuyển sang {0}"
 }

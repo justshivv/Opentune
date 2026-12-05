@@ -3733,5 +3733,6 @@
 "{0} · The folder you picked": "{0} · ನೀವು ಆಯ್ಕೆ ಮಾಡಿದ ಫೋಲ್ಡರ್",
 "Picked folder": "ಆಯ್ಕೆ ಮಾಡಿದ ಫೋಲ್ಡರ್",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune ಆ ಫೋಲ್ಡರ್‌ಗೆ ಪ್ರವೇಶವನ್ನು ಉಳಿಸಿಕೊಳ್ಳಲು ಆಗಲಿಲ್ಲ. ಅದನ್ನು ಮತ್ತೆ ಆರಿಸಿ ನೋಡಿ, ಅಥವಾ ಬೇರೊಂದನ್ನು ಆರಿಸಿ.",
-"Reading your songs… {0} of {1}": "ನಿಮ್ಮ ಹಾಡುಗಳನ್ನು ಓದಲಾಗುತ್ತಿದೆ… {1} ರಲ್ಲಿ {0}"
+"Reading your songs… {0} of {1}": "ನಿಮ್ಮ ಹಾಡುಗಳನ್ನು ಓದಲಾಗುತ್ತಿದೆ… {1} ರಲ್ಲಿ {0}",
+"Switch to {0}": "{0} ಗೆ ಬದಲಾಯಿಸಿ"
 }

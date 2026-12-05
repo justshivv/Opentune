@@ -3794,5 +3794,6 @@
 "{0} · The folder you picked": "{0} · La cartella scelta",
 "Picked folder": "Cartella scelta",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune non è riuscito a mantenere l'accesso a quella cartella. Prova a sceglierla di nuovo o scegline un'altra.",
-"Reading your songs… {0} of {1}": "Lettura dei tuoi brani… {0} di {1}"
+"Reading your songs… {0} of {1}": "Lettura dei tuoi brani… {0} di {1}",
+"Switch to {0}": "Passa a {0}"
 }
