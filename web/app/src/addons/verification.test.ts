@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { OFFICIAL_ADDON, isOfficialAddon, needsVerification, verificationHeaders } from './verification';
+import { AERTUNE_ADDON, OFFICIAL_ADDON, isOfficialAddon, needsVerification, verificationHeaders } from './verification';
 
 afterEach(() => vi.unstubAllGlobals());
 describe('verification is private to the official source', () => {
@@ -25,5 +25,16 @@ describe('verification is private to the official source', () => {
       expect(await verificationHeaders(url)).toEqual({});
     }
     expect(blocked).not.toHaveBeenCalled();
+  });
+});
+describe('verification extends to AerTune by exact origin', () => {
+  it('covers AerTune protected calls, and nothing that merely resembles it', () => {
+    expect(needsVerification(AERTUNE_ADDON + '/k/0123456789abcdef0123456789abcdef/search?q=track')).toBe(true);
+    expect(needsVerification(AERTUNE_ADDON + '/k/0123456789abcdef0123456789abcdef/manifest.json')).toBe(false);
+    for (const url of [
+      AERTUNE_ADDON + '.evil.example/search', AERTUNE_ADDON + ':8443/search',
+      AERTUNE_ADDON.replace('https:', 'http:') + '/search',
+      'https://aerluc.workers.dev/search',
+    ]) expect(needsVerification(url), url).toBe(false);
   });
 });

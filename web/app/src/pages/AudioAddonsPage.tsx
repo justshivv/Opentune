@@ -7,7 +7,7 @@ import { JIOSAAVN_ORIGIN } from '@/addons/jiosaavn';
 import { SourceList } from './SourceList';
 import { settingsUi } from './settingsStyles';
 import { AddonVerification } from './AddonVerification';
-import { isOfficialAddon } from '@/addons/verification';
+import { isVerifiedAddon } from '@/addons/verification';
 
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
@@ -43,7 +43,7 @@ export default function AudioAddonsPage() {
     <PageHeader title="Audio sources" back={{ to: '/settings', label: 'Settings' }} />
     <div className={settingsUi.body}>
       <p className="mx-4 mb-5 max-w-[64ch] type-body-reduced text-secondary text-pretty">Your sources, in your order. NepTune looks for the same recording on each and plays the highest measured FLAC quality; equal quality keeps your order. Sources marked “Added by admin” are published by NepTune, and you can turn them off or move them like your own.</p>
-      {sources.some(source => isOfficialAddon(source.url)) && <AddonVerification />}
+      {[...new Set(sources.filter(source => isVerifiedAddon(source.url)).map(source => new URL(source.url).origin))].map(origin => <AddonVerification key={origin} origin={origin} />)}
       {waiting.length > 0 && <div className="ot-access mb-5" role="status">
         <p><strong>{waiting.length === 1 ? `${waiting[0]!.name} needs your OK` : `${waiting.length} sources need your OK`}</strong>
           {waiting.length === 1 ? ' It' : ' They'} don’t let web pages ask {waiting.length === 1 ? 'it' : 'them'} directly, so the web player goes through the extension, which asks you once per host.</p>
