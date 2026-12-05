@@ -1,6 +1,8 @@
 package com.opentune.data.amazon
 
+import com.opentune.data.DebugLog as Log
 import com.opentune.data.spotify.PlaylistCsv
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.time.Instant
 import java.util.zip.ZipInputStream
@@ -15,6 +17,8 @@ import java.util.zip.ZipInputStream
  * search history and year-in-review files are never opened.
  */
 object AmazonMusicBackup {
+    private const val TAG = "AmazonMusicBackup"
+
     /**
      * One song as Amazon names it. [artist] is null for a history row whose
      * ASIN isn't in the library, which the archive never names any other way.
@@ -52,6 +56,12 @@ object AmazonMusicBackup {
     private const val FOLLOWED = "followed artists and accounts.csv"
     private const val ON_DEMAND = "on-demand playlists.csv"
     private val WANTED = setOf(HISTORY, SAVED, PLAYLISTS, METADATA, FOLLOWED, ON_DEMAND)
+    /**
+     * How much of one file in the archive is read. An export's largest file is a few
+     * megabytes; a zip can also name a stream that never ends, and reading it whole
+     * would hold all of it in memory.
+     */
+    private const val MAX_FILE_BYTES = 16 * 1024 * 1024
 
     /** Reads the six files an import uses out of [zip], wherever they sit in it. */
     fun read(zip: InputStream): Backup {
@@ -62,11 +72,32 @@ object AmazonMusicBackup {
                 if (entry.isDirectory) continue
                 val name = entry.name.substringAfterLast('/').lowercase()
                 if (name !in WANTED || name in texts) continue
-                // readBytes stops at the end of the entry, so a large archive is never unpacked.
-                texts[name] = entries.readBytes().decodeToString().removePrefix("\uFEFF")
+                val text = entryText(entries)
+                if (text == null) {
+                    Log.w(TAG, "\"$name\" is over ${MAX_FILE_BYTES / (1024 * 1024)} MB; left unread")
+                    continue
+                }
+                texts[name] = text.removePrefix("\uFEFF")
             }
         }
         return build(texts)
+    }
+
+    /**
+     * The entry under the stream as text, or null when it runs past [MAX_FILE_BYTES]:
+     * reading stops at the end of the entry, so an archive that is only as big as it
+     * says is never unpacked, and one that isn't can't fill the memory either.
+     */
+    private fun entryText(entries: ZipInputStream): String? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val read = entries.read(buffer)
+            if (read < 0) break
+            if (out.size() + read > MAX_FILE_BYTES) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray().decodeToString()
     }
 
     /** The backup from its file texts, keyed by file name; a file that isn't there is simply empty. */
