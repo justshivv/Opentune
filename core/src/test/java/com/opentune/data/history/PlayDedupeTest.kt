@@ -1,13 +1,14 @@
 package com.opentune.data.history
 
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * A play is a moment and a song: a backup read twice adds no play it already
- * has, whichever video it found it on, while two songs that started on the same
- * millisecond keep both their plays.
+ * A play is a moment and a song: a saved file that holds one play twice restores
+ * one row for it, whichever video or spelling each row carries, while two songs
+ * that started on the same millisecond keep both their rows.
  */
 class PlayDedupeTest {
     private fun play(
@@ -18,64 +19,55 @@ class PlayDedupeTest {
         listenedMs: Long = 200_000L,
     ) = PlayRecord(videoId, title, artist, playedAt = at, listenedMs = listenedMs)
 
-    @Test
-    fun theSameListenFoundOnAnotherVideoIsNotAddedAgain() {
+    /** A history file, as [History.exportJson] writes one. */
+    private fun saved(vararg rows: PlayRecord) =
+        Json.encodeToJsonElement(ListSerializer(PlayRecord.serializer()), rows.toList())
+
+    /** What restoring a file holding [rows] leaves in the history. */
+    private fun restored(vararg rows: PlayRecord): List<PlayRecord> {
         History.clear()
-        assertEquals(1, History.addImported(listOf(play("first"))))
-        assertEquals(0, History.addImported(listOf(play("second"))))
-        assertEquals(1, History.records.value.size)
+        History.importJson(saved(*rows))
+        return History.records.value
     }
 
     @Test
-    fun aListenFoundUnderAnotherVideoIsNotAddedAgainWhicheverSpellingItHas() {
-        History.clear()
-        History.addImported(listOf(play("real", "It Wasn't Me", "Shaggy")))
-        val again = play("other", "It Wasn't Me (Radio Edit) (feat. Ricardo Ducent)", "Shaggy")
-        assertEquals(0, History.addImported(listOf(again)))
-        assertEquals(1, History.records.value.size)
-        assertEquals("real", History.records.value.single().videoId)
+    fun theSameListenSavedUnderAnotherVideoIsOneRow() {
+        val rows = restored(play("first"), play("second"))
+        assertEquals(1, rows.size)
+        assertEquals("first", rows.single().videoId)
+    }
+
+    @Test
+    fun aListenSavedUnderAnotherNameOfTheSameSongIsOneRow() {
+        val rows = restored(
+            play("real", "It Wasn't Me", "Shaggy"),
+            play("other", "It Wasn't Me (Radio Edit) (feat. Ricardo Ducent)", "Shaggy"),
+        )
+        assertEquals(1, rows.size)
+        assertEquals("real", rows.single().videoId)
     }
 
     /**
      * The two halves of the key are read without the marks their letters wear:
-     * one import writes a song as the search spelled it and the next writes the
+     * one build wrote a song as the search spelled it and the file holds the
      * other spelling, and both are the same play at the same moment.
      */
     @Test
     fun oneMomentWrittenWithAndWithoutItsMarksIsOnePlay() {
-        History.clear()
-        assertEquals(1, History.addImported(listOf(play("first", "Halo", "Beyonce"))))
-        assertEquals(0, History.addImported(listOf(play("second", "Halo", "Beyoncé"))))
-        // And the title wears them the other way round.
-        assertEquals(1, History.addImported(listOf(play("third", "Jóga", "Björk"))))
-        assertEquals(0, History.addImported(listOf(play("fourth", "Joga", "Bjork"))))
-        assertEquals(2, History.records.value.size)
-    }
-
-    /**
-     * A history longer than the file keeps says what it dropped, so an import can't take
-     * the user's own older plays away and report only what it added.
-     */
-    @Test
-    fun theCapSaysHowManyOlderPlaysItDropped() {
-        History.clear()
-        val many = (0 until History.MAX_RECORDS + 2).map { i ->
-            play("video$i", "Song $i", "An Act", at = 1_500_000_000_000L + i)
-        }
-        val taken = History.addImportedCounted(many)
-        assertEquals(History.MAX_RECORDS + 2, taken.added)
-        assertEquals(2, taken.trimmed)
-        assertEquals(History.MAX_RECORDS, History.records.value.size)
-        // The newest are what the file keeps.
-        assertEquals(many.last().playedAt, History.records.value.first().playedAt)
+        val rows = restored(
+            play("first", "Halo", "Beyonce"),
+            play("second", "Halo", "Beyoncé"),
+            // And the title wears them the other way round.
+            play("third", "Jóga", "Björk"),
+            play("fourth", "Joga", "Bjork"),
+        )
+        assertEquals(2, rows.size)
     }
 
     @Test
     fun aSongHeardTwiceKeepsBothPlays() {
-        History.clear()
-        assertEquals(1, History.addImported(listOf(play("a", at = 1_000L))))
-        assertEquals(1, History.addImported(listOf(play("b", at = 2_000L))))
-        assertEquals(2, History.records.value.size)
+        val rows = restored(play("a", at = 1_000L), play("b", at = 2_000L))
+        assertEquals(2, rows.size)
     }
 
     /**
@@ -84,40 +76,35 @@ class PlayDedupeTest {
      * dropped one play of each pair.
      */
     @Test
-    fun twoSongsStartingOnTheSameMillisecondKeepBothPlays() {
-        History.clear()
-        val together = listOf(play("zombie", "Zombie", "The Cranberries"), play("delilah", "Delilah", "Tom Jones"))
-        assertEquals(2, History.addImported(together))
-        assertEquals(2, History.records.value.size)
-        assertEquals(setOf("zombie", "delilah"), History.records.value.map { it.videoId }.toSet())
-        // And reading that same backup again still changes nothing.
-        assertEquals(0, History.addImported(together.reversed()))
-        assertEquals(2, History.records.value.size)
+    fun twoSongsStartingOnTheSameMillisecondKeepBothRows() {
+        val rows = restored(
+            play("zombie", "Zombie", "The Cranberries"),
+            play("delilah", "Delilah", "Tom Jones"),
+        )
+        assertEquals(2, rows.size)
+        assertEquals(setOf("zombie", "delilah"), rows.map { it.videoId }.toSet())
     }
 
     @Test
-    fun twoActsWithTheSameTitleOnOneMillisecondKeepBothPlays() {
-        History.clear()
-        val two = listOf(play("a", "Zombie", "The Cranberries"), play("b", "Zombie", "Bad Wolves"))
-        assertEquals(2, History.addImported(two))
-        assertEquals(2, History.records.value.size)
+    fun twoActsWithTheSameTitleOnOneMillisecondKeepBothRows() {
+        val rows = restored(play("a", "Zombie", "The Cranberries"), play("b", "Zombie", "Bad Wolves"))
+        assertEquals(2, rows.size)
     }
 
     @Test
     fun theSameSongByAnotherActAnotherMomentIsItsOwnPlay() {
-        History.clear()
-        History.addImported(listOf(play("a", "Zombie", "The Cranberries", at = 1_000L)))
-        assertEquals(1, History.addImported(listOf(play("b", "Zombie", "Bad Wolves", at = 9_000L))))
-        assertEquals(2, History.records.value.size)
+        val rows = restored(
+            play("a", "Zombie", "The Cranberries", at = 1_000L),
+            play("b", "Zombie", "Bad Wolves", at = 9_000L),
+        )
+        assertEquals(2, rows.size)
     }
 
     @Test
-    fun oneBackupHoldingTheSameMomentTwiceAddsItOnce() {
-        History.clear()
+    fun oneFileHoldingTheSameMomentTwiceRestoresOneRow() {
         // One song, one moment, two rows: a repeat report of a single listen.
-        val twice = listOf(play("a"), play("b", "Zombie (Live)", "The Cranberries"))
-        assertEquals(1, History.addImported(twice))
-        assertEquals(1, History.records.value.size)
+        val rows = restored(play("a"), play("b", "Zombie (Live)", "The Cranberries"))
+        assertEquals(1, rows.size)
     }
 
     /**
@@ -149,12 +136,15 @@ class PlayDedupeTest {
 
     @Test
     fun aFileAlreadyWholeRestoresAsItIs() {
+        val file = saved(
+            play("a", at = 1_000L),
+            play("b", "Delilah", "Tom Jones", at = 2_000L),
+        )
         History.clear()
-        History.addImported(listOf(play("a", at = 1_000L), play("b", "Delilah", "Tom Jones", at = 2_000L)))
-        val saved = History.exportJson()
+        History.importJson(file)
         val before = History.records.value
         History.clear()
-        History.importJson(saved)
+        History.importJson(file)
         assertEquals(before, History.records.value)
     }
 }
