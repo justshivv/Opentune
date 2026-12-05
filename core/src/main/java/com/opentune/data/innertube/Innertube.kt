@@ -62,22 +62,27 @@ import java.util.Locale
  * from the stored cookie; no long-lived token is ever minted or stored.
  */
 object Innertube {
-    /** Region from the device's network country or system locale; never precise location. */
+    /**
+     * Region from the device's network country or system locale; never precise location.
+     * Only a country YouTube Music serves: see [SupportedLocales].
+     */
     @Volatile var regionOverride: String? = null
     val currentRegion: String
         get() = (regionOverride ?: Locale.getDefault().country).uppercase(Locale.ROOT)
-            .takeIf { it.matches(Regex("[A-Z]{2}")) } ?: "US"
+            .takeIf { it.matches(Regex("[A-Z]{2}")) }?.let(SupportedLocales::region) ?: "US"
 
-    /** The UI language as YouTube spells it (hl). */
+    /** The UI language as YouTube spells it (hl), or English for one it doesn't take. */
     val currentLanguage: String
         get() {
-            val raw = Locale.getDefault().language.ifEmpty { "en" }
-            return when (raw.lowercase(Locale.ROOT)) {
-                "iw" -> "he"
-                "in" -> "id"
-                "ji" -> "yi"
-                else -> raw
-            }
+            val raw = Locale.getDefault().language.ifEmpty { "en" }.lowercase(Locale.ROOT)
+            return SupportedLocales.language(
+                when (raw) {
+                    "iw" -> "he"
+                    "in" -> "id"
+                    "ji" -> "yi"
+                    else -> raw
+                },
+            )
         }
 
     private val acceptLanguageHeader: String

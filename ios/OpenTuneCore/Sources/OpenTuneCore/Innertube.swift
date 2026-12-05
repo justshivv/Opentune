@@ -84,9 +84,10 @@ public actor Innertube {
         self.session = session
     }
 
+    /// Only a language and country YouTube Music takes; any other is answered 400 on every request.
     public func setLocale(language: String, region: String) {
-        self.language = language
-        self.region = region
+        self.language = SupportedLocales.language(language)
+        self.region = SupportedLocales.region(region)
     }
 
     // MARK: Pages
