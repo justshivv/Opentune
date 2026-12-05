@@ -2,6 +2,7 @@ package com.opentune.data.amazon
 
 import android.content.Context
 import com.opentune.data.DebugLog as Log
+import com.opentune.data.SavedFile
 import com.opentune.data.model.Song
 import java.io.File
 import kotlinx.serialization.Serializable
@@ -38,16 +39,19 @@ object AmazonMusicMatches {
     /** What lookups have settled: the song found for a track, or null when there was none. */
     class Book {
         private val songs = LinkedHashMap<String, Song?>()
+        // One lock for the whole book: an import filling it and a song picked by hand
+        // writing to it are two threads, and neither may see it half changed.
+        private val lock = Any()
 
-        internal fun has(key: String) = songs.containsKey(key)
-        internal operator fun get(key: String): Song? = songs[key]
-        internal fun put(key: String, song: Song?) { songs[key] = song }
+        internal fun has(key: String) = synchronized(lock) { songs.containsKey(key) }
+        internal operator fun get(key: String): Song? = synchronized(lock) { songs[key] }
+        internal fun put(key: String, song: Song?) = synchronized(lock) { songs[key] = song }
 
         /** The tracks settled on a video: the ones nothing needs to look up again. */
-        internal fun found(): Set<String> = songs.filterValues { it != null }.keys.toSet()
-        internal fun snapshot(): Map<String, Song?> = songs.toMap()
+        internal fun found(): Set<String> = synchronized(lock) { songs.filterValues { it != null }.keys.toSet() }
+        internal fun snapshot(): Map<String, Song?> = synchronized(lock) { songs.toMap() }
 
-        internal fun fill(from: Map<String, Song?>) {
+        internal fun fill(from: Map<String, Song?>) = synchronized(lock) {
             songs.clear(); songs.putAll(from)
         }
     }
@@ -58,7 +62,7 @@ object AmazonMusicMatches {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(String.serializer(), Song.serializer().nullable)
-    private var file: File? = null
+    private var saved: SavedFile? = null
     /** The misses an older file kept whose search may never have answered, to ask about once. */
     private var reask: Set<String> = emptySet()
     private val book = Book()
@@ -78,12 +82,12 @@ object AmazonMusicMatches {
      * dropped for good.
      */
     fun init(context: Context) {
-        if (file != null) return
-        val f = File(context.applicationContext.filesDir, FILE)
-        file = f
-        val stored = runCatching { if (f.exists()) parse(f.readText()) else Stored(emptyMap(), emptySet()) }
-            .onFailure { Log.w(TAG, "Couldn't read what earlier imports matched", it) }
-            .getOrDefault(Stored(emptyMap(), emptySet()))
+        if (saved != null) return
+        // Written like History and Library: to a temporary file and renamed over, so a
+        // save cut short leaves the last good file rather than half of this one.
+        val store = SavedFile(File(context.applicationContext.filesDir, FILE), TAG)
+        saved = store
+        val stored = store.read(Stored(emptyMap(), emptySet())) { parse(it) }
         book.fill(stored.songs)
         reask = stored.reask
     }
@@ -121,8 +125,8 @@ object AmazonMusicMatches {
     }
 
     private fun write() {
-        val f = file ?: return
-        runCatching { f.writeText(format(book.snapshot())) }
+        val store = saved ?: return
+        runCatching { store.write(format(book.snapshot())) }
             .onFailure { Log.w(TAG, "Couldn't save what earlier imports matched", it) }
     }
 
