@@ -363,7 +363,9 @@ object AmazonMusicImport {
             // A playlist already here by that name is brought up to date rather than made twice,
             // and a song it already has under its name is left as it is: a repeat import adds
             // nothing, whichever video of the song YouTube Music's search lands on.
-            Log.d(TAG, "playlist \"$wanted\": " + if (existing != null) "reusing ${existing.id}" else "making new (${LibraryStore.playlists.value.size} here)")
+            // Counts and the id only: a playlist's name is the user's, and this log gets copied
+            // into reports.
+            Log.d(TAG, "playlist: " + if (existing != null) "reusing ${existing.id}" else "making new (${LibraryStore.playlists.value.size} here)")
             val id = existing?.id ?: LibraryStore.createPlaylist(wanted)
             val here = SongNames(existing?.songs.orEmpty())
             val fresh = found.filter { song ->
