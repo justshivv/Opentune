@@ -5,6 +5,7 @@ import com.opentune.data.DebugLog as Log
 import com.opentune.data.model.Song
 import com.opentune.data.model.durationMillis
 import java.io.File
+import java.text.Normalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -46,6 +47,65 @@ data class PlayRecord(
     }
 }
 
+/**
+ * What makes two records one play: the moment it started and the song it was.
+ * Two songs can start on the same millisecond — Amazon's export does it at 255
+ * moments in a year — and both are real listens, so the song belongs in the key.
+ * One song reported twice at one moment is one play, however each row names the
+ * video the import found it on.
+ */
+private data class PlayKey(val playedAt: Long, val song: String)
+
+/**
+ * A song as the key reads it: its title and its act, without case, without the
+ * bracketed asides either service hangs on them — "(Radio Edit)", "[2004
+ * Remaster]", "(feat. …)" — and without the marks the letters wear, so one
+ * import's "Beyoncé" and the next one's "Beyonce" are one song at one moment
+ * rather than two plays.
+ *
+ * An act reads word by word: an "&" is the "and" it stands for, punctuation is
+ * no word at all, and an article is dropped, since it never names one act
+ * rather than another.
+ */
+private fun playKey(r: PlayRecord): PlayKey =
+    PlayKey(r.playedAt, read(r.title, act = false) + "\u0000" + read(r.artist, act = true))
+
+/** [text] as a play's key reads it: a title as it stands, or an act word by word. */
+private fun read(text: String, act: Boolean): String {
+    val lower = text.lowercase()
+    val plain = if (act) {
+        lower.replace(aside, "-").replace(joined, " and ")
+            .split(breakBetween)
+            .filter { it.isNotEmpty() && it !in articles }
+            .joinToString(" ")
+    } else {
+        // Brackets inside brackets — "(Album Version (Edited))" — come off a layer at a time.
+        var bare = lower
+        while (true) {
+            val stripped = bare.replace(aside, " ")
+            if (stripped == bare) break
+            bare = stripped
+        }
+        bare.replace(asideEdge, " ").replace(gaps, " ").trim()
+    }
+    return unaccented(plain)
+}
+
+/** A name without the marks its letters wear, so "Beyoncé" and "Beyonce" are one. */
+private fun unaccented(name: String): String =
+    Normalizer.normalize(name, Normalizer.Form.NFD)
+        .filterNot { Character.getType(it) == Character.NON_SPACING_MARK.toInt() }
+
+/** A bracketed aside a title or a name carries: "(Radio Edit)", "[2004 Remaster]", "{Explicit}". */
+private val aside = Regex("\\([^)]*\\)|\\[[^\\]]*\\]|\\{[^}]*\\}")
+private val asideEdge = Regex("[()\\[\\]{}]")
+private val gaps = Regex("\\s+")
+private val joined = Regex("[&+]")
+private val breakBetween = Regex("[^\\p{L}\\p{N}]+")
+
+/** Articles: they never name one act rather than another. */
+private val articles = setOf("the", "a", "an")
+
 data class TopEntry(val key: String, val title: String, val subtitle: String, val thumbnailUrl: String?, val plays: Int, val listenedMs: Long, val song: Song?)
 
 data class ReplaySummary(
@@ -74,7 +134,8 @@ data class ReplaySummary(
  * the playback service, read by Home's Recents, the Library and Replay.
  */
 object History {
-    private const val MAX_RECORDS = 10_000
+    /** How many plays the file keeps: the newest. A long import trims the oldest ones out. */
+    const val MAX_RECORDS = 10_000
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = ListSerializer(PlayRecord.serializer())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -177,6 +238,40 @@ object History {
         _records.update { records -> records.map { if (it.playedAt == playedAt) it.copy(listenedMs = listenedMs) else it } }
     }
 
+    /** What [addImportedCounted] took, and how many older plays the cap pushed out to keep it. */
+    data class Imported(val added: Int, val trimmed: Int)
+
+    /**
+     * Brings in plays that happened elsewhere, with the times they happened:
+     * an imported Amazon Music history. A play is a moment and a song, so a
+     * play already here at that moment, of that song, isn't added again —
+     * whichever video the import found it on, however differently the two
+     * services name it: importing the same backup twice changes nothing, while
+     * a song heard twice keeps both plays. Two different songs starting on one
+     * millisecond are two plays and both are kept: keying on the moment alone
+     * quietly threw away one of each.
+     *
+     * @return how many of [records] were new.
+     */
+    fun addImported(records: List<PlayRecord>): Int = addImportedCounted(records).added
+
+    /**
+     * [addImported], also saying how many plays the [MAX_RECORDS] cap dropped to keep the
+     * newest ones. A long imported history can push older plays — the user's own among
+     * them — out of the file, and a run that does should say so rather than look like it
+     * only added.
+     */
+    internal fun addImportedCounted(records: List<PlayRecord>): Imported {
+        if (records.isEmpty()) return Imported(0, 0)
+        val seen = _records.value.mapTo(HashSet()) { playKey(it) }
+        val fresh = records.filter { seen.add(playKey(it)) }
+        if (fresh.isEmpty()) return Imported(0, 0)
+        val all = (_records.value + fresh).sortedByDescending { it.playedAt }
+        val kept = all.take(MAX_RECORDS)
+        _records.value = kept
+        return Imported(fresh.size, all.size - kept.size)
+    }
+
     fun clear() {
         _records.value = emptyList()
     }
@@ -236,8 +331,25 @@ object History {
 
     fun exportJson(): JsonElement = json.encodeToJsonElement(serializer, _records.value)
 
+    /**
+     * Replaces this history with a saved file's. The file came from wherever it
+     * came from — an older build, a sync that wrote one play twice — so a play
+     * it holds more than once is taken once, keeping the row that knows the
+     * most of the listen.
+     */
     fun importJson(element: JsonElement) {
-        _records.value = json.decodeFromJsonElement(serializer, element).sortedByDescending { it.playedAt }.take(MAX_RECORDS)
+        val read = json.decodeFromJsonElement(serializer, element)
+        _records.value = oneRowForEachPlay(read).sortedByDescending { it.playedAt }.take(MAX_RECORDS)
+    }
+
+    private fun oneRowForEachPlay(list: List<PlayRecord>): List<PlayRecord> {
+        val one = LinkedHashMap<PlayKey, PlayRecord>(list.size)
+        for (r in list) {
+            val key = playKey(r)
+            val held = one[key]
+            if (held == null || r.listenedMs > held.listenedMs) one[key] = r
+        }
+        return one.values.toList()
     }
 }
 
