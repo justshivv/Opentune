@@ -486,12 +486,18 @@ object LibraryStore {
         PlaylistSync.enqueue(PlaylistEdit(PlaylistEdit.Kind.CREATE, id))
     }
 
-    /** Adds [songs] in order, skipping any already there; one write for the lot. */
+    /**
+     * Adds [songs] in order, skipping any already there; one write for the lot.
+     *
+     * @return how many of [songs] the playlist took: none for a playlist kept in
+     * step with Spotify, which refuses them, so a caller counting what it brought
+     * over says what landed rather than what it offered.
+     */
     @Synchronized
-    fun addAllToPlaylist(id: String, songs: List<Song>) {
+    fun addAllToPlaylist(id: String, songs: List<Song>): Int {
         if (playlist(id)?.spotifyId != null) {
             com.opentune.data.Pills.info("Edit this playlist in Spotify")
-            return
+            return 0
         }
         var added = emptyList<SongRef>()
         editPlaylist(id) { p ->
@@ -500,6 +506,7 @@ object LibraryStore {
             p.copy(songs = p.songs + added)
         }
         mirror(id) { remote -> PlaylistEdit(PlaylistEdit.Kind.ADD, id, remote, videoIds = added.map { it.videoId }.filter(::isYouTubeId)) }
+        return added.size
     }
 
     fun addToPlaylist(id: String, song: Song) = addAllToPlaylist(id, listOf(song))

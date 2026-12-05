@@ -122,8 +122,9 @@ object PlaylistImport {
         val rows = MusicRepository.search(query, SearchFilter.SONGS)
         val candidates = rows.mapNotNull { (it as? SearchResult.Track)?.song ?: (it as? SearchResult.TopTrack)?.song }
         val pick = best(track, candidates, exactLength, titleOnly)
-        // What the search answered with, so a song that didn't come over can be looked at.
-        if (pick == null) Log.d(TAG, "no match for \"$query\": " + candidates.take(6).joinToString("; ") { "${it.title} · ${it.artist} · ${it.durationText}" })
+        // How much the search answered with: the page's list says which songs missed, so the
+        // log keeps to a count rather than naming titles and artists for every one of them.
+        if (pick == null) Log.d(TAG, "no match out of ${candidates.size} candidates")
         return pick
     }
 

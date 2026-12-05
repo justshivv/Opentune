@@ -36,21 +36,24 @@ import kotlinx.coroutines.withContext
  * liked songs, followed artists and listening history in it, each song found
  * on YouTube Music by its name and the artist who sings it — a playlist row
  * Amazon names no singer for by its length too, while a play with nobody named
- * waits on the review list rather than take a slowed or covered take of it.
- * Runs on its own scope, so leaving the page doesn't stop it; progress is a
- * flow so the page can show where it is.
+ * waits on the review list rather than take a slowed or covered take of it. A
+ * playlist already kept in step with Spotify is left whole, since its songs
+ * follow Spotify rather than an import. Runs on its own scope, so leaving the
+ * page doesn't stop it; progress is a flow so the page can show where it is.
  */
 object AmazonMusicImport {
     private const val TAG = "AmazonMusicImport"
     private const val PARALLEL = 4
-    /** How many misses the log names; the rest are in the page's list. */
-    private const val LOGGED_MISSES = 300
 
     /** What an import brought over, and what Amazon had that YouTube Music didn't. */
     data class Summary(
+        /** Playlists brought over: Amazon's, minus the ones kept in step with Spotify. */
         val playlists: Int = 0,
+        /** Songs the playlists actually took, not the songs found for them. */
         val playlistSongs: Int = 0,
         val playlistMissed: Int = 0,
+        /** Playlists left whole because they follow Spotify, which refuses what an import offers. */
+        val playlistsSkipped: Int = 0,
         val likes: Int = 0,
         val likesMissed: Int = 0,
         val artists: Int = 0,
@@ -158,7 +161,8 @@ object AmazonMusicImport {
                 runCatching { look(track) }
                     .onFailure {
                         if (it is CancellationException) throw it
-                        Log.w(TAG, "couldn't ask for ${track.title} — ${track.artist.orEmpty()}", it)
+                        // No title or artist in the log: the review list says which songs these were.
+                        Log.w(TAG, "couldn't ask the search about a song", it)
                     }
             }
             val song = answer.getOrNull()
@@ -223,10 +227,7 @@ object AmazonMusicImport {
     internal fun sungBy(track: AmazonMusicBackup.Track, song: Song): Boolean {
         val amazon = track.artist
         if (amazon.isNullOrBlank()) return true
-        val kept = sameArtist(amazon, song.artist)
-        // Which find a row was turned away from, so what's left to match can be looked at.
-        if (!kept) Log.d(TAG, "turned away ${track.title} — $amazon: found ${song.artist}")
-        return kept
+        return sameArtist(amazon, song.artist)
     }
 
     /**
@@ -262,7 +263,6 @@ object AmazonMusicImport {
         // A song looked up once for several lists is reported once, keeping every list it was in
         // so a song picked for it by hand later lands in all of them.
         val missed = LinkedHashMap<String, AmazonMusicUnmatched.Item>()
-        var logged = 0
         fun noteMiss(
             track: AmazonMusicBackup.Track,
             liked: Boolean = false,
@@ -270,14 +270,14 @@ object AmazonMusicImport {
             play: AmazonMusicBackup.Play? = null,
         ) {
             val key = AmazonMusicMatches.keyOf(track.title, track.artist)
+            // Named in the page's list, not in the log: which songs missed is the user's, not a
+            // log line's, and a full backup would fill it with hundreds of titles.
             val item = missed[key] ?: AmazonMusicUnmatched.Item(
                 title = track.title,
                 artist = track.artist,
                 album = track.album,
                 durationMs = track.durationMs,
-            ).also {
-                if (logged++ < LOGGED_MISSES) Log.d(TAG, "not found: ${track.title} — ${track.artist.orEmpty()} (${track.durationMs} ms)")
-            }
+            )
             missed[key] = item.copy(
                 liked = item.liked || liked,
                 playlists = item.playlists + listOfNotNull(playlist).filterNot { it in item.playlists },
@@ -336,9 +336,22 @@ object AmazonMusicImport {
         val rows = backup.playlists.sumOf { it.tracks.size }
         var songsAdded = 0
         var playlistMissed = 0
+        var playlistsSkipped = 0
         var playlistIndex = 0
         _progress.value = Progress("Playlists", total = rows)
         for (playlist in backup.playlists) {
+            // A playlist kept in step with Spotify is left whole before a single lookup: every
+            // change to it is passed on to Spotify, which refuses an import's songs, so its rows
+            // are neither searched for nor counted as brought over.
+            val wanted = playlist.name.trim()
+            val existing = LibraryStore.playlists.value.firstOrNull { it.name.trim().equals(wanted, ignoreCase = true) }
+            if (existing?.spotifyId != null) {
+                playlistsSkipped++
+                playlistIndex += playlist.tracks.size
+                _progress.update { it?.copy(done = playlistIndex, found = songsAdded) }
+                Log.d(TAG, "a playlist kept in step with Spotify was left whole (${playlist.tracks.size} songs)")
+                continue
+            }
             val found = playlist.tracks.map { track ->
                 val ignored = skip(track)
                 val song = if (ignored) null else finder.find(track)
@@ -350,8 +363,6 @@ object AmazonMusicImport {
             // A playlist already here by that name is brought up to date rather than made twice,
             // and a song it already has under its name is left as it is: a repeat import adds
             // nothing, whichever video of the song YouTube Music's search lands on.
-            val wanted = playlist.name.trim()
-            val existing = LibraryStore.playlists.value.firstOrNull { it.name.trim().equals(wanted, ignoreCase = true) }
             Log.d(TAG, "playlist \"$wanted\": " + if (existing != null) "reusing ${existing.id}" else "making new (${LibraryStore.playlists.value.size} here)")
             val id = existing?.id ?: LibraryStore.createPlaylist(wanted)
             val here = SongNames(existing?.songs.orEmpty())
@@ -363,11 +374,12 @@ object AmazonMusicImport {
                     true
                 }
             }
-            songsAdded += fresh.size
-            LibraryStore.addAllToPlaylist(id, fresh)
+            // Counted as the playlist took them, not as they were found for it.
+            songsAdded += LibraryStore.addAllToPlaylist(id, fresh)
         }
-        summary = summary.copy(playlists = backup.playlists.size, playlistSongs = songsAdded, playlistMissed = playlistMissed)
-        Log.d(TAG, "playlists: $songsAdded of $rows songs in ${backup.playlists.size} playlists")
+        val playlistsBrought = backup.playlists.size - playlistsSkipped
+        summary = summary.copy(playlists = playlistsBrought, playlistSongs = songsAdded, playlistMissed = playlistMissed, playlistsSkipped = playlistsSkipped)
+        Log.d(TAG, "playlists: $songsAdded of $rows songs in $playlistsBrought playlists" + (if (playlistsSkipped > 0) " ($playlistsSkipped left whole: kept in step with Spotify)" else ""))
         // Kept as it goes: an import cancelled during the history reads these back rather than search again.
         AmazonMusicMatches.save()
 
