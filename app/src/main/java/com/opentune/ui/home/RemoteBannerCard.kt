@@ -1,5 +1,7 @@
 package com.opentune.ui.home
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -34,7 +36,7 @@ internal fun isDiscord(url: String, discord: String): Boolean {
 internal fun RemoteBannerCard(banner: RemoteBanner) {
     val links = LocalUriHandler.current
     // Same width and corners as the festival card, which can sit in this place instead.
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = AppShapes.large) {
         Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 20.dp)) {
             androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text(banner.title, Modifier.weight(1f).padding(top = 12.dp), style = MaterialTheme.typography.titleLarge)

@@ -1,5 +1,7 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.AppShapes
+
 import com.opentune.ui.components.liquidDroplet
 import com.opentune.ui.components.tipAnchor
 import androidx.compose.foundation.focusable
@@ -1613,7 +1615,7 @@ fun MiniPlayer(
     }
 
     // One card in every page layout, like the one dock it sits on.
-    val shape = RoundedCornerShape(22.dp)
+    val shape = AppShapes.large
     // Its swipes, pointed out once; not by the still copy inside the player card.
     val miniTip = com.opentune.ui.components.rememberTipTarget(
         com.opentune.data.tips.Tip.MINI_PLAYER,
@@ -1730,7 +1732,7 @@ private fun MiniRow(
     Row(Modifier.fillMaxSize().padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         AnimatedContent(song, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "mini", modifier = Modifier.weight(1f)) { s ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Artwork(s.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(44.dp).then(landing), RoundedCornerShape(12.dp))
+                Artwork(s.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(44.dp).then(landing), AppShapes.small)
                 Column(Modifier.padding(start = 12.dp)) {
                     Text(s.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     com.opentune.ui.components.SubtitleLine(s.artist, explicit = s.isExplicit == true, style = MaterialTheme.typography.bodySmall)
@@ -2111,7 +2113,7 @@ fun VinylPane(
                     .fillMaxWidth(0.92f)
                     .aspectRatio(16f / 9f)
                     .align(Alignment.Center)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+                    .clip(AppShapes.large)
             ) { videoSurface() }
         } else Box(
             Modifier
@@ -2185,7 +2187,7 @@ private fun BoxScope.ScrubLyric(dragFraction: Float?, durationMs: Long, lyricAt:
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
                 translationY = (1f - shown) * 8.dp.toPx()
             }
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+            .clip(AppShapes.medium)
             .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.92f))
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {

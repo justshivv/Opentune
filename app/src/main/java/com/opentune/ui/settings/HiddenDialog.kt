@@ -1,5 +1,7 @@
 package com.opentune.ui.settings
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,7 +65,7 @@ fun HiddenDialog(onDismiss: () -> Unit) {
                     if (hidden.songs.isNotEmpty()) {
                         item { Heading("Songs") }
                         items(hidden.songs, key = { "s:${it.videoId}" }) { s ->
-                            HiddenRow(s.thumbnailUrl.artworkAt(ROW_ART_PX), s.title, s.artist, RoundedCornerShape(8.dp), ImageVector.vectorResource(AppIcons.MusicNote)) { LibraryStore.unhideSong(s.videoId) }
+                            HiddenRow(s.thumbnailUrl.artworkAt(ROW_ART_PX), s.title, s.artist, AppShapes.extraSmall, ImageVector.vectorResource(AppIcons.MusicNote)) { LibraryStore.unhideSong(s.videoId) }
                         }
                     }
                 }

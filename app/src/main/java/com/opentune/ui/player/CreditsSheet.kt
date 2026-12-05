@@ -1,5 +1,7 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
@@ -76,7 +78,7 @@ internal fun CreditsSheet(song: Song, onDismiss: () -> Unit) {
             openFraction = 0.75f,
             header = {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(56.dp), shape = RoundedCornerShape(12.dp))
+                    Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(56.dp), shape = AppShapes.small)
                     Column(Modifier.weight(1f).padding(start = 14.dp)) {
                         Text(song.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(song.artist, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -137,7 +139,7 @@ private fun Section(title: String, people: List<Credit>) {
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(horizontal = 6.dp).padding(top = 20.dp, bottom = 10.dp),
     )
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(card)) {
+    Column(Modifier.fillMaxWidth().clip(AppShapes.large).background(card)) {
         people.forEachIndexed { i, person ->
             if (i > 0) HorizontalDivider(Modifier.padding(start = 18.dp), color = c.onSurface.copy(alpha = 0.08f))
             Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 18.dp, vertical = 12.dp)) {

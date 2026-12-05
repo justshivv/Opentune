@@ -1,5 +1,7 @@
 package com.opentune.ui.home
 
+import com.opentune.ui.theme.AppShapes
+
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -158,7 +160,7 @@ private fun Banner(content: @Composable androidx.compose.foundation.layout.RowSc
         Modifier
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(AppShapes.large)
             .background(Brush.linearGradient(listOf(scheme.primaryContainer, scheme.tertiaryContainer)))
             .padding(start = 18.dp, end = 6.dp, top = 16.dp, bottom = 16.dp),
         verticalAlignment = Alignment.Top,
