@@ -35,7 +35,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.opentune.data.amazon.AmazonMusicImport
+import com.opentune.data.amazon.AmazonMusicMatches
 import com.opentune.data.amazon.AmazonMusicUnmatched
+import com.opentune.data.history.History
 import com.opentune.ui.components.GroupCard
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.PageHeader
@@ -93,6 +95,7 @@ internal fun AmazonMusicImportScreen(
     val progress by AmazonMusicImport.progress.collectAsState()
     // What the last import couldn't find and nobody has matched yet.
     val waiting by AmazonMusicUnmatched.items.collectAsState()
+    var confirmForget by remember { mutableStateOf(false) }
     val archive = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         AmazonMusicImport.start(context, uri)
@@ -153,6 +156,12 @@ internal fun AmazonMusicImportScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         IMPORTED.forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
+                        Text(
+                            "Your listening history keeps its newest ${number(History.MAX_RECORDS)} plays, so a longer Amazon history can drop older plays, including ones already here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
                     }
                 }
             }
@@ -176,6 +185,47 @@ internal fun AmazonMusicImportScreen(
                                 onClick = onOpenMatches,
                                 contentPadding = PaddingValues(start = 0.dp, top = 10.dp, end = 0.dp, bottom = 0.dp),
                             ) { Text("Review and match") }
+                        }
+                    }
+                }
+            }
+            // What the two files hold, and a way to let it go: they're only there to save
+            // searching again, so nothing the import brought in goes with them.
+            item { GroupLabel("Saved on this phone") }
+            item {
+                GroupCard {
+                    NoteColumn {
+                        Text(
+                            "What earlier imports matched, and the songs still waiting, are kept so a repeat import doesn't search again.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            "Deleting them changes nothing you can hear: your plays, liked songs and playlists stay.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                        if (confirmForget) {
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(
+                                    onClick = {
+                                        AmazonMusicMatches.clear()
+                                        AmazonMusicUnmatched.clear()
+                                        confirmForget = false
+                                    },
+                                    contentPadding = PaddingValues(start = 0.dp, top = 6.dp, end = 8.dp, bottom = 0.dp),
+                                ) { Text("Delete both", color = MaterialTheme.colorScheme.error) }
+                                TextButton(
+                                    onClick = { confirmForget = false },
+                                    contentPadding = PaddingValues(start = 0.dp, top = 6.dp, end = 0.dp, bottom = 0.dp),
+                                ) { Text("Keep") }
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { confirmForget = true },
+                                contentPadding = PaddingValues(start = 0.dp, top = 10.dp, end = 0.dp, bottom = 0.dp),
+                            ) { Text("Delete what's kept") }
                         }
                     }
                 }
@@ -253,6 +303,15 @@ private fun ImportSummary(summary: AmazonMusicImport.Summary, onOpenMatches: () 
         Text(
             if (summary.skipped == 1) "1 one-word title was left alone: on its own it finds covers, not the song."
             else "${number(summary.skipped)} one-word titles were left alone: on their own they find covers, not the song.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
+    if (summary.playsTrimmed > 0) {
+        Text(
+            if (summary.playsTrimmed == 1) "1 older play was dropped: your history keeps its newest ${number(History.MAX_RECORDS)}."
+            else "${number(summary.playsTrimmed)} older plays were dropped: your history keeps its newest ${number(History.MAX_RECORDS)}.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 10.dp),

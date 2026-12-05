@@ -57,6 +57,8 @@ object AmazonMusicImport {
         val artistsMissed: Int = 0,
         val plays: Int = 0,
         val playsMissed: Int = 0,
+        /** Older plays the 10,000-row history cap dropped to make room for this import. */
+        val playsTrimmed: Int = 0,
         val albums: Int = 0,
         val mixes: Int = 0,
         /** Songs left alone because a one-word title on its own can't be searched for. */
@@ -413,9 +415,11 @@ object AmazonMusicImport {
                 fromAccount = true,
             )
         }
-        val playsAdded = History.addImported(records)
-        summary = summary.copy(plays = playsAdded, playsMissed = misses)
-        Log.d(TAG, "plays: $playsAdded new of ${backup.history.size}")
+        val taken = History.addImportedCounted(records)
+        summary = summary.copy(plays = taken.added, playsMissed = misses, playsTrimmed = taken.trimmed)
+        Log.d(TAG, "plays: ${taken.added} new of ${backup.history.size}" + (if (taken.trimmed > 0) ", ${taken.trimmed} older dropped by the ${History.MAX_RECORDS}-row cap" else ""))
+        // Said out loud too: those were the user's plays before this import touched them.
+        if (taken.trimmed > 0) Log.w(TAG, "${taken.trimmed} older plays were dropped: history keeps its newest ${History.MAX_RECORDS}")
         if (finder.reaskedCount() > 0) {
             Log.d(TAG, "asked again about ${finder.reaskedCount()} songs kept as missing before: ${recovered.size} found, $broughtBack plays come back")
         }
