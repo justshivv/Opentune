@@ -51,6 +51,13 @@ object AmazonMusicUnmatched {
     private val json = Json { ignoreUnknownKeys = true }
     private var saved: SavedFile? = null
     private val _items = MutableStateFlow<List<Item>>(emptyList())
+    /**
+     * The list and its file as one step: an import saving what it couldn't find and a song picked
+     * by hand are two threads, and neither may write the list as it stood before the other's
+     * change. That is how a song matched by hand came back onto the list: the import had built its
+     * copy of the list before the match and saved that copy after it.
+     */
+    private val lock = Any()
     /** What the last import couldn't find, and what is still waiting to be matched. */
     val items: StateFlow<List<Item>> = _items.asStateFlow()
 
@@ -58,10 +65,12 @@ object AmazonMusicUnmatched {
     fun init(context: Context) {
         // A song matched by hand is remembered for the next import too, from the same place it is read.
         AmazonMusicMatches.init(context)
-        if (saved != null) return
-        val store = SavedFile(File(context.applicationContext.filesDir, FILE), TAG)
-        saved = store
-        _items.value = store.read(emptyList<Item>()) { json.decodeFromString(ListSerializer(Item.serializer()), it) }
+        synchronized(lock) {
+            if (saved != null) return
+            val store = SavedFile(File(context.applicationContext.filesDir, FILE), TAG)
+            saved = store
+            _items.value = store.read(emptyList<Item>()) { json.decodeFromString(ListSerializer(Item.serializer()), it) }
+        }
     }
 
     /**
@@ -72,8 +81,10 @@ object AmazonMusicUnmatched {
      */
     fun merge(context: Context, items: List<Item>, found: Set<String> = emptySet()) {
         init(context)
-        _items.value = merged(_items.value, items, found)
-        write()
+        synchronized(lock) {
+            _items.value = merged(_items.value, items, found)
+            write()
+        }
     }
 
     /** [existing] with [fresh] folded in, minus every song in [found]: the list as a run leaves it. */
@@ -93,8 +104,10 @@ object AmazonMusicUnmatched {
     }
 
     fun clear() {
-        _items.value = emptyList()
-        write()
+        synchronized(lock) {
+            _items.value = emptyList()
+            write()
+        }
     }
 
     /**
@@ -128,16 +141,20 @@ object AmazonMusicUnmatched {
                 )
             })
         }
-        _items.value = _items.value.filterNot { it.key == item.key }
-        write()
+        synchronized(lock) {
+            _items.value = _items.value.filterNot { it.key == item.key }
+            write()
+        }
         // The next import should read this song rather than search it again.
         AmazonMusicMatches.remember(item.key, song)
     }
 
     private fun write() {
-        val store = saved ?: return
-        runCatching { store.write(json.encodeToString(ListSerializer(Item.serializer()), _items.value)) }
-            .onFailure { Log.w(TAG, "Couldn't save what didn't match", it) }
+        synchronized(lock) {
+            val store = saved ?: return
+            runCatching { store.write(json.encodeToString(ListSerializer(Item.serializer()), _items.value)) }
+                .onFailure { Log.w(TAG, "Couldn't save what didn't match", it) }
+        }
     }
 
     private const val TAG = "AmazonMusicUnmatched"

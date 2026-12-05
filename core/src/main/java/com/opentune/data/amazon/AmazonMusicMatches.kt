@@ -39,8 +39,9 @@ object AmazonMusicMatches {
     /** What lookups have settled: the song found for a track, or null when there was none. */
     class Book {
         private val songs = LinkedHashMap<String, Song?>()
-        // One lock for the whole book: an import filling it and a song picked by hand
-        // writing to it are two threads, and neither may see it half changed.
+        // One lock for the whole book and the file it is kept in: an import filling it and a
+        // song picked by hand writing to it are two threads, and neither may see it half
+        // changed, nor save it as it stood before the other's change.
         private val lock = Any()
 
         internal fun has(key: String) = synchronized(lock) { songs.containsKey(key) }
@@ -54,6 +55,13 @@ object AmazonMusicMatches {
         internal fun fill(from: Map<String, Song?>) = synchronized(lock) {
             songs.clear(); songs.putAll(from)
         }
+
+        /**
+         * Runs [block] with the book held still, for a change that has to be read back and saved
+         * as one step with it. A save holds it while the file is written; saves are rare, so
+         * nothing waits on it for long.
+         */
+        internal fun <T> locked(block: () -> T): T = synchronized(lock) { block() }
     }
 
     /** One song however a run names it — the key the review list and this book share. */
@@ -66,12 +74,6 @@ object AmazonMusicMatches {
     /** The misses an older file kept whose search may never have answered, to ask about once. */
     private var reask: Set<String> = emptySet()
     private val book = Book()
-    /**
-     * The book and its file as one step: an import saving and a song picked by hand are two
-     * threads, and neither may write the book as it was before the other's change. Taken before
-     * the book's own lock and never the other way round, so the two can't deadlock.
-     */
-    private val saveLock = Any()
 
     /** What earlier imports settled, to read instead of searching. */
     internal fun current(): Book = book
@@ -88,14 +90,16 @@ object AmazonMusicMatches {
      * dropped for good.
      */
     fun init(context: Context) {
-        if (saved != null) return
-        // Written like History and Library: to a temporary file and renamed over, so a
-        // save cut short leaves the last good file rather than half of this one.
-        val store = SavedFile(File(context.applicationContext.filesDir, FILE), TAG)
-        saved = store
-        val stored = store.read(Stored(emptyMap(), emptySet())) { parse(it) }
-        book.fill(stored.songs)
-        reask = stored.reask
+        book.locked {
+            if (saved != null) return@locked
+            // Written like History and Library: to a temporary file and renamed over, so a
+            // save cut short leaves the last good file rather than half of this one.
+            val store = SavedFile(File(context.applicationContext.filesDir, FILE), TAG)
+            saved = store
+            val stored = store.read(Stored(emptyMap(), emptySet())) { parse(it) }
+            book.fill(stored.songs)
+            reask = stored.reask
+        }
     }
 
     /** What [text] says, whether it was written before a miss could be told from a failed search or after. */
@@ -117,7 +121,7 @@ object AmazonMusicMatches {
 
     /** Keeps the song picked for [key] by hand, so the next import reads it rather than looking again. */
     fun remember(key: String, song: Song) {
-        synchronized(saveLock) {
+        book.locked {
             book.put(key, song)
             write()
         }
@@ -127,7 +131,7 @@ object AmazonMusicMatches {
     fun save() = write()
 
     fun clear() {
-        synchronized(saveLock) {
+        book.locked {
             book.fill(emptyMap())
             reask = emptySet()
             write()
@@ -140,8 +144,8 @@ object AmazonMusicMatches {
      * and the pick would be gone from the file the next import reads.
      */
     private fun write() {
-        synchronized(saveLock) {
-            val store = saved ?: return
+        book.locked {
+            val store = saved ?: return@locked
             runCatching { store.write(format(book.snapshot())) }
                 .onFailure { Log.w(TAG, "Couldn't save what earlier imports matched", it) }
         }
