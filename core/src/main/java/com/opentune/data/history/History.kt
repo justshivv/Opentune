@@ -2,10 +2,12 @@ package com.opentune.data.history
 
 import android.content.Context
 import com.opentune.data.DebugLog as Log
+import com.opentune.data.library.actWords
+import com.opentune.data.library.songTitle
+import com.opentune.data.library.unaccented
 import com.opentune.data.model.Song
 import com.opentune.data.model.durationMillis
 import java.io.File
-import java.text.Normalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -57,54 +59,15 @@ data class PlayRecord(
 private data class PlayKey(val playedAt: Long, val song: String)
 
 /**
- * A song as the key reads it: its title and its act, without case, without the
- * bracketed asides either service hangs on them — "(Radio Edit)", "[2004
- * Remaster]", "(feat. …)" — and without the marks the letters wear, so one
+ * A song as the key reads it: its title and its act, as [songTitle] and
+ * [actWords] read them — without case, without the bracketed asides either
+ * service hangs on them, and without the marks the letters wear — so one
  * import's "Beyoncé" and the next one's "Beyonce" are one song at one moment
- * rather than two plays.
- *
- * An act reads word by word: an "&" is the "and" it stands for, punctuation is
- * no word at all, and an article is dropped, since it never names one act
- * rather than another.
+ * rather than two plays. Both readings live in `library/SongNames.kt`, where
+ * the import compares names the same way.
  */
 private fun playKey(r: PlayRecord): PlayKey =
-    PlayKey(r.playedAt, read(r.title, act = false) + "\u0000" + read(r.artist, act = true))
-
-/** [text] as a play's key reads it: a title as it stands, or an act word by word. */
-private fun read(text: String, act: Boolean): String {
-    val lower = text.lowercase()
-    val plain = if (act) {
-        lower.replace(aside, "-").replace(joined, " and ")
-            .split(breakBetween)
-            .filter { it.isNotEmpty() && it !in articles }
-            .joinToString(" ")
-    } else {
-        // Brackets inside brackets — "(Album Version (Edited))" — come off a layer at a time.
-        var bare = lower
-        while (true) {
-            val stripped = bare.replace(aside, " ")
-            if (stripped == bare) break
-            bare = stripped
-        }
-        bare.replace(asideEdge, " ").replace(gaps, " ").trim()
-    }
-    return unaccented(plain)
-}
-
-/** A name without the marks its letters wear, so "Beyoncé" and "Beyonce" are one. */
-private fun unaccented(name: String): String =
-    Normalizer.normalize(name, Normalizer.Form.NFD)
-        .filterNot { Character.getType(it) == Character.NON_SPACING_MARK.toInt() }
-
-/** A bracketed aside a title or a name carries: "(Radio Edit)", "[2004 Remaster]", "{Explicit}". */
-private val aside = Regex("\\([^)]*\\)|\\[[^\\]]*\\]|\\{[^}]*\\}")
-private val asideEdge = Regex("[()\\[\\]{}]")
-private val gaps = Regex("\\s+")
-private val joined = Regex("[&+]")
-private val breakBetween = Regex("[^\\p{L}\\p{N}]+")
-
-/** Articles: they never name one act rather than another. */
-private val articles = setOf("the", "a", "an")
+    PlayKey(r.playedAt, unaccented(songTitle(r.title)) + "\u0000" + unaccented(actWords(r.artist).joinToString(" ")))
 
 data class TopEntry(val key: String, val title: String, val subtitle: String, val thumbnailUrl: String?, val plays: Int, val listenedMs: Long, val song: Song?)
 
