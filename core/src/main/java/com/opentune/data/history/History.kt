@@ -2,6 +2,9 @@ package com.opentune.data.history
 
 import android.content.Context
 import com.opentune.data.DebugLog as Log
+import com.opentune.data.library.actWords
+import com.opentune.data.library.songTitle
+import com.opentune.data.library.unaccented
 import com.opentune.data.model.Song
 import com.opentune.data.model.durationMillis
 import java.io.File
@@ -46,6 +49,26 @@ data class PlayRecord(
     }
 }
 
+/**
+ * What makes two records one play: the moment it started and the song it was.
+ * Two songs can start on the same millisecond — Amazon's export does it at 255
+ * moments in a year — and both are real listens, so the song belongs in the key.
+ * One song reported twice at one moment is one play, however each row names the
+ * video the import found it on.
+ */
+private data class PlayKey(val playedAt: Long, val song: String)
+
+/**
+ * A song as the key reads it: its title and its act, as [songTitle] and
+ * [actWords] read them — without case, without the bracketed asides either
+ * service hangs on them, and without the marks the letters wear — so one
+ * import's "Beyoncé" and the next one's "Beyonce" are one song at one moment
+ * rather than two plays. Both readings live in `library/SongNames.kt`, where
+ * the import compares names the same way.
+ */
+private fun playKey(r: PlayRecord): PlayKey =
+    PlayKey(r.playedAt, unaccented(songTitle(r.title)) + "\u0000" + unaccented(actWords(r.artist).joinToString(" ")))
+
 data class TopEntry(val key: String, val title: String, val subtitle: String, val thumbnailUrl: String?, val plays: Int, val listenedMs: Long, val song: Song?)
 
 data class ReplaySummary(
@@ -74,7 +97,8 @@ data class ReplaySummary(
  * the playback service, read by Home's Recents, the Library and Replay.
  */
 object History {
-    private const val MAX_RECORDS = 10_000
+    /** How many plays the file keeps: the newest. A long import trims the oldest ones out. */
+    const val MAX_RECORDS = 10_000
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = ListSerializer(PlayRecord.serializer())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -236,8 +260,25 @@ object History {
 
     fun exportJson(): JsonElement = json.encodeToJsonElement(serializer, _records.value)
 
+    /**
+     * Replaces this history with a saved file's. The file came from wherever it
+     * came from — an older build, a sync that wrote one play twice — so a play
+     * it holds more than once is taken once, keeping the row that knows the
+     * most of the listen.
+     */
     fun importJson(element: JsonElement) {
-        _records.value = json.decodeFromJsonElement(serializer, element).sortedByDescending { it.playedAt }.take(MAX_RECORDS)
+        val read = json.decodeFromJsonElement(serializer, element)
+        _records.value = oneRowForEachPlay(read).sortedByDescending { it.playedAt }.take(MAX_RECORDS)
+    }
+
+    private fun oneRowForEachPlay(list: List<PlayRecord>): List<PlayRecord> {
+        val one = LinkedHashMap<PlayKey, PlayRecord>(list.size)
+        for (r in list) {
+            val key = playKey(r)
+            val held = one[key]
+            if (held == null || r.listenedMs > held.listenedMs) one[key] = r
+        }
+        return one.values.toList()
     }
 }
 
