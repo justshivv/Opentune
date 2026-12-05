@@ -1,5 +1,7 @@
 package com.opentune.ui.wrapped
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -539,7 +541,7 @@ fun WrappedBanner(heading: String, line: String, onClick: () -> Unit, modifier: 
         modifier
             .fillMaxWidth()
             .height(184.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .clip(AppShapes.extraLarge)
             .wash(look.glow, look.top, look.bottom)
             .clickable(onClick = onClick)
             .semantics { role = Role.Button },
@@ -557,7 +559,7 @@ fun WrappedBanner(heading: String, line: String, onClick: () -> Unit, modifier: 
                     ArtTile(
                         hiRes(url), "",
                         Modifier.offset((tile + gap) * col + (tile + gap) * 0.4f * row - 20.dp, (tile + gap) * row - 10.dp).size(tile),
-                        RoundedCornerShape(8.dp),
+                        AppShapes.extraSmall,
                     )
                 }
             }

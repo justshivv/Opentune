@@ -1,5 +1,7 @@
 package com.opentune.ui.theme
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -95,7 +97,7 @@ fun FontSettingsSheet(onDismiss: () -> Unit) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 4.dp).padding(bottom = 12.dp)) {
             // What it will look like, in the font and weight chosen now.
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                Modifier.fillMaxWidth().clip(AppShapes.large)
                     .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(c.primary.copy(alpha = 0.22f), c.tertiary.copy(alpha = 0.10f))))
                     .padding(horizontal = 20.dp, vertical = 18.dp),
             ) {
@@ -142,7 +144,7 @@ fun FontSettingsSheet(onDismiss: () -> Unit) {
             if (theme.customFontId.isNotEmpty()) {
                 Label("Imported font")
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(horizontal = 16.dp, vertical = 12.dp),
+                    Modifier.fillMaxWidth().clip(AppShapes.medium).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -177,9 +179,9 @@ private fun Label(text: String) {
 private fun FontTile(name: String, family: FontFamily, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Box(
-        modifier.height(104.dp).clip(RoundedCornerShape(20.dp))
+        modifier.height(104.dp).clip(AppShapes.large)
             .background(if (selected) c.primary.copy(alpha = 0.14f) else c.onSurface.copy(alpha = FIELD_TINT))
-            .then(if (selected) Modifier.border(2.dp, c.primary, RoundedCornerShape(20.dp)) else Modifier)
+            .then(if (selected) Modifier.border(2.dp, c.primary, AppShapes.large) else Modifier)
             .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
             .padding(14.dp),
     ) {
@@ -200,7 +202,7 @@ private fun FontTile(name: String, family: FontFamily, selected: Boolean, enable
 private fun ImportTile(importing: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Box(
-        modifier.height(104.dp).clip(RoundedCornerShape(20.dp)).border(1.5.dp, c.outlineVariant, RoundedCornerShape(20.dp))
+        modifier.height(104.dp).clip(AppShapes.large).border(1.5.dp, c.outlineVariant, AppShapes.large)
             .clickable(enabled = !importing, role = Role.Button, onClick = onClick).padding(14.dp),
     ) {
         Box(Modifier.align(Alignment.TopStart).size(34.dp).clip(CircleShape).background(c.onSurface), contentAlignment = Alignment.Center) {
@@ -219,13 +221,13 @@ private fun ImportTile(importing: Boolean, modifier: Modifier, onClick: () -> Un
 private fun WeightSteps(current: TextWeight, family: FontFamily, onPick: (TextWeight) -> Unit) {
     val c = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(5.dp),
+        Modifier.fillMaxWidth().clip(AppShapes.medium).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(5.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         TextWeight.entries.forEach { w ->
             val on = w == current
             Box(
-                Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp))
+                Modifier.weight(1f).height(48.dp).clip(AppShapes.medium)
                     .then(if (on) Modifier.background(c.onSurface) else Modifier)
                     .clickable(role = Role.RadioButton) { onPick(w) },
                 contentAlignment = Alignment.Center,

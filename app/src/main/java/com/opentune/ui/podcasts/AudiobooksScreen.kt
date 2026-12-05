@@ -1,5 +1,7 @@
 package com.opentune.ui.podcasts
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,7 +110,7 @@ fun AudiobooksScreen(contentPadding: PaddingValues, onBack: () -> Unit, onOpenBo
                 leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Search), null) },
                 trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") } },
                 singleLine = true,
-                shape = RoundedCornerShape(28.dp),
+                shape = AppShapes.extraLarge,
                 colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
@@ -148,7 +150,7 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun BookCard(book: Audiobooks.Book, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(modifier.clickable(onClick = onClick)) {
-        Artwork(book.coverUrl, Modifier.fillMaxWidth().height(132.dp), RoundedCornerShape(12.dp))
+        Artwork(book.coverUrl, Modifier.fillMaxWidth().height(132.dp), AppShapes.small)
         Text(book.title, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(book.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -157,7 +159,7 @@ private fun BookCard(book: Audiobooks.Book, modifier: Modifier = Modifier, onCli
 @Composable
 private fun BookRow(book: Audiobooks.Book, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Artwork(book.coverUrl, Modifier.size(64.dp), RoundedCornerShape(10.dp))
+        Artwork(book.coverUrl, Modifier.size(64.dp), AppShapes.small)
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(book.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOfNotNull(book.author, book.runtime?.let { com.opentune.i18n.Tr.f("{0} long", it) }).joinToString(" · "),

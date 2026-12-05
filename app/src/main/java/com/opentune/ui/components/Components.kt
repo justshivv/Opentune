@@ -1,5 +1,7 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.ui.draw.shadow
 
 import androidx.compose.foundation.indication
@@ -551,7 +553,7 @@ private fun ColumnScope.ItemCardBody(
 /** The frame of a shelf card's cover: round for an artist, rounder in the Poster layout. */
 @Composable
 private fun cardFrame(type: BrowseType?): Shape =
-    if (type == BrowseType.ARTIST) CircleShape else if (posterLayout()) RoundedCornerShape(16.dp) else MaterialTheme.shapes.medium
+    if (type == BrowseType.ARTIST) CircleShape else if (posterLayout()) AppShapes.medium else MaterialTheme.shapes.medium
 
 /** A card in a horizontal shelf: square art (round for artists), title, subtitle. */
 @Composable

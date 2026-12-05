@@ -1,5 +1,7 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -249,7 +251,7 @@ fun AddSongsSheet(playlistId: String, onDismiss: () -> Unit) {
                 singleLine = true,
                 placeholder = { Text("Search for songs") },
                 leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Search), null) },
-                shape = RoundedCornerShape(18.dp),
+                shape = AppShapes.medium,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
             )
@@ -290,12 +292,12 @@ internal fun AddRow(song: Song, added: Boolean, progress: com.opentune.data.spot
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(AppShapes.medium)
             .clickable(enabled = !added && progress?.busy != true) { haptics.press(); onAdd() }
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(48.dp), RoundedCornerShape(10.dp))
+        Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(48.dp), AppShapes.small)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(song.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

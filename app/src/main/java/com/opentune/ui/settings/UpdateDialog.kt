@@ -1,5 +1,7 @@
 package com.opentune.ui.settings
 
+import com.opentune.ui.theme.AppShapes
+
 import com.opentune.ui.theme.tabular
 import android.content.Intent
 import android.text.format.Formatter
@@ -143,7 +145,7 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
             ReleaseHero(release.version, com.opentune.i18n.Tr.f("Update available · you have {0}", BuildConfig.VERSION_NAME))
             ReleaseNotes(release.notes)
             if (apk != null) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                Column(Modifier.fillMaxWidth().clip(AppShapes.large)
                     .background(MaterialTheme.colorScheme.surfaceContainer).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Ready for your phone", style = MaterialTheme.typography.titleMedium)
@@ -166,7 +168,7 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
             }
             error?.let {
                 Text(it, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    modifier = Modifier.fillMaxWidth().clip(AppShapes.medium)
                         .background(MaterialTheme.colorScheme.errorContainer).padding(16.dp))
             }
             Spacer(Modifier.height(4.dp))

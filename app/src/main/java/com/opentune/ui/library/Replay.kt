@@ -1,5 +1,7 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.theme.AppShapes
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -449,7 +451,7 @@ internal fun ReplayStory(summary: ReplaySummary, range: ReplayRange, onDismiss: 
 /** Share or save the page: the app's small menu, opening from the share button. */
 @Composable
 private fun ShareMenu(open: Boolean, ready: Boolean, onDismiss: () -> Unit, onShare: () -> Unit, onSave: () -> Unit) {
-    DropdownMenu(open, onDismiss, shape = RoundedCornerShape(20.dp)) {
+    DropdownMenu(open, onDismiss, shape = AppShapes.large) {
         DropdownMenuItem(
             text = { Text("Share") },
             leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.IosShare), null) },

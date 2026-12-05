@@ -1,5 +1,7 @@
 package com.opentune.ui.podcasts
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -140,7 +142,7 @@ private fun BookList(
                 ListHero(cover = { m -> Artwork(coverUrl, m, RectangleShape) }, band = band, listState = listState) {
                     Placeholder(Modifier.width(220.dp).height(28.dp))
                     Placeholder(Modifier.padding(top = 10.dp).width(140.dp).height(16.dp))
-                    Placeholder(Modifier.padding(top = 20.dp).fillMaxWidth().height(56.dp), RoundedCornerShape(28.dp))
+                    Placeholder(Modifier.padding(top = 20.dp).fillMaxWidth().height(56.dp), CircleShape)
                     Spacer(Modifier.height(16.dp))
                 }
             } else {
@@ -234,7 +236,7 @@ private fun AudiobookPlayRow(resume: Resume?, enabled: Boolean, onPlay: () -> Un
             val ink = pageButtonInk()
             Row(
                 Modifier.weight(1f, fill = false).height(56.dp).graphicsLayer { alpha = if (enabled) 1f else 0.4f }
-                    .pageButtonFace(RoundedCornerShape(28.dp), poster = true)
+                    .pageButtonFace(AppShapes.extraLarge, poster = true)
                     .clickable(enabled = enabled, role = Role.Button, onClick = onPlay)
                     .padding(horizontal = 24.dp),
                 horizontalArrangement = Arrangement.Center,
@@ -306,7 +308,7 @@ private fun AboutBook(text: String) {
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(12.dp))
+                modifier = Modifier.padding(start = 8.dp).clip(AppShapes.small)
                     .clickable(role = Role.Button) { expanded = !expanded }
                     .heightIn(min = 40.dp).padding(horizontal = 12.dp).wrapContentHeight(Alignment.CenterVertically),
             )

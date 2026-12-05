@@ -1,5 +1,7 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.animation.togetherWith
 
 import androidx.compose.foundation.layout.widthIn
@@ -270,7 +272,7 @@ fun LyricsView(
 @Composable
 internal fun SelectionBar(count: Int, onCancel: () -> Unit, onShare: () -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val pill = RoundedCornerShape(32.dp)
+    val pill = AppShapes.extraLarge
     val ready = count > 0
     val shareFill by androidx.compose.animation.animateColorAsState(
         if (ready) scheme.primary else Color.White.copy(alpha = 0.12f), tween(220), label = "shareFill",
@@ -317,7 +319,7 @@ internal fun SelectionBar(count: Int, onCancel: () -> Unit, onShare: () -> Unit,
             }
         }
         Row(
-            Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(shareFill)
+            Modifier.height(48.dp).clip(CircleShape).background(shareFill)
                 .clickable(enabled = ready, onClick = onShare).padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,

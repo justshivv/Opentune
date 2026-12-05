@@ -1,5 +1,7 @@
 package com.opentune.ui.podcasts
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -380,7 +382,7 @@ internal fun ContinueCard(p: Podcasts.Progress, current: Boolean, playing: Boole
     val dark = colors.background.luminance() < 0.5f
     val title = remember(p.episode) { EpisodeText.withoutCredits(EpisodeText.title(p.episode.title), p.episode.showTitle) }
     val state = remember(p) { episodeState(p.episode, p) }
-    val shape = RoundedCornerShape(20.dp)
+    val shape = AppShapes.large
     Column(
         modifier
             .then(if (still) Modifier.clip(shape).clickable(onClick = onPlay) else Modifier.pressable(onPlay, 0.97f))
