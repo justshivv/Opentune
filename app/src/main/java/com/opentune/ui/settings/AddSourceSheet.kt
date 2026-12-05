@@ -74,10 +74,18 @@ internal fun AddSourceSheet(link: String, onClose: () -> Unit) {
     }
     val c = MaterialTheme.colorScheme
     val shown = manifest
+    // The verified identity: the gate above has passed and the manifest is
+    // in hand, so the header may wear the source's own name, its tagline and
+    // its logo. Every other phase keeps the generic title and icon — nothing
+    // about the source is asserted before it has been checked.
+    val headerName = if (phase == Phase.Confirm || phase == Phase.Added) shown?.name else null
+    val identified = headerName != null
     FloatingCard(
         onDismiss = { if (!adding) onClose() },
-        title = if (shown != null && (phase == Phase.Confirm || phase == Phase.Added)) shown.name else Tr.t("Add a source"),
-        icon = ImageVector.vectorResource(AppIcons.LibraryMusic),
+        title = headerName ?: Tr.t("Add a source"),
+        subtitle = if (identified) Tr.t("The official addon for NepTune") else null,
+        logo = if (identified) com.opentune.R.drawable.ic_aertune else null,
+        icon = if (identified) null else ImageVector.vectorResource(AppIcons.LibraryMusic),
         dismissible = !adding,
         actions = {
             when (phase) {
