@@ -253,6 +253,12 @@ fun AppRoot(vm: PlayerViewModel) {
             onNotNow = { shown -> com.opentune.data.UpdateCheck.skip(appContext, shown.version); update = null },
         )
     }
+    // An AerTune add link (opentune://add-source?url=...): the install sheet floats over
+    // whatever page is showing — in the app, wherever the listener is.
+    var addSourceLink by remember { mutableStateOf<String?>(null) }
+    addSourceLink?.let { link ->
+        com.opentune.ui.settings.AddSourceSheet(link, onClose = { addSourceLink = null })
+    }
 
     // The opening animation, once per launch: the app comes forward out of
     // the mark as the screen dives into it.
@@ -487,6 +493,8 @@ fun AppRoot(vm: PlayerViewModel) {
             }
             is LinkTarget.SpotifyImport -> nav.navigate("import?link=${Uri.encode(link.text)}")
             is LinkTarget.Together -> { playerOpen = false; nav.navigate("together?code=${link.code}") }
+            is LinkTarget.Together -> { playerOpen = false; nav.navigate("together?code=${link.code}") }
+            is LinkTarget.AddSource -> addSourceLink = link.url
             is LinkTarget.Connect -> { playerOpen = false; nav.navigate("connect?join=${Uri.encode(link.secret)}") }
             is LinkTarget.TvRemote -> { playerOpen = false; com.opentune.ui.remote.RemoteCodes.pending.value = link.code; nav.navigate("tv-remote") { launchSingleTop = true } }
             is LinkTarget.Recognize -> { playerOpen = false; nav.navigate("recognize?listen=true") { launchSingleTop = true } }

@@ -9,8 +9,8 @@ import java.util.UUID
 
 /** URL paths may contain private access tokens. Store locally and never include them in diagnostics. */
 data class AudioAddon(val key: String, val base: String, val manifest: AddonManifest, val enabled: Boolean = true, val admin: Boolean = false,
-    /** An admin source its owner turned off in the published list: nothing is sent to it, whatever the listener's switch says. */
-    val ownerOff: Boolean = false)
+                      /** An admin source its owner turned off in the published list: nothing is sent to it, whatever the listener's switch says. */
+                      val ownerOff: Boolean = false)
 /**
  * The Monochrome source OpenTune used to offer: the built-in module and the "Add Monochrome" shortcut both
  * saved OpenTune's own service at /monochrome/ (or its root serving that manifest). It is no longer
@@ -53,10 +53,14 @@ object AddonStore {
     @Synchronized fun add(base: String, manifest: AddonManifest) {
         val normalized = AddonProtocol.normalize(base)
         require(!RetiredSources.matches(AudioAddon("", normalized, manifest))) { "OpenTune no longer offers this source." }
-        require(state.value.count { !it.admin } < 20 || state.value.any { it.base == normalized }) { "You can add up to 20 audio add-ons." }
+        // A source is its manifest id, not its address: a fresh personal link for a source
+        // that is already installed updates that entry's address instead of adding a
+        // second copy of the same source.
         val old = state.value.firstOrNull { it.base == normalized }
+            ?: state.value.firstOrNull { !it.admin && it.manifest.id == manifest.id }
+        require(old != null || state.value.count { !it.admin } < 20) { "You can add up to 20 audio add-ons." }
         save(if (old == null) state.value + AudioAddon(UUID.randomUUID().toString(), normalized, manifest)
-            else state.value.map { if (it.key == old.key) it.copy(manifest = if (it.admin) manifest.copy(name = it.manifest.name) else manifest) else it })
+        else state.value.map { if (it.key == old.key) it.copy(base = normalized, manifest = if (it.admin) manifest.copy(name = it.manifest.name) else manifest) else it })
     }
     @Synchronized fun remove(key: String) = save(state.value.filterNot { it.key == key })
     @Synchronized fun enable(key: String, enabled: Boolean) = save(state.value.map { if (it.key == key) it.copy(enabled = enabled) else it })
