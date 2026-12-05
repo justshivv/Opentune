@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ import com.opentune.data.amazon.AmazonMusicImport
 import com.opentune.data.amazon.AmazonMusicMatches
 import com.opentune.data.amazon.AmazonMusicUnmatched
 import com.opentune.data.history.History
+import com.opentune.i18n.Tr
 import com.opentune.ui.components.GroupCard
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.PageHeader
@@ -96,6 +98,8 @@ internal fun AmazonMusicImportScreen(
     // What the last import couldn't find and nobody has matched yet.
     val waiting by AmazonMusicUnmatched.items.collectAsState()
     var confirmForget by remember { mutableStateOf(false) }
+    // The two things an import changes beyond the archive, said before it starts.
+    var confirmImport by remember { mutableStateOf(false) }
     val archive = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         AmazonMusicImport.start(context, uri)
@@ -157,7 +161,10 @@ internal fun AmazonMusicImportScreen(
                         )
                         IMPORTED.forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
                         Text(
-                            "Your listening history keeps its newest ${number(History.MAX_RECORDS)} plays, so a longer Amazon history can drop older plays, including ones already here.",
+                            Tr.f(
+                                "Your listening history keeps its newest {0} plays, so a longer Amazon history can drop older plays, including ones already here.",
+                                number(History.MAX_RECORDS),
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 10.dp),
@@ -171,7 +178,8 @@ internal fun AmazonMusicImportScreen(
                     GroupCard {
                         NoteColumn {
                             Text(
-                                if (waiting.size == 1) "1 song wasn't found and is still waiting." else "${number(waiting.size)} songs weren't found and are still waiting.",
+                                if (waiting.size == 1) Tr.t("1 song wasn't found and is still waiting.")
+                                else Tr.f("{0} songs weren't found and are still waiting.", number(waiting.size)),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -237,12 +245,38 @@ internal fun AmazonMusicImportScreen(
                 ) {
                     OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f)) { Text("Back") }
                     Button(
-                        onClick = { archive.launchSafely(context, arrayOf("application/zip", "application/x-zip-compressed", "*/*")) },
+                        onClick = { confirmImport = true },
                         modifier = Modifier.weight(1f),
                     ) { Text("Import metadata") }
                 }
             }
         }
+    }
+    if (confirmImport) {
+        AlertDialog(
+            onDismissRequest = { confirmImport = false },
+            title = { Text("Before you import") },
+            text = {
+                Column {
+                    Text(
+                        "Liked songs are added to your liked songs here and sync to the YouTube Music account you're signed in to.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "A playlist with the same name as one already here is brought up to date rather than made a second time, so its songs end up in one list.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmImport = false
+                    archive.launchSafely(context, arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+                }) { Text("Import") }
+            },
+            dismissButton = { TextButton(onClick = { confirmImport = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -269,7 +303,7 @@ private fun ImportState(
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
                 }
                 Text(
-                    if (state.total > 0) "${number(state.done)} of ${number(state.total)} · ${number(state.found)} found" else "Reading the archive…",
+                    if (state.total > 0) Tr.f("{0} of {1} · {2} found", number(state.done), number(state.total), number(state.found)) else "Reading the archive…",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),
@@ -291,18 +325,27 @@ private fun ImportState(
 private fun ImportSummary(summary: AmazonMusicImport.Summary, onOpenMatches: () -> Unit) {
     var showMissed by remember { mutableStateOf(false) }
     val lines = buildList {
-        add(songs(summary.likes) + " added to liked songs" + missed(summary.likesMissed))
-        add(songs(summary.playlistSongs) + " added to " + (if (summary.playlists == 1) "1 playlist" else "${summary.playlists} playlists") + missed(summary.playlistMissed))
-        add((if (summary.artists == 1) "1 artist followed" else "${summary.artists} artists followed") + missed(summary.artistsMissed))
-        add(number(summary.plays) + (if (summary.plays == 1) " play" else " plays") + " from your listening history" + missed(summary.playsMissed))
+        add(Tr.f("{0} added to liked songs", count(summary.likes, "1 song", "{0} songs")) + missed(summary.likesMissed))
+        add(Tr.f("{0} added to {1}", count(summary.playlistSongs, "1 song", "{0} songs"), count(summary.playlists, "1 playlist", "{0} playlists")) + missed(summary.playlistMissed))
+        add(count(summary.artists, "1 artist followed", "{0} artists followed") + missed(summary.artistsMissed))
+        add(Tr.f("{0} from your listening history", count(summary.plays, "1 play", "{0} plays")) + missed(summary.playsMissed))
     }
     lines.forEachIndexed { i, line ->
         Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = if (i == 0) 10.dp else 6.dp))
     }
+    if (summary.playlistsSkipped > 0) {
+        Text(
+            if (summary.playlistsSkipped == 1) Tr.t("1 playlist kept in step with Spotify was left whole: its songs follow Spotify, not an import.")
+            else Tr.f("{0} playlists kept in step with Spotify were left whole: their songs follow Spotify, not an import.", number(summary.playlistsSkipped)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+    }
     if (summary.skipped > 0) {
         Text(
-            if (summary.skipped == 1) "1 one-word title was left alone: on its own it finds covers, not the song."
-            else "${number(summary.skipped)} one-word titles were left alone: on their own they find covers, not the song.",
+            if (summary.skipped == 1) Tr.t("1 one-word title was left alone: on its own it finds covers, not the song.")
+            else Tr.f("{0} one-word titles were left alone: on their own they find covers, not the song.", number(summary.skipped)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 10.dp),
@@ -310,8 +353,8 @@ private fun ImportSummary(summary: AmazonMusicImport.Summary, onOpenMatches: () 
     }
     if (summary.playsTrimmed > 0) {
         Text(
-            if (summary.playsTrimmed == 1) "1 older play was dropped: your history keeps its newest ${number(History.MAX_RECORDS)}."
-            else "${number(summary.playsTrimmed)} older plays were dropped: your history keeps its newest ${number(History.MAX_RECORDS)}.",
+            if (summary.playsTrimmed == 1) Tr.f("1 older play was dropped: your history keeps its newest {0}.", number(History.MAX_RECORDS))
+            else Tr.f("{0} older plays were dropped: your history keeps its newest {1}.", number(summary.playsTrimmed), number(History.MAX_RECORDS)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 10.dp),
@@ -319,8 +362,8 @@ private fun ImportSummary(summary: AmazonMusicImport.Summary, onOpenMatches: () 
     }
     if (summary.albums > 0) {
         Text(
-            if (summary.albums == 1) "The followed album stayed behind: artists can be followed, albums can't."
-            else "The ${summary.albums} followed albums stayed behind: artists can be followed, albums can't.",
+            if (summary.albums == 1) Tr.t("The followed album stayed behind: artists can be followed, albums can't.")
+            else Tr.f("The {0} followed albums stayed behind: artists can be followed, albums can't.", number(summary.albums)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 10.dp),
@@ -329,7 +372,7 @@ private fun ImportSummary(summary: AmazonMusicImport.Summary, onOpenMatches: () 
     // Which songs stayed behind, so a wrong or missing match can be seen rather than guessed at.
     if (summary.missed.isNotEmpty()) {
         TextButton(onClick = { showMissed = !showMissed }, contentPadding = PaddingValues(start = 0.dp, top = 8.dp, end = 0.dp, bottom = 0.dp)) {
-            Text(if (showMissed) "Hide what wasn't found" else "See the ${number(summary.missed.size)} that weren't found")
+            Text(if (showMissed) Tr.t("Hide what wasn't found") else Tr.f("See the {0} that weren't found", number(summary.missed.size)))
         }
         Row(Modifier.fillMaxWidth()) {
             TextButton(onClick = onOpenMatches, contentPadding = PaddingValues(start = 0.dp, top = 0.dp, end = 0.dp, bottom = 0.dp)) {
@@ -341,15 +384,19 @@ private fun ImportSummary(summary: AmazonMusicImport.Summary, onOpenMatches: () 
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp))
             }
             if (summary.missed.size > 200) {
-                Text("…and ${number(summary.missed.size - 200)} more", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                Text(Tr.f("…and {0} more", number(summary.missed.size - 200)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             }
         }
     }
 }
 
 private fun number(n: Int): String = java.text.NumberFormat.getIntegerInstance().format(n)
-private fun songs(n: Int): String = if (n == 1) "1 song" else "${number(n)} songs"
-private fun missed(n: Int): String = if (n == 0) "" else " (${number(n)} not found)"
+
+/** [n] as the words for it: the singular where there is one, else the plural template filled in. */
+private fun count(n: Int, one: String, many: String): String = if (n == 1) Tr.t(one) else Tr.f(many, number(n))
+
+/** How many of a thing YouTube Music didn't have, said after what did come over. */
+private fun missed(n: Int): String = if (n == 0) "" else " " + Tr.f("({0} not found)", number(n))
 
 /** The inside of one card: a column with air around the prose. */
 @Composable

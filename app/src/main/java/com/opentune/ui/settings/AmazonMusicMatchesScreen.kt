@@ -38,6 +38,7 @@ import com.opentune.data.amazon.AmazonMusicUnmatched
 import com.opentune.data.model.SearchFilter
 import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
+import com.opentune.i18n.Tr
 import com.opentune.ui.components.GroupCard
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.PageHeader
@@ -85,7 +86,11 @@ internal fun AmazonMusicMatchesScreen(contentPadding: PaddingValues, onBack: () 
         item {
             GroupCard {
                 Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 18.dp)) {
-                    Text("${items.size} songs to match", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        Tr.f("{0} songs to match", items.size),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                     Text(
                         "Tap one to search YouTube Music for it and pick the song it is. Picking it saves it where Amazon had it.",
                         style = MaterialTheme.typography.bodyMedium,
