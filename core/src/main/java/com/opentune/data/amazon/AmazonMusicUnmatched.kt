@@ -2,6 +2,7 @@ package com.opentune.data.amazon
 
 import android.content.Context
 import com.opentune.data.DebugLog as Log
+import com.opentune.data.SavedFile
 import com.opentune.data.history.History
 import com.opentune.data.history.PlayRecord
 import com.opentune.data.library.LibraryStore
@@ -48,7 +49,7 @@ object AmazonMusicUnmatched {
     }
 
     private val json = Json { ignoreUnknownKeys = true }
-    private var file: File? = null
+    private var saved: SavedFile? = null
     private val _items = MutableStateFlow<List<Item>>(emptyList())
     /** What the last import couldn't find, and what is still waiting to be matched. */
     val items: StateFlow<List<Item>> = _items.asStateFlow()
@@ -57,12 +58,10 @@ object AmazonMusicUnmatched {
     fun init(context: Context) {
         // A song matched by hand is remembered for the next import too, from the same place it is read.
         AmazonMusicMatches.init(context)
-        if (file != null) return
-        val f = File(context.applicationContext.filesDir, FILE)
-        file = f
-        _items.value = runCatching {
-            if (f.exists()) json.decodeFromString(ListSerializer(Item.serializer()), f.readText()) else emptyList()
-        }.onFailure { Log.w(TAG, "Couldn't read what didn't match", it) }.getOrDefault(emptyList())
+        if (saved != null) return
+        val store = SavedFile(File(context.applicationContext.filesDir, FILE), TAG)
+        saved = store
+        _items.value = store.read(emptyList<Item>()) { json.decodeFromString(ListSerializer(Item.serializer()), it) }
     }
 
     /**
@@ -105,8 +104,11 @@ object AmazonMusicUnmatched {
     fun match(item: Item, song: Song) {
         if (item.liked) LibraryStore.addLiked(listOf(song))
         item.playlists.forEach { name ->
-            val id = LibraryStore.playlists.value.firstOrNull { it.name.equals(name, ignoreCase = true) }?.id
-                ?: LibraryStore.createPlaylist(name)
+            // The same rule the import uses, so a name differing only in spaces finds
+            // the playlist it already made rather than making a second one.
+            val wanted = name.trim()
+            val id = LibraryStore.playlists.value.firstOrNull { it.name.trim().equals(wanted, ignoreCase = true) }?.id
+                ?: LibraryStore.createPlaylist(wanted)
             LibraryStore.addAllToPlaylist(id, listOf(song))
         }
         if (item.plays.isNotEmpty()) {
@@ -133,8 +135,8 @@ object AmazonMusicUnmatched {
     }
 
     private fun write() {
-        val f = file ?: return
-        runCatching { f.writeText(json.encodeToString(ListSerializer(Item.serializer()), _items.value)) }
+        val store = saved ?: return
+        runCatching { store.write(json.encodeToString(ListSerializer(Item.serializer()), _items.value)) }
             .onFailure { Log.w(TAG, "Couldn't save what didn't match", it) }
     }
 
