@@ -82,6 +82,15 @@ class PlayDedupeTest {
         assertEquals(many.last().playedAt, History.records.value.first().playedAt)
     }
 
+    /** An import says how many plays it took; a second one of the same reads takes none. */
+    @Test
+    fun aSecondImportOfTheSamePlaysCountsNone() {
+        History.clear()
+        assertEquals(1, History.addImported(listOf(play("first"))))
+        assertEquals(0, History.addImported(listOf(play("second"))))
+        assertEquals(1, History.records.value.size)
+    }
+
     @Test
     fun aSongHeardTwiceKeepsBothPlays() {
         val rows = restored(play("a", at = 1_000L), play("b", at = 2_000L))
