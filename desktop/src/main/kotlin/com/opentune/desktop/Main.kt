@@ -1,5 +1,8 @@
 package com.opentune.desktop
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -20,6 +23,7 @@ fun main(args: Array<String>) {
     if ("--self-check" in args) return selfCheck()
     // The shared settings and music server, as the phone starts them.
     AppSettings.init(appContext)
+    com.opentune.i18n.Tr.init(appContext)
     Subsonic.init(appContext)
     com.opentune.data.config.RemoteConfig.init(appContext)
     // What's playing, to the listener's Discord profile and Last.fm scrobbles, when they've turned them on.
@@ -55,7 +59,10 @@ fun main(args: Array<String>) {
                     kotlinx.coroutines.delay(100)
                 }
             }
-            DesktopApp()
+            val selectedLang by com.opentune.i18n.Tr.selectedTag.collectAsState()
+            key(selectedLang) {
+                DesktopApp()
+            }
         }
     }
 }

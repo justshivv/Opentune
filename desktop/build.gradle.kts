@@ -149,6 +149,10 @@ sourceSets {
             include("android/**", "org/schabi/newpipe/extractor/utils/JavaScript.java")
             include(sharedFromCore.filter { it.endsWith(".java") })
         }
+        resources {
+            srcDir(rootProject.file("core/src/main/assets"))
+            include("logo/**", "i18n/*.json")
+        }
     }
 }
 

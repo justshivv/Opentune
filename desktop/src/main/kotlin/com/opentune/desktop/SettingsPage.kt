@@ -39,7 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
+import com.opentune.ui.theme.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -352,7 +352,14 @@ private fun ServerSection() {
 private fun AppearanceSection() {
     val theme by AppSettings.theme.collectAsState()
     val ui by AppSettings.ui.collectAsState()
+    val selectedLang by com.opentune.i18n.Tr.selectedTag.collectAsState()
     Section("Look") {
+        Choices(
+            "Language",
+            com.opentune.i18n.Tr.CHOICES.map { it.first },
+            selectedLang,
+            { tag -> com.opentune.i18n.Tr.CHOICES.firstOrNull { it.first == tag }?.second ?: tag },
+        ) { tag -> com.opentune.i18n.Tr.setLanguage(tag) }
         Choices("Theme", com.opentune.data.settings.ThemeMode.entries, theme.mode, { it.label }) { v -> AppSettings.updateTheme { it.copy(mode = v) } }
         Text("Accent", style = MaterialTheme.typography.bodyLarge)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
