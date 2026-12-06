@@ -47,6 +47,8 @@ val sharedFromCore = listOf(
     "com/opentune/data/history/SpeedDial.kt",
     "com/opentune/data/history/ListenedCollections.kt",
     "com/opentune/data/library/Hidden.kt",
+    // The one reading of a song's and an act's name, which a play's key is built from.
+    "com/opentune/data/library/SongNames.kt",
     "com/opentune/data/SavedFile.kt",
     // Artist pages: Apple Music's header photo and the artist's signature.
     "com/opentune/data/covers/AppleArtistArt.kt",

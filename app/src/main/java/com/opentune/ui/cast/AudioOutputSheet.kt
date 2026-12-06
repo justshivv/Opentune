@@ -1,5 +1,7 @@
 package com.opentune.ui.cast
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -119,7 +121,7 @@ private fun OutputRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(AppShapes.medium)
             .background(if (selected) scheme.primary.copy(alpha = 0.12f) else scheme.surfaceContainerHigh)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),

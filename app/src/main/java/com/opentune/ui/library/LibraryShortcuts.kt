@@ -1,5 +1,7 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,8 +68,8 @@ private val GAP = 8.dp
 private val LEAD_HEIGHT = 112.dp
 private val LEAD_HEIGHT_WIDE = 76.dp
 private val TILE_HEIGHT = 60.dp
-private val LEAD_SHAPE = RoundedCornerShape(20.dp)
-private val TILE_SHAPE = RoundedCornerShape(16.dp)
+private val LEAD_SHAPE = AppShapes.large
+private val TILE_SHAPE = AppShapes.medium
 
 /**
  * The top of Library: Liked Music and Downloads first, larger, each with the covers of
@@ -154,7 +156,7 @@ internal fun LeadTile(
         .background(Brush.linearGradient(listOf(wash.copy(alpha = if (dark) 0.2f else 0.14f), wash.copy(alpha = 0f))))
         .padding(14.dp)
     val mark = @Composable {
-        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(badge), Alignment.Center) {
+        Box(Modifier.size(40.dp).clip(AppShapes.small).background(badge), Alignment.Center) {
             Icon(item.icon, null, Modifier.size(22.dp), tint = onBadge)
         }
     }
@@ -210,7 +212,7 @@ private fun QuietTile(item: LibraryShortcut, modifier: Modifier) {
             .padding(start = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(accent.copy(alpha = 0.14f)), Alignment.Center) {
+        Box(Modifier.size(32.dp).clip(AppShapes.small).background(accent.copy(alpha = 0.14f)), Alignment.Center) {
             Icon(item.icon, null, Modifier.size(18.dp), tint = accent)
         }
         Column(Modifier.padding(start = 10.dp)) {

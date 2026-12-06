@@ -1,5 +1,7 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.AppShapes
+
 import com.opentune.ui.theme.tabular
 import android.content.Context
 import android.content.Intent
@@ -162,8 +164,8 @@ internal fun LandscapePlayer(
             ) {
                 Artwork(
                     song.thumbnailUrl.artworkAt(1080),
-                    Modifier.fillMaxSize().shadow(18.dp, RoundedCornerShape(16.dp)),
-                    RoundedCornerShape(16.dp),
+                    Modifier.fillMaxSize().shadow(18.dp, AppShapes.medium),
+                    AppShapes.medium,
                 )
             }
         }
@@ -181,7 +183,7 @@ internal fun LandscapePlayer(
                         Artwork(
                             song.thumbnailUrl.artworkAt(com.opentune.data.model.ROW_ART_PX),
                             Modifier.padding(top = 4.dp, end = 14.dp).size(64.dp),
-                            RoundedCornerShape(10.dp),
+                            AppShapes.small,
                         )
                     }
                     Column(Modifier.weight(1f)) {
@@ -392,7 +394,7 @@ private fun LyricsPeek(lines: PeekLines, next: Boolean, animate: Boolean, onClic
         label = "peek",
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(AppShapes.small)
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
     ) { shown ->
