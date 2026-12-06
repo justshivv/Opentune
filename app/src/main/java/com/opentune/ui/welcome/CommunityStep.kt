@@ -1,5 +1,7 @@
 package com.opentune.ui.welcome
 
+import com.opentune.ui.theme.AppShapes
+
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -121,7 +123,7 @@ private fun CommunityCard(
     reduceMotion: Boolean,
     context: Context,
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = AppShapes.large
     var opened by rememberSaveable(title) { mutableStateOf(false) }
     var unopenable by rememberSaveable(title) { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme

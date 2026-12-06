@@ -1,5 +1,7 @@
 package com.opentune.ui.search
 
+import com.opentune.ui.theme.AppShapes
+
 import com.opentune.ui.components.coverMorphCard
 import com.opentune.ui.components.posterGlass
 
@@ -315,7 +317,7 @@ private fun OpenLinkRow(target: com.opentune.ui.LinkTarget, text: String, onOpen
     }
     androidx.compose.material3.Surface(
         onClick = onOpen,
-        shape = RoundedCornerShape(16.dp),
+        shape = AppShapes.medium,
         color = MaterialTheme.colorScheme.secondaryContainer,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -635,18 +637,18 @@ private const val LIVE_SUGGESTIONS = 3
 internal fun SourceBar(selected: SearchSource, onSelect: (SearchSource) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     androidx.compose.foundation.layout.BoxWithConstraints(
-        modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(16.dp)).background(colors.surfaceContainerHigh).padding(4.dp),
+        modifier.fillMaxWidth().height(48.dp).clip(AppShapes.medium).background(colors.surfaceContainerHigh).padding(4.dp),
     ) {
         val segment = maxWidth / SearchSource.entries.size
         val at by androidx.compose.animation.core.animateDpAsState(segment * selected.ordinal, spring(dampingRatio = 0.85f, stiffness = 500f), label = "sourcePill")
         // Moved in the layout step: read here, it redrew the whole bar every frame of the slide.
-        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(at.roundToPx(), 0) }.width(segment).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(colors.onSurface))
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(at.roundToPx(), 0) }.width(segment).fillMaxHeight().clip(AppShapes.small).background(colors.onSurface))
         Row(Modifier.fillMaxSize()) {
             SearchSource.entries.forEach { s ->
                 val on = s == selected
                 val text by androidx.compose.animation.animateColorAsState(if (on) colors.surface else colors.onSurfaceVariant, label = "sourceText")
                 Box(
-                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp))
+                    Modifier.weight(1f).fillMaxHeight().clip(AppShapes.small)
                         // Not focusable, so tapping a tab leaves the keyboard and the bar as they are.
                         .pointerInput(s) { detectTapGestures { onSelect(s) } }
                         .semantics { role = Role.Tab; this.selected = on; contentDescription = s.label },
@@ -723,7 +725,7 @@ private fun LibraryListRow(list: LibraryList, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (list.coverUrl != null || list.songCovers.isEmpty()) {
-            com.opentune.ui.components.Artwork(list.coverUrl, Modifier.size(56.dp), RoundedCornerShape(12.dp))
+            com.opentune.ui.components.Artwork(list.coverUrl, Modifier.size(56.dp), AppShapes.small)
         } else {
             com.opentune.ui.components.PlaylistCover(list.title, list.songCovers, Modifier.size(56.dp))
         }
@@ -766,9 +768,9 @@ private fun AddonResults(
         when (found) {
             is com.opentune.data.model.UiState.Loading -> items(6, key = { "ap$it" }) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    com.opentune.ui.components.Placeholder(Modifier.size(56.dp), RoundedCornerShape(10.dp))
+                    com.opentune.ui.components.Placeholder(Modifier.size(56.dp), AppShapes.small)
                     Spacer(Modifier.width(14.dp))
-                    com.opentune.ui.components.Placeholder(Modifier.weight(1f).height(18.dp), RoundedCornerShape(6.dp))
+                    com.opentune.ui.components.Placeholder(Modifier.weight(1f).height(18.dp), AppShapes.extraSmall)
                 }
             }
             is com.opentune.data.model.UiState.Error -> item { SourceHint(found.message) }
@@ -789,7 +791,7 @@ internal fun AddonRow(hit: AddonHit, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        com.opentune.ui.components.Artwork(t.artwork, Modifier.size(56.dp), RoundedCornerShape(10.dp))
+        com.opentune.ui.components.Artwork(t.artwork, Modifier.size(56.dp), AppShapes.small)
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(t.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {

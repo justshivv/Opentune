@@ -1,5 +1,7 @@
 package com.opentune.ui.telegram
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -274,7 +276,7 @@ private fun QrStep(s: TelegramState.ScanQr) {
         Text("On another device where Telegram is signed in: Settings › Devices › Link Desktop Device, then scan this code.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(240.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(16.dp)) {
+            Box(Modifier.size(240.dp).clip(AppShapes.medium).background(Color.White).padding(16.dp)) {
                 com.opentune.ui.together.QrCode(s.link, Modifier.fillMaxSize())
             }
         }

@@ -1,5 +1,7 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.theme.AppShapes
+
 import android.os.Build
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -192,7 +194,7 @@ fun ReplayScreen(contentPadding: PaddingValues, actions: SongActions, onBack: ()
                     leading = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("${i + 1}", Modifier.width(30.dp), style = type(17.sp, FontWeight.Bold, if (i == 0) ink else MaterialTheme.colorScheme.onSurfaceVariant))
-                            ArtTile(song.thumbnailUrl, song.title, Modifier.size(54.dp), RoundedCornerShape(10.dp))
+                            ArtTile(song.thumbnailUrl, song.title, Modifier.size(54.dp), AppShapes.small)
                         }
                     },
                     onPlayNext = { actions.playNext(song) }, onAddToQueue = { actions.addToQueue(song) },
@@ -370,9 +372,9 @@ private fun Headline(s: ReplaySummary, range: ReplayRange, ink: Color, still: Bo
 private fun PlayCard(s: ReplaySummary, range: ReplayRange, look: Palette, onClick: () -> Unit, modifier: Modifier) {
     val pages = remember(s, range) { replayPageCount(s, range) }
     Box(
-        modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(28.dp))
+        modifier.fillMaxWidth().height(176.dp).clip(AppShapes.extraLarge)
             .background(look.bottom).wash(look.glow, look.top, look.bottom)
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(28.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), AppShapes.extraLarge)
             .clickable(role = Role.Button, onClick = onClick),
     ) {
         StoryDeck(s, Modifier.align(Alignment.CenterEnd).padding(end = 18.dp))
@@ -443,7 +445,7 @@ private fun MiniPage(look: Palette, modifier: Modifier, content: @Composable () 
 @Composable
 private fun EmptyReplay(look: Palette, canWiden: Boolean, onWiden: () -> Unit, modifier: Modifier) {
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(look.bottom).wash(look.glow, look.top, look.bottom).padding(24.dp),
+        modifier.fillMaxWidth().clip(AppShapes.extraLarge).background(look.bottom).wash(look.glow, look.top, look.bottom).padding(24.dp),
     ) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
             Icon(ImageVector.vectorResource(AppIcons.BarChart), null, tint = Color.White, modifier = Modifier.size(28.dp))
@@ -503,7 +505,7 @@ private fun MoreButton(text: String, onClick: () -> Unit) {
 @Composable
 private fun ArtistTile(index: Int, a: TopEntry, ink: Color, onClick: (() -> Unit)?) {
     Column(
-        Modifier.width(112.dp).clip(RoundedCornerShape(16.dp)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 4.dp),
+        Modifier.width(112.dp).clip(AppShapes.medium).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box {
@@ -519,9 +521,9 @@ private fun ArtistTile(index: Int, a: TopEntry, ink: Color, onClick: (() -> Unit
 /** A top album: its cover with the rank on it, its name, artist and minutes under it. */
 @Composable
 private fun AlbumTile(index: Int, a: TopEntry, ink: Color, onClick: (() -> Unit)?) {
-    Column(Modifier.width(144.dp).clip(RoundedCornerShape(16.dp)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 4.dp)) {
+    Column(Modifier.width(144.dp).clip(AppShapes.medium).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 4.dp)) {
         Box {
-            ArtTile(a.thumbnailUrl.artworkAt(CARD_ART_PX), a.title, Modifier.size(144.dp), RoundedCornerShape(14.dp))
+            ArtTile(a.thumbnailUrl.artworkAt(CARD_ART_PX), a.title, Modifier.size(144.dp), AppShapes.medium)
             Rank(index, ink, Modifier.align(Alignment.BottomStart).padding(6.dp))
         }
         Spacer(Modifier.height(8.dp))
@@ -558,7 +560,7 @@ private fun ChartCard(title: String, caption: String, values: List<Long>, labels
     LaunchedEffect(values) { if (still) grow.snapTo(1f) else { grow.snapTo(0f); grow.animateTo(1f, tween(900, easing = Ease)) } }
     val empty = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(18.dp)
+        Modifier.fillMaxWidth().clip(AppShapes.large).background(MaterialTheme.colorScheme.surfaceContainer).padding(18.dp)
             .animateContentSize(),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -593,7 +595,7 @@ private fun ChartCard(title: String, caption: String, values: List<Long>, labels
 /** One fact in a small card: what it is, the figure, and a quiet line under it. */
 @Composable
 private fun Fact(label: String, value: String, line: String, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(18.dp)) {
+    Column(modifier.clip(AppShapes.large).background(MaterialTheme.colorScheme.surfaceContainer).padding(18.dp)) {
         Text(label, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         Spacer(Modifier.height(6.dp))
         Text(value, style = type(22.sp, FontWeight.Bold, MaterialTheme.colorScheme.onSurface), maxLines = 1, overflow = TextOverflow.Ellipsis)

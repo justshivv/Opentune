@@ -1,5 +1,7 @@
 package com.opentune.ui.settings
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -143,7 +145,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
             )
             notice?.let {
                 Row(
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp).fillMaxWidth().clip(AppShapes.medium)
                         .background(c.secondaryContainer).clickable { onNotice(null) }.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -204,7 +206,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                         .offset { IntOffset(0, ((if (dragging) draggedTop else visualTop) - top).roundToInt()) }
                         .graphicsLayer {
                             shadowElevation = 10.dp.toPx() * lift
-                            shape = RoundedCornerShape(20.dp)
+                            shape = AppShapes.large
                             clip = false
                         }
                         .background(
@@ -212,7 +214,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                             // the rows sit on the group's card (on the page itself in the Poster layout),
                             // so no row shows its own rounded corners against the next.
                             if (dragging || lift > 0f) c.surfaceContainerHighest.copy(alpha = lift.coerceIn(0f, 1f)) else Color.Transparent,
-                            RoundedCornerShape(20.dp),
+                            AppShapes.large,
                         )) {
                         if (index > 0) com.opentune.ui.components.RowDivider()
                         Row(
@@ -233,7 +235,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                     Text(addon.manifest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                     if (addon.admin) {
                                         Text("Admin", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = c.tertiary,
-                                            modifier = Modifier.padding(start = 8.dp).background(c.tertiary.copy(alpha = 0.16f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
+                                            modifier = Modifier.padding(start = 8.dp).background(c.tertiary.copy(alpha = 0.16f), AppShapes.extraSmall).padding(horizontal = 6.dp, vertical = 1.dp))
                                     }
                                 }
                                 Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.Top) {
@@ -318,8 +320,8 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
             }
 
             Row(
-                Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                    .border(1.dp, c.outlineVariant, RoundedCornerShape(28.dp)).clickable(onClick = onAdd).padding(horizontal = 20.dp, vertical = 18.dp),
+                Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp).fillMaxWidth().clip(AppShapes.extraLarge)
+                    .border(1.dp, c.outlineVariant, AppShapes.extraLarge).clickable(onClick = onAdd).padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(40.dp).clip(CircleShape).background(c.onSurface), contentAlignment = Alignment.Center) {

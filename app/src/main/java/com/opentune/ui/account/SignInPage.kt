@@ -1,5 +1,7 @@
 package com.opentune.ui.account
 
+import com.opentune.ui.theme.AppShapes
+
 import android.webkit.WebView
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -109,7 +111,7 @@ internal fun SignInPage(
                 )
                 Row(
                     Modifier.weight(1f).height(48.dp)
-                        .glass(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))
+                        .glass(AppShapes.large)
                         .then(if (loading) Modifier.borderLoader(brand) else Modifier)
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,

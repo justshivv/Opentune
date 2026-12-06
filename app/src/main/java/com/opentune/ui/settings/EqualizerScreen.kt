@@ -1,5 +1,7 @@
 package com.opentune.ui.settings
 
+import com.opentune.ui.theme.AppShapes
+
 import com.opentune.ui.theme.tabular
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -136,7 +138,7 @@ fun EqualizerScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
         item {
             Column(
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(AppShapes.extraLarge)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .padding(top = 16.dp, bottom = 8.dp),
             ) {
@@ -337,9 +339,9 @@ private fun PresetCard(p: EqPreset, selected: Boolean, onClick: () -> Unit) {
     val glow by animateFloatAsState(if (selected) 1f else 0f, tween(260), label = "presetSelected")
     val stages = remember(p) { DspParams(equalizer = EqualizerSettings(enabled = true, bands = p.bands)).stages(48_000).map { it() } }
     Column(
-        Modifier.width(150.dp).clip(RoundedCornerShape(20.dp))
+        Modifier.width(150.dp).clip(AppShapes.large)
             .background(scheme.surfaceContainerHigh)
-            .border(BorderStroke((1 + glow).dp, scheme.primary.copy(alpha = 0.15f + 0.75f * glow)), RoundedCornerShape(20.dp))
+            .border(BorderStroke((1 + glow).dp, scheme.primary.copy(alpha = 0.15f + 0.75f * glow)), AppShapes.large)
             .clickable { haptics.tick(); onClick() }
             .padding(12.dp),
     ) {
