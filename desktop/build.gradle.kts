@@ -28,6 +28,7 @@ val sharedFromCore = listOf(
     "com/opentune/data/innertube/Innertube.kt",
     "com/opentune/data/innertube/InnertubeParser.kt",
     "com/opentune/data/innertube/PlayerClient.kt",
+    "com/opentune/data/innertube/SupportedLocales.kt",
     "com/opentune/data/podcasts/PodcastParser.kt",
     "com/opentune/data/podcasts/PodcastModels.kt",
     "com/opentune/data/Http.kt",
