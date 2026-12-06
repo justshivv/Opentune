@@ -84,7 +84,9 @@ internal class FfmpegEngine(
             if (!paused) out.start()
             filter = effects(rate)
             val first = startAtMs().takeIf { it > 500 }
-            if (first != null) seekTo(g, first)
+            if (first != null) {
+                runCatching { seekTo(g, first) }.onFailure { System.err.println("FFmpeg: initial seek to ${first}ms failed: ${it.message}") }
+            }
             var at = msToFrame(first ?: 0)
             var emitting = false
             var bytes = ByteArray(0)
