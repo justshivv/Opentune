@@ -81,6 +81,7 @@ internal data class MiniState(
 internal object MiniLayout {
     const val COMPACT_WIDTH = 360f
     const val COMPACT_HEIGHT = 96f
+    const val SEARCH_HEIGHT = 236f
     const val COMPACT_MIN = 300f
     const val COMPACT_MAX = 560f
     const val ARTWORK_SIDE = 300f
@@ -95,8 +96,11 @@ internal object MiniLayout {
         MiniMode.ARTWORK -> s.artworkSide.coerceIn(ARTWORK_MIN, ARTWORK_MAX).let { it to it }
     }
 
-    /** The window's width and height: the card and its margin. */
-    fun window(s: MiniState, margin: Float): Pair<Float, Float> = card(s).let { (w, h) -> w + 2 * margin to h + 2 * margin }
+    /** The window's width and height: the card and its margin, plus the search drawer when open in compact mode. */
+    fun window(s: MiniState, margin: Float, searchOpen: Boolean = false): Pair<Float, Float> = card(s).let { (w, h) ->
+        val extra = if (searchOpen && s.mode == MiniMode.COMPACT) SEARCH_HEIGHT else 0f
+        w + 2 * margin to h + extra + 2 * margin
+    }
 
     /** The window's place on the desktop, or null before it has one. */
     fun bounds(s: MiniState, margin: Float): Area? {
@@ -206,6 +210,9 @@ internal object MiniWindow {
     private val _open = MutableStateFlow(false)
     val open: StateFlow<Boolean> = _open.asStateFlow()
 
+    private val _searchOpen = MutableStateFlow(false)
+    val searchOpen: StateFlow<Boolean> = _searchOpen.asStateFlow()
+
     private val _state by lazy { MutableStateFlow(prefs.load()) }
     val state: StateFlow<MiniState> get() = _state.asStateFlow()
 
@@ -235,7 +242,14 @@ internal object MiniWindow {
         _open.value = true
     }
 
-    fun close() { _open.value = false }
+    fun close() {
+        _searchOpen.value = false
+        _open.value = false
+    }
+
+    fun toggleSearch() { _searchOpen.value = !_searchOpen.value }
+
+    fun closeSearch() { _searchOpen.value = false }
 
     fun toggle() = if (_open.value) close() else show()
 
@@ -296,6 +310,17 @@ internal object MiniWindow {
     fun handleKey(e: KeyEvent, onClose: () -> Unit = ::close): Boolean {
         if (e.type != KeyEventType.KeyDown) return false
         val mod = if (DesktopWindow.isMac) e.isMetaPressed else e.isCtrlPressed
+        if (mod && e.key == Key.K) {
+            toggleSearch()
+            return true
+        }
+        if (_searchOpen.value) {
+            if (e.key == Key.Escape) {
+                closeSearch()
+                return true
+            }
+            return false
+        }
         when {
             mod && e.isShiftPressed && e.key == Key.M -> onClose()
             mod && e.key == Key.DirectionRight -> Player.next()
@@ -328,6 +353,7 @@ internal fun MiniPlayerWindow(appShown: Boolean, keepsRunning: Boolean, showApp:
     val open by MiniWindow.open.collectAsState()
     if (!open) return
     val s by MiniWindow.state.collectAsState()
+    val searchOpen by MiniWindow.searchOpen.collectAsState()
     val margin = MiniWindow.margin.value
     // Read when closing, not when the window was made: the actions below are made once, so a
     // drag in progress isn't restarted by the window drawing again.
@@ -341,7 +367,7 @@ internal fun MiniPlayerWindow(appShown: Boolean, keepsRunning: Boolean, showApp:
             if (!appShownNow && !keepsRunningNow) showAppNow()
         }
     }
-    val (w, h) = MiniLayout.window(s, margin)
+    val (w, h) = MiniLayout.window(s, margin, searchOpen)
     val state = rememberWindowState(position = WindowPosition((s.x ?: 0f).dp, (s.y ?: 0f).dp), size = DpSize(w.dp, h.dp))
     LaunchedEffect(w, h) { state.size = DpSize(w.dp, h.dp) }
     LaunchedEffect(s.x, s.y) { if (s.x != null && s.y != null) state.position = WindowPosition(s.x!!.dp, s.y!!.dp) }
@@ -369,6 +395,7 @@ internal fun MiniPlayerWindow(appShown: Boolean, keepsRunning: Boolean, showApp:
             MiniActions(
                 toggleMode = MiniWindow::toggleMode,
                 togglePin = MiniWindow::togglePin,
+                toggleSearch = MiniWindow::toggleSearch,
                 backToApp = MiniWindow::backToApp,
                 close = close,
                 drag = Modifier.miniMove({ window }, MiniWindow::toggleMode) {
@@ -387,7 +414,7 @@ internal fun MiniPlayerWindow(appShown: Boolean, keepsRunning: Boolean, showApp:
         val shown = rememberMiniInfo()
         DesktopTheme(artworkSeed = rememberArtworkSeed(shown.song?.thumbnailUrl)) {
             Box(Modifier.fillMaxSize().padding(MiniWindow.margin)) {
-                MiniPlayer(shown, s.mode, s.pinned, actions, seeThrough = MiniWindow.seeThrough)
+                MiniPlayer(shown, s.mode, s.pinned, actions, seeThrough = MiniWindow.seeThrough, searchOpen = searchOpen, onCloseSearch = MiniWindow::closeSearch)
             }
         }
     }
