@@ -14,6 +14,16 @@ struct LibraryView: View {
 
     enum Tab: String, CaseIterable {
         case playlists = "Playlists", liked = "Liked", saved = "Albums", downloads = "Downloads", history = "History"
+
+        var icon: String {
+            switch self {
+            case .playlists: return "music.note.list"
+            case .liked: return "heart.fill"
+            case .saved: return "square.stack"
+            case .downloads: return "arrow.down.circle"
+            case .history: return "clock"
+            }
+        }
     }
 
     private var current: Tab { Tab(rawValue: tab) ?? .playlists }
@@ -62,50 +72,29 @@ struct LibraryView: View {
 
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Tab.allCases, id: \.self) { t in
-                    let on = current == t
-                    Button { tab = t.rawValue } label: {
-                        Text(t.rawValue)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(on ? .black : .white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(on ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.card), in: Capsule())
+            GlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(Tab.allCases, id: \.self) { t in
+                        GlassChip(title: t.rawValue, icon: t.icon, selected: current == t) {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { tab = t.rawValue }
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal)
+                .padding(.vertical, 10)
             }
-            .padding(.horizontal)
-            .padding(.vertical, 10)
         }
     }
 
     @ViewBuilder private var playlists: some View {
-        Button { naming = true } label: {
+        GlassGroup(spacing: 12) {
             HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8).fill(Theme.card)
-                    Image(systemName: "plus").font(.title3.weight(.semibold))
-                }
-                .frame(width: 56, height: 56)
-                Text("New playlist").font(.body.weight(.medium))
+                actionTile("New playlist", "plus", [Theme.accent, Theme.accent.opacity(0.55)]) { naming = true }
+                actionTile("Import from Spotify", "square.and.arrow.down", [Color(red: 0.12, green: 0.73, blue: 0.38), Color(red: 0.05, green: 0.42, blue: 0.24)]) { importing = true }
             }
         }
-        .buttonStyle(.plain)
         .listRowBackground(Color.clear)
-        Button { importing = true } label: {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8).fill(Theme.card)
-                    Image(systemName: "square.and.arrow.down").font(.title3.weight(.semibold))
-                }
-                .frame(width: 56, height: 56)
-                Text("Import from Spotify").font(.body.weight(.medium))
-            }
-        }
-        .buttonStyle(.plain)
-        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
         ForEach(library.playlists) { p in
             Button { openRoute?(.playlist(id: p.id)) } label: {
                 HStack(spacing: 12) {
@@ -197,24 +186,39 @@ struct LibraryView: View {
     }
 
     private func playShuffle(_ songs: [Song]) -> some View {
-        HStack(spacing: 12) {
-            Button { player.play(songs) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
-                .buttonStyle(.borderedProminent)
-            Button { player.play(songs.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
-                .buttonStyle(.bordered)
+        PlayShuffleButtons(play: { player.play(songs) }, shuffle: { player.play(songs.shuffled()) })
+            .padding(.vertical, 6)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
+    /** A tile for starting something (a new playlist, an import): a coloured badge over glass. */
+    private func actionTile(_ title: String, _ icon: String, _ colors: [Color], action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 14) {
+                Image(systemName: icon).font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 38, height: 38)
+                    .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+            .padding(14)
+            .glassSurface(RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
         }
-        .controlSize(.regular)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
+        .buttonStyle(.pressable(0.96))
     }
 
     private func empty(_ title: String, _ message: String) -> some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 10) {
+            Image(systemName: current.icon).font(.system(size: 26, weight: .semibold)).foregroundStyle(Theme.accent)
+                .frame(width: 64, height: 64)
+                .glassSurface(Circle())
+                .padding(.bottom, 4)
             Text(title).font(.headline)
             Text(message).font(.subheadline).foregroundStyle(Theme.subtle).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 40)
+        .padding(.vertical, 44)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
     }

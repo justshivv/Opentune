@@ -18,6 +18,7 @@ struct PlayerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Pane { case cover, lyrics, queue }
+    @Namespace private var paneLight
 
     var body: some View {
         PaletteReader(url: player.current?.thumbnailUrl) { colors in
@@ -38,7 +39,7 @@ struct PlayerView: View {
                         titleRow
                         lyricLine
                         SeekBar(position: player.position, duration: player.duration) { player.seek(to: $0) }
-                        controls
+                        controls(colors)
                         bottomBar
                     }
                     .padding(.top, 14)
@@ -70,7 +71,7 @@ struct PlayerView: View {
         HStack {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.down").font(.system(size: 17, weight: .bold))
-                    .frame(width: 38, height: 38).glassSurface(Circle())
+                    .frame(width: 40, height: 40).glassSurface(Circle(), interactive: true)
             }
             .buttonStyle(.pressable(0.9))
             .accessibilityLabel("Close player")
@@ -86,9 +87,9 @@ struct PlayerView: View {
             if let song = player.current {
                 SongMenu(song: song)
                     .font(.system(size: 17, weight: .bold))
-                    .frame(width: 38, height: 38).glassSurface(Circle())
+                    .frame(width: 40, height: 40).glassSurface(Circle(), interactive: true)
             } else {
-                Color.clear.frame(width: 38, height: 38)
+                Color.clear.frame(width: 40, height: 40)
             }
         }
         .padding(.top, 6)
@@ -143,8 +144,8 @@ struct PlayerView: View {
                         .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(library.isLiked(song) ? Theme.accent : .white)
                         .symbolEffectBounce(library.isLiked(song))
-                        .frame(width: 40, height: 40)
-                        .glassSurface(Circle())
+                        .frame(width: 42, height: 42)
+                        .glassSurface(Circle(), tint: library.isLiked(song) ? Theme.accent.opacity(0.25) : nil, interactive: true)
                 }
                 .buttonStyle(.pressable(0.88))
                 .accessibilityLabel(library.isLiked(song) ? "Remove from liked" : "Like")
@@ -181,7 +182,8 @@ struct PlayerView: View {
         }
     }
 
-    private var controls: some View {
+    /** Shuffle, previous, play, next, repeat; play sits in glass tinted with the cover's colour. */
+    private func controls(_ colors: [Color]) -> some View {
         HStack {
             Button { player.toggleShuffle() } label: {
                 Image(systemName: "shuffle").font(.system(size: 19, weight: .semibold))
@@ -198,11 +200,13 @@ struct PlayerView: View {
                         ProgressView().controlSize(.large).tint(.white)
                     } else {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 46, weight: .bold))
+                            .font(.system(size: 34, weight: .bold))
                             .contentTransitionSymbol()
                     }
                 }
-                .frame(width: 82, height: 82)
+                .frame(width: 80, height: 80)
+                .glassSurface(Circle(), tint: (colors.first ?? Theme.accent).mix(.white, 0.15).opacity(0.55), interactive: true)
+                .shadow(color: (colors.first ?? .black).opacity(0.45), radius: 18, y: 8)
                 .contentShape(Circle())
             }
             .buttonStyle(.pressable(0.86))
@@ -221,19 +225,24 @@ struct PlayerView: View {
         .foregroundStyle(.white)
     }
 
+    /** Lyrics, sleep timer, AirPlay, speed and queue on one glass bar; the open pane's button lit. */
     private var bottomBar: some View {
-        HStack {
-            paneButton(.lyrics, "quote.bubble", "Lyrics")
-            Spacer()
-            SleepMenu()
-            Spacer()
-            AirPlayButton().frame(width: 34, height: 34).accessibilityLabel("AirPlay")
-            Spacer()
-            SpeedMenu()
-            Spacer()
-            paneButton(.queue, "list.bullet", "Queue")
+        GlassGroup(spacing: 6) {
+            HStack {
+                paneButton(.lyrics, "quote.bubble", "Lyrics")
+                Spacer(minLength: 0)
+                SleepMenu()
+                Spacer(minLength: 0)
+                AirPlayButton().frame(width: 34, height: 34).accessibilityLabel("AirPlay")
+                Spacer(minLength: 0)
+                SpeedMenu()
+                Spacer(minLength: 0)
+                paneButton(.queue, "list.bullet", "Queue")
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .glassSurface(Capsule())
         }
-        .padding(.horizontal, 8)
         .padding(.top, 2)
     }
 
@@ -241,9 +250,13 @@ struct PlayerView: View {
         Button { pane = pane == p ? .cover : p } label: {
             Image(systemName: icon)
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(pane == p ? .black : .white.opacity(0.8))
-                .frame(width: 42, height: 36)
-                .background { if pane == p { Capsule().fill(.white) } }
+                .foregroundStyle(pane == p ? .black : .white.opacity(0.85))
+                .frame(width: 50, height: 38)
+                .background {
+                    if pane == p {
+                        Capsule().fill(.white).matchedGeometryEffect(id: "paneLight", in: paneLight)
+                    }
+                }
         }
         .buttonStyle(.pressable(0.9))
         .accessibilityLabel(label)

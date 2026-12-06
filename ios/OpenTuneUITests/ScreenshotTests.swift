@@ -49,18 +49,21 @@ final class ScreenshotTests: XCTestCase {
         }
 
         app.tabBars.buttons["Search"].tap()
-        sleep(1)
+        sleep(2)
+        shot("7-search-browse")
         let field = app.searchFields.firstMatch
         if field.waitForExistence(timeout: 5) {
             field.tap()
             field.typeText("Daft Punk\n")
             sleep(4)
-            shot("7-search")
+            shot("8-search")
         }
 
         app.tabBars.buttons["Library"].tap()
         sleep(1)
-        shot("8-library")
+        shot("9-library")
+        let liked = app.buttons["Liked"]
+        if liked.exists { liked.tap(); sleep(1); shot("10-library-liked") }
     }
 
     private func shot(_ name: String) {

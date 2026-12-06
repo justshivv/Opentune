@@ -32,6 +32,8 @@ struct AppearanceView: View {
                 Toggle("Lyrics preview", isOn: $lyricsPreview)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.background)
         .navigationTitle("Appearance")
     }
 

@@ -15,21 +15,7 @@ struct CollectionView: View {
             VStack(spacing: 0) {
                 header
                 if let page {
-                    HStack(spacing: 12) {
-                        Button { player.play(page.songs) } label: {
-                            Label("Play", systemImage: "play.fill").font(.headline)
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(Theme.accent, in: Capsule())
-                        }
-                        .buttonStyle(.pressable)
-                        Button { player.play(page.songs.shuffled()) } label: {
-                            Label("Shuffle", systemImage: "shuffle").font(.headline)
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                                .glassSurface(Capsule())
-                        }
-                        .buttonStyle(.pressable)
-                    }
-                    .foregroundStyle(.white)
+                    PlayShuffleButtons(play: { player.play(page.songs) }, shuffle: { player.play(page.songs.shuffled()) })
                     .padding(.horizontal)
                     .padding(.vertical, 18)
                     .disabled(page.songs.isEmpty)

@@ -158,20 +158,120 @@ extension ButtonStyle where Self == PressableStyle {
 extension View {
     /**
      * A glass surface in [shape]: Liquid Glass on iOS 26 when the app is built
-     * with its SDK, the system's thin material before that.
+     * with its SDK, the system's thin material before that. [tint] colours the
+     * glass (a selected chip, the player's play button); [interactive] makes it
+     * answer the finger on iOS 26, as the system's own glass buttons do.
      */
-    @ViewBuilder func glassSurface<S: Shape>(_ shape: S) -> some View {
+    @ViewBuilder func glassSurface<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            self.glassEffect(.regular, in: shape)
+            self.glassEffect(liquidGlass(tint, interactive), in: shape)
         } else {
-            self.background(.ultraThinMaterial, in: shape)
-                .overlay(shape.stroke(.white.opacity(0.1), lineWidth: 0.5))
+            materialSurface(shape, tint: tint)
         }
         #else
-        self.background(.ultraThinMaterial, in: shape)
-            .overlay(shape.stroke(.white.opacity(0.1), lineWidth: 0.5))
+        materialSurface(shape, tint: tint)
         #endif
+    }
+
+    /** Before iOS 26: thin material, the tint laid over it, and a hairline edge. */
+    private func materialSurface<S: Shape>(_ shape: S, tint: Color?) -> some View {
+        self.background {
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                if let tint { shape.fill(tint) }
+            }
+        }
+        .overlay(shape.stroke(.white.opacity(0.12), lineWidth: 0.5))
+    }
+
+    /** Lets glass shapes that share [id] melt into one another as they change (iOS 26); nothing before. */
+    @ViewBuilder func glassID(_ id: String, in namespace: Namespace.ID) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) { self.glassEffectID(id, in: namespace) } else { self }
+        #else
+        self
+        #endif
+    }
+}
+
+#if compiler(>=6.2)
+@available(iOS 26.0, *)
+private func liquidGlass(_ tint: Color?, _ interactive: Bool) -> Glass {
+    var glass = Glass.regular
+    if let tint { glass = glass.tint(tint) }
+    if interactive { glass = glass.interactive() }
+    return glass
+}
+#endif
+
+/**
+ * Glass pieces drawn together: on iOS 26 neighbouring shapes blend and
+ * morph into each other, as the system's toolbars do; before, just the content.
+ */
+struct GlassGroup<Content: View>: View {
+    var spacing: CGFloat = 10
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { content }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+/** A glass capsule to pick with: tinted in the app's colour when chosen. */
+struct GlassChip: View {
+    let title: String
+    var icon: String?
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let icon { Image(systemName: icon).font(.caption.weight(.bold)) }
+                Text(title)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(selected ? .white : .white.opacity(0.82))
+            .padding(.horizontal, 15)
+            .padding(.vertical, 9)
+            .glassSurface(Capsule(), tint: selected ? Theme.accent.opacity(0.8) : nil, interactive: true)
+            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: selected)
+        }
+        .buttonStyle(.pressable(0.94))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/** Play in the app's colour beside Shuffle in glass, as on album pages. */
+struct PlayShuffleButtons: View {
+    let play: () -> Void
+    let shuffle: () -> Void
+
+    var body: some View {
+        GlassGroup(spacing: 12) {
+            HStack(spacing: 12) {
+                Button(action: play) {
+                    Label("Play", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).frame(height: 48)
+                        .foregroundStyle(.white)
+                        .glassSurface(Capsule(), tint: Theme.accent, interactive: true)
+                }
+                Button(action: shuffle) {
+                    Label("Shuffle", systemImage: "shuffle").font(.headline).frame(maxWidth: .infinity).frame(height: 48)
+                        .foregroundStyle(.white)
+                        .glassSurface(Capsule(), interactive: true)
+                }
+            }
+            .buttonStyle(.pressable(0.96))
+        }
     }
 }
 
