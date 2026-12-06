@@ -53,6 +53,7 @@ internal val SETTINGS_CATEGORIES = listOf(
         listOf(
             "YouTube Music" to listOf("YouTube Music account", "Listen as", "Add another account", "Sign out"),
             "Connected services" to listOf("Spotify account", "Spotify", "Show on Discord", "Last.fm scrobbling", "ListenBrainz", "Music server", "Telegram"),
+            "Import data" to listOf("Amazon Music"),
             "Other devices" to listOf("Your devices", "Link a device"),
         ),
     ),
@@ -195,6 +196,7 @@ internal val SECTION_HOME = mapOf(
     "Discord" to "account",
     "ListenBrainz (optional)" to "account",
     "Import" to "library",
+    "Import data" to "account",
     "Miscellaneous" to "player",
     "Advanced" to "about",
 )

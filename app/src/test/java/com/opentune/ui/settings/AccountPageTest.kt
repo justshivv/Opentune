@@ -63,6 +63,40 @@ class AccountPageTest {
         compose.onAllNodesWithText("Connect Spotify in Account first").assertCountEquals(0)
     }
 
+    @Test fun amazonImportSitsUnderConnectedServicesAndOpensItsInstructions() {
+        AppSettings.init(context)
+        LibraryStore.init(context)
+        compose.setContent {
+            OpenTuneTheme(ThemeSettings().copy(mode = ThemeMode.DARK, dynamicColor = false)) {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    SettingsScreen(PaddingValues(), onBack = {}, onOpenEqualizer = {}, onOpenReplay = {})
+                }
+            }
+        }
+        compose.onNodeWithText("Account & integrations").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Import data", ignoreCase = true))
+        compose.onNodeWithText("Import Amazon Music metadata from Personal Data backup").assertExists()
+        compose.onNodeWithText("Instructions").performClick()
+        compose.waitForIdle()
+        // The writeup: how to ask Amazon, what arrives, and what only is taken from it.
+        val page = compose.onNode(hasScrollToNodeAction())
+        page.performScrollToNode(hasText("Steps to Request Your Data", ignoreCase = true))
+        compose.onNodeWithText("Steps to Request Your Data", ignoreCase = true).assertExists()
+        page.performScrollToNode(hasText("What to Expect in the Export", ignoreCase = true))
+        compose.onNodeWithText("What to Expect in the Export", ignoreCase = true).assertExists()
+        page.performScrollToNode(hasText("Saved Music", substring = true))
+        compose.onNodeWithText("Your personal information is not imported. Only these come over:").assertExists()
+        compose.onNodeWithText("Saved Music", substring = true).assertExists()
+        page.performScrollToNode(hasText("Import metadata"))
+        compose.onNodeWithText("Import metadata").assertExists()
+        // Back returns to the account page, with the row still there.
+        compose.onNodeWithText("Back").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Import Amazon Music metadata from Personal Data backup"))
+        compose.onNodeWithText("Instructions").assertExists()
+    }
+
     @Test fun movingASourceChangesTheOrder() {
         AppSettings.init(context)
         AddonStore.init(context)

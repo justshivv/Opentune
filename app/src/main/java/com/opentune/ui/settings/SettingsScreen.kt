@@ -169,10 +169,14 @@ fun SettingsScreen(
     val motion by AppSettings.ui.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var openKey by rememberSaveable { mutableStateOf(startPage) }
+    // Amazon Music's instructions, over the account page rather than in its animated content.
+    var amazonImportHelp by rememberSaveable { mutableStateOf(false) }
+    // The songs an import couldn't find, for matching by hand.
+    var amazonMatches by rememberSaveable { mutableStateOf(false) }
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val updatePending = com.opentune.ui.components.updatePending()
-    val sections = settingsSections(onOpenEqualizer, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram)
+    val sections = settingsSections(onOpenEqualizer, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram, onOpenAmazonImport = { amazonImportHelp = true })
     val placed = remember(sections) { place(sections) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
     if (sourcesOpen) AudioAddonsSheet { sourcesOpen = false }
@@ -184,6 +188,18 @@ fun SettingsScreen(
     val mainList = androidx.compose.foundation.lazy.rememberLazyListState()
     // Which folded subsections have been opened with "See more".
     var unfolded by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    if (amazonMatches) {
+        AmazonMusicMatchesScreen(contentPadding, onBack = { amazonMatches = false })
+        return
+    }
+    if (amazonImportHelp) {
+        AmazonMusicImportScreen(
+            contentPadding,
+            onBack = { amazonImportHelp = false },
+            onOpenMatches = { amazonMatches = true },
+        )
+        return
+    }
 
     androidx.compose.animation.AnimatedContent(
         open,
@@ -500,6 +516,7 @@ private fun settingsSections(
     onOpenDiscord: () -> Unit,
     onOpenConnect: () -> Unit,
     onOpenTelegram: () -> Unit,
+    onOpenAmazonImport: () -> Unit,
 ): List<Section> {
     // Read so a configuration pushed from the dashboard redraws the links below.
     com.opentune.data.config.RemoteConfig.state.collectAsState().value
@@ -1016,6 +1033,21 @@ private fun settingsSections(
                         CentredAction(if (accounts.size > 1) "Sign out of this account" else "Sign out", danger = true) { confirmSignOut = true }
                     }
                 } else null,
+            ),
+        ),
+        Section(
+            "Import data",
+            listOf(
+                Entry("Amazon Music", "amazon music import history saved songs followed artists playlists metadata personal data backup zip") {
+                    ServiceRow(
+                        ServiceKind.AmazonMusic, "Amazon Music",
+                        connectedAs = null,
+                        detail = "Import Amazon Music metadata from Personal Data backup",
+                        onClick = onOpenAmazonImport,
+                        trailing = { ServicePill("Instructions", onOpenAmazonImport) },
+                        chevron = false,
+                    )
+                },
             ),
         ),
         Section(

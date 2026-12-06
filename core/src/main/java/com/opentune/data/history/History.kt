@@ -201,6 +201,38 @@ object History {
         _records.update { records -> records.map { if (it.playedAt == playedAt) it.copy(listenedMs = listenedMs) else it } }
     }
 
+    /** What [addImportedCounted] took, and how many older plays the cap pushed out to keep it. */
+    data class Imported(val added: Int, val trimmed: Int)
+
+    /**
+     * Brings in plays that happened elsewhere, with the times they happened:
+     * an imported Amazon Music history. A play is a moment and a song, so a
+     * play already here at that moment, of that song, isn't added again —
+     * whichever video the import found it on, however differently the two
+     * services name it: importing the same backup twice changes nothing, while
+     * a song heard twice keeps both plays.
+     *
+     * @return how many of [records] were new.
+     */
+    fun addImported(records: List<PlayRecord>): Int = addImportedCounted(records).added
+
+    /**
+     * [addImported], also saying how many plays the [MAX_RECORDS] cap dropped to keep the
+     * newest ones. A long imported history can push older plays — the user's own among
+     * them — out of the file, and a run that does should say so rather than look like it
+     * only added.
+     */
+    internal fun addImportedCounted(records: List<PlayRecord>): Imported {
+        if (records.isEmpty()) return Imported(0, 0)
+        val seen = _records.value.mapTo(HashSet()) { playKey(it) }
+        val fresh = records.filter { seen.add(playKey(it)) }
+        if (fresh.isEmpty()) return Imported(0, 0)
+        val all = (_records.value + fresh).sortedByDescending { it.playedAt }
+        val kept = all.take(MAX_RECORDS)
+        _records.value = kept
+        return Imported(fresh.size, all.size - kept.size)
+    }
+
     fun clear() {
         _records.value = emptyList()
     }

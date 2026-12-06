@@ -64,6 +64,33 @@ class PlayDedupeTest {
         assertEquals(2, rows.size)
     }
 
+    /**
+     * A history longer than the file keeps says what it dropped, so an import can't take
+     * the user's own older plays away and report only what it added.
+     */
+    @Test
+    fun theCapSaysHowManyOlderPlaysItDropped() {
+        History.clear()
+        val many = (0 until History.MAX_RECORDS + 2).map { i ->
+            play("video$i", "Song $i", "An Act", at = 1_500_000_000_000L + i)
+        }
+        val taken = History.addImportedCounted(many)
+        assertEquals(History.MAX_RECORDS + 2, taken.added)
+        assertEquals(2, taken.trimmed)
+        assertEquals(History.MAX_RECORDS, History.records.value.size)
+        // The newest are what the file keeps.
+        assertEquals(many.last().playedAt, History.records.value.first().playedAt)
+    }
+
+    /** An import says how many plays it took; a second one of the same reads takes none. */
+    @Test
+    fun aSecondImportOfTheSamePlaysCountsNone() {
+        History.clear()
+        assertEquals(1, History.addImported(listOf(play("first"))))
+        assertEquals(0, History.addImported(listOf(play("second"))))
+        assertEquals(1, History.records.value.size)
+    }
+
     @Test
     fun aSongHeardTwiceKeepsBothPlays() {
         val rows = restored(play("a", at = 1_000L), play("b", at = 2_000L))
