@@ -312,6 +312,7 @@ fun AppRoot(vm: PlayerViewModel) {
             playNext = vm::playNext,
             addToQueue = vm::addToQueue,
             smartShuffle = { songs, source -> vm.smartShuffle(songs, source) },
+            playSong = { song, source -> vm.play(song, source) },
         )
     }
     val openItem: (ShelfItem) -> Unit = remember(nav, vm) { { item ->

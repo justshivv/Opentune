@@ -552,9 +552,10 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 ) {
-                    itemsIndexed(recentSongs, key = { _, song -> song.videoId }) { index, song ->
+                    itemsIndexed(recentSongs, key = { _, song -> song.videoId }) { _, song ->
                         RecentTile(song, Modifier.width(TILE_WIDTH).animateItem(), current = song.videoId == actions.currentVideoId, playing = actions.isPlaying) {
-                            actions.playAll(recentSongs, index, false, "Recently played")
+                            // Its radio after it, not the songs that happened to be played around it.
+                            actions.playSong(song, "Recently played")
                         }
                     }
                 }

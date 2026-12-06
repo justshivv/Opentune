@@ -553,8 +553,8 @@ private fun Recents(songs: List<Song>, asGrid: Boolean, actions: SongActions, on
                     flingBehavior = rememberSnapFlingBehavior(rowState, snapPosition = SnapPosition.Start),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                 ) {
-                    itemsIndexed(songs, key = { _, song -> song.videoId }) { i, song ->
-                        ItemCard(song.title, song.artist, song.thumbnailUrl, null, onClick = { actions.playAll(songs, i, false, "Recents") }, explicit = song.isExplicit == true, menu = com.opentune.ui.components.CardMenu.ForSong(song))
+                    itemsIndexed(songs, key = { _, song -> song.videoId }) { _, song ->
+                        ItemCard(song.title, song.artist, song.thumbnailUrl, null, onClick = { actions.playSong(song, "Recents") }, explicit = song.isExplicit == true, menu = com.opentune.ui.components.CardMenu.ForSong(song))
                     }
                 }
             } else {
@@ -571,7 +571,8 @@ private fun Recents(songs: List<Song>, asGrid: Boolean, actions: SongActions, on
                             val song = songs[i]
                             SongListItem(
                                 song = song,
-                                onClick = { actions.playAll(songs, i, false, "Recents") },
+                                // The songs around it were only played around the same time: it plays with its radio.
+                                onClick = { actions.playSong(song, "Recents") },
                                 modifier = Modifier.fillMaxWidth().height(64.dp),
                                 isCurrent = song.videoId == actions.currentVideoId,
                                 isPlaying = actions.isPlaying,

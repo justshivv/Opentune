@@ -139,6 +139,12 @@ class SongActions(
     val isSounding: Boolean = false,
     /** Shuffle with similar songs mixed in: a long press on Shuffle. */
     val smartShuffle: (List<Song>, String?) -> Unit = { songs, source -> playAll(songs, 0, true, source) },
+    /**
+     * A song on its own, with its radio after it: for a song from a row of songs that only sit
+     * together loosely (Recently played, Listening history), whose neighbours have nothing to do with it.
+     * Song, "Playing from" label.
+     */
+    val playSong: (Song, String?) -> Unit = { song, source -> playAll(listOf(song), 0, false, source) },
 )
 
 /** The same actions, with [onPlay] told each time something on the page starts playing. */
@@ -151,6 +157,7 @@ internal fun SongActions.alsoOnPlay(onPlay: () -> Unit): SongActions = SongActio
     playNext = playNext,
     addToQueue = addToQueue,
     smartShuffle = { songs, source -> onPlay(); smartShuffle(songs, source) },
+    playSong = { song, source -> onPlay(); playSong(song, source) },
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

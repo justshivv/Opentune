@@ -46,7 +46,8 @@ fun ListeningHistoryScreen(contentPadding: PaddingValues, actions: SongActions, 
                 Text(day, Modifier.padding(horizontal = 20.dp, vertical = 12.dp), style = MaterialTheme.typography.titleSmall)
             }
             val song = songs[i]
-            SongListItem(song, onClick = { actions.playAll(songs, i, false, "Listening history") },
+            // Its radio after it: the songs listed after it are only ones played before it.
+            SongListItem(song, onClick = { actions.playSong(song, "Listening history") },
                 isCurrent = song.videoId == actions.currentVideoId, isPlaying = actions.isPlaying,
                 onPlayNext = { actions.playNext(song) }, onAddToQueue = { actions.addToQueue(song) })
         }
