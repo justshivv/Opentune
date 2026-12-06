@@ -8,6 +8,13 @@
   if (!splash) return;
   // Left out with reduced motion in the system, as in the player.
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || typeof Path2D === 'undefined') { splash.remove(); return; }
+  // Once per session: a return visit in the same session skips the opening.
+  var seen = false;
+  try {
+    seen = !!window.sessionStorage.getItem('neptune-splash');
+    if (!seen) window.sessionStorage.setItem('neptune-splash', '1');
+  } catch (e) { /* storage unavailable: play the opening as before */ }
+  if (seen) { splash.remove(); return; }
   // The page stays put until the opening is over.
   document.documentElement.classList.add('opening');
   function unlock() { document.documentElement.classList.remove('opening'); }
