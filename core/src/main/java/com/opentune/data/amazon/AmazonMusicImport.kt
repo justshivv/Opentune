@@ -452,9 +452,12 @@ object AmazonMusicImport {
     }
 
     /** The artist's YouTube Music page, from their name. */
-    private suspend fun artistId(name: String): String? =
-        MusicRepository.search(name, SearchFilter.ARTISTS).asSequence()
+    private suspend fun artistId(name: String): String? {
+        // A name with no letters or digits left would be "contained" in every result's name.
+        val wanted = AmazonMusicBackup.key(name).ifEmpty { return null }
+        return MusicRepository.search(name, SearchFilter.ARTISTS).asSequence()
             .mapNotNull { (it as? SearchResult.Browse)?.item }
-            .firstOrNull { it.browseId.startsWith("UC") && AmazonMusicBackup.key(it.title).contains(AmazonMusicBackup.key(name)) }
+            .firstOrNull { it.browseId.startsWith("UC") && AmazonMusicBackup.key(it.title).contains(wanted) }
             ?.browseId
+    }
 }
