@@ -152,15 +152,27 @@ object FirstPartyAddonAuth {
                 .header("X-OpenTune-Nonce", nonce).header("X-OpenTune-Signature", sign(alias, canonical)).build()
         }
     }
+    /** The first-party origin that answered a pairing's info, kept for its approval. */
+    private val pairingOrigins = mutableMapOf<String, String>()
+
     suspend fun pairingInfo(id: String): JSONObject {
         require(id.matches(Regex("[A-Za-z0-9_-]{43}")))
-        val request = authorize(Request.Builder().url("$ORIGIN/auth/web/info?id=$id").build())
-        return withContext(Dispatchers.IO) { call(request).also { check(it.optBoolean("ok")) { "Browser request has expired" } } }
+        // A pairing lives at exactly one first-party origin: ask each in
+        // turn until one knows it, and remember which for the approval.
+        var failure: Exception? = null
+        for (origin in ORIGINS) {
+            try {
+                val request = authorize(Request.Builder().url("$origin/auth/web/info?id=$id").build())
+                val info = withContext(Dispatchers.IO) { call(request) }
+                if (info.optBoolean("ok")) { pairingOrigins[id] = origin; return info }
+            } catch (e: Exception) { failure = e }
+        }
+        throw failure ?: IllegalStateException("Browser request has expired")
     }
     suspend fun approveBrowser(id: String) {
         require(id.matches(Regex("[A-Za-z0-9_-]{43}")))
         val body = JSONObject().put("id", id).toString()
-        val request = authorize(post(ORIGIN, "/auth/web/approve", body), body)
+        val request = authorize(post(pairingOrigins[id] ?: ORIGIN, "/auth/web/approve", body), body)
         withContext(Dispatchers.IO) { call(request).also { check(it.optBoolean("ok")) { "Browser approval failed" } } }
     }
 }

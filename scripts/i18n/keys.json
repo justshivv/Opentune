@@ -3438,5 +3438,13 @@
 "{0}{1} episodes",
 "álbum",
 "Čeština",
-"…and {0} more"
+  "…and {0} more",
+  "Add a source",
+  "Only continue if you started this from the AerTune website.",
+  "{0} was added to your audio sources.",
+  "{0} is already installed, and its details were refreshed.",
+  "This link could not be read. It may have expired: add links live for 15 minutes. Get a fresh one from the AerTune website.",
+  "This link is not from the official AerTune website, so nothing was added. To add a source yourself, paste its link in Settings, under Audio sources.",
+  "This source is already installed. Adding it again refreshes it with this link.",
+  "This source could not be added."
 ]
