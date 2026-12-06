@@ -42,7 +42,7 @@ internal object SecretVault {
     private const val NONCE = 12
 
     /** The files under the app's folder that hold sign-ins, removed when the listener picks [Mode.SessionOnly]. */
-    val KNOWN = listOf("prefs/account.properties", "prefs/subsonic.properties", "lastfm.json", "addon-device.json")
+    val KNOWN = listOf("prefs/account.properties", "prefs/subsonic.properties", "lastfm.json", "addon-device.json", "connect.json")
 
     private var root = File(System.getProperty("user.home"), ".opentune")
     private var backend: KeyBackend? = null

@@ -1,5 +1,6 @@
 package com.opentune.desktop
 
+import com.opentune.data.connect.ConnectGroup
 import com.opentune.data.together.RoomCode
 import com.sun.jna.Platform
 import com.sun.jna.platform.win32.Advapi32Util
@@ -26,6 +27,7 @@ internal object DeepLinks {
         data class Artist(val browseId: String) : Target
         data class Playlist(val browseId: String) : Target
         data class Room(val code: RoomCode) : Target
+        data class Connect(val group: ConnectGroup) : Target
     }
 
     private val VIDEO = Regex("[A-Za-z0-9_-]{11}")
@@ -37,6 +39,7 @@ internal object DeepLinks {
     fun parse(link: String?): Target? {
         val text = link?.trim()?.takeIf { it.length in 1..512 } ?: return null
         RoomCode.parse(text)?.takeIf { text.contains("://") }?.let { return Target.Room(it) }
+        ConnectGroup.parse(text)?.takeIf { text.contains("://") }?.let { return Target.Connect(it) }
         val uri = runCatching { URI(text) }.getOrNull() ?: return null
         if (!uri.scheme.equals("opentune", ignoreCase = true)) return null
         val id = uri.path.orEmpty().trim('/').takeIf { '/' !in it } ?: return null
