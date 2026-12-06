@@ -1,5 +1,7 @@
 package com.opentune.desktop
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -11,6 +13,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.opentune.data.Http
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.subsonic.Subsonic
+import java.awt.SystemTray
 import java.io.File
 
 /** Where the desktop keeps what it saves: ~/.opentune, read through the shared code's Context. */
@@ -22,6 +25,7 @@ fun main(args: Array<String>) {
     AppSettings.init(appContext)
     Subsonic.init(appContext)
     com.opentune.data.config.RemoteConfig.init(appContext)
+    DesktopForkState.init()
     // What's playing, to the listener's Discord profile and Last.fm scrobbles, when they've turned them on.
     DiscordPresence.start()
     LastFmDesktop.start()
@@ -34,8 +38,36 @@ fun main(args: Array<String>) {
             .build()
     }
     application {
+        val mainVisible by DesktopForkState.mainVisible.collectAsState()
+        val miniVisible by DesktopForkState.miniVisible.collectAsState()
+        val minimizeToTray by DesktopForkState.minimizeToTray.collectAsState()
+        val queue by Player.queue.collectAsState()
+        val index by Player.index.collectAsState()
+        val playing by Player.playing.collectAsState()
+        val currentSong = queue.getOrNull(index)
+        val traySupported = SystemTray.isSupported()
+
+        fun closeOrHideMain() {
+            if (traySupported && minimizeToTray) DesktopForkState.hideMainToTray()
+            else exitApplication()
+        }
+
+        if (traySupported) {
+            DirectTaskbarTray(
+                mainVisible = mainVisible,
+                miniVisible = miniVisible,
+                currentSong = currentSong,
+                playing = playing,
+                onToggleMain = { DesktopForkState.toggleMain() },
+                onShowMain = { DesktopForkState.showMain() },
+                onToggleMini = { DesktopForkState.toggleMini() },
+                onQuit = ::exitApplication,
+            )
+        }
+
         Window(
-            onCloseRequest = ::exitApplication,
+            visible = mainVisible,
+            onCloseRequest = ::closeOrHideMain,
             title = "OpenTune",
             icon = rememberLogo(Logo.APP),
             state = rememberWindowState(size = DpSize(1180.dp, 760.dp)),
@@ -47,7 +79,7 @@ fun main(args: Array<String>) {
             window.minimumSize = java.awt.Dimension(760, 520)
             DesktopWindow.style(window)
             DesktopWindow.window = window
-            DesktopWindow.close = ::exitApplication
+            DesktopWindow.close = ::closeOrHideMain
             if (WindowsFrame.drawn) androidx.compose.runtime.LaunchedEffect(Unit) {
                 // The handle exists once the window is on screen.
                 repeat(20) {
@@ -56,6 +88,13 @@ fun main(args: Array<String>) {
                 }
             }
             DesktopApp()
+        }
+
+        if (miniVisible) {
+            MiniPlayerWindow(
+                onOpenMain = { DesktopForkState.showMain() },
+                onClose = { DesktopForkState.hideMini() },
+            )
         }
     }
 }

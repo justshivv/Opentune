@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -307,6 +308,14 @@ internal fun TopBar(
             }
             VolumeControl(slider = roomy)
             Spacer(Modifier.width(6.dp))
+            val miniOpen by DesktopForkState.miniVisible.collectAsState()
+            HoverIcon(
+                Icons.Rounded.PictureInPictureAlt,
+                if (miniOpen) "Hide Mini Player" else "Floating Mini Player",
+                lit = miniOpen,
+                size = 32.dp,
+                iconSize = 18.dp,
+            ) { DesktopForkState.toggleMini() }
             if (panelRoom) {
                 HoverIcon(Icons.Rounded.Lyrics, "Lyrics", enabled = has, lit = panel == SidePanel.LYRICS, size = 32.dp, iconSize = 18.dp) { onPanel(SidePanel.LYRICS) }
                 HoverIcon(Icons.AutoMirrored.Rounded.QueueMusic, "Up next", enabled = has, lit = panel == SidePanel.QUEUE, size = 32.dp, iconSize = 19.dp) { onPanel(SidePanel.QUEUE) }
