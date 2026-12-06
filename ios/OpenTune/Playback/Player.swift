@@ -62,6 +62,8 @@ final class Player: ObservableObject {
     private var endObserver: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
     private var radioTask: Task<Void, Never>?
+    /** Bumped whenever a new queue is started, so a radio still loading for the old one is dropped. */
+    private var radioRun = 0
     private var lyricsTask: Task<Void, Never>?
     private var countedPlay = false
     /** The streams already tried for the song playing now, so a failed one is passed over on a retry. */
@@ -101,7 +103,10 @@ final class Player: ObservableObject {
     /** Plays [songs] from [start]; a lone song gets a radio queue after it. */
     func play(_ songs: [Song], from start: Int = 0) {
         guard songs.indices.contains(start) else { return }
+        // The radio for the song before is dropped at once, so this song gets one of its own.
         radioTask?.cancel()
+        radioTask = nil
+        radioRun += 1
         queue = songs
         index = start
         unshuffled = nil
@@ -179,15 +184,15 @@ final class Player: ObservableObject {
             let songs: [Song] = found.compactMap { r in
                 switch r { case let .topTrack(s), let .track(s): return s; default: return nil }
             }
-            let queue = songs.isEmpty
-                ? [Song(videoId: "5NV6Rdv1a3I", title: "Get Lucky", artist: "Daft Punk", thumbnailUrl: "https://i.ytimg.com/vi/5NV6Rdv1a3I/hqdefault.jpg", durationText: "4:08")]
-                : Array(songs.prefix(8))
+            let queue = [songs.first ?? Song(videoId: "5NV6Rdv1a3I", title: "Get Lucky", artist: "Daft Punk", thumbnailUrl: "https://i.ytimg.com/vi/5NV6Rdv1a3I/hqdefault.jpg", durationText: "4:08")]
             self.queue = queue
             self.index = 0
             self.duration = Double(queue[0].durationMs) / 1000
             self.position = min(72, self.duration / 3)
             self.loadLyrics(for: queue[0])
             self.updateNowPlaying()
+            // Up next is the song's own radio, as when a song is played.
+            self.extendWithRadio()
         }
     }
 
@@ -412,9 +417,11 @@ final class Player: ObservableObject {
 
     private func extendWithRadio(thenAdvance: Bool = false) {
         guard let seed = queue.last, radioTask == nil else { return }
+        let run = radioRun
         radioTask = Task { [weak self] in
-            defer { Task { @MainActor in self?.radioTask = nil } }
-            guard let more = try? await MusicRepository.radio(after: seed), let self, !Task.isCancelled else { return }
+            defer { Task { @MainActor in if self?.radioRun == run { self?.radioTask = nil } } }
+            guard let more = try? await MusicRepository.radio(after: seed), let self, !Task.isCancelled,
+                  self.radioRun == run, self.queue.last?.videoId == seed.videoId else { return }
             let known = Set(self.queue.map(\.videoId))
             let fresh = more.filter { !known.contains($0.videoId) }
             guard !fresh.isEmpty else { return }

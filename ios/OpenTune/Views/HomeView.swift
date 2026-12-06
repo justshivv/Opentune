@@ -101,8 +101,9 @@ struct HomeView: View {
             SectionTitle(title: s.title, strapline: s.strapline).padding(.horizontal)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHGrid(rows: Array(repeating: GridItem(.fixed(58), spacing: 6), count: min(4, max(1, songs.count))), spacing: 14) {
-                    ForEach(Array(songs.enumerated()), id: \.element.videoId) { i, song in
-                        Button { player.play(songs, from: i) } label: { QuickPickRow(song: song) }
+                    ForEach(songs, id: \.videoId) { song in
+                        // A pick starts its own radio, as on YouTube Music: the other picks aren't related to it.
+                        Button { player.play([song]) } label: { QuickPickRow(song: song) }
                             .buttonStyle(.pressable(0.97))
                             .frame(width: UIScreen.main.bounds.width * 0.8)
                     }
@@ -135,8 +136,9 @@ struct HomeView: View {
     private func open(_ item: ShelfItem, in items: [ShelfItem], songs: [Song]?) {
         if let browseId = item.browseId {
             openRoute?(.of(browseId: browseId, title: item.title))
-        } else if let songs, let i = songs.firstIndex(where: { $0.videoId == item.videoId }) {
-            player.play(songs, from: i)
+        } else if let songs, let song = songs.first(where: { $0.videoId == item.videoId }) {
+            // A song from a shelf of songs (Listen again) starts its own radio; the rest of the shelf isn't related to it.
+            player.play([song])
         } else if let song = item.song {
             // A lone song from a shelf starts a radio after it.
             player.play([song])
