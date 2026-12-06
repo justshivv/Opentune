@@ -11,6 +11,9 @@ class LinksTest {
         assertEquals(LinkTarget.Song("dQw4w9WgXcQ"), Links.parse("https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=abc"))
         assertEquals(LinkTarget.Song("dQw4w9WgXcQ"), Links.parse("https://youtu.be/dQw4w9WgXcQ?si=abc"))
         assertEquals(LinkTarget.Song("dQw4w9WgXcQ"), Links.parse("Listen: https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+
+        // The mobile site's links, which "Open YouTube Music links" also sends here.
+        assertEquals(LinkTarget.Song("dQw4w9WgXcQ"), Links.parse("https://m.music.youtube.com/watch?v=dQw4w9WgXcQ&feature=share"))
     }
 
     @Test fun songLinksFromAMoment() {

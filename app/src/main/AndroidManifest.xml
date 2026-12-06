@@ -96,13 +96,14 @@
                  start it over either. -->
             <!-- The TV home screen's row of apps. -->
             <!-- Open YouTube Music and YouTube links: songs, playlists, albums, channels.
-                 Not autoVerify: these domains aren't ours, so the user picks OpenTune. -->
+                 Not autoVerify: these domains aren't ours, so the user turns them on (Settings, Open YouTube Music links). -->
             <intent-filter tools:ignore="AppLinkWarning">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" />
                 <data android:host="music.youtube.com" />
+                <data android:host="m.music.youtube.com" />
                 <data android:host="www.youtube.com" />
                 <data android:host="youtube.com" />
                 <data android:host="m.youtube.com" />

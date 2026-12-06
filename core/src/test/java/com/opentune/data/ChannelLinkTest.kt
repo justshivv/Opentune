@@ -10,6 +10,7 @@ class ChannelLinkTest {
         // A tab after the name, tracking after the "?", another YouTube host: still the channel.
         assertEquals("https://www.youtube.com/@huberman", ChannelLink.channelUrl("https://youtube.com/@huberman/podcasts?si=abc"))
         assertEquals("https://www.youtube.com/@small.show", ChannelLink.channelUrl("https://m.youtube.com/@small.show/videos"))
+        assertEquals("https://www.youtube.com/@small.show", ChannelLink.channelUrl("https://m.music.youtube.com/@small.show"))
         assertEquals("https://www.youtube.com/c/veritasium", ChannelLink.channelUrl("https://www.youtube.com/c/veritasium/featured"))
         assertEquals("https://www.youtube.com/user/someone", ChannelLink.channelUrl("http://www.youtube.com/user/someone"))
         // Typed or pasted on its own.

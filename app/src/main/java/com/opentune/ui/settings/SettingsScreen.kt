@@ -1030,6 +1030,25 @@ private fun settingsSections(
                 Entry("Your devices", "connect devices watch wear computer web player remote control move music pair") {
                     NavRow("Your devices", onOpenConnect, summary = "See and control what plays on your computer and watch", leading = { ServiceMark(ServiceKind.Devices) })
                 },
+                Entry("Open YouTube Music links", "open links shared share music.youtube.com youtube music default app supported links verified browser handle") {
+                    // Only the listener can turn this on, in Android's own page; the row says where it stands
+                    // and reads it again on the way back from that page.
+                    var linksOn by remember { mutableStateOf(com.opentune.ui.LinkHandling.enabled(context)) }
+                    LifecycleResumeEffect(Unit) {
+                        linksOn = com.opentune.ui.LinkHandling.enabled(context)
+                        onPauseOrDispose { }
+                    }
+                    val open = { com.opentune.ui.LinkHandling.openSettings(context) }
+                    val icon = ImageVector.vectorResource(AppIcons.Link)
+                    when (val on = linksOn) {
+                        null -> NavRow("Open YouTube Music links", open, summary = "Android asks which app opens a link. Choose NepTune, then Always", icon = icon)
+                        else -> ToggleRow(
+                            "Open YouTube Music links", on, { _ -> open() },
+                            summary = if (on) "YouTube Music links open in NepTune" else "Turn on Open supported links, then add music.youtube.com",
+                            icon = icon,
+                        )
+                    }
+                },
                 if (signedIn) {
                     Entry("Sign out", "logout account") {
                         CentredAction(if (accounts.size > 1) "Sign out of this account" else "Sign out", danger = true) { confirmSignOut = true }

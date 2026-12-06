@@ -55,6 +55,7 @@ internal val SETTINGS_CATEGORIES = listOf(
             "Connected services" to listOf("Spotify account", "Spotify", "Show on Discord", "Last.fm scrobbling", "ListenBrainz", "Music server", "Telegram"),
             "Import data" to listOf("Amazon Music"),
             "Other devices" to listOf("Your devices", "Link a device"),
+            "Links" to listOf("Open YouTube Music links"),
         ),
     ),
     SettingsCategory(

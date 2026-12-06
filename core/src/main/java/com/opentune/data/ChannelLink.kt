@@ -10,7 +10,7 @@ import java.util.Locale
  * its `@handle`.
  */
 object ChannelLink {
-    private val HOSTS = setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com")
+    private val HOSTS = setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "m.music.youtube.com")
     private val HANDLE = Regex("""@[A-Za-z0-9._-]{3,100}""")
 
     /** True when [text] is a channel link of that kind, or a bare `@handle`. */

@@ -47,7 +47,7 @@ sealed interface LinkTarget {
  * playlists, albums and channels. Anything else is null.
  */
 object Links {
-    private val HOSTS = setOf("music.youtube.com", "www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be")
+    private val HOSTS = setOf("music.youtube.com", "m.music.youtube.com", "www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be")
     private val ID = Regex("[A-Za-z0-9_-]+")
 
     /** Opens the app with the player up. */
