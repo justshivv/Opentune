@@ -96,7 +96,9 @@ internal class FfmpegEngine(
             onReady(duration)
             filter = effects()
             val first = startAtMs().takeIf { it > 500 }
-            if (first != null) g.setAudioTimestamp(first * 1000)
+            if (first != null) {
+                runCatching { g.setAudioTimestamp(first * 1000) }.onFailure { System.err.println("FFmpeg: initial seek to ${first}ms failed: ${it.message}") }
+            }
             var at = msToFrame(first ?: 0)
             var emitting = false
             var floats = FloatArray(0)
