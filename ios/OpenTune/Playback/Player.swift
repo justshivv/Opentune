@@ -64,6 +64,9 @@ final class Player: ObservableObject {
     private var radioTask: Task<Void, Never>?
     private var lyricsTask: Task<Void, Never>?
     private var countedPlay = false
+    /** The streams already tried for the song playing now, so a failed one is passed over on a retry. */
+    private var triedSources: Set<String> = []
+    private var failObserver: NSObjectProtocol?
     private var artworkFor: String?
     private var unshuffled: [Song]?
     private var cancellables = Set<AnyCancellable>()
@@ -217,20 +220,34 @@ final class Player: ObservableObject {
             start(item, playing: play)
             return
         }
+        triedSources = []
+        resolve(song, playing: play, resumeAt: nil)
+    }
+
+    /**
+     * Finds a stream for [song] that hasn't failed yet and plays it, from
+     * [resumeAt] when it takes over from one that failed partway.
+     */
+    private func resolve(_ song: Song, playing play: Bool, resumeAt: Double?) {
+        loadTask?.cancel()
         loadTask = Task { [weak self] in
             do {
-                let stream = try await Innertube.shared.stream(song.videoId)
+                let tried = self?.triedSources ?? []
+                let stream = try await Innertube.shared.stream(song.videoId, skipping: tried)
                 guard !Task.isCancelled, let self, self.current?.videoId == song.videoId else { return }
-                let asset = AVURLAsset(url: stream.url, options: ["AVURLAssetHTTPHeaderFieldsKey": stream.headers])
+                self.triedSources.insert(stream.source)
+                var options: [String: Any] = [:]
+                if let ua = stream.userAgent { options[AVURLAssetHTTPUserAgentKey] = ua }
+                let asset = AVURLAsset(url: stream.url, options: options)
                 let item = AVPlayerItem(asset: asset)
                 item.preferredForwardBufferDuration = 30
                 self.setLoudness(stream.loudnessDb)
                 if let ms = stream.durationMs, ms > 0 { self.duration = Double(ms) / 1000 }
-                self.start(item, playing: play)
+                self.start(item, playing: play, at: resumeAt)
             } catch {
                 guard !Task.isCancelled, let self, self.current?.videoId == song.videoId else { return }
                 self.isBuffering = false
-                self.error = "\(error)"
+                self.error = Self.describe(error)
                 // Skip what can't be played rather than stopping the music.
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 if self.current?.videoId == song.videoId, self.index + 1 < self.queue.count { self.next() }
@@ -238,10 +255,44 @@ final class Player: ObservableObject {
         }
     }
 
-    private func start(_ item: AVPlayerItem, playing: Bool) {
+    /**
+     * A stream that AVPlayer couldn't open, or that stopped partway (YouTube
+     * can refuse a stream after its opening megabyte): the next one is tried
+     * from where the music got to. Only once every stream has failed is the
+     * reason shown.
+     */
+    private func streamFailed(_ item: AVPlayerItem, _ failure: Error?) {
+        guard player.currentItem === item, let song = current else { return }
+        if library.offline(song.videoId) == nil, triedSources.count < 4 {
+            isBuffering = true
+            resolve(song, playing: true, resumeAt: position > 1 ? position : nil)
+            return
+        }
+        isBuffering = false
+        error = Self.describe(failure)
+    }
+
+    /** What went wrong, in words, with the system's code kept for a bug report. */
+    static func describe(_ error: Error?) -> String {
+        guard let error else { return "Couldn't play this song." }
+        if let failure = error as? Innertube.Failure { return failure.description }
+        let ns = error as NSError
+        let root = (ns.userInfo[NSUnderlyingErrorKey] as? NSError) ?? ns
+        if ns.domain == NSURLErrorDomain, [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut].contains(ns.code) {
+            return "No connection. Check your network and try again."
+        }
+        // CoreMedia's "HTTP 403" and "HTTP 4xx" codes: the stream itself was refused.
+        if root.domain == "CoreMediaErrorDomain", [-12660, -12938, -16845].contains(root.code) {
+            return "YouTube refused the song's audio. Try again in a while, or on another network. (\(root.domain) \(root.code))"
+        }
+        return "Couldn't play this song. (\(root.domain) \(root.code))"
+    }
+
+    private func start(_ item: AVPlayerItem, playing: Bool, at resumeAt: Double? = nil) {
         item.audioTimePitchAlgorithm = pitchAlgorithm
         observe(item)
         player.replaceCurrentItem(with: item)
+        if let resumeAt { player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600)) }
         if playing { player.play() } else { isBuffering = false }
     }
 
@@ -292,11 +343,16 @@ final class Player: ObservableObject {
             item.observe(\.status) { [weak self] item, _ in
                 Task { @MainActor in
                     guard let self else { return }
-                    if item.status == .failed { self.error = item.error?.localizedDescription ?? "Couldn't play this song" }
+                    if item.status == .failed { self.streamFailed(item, item.error) }
                     if item.status == .readyToPlay, item.duration.isNumeric { self.duration = item.duration.seconds }
                 }
             },
         ]
+        if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
+        failObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] note in
+            let failure = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            MainActor.assumeIsolated { self?.streamFailed(item, failure) }
+        }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
