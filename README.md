@@ -16,8 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://trendshift.io/repositories/311235?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-311235" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/311235/daily?language=Kotlin" alt="Trendshift — Repository of the Day" height="52"/></a>
-  <a href="https://trendshift.io/repositories/311235?utm_source=repository-badge&utm_medium=badge&utm_campaign=badge-repository-311235" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/311235" alt="Trendshift — Repository badge" height="52"/></a>
+  <a href="https://trendshift.io/repositories/311235?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-311235" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/311235/daily?language=Kotlin" alt="justshivv%2FOpentune | Trendshift" width="250" height="55"/></a>
 </p>
 
 <p align="center">
