@@ -150,6 +150,8 @@ public final class StreamCipher {
     /** The signature timestamp of the loaded player. */
     public private(set) var signatureTimestamp: Int?
     private var loading: Task<Void, Error>?
+    /** Bumped by [reset]: a load begun before it neither installs its player nor clears a newer load. */
+    private var generation = 0
 
     public init(session: URLSession = .shared) {
         self.session = session
@@ -158,17 +160,19 @@ public final class StreamCipher {
     /** Makes sure today's player is loaded; cheap when it already is. */
     public func prepare() async throws {
         if let loading { return try await loading.value }
-        let task = Task { try await load() }
+        let started = generation
+        let task = Task { try await load(started) }
         loading = task
-        defer { loading = nil }
+        defer { if generation == started { loading = nil } }
         try await task.value
     }
 
-    private func load() async throws {
+    private func load(_ started: Int) async throws {
         // The player changes every few days; look at most every half hour.
         if loadedPlayer != nil, Date().timeIntervalSince(checkedPlayerAt) < 1800 { return }
         let iframe = try await text(Self.iframeApiURL)
         guard let id = StreamCipherData.playerId(fromIframeApi: iframe) else { throw CipherError.noPlayer }
+        guard generation == started else { throw CancellationError() }
         checkedPlayerAt = Date()
         if id == loadedPlayer, webView != nil { return }
 
@@ -201,6 +205,7 @@ public final class StreamCipher {
         guard let out = try await call("_nTransformFunc", probe, in: view), out != probe, out.count >= 5 else {
             throw CipherError.badPlayer("the n transform didn't work on player \(id)")
         }
+        guard generation == started else { throw CancellationError() }
         webView = view
         loadedPlayer = id
         signatureTimestamp = StreamCipherData.signatureTimestamp(inPlayer: script) ?? recipe.sts
@@ -214,10 +219,14 @@ public final class StreamCipher {
         try await solve("_nTransformFunc", value, what: "n parameter")
     }
 
-    /** One call into the player; if it fails, the player is loaded afresh and asked once more. */
+    /**
+     * One call into the player; if the call itself fails, the player is loaded afresh and asked
+     * once more. A failure to load (no network, no recipe yet) isn't retried: a reset would only
+     * throw away a player that still works.
+     */
     private func solve(_ function: String, _ input: String, what: String, retry: Bool = true) async throws -> String {
+        try await prepare()
         do {
-            try await prepare()
             guard let webView, let out = try await call(function, input, in: webView), !out.isEmpty, out != input else {
                 throw CipherError.unsolved(what)
             }
@@ -231,6 +240,7 @@ public final class StreamCipher {
 
     /** Forgets the loaded player, so the next use loads it again (after a refused stream, say). */
     public func reset() {
+        generation += 1
         loading = nil
         webView = nil
         loadedPlayer = nil

@@ -233,8 +233,8 @@ public final class BotGuardTokenMinter {
 
         webView = view
         sessionId = visitorData
-        // Ten minutes' margin, as on Android.
-        expiresAt = Date().addingTimeInterval(lifetime - 600)
+        // Ten minutes' margin, as on Android; a short-lived token keeps half its life rather than none.
+        expiresAt = Date().addingTimeInterval(max(lifetime - 600, lifetime / 2))
         // The streaming token has to be minted before any player token.
         streamingToken = try await obtain(visitorData)
     }
@@ -308,12 +308,6 @@ public final class BrowserSolver: WebClientSolver {
     public func reset() {
         cipher.reset()
         minter.reset()
-    }
-
-    /** Loads the player and makes the first tokens ahead of the first song. */
-    public func warmUp(visitorData: String) async {
-        _ = try? await cipher.prepare()
-        _ = try? await minter.tokens(videoId: "dQw4w9WgXcQ", visitorData: visitorData)
     }
 }
 
