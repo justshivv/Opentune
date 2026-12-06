@@ -103,10 +103,10 @@ internal object MiniLayout {
     }
 
     /** The window's place on the desktop, or null before it has one. */
-    fun bounds(s: MiniState, margin: Float): Area? {
+    fun bounds(s: MiniState, margin: Float, searchOpen: Boolean = false): Area? {
         val x = s.x ?: return null
         val y = s.y ?: return null
-        val (w, h) = window(s, margin)
+        val (w, h) = window(s, margin, searchOpen)
         return Area(x, y, w, h)
     }
 
@@ -133,10 +133,10 @@ internal object MiniLayout {
      * it overlaps none, as after a monitor was unplugged); in the main screen's bottom-right
      * corner the first time. [screens] are the screens' work areas, the main one first.
      */
-    fun placed(s: MiniState, screens: List<Area>, margin: Float): MiniState {
+    fun placed(s: MiniState, screens: List<Area>, margin: Float, searchOpen: Boolean = false): MiniState {
         val main = screens.firstOrNull() ?: return s
-        val (w, h) = window(s, margin)
-        val at = bounds(s, margin) ?: return s.copy(x = main.right - EDGE - w + margin, y = main.bottom - EDGE - h + margin)
+        val (w, h) = window(s, margin, searchOpen)
+        val at = bounds(s, margin, searchOpen) ?: return s.copy(x = main.right - EDGE - w + margin, y = main.bottom - EDGE - h + margin)
         val screen = screens.maxByOrNull { it.overlap(at) }?.takeIf { it.overlap(at) > 0f } ?: main
         return s.copy(x = clamp(at.x, screen.x, screen.right - w), y = clamp(at.y, screen.y, screen.bottom - h))
     }
@@ -145,14 +145,14 @@ internal object MiniLayout {
      * The other shape, its corner nearest the screen's edge kept where it was (so a player
      * parked bottom-right grows up and to the left), then kept on the screen.
      */
-    fun toggled(s: MiniState, screens: List<Area>, margin: Float): MiniState {
+    fun toggled(s: MiniState, screens: List<Area>, margin: Float, searchOpen: Boolean = false): MiniState {
         val next = s.copy(mode = if (s.mode == MiniMode.COMPACT) MiniMode.ARTWORK else MiniMode.COMPACT)
-        val before = bounds(s, margin) ?: return placed(next, screens, margin)
-        val (w, h) = window(next, margin)
+        val before = bounds(s, margin, searchOpen) ?: return placed(next, screens, margin, searchOpen)
+        val (w, h) = window(next, margin, searchOpen)
         val screen = screens.maxByOrNull { it.overlap(before) }
         val right = screen != null && before.x + before.width / 2 > screen.x + screen.width / 2
         val bottom = screen != null && before.y + before.height / 2 > screen.y + screen.height / 2
-        return placed(next.copy(x = if (right) before.right - w else before.x, y = if (bottom) before.bottom - h else before.y), screens, margin)
+        return placed(next.copy(x = if (right) before.right - w else before.x, y = if (bottom) before.bottom - h else before.y), screens, margin, searchOpen)
     }
 
     /** [v] between [lo] and [hi]; [lo] when the window is bigger than the room. */
@@ -212,6 +212,8 @@ internal object MiniWindow {
 
     private val _searchOpen = MutableStateFlow(false)
     val searchOpen: StateFlow<Boolean> = _searchOpen.asStateFlow()
+    /** Saved y-coordinate before moving up to make room for the compact search drawer. */
+    private var preSearchY: Float? = null
 
     private val _state by lazy { MutableStateFlow(prefs.load()) }
     val state: StateFlow<MiniState> get() = _state.asStateFlow()
@@ -243,13 +245,35 @@ internal object MiniWindow {
     }
 
     fun close() {
-        _searchOpen.value = false
+        closeSearch()
         _open.value = false
     }
 
-    fun toggleSearch() { _searchOpen.value = !_searchOpen.value }
+    fun toggleSearch() {
+        if (_searchOpen.value) closeSearch() else openSearch()
+    }
 
-    fun closeSearch() { _searchOpen.value = false }
+    private fun openSearch() {
+        if (_searchOpen.value) return
+        val before = _state.value
+        preSearchY = before.y
+        _searchOpen.value = true
+        if (before.mode == MiniMode.COMPACT) {
+            // Move up if the drawer would extend past the bottom of the screen.
+            _state.value = MiniLayout.placed(before, screens(), margin.value, searchOpen = true)
+        }
+    }
+
+    fun closeSearch() {
+        if (!_searchOpen.value) return
+        _searchOpen.value = false
+        val restoreY = preSearchY
+        preSearchY = null
+        val cur = _state.value
+        if (restoreY != null && cur.mode == MiniMode.COMPACT) {
+            _state.value = MiniLayout.placed(cur.copy(y = restoreY), screens(), margin.value, searchOpen = false)
+        }
+    }
 
     fun toggle() = if (_open.value) close() else show()
 
@@ -261,7 +285,15 @@ internal object MiniWindow {
 
     fun togglePin() = update { it.copy(pinned = !it.pinned) }
 
-    fun toggleMode() = update { MiniLayout.toggled(it, screens(), margin.value) }
+    fun toggleMode() {
+        preSearchY = null
+        update { MiniLayout.toggled(it, screens(), margin.value, searchOpen = _searchOpen.value) }
+    }
+
+    fun onDragged(x: Float, y: Float) {
+        preSearchY = null
+        update { it.copy(x = x, y = y) }
+    }
 
     /** Changes the state; saved unless [save] is false (while a drag is still going). */
     fun update(save: Boolean = true, change: (MiniState) -> MiniState) {
@@ -400,12 +432,12 @@ internal fun MiniPlayerWindow(appShown: Boolean, keepsRunning: Boolean, showApp:
                 close = close,
                 drag = Modifier.miniMove({ window }, MiniWindow::toggleMode) {
                     val at = window.location
-                    MiniWindow.update { it.copy(x = at.x.toFloat(), y = at.y.toFloat()) }
+                    MiniWindow.onDragged(at.x.toFloat(), at.y.toFloat())
                 },
                 resize = { cursor ->
                     Modifier.miniResize(
                         { dx, dy, from -> MiniWindow.update(save = false) { MiniLayout.resized(from, dx, dy) } },
-                        { MiniWindow.update { MiniLayout.placed(it, MiniWindow.screens(), MiniWindow.margin.value) } },
+                        { MiniWindow.update { MiniLayout.placed(it, MiniWindow.screens(), MiniWindow.margin.value, searchOpen = MiniWindow.searchOpen.value) } },
                         cursor,
                     )
                 },

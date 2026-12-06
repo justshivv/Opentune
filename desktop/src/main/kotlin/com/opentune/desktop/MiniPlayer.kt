@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import com.opentune.data.model.Song
 import com.opentune.ui.components.FocusRing
 import java.awt.Cursor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -185,6 +186,7 @@ internal fun MiniPlayer(
     // The extras fade and settle in quickly, ease-out; at once with smooth motion off.
     val extras by animateFloatAsState(if (active) 1f else 0f, tween(if (still) 0 else 180, easing = Motion.Emphasized), label = "mini extras")
     val edge = if (mode == MiniMode.ARTWORK) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.12f else 0.10f)
+    var searchQuery by remember { mutableStateOf("") }
     Box(
         modifier.fillMaxSize()
             .then(if (seeThrough) Modifier.shadow(8.dp, shape, ambientColor = Color.Black.copy(alpha = 0.32f), spotColor = Color.Black.copy(alpha = 0.42f)) else Modifier)
@@ -197,8 +199,8 @@ internal fun MiniPlayer(
             .onFocusChanged { focusInside = it.hasFocus },
     ) {
         when (mode) {
-            MiniMode.COMPACT -> MiniCompact(info, pinned, actions, active, extras, still, searchOpen, onCloseSearch)
-            MiniMode.ARTWORK -> MiniArtwork(info, pinned, actions, active, extras, still, searchOpen, onCloseSearch)
+            MiniMode.COMPACT -> MiniCompact(info, pinned, actions, active, extras, still, searchOpen, searchQuery, { searchQuery = it }, onCloseSearch)
+            MiniMode.ARTWORK -> MiniArtwork(info, pinned, actions, active, extras, still, searchOpen, searchQuery, { searchQuery = it }, onCloseSearch)
         }
     }
 }
@@ -213,6 +215,8 @@ private fun MiniCompact(
     extras: Float,
     still: Boolean,
     searchOpen: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
     onCloseSearch: () -> Unit,
 ) {
     val song = info.song
@@ -242,7 +246,7 @@ private fun MiniCompact(
                                 scaleX = s; scaleY = s
                                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                             },
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(1.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             val idle = ChromeInk.idle()
@@ -273,7 +277,12 @@ private fun MiniCompact(
         }
         if (searchOpen) {
             HorizontalDivider(color = ink.copy(alpha = 0.10f))
-            MiniSearchPanel(onClose = onCloseSearch, modifier = Modifier.weight(1f).fillMaxWidth())
+            MiniSearchPanel(
+                query = searchQuery,
+                onQueryChange = onSearchQueryChange,
+                onClose = onCloseSearch,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
         }
     }
 }
@@ -288,6 +297,8 @@ private fun MiniArtwork(
     extras: Float,
     still: Boolean,
     searchOpen: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
     onCloseSearch: () -> Unit,
 ) {
     val song = info.song
@@ -350,8 +361,10 @@ private fun MiniArtwork(
         Box(Modifier.align(Alignment.BottomEnd).size(16.dp).then(actions.resize(Cursor.SE_RESIZE_CURSOR)))
         if (searchOpen) {
             MiniSearchPanel(
+                query = searchQuery,
+                onQueryChange = onSearchQueryChange,
                 onClose = onCloseSearch,
-                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)),
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
             )
         }
     }
@@ -422,8 +435,8 @@ private fun MiniButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     small: Boolean = false,
-    size: Dp = if (small) 26.dp else 32.dp,
-    iconSize: Dp = if (small) 16.dp else 20.dp,
+    size: Dp = if (small) 22.dp else 32.dp,
+    iconSize: Dp = if (small) 14.5.dp else 20.dp,
 ) {
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
@@ -582,33 +595,34 @@ private val LINE_HIT = 12.dp
 private const val MINI_FILL_ALPHA = 0.9f
 
 /**
- * Plays [song] immediately without wiping the rest of the current queue: inserts it right after
- * the current track and advances to it (or starts a new queue if nothing is queued).
+ * Plays [song] the same way the main window's search does ([ChromeSearch]): toggles if it's
+ * already the current track, otherwise starts radio from it.
  */
-private fun playKeepingQueue(song: Song) {
-    if (Player.queue.value.isEmpty() || Player.index.value !in Player.queue.value.indices) {
-        Player.playAll(listOf(song), 0)
-    } else {
-        Player.playNext(listOf(song))
-        Player.next()
-    }
+private fun playFromMiniSearch(song: Song) {
+    if (Player.current?.videoId == song.videoId) Player.toggle() else Player.startRadio(song)
 }
 
 /**
  * Instant search drawer inside the mini player: debounced YouTube Music search with one-click
- * play (preserving the rest of the queue) and a Play Next button on each result.
+ * play (matching the main window's search) and a Play Next button on each result.
  */
 @Composable
-private fun MiniSearchPanel(onClose: () -> Unit, modifier: Modifier = Modifier) {
+private fun MiniSearchPanel(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
     val ink = MaterialTheme.colorScheme.onSurface
     val soft = ChromeInk.secondary()
     val wash = ink.copy(alpha = 0.09f)
 
-    var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var resultsQuery by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -617,19 +631,25 @@ private fun MiniSearchPanel(onClose: () -> Unit, modifier: Modifier = Modifier) 
 
     LaunchedEffect(query) {
         val q = query.trim()
-        if (q.length < 2) {
+        if (q != resultsQuery) {
             results = emptyList()
+            resultsQuery = ""
+        }
+        if (q.length < 2) {
             error = null
             searching = false
             return@LaunchedEffect
         }
-        delay(300)
         searching = true
         error = null
+        delay(300)
         try {
             val found = withContext(Dispatchers.IO) { Pages.search(q).take(8) }
             results = found
+            resultsQuery = q
             if (found.isEmpty()) error = "No results"
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Throwable) {
             error = "Search failed"
         } finally {
@@ -638,35 +658,50 @@ private fun MiniSearchPanel(onClose: () -> Unit, modifier: Modifier = Modifier) 
     }
 
     fun submitFirst() {
-        val first = results.firstOrNull()
-        if (first != null) {
-            playKeepingQueue(first)
+        val q = query.trim()
+        if (q.isEmpty() || submitting) return
+        if (resultsQuery == q) {
+            val first = results.firstOrNull() ?: return
+            playFromMiniSearch(first)
             onClose()
             return
         }
-        val q = query.trim()
-        if (q.isEmpty()) return
+        submitting = true
         scope.launch {
             searching = true
             error = null
             try {
                 val found = withContext(Dispatchers.IO) { Pages.search(q).take(8) }
                 results = found
+                resultsQuery = q
                 if (found.isNotEmpty()) {
-                    playKeepingQueue(found.first())
+                    playFromMiniSearch(found.first())
                     onClose()
                 } else {
                     error = "No results"
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 error = "Search failed"
             } finally {
                 searching = false
+                submitting = false
             }
         }
     }
 
-    Column(modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+    // Consume all pointer presses/drags so controls underneath (especially in ARTWORK mode) never fire through the panel.
+    Column(
+        modifier
+            .pointerInput(Unit) {
+                detectTapGestures { }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures { change, _ -> change.consume() }
+            }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -683,7 +718,7 @@ private fun MiniSearchPanel(onClose: () -> Unit, modifier: Modifier = Modifier) 
                 }
                 BasicTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = onQueryChange,
                     singleLine = true,
                     textStyle = webType(13f, 17f).copy(color = ink),
                     cursorBrush = SolidColor(keyColour()),
@@ -706,7 +741,7 @@ private fun MiniSearchPanel(onClose: () -> Unit, modifier: Modifier = Modifier) 
             if (searching) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = keyColour())
             } else if (query.isNotEmpty()) {
-                MiniButton(Glyph.Close, "Clear search", { query = "" }, soft, wash, small = true)
+                MiniButton(Glyph.Close, "Clear search", { onQueryChange("") }, soft, wash, small = true)
             } else {
                 MiniButton(Glyph.Close, "Close search", onClose, soft, wash, small = true)
             }
@@ -736,7 +771,7 @@ private fun MiniSearchPanel(onClose: () -> Unit, modifier: Modifier = Modifier) 
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
-                                    playKeepingQueue(item)
+                                    playFromMiniSearch(item)
                                     onClose()
                                 }
                                 .padding(horizontal = 6.dp, vertical = 5.dp),
