@@ -495,7 +495,7 @@ object Player {
      * A YouTube song plays its Opus stream, YouTube's best; if that fails, its AAC one.
      */
     private fun startBase(song: Song, gen: Int, atMs: Long = 0, kind: Streams.Kind = Streams.Kind.OPUS) {
-        val address = addressOf(song.videoId, kind) ?: return fail(song, gen)
+        val address = addressOf(song.videoId, kind) ?: return fail(song, gen, atMs)
         val late = Late<FfmpegEngine>()
         val e = FfmpegEngine(
             address, startAtMs = { atMs }, autoplay = wanted,
@@ -520,7 +520,7 @@ object Player {
                     startBase(song, gen, at, Streams.Kind.AAC)
                 } else {
                     System.err.println("Player: ${song.videoId}: $message")
-                    fail(song, gen)
+                    fail(song, gen, at)
                 }
             },
         )
@@ -553,7 +553,11 @@ object Player {
         val v: T get() { made.await(); return value!! }
     }
 
-    private fun fail(song: Song, gen: Int) {
+    /**
+     * The song couldn't play. A YouTube one is searched for once on YouTube Music, and a match by
+     * title (and artist, when it has one) plays instead, on from [atMs]; with none, "Couldn't play".
+     */
+    private fun fail(song: Song, gen: Int, atMs: Long = 0) {
         val tryFallback = synchronized(gate) {
             if (gen != generation) return
             val can = isYouTubeId(song.videoId) && song.title.isNotBlank() && fallbackGen != gen
@@ -565,12 +569,16 @@ object Player {
                 val query = listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" ")
                 val candidates = runCatching { Pages.search(query) }.getOrDefault(emptyList())
                     .filter { it.videoId != song.videoId && isYouTubeId(it.videoId) }
-                val alt = candidates.firstOrNull {
-                    it.title.equals(song.title, ignoreCase = true) &&
-                        (song.artist.isBlank() || it.artist.contains(song.artist, ignoreCase = true) || song.artist.contains(it.artist, ignoreCase = true))
-                } ?: candidates.firstOrNull {
-                    it.title.contains(song.title, ignoreCase = true) || song.title.contains(it.title, ignoreCase = true)
-                } ?: candidates.firstOrNull()
+                    // Only the same song: by the same artist, when it names one. Another song (or someone's cover) never plays in its place.
+                    .filter {
+                        song.artist.isBlank() || (it.artist.isNotBlank() &&
+                            (it.artist.contains(song.artist, ignoreCase = true) || song.artist.contains(it.artist, ignoreCase = true)))
+                    }
+                val alt = candidates.firstOrNull { it.title.equals(song.title, ignoreCase = true) }
+                    ?: candidates.firstOrNull {
+                        it.title.isNotBlank() &&
+                            (it.title.contains(song.title, ignoreCase = true) || song.title.contains(it.title, ignoreCase = true))
+                    }
 
                 if (alt != null && synchronized(gate) { gen == generation }) {
                     System.err.println("Player: ${song.videoId} unavailable, retrying with fallback ${alt.videoId} (${alt.title})")
@@ -584,7 +592,7 @@ object Player {
                     if (idx in q.indices && q[idx].videoId == song.videoId) {
                         _queue.value = q.toMutableList().apply { this[idx] = resolved }
                     }
-                    startBase(resolved, gen)
+                    startBase(resolved, gen, atMs)
                     return@launch
                 }
                 if (synchronized(gate) { gen == generation }) {

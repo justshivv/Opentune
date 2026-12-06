@@ -95,9 +95,11 @@ internal class FfmpegEngine(
             duration = (g.lengthInTime / 1000).coerceAtLeast(0)
             onReady(duration)
             filter = effects()
-            val first = startAtMs().takeIf { it > 500 }
-            if (first != null) {
-                runCatching { g.setAudioTimestamp(first * 1000) }.onFailure { System.err.println("FFmpeg: initial seek to ${first}ms failed: ${it.message}") }
+            // A start part-way in that the stream won't seek to plays from the top instead, and counts from there.
+            val first = startAtMs().takeIf { it > 500 }?.takeIf { ms ->
+                runCatching { g.setAudioTimestamp(ms * 1000) }
+                    .onFailure { System.err.println("FFmpeg: initial seek to ${ms}ms failed: ${it.message}") }
+                    .isSuccess
             }
             var at = msToFrame(first ?: 0)
             var emitting = false
