@@ -695,7 +695,10 @@ async function advance(auto: boolean): Promise<void> {
   }
   let plan = planNext(auto);
   if (!plan && usePlayer.getState().autoplay) {
+    const token = loadToken;
     await refillAutoplay(true);
+    // Another song was started while the radio loaded: that one plays, nothing moves on from it.
+    if (token !== loadToken) return;
     plan = planNext(auto);
   }
   if (!plan) {
@@ -737,29 +740,43 @@ function afterTrackStarted() {
  * station arriving in one burst once the queue has run dry.
  */
 const MAX_QUEUED_AUTOPLAY = 10;
-let refilling: Promise<void> | null = null;
+/** The radio being loaded, and the track it is for. */
+let refilling: { seed: string; done: Promise<void> } | null = null;
 /** The track the last top-up was seeded from, so one track isn't asked about twice. */
 let autoplaySeed: string | null = null;
 /** Seeds that gave nothing new, so the same empty radio isn't asked for again. */
 const exhaustedSeeds = new Set<string>();
+
+const queuedAutoplay = (queue: readonly QueueEntry[], index: number) => queue.slice(index + 1).filter((e) => e.tier === 'autoplay').length;
 
 function refillAutoplay(force = false): Promise<void> {
   const { autoplay, repeat, queue, index } = usePlayer.getState();
   if (!autoplay || repeat !== 'off' || index < 0) return Promise.resolve();
   // A guest plays the host's queue; the host's AutoPlay fills it for everyone.
   if (partyHooks?.inParty()) return Promise.resolve();
-  const needed = MAX_QUEUED_AUTOPLAY - queue.slice(index + 1).filter((e) => e.tier === 'autoplay').length;
-  if (needed <= 0) return Promise.resolve();
+  if (MAX_QUEUED_AUTOPLAY - queuedAutoplay(queue, index) <= 0) return Promise.resolve();
   // Seeded from the playing track (loadAutoplayForCurrentTrack), not the queue's tail.
   const seed = queue[index]?.track;
   if (!seed || exhaustedSeeds.has(seed.videoId)) return Promise.resolve();
+  if (refilling?.seed === seed.videoId) return refilling.done;
   if (!force && autoplaySeed === seed.videoId) return Promise.resolve();
   autoplaySeed = seed.videoId;
-  refilling ??= (async () => {
+  // A radio still loading for an earlier track doesn't hold this one up: its answer is
+  // dropped when it comes (the track moved on), and this track asks for its own now.
+  const run = { seed: seed.videoId, done: Promise.resolve() };
+  run.done = (async () => {
     try {
       const { fetchRadio } = await import('@/data/music/api');
       const candidates = await fetchRadio(seed.videoId);
       const current = usePlayer.getState();
+      // Still on the same track? One that moved on has its own top-up.
+      if (current.queue[current.index]?.track.videoId !== seed.videoId || !current.autoplay || current.repeat !== 'off' || partyHooks?.inParty()) {
+        if (autoplaySeed === seed.videoId) autoplaySeed = null;
+        return;
+      }
+      // Counted on the queue as it is now: it may have changed while the radio loaded.
+      const needed = MAX_QUEUED_AUTOPLAY - queuedAutoplay(current.queue, current.index);
+      if (needed <= 0) return;
       const extra = extendStation(
         current.queue.map((e) => e.track),
         candidates,
@@ -770,21 +787,17 @@ function refillAutoplay(force = false): Promise<void> {
         return;
       }
       const source: QueueSource = { title: `${seed.title} Radio`, type: 'radio', id: `RDAMVM${seed.videoId}` };
-      // Still on the same track? One that moved on gets its own top-up.
-      if (current.queue[current.index]?.track.videoId !== seed.videoId || !current.autoplay) {
-        autoplaySeed = null;
-        return;
-      }
       usePlayer.setState({ queue: [...current.queue, ...extra.map((t) => asEntry(t, 'autoplay', source))] });
       trackLog.i(`AutoPlay added ${extra.length} tracks from ${seed.title}'s radio`, seed.videoId);
     } catch (error) {
       trackLog.w(`AutoPlay couldn't load the radio: ${String(error)}`, seed.videoId);
-      autoplaySeed = null;
+      if (autoplaySeed === seed.videoId) autoplaySeed = null;
     } finally {
-      refilling = null;
+      if (refilling === run) refilling = null;
     }
   })();
-  return refilling;
+  refilling = run;
+  return run.done;
 }
 
 // ---- Crossfade ----------------------------------------------------------------------
@@ -832,16 +845,33 @@ function maybeCrossfade() {
   applyVolumes();
   trackLog.i(`crossfading into the next track over ${Math.round(remaining)}s`, entry.track.videoId);
 
+  /** The fade is given up: whatever comes next then starts when this one ends (or fades in, if there is still time). */
+  const giveUp = () => {
+    fade = null;
+    back.gain = 1;
+    void back.engine.stop().catch(() => {});
+    applyVolumes();
+    // If the track in front already ended while this loaded, move on now.
+    if (front.audio.ended) void advance(true);
+  };
+
   back.engine
     .load(entry.track.videoId, { autoplay: true, hint: searchHintOf(entry.track) })
     .then((track) => {
       if (!fade || fade.token !== token || !decks) return;
+      // The queue may have changed while the track loaded (a song queued or removed, shuffle,
+      // AutoPlay's top-up): fade only into what still comes next, in the queue as it is now.
+      const now = planNext(true);
+      if (now?.kind !== 'index' || now.queue[now.index]?.entryId !== entry.entryId) {
+        trackLog.i('the queue changed while the next track loaded; not fading into it', entry.track.videoId);
+        return giveUp();
+      }
       fade.pending = false;
       const from = front;
       const to = back;
       // The new track is the one playing now, as far as everything else knows.
       active = 1 - active;
-      usePlayer.setState((s) => ({ queue: plan.queue, index: plan.index, deck: s.deck + 1, status: 'playing' }));
+      usePlayer.setState((s) => ({ queue: now.queue, index: now.index, deck: s.deck + 1, status: 'playing' }));
       setLoudness(to, track);
       applyTrack(track, entry.track);
       afterTrackStarted();
@@ -869,12 +899,7 @@ function maybeCrossfade() {
     .catch((error: unknown) => {
       if (!fade || fade.token !== token) return;
       trackLog.w(`crossfade load failed: ${String(error)}; the next track starts when this one ends`, entry.track.videoId);
-      fade = null;
-      back.gain = 1;
-      void back.engine.stop().catch(() => {});
-      applyVolumes();
-      // If the track in front already ended while this loaded, move on now.
-      if (front.audio.ended) void advance(true);
+      giveUp();
     });
 }
 

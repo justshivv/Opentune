@@ -118,7 +118,9 @@ export default function LibraryPage() {
           <TrackList
             tracks={tracks}
             variant="playlist"
-            source={source}
+            // A song from the history starts its own radio: the songs around it have nothing to do with it.
+            // Play and Shuffle above still play the history as a list.
+            source={section === 'recent' ? undefined : source}
             onNearEnd={
               library.hasNextPage && !library.isFetchingNextPage && !library.isFetchNextPageError
                 ? () => void library.fetchNextPage()
