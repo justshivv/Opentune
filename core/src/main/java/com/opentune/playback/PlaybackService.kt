@@ -829,6 +829,7 @@ class PlaybackService : MediaLibraryService() {
             BitPerfectUsb.init(am)
             com.opentune.playback.nativeout.UsbDirect.init(this)
             am.registerAudioDeviceCallback(deviceCallback, null)
+            am.registerAudioPlaybackCallback(otherAudioCallback, null)
         }
         scope.launch {
             AppSettings.playback.map { it.preferUsbDac }.distinctUntilChanged().collect { applyPreferredDevice() }
@@ -1313,6 +1314,8 @@ class PlaybackService : MediaLibraryService() {
         loudnessEnhancer?.release()
         loudnessEnhancer = null
         audioManager?.unregisterAudioDeviceCallback(deviceCallback)
+        audioManager?.unregisterAudioPlaybackCallback(otherAudioCallback)
+        resumeCheck?.cancel()
         runCatching { unregisterReceiver(volumeReceiver) }
         networkCallback?.let { cb -> runCatching { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } }
         networkCallback = null
@@ -1542,6 +1545,12 @@ class PlaybackService : MediaLibraryService() {
         if (pageSize <= 0 || pageSize == Int.MAX_VALUE) this else drop(page * pageSize).take(pageSize)
 
     private val playerListener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Another app took the sound for good (a Reel, a Short): remembered, to play on when it's done.
+            // Any other change (a pause or play by hand, the song's end) forgets it.
+            pausedForOthersAt = if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) SystemClock.elapsedRealtime() else 0L
+        }
+
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
                 for (i in 0 until player.mediaItemCount) sessionIds += player.getMediaItemAt(i).mediaId
@@ -3242,6 +3251,49 @@ class PlaybackService : MediaLibraryService() {
         Log.i(TAG, "Output device connected; resuming")
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
         player.play()
+    }
+
+    // ---- Playing again after other apps ----------------------------------------
+
+    /** When another app's audio paused playback for good (elapsed realtime), or 0 (see [ResumeAfterOthers]). */
+    private var pausedForOthersAt = 0L
+    private var resumeCheck: Job? = null
+
+    /** Told whenever any app's players start, pause or stop; each change starts the quiet period afresh. */
+    private val otherAudioCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<android.media.AudioPlaybackConfiguration>?) {
+            if (pausedForOthersAt == 0L) return
+            resumeCheck?.cancel()
+            resumeCheck = scope.launch {
+                delay(ResumeAfterOthers.QUIET_MS)
+                resumeAfterOthers()
+            }
+        }
+    }
+
+    private fun resumeAfterOthers() {
+        val player = mediaSession?.player ?: return
+        val am = audioManager ?: return
+        val decision = ResumeAfterOthers.decide(
+            enabled = AppSettings.playback.value.resumeAfterOtherApps,
+            pausedAt = pausedForOthersAt,
+            now = SystemClock.elapsedRealtime(),
+            playing = player.playWhenReady,
+            // Paused, this app plays nothing itself: any music playing is another app's.
+            otherAudioPlaying = am.isMusicActive,
+            inCall = am.mode != AudioManager.MODE_NORMAL,
+        )
+        when (decision) {
+            ResumeAfterOthers.Decision.WAIT -> Unit
+            ResumeAfterOthers.Decision.FORGET -> pausedForOthersAt = 0L
+            ResumeAfterOthers.Decision.RESUME -> {
+                pausedForOthersAt = 0L
+                if (player.mediaItemCount == 0) return
+                Log.i(TAG, "The other app's sound stopped; resuming")
+                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                player.play()
+            }
+        }
     }
 
     /** Bumped when the volume keys move, so the bit-perfect software volume follows. */

@@ -2205,6 +2205,8 @@
 "Resolving audio…": "Menyiapkan audio…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "Dibatasi: jika pemutaran berhenti di latar belakang, atur NepTune ke Tanpa batas",
 "Resume when headphones connect": "Lanjutkan saat headphone terhubung",
+"Resume after other apps": "Lanjutkan setelah aplikasi lain",
+"Plays again when a video or another app stops using the sound": "Memutar lagi saat video atau aplikasi lain berhenti memakai suara",
 "Retry": "Coba lagi",
 "Retry Apple": "Coba Apple lagi",
 "Retry MusicBrainz": "Coba MusicBrainz lagi",

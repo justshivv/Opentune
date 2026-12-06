@@ -2155,6 +2155,8 @@
 "Resolving audio…": "Se pregătește sunetul…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "Restricționat: dacă redarea se oprește în fundal, setează NepTune la Nerestricționat",
 "Resume when headphones connect": "Reia la conectarea căștilor",
+"Resume after other apps": "Reia după alte aplicații",
+"Plays again when a video or another app stops using the sound": "Pornește din nou când un videoclip sau altă aplicație nu mai folosește sunetul",
 "Retry": "Reîncearcă",
 "Retry Apple": "Reîncearcă Apple",
 "Retry MusicBrainz": "Reîncearcă MusicBrainz",

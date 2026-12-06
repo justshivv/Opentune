@@ -2155,6 +2155,8 @@
 "Resolving audio…": "Ses hazırlanıyor…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "Kısıtlı: oynatma arka planda duruyorsa NepTune'u Kısıtlamasız olarak ayarlayın",
 "Resume when headphones connect": "Kulaklık bağlanınca devam et",
+"Resume after other apps": "Diğer uygulamalardan sonra devam et",
+"Plays again when a video or another app stops using the sound": "Bir video veya başka bir uygulama sesi kullanmayı bırakınca yeniden çalar",
 "Retry": "Tekrar dene",
 "Retry Apple": "Apple'ı tekrar dene",
 "Retry MusicBrainz": "MusicBrainz'i tekrar dene",

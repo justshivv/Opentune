@@ -2155,6 +2155,8 @@
 "Resolving audio…": "กำลังค้นหาเสียง…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "ถูกจำกัด: หากการเล่นหยุดในเบื้องหลัง ให้ตั้งค่า NepTune เป็นไม่จำกัด",
 "Resume when headphones connect": "เล่นต่อเมื่อเชื่อมต่อหูฟัง",
+"Resume after other apps": "เล่นต่อหลังแอปอื่น",
+"Plays again when a video or another app stops using the sound": "เล่นอีกครั้งเมื่อวิดีโอหรือแอปอื่นหยุดใช้เสียง",
 "Retry": "ลองอีกครั้ง",
 "Retry Apple": "ลอง Apple อีกครั้ง",
 "Retry MusicBrainz": "ลอง MusicBrainz อีกครั้ง",

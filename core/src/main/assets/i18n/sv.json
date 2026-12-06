@@ -2205,6 +2205,8 @@
 "Resolving audio…": "Hämtar ljud…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "Begränsad: om uppspelningen stoppar i bakgrunden, ställ in NepTune på Obegränsad",
 "Resume when headphones connect": "Återuppta när hörlurar ansluts",
+"Resume after other apps": "Fortsätt efter andra appar",
+"Plays again when a video or another app stops using the sound": "Spelar igen när en video eller en annan app slutar använda ljudet",
 "Retry": "Försök igen",
 "Retry Apple": "Försök med Apple igen",
 "Retry MusicBrainz": "Försök med MusicBrainz igen",

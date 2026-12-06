@@ -1338,6 +1338,9 @@ private fun settingsSections(
                 Entry("Resume when headphones connect", "bluetooth headset wired auto play resume connect car") {
                     ToggleRow("Resume when headphones connect", pb.resumeOnConnect, { v -> AppSettings.updatePlayback { it.copy(resumeOnConnect = v) } }, summary = "Resumes playing when headphones or Bluetooth connect", icon = com.opentune.ui.player.PlayerIcons.Headphones)
                 },
+                Entry("Resume after other apps", "resume reels shorts instagram tiktok video interrupted focus auto play again") {
+                    ToggleRow("Resume after other apps", pb.resumeAfterOtherApps, { v -> AppSettings.updatePlayback { it.copy(resumeAfterOtherApps = v) } }, summary = "Plays again when a video or another app stops using the sound", icon = ImageVector.vectorResource(AppIcons.PlayArrow))
+                },
                 Entry("Pause at zero volume", "mute volume down silent") {
                     ToggleRow("Pause at zero volume", pb.pauseAtZeroVolume, { v -> AppSettings.updatePlayback { it.copy(pauseAtZeroVolume = v) } }, summary = "Pauses at zero volume and resumes when it rises", icon = ImageVector.vectorResource(AppIcons.VolumeOff))
                 },

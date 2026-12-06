@@ -2205,6 +2205,8 @@
 "Resolving audio…": "Audio ophalen…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "Beperkt: als het afspelen op de achtergrond stopt, zet NepTune dan op Onbeperkt",
 "Resume when headphones connect": "Hervatten als een koptelefoon verbindt",
+"Resume after other apps": "Hervatten na andere apps",
+"Plays again when a video or another app stops using the sound": "Speelt verder wanneer een video of andere app het geluid niet meer gebruikt",
 "Retry": "Opnieuw proberen",
 "Retry Apple": "Apple opnieuw proberen",
 "Retry MusicBrainz": "MusicBrainz opnieuw proberen",

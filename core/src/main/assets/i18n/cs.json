@@ -2155,6 +2155,8 @@
 "Resolving audio…": "Zjišťuje se zvuk…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "Omezeno: pokud se přehrávání na pozadí zastavuje, nastavte NepTune na Bez omezení",
 "Resume when headphones connect": "Pokračovat po připojení sluchátek",
+"Resume after other apps": "Pokračovat po jiných aplikacích",
+"Plays again when a video or another app stops using the sound": "Znovu přehrává, když video nebo jiná aplikace přestane používat zvuk",
 "Retry": "Zkusit znovu",
 "Retry Apple": "Zkusit znovu Apple",
 "Retry MusicBrainz": "Zkusit znovu MusicBrainz",

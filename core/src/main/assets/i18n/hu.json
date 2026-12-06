@@ -2205,6 +2205,8 @@
 "Resolving audio…": "Hang feloldása…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "Korlátozott: ha a lejátszás leáll a háttérben, állítsd az NepTune-t Korlátlanra",
 "Resume when headphones connect": "Folytatás fejhallgató csatlakoztatásakor",
+"Resume after other apps": "Folytatás más alkalmazások után",
+"Plays again when a video or another app stops using the sound": "Újra lejátszik, amikor egy videó vagy másik alkalmazás már nem használja a hangot",
 "Retry": "Újra",
 "Retry Apple": "Apple újrapróbálása",
 "Retry MusicBrainz": "MusicBrainz újrapróbálása",

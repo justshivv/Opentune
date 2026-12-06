@@ -2190,6 +2190,8 @@
 "Resolving audio…": "Ustalanie źródła dźwięku…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "Ograniczone: jeśli odtwarzanie zatrzymuje się w tle, ustaw NepTune na Bez ograniczeń",
 "Resume when headphones connect": "Wznów po podłączeniu słuchawek",
+"Resume after other apps": "Wznów po innych aplikacjach",
+"Plays again when a video or another app stops using the sound": "Gra dalej, gdy film lub inna aplikacja przestanie używać dźwięku",
 "Retry": "Spróbuj ponownie",
 "Retry Apple": "Ponów Apple",
 "Retry MusicBrainz": "Ponów MusicBrainz",

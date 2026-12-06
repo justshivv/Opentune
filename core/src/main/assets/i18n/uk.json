@@ -2165,6 +2165,8 @@
 "Resolving audio…": "Отримання аудіо…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "Обмежено: якщо відтворення зупиняється у фоні, установіть для NepTune «Без обмежень»",
 "Resume when headphones connect": "Продовжувати, коли під’єднано навушники",
+"Resume after other apps": "Продовжувати після інших застосунків",
+"Plays again when a video or another app stops using the sound": "Знову вмикає музику, коли відео чи інший застосунок перестає використовувати звук",
 "Retry": "Повторити",
 "Retry Apple": "Повторити Apple",
 "Retry MusicBrainz": "Повторити MusicBrainz",

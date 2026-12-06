@@ -2205,6 +2205,8 @@
 "Resolving audio…": "音声を解決しています…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "制限あり：バックグラウンドで再生が止まる場合は、NepTune を「無制限」に設定してください",
 "Resume when headphones connect": "ヘッドホン接続時に再開",
+"Resume after other apps": "他のアプリの後に再開",
+"Plays again when a video or another app stops using the sound": "動画や他のアプリが音声を使い終えると再生を再開します",
 "Retry": "再試行",
 "Retry Apple": "Apple を再試行",
 "Retry MusicBrainz": "MusicBrainz を再試行",

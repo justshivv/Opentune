@@ -2205,6 +2205,8 @@
 "Resolving audio…": "Resolvendo o áudio…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "Restrito: se a reprodução parar em segundo plano, defina o NepTune como Irrestrito",
 "Resume when headphones connect": "Retomar quando os fones conectarem",
+"Resume after other apps": "Retomar após outros apps",
+"Plays again when a video or another app stops using the sound": "Volta a tocar quando um vídeo ou outro app para de usar o som",
 "Retry": "Tentar novamente",
 "Retry Apple": "Tentar Apple de novo",
 "Retry MusicBrainz": "Tentar MusicBrainz de novo",

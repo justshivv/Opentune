@@ -2205,6 +2205,8 @@
 "Resolving audio…": "ऑडियो तैयार हो रहा है…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "सीमित: अगर बैकग्राउंड में प्लेबैक रुक जाए, तो NepTune को बिना रोक-टोक पर सेट करें",
 "Resume when headphones connect": "हेडफ़ोन जुड़ने पर फिर से चलाएँ",
+"Resume after other apps": "दूसरे ऐप के बाद फिर से चलाएँ",
+"Plays again when a video or another app stops using the sound": "कोई वीडियो या दूसरा ऐप आवाज़ का उपयोग बंद करे तो फिर से बजाता है",
 "Retry": "दोबारा कोशिश करें",
 "Retry Apple": "Apple फिर से आज़माएँ",
 "Retry MusicBrainz": "MusicBrainz फिर से आज़माएँ",

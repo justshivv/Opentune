@@ -576,6 +576,8 @@ data class PlaybackSettings(
     val resumeOnConnect: Boolean = false,
     /** Pause when the media volume is turned all the way down, and resume when it comes back up. */
     val pauseAtZeroVolume: Boolean = false,
+    /** Play again when another app (a Reel, a Short) that took the sound stops (see ResumeAfterOthers). */
+    val resumeAfterOtherApps: Boolean = false,
     /** Skip the non-music parts of music videos, from SponsorBlock. */
     val sponsorBlock: Boolean = true,
     /** SponsorBlock categories to skip, by API name. */

@@ -2155,6 +2155,8 @@
 "Resolving audio…": "Đang xử lý âm thanh…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "Bị hạn chế: nếu nhạc dừng khi chạy nền, hãy đặt NepTune thành Không hạn chế",
 "Resume when headphones connect": "Tiếp tục phát khi kết nối tai nghe",
+"Resume after other apps": "Tiếp tục sau ứng dụng khác",
+"Plays again when a video or another app stops using the sound": "Phát lại khi video hoặc ứng dụng khác ngừng dùng âm thanh",
 "Retry": "Thử lại",
 "Retry Apple": "Thử lại Apple",
 "Retry MusicBrainz": "Thử lại MusicBrainz",

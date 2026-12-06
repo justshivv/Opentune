@@ -2190,6 +2190,8 @@
 "Resolving audio…": "正在解析音訊…",
 "Restricted: if playback stops in the background, set NepTune to Unrestricted": "受限制：如果在背景播放時中斷，請將 NepTune 設為「不受限制」",
 "Resume when headphones connect": "連接耳機時繼續播放",
+"Resume after other apps": "其他應用程式結束後繼續播放",
+"Plays again when a video or another app stops using the sound": "影片或其他應用程式不再使用聲音時繼續播放",
 "Retry": "重試",
 "Retry Apple": "重試 Apple",
 "Retry MusicBrainz": "重試 MusicBrainz",
