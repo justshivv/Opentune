@@ -119,7 +119,7 @@ private val Group.keywords: String get() = when (this) {
     Group.SOURCES -> "audio sources youtube jiosaavn lossless add-ons addons flac manifest source quality nep tune bridge"
     Group.SOUND -> "equalizer eq preset bands bass treble preamp balance sound"
     Group.LYRICS -> "lyrics word-by-word synced karaoke sources lrclib lrc kugou netease musixmatch better lyrics simpmusic paxsenix youtube captions"
-    Group.ACCOUNTS -> "accounts integrations youtube music sign in sign out google discord rich presence application id listen button " +
+    Group.ACCOUNTS -> "accounts integrations connect devices handoff phone pair youtube music sign in sign out google discord rich presence application id listen button " +
         "lead with the song last.fm lastfm scrobble scrobbling api key shared secret"
     Group.SERVER -> "your music server subsonic navidrome gonic airsonic address user password connect disconnect"
     Group.ABOUT -> "about version updates check for updates saved sign-ins keyring vault usage source code github community discord " +
@@ -808,6 +808,89 @@ private fun ConnectedRows() {
         )
         FieldRow("API key", key, { key = it }, inset = ICON_INSET)
         FieldRow("Shared secret", secret, { secret = it }, secret = true, inset = ICON_INSET)
+    }
+    ConnectRows()
+}
+
+@Composable
+private fun ConnectRows() {
+    val enabled by DesktopConnect.enabled.collectAsState()
+    val group by DesktopConnect.group.collectAsState()
+    val view by DesktopConnect.view.collectAsState()
+    val lastNotice by DesktopConnect.lastNotice.collectAsState()
+    var linkInput by remember { mutableStateOf("") }
+    var linkError by remember { mutableStateOf<String?>(null) }
+    var copied by remember { mutableStateOf(false) }
+
+    val statusText = when {
+        group == null -> "Not paired"
+        !enabled -> "Off"
+        view == null -> "Connecting…"
+        view!!.relays == 0 -> "Connecting to relays…"
+        view!!.devices.isEmpty() -> "Ready · ${view!!.relays} relays"
+        else -> "${view!!.devices.size} device(s) online"
+    }
+
+    IntegrationRow(
+        "Connect",
+        statusText,
+        tile = { IconTile(Glyph.Link, Color(0xFF3478F6)) },
+        detail = "Pair with your phone or web player over encrypted Nostr relays to hand off playback, Play Next, or Add to Queue.",
+        modifier = Modifier.hairline(ICON_INSET),
+    ) {
+        if (group != null) {
+            Switch(enabled, DesktopConnect::setEnabled)
+        }
+    }
+
+    if (group == null) {
+        FieldRow("Pair link or secret", linkInput, { linkInput = it; linkError = null }, secret = true, inset = ICON_INSET)
+        Row(
+            Modifier.fillMaxWidth().padding(start = ICON_INSET, end = TEXT_INSET, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            androidx.compose.material3.OutlinedButton(
+                onClick = {
+                    if (DesktopConnect.joinLink(linkInput)) {
+                        linkInput = ""
+                        linkError = null
+                    } else {
+                        linkError = "Invalid Connect link or secret."
+                    }
+                },
+                enabled = linkInput.isNotBlank(),
+            ) { Text("Pair") }
+            androidx.compose.material3.TextButton(onClick = { DesktopConnect.createGroup(); linkError = null }) { Text("Create new group") }
+        }
+        linkError?.let { NoteRow(it, colour = MaterialTheme.colorScheme.error, inset = ICON_INSET) }
+    } else {
+        val g = group!!
+        Row(
+            Modifier.fillMaxWidth().padding(start = ICON_INSET, end = TEXT_INSET, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.material3.OutlinedButton(onClick = {
+                runCatching {
+                    val sel = java.awt.datatransfer.StringSelection(g.appLink)
+                    java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(sel, null)
+                    copied = true
+                }
+            }) { Text(if (copied) "Link copied" else "Copy pairing link") }
+            androidx.compose.material3.TextButton(onClick = { DesktopConnect.leave(); copied = false }) { Text("Unpair") }
+        }
+        view?.devices?.forEach { device ->
+            SettingRow(
+                device.name,
+                detail = device.state?.track?.let { "${it.title} · ${it.artist}" } ?: device.form,
+                modifier = Modifier.hairline(ICON_INSET).padding(start = ICON_INSET - TEXT_INSET),
+            ) {
+                if (Player.current != null) {
+                    androidx.compose.material3.TextButton(onClick = { DesktopConnect.transferTo(device.id) }) { Text("Send playback") }
+                }
+            }
+        }
+        lastNotice?.let { NoteRow(it, inset = ICON_INSET) }
     }
 }
 

@@ -89,6 +89,10 @@ val sharedFromCore = listOf(
     "com/opentune/data/together/Messages.kt",
     "com/opentune/data/together/RoomSession.kt",
     "com/opentune/data/together/VoiceFrames.kt",
+    // Connect: encrypted device-to-device control and playback handoff over Nostr relays.
+    "com/opentune/data/connect/ConnectGroup.kt",
+    "com/opentune/data/connect/ConnectMessages.kt",
+    "com/opentune/data/connect/ConnectSession.kt",
     "com/opentune/data/radio/Radio.kt",
     // A song's comments from YouTube, read as the phone reads them.
     "com/opentune/data/comments/SongComments.kt",

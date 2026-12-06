@@ -195,6 +195,7 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                     t.join(target.code, t.savedName.ifBlank { com.opentune.data.account.AccountStore.account.value?.name.orEmpty() }.ifBlank { "Listener" })
                     go(Page(Tab.TOGETHER))
                 }
+                is DeepLinks.Target.Connect -> DesktopConnect.join(target.group)
             }
         }
     }
