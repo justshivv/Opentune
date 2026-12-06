@@ -29,9 +29,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import com.opentune.ui.theme.Text
@@ -43,6 +47,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +57,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -59,9 +66,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -79,7 +92,11 @@ import androidx.compose.ui.unit.dp
 import com.opentune.data.model.Song
 import com.opentune.ui.components.FocusRing
 import java.awt.Cursor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What the mini player shows: the song, whether it's playing, where it's got to. */
 internal data class MiniInfo(
@@ -126,6 +143,7 @@ internal fun rememberMiniInfo(): MiniInfo {
 internal class MiniActions(
     val toggleMode: () -> Unit = {},
     val togglePin: () -> Unit = {},
+    val toggleSearch: () -> Unit = {},
     val backToApp: () -> Unit = {},
     val close: () -> Unit = {},
     val drag: Modifier = Modifier,
@@ -151,6 +169,8 @@ internal fun MiniPlayer(
     seeThrough: Boolean,
     modifier: Modifier = Modifier,
     hover: Boolean? = null,
+    searchOpen: Boolean = false,
+    onCloseSearch: () -> Unit = {},
 ) {
     val still = stillMotion()
     val dark = darkTheme()
@@ -166,6 +186,7 @@ internal fun MiniPlayer(
     // The extras fade and settle in quickly, ease-out; at once with smooth motion off.
     val extras by animateFloatAsState(if (active) 1f else 0f, tween(if (still) 0 else 180, easing = Motion.Emphasized), label = "mini extras")
     val edge = if (mode == MiniMode.ARTWORK) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.12f else 0.10f)
+    var searchQuery by remember { mutableStateOf("") }
     Box(
         modifier.fillMaxSize()
             .then(if (seeThrough) Modifier.shadow(8.dp, shape, ambientColor = Color.Black.copy(alpha = 0.32f), spotColor = Color.Black.copy(alpha = 0.42f)) else Modifier)
@@ -178,74 +199,108 @@ internal fun MiniPlayer(
             .onFocusChanged { focusInside = it.hasFocus },
     ) {
         when (mode) {
-            MiniMode.COMPACT -> MiniCompact(info, pinned, actions, active, extras, still)
-            MiniMode.ARTWORK -> MiniArtwork(info, pinned, actions, active, extras, still)
+            MiniMode.COMPACT -> MiniCompact(info, pinned, actions, active, extras, still, searchOpen, searchQuery, { searchQuery = it }, onCloseSearch)
+            MiniMode.ARTWORK -> MiniArtwork(info, pinned, actions, active, extras, still, searchOpen, searchQuery, { searchQuery = it }, onCloseSearch)
         }
     }
 }
 
 /** The strip: the cover, the names over the extras, and the three transport buttons. */
 @Composable
-private fun MiniCompact(info: MiniInfo, pinned: Boolean, actions: MiniActions, active: Boolean, extras: Float, still: Boolean) {
+private fun MiniCompact(
+    info: MiniInfo,
+    pinned: Boolean,
+    actions: MiniActions,
+    active: Boolean,
+    extras: Float,
+    still: Boolean,
+    searchOpen: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
+) {
     val song = info.song
     val ink = MaterialTheme.colorScheme.onSurface
     val soft = ChromeInk.secondary()
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.matchParentSize().then(actions.drag))
-        Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 12.dp, bottom = 1.dp), verticalAlignment = Alignment.CenterVertically) {
-            MiniCover(song?.thumbnailUrl, COMPACT_COVER, "Show the artwork", actions.toggleMode)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                MiniTitle(song?.title?.ifBlank { null } ?: if (info.loading) "Loading…" else "Nothing playing", webType(14f, 18f, 600), ink, marquee = active && !still)
-                Box(Modifier.fillMaxWidth().height(EXTRAS_ROW), contentAlignment = Alignment.CenterStart) {
-                    val second = info.error ?: song?.artist?.ifBlank { null } ?: if (song == null) "Pick a song to play" else ""
-                    Text(
-                        second, maxLines = 1, overflow = TextOverflow.Ellipsis, style = webType(13f, 17f),
-                        color = if (info.error != null) MaterialTheme.colorScheme.error else soft,
-                        modifier = Modifier.graphicsLayer { alpha = 1f - extras; translationY = -4.dp.toPx() * extras },
-                    )
-                    // Always there, so the keyboard can reach them (focus brings them up); seen once active.
-                    Row(
-                        Modifier.graphicsLayer {
-                            alpha = extras
-                            translationY = 4.dp.toPx() * (1f - extras)
-                            val s = 0.96f + 0.04f * extras
-                            scaleX = s; scaleY = s
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                        },
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val idle = ChromeInk.idle()
-                        val wash = ink.copy(alpha = 0.09f)
-                        MiniLike(info, idle, wash, small = true)
-                        MiniVolume(info.volume, idle, wash, small = true)
-                        MiniPin(pinned, actions.togglePin, idle, wash, small = true)
-                        MiniButton(Glyph.External, "Back to NepTune", actions.backToApp, idle, wash, small = true)
-                        MiniButton(Glyph.Close, "Close the mini player", actions.close, idle, wash, small = true)
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxWidth().height(MiniLayout.COMPACT_HEIGHT.dp)) {
+            Box(Modifier.matchParentSize().then(actions.drag))
+            Row(Modifier.fillMaxSize().padding(start = 16.dp, end = 12.dp, bottom = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+                MiniCover(song?.thumbnailUrl, COMPACT_COVER, "Show the artwork", actions.toggleMode)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    MiniTitle(song?.title?.ifBlank { null } ?: if (info.loading) "Loading…" else "Nothing playing", webType(14f, 18f, 600), ink, marquee = active && !still)
+                    Box(Modifier.fillMaxWidth().height(EXTRAS_ROW), contentAlignment = Alignment.CenterStart) {
+                        val second = info.error ?: song?.artist?.ifBlank { null } ?: if (song == null) "Pick a song to play" else ""
+                        Text(
+                            second, maxLines = 1, overflow = TextOverflow.Ellipsis, style = webType(13f, 17f),
+                            color = if (info.error != null) MaterialTheme.colorScheme.error else soft,
+                            modifier = Modifier.graphicsLayer { alpha = 1f - extras; translationY = -4.dp.toPx() * extras },
+                        )
+                        // Always there, so the keyboard can reach them (focus brings them up); seen once active.
+                        Row(
+                            Modifier.graphicsLayer {
+                                alpha = extras
+                                translationY = 4.dp.toPx() * (1f - extras)
+                                val s = 0.96f + 0.04f * extras
+                                scaleX = s; scaleY = s
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                            },
+                            horizontalArrangement = Arrangement.spacedBy(1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val idle = ChromeInk.idle()
+                            val wash = ink.copy(alpha = 0.09f)
+                            MiniLike(info, idle, wash, small = true)
+                            MiniVolume(info.volume, idle, wash, small = true)
+                            MiniButton(Glyph.Search, if (searchOpen) "Close search" else "Search songs", actions.toggleSearch, if (searchOpen) keyColour() else idle, wash, small = true)
+                            MiniPin(pinned, actions.togglePin, idle, wash, small = true)
+                            MiniButton(Glyph.External, "Back to NepTune", actions.backToApp, idle, wash, small = true)
+                            MiniButton(Glyph.Close, "Close the mini player", actions.close, idle, wash, small = true)
+                        }
                     }
                 }
+                Spacer(Modifier.width(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val wash = ink.copy(alpha = 0.09f)
+                    MiniButton(Glyph.Previous, "Previous", Player::previous, ink, wash, enabled = song != null, size = 34.dp, iconSize = 22.dp)
+                    MiniPlay(info, fill = ink, glyph = MaterialTheme.colorScheme.surfaceContainer, size = 40.dp)
+                    MiniButton(Glyph.Next, "Next", Player::next, ink, wash, enabled = song != null, size = 34.dp, iconSize = 22.dp)
+                }
             }
-            Spacer(Modifier.width(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                val wash = ink.copy(alpha = 0.09f)
-                MiniButton(Glyph.Previous, "Previous", Player::previous, ink, wash, enabled = song != null, size = 34.dp, iconSize = 22.dp)
-                MiniPlay(info, fill = ink, glyph = MaterialTheme.colorScheme.surfaceContainer, size = 40.dp)
-                MiniButton(Glyph.Next, "Next", Player::next, ink, wash, enabled = song != null, size = 34.dp, iconSize = 22.dp)
-            }
+            MiniLine(
+                info, active, Modifier.align(Alignment.BottomStart).fillMaxWidth(),
+                track = ink.copy(alpha = 0.10f), played = ink.copy(alpha = 0.55f), playedActive = keyColour(),
+            )
+            // The right edge widens the strip.
+            Box(Modifier.align(Alignment.CenterEnd).width(5.dp).fillMaxHeight().padding(bottom = LINE_HIT).then(actions.resize(Cursor.E_RESIZE_CURSOR)))
         }
-        MiniLine(
-            info, active, Modifier.align(Alignment.BottomStart).fillMaxWidth(),
-            track = ink.copy(alpha = 0.10f), played = ink.copy(alpha = 0.55f), playedActive = keyColour(),
-        )
-        // The right edge widens the strip.
-        Box(Modifier.align(Alignment.CenterEnd).width(5.dp).fillMaxHeight().padding(bottom = LINE_HIT).then(actions.resize(Cursor.E_RESIZE_CURSOR)))
+        if (searchOpen) {
+            HorizontalDivider(color = ink.copy(alpha = 0.10f))
+            MiniSearchPanel(
+                query = searchQuery,
+                onQueryChange = onSearchQueryChange,
+                onClose = onCloseSearch,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        }
     }
 }
 
 /** The square: the cover filling it, and under the pointer the song and controls over dark fades top and foot. */
 @Composable
-private fun MiniArtwork(info: MiniInfo, pinned: Boolean, actions: MiniActions, active: Boolean, extras: Float, still: Boolean) {
+private fun MiniArtwork(
+    info: MiniInfo,
+    pinned: Boolean,
+    actions: MiniActions,
+    active: Boolean,
+    extras: Float,
+    still: Boolean,
+    searchOpen: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
+) {
     val song = info.song
     val white = Color.White
     val wash = white.copy(alpha = 0.16f)
@@ -271,6 +326,7 @@ private fun MiniArtwork(info: MiniInfo, pinned: Boolean, actions: MiniActions, a
         ) {
             MiniButton(Glyph.Shrink, "Compact player", actions.toggleMode, white, wash, small = true)
             Spacer(Modifier.weight(1f))
+            MiniButton(Glyph.Search, if (searchOpen) "Close search" else "Search songs", actions.toggleSearch, white, wash, small = true)
             MiniPin(pinned, actions.togglePin, white, wash, small = true, lit = white)
             MiniButton(Glyph.External, "Back to NepTune", actions.backToApp, white, wash, small = true)
             MiniButton(Glyph.Close, "Close the mini player", actions.close, white, wash, small = true)
@@ -303,6 +359,14 @@ private fun MiniArtwork(info: MiniInfo, pinned: Boolean, actions: MiniActions, a
         )
         // The bottom-right corner resizes the square.
         Box(Modifier.align(Alignment.BottomEnd).size(16.dp).then(actions.resize(Cursor.SE_RESIZE_CURSOR)))
+        if (searchOpen) {
+            MiniSearchPanel(
+                query = searchQuery,
+                onQueryChange = onSearchQueryChange,
+                onClose = onCloseSearch,
+                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
+            )
+        }
     }
 }
 
@@ -371,8 +435,8 @@ private fun MiniButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     small: Boolean = false,
-    size: Dp = if (small) 26.dp else 32.dp,
-    iconSize: Dp = if (small) 16.dp else 20.dp,
+    size: Dp = if (small) 22.dp else 32.dp,
+    iconSize: Dp = if (small) 14.5.dp else 20.dp,
 ) {
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
@@ -529,3 +593,213 @@ private val EXTRAS_ROW = 26.dp
 private val LINE_HIT = 12.dp
 /** How solid the card is over a see-through window: enough to read, a hint of what's behind. */
 private const val MINI_FILL_ALPHA = 0.9f
+
+/**
+ * Plays [song] the same way the main window's search does ([ChromeSearch]): toggles if it's
+ * already the current track, otherwise starts radio from it.
+ */
+private fun playFromMiniSearch(song: Song) {
+    if (Player.current?.videoId == song.videoId) Player.toggle() else Player.startRadio(song)
+}
+
+/**
+ * Instant search drawer inside the mini player: debounced YouTube Music search with one-click
+ * play (matching the main window's search) and a Play Next button on each result.
+ */
+@Composable
+private fun MiniSearchPanel(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+    val ink = MaterialTheme.colorScheme.onSurface
+    val soft = ChromeInk.secondary()
+    val wash = ink.copy(alpha = 0.09f)
+
+    var results by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var resultsQuery by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var submitting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q != resultsQuery) {
+            results = emptyList()
+            resultsQuery = ""
+        }
+        if (q.length < 2) {
+            error = null
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
+        error = null
+        delay(300)
+        try {
+            val found = withContext(Dispatchers.IO) { Pages.search(q).take(8) }
+            results = found
+            resultsQuery = q
+            if (found.isEmpty()) error = "No results"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            error = "Search failed"
+        } finally {
+            searching = false
+        }
+    }
+
+    fun submitFirst() {
+        val q = query.trim()
+        if (q.isEmpty() || submitting) return
+        if (resultsQuery == q) {
+            val first = results.firstOrNull() ?: return
+            playFromMiniSearch(first)
+            onClose()
+            return
+        }
+        submitting = true
+        scope.launch {
+            searching = true
+            error = null
+            try {
+                val found = withContext(Dispatchers.IO) { Pages.search(q).take(8) }
+                results = found
+                resultsQuery = q
+                if (found.isNotEmpty()) {
+                    playFromMiniSearch(found.first())
+                    onClose()
+                } else {
+                    error = "No results"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                error = "Search failed"
+            } finally {
+                searching = false
+                submitting = false
+            }
+        }
+    }
+
+    // Consume all pointer presses/drags so controls underneath (especially in ARTWORK mode) never fire through the panel.
+    Column(
+        modifier
+            .pointerInput(Unit) {
+                detectTapGestures { }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures { change, _ -> change.consume() }
+            }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(ink.copy(alpha = 0.07f))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Glyph.Search, null, tint = soft, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) {
+                    Text("Search songs…", style = webType(13f, 17f), color = soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = webType(13f, 17f).copy(color = ink),
+                    cursorBrush = SolidColor(keyColour()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.Enter) {
+                                submitFirst()
+                                true
+                            } else if (ev.type == KeyEventType.KeyDown && ev.key == Key.Escape) {
+                                onClose()
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                )
+            }
+            if (searching) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = keyColour())
+            } else if (query.isNotEmpty()) {
+                MiniButton(Glyph.Close, "Clear search", { onQueryChange("") }, soft, wash, small = true)
+            } else {
+                MiniButton(Glyph.Close, "Close search", onClose, soft, wash, small = true)
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        when {
+            error != null && results.isEmpty() -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(error!!, style = webType(12f, 16f), color = soft)
+                }
+            }
+            results.isEmpty() -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Type a song name and press Enter", style = webType(12f, 16f), color = soft)
+                }
+            }
+            else -> {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    itemsIndexed(results, key = { i, s -> "${s.videoId}-$i" }) { _, item ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    playFromMiniSearch(item)
+                                    onClose()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Artwork(item.thumbnailUrl, Modifier.size(30.dp), RoundedCornerShape(6.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.title, style = webType(12.5f, 16f, 500), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (item.artist.isNotBlank()) {
+                                    Text(item.artist, style = webType(11f, 14f), color = soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            MiniButton(
+                                Glyph.Queue,
+                                "Play next",
+                                {
+                                    Player.playNext(listOf(item))
+                                    onClose()
+                                },
+                                soft,
+                                wash,
+                                small = true,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

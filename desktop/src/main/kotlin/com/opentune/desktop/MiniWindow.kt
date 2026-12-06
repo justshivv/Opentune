@@ -81,6 +81,7 @@ internal data class MiniState(
 internal object MiniLayout {
     const val COMPACT_WIDTH = 360f
     const val COMPACT_HEIGHT = 96f
+    const val SEARCH_HEIGHT = 236f
     const val COMPACT_MIN = 300f
     const val COMPACT_MAX = 560f
     const val ARTWORK_SIDE = 300f
@@ -95,14 +96,17 @@ internal object MiniLayout {
         MiniMode.ARTWORK -> s.artworkSide.coerceIn(ARTWORK_MIN, ARTWORK_MAX).let { it to it }
     }
 
-    /** The window's width and height: the card and its margin. */
-    fun window(s: MiniState, margin: Float): Pair<Float, Float> = card(s).let { (w, h) -> w + 2 * margin to h + 2 * margin }
+    /** The window's width and height: the card and its margin, plus the search drawer when open in compact mode. */
+    fun window(s: MiniState, margin: Float, searchOpen: Boolean = false): Pair<Float, Float> = card(s).let { (w, h) ->
+        val extra = if (searchOpen && s.mode == MiniMode.COMPACT) SEARCH_HEIGHT else 0f
+        w + 2 * margin to h + extra + 2 * margin
+    }
 
     /** The window's place on the desktop, or null before it has one. */
-    fun bounds(s: MiniState, margin: Float): Area? {
+    fun bounds(s: MiniState, margin: Float, searchOpen: Boolean = false): Area? {
         val x = s.x ?: return null
         val y = s.y ?: return null
-        val (w, h) = window(s, margin)
+        val (w, h) = window(s, margin, searchOpen)
         return Area(x, y, w, h)
     }
 
@@ -129,10 +133,10 @@ internal object MiniLayout {
      * it overlaps none, as after a monitor was unplugged); in the main screen's bottom-right
      * corner the first time. [screens] are the screens' work areas, the main one first.
      */
-    fun placed(s: MiniState, screens: List<Area>, margin: Float): MiniState {
+    fun placed(s: MiniState, screens: List<Area>, margin: Float, searchOpen: Boolean = false): MiniState {
         val main = screens.firstOrNull() ?: return s
-        val (w, h) = window(s, margin)
-        val at = bounds(s, margin) ?: return s.copy(x = main.right - EDGE - w + margin, y = main.bottom - EDGE - h + margin)
+        val (w, h) = window(s, margin, searchOpen)
+        val at = bounds(s, margin, searchOpen) ?: return s.copy(x = main.right - EDGE - w + margin, y = main.bottom - EDGE - h + margin)
         val screen = screens.maxByOrNull { it.overlap(at) }?.takeIf { it.overlap(at) > 0f } ?: main
         return s.copy(x = clamp(at.x, screen.x, screen.right - w), y = clamp(at.y, screen.y, screen.bottom - h))
     }
@@ -141,14 +145,14 @@ internal object MiniLayout {
      * The other shape, its corner nearest the screen's edge kept where it was (so a player
      * parked bottom-right grows up and to the left), then kept on the screen.
      */
-    fun toggled(s: MiniState, screens: List<Area>, margin: Float): MiniState {
+    fun toggled(s: MiniState, screens: List<Area>, margin: Float, searchOpen: Boolean = false): MiniState {
         val next = s.copy(mode = if (s.mode == MiniMode.COMPACT) MiniMode.ARTWORK else MiniMode.COMPACT)
-        val before = bounds(s, margin) ?: return placed(next, screens, margin)
-        val (w, h) = window(next, margin)
+        val before = bounds(s, margin, searchOpen) ?: return placed(next, screens, margin, searchOpen)
+        val (w, h) = window(next, margin, searchOpen)
         val screen = screens.maxByOrNull { it.overlap(before) }
         val right = screen != null && before.x + before.width / 2 > screen.x + screen.width / 2
         val bottom = screen != null && before.y + before.height / 2 > screen.y + screen.height / 2
-        return placed(next.copy(x = if (right) before.right - w else before.x, y = if (bottom) before.bottom - h else before.y), screens, margin)
+        return placed(next.copy(x = if (right) before.right - w else before.x, y = if (bottom) before.bottom - h else before.y), screens, margin, searchOpen)
     }
 
     /** [v] between [lo] and [hi]; [lo] when the window is bigger than the room. */
@@ -206,6 +210,11 @@ internal object MiniWindow {
     private val _open = MutableStateFlow(false)
     val open: StateFlow<Boolean> = _open.asStateFlow()
 
+    private val _searchOpen = MutableStateFlow(false)
+    val searchOpen: StateFlow<Boolean> = _searchOpen.asStateFlow()
+    /** Saved y-coordinate before moving up to make room for the compact search drawer. */
+    private var preSearchY: Float? = null
+
     private val _state by lazy { MutableStateFlow(prefs.load()) }
     val state: StateFlow<MiniState> get() = _state.asStateFlow()
 
@@ -235,7 +244,36 @@ internal object MiniWindow {
         _open.value = true
     }
 
-    fun close() { _open.value = false }
+    fun close() {
+        closeSearch()
+        _open.value = false
+    }
+
+    fun toggleSearch() {
+        if (_searchOpen.value) closeSearch() else openSearch()
+    }
+
+    private fun openSearch() {
+        if (_searchOpen.value) return
+        val before = _state.value
+        preSearchY = before.y
+        _searchOpen.value = true
+        if (before.mode == MiniMode.COMPACT) {
+            // Move up if the drawer would extend past the bottom of the screen.
+            _state.value = MiniLayout.placed(before, screens(), margin.value, searchOpen = true)
+        }
+    }
+
+    fun closeSearch() {
+        if (!_searchOpen.value) return
+        _searchOpen.value = false
+        val restoreY = preSearchY
+        preSearchY = null
+        val cur = _state.value
+        if (restoreY != null && cur.mode == MiniMode.COMPACT) {
+            _state.value = MiniLayout.placed(cur.copy(y = restoreY), screens(), margin.value, searchOpen = false)
+        }
+    }
 
     fun toggle() = if (_open.value) close() else show()
 
@@ -247,7 +285,15 @@ internal object MiniWindow {
 
     fun togglePin() = update { it.copy(pinned = !it.pinned) }
 
-    fun toggleMode() = update { MiniLayout.toggled(it, screens(), margin.value) }
+    fun toggleMode() {
+        preSearchY = null
+        update { MiniLayout.toggled(it, screens(), margin.value, searchOpen = _searchOpen.value) }
+    }
+
+    fun onDragged(x: Float, y: Float) {
+        preSearchY = null
+        update { it.copy(x = x, y = y) }
+    }
 
     /** Changes the state; saved unless [save] is false (while a drag is still going). */
     fun update(save: Boolean = true, change: (MiniState) -> MiniState) {
@@ -296,6 +342,17 @@ internal object MiniWindow {
     fun handleKey(e: KeyEvent, onClose: () -> Unit = ::close): Boolean {
         if (e.type != KeyEventType.KeyDown) return false
         val mod = if (DesktopWindow.isMac) e.isMetaPressed else e.isCtrlPressed
+        if (mod && e.key == Key.K) {
+            toggleSearch()
+            return true
+        }
+        if (_searchOpen.value) {
+            if (e.key == Key.Escape) {
+                closeSearch()
+                return true
+            }
+            return false
+        }
         when {
             mod && e.isShiftPressed && e.key == Key.M -> onClose()
             mod && e.key == Key.DirectionRight -> Player.next()
@@ -328,6 +385,7 @@ internal fun MiniPlayerWindow(appShown: Boolean, keepsRunning: Boolean, showApp:
     val open by MiniWindow.open.collectAsState()
     if (!open) return
     val s by MiniWindow.state.collectAsState()
+    val searchOpen by MiniWindow.searchOpen.collectAsState()
     val margin = MiniWindow.margin.value
     // Read when closing, not when the window was made: the actions below are made once, so a
     // drag in progress isn't restarted by the window drawing again.
@@ -341,7 +399,7 @@ internal fun MiniPlayerWindow(appShown: Boolean, keepsRunning: Boolean, showApp:
             if (!appShownNow && !keepsRunningNow) showAppNow()
         }
     }
-    val (w, h) = MiniLayout.window(s, margin)
+    val (w, h) = MiniLayout.window(s, margin, searchOpen)
     val state = rememberWindowState(position = WindowPosition((s.x ?: 0f).dp, (s.y ?: 0f).dp), size = DpSize(w.dp, h.dp))
     LaunchedEffect(w, h) { state.size = DpSize(w.dp, h.dp) }
     LaunchedEffect(s.x, s.y) { if (s.x != null && s.y != null) state.position = WindowPosition(s.x!!.dp, s.y!!.dp) }
@@ -369,16 +427,17 @@ internal fun MiniPlayerWindow(appShown: Boolean, keepsRunning: Boolean, showApp:
             MiniActions(
                 toggleMode = MiniWindow::toggleMode,
                 togglePin = MiniWindow::togglePin,
+                toggleSearch = MiniWindow::toggleSearch,
                 backToApp = MiniWindow::backToApp,
                 close = close,
                 drag = Modifier.miniMove({ window }, MiniWindow::toggleMode) {
                     val at = window.location
-                    MiniWindow.update { it.copy(x = at.x.toFloat(), y = at.y.toFloat()) }
+                    MiniWindow.onDragged(at.x.toFloat(), at.y.toFloat())
                 },
                 resize = { cursor ->
                     Modifier.miniResize(
                         { dx, dy, from -> MiniWindow.update(save = false) { MiniLayout.resized(from, dx, dy) } },
-                        { MiniWindow.update { MiniLayout.placed(it, MiniWindow.screens(), MiniWindow.margin.value) } },
+                        { MiniWindow.update { MiniLayout.placed(it, MiniWindow.screens(), MiniWindow.margin.value, searchOpen = MiniWindow.searchOpen.value) } },
                         cursor,
                     )
                 },
@@ -387,7 +446,7 @@ internal fun MiniPlayerWindow(appShown: Boolean, keepsRunning: Boolean, showApp:
         val shown = rememberMiniInfo()
         DesktopTheme(artworkSeed = rememberArtworkSeed(shown.song?.thumbnailUrl)) {
             Box(Modifier.fillMaxSize().padding(MiniWindow.margin)) {
-                MiniPlayer(shown, s.mode, s.pinned, actions, seeThrough = MiniWindow.seeThrough)
+                MiniPlayer(shown, s.mode, s.pinned, actions, seeThrough = MiniWindow.seeThrough, searchOpen = searchOpen, onCloseSearch = MiniWindow::closeSearch)
             }
         }
     }
