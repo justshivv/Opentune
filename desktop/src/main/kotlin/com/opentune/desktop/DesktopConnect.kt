@@ -14,6 +14,8 @@ import com.opentune.i18n.Tr
 import java.io.File
 import java.net.InetAddress
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -36,10 +38,11 @@ import kotlinx.serialization.json.put
  * Connect on Desktop: registers this computer as a Connect device in the listener's
  * encrypted device group ([ConnectGroup]) over the same Nostr relays as Listen Together.
  *
+ * - Runs [ConnectSession] and all state watchers on a single thread ([Dispatchers.Main]),
+ *   matching the phone's single-threaded contract.
  * - Never opens a local listening port.
  * - Keeps the group secret sealed at rest in [SecretVault] (`~/.opentune/connect.json`).
- * - Supports receiving transfers, Play Next, Add to Queue, and remote playback controls
- *   from OpenTune/NepTune on Android or Web, as well as handing playback back to them.
+ * - Deep links require explicit user confirmation before joining (and never move other devices).
  */
 internal object DesktopConnect {
     private const val PREFS_NAME = "connect_desktop"
@@ -47,7 +50,7 @@ internal object DesktopConnect {
     private const val KEY_DEVICE_ID = "device_id"
     private const val KEY_NAME = "name"
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefs by lazy { appContext.getSharedPreferences(PREFS_NAME, 0) }
     private val secretFile by lazy { File(appContext.getFilesDir().parentFile, "connect.json") }
 
@@ -63,6 +66,10 @@ internal object DesktopConnect {
     private val _lastNotice = MutableStateFlow<String?>(null)
     val lastNotice: StateFlow<String?> = _lastNotice.asStateFlow()
 
+    /** A Connect group opened via an `opentune://connect/#…` link, awaiting user confirmation. */
+    private val _pendingLink = MutableStateFlow<ConnectGroup?>(null)
+    val pendingLink: StateFlow<ConnectGroup?> = _pendingLink.asStateFlow()
+
     private var myId: String = ""
     private var myName: String = "Desktop"
     private var session: ConnectSession? = null
@@ -75,91 +82,148 @@ internal object DesktopConnect {
             ?: UUID.randomUUID().toString().replace("-", "").take(12).also {
                 prefs.edit().putString(KEY_DEVICE_ID, it).apply()
             }
-        myName = prefs.getString(KEY_NAME, null)?.takeIf { it.isNotBlank() }
-            ?: runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("Desktop")
+        val savedName = prefs.getString(KEY_NAME, null)?.takeIf { it.isNotBlank() }
+        myName = savedName ?: "Desktop"
         _enabled.value = prefs.getBoolean(KEY_ENABLED, true)
         _group.value = ConnectGroup.parse(SecretVault.read(secretFile))
-        if (_enabled.value && _group.value != null) startSession()
+
+        mainScope.launch {
+            if (_enabled.value && _group.value != null) startSessionOnMain()
+            if (savedName == null) {
+                // Resolve hostname off the startup path (InetAddress.getLocalHost() can block on macOS).
+                val host = withContext(Dispatchers.IO) {
+                    runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf { it.isNotBlank() }
+                }
+                if (host != null && host != myName) {
+                    myName = host
+                    session?.rename(host)
+                }
+            }
+        }
     }
 
-    fun stop() {
-        stopSession()
+    /**
+     * Stops Connect. When [waitForLeave] is true (e.g. from the JVM shutdown hook), waits briefly
+     * after queuing the `leave` event so relays receive the goodbye before the process exits.
+     */
+    fun stop(waitForLeave: Boolean = false) {
+        if (!waitForLeave) {
+            mainScope.launch { stopSessionOnMain() }
+            return
+        }
+        val hadSession = session != null
+        val stopped = CountDownLatch(1)
+        mainScope.launch {
+            try {
+                stopSessionOnMain()
+            } finally {
+                stopped.countDown()
+            }
+        }
+        runCatching { stopped.await(300, TimeUnit.MILLISECONDS) }
+        // ConnectSession.stop() sends the leave message and closes sockets 600 ms later.
+        if (hadSession) runCatching { Thread.sleep(700) }
     }
 
     fun setEnabled(on: Boolean) {
-        _enabled.value = on
-        prefs.edit().putBoolean(KEY_ENABLED, on).apply()
-        if (on && _group.value != null) startSession() else stopSession()
+        mainScope.launch {
+            _enabled.value = on
+            prefs.edit().putBoolean(KEY_ENABLED, on).apply()
+            if (on && _group.value != null) startSessionOnMain() else stopSessionOnMain()
+        }
     }
 
     /** Creates a new Connect group on this computer so phones can pair via link. */
     fun createGroup(): ConnectGroup {
         val next = ConnectGroup.generate()
-        join(next)
+        join(next, bring = true)
         return next
     }
 
-    /** Joins a group from an `opentune://connect/#…` link, web link, or raw 43-char secret. */
+    /** Joins a group from a manually pasted `opentune://connect/#…` link, web link, or raw 43-char secret. */
     fun joinLink(text: String): Boolean {
         val parsed = ConnectGroup.parse(text) ?: return false
-        join(parsed)
+        join(parsed, bring = true)
         return true
     }
 
+    /** Stages a group opened via an OS deep link for explicit user confirmation. */
+    fun requestJoinFromLink(group: ConnectGroup) {
+        if (_group.value == group) return
+        _pendingLink.value = group
+    }
+
+    /** Confirms pairing from an OS deep link; passes `bring = false` so other devices aren't moved. */
+    fun confirmPendingLink() {
+        val g = _pendingLink.value ?: return
+        _pendingLink.value = null
+        join(g, bring = false)
+    }
+
+    fun dismissPendingLink() {
+        _pendingLink.value = null
+    }
+
     fun join(next: ConnectGroup, bring: Boolean = true) {
-        val prev = _group.value
-        if (prev == next && session != null) return
-        stopSession(next = if (bring && prev != null && prev != next) next.encoded else null)
-        SecretVault.write(secretFile, next.encoded)
-        _group.value = next
-        _enabled.value = true
-        prefs.edit().putBoolean(KEY_ENABLED, true).apply()
-        startSession()
+        mainScope.launch {
+            val prev = _group.value
+            if (prev == next && session != null) return@launch
+            stopSessionOnMain(next = if (bring && prev != null && prev != next) next.encoded else null)
+            SecretVault.write(secretFile, next.encoded)
+            _group.value = next
+            _enabled.value = true
+            prefs.edit().putBoolean(KEY_ENABLED, true).apply()
+            startSessionOnMain()
+        }
     }
 
     fun leave() {
-        stopSession()
-        SecretVault.write(secretFile, null)
-        _group.value = null
-        _lastNotice.value = null
+        mainScope.launch {
+            stopSessionOnMain()
+            SecretVault.write(secretFile, null)
+            _group.value = null
+            _lastNotice.value = null
+        }
     }
 
     /** Transfers this computer's current playback and queue to [deviceId]. */
     fun transferTo(deviceId: String) {
-        session?.transferTo(deviceId)
+        mainScope.launch { session?.transferTo(deviceId) }
     }
 
     @OptIn(FlowPreview::class)
-    @Synchronized
-    private fun startSession() {
+    private fun startSessionOnMain() {
         val g = _group.value ?: return
-        stopSession()
+        stopSessionOnMain()
         val filter = buildJsonObject {
             put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
             put("#t", JsonArray(listOf(JsonPrimitive(g.tag))))
             put("since", System.currentTimeMillis() / 1000 - 10)
         }
         val stateFlow = MutableStateFlow(ConnectView(myId, myName))
-        viewJob = scope.launch { stateFlow.collect { _view.value = it } }
-        starting = scope.launch {
+        val nameAtStart = myName
+        viewJob = mainScope.launch { stateFlow.collect { _view.value = it } }
+        starting = mainScope.launch {
+            // Key generation runs off the main thread; the session itself runs on mainScope (Dispatchers.Main).
             val made = withContext(Dispatchers.Default) {
                 val pool = RelayPool(Together.RELAYS, listOf(filter))
                 ConnectSession(
                     group = g,
                     myId = myId,
-                    myName = myName,
+                    myName = nameAtStart,
                     form = "desktop",
                     player = DesktopConnectPlayer,
                     transport = pool,
                     view = stateFlow,
                     notice = { template, deviceName -> _lastNotice.value = Tr.f(template, deviceName) },
-                    scope = scope,
-                    moved = { secret -> ConnectGroup.parse(secret)?.let { scope.launch { join(it, bring = false) } } },
+                    scope = mainScope,
+                    moved = { secret -> ConnectGroup.parse(secret)?.let { join(it, bring = false) } },
                 )
             }
             session = made
             made.start()
-            watchJob = scope.launch {
+            if (myName != nameAtStart) made.rename(myName)
+            watchJob = mainScope.launch {
                 merge(
                     Player.queue.map { Unit },
                     Player.index.map { Unit },
@@ -168,6 +232,7 @@ internal object DesktopConnect {
                     Player.volume.map { Unit },
                     Player.shuffled.map { Unit },
                     Player.repeat.map { Unit },
+                    Player.durationOf.map { Unit },
                     Player.seeks.map { Unit },
                     AppSettings.playback.map { Unit },
                 ).debounce(150).collect {
@@ -177,8 +242,7 @@ internal object DesktopConnect {
         }
     }
 
-    @Synchronized
-    private fun stopSession(next: String? = null) {
+    private fun stopSessionOnMain(next: String? = null) {
         starting?.cancel(); starting = null
         watchJob?.cancel(); watchJob = null
         viewJob?.cancel(); viewJob = null
@@ -197,7 +261,14 @@ private object DesktopConnectPlayer : ConnectPlayer {
         val q = Player.queue.value
         val idx = Player.index.value
         val cur = q.getOrNull(idx) ?: return null
-        val track = CTrack.of(cur)
+        val rawTrack = CTrack.of(cur)
+        val track = if (rawTrack != null && rawTrack.length.isNullOrBlank()) {
+            val (durId, durMs) = Player.durationOf.value
+            val fallbackMs = if (durId == cur.videoId && durMs > 0L) durMs else Player.durationMs()
+            if (fallbackMs > 0L) rawTrack.copy(length = formatLength(fallbackMs)) else rawTrack
+        } else {
+            rawTrack
+        }
         val upcoming = q.drop(idx + 1).mapNotNull(CTrack::of)
         val repeat = when (Player.repeat.value) {
             Player.Repeat.OFF -> "off"
@@ -217,6 +288,14 @@ private object DesktopConnectPlayer : ConnectPlayer {
             quality = Player.quality.value?.detail,
             wants = Player.wantsPlay.value,
         )
+    }
+
+    private fun formatLength(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
     }
 
     override fun play() = Player.play()
@@ -272,6 +351,18 @@ private object DesktopConnectPlayer : ConnectPlayer {
     override fun removeQueued(at: Int, id: String): Boolean {
         val idx = resolveUpcomingIndex(at, id) ?: return false
         Player.removeAt(idx)
+        return true
+    }
+
+    override fun moveQueued(from: Int, to: Int, id: String): Boolean {
+        val q = Player.queue.value
+        val cur = Player.index.value
+        if (cur !in q.indices) return false
+        val fromIdx = resolveUpcomingIndex(from, id) ?: return false
+        val minUpcoming = cur + 1
+        if (minUpcoming > q.lastIndex) return false
+        val toIdx = (minUpcoming + to).coerceIn(minUpcoming, q.lastIndex)
+        Player.move(fromIdx, toIdx)
         return true
     }
 

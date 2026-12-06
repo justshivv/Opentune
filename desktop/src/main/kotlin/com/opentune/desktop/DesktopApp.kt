@@ -195,7 +195,7 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                     t.join(target.code, t.savedName.ifBlank { com.opentune.data.account.AccountStore.account.value?.name.orEmpty() }.ifBlank { "Listener" })
                     go(Page(Tab.TOGETHER))
                 }
-                is DeepLinks.Target.Connect -> DesktopConnect.join(target.group)
+                is DeepLinks.Target.Connect -> DesktopConnect.requestJoinFromLink(target.group)
             }
         }
     }
@@ -268,6 +268,24 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                     label = "fold",
                 )
                 val haze = rememberHazeState()
+                val pendingConnect by DesktopConnect.pendingLink.collectAsState()
+                if (pendingConnect != null) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = DesktopConnect::dismissPendingLink,
+                        title = { Text("Pair with a Connect group?") },
+                        text = {
+                            Text(
+                                "A link asked this computer to join a Connect device group. Only continue if you opened this link from one of your own devices.",
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = DesktopConnect::confirmPendingLink) { Text("Pair") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = DesktopConnect::dismissPendingLink) { Text("Cancel") }
+                        },
+                    )
+                }
                 // Behind the whole window, so the see-through sidebar and side column take its colour
                 // as well as the page; a source for the top bar's blur under the page's own.
                 Box(Modifier.fillMaxSize().hazeSource(haze, zIndex = 0f)) { WindowBackdrop(song?.thumbnailUrl, clear) }

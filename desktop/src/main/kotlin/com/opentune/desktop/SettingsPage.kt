@@ -835,7 +835,7 @@ private fun ConnectRows() {
         "Connect",
         statusText,
         tile = { IconTile(Glyph.Link, Color(0xFF3478F6)) },
-        detail = "Pair with your phone or web player over encrypted Nostr relays to hand off playback, Play Next, or Add to Queue.",
+        detail = "Pair with your phone or web player over encrypted Nostr relays to receive transfers, Play Next, Add to Queue, and remote controls, or send playback to another device.",
         modifier = Modifier.hairline(ICON_INSET),
     ) {
         if (group != null) {
