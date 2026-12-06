@@ -52,6 +52,7 @@ fun main(args: Array<String>) {
     SecretVault.start()
     // The shared settings and music server, as the phone starts them.
     AppSettings.init(appContext)
+    com.opentune.i18n.Tr.init(appContext)
     com.opentune.data.lyrics.LyricsDisk.init(appContext)
     com.opentune.data.tips.Tips.init(appContext)
     // A setting changed in the last moment before closing is written on its way out.
@@ -105,6 +106,8 @@ fun main(args: Array<String>) {
         @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
         androidx.compose.runtime.CompositionLocalProvider(
             androidx.compose.ui.window.LocalWindowExceptionHandlerFactory provides CrashLog.windowHandler,
+            androidx.compose.ui.platform.LocalLayoutDirection provides
+                if (com.opentune.i18n.Tr.isRtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr,
         ) {
         Window(
             onCloseRequest = close,

@@ -44,7 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
+import com.opentune.ui.theme.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -111,7 +111,7 @@ private val Group.icon: androidx.compose.ui.graphics.vector.ImageVector get() = 
  * these holds what's typed.
  */
 private val Group.keywords: String get() = when (this) {
-    Group.LOOK -> "theme system light dark mode pure black colour color from the song artwork accent font outfit serif monospace " +
+    Group.LOOK -> "language locale theme system light dark mode pure black colour color from the song artwork accent font outfit serif monospace " +
         "text weight bold blur effects glass frosted liquid smooth motion animation reduce artist signatures signature service " +
         "now playing player background player opens tray keep playing window title bar renderer opengl direct3d window material mica acrylic"
     Group.PLAYBACK -> "autoplay queue output device speakers headphones crossfade even out loudness normalization volume level " +
@@ -564,6 +564,12 @@ private fun AppearanceSection() {
     val ui by AppSettings.ui.collectAsState()
     Sections("Appearance") {
         RowsCard {
+            MenuRow(
+                "Language",
+                choices = com.opentune.i18n.Tr.CHOICES,
+                selected = com.opentune.i18n.Tr.CHOICES.firstOrNull { it.tag == com.opentune.i18n.Tr.language } ?: com.opentune.i18n.Tr.CHOICES.first(),
+                label = { it.label },
+            ) { choice -> com.opentune.i18n.Tr.select(choice.tag) }
             SegmentedRow("Theme", choices = ThemeMode.entries, selected = theme.mode, label = { it.label }) { v -> AppSettings.updateTheme { it.copy(mode = v) } }
             ToggleRow("Pure black", "A black background in the dark theme, rather than a dark grey", theme.pureBlack, { on -> AppSettings.updateTheme { it.copy(pureBlack = on) } })
             ToggleRow("Colour from the song", "A soft wash of the playing cover's colour behind the pages", theme.colorFromArtwork, { on -> AppSettings.updateTheme { it.copy(colorFromArtwork = on) } })

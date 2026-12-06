@@ -233,6 +233,12 @@ sourceSets {
     }
 }
 
+tasks.named<ProcessResources>("processResources") {
+    from(rootProject.file("core/src/main/assets")) {
+        include("i18n/*.json")
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
