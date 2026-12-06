@@ -1146,4 +1146,17 @@ object MixState {
     val showing: kotlinx.coroutines.flow.StateFlow<Showing?> = _showing
 
     internal fun show(s: Showing?) { _showing.value = s }
+
+    /**
+     * Where the song [id] a mix is bringing in is now, in a queue of [count] entries whose ids
+     * [idAt] reads: still at [hint], the place it had when the mix began, or else the next entry
+     * of that song after [current] (the song going out), round from the start if need be, as the
+     * mix itself follows it there. Null once it's gone from the queue.
+     */
+    fun placeOf(id: String, hint: Int, current: Int, count: Int, idAt: (Int) -> String): Int? {
+        if (count <= 0) return null
+        if (hint in 0 until count && idAt(hint) == id) return hint
+        val from = current.coerceIn(0, count - 1)
+        return (1..count).asSequence().map { (from + it) % count }.firstOrNull { idAt(it) == id }
+    }
 }

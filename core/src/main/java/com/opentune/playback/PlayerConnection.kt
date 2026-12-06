@@ -325,15 +325,17 @@ class PlayerConnection(private val context: Context) {
 
     private fun refresh(player: Player) {
         _queue.value = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).toSong() }
-        // A mix under way shows the song coming in, from the moment it starts.
-        val mixing = MixState.showing.value?.takeIf { it.index in 0 until player.mediaItemCount }
-        _currentIndex.value = mixing?.index ?: player.currentMediaItemIndex
+        // A mix under way shows the song coming in, from the moment it starts, at its place in the
+        // queue as it is now: the place it had when the mix began may hold another song since.
+        val mixingAt = mixingIndex(player)
+        val mixing = MixState.showing.value?.takeIf { mixingAt != null }
+        _currentIndex.value = mixingAt ?: player.currentMediaItemIndex
         _currentSong.value = (mixing?.item ?: player.currentMediaItem)?.toSong()
         // The queue's entries carry where they were queued from, so a connection
         // made after the app was reopened learns it again. An entry carrying none
         // (queued by hand, an autoplay continuation) leaves it as it was.
         (mixing?.item ?: player.currentMediaItem)?.queueSource?.let { _source.value = it }
-        _upNext.value = player.upcomingPlayOrder().drop(1).let { up -> if (mixing != null) up.dropWhile { it != mixing.index }.drop(1) else up }
+        _upNext.value = player.upcomingPlayOrder().drop(1).let { up -> if (mixingAt != null) up.dropWhile { it != mixingAt }.drop(1) else up }
         _hasNext.value = player.hasNextMediaItem()
         _hasPrevious.value = player.hasPreviousMediaItem()
         _shuffleEnabled.value = player.shuffleModeEnabled
@@ -419,6 +421,8 @@ class PlayerConnection(private val context: Context) {
         val kept = handQueued(controller)
         beforeShuffle = null
         beforeSmart = null
+        // A long list still landing behind the last playAll stops here: its songs belong to that queue, not this one.
+        queueStamp++
         controller.setMediaItems((listOf(song.copy(queueTier = QueueTier.CONTEXT, queueSource = source)) + kept).map { it.toMediaItem() }, 0, 0L)
         controller.prepare()
         controller.play()
@@ -627,7 +631,8 @@ class PlayerConnection(private val context: Context) {
     private fun shuffleUpcoming(controller: MediaController) {
         controller.shuffleModeEnabled = false
         beforeSmart = null
-        val from = controller.currentMediaItemIndex + 1
+        // After the song shown as playing: in a mix, the one coming in stays where it is (see [shownIndex]).
+        val from = shownIndex(controller) + 1
         val items = (from until controller.mediaItemCount).map(controller::getMediaItemAt)
         shuffled = QueueShuffle.movable(items) { it.queueTier }
         val (mixed, _) = QueueShuffle.mix(items, shuffled)
@@ -653,7 +658,7 @@ class PlayerConnection(private val context: Context) {
         val added = queue.takeLast(arrived)
         added.mapTo(shuffleKnown) { it.mediaId }
         beforeShuffle = before + added
-        val from = controller.currentMediaItemIndex + 1
+        val from = shownIndex(controller) + 1
         // Only those still to come move: one already playing (the queue had run out) stays put.
         val movable = minOf(arrived, count - from)
         if (movable < 1) return
@@ -672,7 +677,7 @@ class PlayerConnection(private val context: Context) {
         val before = beforeShuffle ?: return
         beforeShuffle = null
         shuffleKnown.clear()
-        val from = controller.currentMediaItemIndex + 1
+        val from = shownIndex(controller) + 1
         val items = (from until controller.mediaItemCount).map(controller::getMediaItemAt)
         val restored = QueueShuffle.restore(items, ::restorable, before) { it.mediaId }
         if (restored != items) replaceAfter(controller, from, restored)
@@ -870,7 +875,7 @@ class PlayerConnection(private val context: Context) {
         // one going out, Play next went in between the two, which called the mix off (the song
         // coming in faded back out) and a song played at once from a room or another device
         // played the song that had been coming in instead.
-        val current = MixState.showing.value?.index?.takeIf { it in 0 until controller.mediaItemCount } ?: controller.currentMediaItemIndex
+        val current = shownIndex(controller)
         val at = QueueTimeline.userInsertIndex(tiers(controller), current, next)
         controller.addMediaItem(at, song.copy(queueTier = QueueTier.USER).toMediaItem())
     }
@@ -945,8 +950,18 @@ class PlayerConnection(private val context: Context) {
     }
 
     /** The song shown as playing: during a mix, the one coming in. */
-    private fun shownIndex(controller: MediaController): Int =
-        MixState.showing.value?.index?.takeIf { it in 0 until controller.mediaItemCount } ?: controller.currentMediaItemIndex
+    private fun shownIndex(controller: MediaController): Int = mixingIndex(controller) ?: controller.currentMediaItemIndex
+
+    /**
+     * Where the song a mix under way is bringing in is in [player]'s queue now; null with no mix,
+     * or once that song has left the queue. Found by the song, not only by the place it had when
+     * the mix began: a played song taken out above it, or the queue reordered (Automix follows its
+     * song when it moves), left that place holding another song, which was then shown as playing,
+     * with an Up next that wasn't this song's.
+     */
+    private fun mixingIndex(player: Player): Int? = MixState.showing.value?.let { s ->
+        MixState.placeOf(s.item.mediaId, s.index, player.currentMediaItemIndex, player.mediaItemCount) { player.getMediaItemAt(it).mediaId }
+    }
 
     /**
      * The player's own shuffle, handed over to this app's (see [shuffleUpcoming]) once the queue
@@ -973,14 +988,14 @@ class PlayerConnection(private val context: Context) {
     fun skipNext() {
         val controller = controller ?: return
         // Mixing: the song shown is the one coming in, so next is the one after it.
-        MixState.showing.value?.let { controller.seekTo(it.index, 0); controller.seekToNext(); return }
+        mixingIndex(controller)?.let { controller.seekTo(it, 0); controller.seekToNext(); return }
         controller.seekToNext()
     }
 
     /** Restarts the current track, or goes back one if it has only just begun. */
     fun skipPrevious() {
         val controller = controller ?: return
-        MixState.showing.value?.let { controller.seekTo(it.index, 0); return }
+        mixingIndex(controller)?.let { controller.seekTo(it, 0); return }
         controller.seekToPrevious()
     }
 
@@ -1023,7 +1038,7 @@ class PlayerConnection(private val context: Context) {
         val controller = controller ?: return
         steadier.reset()
         // Mixing: a seek is in the song shown, the one coming in.
-        MixState.showing.value?.let { controller.seekTo(it.index, positionMs.coerceAtLeast(0L)); return }
+        mixingIndex(controller)?.let { controller.seekTo(it, positionMs.coerceAtLeast(0L)); return }
         controller.seekTo(positionMs)
     }
 

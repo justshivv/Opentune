@@ -318,11 +318,13 @@ fun QueuePane(
                                 onDragEnd = {
                                     val from = dragStartPos
                                     val to = order.indexOf(index)
-                                    if (from >= 0 && to >= 0 && from != to) {
-                                        val move = queueDragMove(dragStartOrder, from, to, currentUpNext)
-                                        if (move != null) currentOnMove(move.first, move.second)
-                                        else { order.clear(); order.addAll(currentUpNext) }
-                                    }
+                                    val move = queueDragMove(dragStartOrder, from, to, currentUpNext)
+                                    if (move != null) currentOnMove(move.first, move.second)
+                                    // Nothing moved (let go short of another row, too): the rows go back to Up next
+                                    // as it is now. It may have moved on while the row was held (the song ended, radio
+                                    // came in), which the rows don't follow mid-drag; kept as they were, they went on
+                                    // listing the song now playing as still to come until the queue next changed.
+                                    else if (order.toList() != currentUpNext) { order.clear(); order.addAll(currentUpNext) }
                                     // From where the finger let go into the row's place.
                                     val left = dragOffset
                                     val key = currentRowKey
