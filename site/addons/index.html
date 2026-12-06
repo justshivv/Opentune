@@ -20,7 +20,7 @@
 .route { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .route li { display: grid; grid-template-columns: 44px 1fr; gap: 14px; align-items: center; padding: 18px 0; border-bottom: 1px solid var(--line); }
 .route .dot { width: 44px; height: 44px; border-radius: 14px; background: var(--bg-3); display: grid; place-items: center; }
-.route svg { width: 22px; height: 22px; fill: none; stroke: var(--coral-text); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.route svg { width: 22px; height: 22px; fill: var(--coral-text); }
 .route strong { display: block; font-weight: 620; }
 .route code { color: var(--ink-3); font-size: 0.9rem; }
 .layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: clamp(32px, 6vw, 88px); align-items: start; padding-bottom: clamp(64px, 9vw, 120px); border-top: 1px solid var(--line); padding-top: clamp(40px, 6vw, 72px); }
@@ -48,7 +48,7 @@ article code { font-size: 0.88em; background: var(--bg-3); padding: 2px 6px; bor
 .fields { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 0 0 16px; }
 .fields li { font-size: var(--step--1); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
 .note { display: grid; grid-template-columns: 22px 1fr; gap: 12px; padding: 18px 20px; border-radius: 16px; background: var(--bg-2); border: 1px solid var(--line); margin: 20px 0; }
-.note svg { width: 22px; height: 22px; fill: none; stroke: var(--ink-3); stroke-width: 1.8; stroke-linecap: round; }
+.note svg { width: 22px; height: 22px; fill: var(--ink-3); }
 .note p { margin: 0; }
 .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 0 32px; }
 .rule { padding: 18px 0; border-top: 1px solid var(--line); }
@@ -74,6 +74,8 @@ article code { font-size: 0.88em; background: var(--bg-3); padding: 2px 6px; bor
 </style>
 </head>
 <body>
+<div class="cursor-ring" id="cRing" aria-hidden="true"></div>
+<div class="cursor-dot" id="cDot" aria-hidden="true"></div>
 <a class="skip" href="#main">Skip to content</a>
 <header class="nav" id="nav">
   <div class="wrap nav-in">
@@ -86,7 +88,7 @@ article code { font-size: 0.88em; background: var(--bg-3); padding: 2px 6px; bor
         <li class="opt"><a href="https://github.com/justshivv/Opentune/tree/main/examples/audio-addon">Starter</a></li>
       </ul>
     </nav>
-    <a class="btn" href="https://discord.gg/6udrCVh5n">Discord</a>
+    <a class="btn" href="https://discord.gg/aqGA9ekG2H">Discord</a>
   </div>
 </header>
 
@@ -98,9 +100,9 @@ article code { font-size: 0.88em; background: var(--bg-3); padding: 2px 6px; bor
     <div class="btn-row"><a class="btn btn-primary" href="https://github.com/justshivv/Opentune/tree/main/examples/audio-addon">Get the starter ↗</a><a class="btn" href="#contract">Read the protocol</a></div>
   </div>
   <ol class="route reveal" aria-label="How a song is found">
-    <li><span class="dot"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h4"/></svg></span><div><strong>Describe</strong><code>GET /manifest.json</code></div></li>
-    <li><span class="dot"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></span><div><strong>Match</strong><code>GET /search?q=…</code></div></li>
-    <li><span class="dot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M7 6v12M11 3v18M15 7v10M19 5v14"/></svg></span><div><strong>Play</strong><code>GET /stream/{id}</code></div></li>
+    <li><span class="dot"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 18h6q.425 0 .713-.288T16 17t-.288-.712T15 16H9q-.425 0-.712.288T8 17t.288.713T9 18m0-4h6q.425 0 .713-.288T16 13t-.288-.712T15 12H9q-.425 0-.712.288T8 13t.288.713T9 14m-3 8q-.825 0-1.412-.587T4 20V4q0-.825.588-1.412T6 2h7.175q.4 0 .763.15t.637.425l4.85 4.85q.275.275.425.638t.15.762V20q0 .825-.587 1.413T18 22zm7-14q0 .425.288.713T14 9h4l-5-5z"/></svg></span><div><strong>Describe</strong><code>GET /manifest.json</code></div></li>
+    <li><span class="dot"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9.5 16q-2.725 0-4.612-1.888T3 9.5t1.888-4.612T9.5 3t4.613 1.888T16 9.5q0 1.1-.35 2.075T14.7 13.3l5.6 5.6q.275.275.275.7t-.275.7t-.7.275t-.7-.275l-5.6-5.6q-.75.6-1.725.95T9.5 16m0-2q1.875 0 3.188-1.312T14 9.5t-1.312-3.187T9.5 5T6.313 6.313T5 9.5t1.313 3.188T9.5 14"/></svg></span><div><strong>Match</strong><code>GET /search?q=…</code></div></li>
+    <li><span class="dot"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 17V7q0-.425.288-.712T8 6t.713.288T9 7v10q0 .425-.288.713T8 18t-.712-.288T7 17m4 4V3q0-.425.288-.712T12 2t.713.288T13 3v18q0 .425-.288.713T12 22t-.712-.288T11 21m-8-8v-2q0-.425.288-.712T4 10t.713.288T5 11v2q0 .425-.288.713T4 14t-.712-.288T3 13m12 4V7q0-.425.288-.712T16 6t.713.288T17 7v10q0 .425-.288.713T16 18t-.712-.288T15 17m4-4v-2q0-.425.288-.712T20 10t.713.288T21 11v2q0 .425-.288.713T20 14t-.712-.288T19 13"/></svg></span><div><strong>Play</strong><code>GET /stream/{id}</code></div></li>
   </ol>
 </section>
 
@@ -164,7 +166,7 @@ npx wrangler deploy</code></pre></div>
   -show_entries stream=codec_name,sample_rate,bits_per_raw_sample \
   -of json recording.flac</code></pre></div>
   <p>NepTune reads direct FLAC headers and uses the playback decoder's format for the quality display. HLS/DASH renditions must contain supported lossless audio; encrypted audio is unsupported. Browser codec support differs from Android.</p>
-  <div class="note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><p>Source priority is intentional: NepTune checks eligible matching lossless results for the best available quality, and equal quality keeps the listener’s source order. Playback starts right away while the higher-quality lookup runs, then switches over without a gap.</p></div>
+  <div class="note"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.713 16.713Q13 16.425 13 16v-4q0-.425-.288-.712T12 11t-.712.288T11 12v4q0 .425.288.713T12 17t.713-.288m0-8Q13 8.425 13 8t-.288-.712T12 7t-.712.288T11 8t.288.713T12 9t.713-.288M12 22q-2.075 0-3.9-.788t-3.175-2.137T2.788 15.9T2 12t.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12t-.788 3.9t-2.137 3.175t-3.175 2.138T12 22"/></svg><p>Source priority is intentional: NepTune checks eligible matching lossless results for the best available quality, and equal quality keeps the listener’s source order. Playback starts right away while the higher-quality lookup runs, then switches over without a gap.</p></div>
 </section>
 
 <section id="delivery" class="reveal">
@@ -197,7 +199,7 @@ npx wrangler deploy</code></pre></div>
 <section id="share" class="reveal">
   <h2>Share the URL, get listed.</h2>
   <p>Anyone can use your add-on as soon as they paste its manifest URL. To reach every listener, share the URL and source code in the Discord. The NepTune owner keeps a published catalog that every app and the web player load on their own; sources from it appear as “Added by admin”, and listeners can turn them off or reorder them.</p>
-  <div class="cta-band"><div><h3>Build with the community</h3><p>Ask questions, share your manifest, and hear about protocol changes first.</p></div><a class="btn" href="https://discord.gg/6udrCVh5n">Join the Discord ↗</a></div>
+  <div class="cta-band"><div><h3>Build with the community</h3><p>Ask questions, share your manifest, and hear about protocol changes first.</p></div><a class="btn" href="https://discord.gg/aqGA9ekG2H">Join the Discord ↗</a></div>
 </section>
 
 </article>
@@ -209,12 +211,13 @@ npx wrangler deploy</code></pre></div>
       <div><a class="brand" href="../"><img src="../img/opentune-logo.svg" alt="" width="32" height="32">NepTune</a><p style="margin-top:12px;max-width:34ch">A free, open-source music player for Android, TV, desktop and the web.</p></div>
       <div><h3>App</h3><ul><li><a href="../#features">Features</a></li><li><a href="../#download">Download</a></li><li><a href="../player/">Web player</a></li></ul></div>
       <div><h3>Project</h3><ul><li><a href="https://github.com/justshivv/Opentune">Source code</a></li><li><a href="./">Audio add-ons</a></li><li><a href="../privacy/">Privacy</a></li></ul></div>
-      <div><h3>Help</h3><ul><li><a href="../#faq">FAQ</a></li><li><a href="https://discord.gg/6udrCVh5n">Discord</a></li><li><a href="https://github.com/justshivv/Opentune/issues/new">Report a problem</a></li></ul></div>
+      <div><h3>Help</h3><ul><li><a href="../#faq">FAQ</a></li><li><a href="https://discord.gg/aqGA9ekG2H">Discord</a></li><li><a href="https://github.com/justshivv/Opentune/issues/new">Report a problem</a></li></ul></div>
     </div>
   </div>
 </footer>
 
 <script src="../assets/glass.js" defer></script>
+<script src="../assets/cursor.js" defer></script>
 <script>
 (() => {
   const nav = document.getElementById('nav');
