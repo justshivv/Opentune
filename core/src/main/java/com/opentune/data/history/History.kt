@@ -221,16 +221,28 @@ object History {
      * newest ones. A long imported history can push older plays — the user's own among
      * them — out of the file, and a run that does should say so rather than look like it
      * only added.
+     *
+     * [Imported.added] counts the imported plays the file kept once the cap was applied, and
+     * [Imported.trimmed] the plays already here that the cap pushed out for them. Done as one
+     * atomic update, so a play recorded while the import runs isn't written over.
      */
     internal fun addImportedCounted(records: List<PlayRecord>): Imported {
         if (records.isEmpty()) return Imported(0, 0)
-        val seen = _records.value.mapTo(HashSet()) { playKey(it) }
-        val fresh = records.filter { seen.add(playKey(it)) }
-        if (fresh.isEmpty()) return Imported(0, 0)
-        val all = (_records.value + fresh).sortedByDescending { it.playedAt }
-        val kept = all.take(MAX_RECORDS)
-        _records.value = kept
-        return Imported(fresh.size, all.size - kept.size)
+        var result = Imported(0, 0)
+        _records.update { current ->
+            val seen = current.mapTo(HashSet()) { playKey(it) }
+            val fresh = records.filter { seen.add(playKey(it)) }
+            if (fresh.isEmpty()) {
+                result = Imported(0, 0)
+                return@update current
+            }
+            val kept = (current + fresh).sortedByDescending { it.playedAt }.take(MAX_RECORDS)
+            val keptIds = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<PlayRecord, Boolean>()).apply { addAll(kept) }
+            val freshKept = fresh.count { it in keptIds }
+            result = Imported(added = freshKept, trimmed = current.count { it !in keptIds })
+            kept
+        }
+        return result
     }
 
     fun clear() {

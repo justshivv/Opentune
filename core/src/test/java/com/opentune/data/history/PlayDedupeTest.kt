@@ -71,15 +71,32 @@ class PlayDedupeTest {
     @Test
     fun theCapSaysHowManyOlderPlaysItDropped() {
         History.clear()
-        val many = (0 until History.MAX_RECORDS + 2).map { i ->
+        // Two of the user's own plays, older than anything the import brings.
+        History.addImported(listOf(play("own1", "Own 1", at = 1_000L), play("own2", "Own 2", at = 2_000L)))
+        val many = (0 until History.MAX_RECORDS).map { i ->
             play("video$i", "Song $i", "An Act", at = 1_500_000_000_000L + i)
         }
         val taken = History.addImportedCounted(many)
-        assertEquals(History.MAX_RECORDS + 2, taken.added)
+        assertEquals(History.MAX_RECORDS, taken.added)
         assertEquals(2, taken.trimmed)
         assertEquals(History.MAX_RECORDS, History.records.value.size)
         // The newest are what the file keeps.
         assertEquals(many.last().playedAt, History.records.value.first().playedAt)
+    }
+
+    /** What an import says it added is what the file kept after the cap, not what it offered. */
+    @Test
+    fun anImportLongerThanTheCapCountsOnlyWhatStays() {
+        History.clear()
+        val many = (0 until History.MAX_RECORDS + 2).map { i ->
+            play("video$i", "Song $i", "An Act", at = 1_500_000_000_000L + i)
+        }
+        val taken = History.addImportedCounted(many)
+        assertEquals(History.MAX_RECORDS, taken.added)
+        assertEquals(0, taken.trimmed)
+        // The same plays again: the two that never fit are no more new than the rest.
+        assertEquals(History.Imported(0, 0), History.addImportedCounted(many))
+        assertEquals(History.MAX_RECORDS, History.records.value.size)
     }
 
     /** An import says how many plays it took; a second one of the same reads takes none. */
