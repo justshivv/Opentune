@@ -76,6 +76,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         Together.attach(player)
+        com.opentune.data.PcHandoffClient.bindPlayer(player)
         viewModelScope.launch { player.connect() }
         viewModelScope.launch { watchLyrics() }
         viewModelScope.launch {

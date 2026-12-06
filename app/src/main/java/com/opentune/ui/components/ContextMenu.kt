@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.PushPin
 import com.opentune.data.model.durationMillis
 import androidx.compose.material.icons.rounded.Download
@@ -361,6 +362,8 @@ fun SongContextMenu(
     val isLiked = liked.any { it.videoId == song.videoId }
     val download = downloads[song.videoId]
     val local = !isYouTubeId(song.videoId)
+    val savedPc by com.opentune.data.PcHandoffClient.saved.collectAsState()
+    LaunchedEffect(Unit) { com.opentune.data.PcHandoffClient.load(context) }
     // What follows the menu once it's gone: a playlist picker, or the full menu.
     var next by remember { mutableStateOf<String?>(null) }
     when (next) {
@@ -391,6 +394,17 @@ fun SongContextMenu(
             if (!local) add(MenuEntry("Start radio", Icons.Rounded.Radio) { actions.startRadio(song) })
             add(MenuEntry("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay) { actions.playNext(song) })
             add(MenuEntry("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) { actions.addToQueue(song) })
+            if (!local && savedPc.isConfigured) {
+                add(MenuEntry("Play next on PC", Icons.Rounded.Laptop) {
+                    com.opentune.data.PcHandoffClient.sendSongsAsync(context, listOf(song), com.opentune.data.PcHandoffClient.QueueMode.PLAY_NEXT)
+                })
+                add(MenuEntry("Add to PC queue", Icons.AutoMirrored.Rounded.QueueMusic) {
+                    com.opentune.data.PcHandoffClient.sendSongsAsync(context, listOf(song), com.opentune.data.PcHandoffClient.QueueMode.ADD_TO_QUEUE)
+                })
+                add(MenuEntry("Play now on PC", Icons.Rounded.PlayArrow) {
+                    com.opentune.data.PcHandoffClient.sendSongsAsync(context, listOf(song), com.opentune.data.PcHandoffClient.QueueMode.PLAY_NOW)
+                })
+            }
             song.albumId?.let { id -> add(MenuEntry("Open album", Icons.Rounded.Album) { actions.openAlbum(id) }) }
             when {
                 actions.viewArtist != null && !local -> add(MenuEntry("Open artist", Icons.Rounded.Person) { actions.viewArtist.invoke(song) })

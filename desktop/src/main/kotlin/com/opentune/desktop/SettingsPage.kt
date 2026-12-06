@@ -69,7 +69,7 @@ import com.opentune.data.subsonic.Subsonic
 import kotlinx.coroutines.launch
 
 /** The groups of settings, in the bar at the top and down the page. */
-private enum class Group(val label: String) { LOOK("Look"), PLAYBACK("Playback"), SOURCES("Sources"), SOUND("Equalizer"), LYRICS("Lyrics"), ACCOUNTS("Accounts"), SERVER("Your server"), ABOUT("About") }
+private enum class Group(val label: String) { PC_CONNECT("Phone Handoff"), LOOK("Look"), PLAYBACK("Playback"), SOURCES("Sources"), SOUND("Equalizer"), LYRICS("Lyrics"), ACCOUNTS("Accounts"), SERVER("Your server"), ABOUT("About") }
 
 /**
  * Settings, grouped into cards down a centred column, with a bar of the
@@ -98,6 +98,7 @@ internal fun SettingsPage() {
                 item(key = g) {
                     Box(Modifier.column()) {
                         when (g) {
+                            Group.PC_CONNECT -> PcConnectSection()
                             Group.LOOK -> AppearanceSection()
                             Group.PLAYBACK -> PlaybackSection()
                             Group.SOURCES -> SourcesSection()
@@ -515,6 +516,68 @@ private fun ConnectedSection() {
                 secret, { secret = it }, label = { Text("Shared secret") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 visualTransformation = PasswordVisualTransformation(),
             )
+        }
+    }
+}
+
+@Composable
+private fun PcConnectSection() {
+    val handoffEnabled by PcHandoffServer.enabled.collectAsState()
+    val handoffRunning by PcHandoffServer.running.collectAsState()
+    val pin by PcHandoffServer.pin.collectAsState()
+    val lastEvent by PcHandoffServer.lastEvent.collectAsState()
+    val handoffError by PcHandoffServer.error.collectAsState()
+    val ips = remember(handoffRunning) { PcHandoffServer.localIps() }
+
+    Section("Phone-to-PC Wi-Fi Handoff") {
+        SwitchRow(
+            "Receive playback from your phone (Wi-Fi)",
+            "Allows OpenTune Android on the same Wi-Fi network to send the current song, Play Next, or Add to Queue on this computer.",
+            handoffEnabled,
+            PcHandoffServer::setEnabled,
+        )
+        if (handoffEnabled) {
+            val shape = RoundedCornerShape(14.dp)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), shape)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    if (handoffRunning) "Status: Active (${PcHandoffServer.pcName()} · port ${PcHandoffServer.HTTP_PORT})"
+                    else "Status: Stopped",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (handoffRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    "Local Wi-Fi IP: " + (ips.joinToString(" · ").ifBlank { "No local network detected" }),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text("Pairing PIN", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(pin, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(onClick = { PcHandoffServer.regeneratePin() }) {
+                        Text("New PIN")
+                    }
+                }
+                Text(
+                    "On your phone: open OpenTune → Settings → Link device → Computer (or tap the audio output button in the player) and enter this PIN.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                lastEvent?.let {
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                }
+                handoffError?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
 }

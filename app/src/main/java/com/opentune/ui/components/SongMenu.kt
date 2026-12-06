@@ -50,10 +50,12 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonOff
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Radio
@@ -156,6 +158,8 @@ fun SongMenuSheet(
     val download = downloads[song.videoId]
     // Files on this phone and songs on your server: no YouTube actions.
     val local = !isYouTubeId(song.videoId)
+    val savedPc by com.opentune.data.PcHandoffClient.saved.collectAsState()
+    LaunchedEffect(Unit) { com.opentune.data.PcHandoffClient.load(context) }
     var pickPlaylist by remember { mutableStateOf(false) }
     var ringtone by remember { mutableStateOf(false) }
     val close = onDismiss
@@ -227,6 +231,21 @@ fun SongMenuSheet(
             if (actions != null) {
                 MenuRow(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play next") { actions.playNext(song); close() }
                 MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue") { actions.addToQueue(song); close() }
+                if (!local && savedPc.isConfigured) {
+                    val pcLabel = savedPc.displayName
+                    MenuRow(Icons.Rounded.Laptop, com.opentune.i18n.Tr.f("Play next on {0}", pcLabel)) {
+                        com.opentune.data.PcHandoffClient.sendSongsAsync(context, listOf(song), com.opentune.data.PcHandoffClient.QueueMode.PLAY_NEXT)
+                        close()
+                    }
+                    MenuRow(Icons.AutoMirrored.Rounded.QueueMusic, com.opentune.i18n.Tr.f("Add to {0} queue", pcLabel)) {
+                        com.opentune.data.PcHandoffClient.sendSongsAsync(context, listOf(song), com.opentune.data.PcHandoffClient.QueueMode.ADD_TO_QUEUE)
+                        close()
+                    }
+                    MenuRow(Icons.Rounded.PlayArrow, com.opentune.i18n.Tr.f("Play now on {0}", pcLabel)) {
+                        com.opentune.data.PcHandoffClient.sendSongsAsync(context, listOf(song), com.opentune.data.PcHandoffClient.QueueMode.PLAY_NOW)
+                        close()
+                    }
+                }
                 keepIn?.let { p -> MenuRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Keep in playlist") { close(); actions.keepInPlaylist(song, p.id) } }
                 if (!local) MenuRow(Icons.Rounded.Radio, "Start radio") { actions.startRadio(song); close() }
                 when {

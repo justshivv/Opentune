@@ -19,21 +19,33 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Laptop
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material3.IconButton
 import com.opentune.ui.theme.Icon
 import androidx.compose.material3.MaterialTheme
 import com.opentune.ui.theme.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.opentune.data.PcHandoffClient
+import com.opentune.data.Pills
 import com.opentune.ui.components.FloatingCard
+import kotlinx.coroutines.launch
 import com.opentune.ui.components.rememberHaptics
 import com.opentune.ui.player.OutputRoute
 import com.opentune.ui.player.icon
@@ -50,6 +62,18 @@ import com.opentune.ui.player.rememberOutputRoute
 fun AudioOutputSheet(onDismiss: () -> Unit, onCast: () -> Unit, onPipeline: () -> Unit) {
     val route = rememberOutputRoute()
     val haptics = rememberHaptics()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val savedPc = remember { PcHandoffClient.load(context) }
+    val livePc by PcHandoffClient.saved.collectAsState()
+    val pc = if (livePc.host.isNotBlank() || livePc.pin.isNotBlank()) livePc else savedPc
+    var showPcDialog by remember { mutableStateOf(false) }
+
+    if (showPcDialog) {
+        PcHandoffDialog(onDismiss = { showPcDialog = false })
+        return
+    }
+
     // The device itself, not the line about it: that line is in the app's language.
     val castSession = com.opentune.cast.Cast.session.collectAsState().value
     val output = rememberOutputDeviceName()
@@ -63,6 +87,56 @@ fun AudioOutputSheet(onDismiss: () -> Unit, onCast: () -> Unit, onPipeline: () -
                 subtitle = if (casting == null) "Playing here" else "Silent here while casting",
                 selected = casting == null,
             ) { haptics.tick(); onDismiss() }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable {
+                        haptics.tick()
+                        if (pc.isConfigured) {
+                            scope.launch {
+                                PcHandoffClient.sendCurrentPlayback(context)
+                                    .onSuccess { msg -> Pills.info(msg, context); onDismiss() }
+                                    .onFailure { err ->
+                                        Pills.error(err.message ?: "Could not connect to your PC", context)
+                                        showPcDialog = true
+                                    }
+                            }
+                        } else {
+                            showPcDialog = true
+                        }
+                    }
+                    .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Laptop, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (pc.isConfigured) "Enviar a ${pc.displayName}" else "Enviar a PC (Windows)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (pc.isConfigured) "Toca para continuar en ${pc.host}" else "Conectar por Wi-Fi con OpenTune PC",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = { haptics.tick(); showPcDialog = true }) {
+                    Icon(Icons.Rounded.Settings, "Configure PC", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                }
+            }
             OutputRow(
                 icon = Icons.Rounded.Cast,
                 title = "Cast",

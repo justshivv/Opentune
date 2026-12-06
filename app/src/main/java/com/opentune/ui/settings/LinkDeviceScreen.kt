@@ -101,6 +101,7 @@ fun LinkDeviceScreen(
     val context = LocalContext.current
     var target by rememberSaveable { mutableStateOf(LinkTarget.TV) }
     var casting by remember { mutableStateOf(false) }
+    var pcHandoff by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     // The TV's code read here goes the same way as one scanned with the phone's camera app:
     // a sign-in code asks to approve, any other OpenTune link opens.
@@ -114,6 +115,7 @@ fun LinkDeviceScreen(
     }
     val signedIn by AccountStore.signedIn.collectAsState()
     if (casting) com.opentune.ui.cast.CastSheet { casting = false }
+    if (pcHandoff) com.opentune.ui.cast.PcHandoffDialog { pcHandoff = false }
 
     fun open(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
@@ -153,27 +155,36 @@ fun LinkDeviceScreen(
                 Column(Modifier.padding(top = 20.dp)) {
                     when (shown) {
                         LinkTarget.TV -> TvSteps(signedIn, onSignIn, ::camera, ::open, ::share, onRemote)
-                        LinkTarget.COMPUTER -> DeviceCard(
-                            "In your browser",
-                            "Browse, search and listen on a computer. Your library there stays in that browser.",
-                        ) {
-                            Step(1, "Open the web player", "On the computer, go to the address below, or send it there from this phone.") {
-                                Text(
-                                    WEB_PLAYER.removePrefix("https://"),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                                Buttons(
-                                    { SheetButton("Share", onClick = { share(WEB_PLAYER) }, icon = Icons.Rounded.Share, tone = SheetTone.Primary) },
-                                    { SheetButton("Open here", onClick = { open(WEB_PLAYER) }, icon = Icons.AutoMirrored.Rounded.OpenInNew) },
-                                )
+                        LinkTarget.COMPUTER -> {
+                            DeviceCard(
+                                "OpenTune Desktop (Wi-Fi)",
+                                "Send the current song, exact position, and queue to OpenTune Desktop on the same Wi-Fi network.",
+                                compact = true,
+                            ) {
+                                Buttons({ SheetButton("Connect / Send to PC", onClick = { pcHandoff = true }, icon = Icons.Rounded.Laptop, tone = SheetTone.Primary) })
                             }
-                            Step(2, "Add the companion extension", "It lets the page reach YouTube Music from your own browser. Choose Get the Extension in the web player.", last = true)
-                            Note(Icons.Rounded.Lock, "A preview. What you save there stays in that browser; it doesn't sync with this phone.")
+                            DeviceCard(
+                                "In your browser",
+                                "Browse, search and listen on a computer. Your library there stays in that browser.",
+                            ) {
+                                Step(1, "Open the web player", "On the computer, go to the address below, or send it there from this phone.") {
+                                    Text(
+                                        WEB_PLAYER.removePrefix("https://"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    )
+                                    Buttons(
+                                        { SheetButton("Share", onClick = { share(WEB_PLAYER) }, icon = Icons.Rounded.Share, tone = SheetTone.Primary) },
+                                        { SheetButton("Open here", onClick = { open(WEB_PLAYER) }, icon = Icons.AutoMirrored.Rounded.OpenInNew) },
+                                    )
+                                }
+                                Step(2, "Add the companion extension", "It lets the page reach YouTube Music from your own browser. Choose Get the Extension in the web player.", last = true)
+                                Note(Icons.Rounded.Lock, "A preview. What you save there stays in that browser; it doesn't sync with this phone.")
+                            }
                         }
                         LinkTarget.SPEAKER -> DeviceCard(
                             "On a speaker or smart TV",
