@@ -476,9 +476,21 @@ internal fun TrackLockup(
 }
 
 /**
+ * Plays the song at [at] of a shelf. A shelf of loosely related songs ([radio]: Quick picks,
+ * Recents, Listen again) starts that song's own radio, as YouTube Music does, since the rest of
+ * the shelf has nothing to do with it; an album, a playlist, an artist's top songs or a chart
+ * plays on from there in its own order.
+ */
+internal fun playFromShelf(songs: List<Song>, at: Int, radio: Boolean) {
+    val song = songs.getOrNull(at) ?: return
+    if (radio) Player.startRadio(song) else Player.playAll(songs, at)
+}
+
+/**
  * Songs in four rows to a column that scroll sideways, as Recents, Quick picks and an artist's
- * Top songs: any one plays the whole shelf from there. The grid button by the heading lays them
- * all out at once, in as many columns as fit, and back.
+ * Top songs: any one plays the whole shelf from there, or its own radio when [radio] (see
+ * [playFromShelf]). The grid button by the heading lays them all out at once, in as many columns
+ * as fit, and back.
  */
 @Composable
 internal fun TrackShelf(
@@ -488,6 +500,7 @@ internal fun TrackShelf(
     subtitle: String? = null,
     rows: Int = ShelfKind.TRACKS.rows,
     actions: (@Composable () -> Unit)? = null,
+    radio: Boolean = false,
 ) {
     val queue by Player.queue.collectAsState()
     val index by Player.index.collectAsState()
@@ -516,7 +529,7 @@ internal fun TrackShelf(
                             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                                 line.forEachIndexed { c, song ->
                                     val at = r * n + c
-                                    TrackLockup(song, onPlay = { Player.playAll(songs, at) }, current = song.videoId == playingId, playing = playing, songs = songs, at = at)
+                                    TrackLockup(song, onPlay = { playFromShelf(songs, at, radio) }, current = song.videoId == playingId, playing = playing, songs = songs, at = at)
                                 }
                             }
                         }
@@ -530,7 +543,7 @@ internal fun TrackShelf(
                     Column(Modifier.width(LocalColumnWidth.current).riseIn(delayMs = col.coerceAtMost(7) * 35, distance = 12.dp, since = if (col < 10) since else -1L)) {
                         group.forEachIndexed { r, song ->
                             val at = col * perColumn + r
-                            TrackLockup(song, onPlay = { Player.playAll(songs, at) }, current = song.videoId == playingId, playing = playing, songs = songs, at = at)
+                            TrackLockup(song, onPlay = { playFromShelf(songs, at, radio) }, current = song.videoId == playingId, playing = playing, songs = songs, at = at)
                         }
                     }
                 }

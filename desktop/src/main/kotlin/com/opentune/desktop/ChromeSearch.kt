@@ -194,7 +194,7 @@ private fun ChromeResultRow(
     }
 }
 
-/** A song found: plays from it on a click (the list it came in as the queue), its menu on a right click or under ⋯. */
+/** A song found: plays with its own radio on a click (the other results aren't related to it), its menu on a right click or under ⋯. */
 @Composable
 internal fun ChromeSongResultRow(song: Song, songs: List<Song>, index: Int, kind: String? = null) {
     val source = remember { MutableInteractionSource() }
@@ -216,7 +216,7 @@ internal fun ChromeSongResultRow(song: Song, songs: List<Song>, index: Int, kind
                     Box(Modifier.width(36.dp).graphicsLayer { alpha = if (hovered) 1f else 0f }) { SongMoreButton(song, size = 32.dp) }
                 }
             },
-        ) { if (current) Player.toggle() else Player.playAll(songs, index.coerceAtLeast(0)) }
+        ) { if (current) Player.toggle() else Player.startRadio(song) }
     }
 }
 

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
@@ -82,26 +83,46 @@ object Player {
     private val _shuffled = MutableStateFlow(false)
     val shuffled: StateFlow<Boolean> = _shuffled.asStateFlow()
     /** The queue's order before shuffling, to go back to. */
-    private var unshuffled: List<Song>? = null
+    @Volatile private var unshuffled: List<Song>? = null
+
+    /**
+     * Held while the queue and its order before shuffling change, so both change together: a radio
+     * and a song's fallback change them off the window's thread, while the listener edits them.
+     */
+    private val edits = Any()
+
+    /** Counts queues started, so a radio or autoplay still loading for an earlier one is dropped, not added to this one. */
+    @Volatile private var queueRun = 0
+    /** YouTube Music's up-next being asked for the queue now: a radio, or autoplay past its end. */
+    @Volatile private var radioJob: Job? = null
+
+    /** A new queue: up-next still loading for the one before is dropped. */
+    private fun newQueue() {
+        queueRun++
+        radioJob?.cancel()
+        radioJob = null
+    }
 
     fun cycleRepeat() { _repeat.value = _repeat.value.next() }
 
     /** Shuffles what's after the song playing, or puts the queue back in its order. */
     fun toggleShuffle() {
-        val q = _queue.value
-        val now = current
-        val original = unshuffled
-        if (_shuffled.value && original != null) {
-            _queue.value = original
-            _index.value = now?.let { s -> original.indexOfFirst { it.videoId == s.videoId } }?.takeIf { it >= 0 } ?: 0
-            unshuffled = null
-            _shuffled.value = false
-        } else if (q.isNotEmpty()) {
-            unshuffled = q
-            val at = _index.value.coerceIn(q.indices)
-            _queue.value = listOf(q[at]) + q.filterIndexed { i, _ -> i != at }.shuffled()
-            _index.value = 0
-            _shuffled.value = true
+        synchronized(edits) {
+            val q = _queue.value
+            val now = current
+            val original = unshuffled
+            if (_shuffled.value && original != null) {
+                _queue.value = original
+                _index.value = now?.let { s -> original.indexOfFirst { it.videoId == s.videoId } }?.takeIf { it >= 0 } ?: 0
+                unshuffled = null
+                _shuffled.value = false
+            } else if (q.isNotEmpty()) {
+                unshuffled = q
+                val at = _index.value.coerceIn(q.indices)
+                _queue.value = listOf(q[at]) + q.filterIndexed { i, _ -> i != at }.shuffled()
+                _index.value = 0
+                _shuffled.value = true
+            }
         }
     }
 
@@ -154,9 +175,12 @@ object Player {
 
     fun playAll(songs: List<Song>, start: Int, atMs: Long = 0) {
         if (songs.isEmpty()) return
-        unshuffled = null
-        _shuffled.value = false
-        _queue.value = songs
+        synchronized(edits) {
+            newQueue()
+            unshuffled = null
+            _shuffled.value = false
+            _queue.value = songs
+        }
         open(start.coerceIn(songs.indices), atMs)
     }
 
@@ -183,11 +207,12 @@ object Player {
     /** [songs] right after the song playing; with nothing playing, they start now. */
     fun playNext(songs: List<Song>) {
         if (songs.isEmpty()) return
-        val q = _queue.value
         if (current == null) return playAll(songs, 0)
-        val at = _index.value + 1
-        _queue.value = q.take(at) + songs + q.drop(at)
-        unshuffled = unshuffled?.let { it + songs }
+        synchronized(edits) {
+            val at = _index.value + 1
+            _queue.value = _queue.value.let { q -> q.take(at) + songs + q.drop(at) }
+            unshuffled = unshuffled?.let { it + songs }
+        }
         lookAheadNext()
     }
 
@@ -195,56 +220,90 @@ object Player {
     fun addToQueue(songs: List<Song>) {
         if (songs.isEmpty()) return
         if (current == null) return playAll(songs, 0)
-        _queue.value = _queue.value + songs
-        unshuffled = unshuffled?.let { it + songs }
+        synchronized(edits) {
+            _queue.value = _queue.value + songs
+            unshuffled = unshuffled?.let { it + songs }
+        }
         if (_queue.value.size - songs.size == _index.value + 1) lookAheadNext()
     }
 
     /** Takes the song at [i] out of the queue; the song playing stays. */
     fun removeAt(i: Int) {
-        val q = _queue.value
-        if (i !in q.indices || i == _index.value) return
-        val gone = q[i]
-        _queue.value = q.filterIndexed { k, _ -> k != i }
-        if (i < _index.value) _index.value -= 1
-        unshuffled = unshuffled?.let { list -> list.indexOfFirst { it.videoId == gone.videoId }.takeIf { it >= 0 }?.let { at -> list.filterIndexed { k, _ -> k != at } } ?: list }
+        synchronized(edits) {
+            val q = _queue.value
+            if (i !in q.indices || i == _index.value) return
+            val gone = q[i]
+            _queue.value = q.filterIndexed { k, _ -> k != i }
+            if (i < _index.value) _index.value -= 1
+            unshuffled = unshuffled?.let { list -> list.indexOfFirst { it.videoId == gone.videoId }.takeIf { it >= 0 }?.let { at -> list.filterIndexed { k, _ -> k != at } } ?: list }
+        }
         if (i == _index.value + 1) lookAheadNext()
     }
 
     /** Moves the song at [from] to [to]; the song playing keeps playing wherever it ends up. */
     fun move(from: Int, to: Int) {
-        val q = _queue.value.toMutableList()
-        if (from !in q.indices || to !in q.indices || from == to) return
-        q.add(to, q.removeAt(from))
-        _queue.value = q
-        val now = _index.value
-        _index.value = when (now) {
-            from -> to
-            in (minOf(from, to)..maxOf(from, to)) -> if (from < to) now - 1 else now + 1
-            else -> now
+        synchronized(edits) {
+            val q = _queue.value.toMutableList()
+            if (from !in q.indices || to !in q.indices || from == to) return
+            q.add(to, q.removeAt(from))
+            _queue.value = q
+            val now = _index.value
+            _index.value = when (now) {
+                from -> to
+                in (minOf(from, to)..maxOf(from, to)) -> if (from < to) now - 1 else now + 1
+                else -> now
+            }
         }
         lookAheadNext()
     }
 
     /** Clears everything after the song playing. */
     fun clearUpcoming() {
-        val q = _queue.value
-        if (_index.value !in q.indices) return
-        _queue.value = q.take(_index.value + 1)
-        unshuffled = null
-        _shuffled.value = false
+        synchronized(edits) {
+            val q = _queue.value
+            if (_index.value !in q.indices) return
+            // A radio still loading would fill it again.
+            newQueue()
+            _queue.value = q.take(_index.value + 1)
+            unshuffled = null
+            _shuffled.value = false
+        }
     }
 
     /** A radio from [song]: the song now, then YouTube Music's up-next for it. */
     fun startRadio(song: Song) {
         playAll(listOf(song), 0)
         if (!isYouTubeId(song.videoId)) return
-        scope.launch {
-            val more = runCatching { InnertubeParser.parseWatchQueue(Innertube.next(song.videoId)) }.getOrDefault(emptyList())
-            if (current?.videoId != song.videoId) return@launch
-            val have = _queue.value.mapTo(HashSet()) { it.videoId }
-            _queue.value = _queue.value + more.filter { it.videoId !in have }
+        // Only ever added to this queue: another song started meanwhile has its own.
+        val run = queueRun
+        radioJob = scope.launch { appendUpNext(run, upNext(song.videoId)) }
+    }
+
+    /** For tests: YouTube Music's search for a song that couldn't play, in place of asking it. */
+    @Volatile internal var searchFor: (suspend (String) -> List<Song>)? = null
+
+    /** For tests: YouTube Music's up-next for a song, in place of asking it. */
+    @Volatile internal var upNextFor: (suspend (String) -> List<Song>)? = null
+
+    private suspend fun upNext(id: String): List<Song> {
+        upNextFor?.let { return it(id) }
+        return runCatching { InnertubeParser.parseWatchQueue(Innertube.next(id)) }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Adds [more] to the end of the queue (and of its order before shuffling), leaving out songs
+     * already in it, unless another queue was started since [run]. Returns the songs added.
+     */
+    private fun appendUpNext(run: Int, more: List<Song>): List<Song> = synchronized(edits) appended@{
+        if (run != queueRun) return@appended emptyList()
+        var added = emptyList<Song>()
+        _queue.update { q ->
+            val have = q.mapTo(HashSet()) { it.videoId }
+            added = more.filter { it.videoId !in have }.distinctBy { it.videoId }
+            q + added
         }
+        if (added.isNotEmpty()) unshuffled = unshuffled?.let { it + added }
+        added
     }
 
     /** Asks the next song's sources ahead, after the queue's order changed. */
@@ -258,8 +317,13 @@ object Player {
 
     /** Loads [songs] without playing them, for pictures of the window (DesktopShots). */
     internal fun cue(songs: List<Song>, at: Int) {
-        _queue.value = songs
-        _index.value = at
+        synchronized(edits) {
+            newQueue()
+            unshuffled = null
+            _shuffled.value = false
+            _queue.value = songs
+            _index.value = at
+        }
     }
 
     fun playAt(i: Int, atMs: Long = 0) {
@@ -296,7 +360,7 @@ object Player {
         when {
             i in _queue.value.indices -> open(i)
             _repeat.value == Repeat.ALL && _queue.value.isNotEmpty() -> open(0)
-            AppSettings.playback.value.autoplay -> extendThen { open(i) }
+            AppSettings.playback.value.autoplay -> autoplayAfter(i - 1)
             else -> pauseAll()
         }
     }
@@ -381,11 +445,13 @@ object Player {
 
     /** Puts [songs] after the song playing in place of what was there, as a room's queue changes. */
     internal fun replaceUpcoming(songs: List<Song>) {
-        val q = _queue.value
-        if (_index.value !in q.indices) return playAll(songs, 0)
-        _queue.value = q.take(_index.value + 1) + songs
-        unshuffled = null
-        _shuffled.value = false
+        if (_index.value !in _queue.value.indices) return playAll(songs, 0)
+        synchronized(edits) {
+            newQueue()
+            _queue.value = _queue.value.take(_index.value + 1) + songs
+            unshuffled = null
+            _shuffled.value = false
+        }
         lookAheadNext()
     }
 
@@ -567,7 +633,7 @@ object Player {
         if (tryFallback) {
             scope.launch {
                 val query = listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" ")
-                val candidates = runCatching { Pages.search(query) }.getOrDefault(emptyList())
+                val candidates = runCatching { searchFor?.invoke(query) ?: Pages.search(query) }.getOrDefault(emptyList())
                     .filter { it.videoId != song.videoId && isYouTubeId(it.videoId) }
                     // Only the same song: by the same artist, when it names one. Another song (or someone's cover) never plays in its place.
                     .filter {
@@ -587,11 +653,7 @@ object Player {
                         thumbnailUrl = song.thumbnailUrl ?: alt.thumbnailUrl,
                         durationText = song.durationText ?: alt.durationText,
                     )
-                    val idx = _index.value
-                    val q = _queue.value
-                    if (idx in q.indices && q[idx].videoId == song.videoId) {
-                        _queue.value = q.toMutableList().apply { this[idx] = resolved }
-                    }
+                    swapIn(song, resolved)
                     startBase(resolved, gen, atMs)
                     return@launch
                 }
@@ -606,6 +668,27 @@ object Player {
         _loading.value = false
         _playing.value = false
         _error.value = "Couldn't play ${song.title}"
+    }
+
+    /**
+     * [resolved] in place of [song], the song playing, in the queue and in its order before shuffling.
+     * Swapped in one step against the queue as it is then, so an edit made meanwhile isn't undone.
+     */
+    private fun swapIn(song: Song, resolved: Song) {
+        synchronized(edits) {
+            var swapped = false
+            _queue.update { q ->
+                val at = _index.value
+                swapped = at in q.indices && q[at].videoId == song.videoId
+                if (swapped) q.toMutableList().apply { this[at] = resolved } else q
+            }
+            // Shuffled, the order to go back to has it too: left with the old id, turning shuffle off
+            // didn't find the song playing there and marked the first song as playing instead.
+            if (swapped) unshuffled = unshuffled?.let { list ->
+                val at = list.indexOfFirst { it.videoId == song.videoId }
+                if (at < 0) list else list.toMutableList().apply { this[at] = resolved }
+            }
+        }
     }
 
     private fun ended() {
@@ -974,23 +1057,25 @@ object Player {
         else -> Relay.addressOf(id, kind)
     }
 
-    /** Adds YouTube Music's up-next for the last song, then runs [then]. */
-    private fun extendThen(then: () -> Unit) {
-        // Only YouTube songs have an up-next to follow.
-        val last = _queue.value.lastOrNull()?.takeIf { isYouTubeId(it.videoId) } ?: run {
-            _playing.value = false
-            return
-        }
-        scope.launch {
-            val more = runCatching { InnertubeParser.parseWatchQueue(Innertube.next(last.videoId)) }.getOrDefault(emptyList())
-            val have = _queue.value.mapTo(HashSet()) { it.videoId }
-            val fresh = more.filter { it.videoId !in have }
-            if (fresh.isEmpty()) {
-                _playing.value = false
-                return@launch
+    /**
+     * Autoplay past the last song, at [at]: adds YouTube Music's up-next for it, then plays on.
+     * Only into the queue it was asked for, and only from where it was asked: a song chosen
+     * meanwhile isn't skipped away from, nor given the old song's up-next.
+     */
+    private fun autoplayAfter(at: Int) {
+        val run = queueRun
+        // A radio still loading for this queue comes first; it may be all that's needed.
+        val pending = radioJob
+        radioJob = scope.launch {
+            pending?.join()
+            if (run != queueRun) return@launch
+            if (at + 1 !in _queue.value.indices) {
+                // Only YouTube songs have an up-next to follow.
+                val last = _queue.value.lastOrNull()?.takeIf { isYouTubeId(it.videoId) }
+                if (last != null) appendUpNext(run, upNext(last.videoId))
             }
-            _queue.value = _queue.value + fresh
-            then()
+            if (run != queueRun || _index.value != at) return@launch
+            if (at + 1 in _queue.value.indices) open(at + 1) else _playing.value = false
         }
     }
 }
