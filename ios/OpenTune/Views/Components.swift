@@ -85,9 +85,9 @@ struct SongRow: View {
                     Text("\(number)").font(.subheadline.monospacedDigit()).foregroundStyle(Theme.subtle).frame(width: 28)
                 } else {
                     ZStack {
-                        Artwork(url: song.thumbnailUrl).frame(width: 50, height: 50)
+                        Artwork(url: song.thumbnailUrl, corner: 10).frame(width: 52, height: 52)
                         if player.current?.videoId == song.videoId {
-                            RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.45)).frame(width: 50, height: 50)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.black.opacity(0.45)).frame(width: 52, height: 52)
                             NowPlayingBars(playing: player.isPlaying)
                         }
                     }
@@ -118,7 +118,7 @@ struct SongRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable(0.98))
     }
 }
 
@@ -245,23 +245,28 @@ struct PlaylistCover: View {
 
 func songCount(_ n: Int) -> String { n == 1 ? "1 song" : "\(n) songs" }
 
-/** A card in a horizontal shelf. */
+/** A card in a horizontal shelf: the cover with a soft shadow, then its title and subtitle. */
 struct ShelfCard: View {
     let item: ShelfItem
-    var width: CGFloat = 150
+    var width: CGFloat = 156
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Artwork(url: item.thumbnailUrl, size: Art.card, corner: 10, circle: item.type == .artist)
+        let artist = item.type == .artist
+        VStack(alignment: artist ? .center : .leading, spacing: 7) {
+            Artwork(url: item.thumbnailUrl, size: Art.card, corner: 14, circle: artist)
                 .frame(width: width, height: width)
-            Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                .frame(maxWidth: width, alignment: item.type == .artist ? .center : .leading)
-            if !item.subtitle.isEmpty || item.explicit {
-                SubtitleLine(text: item.subtitle, explicit: item.explicit, font: .caption)
-                    .frame(maxWidth: width, alignment: item.type == .artist ? .center : .leading)
+                .shadow(color: .black.opacity(0.35), radius: 10, y: 6)
+            VStack(alignment: artist ? .center : .leading, spacing: 2) {
+                Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    .multilineTextAlignment(artist ? .center : .leading)
+                if !item.subtitle.isEmpty || item.explicit {
+                    SubtitleLine(text: item.subtitle, explicit: item.explicit, font: .caption)
+                }
             }
+            .frame(maxWidth: width, alignment: artist ? .center : .leading)
         }
         .frame(width: width)
+        .contentShape(Rectangle())
     }
 }
 
@@ -289,8 +294,8 @@ struct SectionTitle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            if !strapline.isEmpty { Text(strapline.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(Theme.subtle) }
-            Text(title).font(.title3.weight(.bold))
+            if !strapline.isEmpty { Text(strapline).font(.subheadline).foregroundStyle(Theme.subtle) }
+            Text(title).font(.title2.weight(.bold))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -304,7 +309,13 @@ struct ErrorState: View {
         VStack(spacing: 12) {
             Image(systemName: "wifi.exclamationmark").font(.largeTitle).foregroundStyle(Theme.subtle)
             Text(message).multilineTextAlignment(.center).foregroundStyle(Theme.subtle)
-            if let retry { Button("Try again", action: retry).buttonStyle(.borderedProminent) }
+            if let retry {
+                Button(action: retry) {
+                    Text("Try again").font(.subheadline.weight(.semibold)).padding(.horizontal, 20).padding(.vertical, 10)
+                        .background(Theme.accent, in: Capsule())
+                }
+                .buttonStyle(.pressable)
+            }
         }
         .padding(32)
         .frame(maxWidth: .infinity)

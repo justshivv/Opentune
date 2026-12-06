@@ -169,6 +169,31 @@ final class Player: ObservableObject {
 
     func pause() { player.pause() }
 
+    /**
+     * For the screenshot tests (launched with `-uiTestDemo`): a real song from a
+     * search, shown paused partway through, with nothing streamed.
+     */
+    func showDemo() {
+        Task {
+            let found = (try? await MusicRepository.search("Daft Punk Get Lucky")) ?? []
+            let songs: [Song] = found.compactMap { r in
+                switch r { case let .topTrack(s), let .track(s): return s; default: return nil }
+            }
+            let queue = songs.isEmpty
+                ? [Song(videoId: "5NV6Rdv1a3I", title: "Get Lucky", artist: "Daft Punk", thumbnailUrl: "https://i.ytimg.com/vi/5NV6Rdv1a3I/hqdefault.jpg", durationText: "4:08")]
+                : Array(songs.prefix(8))
+            self.queue = queue
+            self.index = 0
+            self.duration = Double(queue[0].durationMs) / 1000
+            self.position = min(72, self.duration / 3)
+            self.loadLyrics(for: queue[0])
+            self.updateNowPlaying()
+        }
+    }
+
+    /** Tries the song playing now again from the start, every stream afresh. */
+    func retry() { load() }
+
     func next() {
         if index + 1 < queue.count {
             index += 1

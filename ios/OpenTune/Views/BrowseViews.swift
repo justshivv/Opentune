@@ -16,14 +16,24 @@ struct CollectionView: View {
                 header
                 if let page {
                     HStack(spacing: 12) {
-                        Button { player.play(page.songs) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
-                            .buttonStyle(.borderedProminent)
-                        Button { player.play(page.songs.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
-                            .buttonStyle(.bordered)
+                        Button { player.play(page.songs) } label: {
+                            Label("Play", systemImage: "play.fill").font(.headline)
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .background(Theme.accent, in: Capsule())
+                        }
+                        .buttonStyle(.pressable)
+                        Button { player.play(page.songs.shuffled()) } label: {
+                            Label("Shuffle", systemImage: "shuffle").font(.headline)
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .glassSurface(Capsule())
+                        }
+                        .buttonStyle(.pressable)
                     }
-                    .controlSize(.large)
-                    .padding()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal)
+                    .padding(.vertical, 18)
                     .disabled(page.songs.isEmpty)
+                    .opacity(page.songs.isEmpty ? 0.5 : 1)
                     let isAlbum = BrowseType.of(browseId) == .album
                     LazyVStack(spacing: 10) {
                         ForEach(Array(page.songs.enumerated()), id: \.element.videoId) { i, song in
@@ -45,6 +55,7 @@ struct CollectionView: View {
         .background(Theme.background)
         .navigationTitle(page?.title ?? initialTitle ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if let page {
@@ -66,23 +77,27 @@ struct CollectionView: View {
         .task { if page == nil { await load() } }
     }
 
+    /** The cover over its own colours, fading into the page, then the title and what's in it. */
     private var header: some View {
-        ZStack {
-            Artwork(url: page?.thumbnailUrl, size: Art.header, corner: 0)
-                .frame(height: 360).blur(radius: 50).opacity(0.55).clipped()
-                .overlay(LinearGradient(colors: [.clear, Theme.background], startPoint: .center, endPoint: .bottom))
-            VStack(spacing: 10) {
-                Artwork(url: page?.thumbnailUrl, size: Art.header, corner: 14)
-                    .frame(width: 220, height: 220)
-                    .shadow(color: .black.opacity(0.5), radius: 24, y: 10)
-                Text(page?.title ?? initialTitle ?? "").font(.title2.weight(.bold)).multilineTextAlignment(.center)
-                if let page {
-                    SubtitleLine(text: [page.subtitle, "\(page.songs.count) songs"].filter { !$0.isEmpty }.joined(separator: " • "),
-                                 explicit: BrowseType.of(browseId) == .album && page.songs.contains { $0.isExplicit == true })
+        PaletteReader(url: page?.thumbnailUrl) { colors in
+            ZStack(alignment: .top) {
+                LinearGradient(colors: [colors.first ?? Theme.card, (colors.count > 3 ? colors[3] : Theme.card).opacity(0.6), Theme.background],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 440)
+                    .padding(.top, -120)
+                VStack(spacing: 12) {
+                    Artwork(url: page?.thumbnailUrl, size: Art.header, corner: 16)
+                        .frame(width: 236, height: 236)
+                        .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
+                    Text(page?.title ?? initialTitle ?? "").font(.title2.weight(.bold)).multilineTextAlignment(.center)
+                    if let page {
+                        SubtitleLine(text: [page.subtitle, songCount(page.songs.count)].filter { !$0.isEmpty }.joined(separator: " • "),
+                                     explicit: BrowseType.of(browseId) == .album && page.songs.contains { $0.isExplicit == true })
+                    }
                 }
+                .padding(.top, 24)
+                .padding(.horizontal)
             }
-            .padding(.top, 20)
-            .padding(.horizontal)
         }
     }
 
