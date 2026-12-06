@@ -435,9 +435,16 @@ public enum MusicRepository {
         InnertubeParser.parseSearch(try await Innertube.shared.search(query))
     }
 
-    /** Search limited to catalogue songs (YouTube Music's Songs filter). */
+    /**
+     * Search limited to catalogue songs (YouTube Music's Songs filter). Where YouTube Music
+     * offers no song catalogue (signed out in some places, issue #141) a Songs search says
+     * "No results" while the videos are there; then the same search's videos, which play
+     * just the same.
+     */
     public static func searchSongs(_ query: String) async throws -> [SearchResult] {
-        InnertubeParser.parseSearch(try await Innertube.shared.search(query, params: "EgWKAQIIAWoKEAkQChAFEAMQBA=="))
+        let songs = InnertubeParser.parseSearch(try await Innertube.shared.search(query, params: "EgWKAQIIAWoKEAkQChAFEAMQBA=="))
+        guard songs.isEmpty, !query.trimmingCharacters(in: .whitespaces).isEmpty else { return songs }
+        return InnertubeParser.parseSearch(try await Innertube.shared.search(query, params: "EgWKAQIQAWoKEAkQChAFEAMQBA=="), keepVideos: true)
     }
 
     public static func suggestions(_ input: String) async throws -> [String] {

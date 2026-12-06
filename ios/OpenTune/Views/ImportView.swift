@@ -19,6 +19,8 @@ final class PlaylistImporter: ObservableObject {
         var done = 0
         var matched = 0
         var missed: [String] = []
+        /** Songs whose lookup failed twice (no answer from YouTube Music), as opposed to not found. */
+        var unreached: [String] = []
         var playlistId: String?
         var finished = false
         var error: String?
@@ -42,7 +44,11 @@ final class PlaylistImporter: ObservableObject {
                     let i = next, track = tracks[i]
                     next += 1
                     group.addTask {
-                        do { return (i, .success(try await PlaylistMatch.match(track))) } catch { return (i, .failure(error)) }
+                        do { return (i, .success(try await PlaylistMatch.match(track))) } catch {
+                            // One more try: a lookup that failed is often a moment's network trouble.
+                            if Task.isCancelled { return (i, .failure(error)) }
+                            do { return (i, .success(try await PlaylistMatch.match(track))) } catch { return (i, .failure(error)) }
+                        }
                     }
                 }
                 for _ in 0..<Self.parallel { addNext() }
@@ -53,11 +59,14 @@ final class PlaylistImporter: ObservableObject {
                     if case .failure = result { failed += 1 }
                     found[i] = song
                     progress?.done += 1
+                    let t = tracks[i]
+                    let line = [t.artists.first, t.title].compactMap { $0 }.joined(separator: " – ")
                     if song != nil {
                         progress?.matched += 1
+                    } else if case .failure = result {
+                        progress?.unreached.append(line)
                     } else {
-                        let t = tracks[i]
-                        progress?.missed.append([t.artists.first, t.title].compactMap { $0 }.joined(separator: " – "))
+                        progress?.missed.append(line)
                     }
                     addNext()
                 }
@@ -66,6 +75,9 @@ final class PlaylistImporter: ObservableObject {
                 progress?.error = "Cancelled"
             } else if failed > 0 && progress?.matched == 0 {
                 progress?.error = "Couldn't reach YouTube Music"
+            } else if progress?.matched == 0 {
+                // No empty playlist: the lists below say what wasn't found.
+                progress?.error = "None of the songs were found on YouTube Music"
             } else {
                 progress?.playlistId = library.createPlaylist(name, songs: found.compactMap { $0 })
             }
@@ -145,6 +157,13 @@ struct ImportView: View {
                         Button { dismiss(); open(id) } label: { Label("Open playlist", systemImage: "music.note.list") }
                     }
                     Button("Import another") { importer.dismiss() }
+                }
+            }
+            if !p.unreached.isEmpty {
+                Section("Couldn't look up: YouTube Music didn't answer (\(p.unreached.count))") {
+                    ForEach(Array(p.unreached.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.subheadline).foregroundStyle(Theme.subtle)
+                    }
                 }
             }
             if !p.missed.isEmpty {
