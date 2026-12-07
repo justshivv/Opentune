@@ -696,27 +696,34 @@ class PlaybackService : MediaLibraryService() {
             },
             sameStream = ::sameStream,
             analysisUri = ::analysisUri,
-            analyzer = com.opentune.playback.mix.MixAnalyzer({ AppSettings.playback.value.automixPerformance }) { uri, network ->
-                val id = videoIdOf(uri)
-                if (id == null) listOf(direct)
-                else buildList {
-                    // The song cache first: what's been played or preloaded is there.
-                    for (key in listOfNotNull(cacheKeyOf(uri), uri.toString()).distinct()) {
-                        add(
-                            androidx.media3.datasource.cache.CacheDataSource.Factory()
-                                .setCache(AudioCache.get(context))
-                                .setCacheKeyFactory { key }
-                                .setUpstreamDataSourceFactory(null),
-                        )
+            analyzer = com.opentune.playback.mix.MixAnalyzer(
+                performance = { AppSettings.playback.value.automixPerformance },
+                // How each song read for a blend sounds, kept for the queue's choices (see QueueEngine).
+                heard = { uri, traits ->
+                    videoIdOf(uri)?.takeUnless { Podcasts.isEpisode(it) }?.let { com.opentune.data.reco.SongTraitStore.add(it, traits) }
+                },
+                reader = { uri, network ->
+                    val id = videoIdOf(uri)
+                    if (id == null) listOf(direct)
+                    else buildList {
+                        // The song cache first: what's been played or preloaded is there.
+                        for (key in listOfNotNull(cacheKeyOf(uri), uri.toString()).distinct()) {
+                            add(
+                                androidx.media3.datasource.cache.CacheDataSource.Factory()
+                                    .setCache(AudioCache.get(context))
+                                    .setCacheKeyFactory { key }
+                                    .setUpstreamDataSourceFactory(null),
+                            )
+                        }
+                        // Then the network, into the same cache, YouTube's stream or a FLAC alike: the end
+                        // of the song playing (a FLAC is fetched only half a minute to a minute ahead, so
+                        // its end often isn't in yet when it's read) and the next song's first half minute
+                        // (under Data saver only its first 10 s are fetched ahead). The player then plays
+                        // those bytes from the cache.
+                        if (network && !Podcasts.isEpisode(id)) add(cached)
                     }
-                    // Then the network, into the same cache, YouTube's stream or a FLAC alike: the end
-                    // of the song playing (a FLAC is fetched only half a minute to a minute ahead, so
-                    // its end often isn't in yet when it's read) and the next song's first half minute
-                    // (under Data saver only its first 10 s are fetched ahead). The player then plays
-                    // those bytes from the cache.
-                    if (network && !Podcasts.isEpisode(id)) add(cached)
-                }
-            },
+                },
+            ).also { mixAnalyzer = it },
             mainBass = { b, r ->
                 dsp.bassGain = b
                 dsp.restGain = r
@@ -1628,7 +1635,7 @@ class PlaybackService : MediaLibraryService() {
                 return
             }
             finishListen()
-            startListen(mediaItem?.toSong(), mediaSession?.player?.isPlaying == true)
+            startListen(mediaItem?.toSong(), mediaSession?.player?.isPlaying == true, mediaItem?.let(::analysisUri))
             // Only time starts meant to sound now, not a skip made while paused.
             startRequestedAt = if (mediaSession?.player?.playWhenReady == true) SystemClock.elapsedRealtime() else 0L
             // What of it was ready, and where it was started from (see PreloadPlanner.started).
@@ -1745,9 +1752,13 @@ class PlaybackService : MediaLibraryService() {
     private var listenRecord: Long? = null
     private var listenDuration: Long? = null
 
-    private fun startListen(song: Song?, playing: Boolean) {
+    /** Where the song being listened to is read from, for how it sounds once it's been heard. */
+    private var listenUri: Uri? = null
+
+    private fun startListen(song: Song?, playing: Boolean, uri: Uri? = null) {
         // A radio station isn't a song: it stays out of history and scrobbles.
         listenSong = song?.takeUnless { Radio.isRadio(it.videoId) }
+        listenUri = uri
         val generation = historyGeneration
         youtubeListen = listenSong?.let { com.opentune.data.history.YouTubeHistory.session(it.videoId) { historyGeneration == generation } }
         youtubeReport = null
@@ -1787,21 +1798,7 @@ class PlaybackService : MediaLibraryService() {
 
     private fun finishListen(report: Boolean = true) {
         val heard = listenedSoFar()
-        // What AutoPlay chose and how it went, for the taste model: let play, or skipped early.
-        listenSong?.takeIf { it.queueTier == QueueTier.AUTOPLAY && heard > 0 }?.let { song ->
-            val length = listenDuration
-            val through = length != null && heard >= minOf(length * 6 / 10, 120_000L)
-            val skipped = heard < com.opentune.data.reco.TasteModel.SKIP_MS
-            if (through || skipped) {
-                val records = History.records.value
-                scope.launch(Dispatchers.Default) {
-                    com.opentune.data.reco.TasteModel.learn(
-                        song, through,
-                        com.opentune.data.reco.TasteModel.Taste(records, LibraryStore.liked.value.mapTo(HashSet()) { it.videoId }),
-                    )
-                }
-            }
-        }
+        listenSong?.takeIf { heard > 0 }?.let { song -> learnFromListen(song, heard, listenDuration, listenUri, listenStartedAt) }
         listenRecord?.let { History.updateListened(it, heard) }
         listenRecord = null
         val session = youtubeListen
@@ -1811,6 +1808,85 @@ class PlaybackService : MediaLibraryService() {
             scope.launch(historyWork + Dispatchers.IO) { session.heard(syncHeard, duration, final = true) }
         }
         youtubeListen = null
+    }
+
+    /**
+     * What the listener did with [song] (let it play, skipped it, stopped part way) goes to what
+     * chooses the songs to come: the taste model learns from AutoPlay's songs, the session and
+     * the playlists played from take every song in, a song heard and not read yet is read for
+     * how it sounds (from the cache, nothing fetched), and a skip turns AutoPlay's songs still
+     * to come towards what was let play.
+     */
+    private fun learnFromListen(song: Song, heard: Long, length: Long?, uri: Uri?, startedAt: Long) {
+        if (Podcasts.isEpisode(song.videoId) || com.opentune.data.audiobooks.Audiobooks.isChapter(song.videoId)) return
+        val outcome = com.opentune.data.reco.ListeningSession.outcome(heard, length)
+        val records = History.records.value
+        val liked = LibraryStore.liked.value
+        scope.launch(Dispatchers.Default) {
+            val artist = com.opentune.data.reco.ListeningSession.artistKey(song.artist)
+            val familiar = records.any { it.playedAt < startedAt - 1_000 && com.opentune.data.reco.ListeningSession.artistKey(it.artist) == artist }
+            // Learned before this listen joins the session, so the song is judged as it stood when it was
+            // chosen. Every song teaches the model, the queue's own choices most (see TasteModel.learn).
+            if (outcome != com.opentune.data.reco.ListeningSession.Outcome.PARTIAL) {
+                val through = outcome == com.opentune.data.reco.ListeningSession.Outcome.THROUGH
+                val chosen = song.queueTier == QueueTier.AUTOPLAY || song.smartShuffle
+                com.opentune.data.reco.TasteModel.learn(song, through, com.opentune.data.reco.TasteModel.Taste.now(records, liked),
+                    weight = if (chosen) 1.0 else OWN_CHOICE_WEIGHT)
+                if (song.queueTier == QueueTier.AUTOPLAY) com.opentune.data.reco.ListeningHabits.observe(familiar, through)
+            }
+            com.opentune.data.reco.ListeningSession.record(song, heard, length, familiar)
+            com.opentune.data.reco.PlaylistListens.record(song, outcome)
+        }
+        // Read for a while only: played again, its reading is kept longer (see SongTraitStore.KEEP_MS).
+        if (outcome != com.opentune.data.reco.ListeningSession.Outcome.SKIPPED) com.opentune.data.reco.SongTraitStore.touch(song.videoId)
+        if (outcome != com.opentune.data.reco.ListeningSession.Outcome.SKIPPED && uri != null && length != null &&
+            com.opentune.data.reco.SongTraitStore.get(song.videoId) == null
+        ) {
+            mixAnalyzer?.let { analyzer ->
+                scope.launch {
+                    runCatching { analyzer.traits(uri, length) }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrNull()?.let { com.opentune.data.reco.SongTraitStore.add(song.videoId, it) }
+                }
+            }
+        }
+        if (outcome == com.opentune.data.reco.ListeningSession.Outcome.SKIPPED) steerAfterSkip()
+    }
+
+    private var steerJob: Job? = null
+
+    /**
+     * After a skip, AutoPlay's songs still to come put back in order with it taken in (see
+     * [QueueEngine.steer]). The next song stays: it may be loading or mixing in already. Not
+     * under the player's own shuffle or repeat one, and the queue must still be as it was when
+     * the order was worked out.
+     */
+    private fun steerAfterSkip() {
+        val player = mediaSession?.player ?: return
+        if (player.shuffleModeEnabled || player.repeatMode == Player.REPEAT_MODE_ONE) return
+        val from = player.currentMediaItemIndex + 2
+        if (from >= player.mediaItemCount - 1) return
+        val head = (0 until from).map { player.getMediaItemAt(it).toSong() }
+        val tail = (from until player.mediaItemCount).map { player.getMediaItemAt(it).toSong() }
+        if (tail.count { it.queueTier == QueueTier.AUTOPLAY } < 2) return
+        val records = History.records.value
+        val liked = LibraryStore.liked.value
+        steerJob?.cancel()
+        steerJob = scope.launch {
+            // A moment for the skip to join the session (see learnFromListen).
+            delay(STEER_AFTER_MS)
+            val order = withContext(Dispatchers.Default) {
+                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP))
+            } ?: return@launch
+            val ids = tail.map { it.videoId }
+            if (player.mediaItemCount != from + ids.size || (from until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId } != ids) return@launch
+            if (player.currentMediaItemIndex + 2 != from) return@launch
+            // Moved into place one at a time, so each song keeps its item (and what's loaded of it).
+            order.forEachIndexed { k, song ->
+                val at = (from + k until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == song.videoId } ?: return@forEachIndexed
+                if (at != from + k) player.moveMediaItem(at, from + k)
+            }
+        }
     }
 
     /** Keeps a podcast episode's place, or that of anything as long as one, so it resumes there. */
@@ -1859,6 +1935,8 @@ class PlaybackService : MediaLibraryService() {
     // ---- Loudness ----------------------------------------------------------------
 
     private var crossfade: Crossfade? = null
+    /** Reads songs' audio: for Automix's blends, and for how songs sound (see SongTraitStore). */
+    private var mixAnalyzer: com.opentune.playback.mix.MixAnalyzer? = null
     private var transportFades: TransportFades? = null
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
@@ -3488,13 +3566,16 @@ class PlaybackService : MediaLibraryService() {
             // queue rather than only its last song.
             val engine = AppSettings.playback.value.recommender
             val queue = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).toSong() }
-            val others = if (Subsonic.isSubsonic(seed)) emptyList() else Autoplay.seeds(queue) { s ->
+            // What the listener let play this session leads over what they skipped (see QueueEngine.seeds).
+            val picked = if (Subsonic.isSubsonic(seed)) emptyList() else QueueEngine.seeds(queue, com.opentune.data.reco.ListeningSession.snapshot()) { s ->
                 isYouTubeId(s.videoId) && !Podcasts.isEpisode(s.videoId)
-            }.drop(1)
+            }
+            val seeds = (if (picked.any { it.videoId == seed }) picked else listOf(seedItem.toSong()) + picked)
+                .distinctBy { it.videoId }.take(Autoplay.MAX_SEEDS)
             val queuedAtStart = queue.mapTo(HashSet()) { it.videoId }
             fun usable(song: Song): Boolean = song.videoId !in queuedAtStart &&
                     !LibraryStore.isDisliked(song.videoId) && !LibraryStore.hidden.value.hides(song.videoId, song.artist)
-            fun ask() = (listOf(seedItem.toSong()) + others).mapIndexed { index, song ->
+            fun ask() = seeds.mapIndexed { index, song ->
                 async {
                     var answer = emptyList<Song>()
                     val waits = if (index == 0) RADIO_RETRY_MS else longArrayOf(0)
@@ -3543,10 +3624,15 @@ class PlaybackService : MediaLibraryService() {
                 round++
                 Log.i(TAG, "No radio for $seed yet (round $round), asking again shortly")
             }
-            // The radios blended, then put in the order this listener most likely plays
-            // through (learned on the phone), with no artist twice in a row where it can be helped.
-            val taste = com.opentune.data.reco.TasteModel.Taste(History.records.value, LibraryStore.liked.value.mapTo(HashSet()) { it.videoId })
-            val radio = Autoplay.spreadArtists(com.opentune.data.reco.TasteModel.rank(Autoplay.blend(ready, queue), taste))
+            // The radios blended, then put in the order this listener most likely plays through
+            // (learned on the phone from their history, likes, playlists, this session and how
+            // the songs sound), spaced by artist and album, flowing from one to the next.
+            val records = History.records.value
+            val likedSongs = LibraryStore.liked.value
+            val blended = Autoplay.blend(ready, queue)
+            val radio = withContext(Dispatchers.Default) {
+                QueueEngine.upNext(blended, com.opentune.data.reco.TasteModel.Taste.now(records, likedSongs), queue.takeLast(QueueEngine.ARTIST_GAP))
+            }
             if (!radioWanted(player) || AppSettings.playback.value.recommender != engine ||
                 player.repeatMode != Player.REPEAT_MODE_OFF) return@launch
             // The queue may have been replaced while the request was out; radio
@@ -3949,6 +4035,10 @@ class PlaybackService : MediaLibraryService() {
         /** Songs a server queue carries on with when it runs out. */
         const val RADIO_FROM_SERVER = 25
         const val RADIO_REQUEST_MS = 12_000L
+        /** How long after a skip AutoPlay's songs to come are put back in order. */
+        const val STEER_AFTER_MS = 400L
+        /** How much a song the listener chose themselves teaches the taste model, against one the queue chose. */
+        const val OWN_CHOICE_WEIGHT = 0.4
         /** With "end of song", how long the song fades out before it stops. */
         const val END_FADE_MS = 15_000L
         /** Waits before each ask for radio: at once, then twice more if it fails. */

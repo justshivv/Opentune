@@ -20,11 +20,17 @@ internal object QueueShuffle {
         else { item -> tier(item) != QueueTier.USER }
 
     /** [items] with the list's songs in a new order, and those songs as they were, to put back later. */
-    fun <T> mix(items: List<T>, isList: (T) -> Boolean, random: Random = Random): Pair<List<T>, List<T>> {
+    fun <T> mix(
+        items: List<T>,
+        isList: (T) -> Boolean,
+        random: Random = Random,
+        /** How the list's songs are put in a new order; plainly shuffled unless given (see [QueueEngine.shuffle]). */
+        order: (List<T>) -> List<T> = { it.shuffled(random) },
+    ): Pair<List<T>, List<T>> {
         val slots = items.indices.filter { isList(items[it]) }
         val before = slots.map { items[it] }
         if (before.size < 2) return items to before
-        val mixed = before.shuffled(random).let { m -> if (m == before) before.asReversed() else m }
+        val mixed = order(before).let { m -> if (m == before) before.asReversed() else m }
         return fill(items, slots, mixed) to before
     }
 

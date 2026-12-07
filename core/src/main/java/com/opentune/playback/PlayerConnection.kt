@@ -474,8 +474,8 @@ class PlayerConnection(private val context: Context) {
         // have, so the first song plays at once; the picks are slotted in later.
         val list = songs.map { it.copy(queueTier = QueueTier.CONTEXT, queueSource = source) }
         val ordered = when {
-            mixing -> SmartShuffle.mix(list, emptyList(), LibraryStore.hidden.value, seed)
-            shuffled -> list.shuffled()
+            // Artists spread out and songs heard in the last few hours further back (see QueueEngine.shuffle).
+            shuffled -> QueueEngine.shuffle(list, Random(seed), listenerProfile()) { it }
             else -> list
         }.let { o ->
             // Songs queued by hand come right after the first song. Smart shuffle
@@ -635,7 +635,8 @@ class PlayerConnection(private val context: Context) {
         val from = shownIndex(controller) + 1
         val items = (from until controller.mediaItemCount).map(controller::getMediaItemAt)
         shuffled = QueueShuffle.movable(items) { it.queueTier }
-        val (mixed, _) = QueueShuffle.mix(items, shuffled)
+        val profile = listenerProfile()
+        val (mixed, _) = QueueShuffle.mix(items, shuffled, order = { songs -> QueueEngine.shuffle(songs, Random, profile) { it.toSong() } })
         beforeShuffle = items.filter(::restorable)
         shuffleKnown.clear()
         (0 until controller.mediaItemCount).mapTo(shuffleKnown) { controller.getMediaItemAt(it).mediaId }
@@ -742,7 +743,7 @@ class PlayerConnection(private val context: Context) {
         // The queue's own items go back in the new order, rather than items
         // rebuilt from songs, so nothing the item carries is lost.
         val byId = items.groupByTo(HashMap()) { it.mediaId }.mapValues { ArrayDeque(it.value) }
-        val mixed = SmartShuffle.mix(list, emptyList(), LibraryStore.hidden.value, seed).mapNotNull { byId[it.videoId]?.removeFirstOrNull() }
+        val mixed = QueueEngine.shuffle(list, Random(seed), listenerProfile()) { it }.mapNotNull { byId[it.videoId]?.removeFirstOrNull() }
         if (controller.shuffleModeEnabled) {
             // The songs played so far stay behind the current one.
             val current = controller.currentMediaItemIndex
@@ -802,7 +803,7 @@ class PlayerConnection(private val context: Context) {
         SmartShuffle.setOn(false)
     }
 
-    /** Finds the picks for [list] and slots them into the queue where [SmartShuffle.mix] places them. */
+    /** Finds the picks for [list] and slots them into the queue as it is then, each after the song it came from (see [SmartShuffle.place]). */
     private fun startSmartShuffle(origin: SmartShuffle.Origin, list: List<Song>, seed: Long, landed: Job? = null) {
         SmartShuffle.setOn(true)
         controller?.let(::publishShuffle)
@@ -812,32 +813,29 @@ class PlayerConnection(private val context: Context) {
             landed?.join()
             val controller = controller ?: return@launch
             if (SmartShuffle.origin.value?.token != origin.token || !SmartShuffle.on.value) return@launch
+            val from = controller.currentMediaItemIndex + 1
+            val items = (from until controller.mediaItemCount).map(controller::getMediaItemAt)
+            val upcoming = items.map { it.toSong() }
             val queued = (0 until controller.mediaItemCount).mapTo(HashSet()) { controller.getMediaItemAt(it).mediaId }
-            val mixed = SmartShuffle.mix(list, found.filter { it.videoId !in queued }, LibraryStore.hidden.value, seed)
-            if (mixed.none { it.smartShuffle }) {
+            // Each pick goes right after the list song it came from, as the queue is now
+            // (the listener may have moved songs or skipped on while the picks were found).
+            val placed = SmartShuffle.place(upcoming, found.filter { it.first.videoId !in queued }, LibraryStore.hidden.value)
+            val first = placed.indices.firstOrNull { i -> i >= items.size || placed[i].videoId != items[i].mediaId }
+            if (first == null) {
                 SmartShuffle.notice("Couldn't find similar songs for this list")
                 return@launch
             }
-            val from = controller.currentMediaItemIndex + 1
-            val upcoming = (from until controller.mediaItemCount).map { controller.getMediaItemAt(it).toSong() }
-            // Counted from the song playing now, which may have moved on while the picks were found.
-            val currentId = controller.currentMediaItem?.mediaId
-            val after = mixed.drop(mixed.indexOfFirst { !it.smartShuffle && it.videoId == currentId } + 1)
-            if (SmartShuffle.insertions(upcoming.map { it.videoId }, after) != null) {
-                // The queue is still the list as mixed: swap everything after
-                // the playing song for the mixed tail in two calls, instead of
-                // a call - and a queue rebuild - per added song.
-                controller.removeMediaItems(from, controller.mediaItemCount)
-                controller.addMediaItems(from, after.map { it.toMediaItem() })
-            } else {
-                // The queue was changed meanwhile: slot the picks into it as it is now.
-                val plan = upcoming.takeIf { u -> u.none { it.smartShuffle } }?.let { u ->
-                    SmartShuffle.insertions(u.map { it.videoId }, SmartShuffle.interleave(u, after.filter { it.smartShuffle }))
-                } ?: return@launch
-                plan.forEach { (at, song) -> controller.addMediaItem(from + at, song.toMediaItem()) }
-            }
+            // The songs before the first pick, the next one among them, stay as they are; the rest
+            // go back as one tail in two calls rather than a call, and a queue rebuild, per pick.
+            val byPlace = items.drop(first).iterator()
+            val tail = placed.drop(first).map { song -> if (song.smartShuffle && song.videoId !in queued) song.toMediaItem() else byPlace.next() }
+            controller.removeMediaItems(from + first, controller.mediaItemCount)
+            controller.addMediaItems(from + first, tail)
         }
     }
+
+    /** The listener's long view, for the shuffles (see [QueueEngine.shuffle]). */
+    private fun listenerProfile() = com.opentune.data.reco.ListenerProfile.current(com.opentune.data.history.History.records.value, LibraryStore.liked.value)
 
     /** Takes out added songs, not played yet, that the user has just hidden. */
     fun dropHiddenSmartShuffleSongs() {

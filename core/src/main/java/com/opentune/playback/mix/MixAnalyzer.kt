@@ -32,6 +32,8 @@ import kotlin.coroutines.coroutineContext
 internal class MixAnalyzer(
     /** How hard to work: how many songs are read at once, and how much of each. */
     private val performance: () -> com.opentune.data.settings.AutomixPerformance = { com.opentune.data.settings.AutomixPerformance.BALANCED },
+    /** What each stretch read says about how the song sounds (see [traitsOf]), for the queue's choices. */
+    private val heard: (uri: Uri, traits: com.opentune.data.reco.SongTraits) -> Unit = { _, _ -> },
     /**
      * Sources to try for a song's audio, in order: the cache first, then (with network) the
      * network, into the same cache: what's read is what the player is about to fetch anyway.
@@ -71,6 +73,8 @@ internal class MixAnalyzer(
         val since = SystemClock.elapsedRealtime()
         val d = features(uri, from, durationMs, network) { readingCovers(ending = true, from, durationMs, it.lastMs, it.readFailed) }.first
         val result = d?.let { analyzeEnding(it.features, durationMs, it.chroma) }
+        // Its body only: the outro's fade would read as a quieter song than it is.
+        d?.let { r -> result?.let { e -> report(uri, r, untilMs = e.outroMs, key = e.key) } }
         val took = "in ${SystemClock.elapsedRealtime() - since} ms${if (network) "" else ", cache only"}"
         Log.d(TAG, "Ending of $uri: $result${d?.let { " (read ${it.features.startMs}..${it.lastMs} ms${if (it.readFailed) ", broke off" else ""} $took)" } ?: " (not read $took: tried again later)"}")
         if (result != null) synchronized(endings) { endings[key] = result }
@@ -91,6 +95,7 @@ internal class MixAnalyzer(
         val (whole, partial) = features(uri, 0L, span, network = true) { !it.readFailed || it.lastMs >= span - 2_000 }
         val d = whole ?: partial?.takeIf { readingCovers(ending = false, 0L, span, it.lastMs, it.readFailed) }
         val result = d?.let { analyzeOpening(it.features, it.chroma) }
+        d?.let { r -> result?.let { o -> report(uri, r, fromMs = o.bodyAtMs ?: o.startMs, key = o.key) } }
         val took = "in ${SystemClock.elapsedRealtime() - since} ms"
         Log.d(TAG, "Opening of $uri: $result${d?.let { " (read to ${it.lastMs} ms${if (it.readFailed) ", broke off" else ""} $took)" } ?: " (not read $took: tried again later)"}")
         if (result != null) synchronized(openings) { openings[key] = result }
@@ -108,6 +113,29 @@ internal class MixAnalyzer(
             ?: return null
         val loudest = d.features.powerDb.maxOrNull() ?: return null
         return loudest < SILENT_BELOW_DBFS
+    }
+
+    /**
+     * How [uri] sounds (see [traitsOf]), from half a minute of its middle, read from the song
+     * cache only: for a song that has been played, so nothing is fetched for it. Null when that
+     * part isn't in the cache.
+     */
+    suspend fun traits(uri: Uri, durationMs: Long): com.opentune.data.reco.SongTraits? {
+        if (durationMs < 20_000) return null
+        val from = durationMs * 3 / 10
+        val to = minOf(durationMs, from + TRAITS_SPAN_MS)
+        val d = features(uri, from, to, network = false) { !it.readFailed && it.lastMs >= to - 2_000 }.first ?: return null
+        return traitsOf(d.features, estimateKey(d.chroma))
+    }
+
+    private fun report(uri: Uri, d: Decoded, fromMs: Long? = null, untilMs: Long? = null, key: Key?) {
+        val f = d.features
+        val a = fromMs?.let(f::indexOf) ?: 0
+        val b = untilMs?.let(f::indexOf) ?: f.size
+        if (b - a < 2) return
+        val part = Features(f.timeOf(a.toDouble()), f.hopMs, f.powerDb.copyOfRange(a, b), f.onset.copyOfRange(a, b),
+            f.bass.copyOfRange(a, b), f.midDb?.copyOfRange(a, b))
+        traitsOf(part, key)?.let { runCatching { heard(uri, it) } }
     }
 
     /** A stretch of a song read: its loudness and onsets, how much of each note it holds (for its key), and how far it got. */
@@ -305,6 +333,8 @@ internal class MixAnalyzer(
         /** The last stretch of a song looked at: room for a long fade-out and the beat before it. */
         const val ENDING_SPAN_MS = 45_000L
         const val OPENING_SPAN_MS = 30_000L
+        /** How much of a song's middle is read for how it sounds. */
+        const val TRAITS_SPAN_MS = 30_000L
         /** On Performance, more of each: a longer fade or intro and more bars to find the beat in. */
         const val LONG_ENDING_SPAN_MS = 60_000L
         const val LONG_OPENING_SPAN_MS = 40_000L

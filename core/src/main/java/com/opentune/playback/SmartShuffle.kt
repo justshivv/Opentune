@@ -185,22 +185,24 @@ object SmartShuffle {
     // ---- Finding the songs ------------------------------------------------------
 
     /**
-     * Songs similar to [list], from a few of its songs picked by [seed], taken
-     * in turn from each so no one seed fills the mix. Disliked songs are left
-     * out here; hidden ones are dropped by [Recommendations] and again by
-     * [picks].
+     * Songs similar to [list], from a few of its songs picked by [seed], each with the id of the
+     * list song it came from. Each seed's songs are put in the order the listener most likely
+     * plays through (see [com.opentune.playback.QueueEngine]), then taken in turn from each so no
+     * one seed fills the mix. Disliked songs are left out here; hidden ones are dropped by
+     * [Recommendations] and again by [place].
      */
-    suspend fun recommendationsFor(list: List<Song>, seed: Long): List<Song> = coroutineScope {
+    suspend fun recommendationsFor(list: List<Song>, seed: Long): List<Pair<Song, String>> = coroutineScope {
         val wanted = list.size / EVERY + 1
         val seeds = list.filter { isYouTubeId(it.videoId) }.distinctBy { it.videoId }
             .shuffled(Random(seed xor 0x5EED))
             .take((wanted + PICKS_PER_SEED - 1) / PICKS_PER_SEED)
             .take(MAX_SEEDS)
         val engine = AppSettings.playback.value.recommender
+        val taste = com.opentune.data.reco.TasteModel.Taste.now(com.opentune.data.history.History.records.value, LibraryStore.liked.value)
         seeds.map { s ->
             async {
                 try {
-                    Recommendations.after(s, engine).songs
+                    com.opentune.data.reco.TasteModel.rank(Recommendations.after(s, engine).songs, taste).map { it to s.videoId }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -210,6 +212,43 @@ object SmartShuffle {
             }
         }.awaitAll()
             .let { ExploreFeed.weave(it) }
-            .filterNot { LibraryStore.isDisliked(it.videoId) }
+            .filterNot { LibraryStore.isDisliked(it.first.videoId) }
     }
+
+    /**
+     * [upcoming] (the songs to come, in the order they'll play) with [picks] slotted in, each
+     * pick paired with the id of the list song it came from. A pick plays right after that song
+     * where it can, so it follows something it's like; one whose song has played already or
+     * isn't in [upcoming] waits for the next free place. Picks keep at least [MIN_BETWEEN] list
+     * songs between them and come about one after every [every]. Picks already queued, hidden
+     * or twice are dropped, and they come back marked [Song.smartShuffle].
+     */
+    fun place(upcoming: List<Song>, picks: List<Pair<Song, String>>, hidden: HiddenList, every: Int = EVERY): List<Song> {
+        require(every > 0)
+        val have = upcoming.mapTo(HashSet()) { it.videoId }
+        val usable = picks.filter { (s, _) -> s.videoId !in have && !hidden.hides(s) }.distinctBy { it.first.videoId }
+            .take(upcoming.count { !it.smartShuffle } / every + 1)
+        if (usable.isEmpty()) return upcoming
+        val bySeed = usable.groupByTo(HashMap(), { it.second }, { it.first }).mapValues { ArrayDeque(it.value) }
+        val waiting = ArrayDeque(usable.map { it.first })
+        val placed = HashSet<String>()
+        val out = ArrayList<Song>(upcoming.size + usable.size)
+        var since = 0
+        for (song in upcoming) {
+            out += song
+            if (song.smartShuffle) { since = 0; continue }
+            since++
+            val own = bySeed[song.videoId]?.firstOrNull { it.videoId !in placed }
+            val due = since >= every
+            if (since < MIN_BETWEEN || (own == null && !due)) continue
+            val pick = own ?: waiting.firstOrNull { it.videoId !in placed } ?: continue
+            placed += pick.videoId
+            out += pick.copy(smartShuffle = true)
+            since = 0
+        }
+        return out
+    }
+
+    /** List songs at least between two picks. */
+    const val MIN_BETWEEN = 2
 }
