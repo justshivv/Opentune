@@ -750,7 +750,10 @@ private fun DockPill(
     // Stretch, the default lens: at rest a soft pill behind the open tab; picking another, it lifts
     // off as a raised Liquid Glass lens bigger than the dock, flies across and lands back into the
     // pill with a small squash. Jelly and Glide keep their stretching lens; reduced motion glides.
-    val hops = c.lens == DockLens.STRETCH
+    // The Material look: a solid bar with the open tab in a filled tonal pill that springs, with
+    // a little bounce, to the tab picked (Material 3 Expressive's navigation bar), not glass.
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val hops = c.lens == DockLens.STRETCH && !expressive
     val motion = remember { PillMotion(resting.toFloat()) }
     val scrubbing = dragCentre != null
     LaunchedEffect(resting, hops, scrubbing) {
@@ -790,7 +793,7 @@ private fun DockPill(
     Box(
         Modifier
             .fillMaxSize()
-            .dockShadow(pill)
+            .dockShadow(pill, soft = expressive)
             .lensSource(lensSource)
             .glass(pill, tint = ink.film ?: MaterialTheme.colorScheme.surfaceContainerHigh)
             .dockHighlight(pill)
@@ -885,7 +888,7 @@ private fun DockPill(
                 }
             },
     ) {
-        val (left, right) = rememberStretchingLens(dragTarget ?: resting, slot, c.lens, dragCentre)
+        val (left, right) = rememberStretchingLens(dragTarget ?: resting, slot, if (expressive) DockLens.JELLY else c.lens, dragCentre)
         // Held, the lens swells a little, the way iOS's does; let go and it
         // springs back to its natural size.
         val lensScale by animateFloatAsState(
@@ -939,12 +942,14 @@ private fun DockPill(
                         scaleX = lensScale
                         scaleY = lensScale
                     }
-                    .clip(LENS_SHAPE)
+                    .clip(if (expressive) pill else LENS_SHAPE)
                     .background(Brush.verticalGradient(listOf(ink.lensTop, ink.lensBottom)))
-                    .border(
-                        1.dp,
-                        Brush.verticalGradient(listOf(ink.rimTop, ink.rimBottom)),
-                        LENS_SHAPE
+                    .then(
+                        if (expressive) Modifier else Modifier.border(
+                            1.dp,
+                            Brush.verticalGradient(listOf(ink.rimTop, ink.rimBottom)),
+                            LENS_SHAPE
+                        )
                     ),
             )
             Row(Modifier.fillMaxSize()) {
@@ -1110,9 +1115,11 @@ internal fun DockItem(
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val expressive = com.opentune.ui.theme.expressiveLook()
     val scale by animateFloatAsState(
-        if (selected) 1.06f else 1f,
-        spring(dampingRatio = 0.85f, stiffness = 320f),
+        if (selected) (if (expressive) 1.12f else 1.06f) else 1f,
+        // The Material look's pick bounces, as Expressive's motion does.
+        if (expressive) spring(dampingRatio = 0.45f, stiffness = 420f) else spring(dampingRatio = 0.85f, stiffness = 320f),
         label = "dockScale",
     )
     val ink = dockInk()
@@ -1209,7 +1216,7 @@ internal fun SearchOrb(selected: Boolean, modifier: Modifier = Modifier, onLongP
             .aspectRatio(1f)
             .tipAnchor(recognizeTip)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .dockShadow(CircleShape)
+            .dockShadow(CircleShape, soft = com.opentune.ui.theme.expressiveLook())
             .glass(CircleShape, tint = ink.film ?: MaterialTheme.colorScheme.surfaceContainerHigh)
             .dockHighlight(CircleShape)
             .padding(DOCK_INSET)
@@ -1254,7 +1261,7 @@ private fun TabOrb(
         modifier
             .size(MINI_ROW)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .dockShadow(CircleShape)
+            .dockShadow(CircleShape, soft = com.opentune.ui.theme.expressiveLook())
             .glass(CircleShape, tint = ink.film ?: MaterialTheme.colorScheme.surfaceContainerHigh)
             .dockHighlight(CircleShape)
             .clip(CircleShape)
@@ -1279,6 +1286,8 @@ private fun TabOrb(
 /** A hairline of light along the top edge, fading down, so the glass reads as lit from above. */
 @Composable
 internal fun Modifier.dockHighlight(shape: androidx.compose.ui.graphics.Shape): Modifier {
+    // Solid Material surfaces aren't lit glass: no hairline of light.
+    if (com.opentune.ui.theme.expressiveLook()) return this
     val light =
         Color.White.copy(alpha = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) 0.22f else 0.6f)
     return this.border(
@@ -1304,6 +1313,14 @@ internal class DockInk(
 internal fun dockInk(): DockInk {
     val scheme = MaterialTheme.colorScheme
     val ui by AppSettings.ui.collectAsState()
+    // The Material look: a solid bar, the open tab in the secondary container (Material 3
+    // Expressive's navigation bar), the others in the scheme's muted ink.
+    if (ui.materialLook) return DockInk(
+        on = scheme.onSecondaryContainer, off = scheme.onSurfaceVariant, search = scheme.onSurface,
+        lensTop = scheme.secondaryContainer, lensBottom = scheme.secondaryContainer,
+        rimTop = Color.Transparent, rimBottom = Color.Transparent,
+        film = scheme.surfaceContainerHigh, shade = null,
+    )
     // The two Liquid Glass styles: the web player's (Liquid Glass) and Apple's frosted one (Frosted).
     val web = ui.glassStyle == GlassStyle.WEB
     val liquid =
@@ -1352,9 +1369,15 @@ internal fun dockInk(): DockInk {
     )
 }
 
-/** A soft drop shadow so the dock floats over the page. */
-internal fun Modifier.dockShadow(shape: androidx.compose.ui.graphics.Shape): Modifier =
-    shadow(
+/** A soft drop shadow so the dock floats over the page; a low, [soft] one for the Material look's solid bar. */
+internal fun Modifier.dockShadow(shape: androidx.compose.ui.graphics.Shape, soft: Boolean = false): Modifier =
+    if (soft) shadow(
+        6.dp,
+        shape,
+        clip = false,
+        ambientColor = Color.Black.copy(alpha = 0.18f),
+        spotColor = Color.Black.copy(alpha = 0.22f)
+    ) else shadow(
         18.dp,
         shape,
         clip = false,

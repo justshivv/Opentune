@@ -888,7 +888,8 @@ private fun tileColor(): Color {
 @Composable
 private fun placeholderColor(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
 
-private val CARD_SHAPE = AppShapes.large
+private val CARD_SHAPE: androidx.compose.foundation.shape.CornerBasedShape
+    @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable get() = com.opentune.ui.theme.AppShapes.large
 /** The sheets' corner radius, shared by the panels that open beside the full-screen video. */
 internal val SHEET_CORNER: Dp = 32.dp
 

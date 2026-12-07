@@ -1589,7 +1589,13 @@ fun MiniPlayer(
     // The cover's own colour, faded into the glass, so each song tints the card.
     val seed = rememberArtworkSeed(song.thumbnailUrl, keepLast = true)
     val colourFromCover = com.opentune.data.settings.AppSettings.ui.collectAsState().value.miniPlayerTint
-    val tint by animateColorAsState(((if (colourFromCover) seed else null) ?: MaterialTheme.colorScheme.surfaceContainerHigh).copy(alpha = 0.38f), tween(600), label = "miniTint")
+    // The Material look's card is one solid tonal surface, like the bar it sits on.
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val tint by animateColorAsState(
+        if (expressive) MaterialTheme.colorScheme.surfaceContainerHigh
+        else ((if (colourFromCover) seed else null) ?: MaterialTheme.colorScheme.surfaceContainerHigh).copy(alpha = 0.38f),
+        tween(600), label = "miniTint",
+    )
 
     val solid = MaterialTheme.colorScheme.surfaceContainerHigh
     val replicaFace = androidx.compose.ui.graphics.lerp(solid, tint.copy(alpha = 1f), tint.alpha)
@@ -1740,10 +1746,28 @@ private fun MiniRow(
             }
         }
         // Play inside the progress ring.
-        Box(Modifier.size(46.dp).clip(CircleShape).then(if (onTogglePlay != null) Modifier.clickable(onClick = onTogglePlay) else Modifier), contentAlignment = Alignment.Center) {
+        // In the Material look play is filled with the primary container inside the ring, and its
+        // corners spring rounder while playing and squarer while paused, like the player's own.
+        val expressive = com.opentune.ui.theme.expressiveLook()
+        Box(Modifier.size(if (expressive) 48.dp else 46.dp).clip(CircleShape).then(if (onTogglePlay != null) Modifier.clickable(onClick = onTogglePlay) else Modifier), contentAlignment = Alignment.Center) {
             ProgressRing(progress, accent, track, stroke = 2.5.dp, modifier = Modifier.matchParentSize().padding(3.dp))
             if (isBuffering) CircularProgressIndicator(Modifier.matchParentSize().padding(3.dp), strokeWidth = 2.5.dp, color = accent)
-            Icon(if (isPlaying) ImageVector.vectorResource(AppIcons.Pause) else ImageVector.vectorResource(AppIcons.PlayArrow), if (isPlaying) "Pause" else "Play", Modifier.size(24.dp))
+            if (expressive) {
+                val corner by androidx.compose.animation.core.animateDpAsState(
+                    if (isPlaying) 17.dp else 10.dp, spring(dampingRatio = 0.55f, stiffness = 420f), label = "miniCorner",
+                )
+                Box(
+                    Modifier.size(34.dp)
+                        .graphicsLayer { shape = androidx.compose.foundation.shape.RoundedCornerShape(corner); clip = true }
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                )
+            }
+            Icon(
+                if (isPlaying) ImageVector.vectorResource(AppIcons.Pause) else ImageVector.vectorResource(AppIcons.PlayArrow),
+                if (isPlaying) "Pause" else "Play",
+                Modifier.size(if (expressive) 22.dp else 24.dp),
+                tint = if (expressive) MaterialTheme.colorScheme.onPrimaryContainer else androidx.compose.material3.LocalContentColor.current,
+            )
         }
         MiniNext(onNext, hasNext) {
             Icon(ImageVector.vectorResource(AppIcons.SkipNext), "Next", Modifier.size(26.dp))

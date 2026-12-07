@@ -872,13 +872,15 @@ internal fun StreakPills(badges: List<com.opentune.data.history.Streaks.Badge>) 
                     ImageVector.vectorResource(AppIcons.Headphones) to (if (b.hours == 1) com.opentune.i18n.Tr.f("Your first hour of {0}", b.artist)
                     else com.opentune.i18n.Tr.f("{0} hours of {1}", b.hours, b.artist))
             }
+            // In the Material look each pill is filled with the next of the tonal containers.
+            val tone = if (com.opentune.ui.theme.expressiveLook()) com.opentune.ui.theme.tonalContainer(i) else null
             Row(
-                Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+                Modifier.clip(CircleShape).background(tone?.first ?: MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(icon, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(icon, null, Modifier.size(18.dp), tint = tone?.second ?: MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(6.dp))
-                Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, color = tone?.second ?: androidx.compose.ui.graphics.Color.Unspecified)
             }
         }
     }
@@ -913,31 +915,41 @@ internal fun MixesShelf(
         ) {
             items(mixes.size, key = { mixes[it].id }) { i ->
                 val mix = mixes[i]
-                MixCard(mix) { onPlay(); actions.playAll(mix.songs, 0, false, mix.title) }
+                MixCard(mix, tone = i) { onPlay(); actions.playAll(mix.songs, 0, false, mix.title) }
             }
         }
     }
 }
 
 @Composable
-private fun MixCard(mix: com.opentune.data.history.DailyMixes.Mix, onClick: () -> Unit) {
-    val shape = AppShapes.large
+private fun MixCard(mix: com.opentune.data.history.DailyMixes.Mix, tone: Int = 0, onClick: () -> Unit) {
+    // In the Material look the mix is a rounded tonal card (the next of the rotating containers)
+    // with its covers set inside it, as Expressive's playful cards are.
+    val card = if (com.opentune.ui.theme.expressiveLook()) com.opentune.ui.theme.tonalContainer(tone) else null
+    val shape = if (card != null) AppShapes.medium else AppShapes.large
+    val art = if (card != null) 140.dp else 156.dp
     // Only the art is cut to the rounded shape: cutting the whole card took the corners
-    // off the first letters of the artists' second line under it.
-    Column(Modifier.width(156.dp).clip(AppShapes.small).clickable(onClick = onClick)) {
-        Box(Modifier.size(156.dp).clip(shape)) {
+    // off the first letters of the artists' second line under it. A tonal card is padded,
+    // so its own rounding clears the words.
+    Column(
+        Modifier.width(156.dp).clip(if (card != null) AppShapes.large else AppShapes.small)
+            .then(if (card != null) Modifier.background(card.first) else Modifier)
+            .clickable(onClick = onClick)
+            .then(if (card != null) Modifier.padding(8.dp) else Modifier),
+    ) {
+        Box(Modifier.size(art).clip(shape)) {
             val covers = mix.covers
             if (covers.size >= 4) {
                 Column {
                     for (row in 0..1) Row {
-                        for (col in 0..1) Artwork(covers[row * 2 + col], Modifier.size(78.dp), androidx.compose.ui.graphics.RectangleShape)
+                        for (col in 0..1) Artwork(covers[row * 2 + col], Modifier.size(art / 2), androidx.compose.ui.graphics.RectangleShape)
                     }
                 }
             } else {
-                Artwork(covers.firstOrNull(), Modifier.size(156.dp), androidx.compose.ui.graphics.RectangleShape)
+                Artwork(covers.firstOrNull(), Modifier.size(art), androidx.compose.ui.graphics.RectangleShape)
             }
             // A band of colour at the foot with the mix's name.
-            val accent = MaterialTheme.colorScheme.primary
+            val accent = card?.first ?: MaterialTheme.colorScheme.primary
             Box(
                 Modifier
                     .matchParentSize()
@@ -961,7 +973,7 @@ private fun MixCard(mix: com.opentune.data.history.DailyMixes.Mix, onClick: () -
         Text(
             mix.subtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = card?.second ?: MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp, bottom = 6.dp),

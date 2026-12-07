@@ -66,7 +66,7 @@ fun HeadphonePickerDialog(onDismiss: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 when {
-                    index == null && error == null -> CircularProgressIndicator(Modifier.padding(16.dp))
+                    index == null && error == null -> com.opentune.ui.theme.AppLoading(Modifier.padding(16.dp))
                     query.isNotBlank() && results.isEmpty() -> Text(com.opentune.i18n.Tr.f("No measured model matches \"{0}\".", query), style = MaterialTheme.typography.bodyMedium)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }

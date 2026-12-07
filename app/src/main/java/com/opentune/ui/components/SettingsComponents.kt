@@ -276,6 +276,24 @@ fun BetaTag(modifier: Modifier = Modifier) {
 @Composable
 fun AppSwitch(checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
     val c = MaterialTheme.colorScheme
+    if (com.opentune.ui.theme.expressiveLook()) {
+        // The Material look: Material 3's own switch in the scheme's colours, a check in the thumb when on.
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            enabled = enabled,
+            thumbContent = if (checked) {
+                {
+                    androidx.compose.material3.Icon(
+                        ImageVector.vectorResource(AppIcons.Check),
+                        null,
+                        Modifier.size(SwitchDefaults.IconSize),
+                    )
+                }
+            } else null,
+        )
+        return
+    }
     Switch(
         checked = checked,
         onCheckedChange = onChange,
@@ -312,24 +330,28 @@ fun <T> PillSegmented(options: List<T>, selected: T, label: (T) -> String, onSel
         val height = maxOf(58.dp, with(density) { labelHeight.toDp() } + 26.dp)
         // The Poster layout's: a clear glass capsule with a capsule picking the choice.
         val poster = posterLayout()
-        val inner = if (poster) RoundedCornerShape(percent = 50) else AppShapes.small
+        // The Material look: a pill track with the choice a filled tonal pill (secondary
+        // container) that springs over with a little bounce, as Expressive's segmented buttons do.
+        val expressive = com.opentune.ui.theme.expressiveLook()
+        val inner = if (poster || expressive) RoundedCornerShape(percent = 50) else AppShapes.small
         Box(Modifier.fillMaxWidth().height(height)
             .then(if (poster) Modifier.posterGlass(RoundedCornerShape(percent = 50))
-            else Modifier.clip(AppShapes.medium).background(c.surfaceContainerHighest.copy(alpha = 0.7f)))
+            else Modifier.clip(if (expressive) RoundedCornerShape(percent = 50) else AppShapes.medium).background(c.surfaceContainerHighest.copy(alpha = 0.7f)))
             .padding(5.dp)) {
             val index = options.indexOf(selected).coerceAtLeast(0)
-            val x by animateDpAsState(segment * index, if (reduced) snap() else spring(dampingRatio = 1f, stiffness = 500f), label = "pill")
+            val x by animateDpAsState(segment * index, if (reduced) snap() else spring(dampingRatio = if (expressive) 0.6f else 1f, stiffness = 500f), label = "pill")
             Box(
                 Modifier
                     .offset { IntOffset(x.roundToPx(), 0) }
                     .width(segment)
                     .fillMaxHeight()
                     .clip(inner)
-                    .background(c.onSurface),
+                    .background(if (expressive) c.secondaryContainer else c.onSurface),
             )
             Row(Modifier.fillMaxWidth().fillMaxHeight().selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 options.forEachIndexed { i, option ->
-                    val color by animateColorAsState(if (i == index) c.background else c.onSurfaceVariant, if (reduced) snap() else spring(), label = "pillText")
+                    val on = if (expressive) c.onSecondaryContainer else c.background
+                    val color by animateColorAsState(if (i == index) on else c.onSurfaceVariant, if (reduced) snap() else spring(), label = "pillText")
                     Box(
                         Modifier.weight(1f).fillMaxHeight().clip(inner)
                             .selectable(selected = i == index, role = Role.RadioButton, onClick = { onSelect(option) })

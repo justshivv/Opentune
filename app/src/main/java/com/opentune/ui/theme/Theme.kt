@@ -4,10 +4,8 @@ import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -29,6 +27,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.materialkolor.PaletteStyle
+import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.rememberDynamicColorScheme
 import com.opentune.data.settings.PaletteStyleOption
 import com.opentune.data.settings.ThemeMode
@@ -73,6 +72,7 @@ fun songAccents(): Pair<Color, Color> {
     return primary to tertiary
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OpenTuneTheme(
     settings: ThemeSettings,
@@ -82,28 +82,38 @@ fun OpenTuneTheme(
     val dark = settings.isDark()
     val seed = artworkSeed?.takeIf { settings.colorFromArtwork }
     val useWallpaper = seed == null && settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    // The Material look (Material 3 Expressive): the wallpaper's colour as a seed for a scheme
+    // built to the 2025 spec in a more colourful style, so containers carry colour, rather than
+    // the system's own calmer wallpaper scheme. Rounder shapes and springy motion with it.
+    val expressive = expressiveLook()
+    val context = LocalContext.current
+    val wallpaperSeed = if (expressive && useWallpaper) wallpaperSeed(context) else null
 
     val generated = rememberDynamicColorScheme(
-        seedColor = seed ?: Color(settings.seedColor),
+        seedColor = seed ?: wallpaperSeed ?: Color(settings.seedColor),
         isDark = dark,
         isAmoled = settings.pureBlack,
-        style = settings.paletteStyle.toPaletteStyle(),
+        style = if (expressive) expressivePalette(settings.paletteStyle) else settings.paletteStyle.toPaletteStyle(),
+        specVersion = if (expressive) ColorSpec.SpecVersion.SPEC_2025 else ColorSpec.SpecVersion.Default,
     )
-    val wallpaper = if (useWallpaper) wallpaperScheme(LocalContext.current, dark) else null
+    val wallpaper = if (useWallpaper && !expressive) wallpaperScheme(context, dark) else null
     val base = if (wallpaper != null) {
         wallpaper
     } else {
         generated
     }
     val scheme = if (dark && settings.pureBlack) base.toPureBlack() else base
+    val shapes = shapesFor(expressive)
 
     MaterialTheme(
         colorScheme = scheme.animated(),
+        motionScheme = motionFor(expressive),
         typography = rememberAppTypography(settings),
-        shapes = AppShapes,
+        shapes = shapes,
     ) {
         CompositionLocalProvider(
             LocalArtworkSeed provides artworkSeed,
+            LocalAppShapes provides shapes,
             com.opentune.ui.components.LocalFocusRingColor provides MaterialTheme.colorScheme.primary,
             content = content,
         )
@@ -114,13 +124,16 @@ fun OpenTuneTheme(
  * A dark scheme seeded from artwork, for the full player: it always reads as
  * a dark, immersive surface whatever the app theme is.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PlayerTheme(seed: Color?, settings: ThemeSettings, neutral: Boolean = false, active: Boolean = true, content: @Composable () -> Unit) {
+    val expressive = expressiveLook()
     val scheme = rememberDynamicColorScheme(
         seedColor = seed ?: Color(settings.seedColor),
         isDark = true,
         isAmoled = settings.pureBlack,
         style = PaletteStyle.Vibrant,
+        specVersion = if (expressive) ColorSpec.SpecVersion.SPEC_2025 else ColorSpec.SpecVersion.Default,
     )
     val amoled = settings.playerBackground == com.opentune.data.settings.PlayerBackground.AMOLED
     // Keep artwork-derived background tones even when the layout uses white controls.
@@ -132,10 +145,11 @@ fun PlayerTheme(seed: Color?, settings: ThemeSettings, neutral: Boolean = false,
     ) else scheme
     MaterialTheme(
         colorScheme = if (!active) MaterialTheme.colorScheme else if (amoled) rememberSteadyScheme(playerScheme.toPureBlack()) else playerScheme.animated(),
+        motionScheme = motionFor(expressive),
         typography = rememberAppTypography(settings),
-        shapes = AppShapes,
+        shapes = shapesFor(expressive),
     ) {
-        content()
+        CompositionLocalProvider(LocalAppShapes provides shapesFor(expressive), content = content)
     }
 }
 
@@ -305,14 +319,6 @@ val LyricsTextStyle = TextStyle(
 /** Figures of one width, for numbers that change while they're on screen (times, percentages), so they don't jiggle. */
 val TextStyle.tabular: TextStyle get() = copy(fontFeatureSettings = "tnum")
 
-val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp),
-)
-
 @Composable
 fun rememberSeedSwatches(colors: List<Int>): List<Color> = remember(colors) { colors.map { Color(it) } }
 
@@ -348,6 +354,16 @@ private fun rememberAppTypography(settings: ThemeSettings): Typography {
             labelLarge = labelLarge.readable(), labelMedium = labelMedium.readable(), labelSmall = labelSmall.readable(),
         ) }
     }
+}
+
+/**
+ * The wallpaper's own accent, as a seed for the Material look's scheme, on Android 12 and later;
+ * null before. Checked here beside the call for the same reason as [wallpaperScheme].
+ */
+@android.annotation.SuppressLint("NewApi")
+private fun wallpaperSeed(context: android.content.Context): Color? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    return runCatching { Color(context.getColor(android.R.color.system_accent1_500)) }.getOrNull()
 }
 
 /**

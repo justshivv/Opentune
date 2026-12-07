@@ -546,6 +546,10 @@ private fun FindingTheWords(modifier: Modifier = Modifier) {
 /** A round glass button that lights up while its mode is on. */
 @Composable
 fun GlassToggle(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit, size: androidx.compose.ui.unit.Dp = 52.dp) {
+    if (com.opentune.ui.theme.expressiveLook()) {
+        ExpressiveToggle(icon, label, selected, onClick, size)
+        return
+    }
     val bg by animateColorAsState(if (selected) Color.White.copy(alpha = 0.22f) else Color.Transparent, BUTTON_SETTLE, label = "toggle")
     val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val scale = pressScale(press, selected)
@@ -590,9 +594,14 @@ private fun pressScale(press: androidx.compose.foundation.interaction.Interactio
  */
 @Composable
 fun PillButton(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit, width: androidx.compose.ui.unit.Dp = LocalPillSegmentWidth.current, enabled: Boolean = true) {
-    val bg by animateColorAsState(if (selected) Color.White.copy(alpha = 0.20f) else Color.Transparent, BUTTON_SETTLE, label = "pillButton")
+    // In the Material look a lit segment is filled with the secondary container, as a selected
+    // segment of an Expressive button group is.
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val lit = if (expressive) MaterialTheme.colorScheme.secondaryContainer else Color.White.copy(alpha = 0.20f)
+    val bg by animateColorAsState(if (selected) lit else Color.Transparent, BUTTON_SETTLE, label = "pillButton")
     val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val scale = pressScale(press, selected)
+    val ink = if (expressive && selected) MaterialTheme.colorScheme.onSecondaryContainer else androidx.compose.material3.LocalContentColor.current
     Box(
         Modifier.fillMaxHeight().width(width).segmentFill(bg)
             // No ripple: its square wash isn't shaped by the pill, and one left behind when the
@@ -601,7 +610,7 @@ fun PillButton(icon: ImageVector, label: String, selected: Boolean, onClick: () 
         contentAlignment = Alignment.Center,
     ) {
         // The segment's fill stays put in the pill; the icon is what gives under the finger.
-        Icon(icon, label, Modifier.size(24.dp).graphicsLayer { scaleX = scale.value; scaleY = scale.value })
+        Icon(icon, label, Modifier.size(24.dp).graphicsLayer { scaleX = scale.value; scaleY = scale.value }, tint = ink)
     }
 }
 
@@ -907,8 +916,12 @@ private var smartHintShown = false
 
 @Composable
 private fun PillSegment(icon: ImageVector, label: String, active: Boolean, motion: SegmentMotion, badge: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (active) Color.White.copy(alpha = 0.20f) else Color.Transparent, label = "seg")
-    val fg by animateColorAsState(if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, label = "segFg")
+    // In the Material look an active mode is a filled tonal segment, as in an Expressive button group.
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val lit = if (expressive) MaterialTheme.colorScheme.secondaryContainer else Color.White.copy(alpha = 0.20f)
+    val litInk = if (expressive) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+    val bg by animateColorAsState(if (active) lit else Color.Transparent, label = "seg")
+    val fg by animateColorAsState(if (active) litInk else MaterialTheme.colorScheme.onSurfaceVariant, label = "segFg")
     val reduce = AppSettings.ui.collectAsState().value.reduceAnimation
     // Each change plays the segment's motion once: 0 at rest, through to 1 and back.
     val kick = remember { androidx.compose.animation.core.Animatable(0f) }

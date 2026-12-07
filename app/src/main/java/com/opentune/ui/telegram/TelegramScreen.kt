@@ -287,7 +287,7 @@ private fun QrStep(s: TelegramState.ScanQr) {
 @Composable
 private fun Waiting(text: String) {
     Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        CircularProgressIndicator()
+        com.opentune.ui.theme.AppLoading()
         Text(text, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         StartOverButton()
     }
@@ -473,7 +473,7 @@ fun TelegramChatPicker(contentPadding: PaddingValues, onBack: () -> Unit) {
         val list = chats
         when {
             failed -> MessageState(ImageVector.vectorResource(AppIcons.CloudOff), "Couldn't load your chats", message = "Check your connection and try again.")
-            list == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            list == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { com.opentune.ui.theme.AppLoading() }
             else -> {
                 com.opentune.ui.browse.ListSearchField(query, { query = it }, { query = "" }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 val shown = list.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) }

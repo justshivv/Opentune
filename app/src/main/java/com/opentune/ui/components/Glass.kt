@@ -272,6 +272,8 @@ fun Modifier.glass(
             ),
         )
     }
+    // The Material look's surfaces are solid tonal fills, with no hairline round them.
+    if (ui.materialLook && (haze == null || ui.reduceBlur)) return filled
     return filled.border(0.75.dp, edge, shape)
 }
 

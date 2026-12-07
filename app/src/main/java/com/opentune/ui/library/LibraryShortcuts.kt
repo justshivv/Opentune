@@ -68,8 +68,10 @@ private val GAP = 8.dp
 private val LEAD_HEIGHT = 112.dp
 private val LEAD_HEIGHT_WIDE = 76.dp
 private val TILE_HEIGHT = 60.dp
-private val LEAD_SHAPE = AppShapes.large
-private val TILE_SHAPE = AppShapes.medium
+private val LEAD_SHAPE: androidx.compose.foundation.shape.CornerBasedShape
+    @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable get() = com.opentune.ui.theme.AppShapes.large
+private val TILE_SHAPE: androidx.compose.foundation.shape.CornerBasedShape
+    @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable get() = com.opentune.ui.theme.AppShapes.medium
 
 /**
  * The top of Library: Liked Music and Downloads first, larger, each with the covers of
@@ -94,17 +96,17 @@ internal fun LibraryShortcuts(
             Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
                 LeadTile(
                     liked, likedCovers, Modifier.weight(1f), wide,
-                    badge = Brush.linearGradient(listOf(LIKED_VIOLET, LIKED_PINK)), onBadge = Color.White, wash = LIKED_VIOLET,
+                    badge = Brush.linearGradient(listOf(LIKED_VIOLET, LIKED_PINK)), onBadge = Color.White, wash = LIKED_VIOLET, tone = 0,
                 )
                 val accent = MaterialTheme.colorScheme.primary
                 LeadTile(
                     downloads, downloadCovers, Modifier.weight(1f), wide,
-                    badge = Brush.linearGradient(listOf(accent, accent)), onBadge = MaterialTheme.colorScheme.onPrimary, wash = accent,
+                    badge = Brush.linearGradient(listOf(accent, accent)), onBadge = MaterialTheme.colorScheme.onPrimary, wash = accent, tone = 1,
                 )
             }
             evenRows(others.size, most).fold(0) { start, count ->
                 Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-                    for (i in start until start + count) QuietTile(others[i], Modifier.weight(1f))
+                    for (i in start until start + count) QuietTile(others[i], Modifier.weight(1f), tone = i + 2)
                 }
                 start + count
             }
@@ -144,8 +146,13 @@ internal fun LeadTile(
     badge: Brush,
     onBadge: Color,
     wash: Color,
+    /** In the Material look, which of the rotating tonal containers fills the tile. */
+    tone: Int = 0,
 ) {
-    val surface = MaterialTheme.colorScheme.surfaceContainer
+    // The Material look: the whole tile one of the tonal containers, its mark and words in that
+    // container's ink, as Material 3 Expressive's colourful cards are.
+    val card = if (com.opentune.ui.theme.expressiveLook()) com.opentune.ui.theme.tonalContainer(tone) else null
+    val surface = card?.first ?: MaterialTheme.colorScheme.surfaceContainer
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val tile = modifier
         .height(if (wide) LEAD_HEIGHT_WIDE else LEAD_HEIGHT)
@@ -153,16 +160,18 @@ internal fun LeadTile(
         .clip(LEAD_SHAPE)
         .background(surface)
         // The tile's own colour, faint, from its top corner.
-        .background(Brush.linearGradient(listOf(wash.copy(alpha = if (dark) 0.2f else 0.14f), wash.copy(alpha = 0f))))
+        .then(if (card != null) Modifier else Modifier.background(Brush.linearGradient(listOf(wash.copy(alpha = if (dark) 0.2f else 0.14f), wash.copy(alpha = 0f)))))
         .padding(14.dp)
     val mark = @Composable {
-        Box(Modifier.size(40.dp).clip(AppShapes.small).background(badge), Alignment.Center) {
-            Icon(item.icon, null, Modifier.size(22.dp), tint = onBadge)
+        Box(Modifier.size(40.dp).clip(if (card != null) androidx.compose.foundation.shape.CircleShape else AppShapes.small)
+            .then(if (card != null) Modifier.background(card.second) else Modifier.background(badge)), Alignment.Center) {
+            Icon(item.icon, null, Modifier.size(22.dp), tint = card?.first ?: onBadge)
         }
     }
     val words = @Composable {
-        Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = card?.second ?: Color.Unspecified)
+        Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = card?.second?.copy(alpha = 0.78f) ?: MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (wide) {
         Row(tile, verticalAlignment = Alignment.CenterVertically) {
@@ -201,23 +210,26 @@ internal fun CoverFan(covers: List<String>, ring: Color, size: Dp = 30.dp) {
 
 /** One of the other shortcuts: its icon on a small chip of the accent, its name and a short line. */
 @Composable
-private fun QuietTile(item: LibraryShortcut, modifier: Modifier) {
-    val accent = MaterialTheme.colorScheme.primary
+private fun QuietTile(item: LibraryShortcut, modifier: Modifier, tone: Int = 0) {
+    // In the Material look each is filled with the next tonal container, its chip a round one.
+    val card = if (com.opentune.ui.theme.expressiveLook()) com.opentune.ui.theme.tonalContainer(tone) else null
+    val accent = card?.second ?: MaterialTheme.colorScheme.primary
     Row(
         modifier
             .height(TILE_HEIGHT)
             .tap(item.onClick)
             .clip(TILE_SHAPE)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(card?.first ?: MaterialTheme.colorScheme.surfaceContainer)
             .padding(start = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(32.dp).clip(AppShapes.small).background(accent.copy(alpha = 0.14f)), Alignment.Center) {
+        Box(Modifier.size(32.dp).clip(if (card != null) androidx.compose.foundation.shape.CircleShape else AppShapes.small).background(accent.copy(alpha = 0.14f)), Alignment.Center) {
             Icon(item.icon, null, Modifier.size(18.dp), tint = accent)
         }
         Column(Modifier.padding(start = 10.dp)) {
-            Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = card?.second ?: Color.Unspecified)
+            Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = card?.second?.copy(alpha = 0.78f) ?: MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

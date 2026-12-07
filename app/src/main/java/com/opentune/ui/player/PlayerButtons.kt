@@ -116,6 +116,15 @@ fun PlayerControls(
     val backSeconds = if (isJump) 10 else null
     val aheadSeconds = if (isJump) 30 else null
     val aheadEnabled = if (isJump) true else hasNext
+    // The Material look has one set of buttons of its own, Material 3 Expressive's, whatever
+    // design is picked for the other looks.
+    if (com.opentune.ui.theme.expressiveLook()) {
+        ExpressiveTransport(
+            isPlaying, isBuffering, aheadEnabled, animate, previousRolls, nextRolls, backSeconds, aheadSeconds,
+            onBack = back, onPlayPause = playPause, onAhead = ahead, modifier = modifier,
+        )
+        return
+    }
     Row(
         modifier.fillMaxWidth().height(86.dp),
         // Capsule is a tight cluster; the bare designs spread across the row.

@@ -721,7 +721,8 @@ private val ISLAND_DROP = 4.dp
 private val ISLAND_ROW = 52.dp
 private val ISLAND_EDGE = 6.dp
 private val ISLAND_HEIGHT = ISLAND_ROW + ISLAND_EDGE * 2
-private val ISLAND_SHAPE = AppShapes.extraLarge
+private val ISLAND_SHAPE: androidx.compose.foundation.shape.CornerBasedShape
+    @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable get() = com.opentune.ui.theme.AppShapes.extraLarge
 
 /**
  * While the room is shown, the keyboard doesn't push the whole window up:

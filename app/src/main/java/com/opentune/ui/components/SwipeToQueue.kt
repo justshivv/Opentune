@@ -416,7 +416,8 @@ private fun SwipeRow(
     }
 }
 
-private val RowShape = AppShapes.medium
+private val RowShape: androidx.compose.foundation.shape.CornerBasedShape
+    @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable get() = com.opentune.ui.theme.AppShapes.medium
 
 /** How long a removed row takes to pop. */
 private const val VANISH_MS = 340

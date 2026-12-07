@@ -1598,7 +1598,7 @@ fun CollectionScreen(
                                     shownCount += COLLECTION_PAGE_SIZE
                                 }
                                 Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                                    androidx.compose.material3.CircularProgressIndicator()
+                                    com.opentune.ui.theme.AppLoading()
                                 }
                             }
 

@@ -1453,13 +1453,19 @@ data class MaterialSwitches(
     val pageButtons: PageButtons,
     val dynamicColor: Boolean,
     val colorFromArtwork: Boolean,
+    /** Saved before the Material look set the wavy seek bar; absent in older saves, where it was off. */
+    val wavySeekbar: Boolean = false,
+    /** Saved before the Material look gave dark theme its tinted surfaces; absent in older saves, the default (on). */
+    val pureBlack: Boolean = true,
 )
 
 /**
  * [s] with the Material look turned [on] or off. On: solid fills instead of glass and blur, no
  * frosted top edge or glow under the cover, solid system bars, sheets in the app's theme, plain
- * page backgrounds, filled page buttons, and Material You's wallpaper colours throughout (the
- * playing song's artwork no longer re-colours the app). Off: each of those back as it was.
+ * page backgrounds, filled page buttons, the wavy seek bar (not in Lite mode), dark theme's
+ * tinted surfaces in place of pure black, and Material You's wallpaper colours throughout (the
+ * playing song's artwork no longer re-colours the app). The app draws Material 3 Expressive's
+ * shapes, colour and motion while it's on. Off: each of those back as it was.
  */
 fun materialLookApplied(s: SettingsState, on: Boolean): SettingsState {
     val ui = s.ui
@@ -1470,24 +1476,29 @@ fun materialLookApplied(s: SettingsState, on: Boolean): SettingsState {
             reduceBlur = ui.reduceBlur, frostedTopEdge = ui.frostedTopEdge, coverGlow = ui.coverGlow,
             solidSystemBars = ui.solidSystemBars, sheetStyle = ui.sheetStyle, listBackground = ui.listBackground,
             pageButtons = ui.pageButtons, dynamicColor = theme.dynamicColor, colorFromArtwork = theme.colorFromArtwork,
+            wavySeekbar = ui.wavySeekbar, pureBlack = theme.pureBlack,
         )
         return s.copy(
-            theme = theme.copy(dynamicColor = true, colorFromArtwork = false),
+            // Dark theme's surfaces tinted with the scheme's colour, as Material 3 Expressive's are,
+            // rather than pure black with grey cards.
+            theme = theme.copy(dynamicColor = true, colorFromArtwork = false, pureBlack = false),
             ui = ui.copy(
                 materialLook = true, materialSnapshot = kept,
                 reduceBlur = true, frostedTopEdge = false, coverGlow = false, solidSystemBars = true,
                 sheetStyle = SheetStyle.THEME, listBackground = ListBackground.PLAIN, pageButtons = PageButtons.ACCENT,
+                // Material 3 Expressive's wavy progress, unless Lite mode has motion pared back.
+                wavySeekbar = ui.wavySeekbar || !ui.liteMode,
             ),
         )
     }
     val kept = ui.materialSnapshot ?: return s.copy(ui = ui.copy(materialLook = false))
     return s.copy(
-        theme = theme.copy(dynamicColor = kept.dynamicColor, colorFromArtwork = kept.colorFromArtwork),
+        theme = theme.copy(dynamicColor = kept.dynamicColor, colorFromArtwork = kept.colorFromArtwork, pureBlack = kept.pureBlack),
         ui = ui.copy(
             materialLook = false, materialSnapshot = null,
             reduceBlur = kept.reduceBlur, frostedTopEdge = kept.frostedTopEdge, coverGlow = kept.coverGlow,
             solidSystemBars = kept.solidSystemBars, sheetStyle = kept.sheetStyle, listBackground = kept.listBackground,
-            pageButtons = kept.pageButtons,
+            pageButtons = kept.pageButtons, wavySeekbar = kept.wavySeekbar,
         ),
     )
 }

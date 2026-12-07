@@ -193,7 +193,7 @@ private fun MatchSong(item: AmazonMusicUnmatched.Item, contentPadding: PaddingVa
             }
             searching -> item {
                 Row(Modifier.fillMaxWidth().padding(20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator(Modifier.padding(4.dp))
+                    com.opentune.ui.theme.AppLoading(Modifier.padding(4.dp))
                     Text("Looking on YouTube Music…", style = MaterialTheme.typography.bodyMedium)
                 }
             }

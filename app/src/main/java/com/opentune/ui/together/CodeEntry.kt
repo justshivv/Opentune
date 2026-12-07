@@ -239,4 +239,5 @@ internal fun CodeField(
     )
 }
 
-private val CELL_SHAPE = AppShapes.small
+private val CELL_SHAPE: androidx.compose.foundation.shape.CornerBasedShape
+    @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable get() = com.opentune.ui.theme.AppShapes.small

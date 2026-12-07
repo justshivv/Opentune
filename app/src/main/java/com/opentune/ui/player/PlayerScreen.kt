@@ -2286,8 +2286,9 @@ fun PlayerLayout(
                                                 }
                                                 if (queueSide && (flight.active || listsShown.isRunning)) paneProgress() else null
                                             },
-                                            firstFill = Color.White.copy(alpha = 0.14f),
-                                            secondFill = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            // In the Material look both sets sit in one solid tonal pill.
+                                            firstFill = if (com.opentune.ui.theme.expressiveLook()) MaterialTheme.colorScheme.surfaceContainerHighest else Color.White.copy(alpha = 0.14f),
+                                            secondFill = if (com.opentune.ui.theme.expressiveLook()) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh,
                                             // The Poster layout's clear glass, as on the buttons by the title.
                                             glass = com.opentune.ui.components.posterLayout(),
                                             modifier = Modifier.weight(1f),

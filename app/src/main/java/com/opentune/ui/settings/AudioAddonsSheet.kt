@@ -166,6 +166,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                         Text("Add one with its URL. Until then, songs play from the sources below.", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
+                val cardShape = AppShapes.large
                 addons.forEachIndexed { index, addon ->
                   key(addon.key) {
                     val top = addons.take(index).sumOf { rowHeights[it.key] ?: 100 }.toFloat()
@@ -206,7 +207,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                         .offset { IntOffset(0, ((if (dragging) draggedTop else visualTop) - top).roundToInt()) }
                         .graphicsLayer {
                             shadowElevation = 10.dp.toPx() * lift
-                            shape = AppShapes.large
+                            shape = cardShape
                             clip = false
                         }
                         .background(

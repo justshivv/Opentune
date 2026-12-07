@@ -256,7 +256,7 @@ fun ImportScreen(
             Preview.Empty -> item { CsvHelp(onOpenExportify) }
             is Preview.Loading -> item {
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
+                    com.opentune.ui.theme.AppLoading()
                     if (p.songs > 0) Text(com.opentune.i18n.Tr.f("{0} songs so far…", p.songs), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                 }
             }

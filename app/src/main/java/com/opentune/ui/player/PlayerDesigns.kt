@@ -92,6 +92,7 @@ fun CassettePane(
 ) {
     val clock = rememberRunningClock(isPlaying && animate)
     val accent = MaterialTheme.colorScheme.primary
+    val largeShape = AppShapes.large
     ArtworkSwipeArea(onSwipeNext = onSwipeNext, onSwipePrevious = onSwipePrevious, modifier = modifier.fillMaxWidth()) {
         if (musicVideo) {
             // The cassette's own shape is near enough the video's: the tape
@@ -101,14 +102,14 @@ fun CassettePane(
                     .fillMaxWidth(0.96f)
                     .aspectRatio(1.58f)
                     .align(Alignment.Center)
-                    .graphicsLayer { shadowElevation = 24.dp.toPx(); shape = AppShapes.large; clip = true }
+                    .graphicsLayer { shadowElevation = 24.dp.toPx(); shape = largeShape; clip = true }
             ) { videoSurface() }
         } else BoxWithConstraints(
             Modifier
                 .fillMaxWidth(0.96f)
                 .aspectRatio(1.58f)
                 .align(Alignment.Center)
-                .graphicsLayer { shadowElevation = 24.dp.toPx(); shape = AppShapes.large; clip = true }
+                .graphicsLayer { shadowElevation = 24.dp.toPx(); shape = largeShape; clip = true }
                 .background(SHELL),
         ) {
             val w = maxWidth
@@ -270,6 +271,7 @@ fun PolaroidPane(
     /** The playback player's video picture, drawn while [musicVideo]. */
     videoSurface: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
 ) {
+    val smallShape = AppShapes.extraSmall
     val clock = rememberRunningClock(isPlaying && animate)
     ArtworkSwipeArea(onSwipeNext = onSwipeNext, onSwipePrevious = onSwipePrevious, modifier = modifier.fillMaxWidth()) {
         Column(
@@ -279,7 +281,7 @@ fun PolaroidPane(
                 .graphicsLayer {
                     rotationZ = -2.5f + 1.6f * sin(clock() * 0.9f)
                     shadowElevation = 26.dp.toPx()
-                    shape = AppShapes.extraSmall
+                    shape = smallShape
                     clip = true
                 }
                 .background(PAPER)

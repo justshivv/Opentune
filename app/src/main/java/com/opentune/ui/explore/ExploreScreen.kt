@@ -243,8 +243,12 @@ private fun ArtistPill(artist: ExploreFeed.Artist, onClick: () -> Unit) {
 
 @Composable
 private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainer, label = "pillBg")
-    val fg by animateColorAsState(if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface, label = "pillFg")
+    // The Material look: the picked filter a filled tonal pill (secondary container).
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val on = if (expressive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.onSurface
+    val onInk = if (expressive) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.surface
+    val bg by animateColorAsState(if (selected) on else MaterialTheme.colorScheme.surfaceContainer, label = "pillBg")
+    val fg by animateColorAsState(if (selected) onInk else MaterialTheme.colorScheme.onSurface, label = "pillFg")
     Box(
         Modifier.height(36.dp).clip(CircleShape).background(bg).clickable(onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,

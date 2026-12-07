@@ -313,7 +313,7 @@ fun LocalMusicScreen(contentPadding: PaddingValues, actions: SongActions, onBack
                                                     shownCount = minOf(shownCount + LOCAL_PAGE_SIZE, shown.size)
                                                 }
                                                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                                    androidx.compose.material3.CircularProgressIndicator()
+                                                    com.opentune.ui.theme.AppLoading()
                                                 }
                                             }
                                         }

@@ -1415,8 +1415,10 @@ private fun <T> ChipRow(options: List<T>, selected: T, label: (T) -> String, onP
 private fun PickerChip(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val reduce = AppSettings.ui.collectAsState().value.reduceAnimation
-    val fill by animateColorAsState(if (selected) c.onSurface else c.onSurface.copy(alpha = 0.08f), if (reduce) snap() else tween(160), label = "chipFill")
-    val ink by animateColorAsState(if (selected) c.surface else c.onSurface, if (reduce) snap() else tween(160), label = "chipInk")
+    // The Material look: the picked one a filled tonal pill (secondary container).
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val fill by animateColorAsState(if (selected) (if (expressive) c.secondaryContainer else c.onSurface) else c.onSurface.copy(alpha = 0.08f), if (reduce) snap() else tween(160), label = "chipFill")
+    val ink by animateColorAsState(if (selected) (if (expressive) c.onSecondaryContainer else c.surface) else c.onSurface, if (reduce) snap() else tween(160), label = "chipInk")
     Box(
         Modifier.minimumInteractiveComponentSize()
             .selectable(selected, role = Role.RadioButton, onClick = onClick),

@@ -600,7 +600,7 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             ) {
-                items(top, key = { it.key }) { row -> PlaylistTile(row, Modifier.width(TILE_WIDTH).animateItem()) }
+                itemsIndexed(top, key = { _, it -> it.key }) { i, row -> PlaylistTile(row, Modifier.width(TILE_WIDTH).animateItem(), tone = i) }
             }
         }
         item(key = "smart-playlists") { SmartPlaylistsRow(nav.smart, nav.newSmart, TILE_WIDTH) }
@@ -659,9 +659,10 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                     LikedTile(liked.size, nav.liked, Modifier.weight(1f))
                 }
             }
-            items(shownPlaylists.chunked(2), key = { it.first().key }) { pair ->
+            itemsIndexed(shownPlaylists.chunked(2), key = { _, it -> it.first().key }) { line, pair ->
                 Row(Modifier.animateItem().padding(horizontal = 10.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    pair.forEach { row -> PlaylistTile(row, Modifier.weight(1f)) }
+                    // Two to a line, the tones run on down the grid: 2, 0 and 1 after the new and liked tiles.
+                    pair.forEachIndexed { j, row -> PlaylistTile(row, Modifier.weight(1f), tone = line * 2 + j + 2) }
                     if (pair.size == 1) Box(Modifier.weight(1f))
                 }
             }
@@ -1009,9 +1010,20 @@ private fun LibrarySwitch(tab: Int, rowState: androidx.compose.foundation.lazy.L
 @Composable
 private fun SwitchPill(label: String, selected: Boolean, glyph: @Composable (Color) -> Unit, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val content = if (selected) scheme.surface else scheme.onSurfaceVariant
+    // The Material look: the picked one a filled tonal pill (secondary container), as Expressive's chips are.
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val content = when {
+        selected && expressive -> scheme.onSecondaryContainer
+        selected -> scheme.surface
+        else -> scheme.onSurfaceVariant
+    }
+    val fill = when {
+        selected && expressive -> scheme.secondaryContainer
+        selected -> scheme.onSurface
+        else -> Color.Transparent
+    }
     Row(
-        modifier.clip(RoundedCornerShape(50)).background(if (selected) scheme.onSurface else Color.Transparent)
+        modifier.clip(RoundedCornerShape(50)).background(fill)
             .selectable(selected = selected, role = androidx.compose.ui.semantics.Role.Tab, onClick = onClick).fillMaxHeight().padding(horizontal = 22.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1077,8 +1089,26 @@ private fun ActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     background: Brush? = null,
+    /** In the Material look, which of the rotating tonal containers the tile is filled with. */
+    tone: Int = 0,
     art: @Composable () -> Unit,
 ) {
+    if (com.opentune.ui.theme.expressiveLook()) {
+        // Material 3 Expressive: the whole tile one rounded tonal card, the picture a deeper
+        // square of the same colour inside it.
+        val (container, ink) = com.opentune.ui.theme.tonalContainer(tone)
+        Column(
+            modifier.clip(MaterialTheme.shapes.large).background(container)
+                .then(Modifier.menuClickable(onClick = onClick, onLongClick = null)).padding(8.dp),
+        ) {
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.medium).background(ink.copy(alpha = 0.12f)),
+                Alignment.Center,
+            ) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink) { art() } }
+            TileText(title, subtitle, ink)
+        }
+        return
+    }
     Column(modifier.clip(MaterialTheme.shapes.large).then(Modifier.menuClickable(onClick = onClick, onLongClick = null)).padding(6.dp)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(1f).clip(MaterialTheme.shapes.large)
@@ -1091,7 +1121,7 @@ private fun ActionTile(
 
 @Composable
 private fun NewPlaylistTile(signedIn: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    ActionTile("New playlist", if (signedIn) "Saved to YouTube Music" else "On this phone", onClick, modifier) {
+    ActionTile("New playlist", if (signedIn) "Saved to YouTube Music" else "On this phone", onClick, modifier, tone = 1) {
         Icon(ImageVector.vectorResource(AppIcons.Add), null, Modifier.size(44.dp))
     }
 }
@@ -1100,16 +1130,22 @@ private fun NewPlaylistTile(signedIn: Boolean, onClick: () -> Unit, modifier: Mo
 @Composable
 private fun LikedTile(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     ActionTile("Liked Music", if (count == 0) "Auto playlist" else com.opentune.i18n.Tr.f("Auto playlist · {0} songs", count), onClick, modifier,
-        background = Brush.verticalGradient(listOf(Color(0xFF8C6AF0), Color(0xFFF95AAE)))) {
-        Icon(ImageVector.vectorResource(AppIcons.ThumbUp), null, Modifier.size(72.dp), tint = Color.White)
+        background = Brush.verticalGradient(listOf(Color(0xFF8C6AF0), Color(0xFFF95AAE))), tone = 0) {
+        // In the Material look the thumb takes the tonal card's own ink.
+        val expressive = com.opentune.ui.theme.expressiveLook()
+        Icon(ImageVector.vectorResource(AppIcons.ThumbUp), null, Modifier.size(if (expressive) 56.dp else 72.dp),
+            tint = if (expressive) androidx.compose.material3.LocalContentColor.current else Color.White)
     }
 }
 
 @Composable
-private fun TileText(title: String, subtitle: String) {
-    Text(title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall,
-        maxLines = 2, overflow = TextOverflow.Ellipsis)
-    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun TileText(title: String, subtitle: String, ink: Color? = null) {
+    // On a tonal card (the Material look) both lines take the card's ink, with room under them.
+    Text(title, Modifier.padding(top = 8.dp, start = if (ink != null) 4.dp else 0.dp), style = MaterialTheme.typography.titleSmall,
+        color = ink ?: Color.Unspecified, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(subtitle, Modifier.padding(start = if (ink != null) 4.dp else 0.dp, bottom = if (ink != null) 4.dp else 0.dp),
+        style = MaterialTheme.typography.bodySmall, color = ink?.copy(alpha = 0.78f) ?: MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -1200,16 +1236,24 @@ private const val LIST_FOLD = 5
 
 /** A playlist as a tile, for the sideways rows; held down, it can be pinned. */
 @Composable
-private fun PlaylistTile(row: LibraryPlaylistRow, modifier: Modifier = Modifier) {
+private fun PlaylistTile(row: LibraryPlaylistRow, modifier: Modifier = Modifier, tone: Int = 0) {
     PinnableRow(row.pin, modifier) { onLongClick ->
         // The playlist's page grows out of its cover (see CoverMorph).
         val morph = com.opentune.ui.components.rememberCoverMorph(row.pin, MaterialTheme.shapes.medium)
         val cover = Modifier.fillMaxWidth().aspectRatio(1f).coverMorphCard(morph)
-        Column(Modifier.clip(MaterialTheme.shapes.medium).then(Modifier.menuClickable(onClick = { morph?.tap(); row.onClick() }, onLongClick = onLongClick)).padding(6.dp)) {
+        // In the Material look each tile is a rounded card in one of the rotating tonal containers,
+        // so a row of them reads as a playful set of coloured cards.
+        val card = if (com.opentune.ui.theme.expressiveLook()) com.opentune.ui.theme.tonalContainer(tone) else null
+        Column(
+            Modifier.clip(if (card != null) MaterialTheme.shapes.large else MaterialTheme.shapes.medium)
+                .then(if (card != null) Modifier.background(card.first) else Modifier)
+                .then(Modifier.menuClickable(onClick = { morph?.tap(); row.onClick() }, onLongClick = onLongClick))
+                .padding(if (card != null) 8.dp else 6.dp),
+        ) {
             if (row.local != null && row.url == null) com.opentune.ui.components.PlaylistCover(row.title,
                 row.local.songs.map { it.thumbnailUrl }, cover, MaterialTheme.shapes.medium, named = false)
             else Artwork(row.url.artworkAt(CARD_ART_PX), cover, MaterialTheme.shapes.medium)
-            TileText(row.title, if (row.local != null) "${row.source} · ${row.subtitle}" else row.subtitle)
+            TileText(row.title, if (row.local != null) "${row.source} · ${row.subtitle}" else row.subtitle, card?.second)
         }
     }
 }
@@ -1828,7 +1872,7 @@ fun LikedScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
                                 shownCount = minOf(shownCount + PAGE_SIZE, shown.size)
                             }
                             Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                androidx.compose.material3.CircularProgressIndicator()
+                                com.opentune.ui.theme.AppLoading()
                             }
                         }
                     }
@@ -2325,7 +2369,7 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
                             shownCount += PAGE_SIZE
                         }
                         Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                            androidx.compose.material3.CircularProgressIndicator()
+                            com.opentune.ui.theme.AppLoading()
                         }
                     }
                 }
