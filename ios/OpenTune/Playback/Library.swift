@@ -20,9 +20,13 @@ final class Library: ObservableObject {
     private var downloadTasks: [String: Task<Void, Never>] = [:]
     private var waiting: [Song] = []
 
+    /** Where the library and what the recommendations keep on the phone are stored. */
+    nonisolated static var folder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OpenTune")
+    }
+
     init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OpenTune")
-        store = LibraryStore(directory: dir)
+        store = LibraryStore(directory: Self.folder)
         refresh()
     }
 
@@ -44,6 +48,17 @@ final class Library: ObservableObject {
     }
 
     var history: [PlayRecord] { store.history }
+
+    /** Every listen, skips included, newest first: what the recommendations learn from. */
+    var listens: [PlayRecord] { store.listens }
+
+    /**
+     * A listen that began at [startedAt] ended after [listenedMs]: kept with its
+     * history record, or as a skip. Nothing on screen changes, so no refresh.
+     */
+    func finishListen(_ song: Song, startedAt: Date, listenedMs: Int64) {
+        store.finishListen(song, startedAt: startedAt, listenedMs: listenedMs, skipUnderMs: ListeningSession.skipMs)
+    }
 
     // MARK: Playlists
 

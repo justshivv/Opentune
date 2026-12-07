@@ -121,9 +121,9 @@ struct LibraryView: View {
         if library.liked.isEmpty {
             empty("No liked songs yet", "Tap the heart in the player to keep a song here.")
         } else {
-            playShuffle(library.liked)
+            playShuffle(library.liked, source: "liked")
             ForEach(Array(library.liked.enumerated()), id: \.element.videoId) { i, song in
-                SongRow(song: song) { player.play(library.liked, from: i) }.listRowBackground(Color.clear)
+                SongRow(song: song) { player.play(library.liked, from: i, source: "liked") }.listRowBackground(Color.clear)
             }
         }
     }
@@ -185,8 +185,8 @@ struct LibraryView: View {
         }
     }
 
-    private func playShuffle(_ songs: [Song]) -> some View {
-        PlayShuffleButtons(play: { player.play(songs) }, shuffle: { player.play(songs.shuffled()) })
+    private func playShuffle(_ songs: [Song], source: String? = nil) -> some View {
+        PlayShuffleButtons(play: { player.play(songs, source: source) }, shuffle: { player.playShuffled(songs, source: source) })
             .padding(.vertical, 6)
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
@@ -240,7 +240,7 @@ struct LocalPlaylistView: View {
                 List {
                     header(p).listRowBackground(Color.clear).listRowSeparator(.hidden)
                     ForEach(Array(p.songs.enumerated()), id: \.element.videoId) { i, song in
-                        SongRow(song: song, inPlaylist: id) { player.play(p.songs, from: i) }.listRowBackground(Color.clear)
+                        SongRow(song: song, inPlaylist: id) { player.play(p.songs, from: i, source: id) }.listRowBackground(Color.clear)
                     }
                     .onDelete { offsets in offsets.map { p.songs[$0].videoId }.forEach { library.remove($0, from: id) } }
                     .onMove { from, to in
@@ -295,9 +295,9 @@ struct LocalPlaylistView: View {
             Text([songCount(p.songs.count), totalLength(p.songs)].filter { !$0.isEmpty }.joined(separator: " • "))
                 .font(.subheadline).foregroundStyle(Theme.subtle)
             HStack(spacing: 12) {
-                Button { player.play(p.songs) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
+                Button { player.play(p.songs, source: p.id) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
-                Button { player.play(p.songs.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
+                Button { player.playShuffled(p.songs, source: p.id) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered)
             }
             .controlSize(.large)

@@ -15,7 +15,9 @@ enum RepeatMode: String {
  * What's playing and what's next. One AVPlayer, fed a stream URL per song as
  * its turn comes (URLs go stale, so nothing is resolved ahead of time except
  * the very next song). When the queue runs out it carries on with YouTube
- * Music's radio for the last song, the way the Android app's autoplay does.
+ * Music's radio, the way the Android app's autoplay does: the radios of the
+ * last few songs, put in the order this listener most likely plays through by
+ * the engine on the phone (see Recommender), which learns from every listen.
  */
 @MainActor
 final class Player: ObservableObject {
@@ -57,6 +59,17 @@ final class Player: ObservableObject {
 
     private let player = AVPlayer()
     private let library: Library
+    /** What chooses and orders the songs to come, learned on the phone from what's let play and what's skipped. */
+    private let reco = Recommender(defaults: .standard, traitsFile: Library.folder.appendingPathComponent("song_traits.tsv"))
+    /** Where each song in the queue came from (see QueueTier), and the list it was started from. */
+    private var origins: [String: (tier: QueueTier, source: String?)] = [:]
+    /** The listen under way: its song, where it came from, when it began and how long it has played. */
+    private var listenSong: Song?
+    private var listenTier: QueueTier = .context
+    private var listenSource: String?
+    private var listenStartedAt = Date()
+    private var listenedMs: Int64 = 0
+    private var listenSince: Date?
     private var timeObserver: Any?
     private var itemObservers: [NSKeyValueObservation] = []
     private var endObserver: NSObjectProtocol?
@@ -92,6 +105,8 @@ final class Player: ObservableObject {
         }
         player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main).sink { [weak self] status in
             guard let self else { return }
+            // Only the time the music is actually playing counts as listening.
+            if status == .playing { if self.listenSince == nil { self.listenSince = Date() } } else { self.pauseListen() }
             self.isPlaying = status == .playing || (status == .waitingToPlayAtSpecifiedRate && self.player.rate > 0)
             self.isBuffering = status == .waitingToPlayAtSpecifiedRate
             self.updateNowPlaying()
@@ -100,8 +115,12 @@ final class Player: ObservableObject {
 
     // MARK: Queue
 
-    /** Plays [songs] from [start]; a lone song gets a radio queue after it. */
-    func play(_ songs: [Song], from start: Int = 0) {
+    /**
+     * Plays [songs] from [start]; a lone song gets a radio queue after it.
+     * [source] is the album or playlist they come from (its browse id, or the
+     * phone's own playlist id), so the playlists played most can count.
+     */
+    func play(_ songs: [Song], from start: Int = 0, source: String? = nil) {
         guard songs.indices.contains(start) else { return }
         // The radio for the song before is dropped at once, so this song gets one of its own.
         radioTask?.cancel()
@@ -111,19 +130,31 @@ final class Player: ObservableObject {
         index = start
         unshuffled = nil
         shuffled = false
+        let key = PlaylistListens.keyOf(sourceId: source)
+        origins = Dictionary(songs.map { ($0.videoId, (tier: QueueTier.context, source: key)) }, uniquingKeysWith: { a, _ in a })
         load()
         if songs.count == 1 { extendWithRadio() }
+    }
+
+    /** Plays [songs] shuffled by the engine (see QueueEngine.shuffle), with Shuffle on so it can be turned back off. */
+    func playShuffled(_ songs: [Song], source: String? = nil) {
+        guard !songs.isEmpty else { return }
+        play(reco.shuffle(songs, records: library.listens, liked: library.liked), source: source)
+        unshuffled = songs
+        shuffled = true
     }
 
     func playNext(_ song: Song) {
         guard current != nil else { return play([song]) }
         queue.removeAll { $0.videoId == song.videoId && $0.videoId != current?.videoId }
         queue.insert(song, at: min(index + 1, queue.count))
+        origins[song.videoId] = (tier: .user, source: nil)
     }
 
     func addToQueue(_ song: Song) {
         guard current != nil else { return play([song]) }
         queue.append(song)
+        origins[song.videoId] = (tier: .user, source: nil)
     }
 
     func jump(to i: Int) {
@@ -154,9 +185,9 @@ final class Player: ObservableObject {
             shuffled = false
         } else {
             unshuffled = queue
-            var rest = queue.enumerated().filter { $0.offset != index }.map(\.element)
-            rest.shuffle()
-            queue = [cur] + rest
+            let rest = queue.enumerated().filter { $0.offset != index }.map(\.element)
+            // Artists spread out, songs heard in the last few hours and songs usually skipped further back.
+            queue = [cur] + reco.shuffle(rest, records: library.listens, liked: library.liked)
             index = 0
             shuffled = true
         }
@@ -197,7 +228,7 @@ final class Player: ObservableObject {
     }
 
     /** Tries the song playing now again from the start, every stream afresh. */
-    func retry() { load() }
+    func retry() { load(sameListen: true) }
 
     func next() {
         if index + 1 < queue.count {
@@ -231,8 +262,13 @@ final class Player: ObservableObject {
 
     // MARK: Loading
 
-    private func load(autoplay play: Bool = true) {
+    private func load(autoplay play: Bool = true, sameListen: Bool = false) {
         guard let song = current else { return }
+        // The song before ends here (skipped, or played to its end) and this one's listen begins.
+        if !sameListen || listenSong?.videoId != song.videoId {
+            finishListen()
+            beginListen(song)
+        }
         loadTask?.cancel()
         error = nil
         countedPlay = false
@@ -387,6 +423,9 @@ final class Player: ObservableObject {
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // Played to its end: that listen is over, whatever comes next.
+                self.finishListen()
+                if let song = self.current { self.beginListen(song) }
                 if self.sleepAtSongEnd {
                     self.sleepAtSongEnd = false
                     // Ready on the next song for the morning, but quiet.
@@ -415,19 +454,91 @@ final class Player: ObservableObject {
         }
     }
 
+    /**
+     * More songs after the last one: the radios of the last song and a couple
+     * of earlier ones by other artists, all asked at once (what the listener let
+     * play this session leads over what they skipped; see QueueEngine.seeds),
+     * blended and put in the order this listener most likely plays through,
+     * spaced by artist and album (see QueueEngine.upNext).
+     */
     private func extendWithRadio(thenAdvance: Bool = false) {
         guard let seed = queue.last, radioTask == nil else { return }
         let run = radioRun
+        let seeds = reco.seeds(queue)
         radioTask = Task { [weak self] in
             defer { Task { @MainActor in if self?.radioRun == run { self?.radioTask = nil } } }
-            guard let more = try? await MusicRepository.radio(after: seed), let self, !Task.isCancelled,
-                  self.radioRun == run, self.queue.last?.videoId == seed.videoId else { return }
+            let radios = await withTaskGroup(of: (Int, [Song]).self, returning: [[Song]].self) { group in
+                for (i, song) in seeds.enumerated() {
+                    group.addTask { (i, (try? await MusicRepository.radio(after: song)) ?? []) }
+                }
+                var out = [[Song]](repeating: [], count: seeds.count)
+                for await answer in group { out[answer.0] = answer.1 }
+                return out
+            }
+            guard let self, !Task.isCancelled, self.radioRun == run, self.queue.last?.videoId == seed.videoId else { return }
             let known = Set(self.queue.map(\.videoId))
-            let fresh = more.filter { !known.contains($0.videoId) }
-            guard !fresh.isEmpty else { return }
+            let unheard = radios.map { $0.filter { !known.contains($0.videoId) } }
+            guard unheard.contains(where: { !$0.isEmpty }) else { return }
+            let fresh = self.reco.upNext(radios: unheard, queue: self.queue, records: self.library.listens, liked: self.library.liked)
+            for song in fresh { self.origins[song.videoId] = (tier: .autoplay, source: nil) }
             self.queue.append(contentsOf: fresh)
             if thenAdvance { self.next() }
         }
+    }
+
+    // MARK: Listening
+
+    private func beginListen(_ song: Song) {
+        listenSong = song
+        let origin = origins[song.videoId]
+        listenTier = origin?.tier ?? .context
+        listenSource = origin?.source
+        listenStartedAt = Date()
+        listenedMs = 0
+        listenSince = player.timeControlStatus == .playing ? Date() : nil
+    }
+
+    private func pauseListen() {
+        if let since = listenSince { listenedMs += Int64(Date().timeIntervalSince(since) * 1000) }
+        listenSince = nil
+    }
+
+    /**
+     * The listen under way is over (skipped under 30 seconds, played through,
+     * or stopped part way): how it went goes to the recommendations (the
+     * session, the playlists played from, the habits and the taste model; see
+     * Recommender.listened) and to the library (how long it played, or kept as
+     * a skip), and a skip turns AutoPlay's songs still to come towards what was
+     * let play.
+     */
+    private func finishListen() {
+        pauseListen()
+        guard let song = listenSong else { return }
+        listenSong = nil
+        let heard = listenedMs
+        listenedMs = 0
+        guard heard > 0 else { return }
+        let length: Int64? = duration > 0 ? Int64(duration * 1000) : nil
+        let outcome = reco.listened(song, tier: listenTier, sourceKey: listenSource, heardMs: heard, lengthMs: length,
+                                    startedAt: epochMs(listenStartedAt), records: library.listens, liked: library.liked)
+        library.finishListen(song, startedAt: listenStartedAt, listenedMs: heard)
+        if outcome == .skipped { steerAfterSkip() }
+    }
+
+    /**
+     * After a skip, AutoPlay's songs still to come put back in order with it
+     * taken in (see QueueEngine.steer). The next song stays where it is; songs
+     * the listener queued keep their places. Not while one song repeats.
+     */
+    private func steerAfterSkip() {
+        guard repeatMode != .one else { return }
+        let from = index + 2
+        guard from < queue.count - 1 else { return }
+        let origins = self.origins
+        let tail = Array(queue[from...])
+        guard let order = reco.steer(tail, tier: { origins[$0.videoId]?.tier ?? .context }, before: Array(queue[..<from]),
+                                     records: library.listens, liked: library.liked) else { return }
+        queue.replaceSubrange(from..., with: order)
     }
 
     private func loadLyrics(for song: Song) {

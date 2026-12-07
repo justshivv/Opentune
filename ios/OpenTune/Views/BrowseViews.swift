@@ -15,7 +15,7 @@ struct CollectionView: View {
             VStack(spacing: 0) {
                 header
                 if let page {
-                    PlayShuffleButtons(play: { player.play(page.songs) }, shuffle: { player.play(page.songs.shuffled()) })
+                    PlayShuffleButtons(play: { player.play(page.songs, source: browseId) }, shuffle: { player.playShuffled(page.songs, source: browseId) })
                     .padding(.horizontal)
                     .padding(.vertical, 18)
                     .disabled(page.songs.isEmpty)
@@ -23,7 +23,7 @@ struct CollectionView: View {
                     let isAlbum = BrowseType.of(browseId) == .album
                     LazyVStack(spacing: 10) {
                         ForEach(Array(page.songs.enumerated()), id: \.element.videoId) { i, song in
-                            SongRow(song: song, number: isAlbum ? i + 1 : nil) { player.play(page.songs, from: i) }
+                            SongRow(song: song, number: isAlbum ? i + 1 : nil) { player.play(page.songs, from: i, source: browseId) }
                         }
                     }
                     .padding(.horizontal)
