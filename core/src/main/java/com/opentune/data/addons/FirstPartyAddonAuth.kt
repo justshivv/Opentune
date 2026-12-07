@@ -46,6 +46,13 @@ object FirstPartyAddonAuth {
     /** AerTune, the project's own lossless source; it verifies devices the same way. */
     const val AERTUNE_ORIGIN = "https://aertune.aerluc.workers.dev"
     val ORIGINS = listOf(ORIGIN, WORKER_ORIGIN, AERTUNE_ORIGIN)
+    /**
+     * Whether [base] is AerTune's own service, under whatever personal key or
+     * path the link carries: the one add-on the UI may call official. A name
+     * alone proves nothing (any manifest may claim it), the origin is the proof.
+     */
+    fun isAerTune(base: String): Boolean = runCatching { AddonProtocol.url(base) }.getOrNull()
+        ?.let { it.scheme == "https" && it.host == AERTUNE_ORIGIN.removePrefix("https://") } == true
     private val HOSTS = ORIGINS.map { it.removePrefix("https://") }.toSet()
     private const val ALIAS = "opentune.addon.attestation.v1"
     /** The Worker keeps the key and session made before there were two servers. */

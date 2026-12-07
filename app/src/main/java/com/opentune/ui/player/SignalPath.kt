@@ -84,6 +84,9 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
     val sound by AppSettings.sound.collectAsState()
     val pb by AppSettings.playback.collectAsState()
     val source by NerdStats.playbackSource.collectAsState()
+    val addons by com.opentune.data.addons.AddonStore.addons.collectAsState()
+    // The names the playing source may be badged for: only AerTune itself, proven by its origin.
+    val officialNames = remember(addons) { addons.filter { com.opentune.data.addons.FirstPartyAddonAuth.isAerTune(it.base) }.map { it.manifest.name }.toSet() }
     val lossless by NerdStats.externalSource.collectAsState()
     val gain by NerdStats.loudnessGainDb.collectAsState()
     val speakerHold by NerdStats.loudnessOffOnSpeaker.collectAsState()
@@ -132,6 +135,7 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
                     ),
                     pcmKbps = pcmKbps,
                     picked = source?.selectionDetail,
+                    officialNames = officialNames,
                 )
             },
         ),
@@ -250,10 +254,16 @@ internal fun sourceAnswers(detail: String): List<SourceAnswer> = detail.lines().
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picked: String?) {
+private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picked: String?, officialNames: Set<String> = emptySet()) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-        Text(source, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+        // One badge per surface, at the highest identity mention: the title
+        // when AerTune is the playing source, else its line in the answers.
+        val titleOfficial = source in officialNames
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(source, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            if (titleOfficial) com.opentune.ui.components.OfficialBadge(Modifier.padding(start = 8.dp))
+        }
         if (specs.isNotEmpty()) {
             androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
@@ -276,6 +286,7 @@ private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picke
             Text(com.opentune.i18n.Tr.f("{0} kbps of PCM once decoded", pcmKbps), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
         val answers = picked?.let(::sourceAnswers).orEmpty()
+        val badgeAnswer = if (titleOfficial) -1 else answers.indexOfFirst { it.who != null && it.who in officialNames }
         if (answers.isNotEmpty()) {
             Text(
                 "HOW IT WAS CHOSEN",
@@ -292,7 +303,7 @@ private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picke
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
             ) {
-                answers.forEach { a ->
+                answers.forEachIndexed { index, a ->
                     Row(verticalAlignment = Alignment.Top) {
                         val dot = when (a.outcome) {
                             SourceAnswer.Outcome.CHOSEN -> Color(0xFF4ADE80)
@@ -301,7 +312,10 @@ private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picke
                         }
                         Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(dot))
                         Column(Modifier.padding(start = 10.dp)) {
-                            if (a.who != null) Text(a.who, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                            if (a.who != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(a.who, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                                if (index == badgeAnswer) com.opentune.ui.components.OfficialBadge(Modifier.padding(start = 8.dp))
+                            }
                             Text(a.said, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
                     }

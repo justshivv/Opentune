@@ -64,6 +64,9 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
     val context = LocalContext.current
     val am = remember { context.getSystemService(AudioManager::class.java) }
     val source by NerdStats.playbackSource.collectAsState()
+    val addons by com.opentune.data.addons.AddonStore.addons.collectAsState()
+    // The names the provider may be badged for: only AerTune itself, proven by its origin.
+    val officialNames = remember(addons) { addons.filter { com.opentune.data.addons.FirstPartyAddonAuth.isAerTune(it.base) }.map { it.manifest.name }.toSet() }
     val pipe by NerdStats.pipeline.collectAsState()
     val pb by AppSettings.playback.collectAsState()
     val bitPerfect by BitPerfectUsb.status.collectAsState()
@@ -162,10 +165,11 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
                 DetailRow(ImageVector.vectorResource(AppIcons.GraphicEq), "Output Format", pipe.outputEncoding ?: if (pb.floatOutput) "Float32" else "16-bit PCM")
             }
             DetailsCard("Source & storage") {
-                DetailRow(ImageVector.vectorResource(AppIcons.Info), "Provider", when {
+                val provider = when {
                     local != null -> "Local Storage"
                     else -> source?.provider?.removePrefix("YouTube · ") ?: "—"
-                })
+                }
+                DetailRow(ImageVector.vectorResource(AppIcons.Info), "Provider", provider, badge = local == null && provider in officialNames)
                 size?.let { DetailRow(ImageVector.vectorResource(AppIcons.Storage), "File Size", String.format(Locale.ROOT, "%.1f MB", it / 1_048_576.0)) }
                 local?.let { uri -> LocationRow(uri.toString()) }
             }
@@ -189,12 +193,15 @@ private fun DetailsCard(title: String? = null, content: @Composable () -> Unit) 
 }
 
 @Composable
-private fun DetailRow(icon: ImageVector, label: String, value: String) {
+private fun DetailRow(icon: ImageVector, label: String, value: String, badge: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
         // The label keeps its width; the value takes the rest and wraps only when it must.
         Text(label, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        Text(value, Modifier.padding(start = 16.dp).weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
+        Row(Modifier.padding(start = 16.dp).weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            Text(value, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
+            if (badge) com.opentune.ui.components.OfficialBadge(Modifier.padding(start = 8.dp))
+        }
     }
 }
 
