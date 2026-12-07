@@ -114,15 +114,6 @@ function fakePlayer(playable = true, canMove = true) {
       s.queue = s.queue.slice(i + 1);
       return true;
     },
-    moveQueued: (from, id, to) => {
-      const i = s.queue[from]?.id === id ? from : s.queue.findIndex((t) => t.id === id);
-      if (i < 0 || to < 0 || to >= s.queue.length) return false;
-      s.calls.push(`move ${i} ${to}`);
-      const [m] = s.queue.splice(i, 1);
-      s.queue.splice(to, 0, m!);
-      s.queue = [...s.queue];
-      return true;
-    },
     removeQueued: (at, id) => {
       const i = s.queue[at]?.id === id ? at : s.queue.findIndex((t) => t.id === id);
       if (i < 0) return false;
@@ -277,9 +268,9 @@ describe('sessions', () => {
     b!.session.removeOn('a', 0, track('p'));
     await eventually('p gone', () => a!.s.queue.map((t) => t.id[0]).join('') === 'qr');
     // Taken out on b at once too: r is entry 1 there.
-    await eventually('b sees qr', () => b!.view?.devices[0]?.state?.queue.map((t) => t.id[0]).join('') === 'qr');
+    await eventually('b sees qr', () => b!.view?.devices[0]?.state?.queue?.map((t) => t.id[0]).join('') === 'qr');
     b!.session.moveOn('a', 1, 0, track('r'));
-    expect(b!.view!.devices[0]!.state?.queue.map((t) => t.id[0]).join('')).toBe('rq');
+    expect(b!.view!.devices[0]!.state?.queue?.map((t) => t.id[0]).join('')).toBe('rq');
     await eventually('r first on a', () => a!.s.queue.map((t) => t.id[0]).join('') === 'rq');
     b!.session.jumpOn('a', 0, track('r'));
     await eventually('r plays', () => a!.s.track?.id[0] === 'r');

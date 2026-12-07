@@ -12,7 +12,8 @@
       "@/*": [
         "./src/*"
       ]
-    }
+    },
+    "jsx": "react-jsx"
   },
   "include": [
     "vite.config.ts",
@@ -20,4 +21,3 @@
     "src/vite-env.d.ts"
   ]
 }
-
