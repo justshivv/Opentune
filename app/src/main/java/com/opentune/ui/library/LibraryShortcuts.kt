@@ -106,7 +106,7 @@ internal fun LibraryShortcuts(
             }
             evenRows(others.size, most).fold(0) { start, count ->
                 Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-                    for (i in start until start + count) QuietTile(others[i], Modifier.weight(1f), tone = i + 2)
+                    for (i in start until start + count) QuietTile(others[i], Modifier.weight(1f))
                 }
                 start + count
             }
@@ -146,7 +146,7 @@ internal fun LeadTile(
     badge: Brush,
     onBadge: Color,
     wash: Color,
-    /** In the Material look, which of the rotating tonal containers fills the tile. */
+    /** In the Material look, which coloured container fills the tile (see tonalContainer). */
     tone: Int = 0,
 ) {
     // The Material look: the whole tile one of the tonal containers, its mark and words in that
@@ -210,10 +210,11 @@ internal fun CoverFan(covers: List<String>, ring: Color, size: Dp = 30.dp) {
 
 /** One of the other shortcuts: its icon on a small chip of the accent, its name and a short line. */
 @Composable
-private fun QuietTile(item: LibraryShortcut, modifier: Modifier, tone: Int = 0) {
-    // In the Material look each is filled with the next tonal container, its chip a round one.
-    val card = if (com.opentune.ui.theme.expressiveLook()) com.opentune.ui.theme.tonalContainer(tone) else null
-    val accent = card?.second ?: MaterialTheme.colorScheme.primary
+private fun QuietTile(item: LibraryShortcut, modifier: Modifier) {
+    // In the Material look a plain card with its icon on a round chip of the secondary container.
+    val card = if (com.opentune.ui.theme.expressiveLook()) com.opentune.ui.theme.expressiveCard() else null
+    val chip = if (card != null) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+    val accent = if (card != null) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.primary
     Row(
         modifier
             .height(TILE_HEIGHT)
@@ -223,7 +224,7 @@ private fun QuietTile(item: LibraryShortcut, modifier: Modifier, tone: Int = 0) 
             .padding(start = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(32.dp).clip(if (card != null) androidx.compose.foundation.shape.CircleShape else AppShapes.small).background(accent.copy(alpha = 0.14f)), Alignment.Center) {
+        Box(Modifier.size(32.dp).clip(if (card != null) androidx.compose.foundation.shape.CircleShape else AppShapes.small).background(chip), Alignment.Center) {
             Icon(item.icon, null, Modifier.size(18.dp), tint = accent)
         }
         Column(Modifier.padding(start = 10.dp)) {

@@ -600,7 +600,7 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             ) {
-                itemsIndexed(top, key = { _, it -> it.key }) { i, row -> PlaylistTile(row, Modifier.width(TILE_WIDTH).animateItem(), tone = i) }
+                itemsIndexed(top, key = { _, it -> it.key }) { _, row -> PlaylistTile(row, Modifier.width(TILE_WIDTH).animateItem()) }
             }
         }
         item(key = "smart-playlists") { SmartPlaylistsRow(nav.smart, nav.newSmart, TILE_WIDTH) }
@@ -659,10 +659,9 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                     LikedTile(liked.size, nav.liked, Modifier.weight(1f))
                 }
             }
-            itemsIndexed(shownPlaylists.chunked(2), key = { _, it -> it.first().key }) { line, pair ->
+            itemsIndexed(shownPlaylists.chunked(2), key = { _, it -> it.first().key }) { _, pair ->
                 Row(Modifier.animateItem().padding(horizontal = 10.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Two to a line, the tones run on down the grid: 2, 0 and 1 after the new and liked tiles.
-                    pair.forEachIndexed { j, row -> PlaylistTile(row, Modifier.weight(1f), tone = line * 2 + j + 2) }
+                    pair.forEach { row -> PlaylistTile(row, Modifier.weight(1f)) }
                     if (pair.size == 1) Box(Modifier.weight(1f))
                 }
             }
@@ -1089,7 +1088,7 @@ private fun ActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     background: Brush? = null,
-    /** In the Material look, which of the rotating tonal containers the tile is filled with. */
+    /** In the Material look, which coloured container fills the tile (see tonalContainer). */
     tone: Int = 0,
     art: @Composable () -> Unit,
 ) {
@@ -1236,14 +1235,13 @@ private const val LIST_FOLD = 5
 
 /** A playlist as a tile, for the sideways rows; held down, it can be pinned. */
 @Composable
-private fun PlaylistTile(row: LibraryPlaylistRow, modifier: Modifier = Modifier, tone: Int = 0) {
+private fun PlaylistTile(row: LibraryPlaylistRow, modifier: Modifier = Modifier) {
     PinnableRow(row.pin, modifier) { onLongClick ->
         // The playlist's page grows out of its cover (see CoverMorph).
         val morph = com.opentune.ui.components.rememberCoverMorph(row.pin, MaterialTheme.shapes.medium)
         val cover = Modifier.fillMaxWidth().aspectRatio(1f).coverMorphCard(morph)
-        // In the Material look each tile is a rounded card in one of the rotating tonal containers,
-        // so a row of them reads as a playful set of coloured cards.
-        val card = if (com.opentune.ui.theme.expressiveLook()) com.opentune.ui.theme.tonalContainer(tone) else null
+        // In the Material look each tile is a rounded card around its cover.
+        val card = if (com.opentune.ui.theme.expressiveLook()) com.opentune.ui.theme.expressiveCard() else null
         Column(
             Modifier.clip(if (card != null) MaterialTheme.shapes.large else MaterialTheme.shapes.medium)
                 .then(if (card != null) Modifier.background(card.first) else Modifier)

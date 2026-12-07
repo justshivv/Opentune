@@ -27,7 +27,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.materialkolor.PaletteStyle
-import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.rememberDynamicColorScheme
 import com.opentune.data.settings.PaletteStyleOption
 import com.opentune.data.settings.ThemeMode
@@ -82,21 +81,20 @@ fun OpenTuneTheme(
     val dark = settings.isDark()
     val seed = artworkSeed?.takeIf { settings.colorFromArtwork }
     val useWallpaper = seed == null && settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    // The Material look (Material 3 Expressive): the wallpaper's colour as a seed for a scheme
-    // built to the 2025 spec in a more colourful style, so containers carry colour, rather than
-    // the system's own calmer wallpaper scheme. Rounder shapes and springy motion with it.
+    // The Material look (Material 3 Expressive) takes the phone's own wallpaper scheme as it is, so
+    // the app matches the system's apps. Its colours are the usual ones: the 2025 colour spec
+    // makes dark theme's containers pale pastels, which sit badly on the phone's own darker ones.
+    // Rounder shapes and springy motion come with it.
     val expressive = expressiveLook()
     val context = LocalContext.current
-    val wallpaperSeed = if (expressive && useWallpaper) wallpaperSeed(context) else null
 
     val generated = rememberDynamicColorScheme(
-        seedColor = seed ?: wallpaperSeed ?: Color(settings.seedColor),
+        seedColor = seed ?: Color(settings.seedColor),
         isDark = dark,
         isAmoled = settings.pureBlack,
-        style = if (expressive) expressivePalette(settings.paletteStyle) else settings.paletteStyle.toPaletteStyle(),
-        specVersion = if (expressive) ColorSpec.SpecVersion.SPEC_2025 else ColorSpec.SpecVersion.Default,
+        style = settings.paletteStyle.toPaletteStyle(),
     )
-    val wallpaper = if (useWallpaper && !expressive) wallpaperScheme(context, dark) else null
+    val wallpaper = if (useWallpaper) wallpaperScheme(context, dark) else null
     val base = if (wallpaper != null) {
         wallpaper
     } else {
@@ -132,8 +130,9 @@ fun PlayerTheme(seed: Color?, settings: ThemeSettings, neutral: Boolean = false,
         seedColor = seed ?: Color(settings.seedColor),
         isDark = true,
         isAmoled = settings.pureBlack,
-        style = PaletteStyle.Vibrant,
-        specVersion = if (expressive) ColorSpec.SpecVersion.SPEC_2025 else ColorSpec.SpecVersion.Default,
+        // The Material look keeps the cover's own colour in the buttons over near-neutral
+        // backgrounds (Content), where Vibrant shifts the hue and tints the whole player.
+        style = if (expressive) PaletteStyle.Content else PaletteStyle.Vibrant,
     )
     val amoled = settings.playerBackground == com.opentune.data.settings.PlayerBackground.AMOLED
     // Keep artwork-derived background tones even when the layout uses white controls.
@@ -354,16 +353,6 @@ private fun rememberAppTypography(settings: ThemeSettings): Typography {
             labelLarge = labelLarge.readable(), labelMedium = labelMedium.readable(), labelSmall = labelSmall.readable(),
         ) }
     }
-}
-
-/**
- * The wallpaper's own accent, as a seed for the Material look's scheme, on Android 12 and later;
- * null before. Checked here beside the call for the same reason as [wallpaperScheme].
- */
-@android.annotation.SuppressLint("NewApi")
-private fun wallpaperSeed(context: android.content.Context): Color? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-    return runCatching { Color(context.getColor(android.R.color.system_accent1_500)) }.getOrNull()
 }
 
 /**

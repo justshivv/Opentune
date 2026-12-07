@@ -195,9 +195,11 @@ private fun RowScope.ExpressiveSkip(
     val scheme = MaterialTheme.colorScheme
     val pressed by interaction.collectIsPressedAsState()
     val corner = animatedCorner(if (pressed) SKIP_PRESSED else SKIP_ROUND, animate)
-    val ink = scheme.onSecondaryContainer.copy(alpha = if (enabled) 1f else 0.38f)
+    // The primary container, the cover's colour a shade deeper than play's: the secondary one is
+    // too grey to read as part of the same group in the player's cover-coloured scheme.
+    val ink = scheme.onPrimaryContainer.copy(alpha = if (enabled) 1f else 0.38f)
     val fill by animateColorAsState(
-        if (enabled) scheme.secondaryContainer else scheme.onSurface.copy(alpha = 0.10f),
+        if (enabled) scheme.primaryContainer else scheme.onSurface.copy(alpha = 0.10f),
         label = "skipFill",
     )
     val label = if (jumpSeconds != null) {
@@ -216,7 +218,7 @@ private fun RowScope.ExpressiveSkip(
             .background(fill)
             .clickable(
                 interactionSource = interaction,
-                indication = androidx.compose.material3.ripple(color = scheme.onSecondaryContainer),
+                indication = androidx.compose.material3.ripple(color = scheme.onPrimaryContainer),
                 enabled = enabled,
                 onClick = onClick,
             )

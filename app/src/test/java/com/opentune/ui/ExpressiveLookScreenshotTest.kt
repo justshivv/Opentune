@@ -182,7 +182,7 @@ class ExpressiveLookScreenshotTest {
         }
     }
 
-    /** Home's mixes and streak pills, and Library's tiles, each in the next tonal container. */
+    /** Home's mixes and streak pills on plain cards, the switches and the segmented picker. */
     @Test fun tonalCards() {
         val songs = List(8) { Song("v$it", "Song $it", "Artist $it", null) }
         val mixes = listOf("Chill mix", "Workout mix", "Throwback mix", "Focus mix").mapIndexed { i, t ->

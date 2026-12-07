@@ -15,9 +15,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.materialkolor.PaletteStyle
 import com.opentune.data.settings.AppSettings
-import com.opentune.data.settings.PaletteStyleOption
 
 /*
  * The Material look, drawn the Material 3 Expressive way: springy motion, rounder shapes, colour
@@ -84,28 +82,28 @@ private val ExpressiveMotion: MotionScheme = MotionScheme.expressive()
 private val StandardMotion: MotionScheme = MotionScheme.standard()
 
 /**
- * The palette for the Material look: colour in every container. The calm default (Tonal) is
- * swapped for Vibrant, so cards, chips and the dock's pill carry real colour; any other style the
- * person picked is kept, as it already says how colourful they want it.
- */
-internal fun expressivePalette(chosen: PaletteStyleOption): PaletteStyle = when (chosen) {
-    PaletteStyleOption.TonalSpot -> PaletteStyle.Vibrant
-    else -> chosen.toPaletteStyle()
-}
-
-/**
- * The [index]th of a rotating set of tonal containers (primary, secondary, tertiary), each with
- * the colour drawn on it, for rows of playful cards in the Material look.
+ * A coloured container and the colour drawn on it, for the few cards in the Material look that
+ * lead a page: the first in the primary container, the second in the tertiary, any after in the
+ * secondary. Rows of like cards take [expressiveCard] instead, so colour stays where it means
+ * something and a page doesn't turn into a checkerboard.
  */
 @Composable
 @ReadOnlyComposable
 fun tonalContainer(index: Int): Pair<Color, Color> {
     val c = MaterialTheme.colorScheme
-    return when (Math.floorMod(index, 3)) {
+    return when (index) {
         0 -> c.primaryContainer to c.onPrimaryContainer
         1 -> c.tertiaryContainer to c.onTertiaryContainer
         else -> c.secondaryContainer to c.onSecondaryContainer
     }
+}
+
+/** A plain card in the Material look, and the colour drawn on it: for rows of like cards (mixes, playlists). */
+@Composable
+@ReadOnlyComposable
+fun expressiveCard(): Pair<Color, Color> {
+    val c = MaterialTheme.colorScheme
+    return c.surfaceContainer to c.onSurface
 }
 
 /**

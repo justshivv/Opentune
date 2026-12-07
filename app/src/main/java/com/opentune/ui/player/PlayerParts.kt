@@ -35,6 +35,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1746,26 +1747,30 @@ private fun MiniRow(
             }
         }
         // Play inside the progress ring.
-        // In the Material look play is filled with the primary container inside the ring, and its
-        // corners spring rounder while playing and squarer while paused, like the player's own.
+        // In the Material look play is a filled circle in the primary container, inside the ring with
+        // a clear gap. A round ring takes a round button: the full player's wide button is where the
+        // shape morphs. A press gives a small springy squash.
         val expressive = com.opentune.ui.theme.expressiveLook()
-        Box(Modifier.size(if (expressive) 48.dp else 46.dp).clip(CircleShape).then(if (onTogglePlay != null) Modifier.clickable(onClick = onTogglePlay) else Modifier), contentAlignment = Alignment.Center) {
+        val playPress = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        Box(Modifier.size(if (expressive) 48.dp else 46.dp).clip(CircleShape).then(if (onTogglePlay != null) Modifier.clickable(interactionSource = playPress, indication = androidx.compose.material3.ripple(), onClick = onTogglePlay) else Modifier), contentAlignment = Alignment.Center) {
             ProgressRing(progress, accent, track, stroke = 2.5.dp, modifier = Modifier.matchParentSize().padding(3.dp))
             if (isBuffering) CircularProgressIndicator(Modifier.matchParentSize().padding(3.dp), strokeWidth = 2.5.dp, color = accent)
             if (expressive) {
-                val corner by androidx.compose.animation.core.animateDpAsState(
-                    if (isPlaying) 17.dp else 10.dp, spring(dampingRatio = 0.55f, stiffness = 420f), label = "miniCorner",
+                // The ring sits 3 dp in and is 2.5 dp wide, so its inside is 37 dp: a 31 dp button leaves 3 dp clear.
+                val pressed by playPress.collectIsPressedAsState()
+                val squash by androidx.compose.animation.core.animateFloatAsState(
+                    if (pressed) 0.88f else 1f, spring(dampingRatio = 0.5f, stiffness = 600f), label = "miniPress",
                 )
                 Box(
-                    Modifier.size(34.dp)
-                        .graphicsLayer { shape = androidx.compose.foundation.shape.RoundedCornerShape(corner); clip = true }
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    Modifier.size(31.dp)
+                        .graphicsLayer { scaleX = squash; scaleY = squash }
+                        .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
                 )
             }
             Icon(
                 if (isPlaying) ImageVector.vectorResource(AppIcons.Pause) else ImageVector.vectorResource(AppIcons.PlayArrow),
                 if (isPlaying) "Pause" else "Play",
-                Modifier.size(if (expressive) 22.dp else 24.dp),
+                Modifier.size(if (expressive) 20.dp else 24.dp),
                 tint = if (expressive) MaterialTheme.colorScheme.onPrimaryContainer else androidx.compose.material3.LocalContentColor.current,
             )
         }
