@@ -1841,6 +1841,7 @@ fun PlayerLayout(
                                             onMore = { showMenu = true },
                                             compact = true,
                                             wrapTitle = docked,
+                                            onTap = { expandCover() },
                                         )
                                     }
                                 }
@@ -2019,6 +2020,11 @@ fun PlayerLayout(
                             Box(
                                 Modifier.fillMaxSize()
                                     .zIndex(if (outerPane == Pane.COVER) 0f else 1f)
+                                    // Up, the lists are where every touch on them lands, also between their
+                                    // parts (the gap under the header, around the Queue heading): the cover
+                                    // page kept built underneath took those, and a tap there double-tap
+                                    // seeked or buzzed, and a tap near the header's buttons could go astray.
+                                    .then(if (outerPane != Pane.COVER) Modifier.pointerInput(Unit) { holdTouches() } else Modifier)
                                     .offset {
                                         if (parked) androidx.compose.ui.unit.IntOffset(
                                             100_000,
@@ -2872,15 +2878,21 @@ private fun RowScope.TitleRow(
      * player's header over the lyrics and queue, about 140dp across).
      */
     wrapTitle: Boolean = false,
+    /**
+     * A tap anywhere on the title and artist does this instead of opening the song sheet or
+     * an artist: the header over the lyrics and queue, where it brings the cover back, as a
+     * tap on the small cover beside it does.
+     */
+    onTap: (() -> Unit)? = null,
 ) {
     val apple = AppSettings.ui.collectAsState().value.playerStyle == PlayerStyle.APPLE_MUSIC
     // The Poster layout: the title heavy, who it's by in spaced capitals, the menu in clear glass.
     val poster = com.opentune.ui.components.posterLayout()
-    Column(Modifier.weight(1f)) {
+    Column(Modifier.weight(1f).then(if (onTap != null) Modifier.quietTap("Show the cover", onTap) else Modifier)) {
         // In the player, a tap on the title or an artist opens the song sheet, which leads on to
         // the album and each artist. Elsewhere the title opens its album, and the artist their page.
-        val menu = LocalSongMenu.current
-        val songSheet = LocalSongSheet.current
+        val menu = LocalSongMenu.current.takeIf { onTap == null }
+        val songSheet = LocalSongSheet.current.takeIf { onTap == null }
         // Its album id when the song carries one, else the album is looked up on the tap.
         val openAlbum: (() -> Unit)? = when {
             songSheet != null -> songSheet
