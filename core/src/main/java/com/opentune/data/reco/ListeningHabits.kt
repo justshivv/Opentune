@@ -40,6 +40,9 @@ object ListeningHabits {
      */
     fun discovery(): Double = discoveryFor(newRate, knownRate)
 
+    /** How often an AutoPlay song by a new artist is let play, and one by an artist they know: 0..1 each. */
+    fun rates(): Pair<Double, Double> = newRate to knownRate
+
     internal fun discoveryFor(newRate: Double, knownRate: Double): Double {
         val ratio = (newRate + 0.1) / (knownRate + 0.1)
         val start = (START_NEW + 0.1) / (START_KNOWN + 0.1)

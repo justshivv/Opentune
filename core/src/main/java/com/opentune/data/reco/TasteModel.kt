@@ -108,15 +108,46 @@ object TasteModel {
     private const val L2 = 0.001
     internal const val SKIP_MS = 30_000L
 
+    /** What each weight is for, in [features]' order, as the listener's profile names them. */
+    val featureNames = listOf(
+        "Playing songs through at all",
+        "The radio's own order",
+        "Artists you play a lot",
+        "Artists whose songs you finish",
+        "Songs you skipped before",
+        "Songs you liked",
+        "Music videos",
+        "Live, slowed and other versions",
+        "Songs you've never played",
+        "Artists you play lately",
+        "Artists skipped this session",
+        "Artists let play this session",
+        "Artists for this time of day",
+        "Songs heard in the last few hours",
+        "Each song's own record",
+        "Songs you play again soon after",
+        "Artists of your liked songs",
+        "Artists of playlists you play",
+        "Songs that sound like your taste",
+        "Songs that flow from this session",
+    )
+
     private var prefs: SharedPreferences? = null
     @Volatile private var weights = START.copyOf()
+    @Volatile private var learned = 0
 
     fun init(context: Context) {
         val p = context.getSharedPreferences("taste_model", Context.MODE_PRIVATE)
         prefs = p
         val saved = p.getString("w", null)?.split(',')?.mapNotNull { it.toDoubleOrNull() }
         weights = migrate(saved) ?: START.copyOf()
+        learned = p.getInt("learned", 0)
     }
+
+    /** Where the model is: its starting weights, its weights now, and how many songs it has learned from. */
+    class State(val start: List<Double>, val now: List<Double>, val learned: Int)
+
+    fun state(): State = State(START.toList(), weights.toList(), learned)
 
     /**
      * Saved weights as this version reads them: as they are, or, from the first version, what it
@@ -188,7 +219,8 @@ object TasteModel {
         val err = (if (playedThrough) 1.0 else 0.0) - p
         for (i in 0 until FEATURES) w[i] += RATE * weight * (err * x[i] - L2 * w[i])
         weights = w
-        prefs?.edit()?.putString("w", w.joinToString(","))?.apply()
+        learned++
+        prefs?.edit()?.putString("w", w.joinToString(","))?.putInt("learned", learned)?.apply()
     }
 
     /**
@@ -203,7 +235,7 @@ object TasteModel {
     /** The weights now, for tests. */
     internal fun current(): DoubleArray = weights.copyOf()
 
-    internal fun reset() { weights = START.copyOf() }
+    internal fun reset() { weights = START.copyOf(); learned = 0 }
 
     private fun artistKey(artist: String) = HiddenList.normalize(HiddenList.mainArtist(artist))
 }

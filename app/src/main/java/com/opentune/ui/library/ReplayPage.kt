@@ -553,7 +553,7 @@ private fun Rank(index: Int, ink: Color, modifier: Modifier) {
 
 /** A chart in a card: its name and what stands out at the top, then the bars, the busiest in full colour. */
 @Composable
-private fun ChartCard(title: String, caption: String, values: List<Long>, labels: List<String>, labelEvery: Int, ink: Color, still: Boolean) {
+internal fun ChartCard(title: String, caption: String, values: List<Long>, labels: List<String>, labelEvery: Int, ink: Color, still: Boolean) {
     val top = values.maxOrNull()?.takeIf { it > 0 } ?: 1L
     val peak = values.indexOf(values.maxOrNull())
     val grow = remember { Animatable(if (still) 1f else 0f) }

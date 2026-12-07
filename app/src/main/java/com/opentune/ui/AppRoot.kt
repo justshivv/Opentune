@@ -433,6 +433,7 @@ fun AppRoot(vm: PlayerViewModel) {
         smart = { id -> pages.open("smart/${Uri.encode(id)}") },
         newSmart = { pages.open("smart-edit") },
         podcasts = { pages.open("podcasts/library") },
+        profile = { pages.open("profile") },
     ) }
     val telegramNav = remember(nav) {
         com.opentune.ui.telegram.TelegramNav(
@@ -958,6 +959,7 @@ fun AppRoot(vm: PlayerViewModel) {
                         page("equalizer") { EqualizerScreen(content, onBack = { nav.popBackStack() }) }
                         page("local") { LocalMusicScreen(content, actions, onBack = { nav.popBackStack() }) }
                         page("history") { com.opentune.ui.library.ListeningHistoryScreen(content, actions, onBack = { nav.popBackStack() }) }
+                        page("profile") { com.opentune.ui.library.ListeningProfileScreen(content, onBack = { nav.popBackStack() }) }
                         page("replay") { ReplayScreen(content, actions, onBack = { nav.popBackStack() }, onOpenWrapped = { pages.open("wrapped") }) }
                         page("wrapped") { WrappedScreen(actions, onBack = { nav.popBackStack() }, player = vm.player) }
                         page("recognize?listen={listen}", listOf(navArgument("listen") { type = NavType.BoolType; defaultValue = false })) { e ->

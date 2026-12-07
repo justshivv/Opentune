@@ -147,6 +147,8 @@ class LibraryNav(
     val newSmart: () -> Unit = {},
     /** The podcast library: shows subscribed to, new episodes, in progress and played. */
     val podcasts: () -> Unit = {},
+    /** The listener's profile: their habits and where the recommendation engine stands. */
+    val profile: () -> Unit = {},
 )
 
 private data class LibraryPlaylistRow(
@@ -507,6 +509,7 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
             val others = listOfNotNull(
                 LibraryShortcut(ImageVector.vectorResource(AppIcons.LibraryMusic), "On this phone", localCount?.takeIf { it > 0 }?.let(::songCount) ?: "Local files", nav.local),
                 LibraryShortcut(ImageVector.vectorResource(AppIcons.History), "Replay", "Your top songs", nav.replay),
+                LibraryShortcut(ImageVector.vectorResource(AppIcons.Person), "Your listening", "Habits and picks", nav.profile),
                 LibraryShortcut(
                     ImageVector.vectorResource(AppIcons.Dns), "Music server",
                     server?.let { it.url.substringAfter("://").trimEnd('/') } ?: "Your own server",

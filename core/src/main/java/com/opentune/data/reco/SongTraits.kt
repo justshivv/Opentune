@@ -86,10 +86,13 @@ data class SongTraits(
  * matches it.
  */
 class SoundTaste(heard: List<Pair<SongTraits, Double>>) {
-    private val energyMean: Double
+    /** 0..1: how busy and loud the songs let play are, on average. */
+    val energyMean: Double
     private val energySpread: Double
-    private val bpmMean: Double?
-    private val minorShare: Double?
+    /** The tempo they settle on (folded into 80..160), when enough songs had a clear beat. */
+    val bpmMean: Double?
+    /** 0..1: how much of it is in minor keys, when enough songs had a clear key. */
+    val minorShare: Double?
     /** How much was heard: under [MIN_WEIGHT] it says nothing. */
     val weight: Double = heard.sumOf { it.second }
 
