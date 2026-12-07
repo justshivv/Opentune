@@ -11,4 +11,4 @@ export const doing = (d: Device): string | null => {
 };
 
 export const DeviceIcon = ({ form, size = 20 }: { form: string; size?: number }) =>
-  form === 'web' ? <Laptop size={size} /> : form === 'watch' ? <Watch size={size} /> : <Smartphone size={size} />;
+  form === 'web' || form === 'desktop' ? <Laptop size={size} /> : form === 'watch' ? <Watch size={size} /> : <Smartphone size={size} />;

@@ -269,13 +269,19 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                 )
                 val haze = rememberHazeState()
                 val pendingConnect by DesktopConnect.pendingLink.collectAsState()
+                val currentConnectGroup by DesktopConnect.group.collectAsState()
                 if (pendingConnect != null) {
+                    val code = pendingConnect!!.tag.take(8).uppercase()
+                    val replacing = currentConnectGroup != null
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = DesktopConnect::dismissPendingLink,
                         title = { Text("Pair with a Connect group?") },
                         text = {
                             Text(
-                                "A link asked this computer to join a Connect device group. Only continue if you opened this link from one of your own devices.",
+                                buildString {
+                                    append("A link asked this computer to join Connect group $code. Only continue if you opened this link from one of your own devices.")
+                                    if (replacing) append("\n\nPairing will unpair this computer from its current group.")
+                                },
                             )
                         },
                         confirmButton = {

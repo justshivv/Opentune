@@ -3803,5 +3803,7 @@
 "Picked folder": "Carpeta elegida",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune no pudo conservar el acceso a esa carpeta. Intenta elegirla de nuevo o elige otra.",
 "Reading your songs… {0} of {1}": "Leyendo tus canciones… {0} de {1}",
-"Switch to {0}": "Cambiar a {0}"
+"Switch to {0}": "Cambiar a {0}",
+"Search songs…": "Buscar canciones…",
+"Type a song name and press Enter": "Escribe el nombre de una canción y presiona Enter"
 }
