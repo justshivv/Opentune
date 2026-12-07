@@ -2888,7 +2888,7 @@ private fun RowScope.TitleRow(
     val apple = AppSettings.ui.collectAsState().value.playerStyle == PlayerStyle.APPLE_MUSIC
     // The Poster layout: the title heavy, who it's by in spaced capitals, the menu in clear glass.
     val poster = com.opentune.ui.components.posterLayout()
-    Column(Modifier.weight(1f).then(if (onTap != null) Modifier.quietTap("Show the cover", onTap) else Modifier)) {
+    Column(Modifier.weight(1f).then(if (onTap != null) Modifier.quietTap("Expand the cover", onTap) else Modifier)) {
         // In the player, a tap on the title or an artist opens the song sheet, which leads on to
         // the album and each artist. Elsewhere the title opens its album, and the artist their page.
         val menu = LocalSongMenu.current.takeIf { onTap == null }
