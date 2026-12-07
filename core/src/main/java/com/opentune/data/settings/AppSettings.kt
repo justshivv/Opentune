@@ -633,6 +633,13 @@ data class InterfaceSettings(
     val liquidSongStart: Boolean = false,
     /** Solid fills instead of frosted glass. */
     val reduceBlur: Boolean = false,
+    /**
+     * The Material look: flat Material You surfaces in the wallpaper's colours, with no glass
+     * or blur (see [materialLookApplied]). Lighter to draw on slower phones.
+     */
+    val materialLook: Boolean = false,
+    /** What the Material look changed, as it was just before; given back when it's turned off. */
+    val materialSnapshot: MaterialSwitches? = null,
     /** How every sheet is filled: frosted blur, or the app's own theme. */
     val sheetStyle: SheetStyle = SheetStyle.BLUR,
     val fullScreenCover: Boolean = false,
@@ -1340,6 +1347,8 @@ object AppSettings {
     fun updateEqualizer(t: (EqualizerSettings) -> EqualizerSettings) = update { it.copy(equalizer = t(it.equalizer)) }
     fun updatePlayback(t: (PlaybackSettings) -> PlaybackSettings) = update { it.copy(playback = t(it.playback)) }
     fun updateUi(t: (InterfaceSettings) -> InterfaceSettings) = update { it.copy(ui = t(it.ui)) }
+    /** A change that spans more than one group of settings, made at once. */
+    fun updateAll(t: (SettingsState) -> SettingsState) = update(t)
     fun updateLibrary(t: (LibrarySettings) -> LibrarySettings) = update { it.copy(library = t(it.library)) }
     fun updateLyrics(t: (LyricsSettings) -> LyricsSettings) = update { it.copy(lyrics = t(it.lyrics)) }
 
@@ -1430,6 +1439,57 @@ fun migrateGlassStyle(saved: JsonElement): JsonElement {
         put("glassStyleVersion", JsonPrimitive(GLASS_STYLE_VERSION))
     }
     return JsonObject(root + ("ui" to JsonObject(movedUi)))
+}
+
+/** The settings the Material look changes, kept so turning it off gives them back as they were. */
+@Serializable
+data class MaterialSwitches(
+    val reduceBlur: Boolean,
+    val frostedTopEdge: Boolean,
+    val coverGlow: Boolean,
+    val solidSystemBars: Boolean,
+    val sheetStyle: SheetStyle,
+    val listBackground: ListBackground,
+    val pageButtons: PageButtons,
+    val dynamicColor: Boolean,
+    val colorFromArtwork: Boolean,
+)
+
+/**
+ * [s] with the Material look turned [on] or off. On: solid fills instead of glass and blur, no
+ * frosted top edge or glow under the cover, solid system bars, sheets in the app's theme, plain
+ * page backgrounds, filled page buttons, and Material You's wallpaper colours throughout (the
+ * playing song's artwork no longer re-colours the app). Off: each of those back as it was.
+ */
+fun materialLookApplied(s: SettingsState, on: Boolean): SettingsState {
+    val ui = s.ui
+    val theme = s.theme
+    if (on) {
+        if (ui.materialLook) return s
+        val kept = MaterialSwitches(
+            reduceBlur = ui.reduceBlur, frostedTopEdge = ui.frostedTopEdge, coverGlow = ui.coverGlow,
+            solidSystemBars = ui.solidSystemBars, sheetStyle = ui.sheetStyle, listBackground = ui.listBackground,
+            pageButtons = ui.pageButtons, dynamicColor = theme.dynamicColor, colorFromArtwork = theme.colorFromArtwork,
+        )
+        return s.copy(
+            theme = theme.copy(dynamicColor = true, colorFromArtwork = false),
+            ui = ui.copy(
+                materialLook = true, materialSnapshot = kept,
+                reduceBlur = true, frostedTopEdge = false, coverGlow = false, solidSystemBars = true,
+                sheetStyle = SheetStyle.THEME, listBackground = ListBackground.PLAIN, pageButtons = PageButtons.ACCENT,
+            ),
+        )
+    }
+    val kept = ui.materialSnapshot ?: return s.copy(ui = ui.copy(materialLook = false))
+    return s.copy(
+        theme = theme.copy(dynamicColor = kept.dynamicColor, colorFromArtwork = kept.colorFromArtwork),
+        ui = ui.copy(
+            materialLook = false, materialSnapshot = null,
+            reduceBlur = kept.reduceBlur, frostedTopEdge = kept.frostedTopEdge, coverGlow = kept.coverGlow,
+            solidSystemBars = kept.solidSystemBars, sheetStyle = kept.sheetStyle, listBackground = kept.listBackground,
+            pageButtons = kept.pageButtons,
+        ),
+    )
 }
 
 /** [ui] as Lite mode sets it ([on]) or as it's set without it. */

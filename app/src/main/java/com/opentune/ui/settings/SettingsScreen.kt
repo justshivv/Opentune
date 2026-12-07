@@ -1506,6 +1506,19 @@ private fun settingsSections(
                 Entry("Fonts & readability", "font typeface text weight bold thin ttf otf import custom") {
                     NavRow("Fonts & readability", { fontDialog = true }, summary = "Built-in fonts, text weight and your own font file", icon = ImageVector.vectorResource(AppIcons.TextFields), value = theme.font.label)
                 },
+                Entry("Material look", "material you material design flat google android no glass no blur performance slow phone low end battery simple") {
+                    ToggleRow(
+                        "Material look",
+                        ui.materialLook,
+                        { v -> AppSettings.updateAll { com.opentune.data.settings.materialLookApplied(it, v) } },
+                        summary = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            "Flat surfaces in your wallpaper's colours, with no glass or blur. Lighter on slower phones; turning it off brings back your look"
+                        } else {
+                            "Flat surfaces with no glass or blur. Lighter on slower phones; turning it off brings back your look"
+                        },
+                        icon = ImageVector.vectorResource(AppIcons.Palette),
+                    )
+                },
                 Entry("Pure black", "oled amoled") {
                     ToggleRow("Pure black", theme.pureBlack, { v -> AppSettings.updateTheme { it.copy(pureBlack = v) } }, summary = "Black backgrounds with neutral gray cards in dark theme", icon = ImageVector.vectorResource(AppIcons.Wallpaper))
                 },

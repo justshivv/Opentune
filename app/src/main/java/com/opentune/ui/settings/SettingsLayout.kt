@@ -92,7 +92,7 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "look", "Appearance", "Theme, colour, page layout, glass, language and icon", AppIcons.Palette,
         listOf(
-            "Theme" to listOf("Theme", "Pure black", "Fonts & readability"),
+            "Theme" to listOf("Theme", "Material look", "Pure black", "Fonts & readability"),
             "Colour" to listOf("Color from artwork", "Material You", "Accent color", "Palette style", "Mini player takes the cover's colour"),
             "Pages" to listOf(
                 "Page layout", "Page buttons", "Full-screen playlist covers", "Playlist page background", "Liked Music cover",
