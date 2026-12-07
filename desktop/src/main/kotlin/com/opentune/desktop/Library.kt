@@ -105,10 +105,23 @@ object Library {
      * Records a play: saved in the background, then the song moved to the front of [recent]. Each
      * song start did this on the window's thread and read the whole library back, liked songs,
      * playlists and the recent list from every play; with a big library that was a stall each time.
+     * Returns the play's time, which [heard] finds it by.
      */
-    fun played(song: Song) {
+    fun played(song: Song): Long {
         val at = System.currentTimeMillis()
         plays.execute { record(song, at) }
+        return at
+    }
+
+    /** How much of the play of [id] at [at] was heard, saved once the listen ends (see reco.Recommender). */
+    fun heard(id: String, at: Long, ms: Long) {
+        plays.execute { saveHeard(id, at, ms) }
+    }
+
+    @Synchronized
+    private fun saveHeard(id: String, at: Long, ms: Long) {
+        runCatching { db.exec("UPDATE plays SET heard = ? WHERE id = ? AND at = ?", ms, id, at) }
+            .onFailure { System.err.println("Library: couldn't save how much was heard: $it") }
     }
 
     @Synchronized
@@ -185,9 +198,11 @@ object Library {
 
     private fun readHistory(limit: Int): List<com.opentune.data.history.PlayRecord> = runCatching {
         db.query(
-            "SELECT s.id, s.title, s.artist, s.cover, s.length, p.at FROM plays p JOIN songs s ON s.id = p.id ORDER BY p.at DESC, p.rowid DESC LIMIT ?",
+            "SELECT s.id, s.title, s.artist, s.cover, s.length, p.at, COALESCE(p.heard, 0) FROM plays p JOIN songs s ON s.id = p.id ORDER BY p.at DESC, p.rowid DESC LIMIT ?",
             limit,
-        ) { r -> com.opentune.data.history.PlayRecord(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), playedAt = r.getLong(6)) }
+        ) { r ->
+            com.opentune.data.history.PlayRecord(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), playedAt = r.getLong(6), listenedMs = r.getLong(7))
+        }
     }.getOrDefault(emptyList())
 
     fun volume(): Double = volume
@@ -281,6 +296,9 @@ object Library {
         c.createStatement().use { st ->
             listOf("album", "album_id", "artist_id").filter { it !in have }.forEach { st.executeUpdate("ALTER TABLE songs ADD COLUMN $it TEXT") }
         }
+        // How much of each play was heard, from when the desktop learned from it; null before.
+        val playColumns = c.createStatement().use { st -> st.executeQuery("PRAGMA table_info(plays)").use { r -> buildSet { while (r.next()) add(r.getString("name")) } } }
+        if ("heard" !in playColumns) c.createStatement().use { st -> st.executeUpdate("ALTER TABLE plays ADD COLUMN heard INTEGER") }
         importLegacy(c, legacyFile)
         return c
     }

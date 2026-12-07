@@ -1,5 +1,6 @@
 package com.opentune.desktop
 
+import com.opentune.data.model.QueueTier
 import com.opentune.data.model.Song
 import com.opentune.data.settings.AppSettings
 import java.nio.ShortBuffer
@@ -162,6 +163,16 @@ class QueueRadioTest {
         waitFor(5_000, "the up-next playing") { Player.index.value == 1 }
         assertEquals(listOf("an-a", "an-r1", "an-r2"), ids())
         assertEquals("an-r1", Player.current?.videoId)
+    }
+
+    @Test fun aRadiosSongsAreAutoPlaysAndAListCarriesItsName() {
+        Player.upNextFor = { listOf(song("rt-a"), song("rt-r1"), song("rt-r2")) }
+        Player.startRadio(song("rt-a"))
+        waitFor(5_000, "the radio") { ids().size == 3 }
+        // The radio's songs are AutoPlay's: they teach the taste model most, and a skip can re-order them.
+        assertEquals(listOf(QueueTier.CONTEXT, QueueTier.AUTOPLAY, QueueTier.AUTOPLAY), Player.queue.value.map { it.queueTier })
+        Player.playAll(listOf(song("pl-a"), song("pl-b")), 0, source = "Road trip")
+        assertEquals(listOf("Road trip", "Road trip"), Player.queue.value.map { it.queueSource })
     }
 
     @Test fun aRadioAddedWhileShuffledIsKeptWhenShuffleGoesOff() {

@@ -358,6 +358,8 @@ tasks.test {
     systemProperty("opentune.vault", "memory")
     // miniaudio's silent backend: the tests never open this computer's sound card.
     systemProperty("opentune.audio", "null")
+    // What's learned from listens stays in memory: the tests never change this computer's taste model.
+    systemProperty("opentune.learn", "memory")
     System.getProperty("opentune.video")?.let { systemProperty("opentune.video", it) }
     // Pictures of the window, drawn offscreen: -Dopentune.shots=/some/folder
     System.getProperty("opentune.shots")?.let { systemProperty("opentune.shots", it) }

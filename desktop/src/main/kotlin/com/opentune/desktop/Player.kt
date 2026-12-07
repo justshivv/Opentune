@@ -4,15 +4,21 @@ import com.opentune.data.Http
 import com.opentune.data.innertube.Innertube
 import com.opentune.data.innertube.InnertubeParser
 import com.opentune.data.isYouTubeId
+import com.opentune.data.model.QueueTier
 import com.opentune.data.model.Song
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.subsonic.Subsonic
+import com.opentune.desktop.reco.ListenClock
+import com.opentune.desktop.reco.ListeningSession
+import com.opentune.desktop.reco.QueueEngine
+import com.opentune.desktop.reco.Recommender
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +29,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.random.Random
 import okhttp3.Request
 
 /**
@@ -40,7 +47,8 @@ import okhttp3.Request
  * FLAC goes straight to the device at its own format instead, untouched.
  *
  * When the queue runs out it carries on with YouTube Music's up-next, when
- * autoplay is on.
+ * autoplay is on. A radio's and autoplay's songs come in the order this listener most likely
+ * plays through, learned on this computer from every listen (see reco.Recommender).
  */
 object Player {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -105,7 +113,11 @@ object Player {
 
     fun cycleRepeat() { _repeat.value = _repeat.value.next() }
 
-    /** Shuffles what's after the song playing, or puts the queue back in its order. */
+    /**
+     * Shuffles what's after the song playing, or puts the queue back in its order. The shuffle
+     * spreads each artist's songs through the list and sends songs just heard or usually skipped
+     * further back (see reco.QueueEngine.shuffle).
+     */
     fun toggleShuffle() {
         synchronized(edits) {
             val q = _queue.value
@@ -119,7 +131,7 @@ object Player {
             } else if (q.isNotEmpty()) {
                 unshuffled = q
                 val at = _index.value.coerceIn(q.indices)
-                _queue.value = listOf(q[at]) + q.filterIndexed { i, _ -> i != at }.shuffled()
+                _queue.value = listOf(q[at]) + QueueEngine.shuffle(q.filterIndexed { i, _ -> i != at }, Random.Default, Recommender.profile()) { it }
                 _index.value = 0
                 _shuffled.value = true
             }
@@ -145,6 +157,8 @@ object Player {
     @Volatile private var wanted = false
     private var upgradeJob: Job? = null
     private var aheadJob: Job? = null
+    /** How long the song playing has been heard; read every quarter second (see listenStarted). */
+    private val listen = ListenClock()
 
     init {
         // A change in Settings reaches the song already playing, and the one coming next.
@@ -161,27 +175,35 @@ object Player {
                 if (_quality.value?.source == "YouTube") e.voice.gain = loudnessGain(id)
             }
         }
-        // The next song made ready near the end, and the crossfade into it.
+        // The next song made ready near the end, and the crossfade into it; how long the song has been heard.
         scope.launch {
             while (true) {
                 delay(250)
+                runCatching { listen.tick(_playing.value, durationMs()) }
                 runCatching { tick() }.onFailure { System.err.println("Player: $it") }
             }
         }
+        // What was learned from earlier listens, read in the background.
+        Recommender.start(appContext)
         // A device unplugged: the bus opened another, maybe at another rate; the song starts again there.
         AudioBus.onDeviceChanged = { restartOutput() }
         applyVolume()
     }
 
-    fun playAll(songs: List<Song>, start: Int, atMs: Long = 0) {
+    /**
+     * [songs] as the queue, from [start]. [source] names the playlist or album they're played from,
+     * so the playlists played most can lift their artists (see reco.PlaylistListens).
+     */
+    fun playAll(songs: List<Song>, start: Int, atMs: Long = 0, source: String? = null) {
         if (songs.isEmpty()) return
+        val list = if (source.isNullOrBlank()) songs else songs.map { if (it.queueSource == null) it.copy(queueSource = source) else it }
         synchronized(edits) {
             newQueue()
             unshuffled = null
             _shuffled.value = false
-            _queue.value = songs
+            _queue.value = list
         }
-        open(start.coerceIn(songs.indices), atMs)
+        open(start.coerceIn(list.indices), atMs)
     }
 
     /** Whether the listener wants sound (playing, or about to once it loads). */
@@ -270,13 +292,27 @@ object Player {
         }
     }
 
-    /** A radio from [song]: the song now, then YouTube Music's up-next for it. */
+    /** A radio from [song]: the song now, then YouTube Music's up-next for it, ranked for this listener. */
     fun startRadio(song: Song) {
         playAll(listOf(song), 0)
         if (!isYouTubeId(song.videoId)) return
         // Only ever added to this queue: another song started meanwhile has its own.
         val run = queueRun
-        radioJob = scope.launch { appendUpNext(run, upNext(song.videoId)) }
+        radioJob = scope.launch { appendUpNext(run, radioOf(upNext(song.videoId), listOf(song))) }
+    }
+
+    /**
+     * [more] from YouTube Music as the radio's songs: what isn't in [queue] already, in the order
+     * this listener most likely plays through, spaced by artist and album to follow it (see
+     * reco.QueueEngine.upNext), and marked as AutoPlay's.
+     */
+    private fun radioOf(more: List<Song>, queue: List<Song>): List<Song> {
+        val have = queue.mapTo(HashSet()) { it.videoId }
+        val fresh = more.filter { it.videoId !in have }.distinctBy { it.videoId }
+        val order = runCatching { Recommender.upNext(fresh, queue.takeLast(QueueEngine.ARTIST_GAP)) }
+            .onFailure { System.err.println("Player: couldn't rank the radio: $it") }
+            .getOrDefault(fresh)
+        return order.map { if (it.queueTier == QueueTier.AUTOPLAY) it else it.copy(queueTier = QueueTier.AUTOPLAY) }
     }
 
     /** For tests: YouTube Music's search for a song that couldn't play, in place of asking it. */
@@ -498,7 +534,10 @@ object Player {
         wanted = true
         _wanted.value = true
         _playing.value = false
-        Library.played(song)
+        val playedAt = Library.played(song)
+        Recommender.played()
+        // Opened again where it was (another output, a room keeping in step): the same listen.
+        if (atMs == 0L || !listen.isOn(song.videoId)) listenStarted(song, playedAt)
         val gen = synchronized(gate) {
             upgradeJob?.cancel()
             aheadJob?.cancel()
@@ -848,7 +887,8 @@ object Player {
         _loading.value = !p.engine.voice.primed
         _playing.value = wanted
         if (p.duration > 0) _durationOf.value = p.song.videoId to p.duration
-        Library.played(p.song)
+        listenStarted(p.song, Library.played(p.song))
+        Recommender.played()
         followUp(p.song, i, gen)
     }
 
@@ -1070,12 +1110,45 @@ object Player {
             pending?.join()
             if (run != queueRun) return@launch
             if (at + 1 !in _queue.value.indices) {
-                // Only YouTube songs have an up-next to follow.
-                val last = _queue.value.lastOrNull()?.takeIf { isYouTubeId(it.videoId) }
-                if (last != null) appendUpNext(run, upNext(last.videoId))
+                // Only YouTube songs have an up-next to follow. The last song leads, with earlier ones
+                // by other artists, what was let play this session over what was skipped (see QueueEngine.seeds).
+                val queue = _queue.value
+                val seeds = QueueEngine.seeds(queue, ListeningSession.snapshot()) { isYouTubeId(it.videoId) }
+                if (seeds.isNotEmpty()) {
+                    val radios = coroutineScope { seeds.map { s -> async { upNext(s.videoId) } }.awaitAll() }
+                    appendUpNext(run, radioOf(QueueEngine.blend(radios, queue), queue))
+                }
             }
             if (run != queueRun || _index.value != at) return@launch
             if (at + 1 in _queue.value.indices) open(at + 1) else _playing.value = false
+        }
+    }
+
+    // ---- Listening --------------------------------------------------------------------
+
+    /** [song] started: the listen before it ends and is learned from (see reco.Recommender). */
+    private fun listenStarted(song: Song, playedAt: Long) {
+        listen.start(song, playedAt)?.let { Recommender.listened(it, ::steerAfterSkip) }
+    }
+
+    /**
+     * After a skip, the radio's songs still to come put back in order with it taken in (see
+     * reco.QueueEngine.steer). The next song stays: it may be loading or fading in already. Not
+     * while shuffled or repeating one song, and only onto the queue the order was worked out for.
+     */
+    private fun steerAfterSkip() {
+        if (_shuffled.value || _repeat.value == Repeat.ONE) return
+        val q = _queue.value
+        val at = _index.value
+        val from = at + 2
+        if (at < 0 || from >= q.size - 1) return
+        val head = q.take(from)
+        val tail = q.drop(from)
+        if (tail.count { it.queueTier == QueueTier.AUTOPLAY } < 2) return
+        val order = Recommender.steer(tail, head.takeLast(QueueEngine.ARTIST_GAP)) ?: return
+        synchronized(edits) {
+            if (_queue.value !== q || _index.value != at || _shuffled.value) return
+            _queue.value = head + order
         }
     }
 }

@@ -769,13 +769,13 @@ private fun rememberPlaylistCards(
         buildList {
             add(LibCard("new", "New playlist", "Start one here", null, onOpen = onNew, art = newArt))
             add(LibCard("liked", "Liked songs", "Playlist • ${songCount(liked.size)}", null, onOpen = { onShelf(Shelf.LIKED) },
-                onPlay = { Player.playAll(liked, 0) }.takeIf { liked.isNotEmpty() }, art = likedArt))
+                onPlay = { Player.playAll(liked, 0, source = "Liked songs") }.takeIf { liked.isNotEmpty() }, art = likedArt))
             entries.forEach { e ->
                 when (e) {
                     is LibPlaylist.Local -> {
                         val p = e.playlist
                         add(LibCard("local:${p.id}", p.name, "Playlist • ${songCount(p.songs.size)}", p.covers.firstOrNull(), onOpen = { onPlaylist(p.id) },
-                            onPlay = { Player.playAll(p.songs.map { it.toSong() }, 0) }.takeIf { p.songs.isNotEmpty() }, art = { m -> Mosaic(p.covers, m, RoundedCornerShape(0.dp)) }))
+                            onPlay = { Player.playAll(p.songs.map { it.toSong() }, 0, source = p.name) }.takeIf { p.songs.isNotEmpty() }, art = { m -> Mosaic(p.covers, m, RoundedCornerShape(0.dp)) }))
                     }
                     is LibPlaylist.OnAccount -> {
                         val p = e.item
@@ -806,8 +806,8 @@ private fun LibHead(title: String, songs: List<Song>, line: String? = null, extr
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             extra?.invoke()
-            PageRoundButton(Glyph.Shuffle, "Shuffle $title", size = 52.dp, enabled = songs.isNotEmpty()) { Player.playAll(songs.shuffled(), 0) }
-            PageRoundButton(Glyph.Play, "Play $title", solid = true, size = 52.dp, iconSize = 28.dp, enabled = songs.isNotEmpty()) { Player.playAll(songs, 0) }
+            PageRoundButton(Glyph.Shuffle, "Shuffle $title", size = 52.dp, enabled = songs.isNotEmpty()) { Player.playAll(songs.shuffled(), 0, source = title) }
+            PageRoundButton(Glyph.Play, "Play $title", solid = true, size = 52.dp, iconSize = 28.dp, enabled = songs.isNotEmpty()) { Player.playAll(songs, 0, source = title) }
         }
     }
 }

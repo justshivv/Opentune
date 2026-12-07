@@ -142,6 +142,9 @@ internal class PageListFilter {
 
 internal val LocalListFilter = compositionLocalOf<PageListFilter?> { null }
 
+/** The name of the list a page's songs play from (an album, a playlist), for the queue to carry (see Player.playAll). */
+internal val LocalQueueSource = compositionLocalOf<String?> { null }
+
 /**
  * The head of an album, playlist or mix page: the cover large and square on the left (360dp on a
  * wide window, smaller as it narrows) and beside it, centred, what kind of list it is in small
@@ -195,8 +198,9 @@ internal fun CollectionHero(
             if (subtitle.isNotBlank()) Text(subtitle, style = PageType.owner, color = keyColour(), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = textAlign, modifier = Modifier.padding(top = 6.dp))
             if (meta.isNotBlank()) Text(meta, style = PageType.meta, color = PageInk.grey, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = textAlign, modifier = Modifier.padding(top = 4.dp))
             Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                PrimaryButton("Play", Glyph.Play, enabled = ready) { songs?.let { Player.playAll(it, 0) } }
-                SecondaryButton("Shuffle", Glyph.Shuffle, enabled = ready) { songs?.let { Player.playAll(it.shuffled(), 0) } }
+                val source = LocalQueueSource.current
+                PrimaryButton("Play", Glyph.Play, enabled = ready) { songs?.let { Player.playAll(it, 0, source = source) } }
+                SecondaryButton("Shuffle", Glyph.Shuffle, enabled = ready) { songs?.let { Player.playAll(it.shuffled(), 0, source = source) } }
                 if (filter != null) PageRoundButton(Glyph.Search, if (filter.open) "Close search" else "Search in $title", size = 36.dp, iconSize = 16.dp, enabled = ready) {
                     filter.open = !filter.open
                     if (!filter.open) filter.query = ""
@@ -365,7 +369,8 @@ internal fun TrackRow(i: Int, song: Song, songs: List<Song>, onRemove: ((Song) -
     )
     val gutter = LocalGutter.current
     val cols = pageTrackColumns(LocalPageWidth.current - gutter * 2, if (onRemove != null) 4 else 3)
-    val play = { if (current) Player.toggle() else Player.playAll(songs, i) }
+    val playingFrom = LocalQueueSource.current
+    val play = { if (current) Player.toggle() else Player.playAll(songs, i, source = playingFrom) }
     var adding by remember { mutableStateOf(false) }
     // The row's buttons come up with the pointer (a liked heart stays), so at rest it's only its names.
     val tools by animateFloatAsState(if (lit || adding) 1f else 0f, tween(PAGE_HOVER_MS), label = "row tools")
@@ -521,6 +526,7 @@ internal fun CollectionLayout(
         )
         CompositionLocalProvider(
             LocalGutter provides Web.gutter(maxWidth), LocalPageWidth provides maxWidth, LocalTrackHover provides hover, LocalListFilter provides filter,
+            LocalQueueSource provides title,
         ) {
             LazyColumn(state = state, contentPadding = PaddingValues(bottom = LocalPageBottom.current)) {
                 item(key = "hero") { hero() }
