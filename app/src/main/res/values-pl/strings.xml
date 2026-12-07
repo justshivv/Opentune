@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">Jednym dotknięciem rozpoznaje utwór grający w pobliżu i dodaje go do biblioteki</string>
     <string name="widget_album_art_label">Okładka albumu</string>
     <string name="widget_studio_label">Sterowanie studyjne</string>
+    <string name="widget_tv_label">Telewizor retro</string>
+    <string name="widget_tv_description">Okładka utworu na małym telewizorze, z przyciskami poprzedni, odtwórz i następny</string>
 </resources>

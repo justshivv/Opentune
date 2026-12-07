@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">ワンタップで近くで流れている曲を聞き取り、ライブラリに追加します</string>
     <string name="widget_album_art_label">アルバムアート</string>
     <string name="widget_studio_label">スタジオ コントロール</string>
+    <string name="widget_tv_label">レトロ TV</string>
+    <string name="widget_tv_description">小さなテレビに曲のジャケット。前へ、再生、次へのボタン付き</string>
 </resources>

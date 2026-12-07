@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">એક ટૅપમાં નજીકમાં વાગતું ગીત સાંભળે છે અને તેને તમારી લાઇબ્રેરીમાં ઉમેરે છે</string>
     <string name="widget_album_art_label">આલ્બમ કવર</string>
     <string name="widget_studio_label">સ્ટુડિયો નિયંત્રણો</string>
+    <string name="widget_tv_label">રેટ્રો ટીવી</string>
+    <string name="widget_tv_description">નાના ટીવી પર ગીતનું કવર, પાછલું, ચલાવો અને આગલું સાથે</string>
 </resources>

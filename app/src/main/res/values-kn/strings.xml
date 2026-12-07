@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">ಒಂದೇ ಟ್ಯಾಪ್‌ನಲ್ಲಿ ಹತ್ತಿರ ಪ್ಲೇ ಆಗುತ್ತಿರುವ ಹಾಡನ್ನು ಆಲಿಸಿ ನಿಮ್ಮ ಲೈಬ್ರರಿಗೆ ಸೇರಿಸುತ್ತದೆ</string>
     <string name="widget_album_art_label">ಆಲ್ಬಮ್ ಕವರ್</string>
     <string name="widget_studio_label">ಸ್ಟುಡಿಯೋ ನಿಯಂತ್ರಣಗಳು</string>
+    <string name="widget_tv_label">ರೆಟ್ರೋ ಟಿವಿ</string>
+    <string name="widget_tv_description">ಪುಟ್ಟ ಟಿವಿಯಲ್ಲಿ ಹಾಡಿನ ಕವರ್, ಹಿಂದಿನ, ಪ್ಲೇ ಮತ್ತು ಮುಂದಿನ ಬಟನ್‌ಗಳೊಂದಿಗೆ</string>
 </resources>

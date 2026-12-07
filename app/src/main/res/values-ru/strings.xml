@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">Одно нажатие — и песня, играющая рядом, будет распознана и добавлена в вашу медиатеку</string>
     <string name="widget_album_art_label">Обложка альбома</string>
     <string name="widget_studio_label">Студийное управление</string>
+    <string name="widget_tv_label">Ретро-телевизор</string>
+    <string name="widget_tv_description">Обложка трека на маленьком телевизоре с кнопками «назад», «играть» и «вперёд»</string>
 </resources>

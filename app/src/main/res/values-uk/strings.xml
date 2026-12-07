@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">Одним дотиком розпізнає пісню, що грає поруч, і додає її до вашої медіатеки</string>
     <string name="widget_album_art_label">Обкладинка альбому</string>
     <string name="widget_studio_label">Студійне керування</string>
+    <string name="widget_tv_label">Ретро-телевізор</string>
+    <string name="widget_tv_description">Обкладинка пісні на маленькому телевізорі з кнопками «назад», «грати» і «далі»</string>
 </resources>

@@ -1500,7 +1500,7 @@ private fun settingsSections(
                     NavRow("App language", { languageDialog = true }, icon = ImageVector.vectorResource(AppIcons.Language),
                         value = com.opentune.ui.theme.AppLanguages.selected(context).label)
                 },
-                Entry("App icon", "launcher icon design glass pearl midnight rose ocean") {
+                Entry("App icon", "launcher icon design glass pearl midnight rose ocean cat kitty sleepy chef bunny rabbit skull ember flame cute character") {
                     NavRow("App icon", { appIconDialog = true }, summary = "Choose the NepTune icon on your home screen", icon = ImageVector.vectorResource(AppIcons.Palette))
                 },
                 Entry("Fonts & readability", "font typeface text weight bold thin ttf otf import custom") {

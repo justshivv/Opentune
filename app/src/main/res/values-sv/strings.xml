@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">Ett tryck lyssnar efter låten som spelas i närheten och lägger till den i ditt bibliotek</string>
     <string name="widget_album_art_label">Skivomslag</string>
     <string name="widget_studio_label">Studiokontroller</string>
+    <string name="widget_tv_label">Retro-tv</string>
+    <string name="widget_tv_description">Låtens omslag på en liten tv, med föregående, spela och nästa</string>
 </resources>

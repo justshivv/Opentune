@@ -50,7 +50,13 @@ internal enum class AppIcon(val title: String, val resource: Int) {
     Ocean("Ocean", R.mipmap.ic_launcher_ocean),
     Aurora("Aurora", R.mipmap.ic_launcher_aurora),
     Gold("Gold", R.mipmap.ic_launcher_gold),
-    Neon("Neon", R.mipmap.ic_launcher_neon);
+    Neon("Neon", R.mipmap.ic_launcher_neon),
+    Kitty("Kitty", R.mipmap.ic_launcher_kitty),
+    Sleepy("Sleepy", R.mipmap.ic_launcher_sleepy),
+    Chef("Chef", R.mipmap.ic_launcher_chef),
+    Bunny("Bunny", R.mipmap.ic_launcher_bunny),
+    Skull("Skull", R.mipmap.ic_launcher_skull),
+    Ember("Ember", R.mipmap.ic_launcher_ember);
 
     fun component(context: Context) = ComponentName(context, "${context.packageName}.icon.$name")
     companion object {

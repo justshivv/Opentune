@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">Με ένα πάτημα ακούει το τραγούδι που παίζει κοντά σας και το προσθέτει στη βιβλιοθήκη σας</string>
     <string name="widget_album_art_label">Εξώφυλλο άλμπουμ</string>
     <string name="widget_studio_label">Χειριστήρια στούντιο</string>
+    <string name="widget_tv_label">Ρετρό τηλεόραση</string>
+    <string name="widget_tv_description">Το εξώφυλλο του τραγουδιού σε μια μικρή τηλεόραση, με προηγούμενο, αναπαραγωγή και επόμενο</string>
 </resources>

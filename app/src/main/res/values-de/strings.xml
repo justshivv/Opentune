@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">Ein Tippen erkennt den Song, der in der Nähe läuft, und fügt ihn deiner Mediathek hinzu</string>
     <string name="widget_album_art_label">Albumcover</string>
     <string name="widget_studio_label">Studio-Steuerung</string>
+    <string name="widget_tv_label">Retro-TV</string>
+    <string name="widget_tv_description">Das Cover des Songs auf einem kleinen Fernseher, mit Zurück, Wiedergabe und Weiter</string>
 </resources>

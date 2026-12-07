@@ -13,4 +13,6 @@
     <string name="recognize_widget_description">One tap listens for the song playing nearby and adds it to your library</string>
     <string name="widget_album_art_label">Album artwork</string>
     <string name="widget_studio_label">Studio controls</string>
+    <string name="widget_tv_label">Retro TV</string>
+    <string name="widget_tv_description">The song\'s cover on a little TV, with previous, play and next</string>
 </resources>

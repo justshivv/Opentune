@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">แตะครั้งเดียวเพื่อฟังเพลงที่เล่นอยู่ใกล้ๆ และเพิ่มลงในคลังเพลงของคุณ</string>
     <string name="widget_album_art_label">ปกอัลบั้ม</string>
     <string name="widget_studio_label">ตัวควบคุมสตูดิโอ</string>
+    <string name="widget_tv_label">ทีวีย้อนยุค</string>
+    <string name="widget_tv_description">ปกเพลงบนทีวีเครื่องเล็ก พร้อมปุ่มก่อนหน้า เล่น และถัดไป</string>
 </resources>

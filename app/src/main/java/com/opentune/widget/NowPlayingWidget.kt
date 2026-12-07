@@ -147,7 +147,7 @@ open class NowPlayingWidget : AppWidgetProvider() {
         /** Whether any of the widget's designs is on a home screen. */
         private fun anyPlaced(context: Context): Boolean = runCatching {
             val manager = AppWidgetManager.getInstance(context) ?: return true
-            listOf(NowPlayingWidget::class.java, AlbumArtWidget::class.java, StudioWidget::class.java)
+            listOf(NowPlayingWidget::class.java, AlbumArtWidget::class.java, StudioWidget::class.java, TvWidget::class.java)
                 .any { manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() }
         }.getOrDefault(true)
 
@@ -203,6 +203,14 @@ open class NowPlayingWidget : AppWidgetProvider() {
                 AlbumArtWidget::class.java to R.layout.widget_album_art,
                 StudioWidget::class.java to R.layout.widget_studio,
             )
+            if (only == null || only == TvWidget::class.java) {
+                val tvIds = manager.getAppWidgetIds(ComponentName(context, TvWidget::class.java))
+                if (tvIds.isNotEmpty()) {
+                    val views = RemoteViews(context.packageName, R.layout.widget_tv)
+                    applyTv(views, context, state, cover, empty)
+                    manager.updateAppWidget(tvIds, views)
+                }
+            }
             for ((provider, layout) in designs) {
                 if (only != null && provider != only) continue
                 val ids = manager.getAppWidgetIds(ComponentName(context, provider))
@@ -283,6 +291,32 @@ open class NowPlayingWidget : AppWidgetProvider() {
                 context, 1, Intent(context, NowPlayingWidget::class.java).setAction(ACTION_LIKE),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             ))
+        }
+
+        /**
+         * The Retro TV: the cover on its screen with the song's name along the bottom, or colour
+         * bars before anything has played; previous, play or pause, and next.
+         */
+        private fun applyTv(views: RemoteViews, context: Context, state: State, cover: Bitmap?, empty: Boolean) {
+            val caption = when {
+                empty -> context.getString(R.string.widget_nothing_playing)
+                state.artist.isBlank() -> state.title
+                else -> "${state.title} · ${state.artist}"
+            }
+            views.setTextViewText(R.id.widget_title, caption)
+            if (cover != null) views.setImageViewBitmap(R.id.widget_cover, cover)
+            else views.setImageViewResource(R.id.widget_cover, if (empty) R.drawable.widget_tv_no_signal else R.drawable.ic_widget_cover)
+            views.setImageViewResource(R.id.widget_play, if (state.playing) R.drawable.ic_widget_tv_pause else R.drawable.ic_widget_tv_play)
+            views.setContentDescription(R.id.widget_play, context.getString(if (state.playing) R.string.widget_pause else R.string.widget_play))
+            val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            views.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), flags))
+            views.setOnClickPendingIntent(R.id.widget_play, if (state.playing) {
+                mediaKey(context, KeyEvent.KEYCODE_MEDIA_PAUSE)
+            } else {
+                mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY, foreground = true)
+            })
+            views.setOnClickPendingIntent(R.id.widget_previous, mediaKey(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+            views.setOnClickPendingIntent(R.id.widget_next, mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT))
         }
 
         /**
@@ -396,6 +430,9 @@ open class NowPlayingWidget : AppWidgetProvider() {
 /** Artwork-first and spacious transport variants, sharing playback and durable state. */
 class AlbumArtWidget : NowPlayingWidget()
 class StudioWidget : NowPlayingWidget()
+
+/** The song's cover on a little retro TV, with previous, play/pause and next keys. */
+class TvWidget : NowPlayingWidget()
 
 /**
  * Lyrics on widgets: the sung line and the next, at most one change a second, since a

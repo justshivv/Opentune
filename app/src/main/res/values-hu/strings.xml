@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">Egy koppintással felismeri a közelben szóló dalt, és hozzáadja a könyvtáradhoz</string>
     <string name="widget_album_art_label">Albumborító</string>
     <string name="widget_studio_label">Stúdióvezérlők</string>
+    <string name="widget_tv_label">Retró tévé</string>
+    <string name="widget_tv_description">A dal borítója egy kis tévén, előző, lejátszás és következő gombokkal</string>
 </resources>

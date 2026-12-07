@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">Con un toque escucha la canción que suena cerca y la añade a tu biblioteca</string>
     <string name="widget_album_art_label">Portada del álbum</string>
     <string name="widget_studio_label">Controles de estudio</string>
+    <string name="widget_tv_label">TV retro</string>
+    <string name="widget_tv_description">La portada de la canción en una pequeña tele, con anterior, reproducir y siguiente</string>
 </resources>

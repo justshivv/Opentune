@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">한 번 탭하면 주변에서 재생 중인 노래를 듣고 보관함에 추가해요</string>
     <string name="widget_album_art_label">앨범 아트</string>
     <string name="widget_studio_label">스튜디오 컨트롤</string>
+    <string name="widget_tv_label">레트로 TV</string>
+    <string name="widget_tv_description">작은 TV에 곡의 커버를 띄우고 이전, 재생, 다음 버튼을 함께 표시</string>
 </resources>

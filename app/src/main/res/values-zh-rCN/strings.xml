@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">点按一下即可识别附近正在播放的歌曲，并添加到你的音乐库</string>
     <string name="widget_album_art_label">专辑封面</string>
     <string name="widget_studio_label">录音室控制</string>
+    <string name="widget_tv_label">复古电视</string>
+    <string name="widget_tv_description">在一台小电视上显示歌曲封面，带上一首、播放和下一首按钮</string>
 </resources>

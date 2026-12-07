@@ -12,4 +12,6 @@
     <string name="recognize_widget_description">ਇੱਕ ਟੈਪ ਨਾਲ ਨੇੜੇ ਚੱਲ ਰਹੇ ਗਾਣੇ ਨੂੰ ਪਛਾਣੋ ਅਤੇ ਆਪਣੀ ਲਾਇਬ੍ਰੇਰੀ ਵਿੱਚ ਜੋੜੋ</string>
     <string name="widget_album_art_label">ਐਲਬਮ ਕਵਰ</string>
     <string name="widget_studio_label">ਸਟੂਡੀਓ ਕੰਟਰੋਲ</string>
+    <string name="widget_tv_label">ਰੈਟਰੋ ਟੀਵੀ</string>
+    <string name="widget_tv_description">ਛੋਟੇ ਟੀਵੀ ਉੱਤੇ ਗੀਤ ਦਾ ਕਵਰ, ਪਿਛਲਾ, ਚਲਾਓ ਅਤੇ ਅਗਲਾ ਨਾਲ</string>
 </resources>
