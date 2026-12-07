@@ -105,8 +105,7 @@ struct ImportView: View {
             Group {
                 if let p = importer.progress { progressView(p) } else { start }
             }
-            .background(Theme.background)
-            .navigationTitle("Import a playlist")
+            .navigationTitle("Import a Playlist")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button("Close") { dismiss() } } }
         }
@@ -138,7 +137,6 @@ struct ImportView: View {
                 Button { picking = true } label: { Label("Choose CSV file", systemImage: "doc.text") }
             }
         }
-        .scrollContentBackground(.hidden)
     }
 
     private func progressView(_ p: PlaylistImporter.Progress) -> some View {
@@ -174,7 +172,6 @@ struct ImportView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
     }
 
     private func status(_ p: PlaylistImporter.Progress) -> String {

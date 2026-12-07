@@ -89,8 +89,8 @@ struct CoverBackdrop: View {
                 LinearGradient(colors: colors.isEmpty ? ArtworkPalette.fallback : colors, startPoint: .topLeading, endPoint: .bottomTrailing)
                     .opacity(0.65)
             }
-            LinearGradient(stops: [.init(color: .black.opacity(0.05), location: 0), .init(color: .black.opacity(0.25), location: 0.55),
-                                   .init(color: .black.opacity(0.6), location: 1)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(stops: [.init(color: .black.opacity(0.05), location: 0), .init(color: .black.opacity(0.2), location: 0.5),
+                                   .init(color: .black.opacity(0.5), location: 1)], startPoint: .top, endPoint: .bottom)
         }
         .ignoresSafeArea()
     }
@@ -159,8 +159,8 @@ extension View {
     /**
      * A glass surface in [shape]: Liquid Glass on iOS 26 when the app is built
      * with its SDK, the system's thin material before that. [tint] colours the
-     * glass (a selected chip, the player's play button); [interactive] makes it
-     * answer the finger on iOS 26, as the system's own glass buttons do.
+     * glass; [interactive] makes it answer the finger on iOS 26, as the
+     * system's own glass buttons do.
      */
     @ViewBuilder func glassSurface<S: Shape>(_ shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
         #if compiler(>=6.2)
@@ -182,16 +182,7 @@ extension View {
                 if let tint { shape.fill(tint) }
             }
         }
-        .overlay(shape.stroke(.white.opacity(0.12), lineWidth: 0.5))
-    }
-
-    /** Lets glass shapes that share [id] melt into one another as they change (iOS 26); nothing before. */
-    @ViewBuilder func glassID(_ id: String, in namespace: Namespace.ID) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) { self.glassEffectID(id, in: namespace) } else { self }
-        #else
-        self
-        #endif
+        .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
     }
 }
 
@@ -205,73 +196,28 @@ private func liquidGlass(_ tint: Color?, _ interactive: Bool) -> Glass {
 }
 #endif
 
-/**
- * Glass pieces drawn together: on iOS 26 neighbouring shapes blend and
- * morph into each other, as the system's toolbars do; before, just the content.
- */
-struct GlassGroup<Content: View>: View {
-    var spacing: CGFloat = 10
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) { content }
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
-    }
-}
-
-/** A glass capsule to pick with: tinted in the app's colour when chosen. */
-struct GlassChip: View {
-    let title: String
-    var icon: String?
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if let icon { Image(systemName: icon).font(.caption.weight(.bold)) }
-                Text(title)
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(selected ? .white : .white.opacity(0.82))
-            .padding(.horizontal, 15)
-            .padding(.vertical, 9)
-            .glassSurface(Capsule(), tint: selected ? Theme.accent.opacity(0.8) : nil, interactive: true)
-            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: selected)
-        }
-        .buttonStyle(.pressable(0.94))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-/** Play in the app's colour beside Shuffle in glass, as on album pages. */
+/** Play and Shuffle side by side: grey pills with their titles in the app's colour, as on album pages. */
 struct PlayShuffleButtons: View {
     let play: () -> Void
     let shuffle: () -> Void
 
     var body: some View {
-        GlassGroup(spacing: 12) {
-            HStack(spacing: 12) {
-                Button(action: play) {
-                    Label("Play", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).frame(height: 48)
-                        .foregroundStyle(.white)
-                        .glassSurface(Capsule(), tint: Theme.accent, interactive: true)
-                }
-                Button(action: shuffle) {
-                    Label("Shuffle", systemImage: "shuffle").font(.headline).frame(maxWidth: .infinity).frame(height: 48)
-                        .foregroundStyle(.white)
-                        .glassSurface(Capsule(), interactive: true)
-                }
-            }
-            .buttonStyle(.pressable(0.96))
+        HStack(spacing: 14) {
+            pill("Play", "play.fill", play)
+            pill("Shuffle", "shuffle", shuffle)
         }
+    }
+
+    private func pill(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.headline)
+                .foregroundStyle(Theme.accent)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(Theme.card, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.pressable(0.97))
     }
 }
 
@@ -286,7 +232,7 @@ struct Shimmer: ViewModifier {
         content
             .overlay {
                 GeometryReader { geo in
-                    LinearGradient(colors: [.clear, .white.opacity(0.08), .clear], startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(colors: [.clear, Color.primary.opacity(0.06), .clear], startPoint: .leading, endPoint: .trailing)
                         .frame(width: geo.size.width * 0.6)
                         .offset(x: phase * geo.size.width * 1.3)
                 }
@@ -304,17 +250,18 @@ extension View {
     func shimmering() -> some View { modifier(Shimmer()) }
 }
 
-/** Home's shelves before they arrive: a title bar and a row of cards. */
+/** Home's shelves before they arrive: a title and a row of covers. */
 struct ShelfPlaceholder: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            RoundedRectangle(cornerRadius: 6).fill(Theme.card).frame(width: 160, height: 20).padding(.horizontal)
-            HStack(spacing: 14) {
+            RoundedRectangle(cornerRadius: 6).fill(Theme.card).frame(width: 170, height: 22).padding(.horizontal)
+            HStack(spacing: 12) {
                 ForEach(0..<3, id: \.self) { _ in
-                    VStack(alignment: .leading, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card).frame(width: 150, height: 150)
-                        RoundedRectangle(cornerRadius: 4).fill(Theme.card).frame(width: 120, height: 12)
-                        RoundedRectangle(cornerRadius: 4).fill(Theme.card).frame(width: 80, height: 10)
+                    VStack(alignment: .leading, spacing: 7) {
+                        RoundedRectangle(cornerRadius: Metrics.shelfCorner, style: .continuous).fill(Theme.card)
+                            .frame(width: Metrics.shelfCard, height: Metrics.shelfCard)
+                        RoundedRectangle(cornerRadius: 4).fill(Theme.card).frame(width: 120, height: 11)
+                        RoundedRectangle(cornerRadius: 4).fill(Theme.card).frame(width: 80, height: 11)
                     }
                 }
             }
