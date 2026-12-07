@@ -4,6 +4,7 @@ import { Toaster } from '@/components/Toast';
 import '@/together/room';
 import { useDiscordPresence } from '@/playback/discordPresence';
 import { startHistoryReporting } from '@/playback/historyReporting';
+import { startListenLearning } from '@/playback/listens';
 import { Outlet, useLocation, useNavigationType } from 'react-router';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { config } from '@/config';
@@ -125,6 +126,8 @@ export function AppShell() {
   const edge = useScrollEdge();
   // Plays into the account's YouTube Music history (Settings › Share Listening Activity).
   useEffect(() => startHistoryReporting(), []);
+  // How each song ends (let play, skipped) teaches the queue's choices, kept in this browser (reco/).
+  useEffect(() => startListenLearning(), []);
   // Connect: this browser among the person's own devices (Settings › Your devices).
   useEffect(() => initConnect(), []);
   // The sources the owner publishes ("Added by admin"), folded into the listener's list.

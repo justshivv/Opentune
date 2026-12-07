@@ -22,6 +22,10 @@ import {
 } from '@/playback/queue/timeline';
 import { trackLog } from '@/playback/trackLog';
 import type { LoadedTrack, YouTubeEngine } from '@/playback/youtube/engine';
+import { ARTIST_GAP, seeds, shuffle as engineShuffle, steer, upNext } from '@/reco/queueEngine';
+import { ListeningSession } from '@/reco/session';
+import { profileNow, tasteNow } from '@/reco/signals';
+import { songOfEntry, songOfTrack } from '@/reco/song';
 
 export interface NowPlaying {
   videoId: string;
@@ -236,6 +240,8 @@ let partyHooks: PartyHooks | null = null;
 export function setPartyHooks(hooks: PartyHooks | null): void {
   partyHooks = hooks;
 }
+/** Following someone else's room: what plays is their queue, not this listener's choices. */
+export const inParty = (): boolean => partyHooks?.inParty() ?? false;
 const intent = () => {
   partyHooks?.onIntent();
   connectHooks?.onIntent?.();
@@ -369,7 +375,7 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     const built = buildContextQueue(queue, index, tracks, startIndex, source);
     if (shuffle) {
       canonical = positions(built.timeline);
-      set({ queue: shuffledStartingOrder(built.timeline, built.startIndex) });
+      set({ queue: shuffledStartingOrder(built.timeline, built.startIndex, undefined, smartOrder) });
       void startAt(0);
     } else {
       canonical = null;
@@ -513,7 +519,11 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     const upcoming = queue.slice(index + 1);
     if (!shuffle) {
       canonical = positions(queue);
-      const order = shuffledUpcomingOrder(upcoming.map((e) => e.tier));
+      const order = shuffledUpcomingOrder(
+        upcoming.map((e) => e.tier),
+        undefined,
+        (indices) => smartOrder(indices.map((i) => ({ i, entry: upcoming[i]! }))).map((x) => x.i),
+      );
       set({ shuffle: true, queue: [...head, ...order.map((i) => upcoming[i]!)] });
     } else {
       // Back to the order the queue had, by section; tracks added since keep their place at the end.
@@ -589,6 +599,15 @@ if (import.meta.env.DEV) Object.assign(window, { __bcPlayer: usePlayer });
 
 function positions(queue: readonly QueueEntry[]): Map<string, number> {
   return new Map(queue.map((e, i) => [e.entryId, i]));
+}
+
+/**
+ * Shuffle's order (reco/queueEngine.ts shuffle): artists spread out, songs
+ * heard in the last few hours and songs usually skipped further back, songs
+ * played again and again a little sooner.
+ */
+export function smartOrder<T extends QueueEntry | { entry: QueueEntry }>(items: readonly T[], random: () => number = Math.random): T[] {
+  return engineShuffle(items, random, profileNow(), (x) => songOfEntry('entry' in x ? x.entry : x));
 }
 
 function insertUser(tracks: Track[], source: QueueSource | null, isNext: boolean) {
@@ -761,13 +780,18 @@ function refillAutoplay(force = false): Promise<void> {
   if (refilling?.seed === seed.videoId) return refilling.done;
   if (!force && autoplaySeed === seed.videoId) return Promise.resolve();
   autoplaySeed = seed.videoId;
+  // What the listener let play this session leads over what they skipped: after two of
+  // AutoPlay's songs skipped in a row, the radio comes from the last song they played
+  // through instead (reco/queueEngine.ts seeds).
+  const leader = seeds(queue.slice(0, index + 1).map(songOfEntry), ListeningSession.snapshot(), () => true)[0];
+  const radioSeed = leader && !exhaustedSeeds.has(leader.videoId) ? { videoId: leader.videoId, title: leader.title } : seed;
   // A radio still loading for an earlier track doesn't hold this one up: its answer is
   // dropped when it comes (the track moved on), and this track asks for its own now.
   const run = { seed: seed.videoId, done: Promise.resolve() };
   run.done = (async () => {
     try {
       const { fetchRadio } = await import('@/data/music/api');
-      const candidates = await fetchRadio(seed.videoId);
+      const candidates = await fetchRadio(radioSeed.videoId);
       const current = usePlayer.getState();
       // Still on the same track? One that moved on has its own top-up.
       if (current.queue[current.index]?.track.videoId !== seed.videoId || !current.autoplay || current.repeat !== 'off' || partyHooks?.inParty()) {
@@ -777,18 +801,29 @@ function refillAutoplay(force = false): Promise<void> {
       // Counted on the queue as it is now: it may have changed while the radio loaded.
       const needed = MAX_QUEUED_AUTOPLAY - queuedAutoplay(current.queue, current.index);
       if (needed <= 0) return;
-      const extra = extendStation(
+      // Everything usable from the radio (nothing queued already, artists capped), then put
+      // in the order this listener most likely plays through (learned in this browser from
+      // their listens, likes, playlists and this session), spaced by artist and album.
+      const usable = extendStation(
         current.queue.map((e) => e.track),
         candidates,
-        needed,
+        Infinity,
       );
-      if (!extra.length) {
-        exhaustedSeeds.add(seed.videoId);
+      if (!usable.length) {
+        exhaustedSeeds.add(radioSeed.videoId);
         return;
       }
-      const source: QueueSource = { title: `${seed.title} Radio`, type: 'radio', id: `RDAMVM${seed.videoId}` };
+      const videos = new Set(candidates.filter((c) => c.isVideo).map((c) => c.track.videoId));
+      const byId = new Map(usable.map((t) => [t.videoId, t]));
+      const ranked = upNext(
+        usable.map((t) => songOfTrack(t, 'autoplay', null, videos.has(t.videoId))),
+        tasteNow(),
+        current.queue.slice(-ARTIST_GAP).map(songOfEntry),
+      );
+      const extra = ranked.slice(0, needed).map((s) => byId.get(s.videoId)!);
+      const source: QueueSource = { title: `${radioSeed.title} Radio`, type: 'radio', id: `RDAMVM${radioSeed.videoId}` };
       usePlayer.setState({ queue: [...current.queue, ...extra.map((t) => asEntry(t, 'autoplay', source))] });
-      trackLog.i(`AutoPlay added ${extra.length} tracks from ${seed.title}'s radio`, seed.videoId);
+      trackLog.i(`AutoPlay added ${extra.length} tracks from ${radioSeed.title}'s radio`, radioSeed.videoId);
     } catch (error) {
       trackLog.w(`AutoPlay couldn't load the radio: ${String(error)}`, seed.videoId);
       if (autoplaySeed === seed.videoId) autoplaySeed = null;
@@ -798,6 +833,28 @@ function refillAutoplay(force = false): Promise<void> {
   })();
   refilling = run;
   return run.done;
+}
+
+/**
+ * After a skip, AutoPlay's songs still to come put back in order with it taken
+ * in (reco/queueEngine.ts steer). The next song stays: it may be loading or
+ * fading in already. Not under shuffle or repeat-one, nor in someone else's room.
+ */
+export function steerAfterSkip(): void {
+  const { queue, index, shuffle, repeat } = usePlayer.getState();
+  if (shuffle || repeat === 'one' || index < 0 || partyHooks?.inParty()) return;
+  const from = index + 2;
+  const tail = queue.slice(from);
+  if (tail.filter((e) => e.tier === 'autoplay').length < 2) return;
+  const order = steer(tail.map(songOfEntry), tasteNow(), queue.slice(0, from).slice(-ARTIST_GAP).map(songOfEntry));
+  if (!order) return;
+  // The queue's own entries go back in the new order, so each keeps its id.
+  const byId = new Map<string, QueueEntry[]>();
+  for (const e of tail) byId.set(e.track.videoId, [...(byId.get(e.track.videoId) ?? []), e]);
+  const moved = order.map((s) => byId.get(s.videoId)?.shift()).filter((e): e is QueueEntry => !!e);
+  if (moved.length !== tail.length) return;
+  usePlayer.setState({ queue: [...queue.slice(0, from), ...moved] });
+  trackLog.d('AutoPlay reordered after a skip');
 }
 
 // ---- Crossfade ----------------------------------------------------------------------
