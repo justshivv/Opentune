@@ -53,6 +53,8 @@ jobs:
         env:
           # OpenTune's own Discord application (a repository variable); see web/extension/lib/discord.ts.
           DISCORD_APP_ID: ${{ vars.DISCORD_APP_ID || secrets.DISCORD_APP_ID }}
+          # The desktop app's Electron binary isn't needed for the site.
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @opentune/extension icons

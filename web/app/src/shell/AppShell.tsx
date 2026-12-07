@@ -1,4 +1,7 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isDesktop, onDesktopCommand } from '@/desktop/desktop';
+import { PhoneSignInDialog } from '@/desktop/PhoneSignIn';
+import { usePlayer } from '@/state/player';
 import { lazyRecovering } from '@/lib/staleBuild';
 import { Toaster } from '@/components/Toast';
 import '@/together/room';
@@ -137,6 +140,17 @@ export function AppShell() {
     document.addEventListener('visibilitychange', refresh);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, []);
+  // The desktop app's tray menu: play/pause, next and previous, as the player's own buttons do.
+  useEffect(
+    () =>
+      onDesktopCommand((command) => {
+        const player = usePlayer.getState();
+        if (command === 'play-pause') player.togglePlay();
+        else if (command === 'next') player.next();
+        else player.previous();
+      }),
+    [],
+  );
   const extension = useExtension();
   // Locked behind the setup popup until the extension is in and allowed.
   const { locked, gate } = useAllowGate();
@@ -252,6 +266,7 @@ export function AppShell() {
         </Suspense>
       )}
       {gate ?? <AccountSyncAsk />}
+      {isDesktop && <PhoneSignInDialog />}
     </div>
   );
 }

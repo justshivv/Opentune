@@ -13,10 +13,13 @@
 import type { BotGuardClient } from 'bgutils-js/botguard';
 import type { IBotguardClientSideBgChallenge, WebPoSignalOutput } from 'bgutils-js/shared-types';
 import type { WebPoMinter } from 'bgutils-js/webpo';
+import { isDesktop } from '@/desktop/desktop';
 import { getBridge } from '@/extension/bridge';
 import { timed, trackLog } from '../trackLog';
 
 const REQUEST_KEY = 'O43z0dpjhgX20SCx4KAo';
+/** Interpreters already run in the desktop window, by hash (the web adds a script element with that id). */
+const desktopInterpreters = new Set<string>();
 
 /** Renew the integrity token this long before its stated lifetime ends (PoTokenWebView: 10 minutes). */
 const RENEW_MARGIN_MS = 10 * 60_000;
@@ -65,7 +68,14 @@ class BotguardService {
 
     const interpreter = challenge.interpreterJavascript?.privateDoNotAccessOrElseSafeScriptWrappedValue;
     if (!interpreter) throw new Error(`No BotGuard interpreter (hash ${challenge.interpreterHash})`);
-    if (!document.getElementById(challenge.interpreterHash!)) {
+    if (isDesktop) {
+      // The desktop window's CSP has no inline scripts; an indirect eval runs it in the same
+      // global scope a script element would, under the 'unsafe-eval' YouTube's player needs.
+      if (!desktopInterpreters.has(challenge.interpreterHash!)) {
+        (0, eval)(interpreter);
+        desktopInterpreters.add(challenge.interpreterHash!);
+      }
+    } else if (!document.getElementById(challenge.interpreterHash!)) {
       const script = document.createElement('script');
       script.type = 'text/javascript';
       script.id = challenge.interpreterHash!;

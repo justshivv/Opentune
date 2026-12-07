@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { LYRICS_SOURCES, orderedSources, type LyricsSourceId } from './sources';
+import { offeredSources, orderedSources, type LyricsSourceId } from './sources';
 
 /**
  * Which lyric providers are asked, and in what order (the desktop's lyric
@@ -24,7 +24,7 @@ const KEY = 'opentune:lyrics';
 type Saved = Pick<LyricsSettings, 'order' | 'disabled' | 'preferSyllables' | 'paxsenixKey'>;
 
 const DEFAULTS: Saved = {
-  order: LYRICS_SOURCES.map((s) => s.id),
+  order: offeredSources(),
   // The keyed routes do nothing without a key; off until one is entered.
   disabled: ['paxsenix-spotify', 'paxsenix-musixmatch'],
   preferSyllables: false,

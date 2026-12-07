@@ -1,0 +1,254 @@
+import { join } from 'node:path';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  protocol,
+  screen,
+  session as sessions,
+  shell,
+  Tray,
+  type IpcMainInvokeEvent,
+  type Session,
+} from 'electron';
+import { isBridgeRequest, errorResponse, type BridgeEvent } from '@opentune/shared/bridge';
+import { DesktopBridge } from './bridge.ts';
+import { DiscordPresence } from './discord.ts';
+import { NO_GRANTS, type GrantState } from './grants.ts';
+import { installNetRules } from './netRules.ts';
+import { APP_ORIGIN, SCHEME, serve } from './serve.ts';
+import { JsonStore } from './store.ts';
+import { Vault } from './vault.ts';
+import { YouTubeSession } from './youtube.ts';
+
+/**
+ * NepTune for Windows, macOS and Linux, on Electron: the web player (web/app) in a window of
+ * its own, with what the browser extension does for it done here in the main process
+ * (bridge.ts). The page runs sandboxed and isolated, with no Node; it reaches this process
+ * only through the preload's bridge, and only from the app's own origin.
+ */
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } },
+]);
+
+app.setName('NepTune');
+
+const RENDERER = join(__dirname, '..', 'renderer');
+const PRELOAD = join(__dirname, '..', 'preload', 'index.cjs');
+const ICON = join(__dirname, '..', '..', 'build', 'icon.png');
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  let window: BrowserWindow | null = null;
+  let tray: Tray | null = null;
+  let quitting = false;
+
+  const showWindow = () => {
+    if (!window) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  };
+
+  app.on('second-instance', showWindow);
+
+  /** Only https links leave the app, and they open in the listener's browser. */
+  const openOutside = (url: string) => {
+    try {
+      if (new URL(url).protocol === 'https:') void shell.openExternal(url);
+    } catch {
+      /* not a URL */
+    }
+  };
+
+  const isAppUrl = (url: string) => url === APP_ORIGIN || url.startsWith(`${APP_ORIGIN}/`);
+
+  function lockDown(session: Session): void {
+    // What the page may ask the system for: full screen, writing to the clipboard and
+    // notifications. Camera, microphone, location and the rest are refused.
+    const allowed = new Set(['fullscreen', 'clipboard-sanitized-write', 'notifications', 'media-key-system-access']);
+    session.setPermissionRequestHandler((contents, permission, callback, details) => {
+      callback(allowed.has(permission) && isAppUrl(details.requestingUrl ?? contents.getURL()));
+    });
+    session.setPermissionCheckHandler((_contents, permission, origin) => allowed.has(permission) && isAppUrl(origin));
+    session.on('will-download', (event) => event.preventDefault());
+  }
+
+  async function start(): Promise<void> {
+    const data = app.getPath('userData');
+    const session = sessions.fromPartition('persist:neptune');
+    session.protocol.handle(SCHEME, (request) => serve(RENDERER, request));
+    installNetRules(session);
+    lockDown(session);
+
+    const vault = await Vault.open(join(data, 'secrets.json'));
+    const youtube = new YouTubeSession(vault, join(data, 'youtube.json'));
+    const discord = new DiscordPresence(join(data, 'discord.json'));
+    const grants = new JsonStore<GrantState>(join(data, 'grants.json'), NO_GRANTS);
+
+    const broadcast = (event: BridgeEvent) => {
+      if (window && !window.isDestroyed()) window.webContents.send('bridge:event', event);
+    };
+    vault.onChange((data) => broadcast({ event: 'desktop.vault', data }));
+    discord.onChange((data) => broadcast({ event: 'discord.state', data }));
+
+    const bridge = new DesktopBridge({
+      version: app.getVersion(),
+      youtube,
+      vault,
+      discord,
+      grants,
+      broadcast,
+      async askHosts(origins) {
+        const hosts = origins.map((o) => new URL(o).host);
+        const options = {
+          type: 'question' as const,
+          buttons: ['Allow', 'Not now'],
+          defaultId: 0,
+          cancelId: 1,
+          message: 'Let NepTune reach these audio add-on hosts?',
+          detail: `${hosts.join('\n')}\n\nNepTune sends them only what an add-on lookup needs: no cookies and no account.`,
+        };
+        const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+        return response === 0;
+      },
+    });
+
+    ipcMain.handle('bridge:request', async (event: IpcMainInvokeEvent, request: unknown) => {
+      // Only the app's own page, in its main frame, gets an answer.
+      const frame = event.senderFrame;
+      if (!frame || frame !== event.sender.mainFrame || !isAppUrl(frame.url)) {
+        const id = (request as { id?: unknown } | null)?.id;
+        return errorResponse(typeof id === 'string' ? id.slice(0, 64) : '', 'forbidden', 'Not the app’s own page.');
+      }
+      if (!isBridgeRequest(request) || request.id.length > 256) return errorResponse('', 'protocol', 'Malformed request');
+      return bridge.handle(request);
+    });
+
+    window = createWindow(session, data);
+    tray = createTray();
+
+    app.on('before-quit', () => {
+      quitting = true;
+      void discord.shutdown();
+    });
+  }
+
+  function createWindow(session: Session, data: string): BrowserWindow {
+    const bounds = new JsonStore(join(data, 'window.json'), { width: 1280, height: 820, x: undefined as number | undefined, y: undefined as number | undefined, maximized: false });
+    const saved = bounds.get();
+    // A window saved on a screen that's gone opens centred on the main one.
+    const visible =
+      saved.x !== undefined &&
+      saved.y !== undefined &&
+      screen.getAllDisplays().some((d) => {
+        const a = d.workArea;
+        return saved.x! < a.x + a.width - 100 && saved.x! + saved.width > a.x + 100 && saved.y! >= a.y - 20 && saved.y! < a.y + a.height - 100;
+      });
+    const win = new BrowserWindow({
+      width: saved.width,
+      height: saved.height,
+      ...(visible && { x: saved.x, y: saved.y }),
+      minWidth: 380,
+      minHeight: 560,
+      show: false,
+      title: 'NepTune',
+      backgroundColor: '#000000',
+      icon: ICON,
+      autoHideMenuBar: true,
+      webPreferences: {
+        session,
+        preload: PRELOAD,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        spellcheck: false,
+        // The queue goes on to the next song by itself, with no click in between.
+        autoplayPolicy: 'no-user-gesture-required',
+        // Playback keeps time while the window is hidden in the tray.
+        backgroundThrottling: false,
+      },
+    });
+    if (saved.maximized) win.maximize();
+    win.once('ready-to-show', () => win.show());
+
+    const remember = () => {
+      if (win.isDestroyed() || win.isMinimized()) return;
+      const maximized = win.isMaximized();
+      bounds.set(maximized ? { maximized } : { ...win.getNormalBounds(), maximized });
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const later = () => {
+      clearTimeout(timer);
+      timer = setTimeout(remember, 500);
+    };
+    win.on('resize', later);
+    win.on('move', later);
+
+    // Closing hides to the tray while something can play; quitting is the tray's, or the app menu's.
+    win.on('close', (event) => {
+      remember();
+      if (!quitting && tray) {
+        event.preventDefault();
+        win.hide();
+      }
+    });
+
+    const contents = win.webContents;
+    contents.setWindowOpenHandler(({ url }) => {
+      openOutside(url);
+      return { action: 'deny' };
+    });
+    contents.on('will-navigate', (event, url) => {
+      if (isAppUrl(url)) return;
+      event.preventDefault();
+      openOutside(url);
+    });
+    contents.on('will-attach-webview', (event) => event.preventDefault());
+    void win.loadURL(`${APP_ORIGIN}/index.html`);
+    return win;
+  }
+
+  function createTray(): Tray | null {
+    try {
+      const icon = nativeImage.createFromPath(ICON).resize({ width: 18, height: 18 });
+      const t = new Tray(icon);
+      t.setToolTip('NepTune');
+      const command = (name: 'play-pause' | 'next' | 'previous') => () => window?.webContents.send('desktop:command', name);
+      t.setContextMenu(
+        Menu.buildFromTemplate([
+          { label: 'Show NepTune', click: showWindow },
+          { type: 'separator' },
+          { label: 'Play/Pause', click: command('play-pause') },
+          { label: 'Next', click: command('next') },
+          { label: 'Previous', click: command('previous') },
+          { type: 'separator' },
+          { label: 'Quit NepTune', click: () => app.quit() },
+        ]),
+      );
+      t.on('click', showWindow);
+      return t;
+    } catch {
+      // No tray on this desktop (some Linux ones): closing the window quits instead.
+      return null;
+    }
+  }
+
+  app.on('window-all-closed', () => app.quit());
+  app.on('activate', showWindow);
+  // No web contents may make another window or load another site.
+  app.on('web-contents-created', (_event, contents) => {
+    contents.setWindowOpenHandler(({ url }) => {
+      openOutside(url);
+      return { action: 'deny' };
+    });
+  });
+
+  void app.whenReady().then(start);
+}

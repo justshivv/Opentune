@@ -9,6 +9,8 @@ import { PrefetchLink } from '@/components/PrefetchLink';
 import { LogoMark } from '@/components/icons/LogoMark';
 import { config } from '@/config';
 import { isMobileBrowser } from '@/lib/platform';
+import { DesktopCard } from '@/desktop/DesktopCard';
+import { isDesktop } from '@/desktop/desktop';
 import { useRemoteConfig } from '@/config/remote';
 import { useAddons } from '@/addons/client';
 import { useDiscord } from '@/extension/useDiscord';
@@ -236,7 +238,7 @@ export default function SettingsPage() {
       <div className="ot-set-layout">
         <SectionNav current={current} />
         <div className="ot-set-content">
-          <ExtensionCard />
+          {isDesktop ? <DesktopCard /> : <ExtensionCard />}
 
           <Section id="audio" title="Audio">
             <section className={settingsUi.group}>
@@ -279,13 +281,15 @@ export default function SettingsPage() {
                 </span>
                 <ChevronRight size={16} className="text-tertiary" />
               </button>
-              <div className={settingsUi.integrationPlain}>
-                <span className={settingsUi.rowText}>
-                  <span>Access to lyric sites</span>
-                  <span className={settingsUi.rowDetail}>KuGou, Musixmatch, Genius and others answer only the extension.</span>
-                </span>
-                {present ? <LyricSourcesAccess /> : <span className={settingsUi.value}>Needs the extension</span>}
-              </div>
+              {!isDesktop && (
+                <div className={settingsUi.integrationPlain}>
+                  <span className={settingsUi.rowText}>
+                    <span>Access to lyric sites</span>
+                    <span className={settingsUi.rowDetail}>KuGou, Musixmatch, Genius and others answer only the extension.</span>
+                  </span>
+                  {present ? <LyricSourcesAccess /> : <span className={settingsUi.value}>Needs the extension</span>}
+                </div>
+              )}
             </section>
           </Section>
 
@@ -300,18 +304,23 @@ export default function SettingsPage() {
                 <span className={settingsUi.integrationName}>YouTube Music</span>
                 <span className={settingsUi.value}><span>{youtubeText(yt)}</span></span>
               </div>
-              <div className={settingsUi.integration}>
-                <Glyph Icon={SiSpotify} color="#1ed760" ink="#000000" />
-                <span className={settingsUi.integrationName}>Spotify</span>
-                {present ? <SpotifyIntegration /> : <span className={settingsUi.value}>Needs the extension</span>}
-              </div>
+              {/* The desktop app has no Spotify sign-in and no extension. */}
+              {!isDesktop && (
+                <div className={settingsUi.integration}>
+                  <Glyph Icon={SiSpotify} color="#1ed760" ink="#000000" />
+                  <span className={settingsUi.integrationName}>Spotify</span>
+                  {present ? <SpotifyIntegration /> : <span className={settingsUi.value}>Needs the extension</span>}
+                </div>
+              )}
               <LinkRow to="/settings/discord" icon={<Glyph Icon={SiDiscord} color="#5865f2" />} title="Discord" value={discordText} />
-              <LinkRow
-                to="/extension"
-                icon={<Glyph Icon={MdOutlineExtension} color="#636366" />}
-                title="NepTune Extension"
-                value={present ? `v${extension.extension.info.version}` : 'Not installed'}
-              />
+              {!isDesktop && (
+                <LinkRow
+                  to="/extension"
+                  icon={<Glyph Icon={MdOutlineExtension} color="#636366" />}
+                  title="NepTune Extension"
+                  value={present ? `v${extension.extension.info.version}` : 'Not installed'}
+                />
+              )}
             </section>
             <section className={`${settingsUi.group} mt-3 empty:hidden`}>
               <Toggle
@@ -326,16 +335,20 @@ export default function SettingsPage() {
               />
               <CanvasToggle />
             </section>
-            <h3 className={settingsUi.sectionHeader}>Apple Music</h3>
-            <section className={settingsUi.group}>
-              <div className={settingsUi.integration}>
-                <Glyph Icon={SiApplemusic} color="#fa2d48" />
-                <span className={settingsUi.integrationName}>Access to Apple Music</span>
-                {present ? <AppleMusicIntegration /> : <span className={settingsUi.value}>Needs the extension</span>}
-              </div>
-              <AppleMusicToggles />
-            </section>
-            <p className={settingsUi.footer}>Animated covers and artist art from Apple Music’s public pages. No Apple Music account needed.</p>
+            {!isDesktop && (
+              <>
+                <h3 className={settingsUi.sectionHeader}>Apple Music</h3>
+                <section className={settingsUi.group}>
+                  <div className={settingsUi.integration}>
+                    <Glyph Icon={SiApplemusic} color="#fa2d48" />
+                    <span className={settingsUi.integrationName}>Access to Apple Music</span>
+                    {present ? <AppleMusicIntegration /> : <span className={settingsUi.value}>Needs the extension</span>}
+                  </div>
+                  <AppleMusicToggles />
+                </section>
+                <p className={settingsUi.footer}>Animated covers and artist art from Apple Music’s public pages. No Apple Music account needed.</p>
+              </>
+            )}
           </Section>
 
           <Section id="devices" title="Your Devices">

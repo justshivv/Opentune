@@ -2,6 +2,7 @@ packages:
   - app
   - extension
   - shared
+  - desktop
 minimumReleaseAgeExclude:
   - '@tanstack/query-core@5.104.3'
   - '@tanstack/react-query@5.104.3'
@@ -10,3 +11,10 @@ minimumReleaseAgeExclude:
 
 patchedDependencies:
   '@uimaxbai/am-lyrics@1.8.2': patches/@uimaxbai__am-lyrics@1.8.2.patch
+
+# Install scripts are refused unless named here. Electron's downloads its binary and checks it
+# against the checksums the package ships; Squirrel's installer helper isn't used (the Windows
+# build is NSIS), so its script stays off.
+allowBuilds:
+  electron: true
+  electron-winstaller: false

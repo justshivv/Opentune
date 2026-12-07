@@ -1,4 +1,5 @@
 import type { DiscordPresenceOptions } from '@opentune/shared/bridge';
+import { isDesktop } from '@/desktop/desktop';
 import { APPLE_ORIGINS, useAppleAccess } from '@/data/apple/artistArt';
 import { useAppleSettings } from '@/data/apple/motionArt';
 import { useHostAccess } from '@/extension/useHostAccess';
@@ -268,7 +269,7 @@ export function DiscordSettings() {
         )}
       </section>
       <p className={settingsUi.footer}>
-        This uses your Discord account’s own token, which Discord’s terms don’t allow. Button text can use {'{song_name}'},{' '}
+        {isDesktop ? '' : 'This uses your Discord account’s own token, which Discord’s terms don’t allow. '}Button text can use {'{song_name}'},{' '}
         {'{artist_name}'} and {'{album_name}'}, up to 32 characters: Discord drops a card with a longer label. A web address as the
         NepTune button’s text makes the button open it.
       </p>

@@ -1,4 +1,4 @@
-import { BridgeCallError, externalBridge, relayBridge, type Bridge, type DetectedExtension } from '@opentune/shared/bridge';
+import { BridgeCallError, externalBridge, nativeBridge, relayBridge, type Bridge, type DetectedExtension } from '@opentune/shared/bridge';
 
 /**
  * Finding the extension when the page opens. An MV3 service worker that has
@@ -96,6 +96,9 @@ export function findExtension({ budgetMs, ping, gaps = PING_GAPS_MS, wait = paus
 
 /** The transports this page has: Chromium's direct one when it's exposed, and the Firefox relay. */
 function transports(chromiumExtensionId: string | undefined): Bridge[] {
+  // In the desktop app its own main process is the only answer; there is no extension.
+  const native = nativeBridge();
+  if (native) return [native];
   const list: Bridge[] = [];
   const external = chromiumExtensionId ? externalBridge(chromiumExtensionId) : null;
   if (external) list.push(external);
