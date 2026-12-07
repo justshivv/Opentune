@@ -18,7 +18,9 @@ pnpm --filter @opentune/desktop dist       # installers for this system, in web/
 ```
 
 Set `DISCORD_APP_ID` when building to give the Discord card an application of its own.
-Without it, Settings › Discord asks for one.
+Without it, Settings › Discord asks for one. Set `LASTFM_API_KEY` and `LASTFM_API_SECRET`
+to give Last.fm sign-in NepTune's own application; without them, Settings asks for the
+listener's own key and secret.
 
 ## How it is put together
 
@@ -27,7 +29,9 @@ Without it, Settings › Discord asks for one.
 - `src/preload/index.ts` exposes `window.neptuneDesktop`: the bridge's requests and events,
   and the tray's play/pause, next and previous. Nothing of Node or Electron reaches the page.
 - `src/main/bridge.ts` answers the bridge's methods: YouTube Music requests, audio add-ons,
-  lyrics, Discord, phone sign-in, and where sign-ins are kept.
+  lyrics, Spotify, Last.fm, Discord, phone sign-in, and where sign-ins are kept.
+- `src/main/proxy.ts` sends the main process's own requests the way the system's proxy
+  settings say (asking the session, so PAC scripts count), as Chromium does for the page.
 - `src/main/netRules.ts` sets the headers the extension's network rules set: YouTube's
   Origin on InnerTube and googlevideo requests from the page, and the web player's origin
   on NepTune's own services.
@@ -46,6 +50,21 @@ data protection, the macOS Keychain, or the Secret Service on Linux. On a Linux 
 without a keyring, nothing is written until the listener chooses between a file only their
 user can read and signing in again after each start.
 
+## Spotify
+
+Settings › Spotify › Sign In opens Spotify's own sign-in page in a separate window, on a
+throwaway session. Once Spotify signs you in there, NepTune keeps the `sp_dc` session cookie
+sealed in the vault, closes the window and wipes its storage. Import then works as it does with
+the extension (`extension/lib/spotifyCore.ts`). Google's sign-in may refuse an embedded
+window; Spotify's own email and password work. Sign Out forgets the session on this computer.
+
+## Last.fm
+
+Sign in on last.fm in your browser (Last.fm's desktop flow: NepTune never sees the password),
+or tick Last.fm on the phone when it signs this computer in, and the phone hands over its own
+Last.fm sign-in. The page counts what's heard (half the song or four minutes, never under 30
+seconds); the main process signs and sends, keeping a queue of up to 500 until Last.fm takes it.
+
 ## Discord
 
 The card goes through the Discord app on the same computer, over its local connection
@@ -53,7 +72,7 @@ The card goes through the Discord app on the same computer, over its local conne
 
 ## Differences from the web player with the extension
 
-- No Spotify import.
-- No lyrics from Genius, Musixmatch or PaxSenix's keyless route, and no Apple Music artist art:
-  those read websites or Apple's web-player token.
-- Requests made by the main process (sign-in, add-ons, lyrics) don't use the system proxy.
+- Lyric sites and Apple Music's pages are reached without asking, as the phone app reaches them.
+- Discord presence goes through the Discord app on this computer, with no account token.
+- Spotify signs in in its own window rather than using the browser's session.
+- Last.fm is only in the desktop app.

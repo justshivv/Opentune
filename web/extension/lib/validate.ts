@@ -125,7 +125,35 @@ export function validateParams(method: string, value: unknown): void {
     case 'discord.state':
     case 'discord.connect':
     case 'discord.disconnect':
+    case 'lastfm.state':
+    case 'lastfm.signIn':
+    case 'lastfm.cancelSignIn':
+    case 'lastfm.signOut':
       return;
+    case 'lastfm.setScrobbling':
+      if (typeof params.enabled !== 'boolean') fail('enabled must be true or false');
+      return;
+    case 'lastfm.setKeys':
+      // Last.fm's keys are 32 hex characters; empty forgets them.
+      for (const key of ['apiKey', 'secret'] as const) {
+        const text = string(params[key], key, 64);
+        if (text && !/^[A-Za-z0-9]{16,64}$/.test(text.trim())) fail(`${key} isn't a Last.fm key`);
+      }
+      return;
+    case 'lastfm.nowPlaying':
+    case 'lastfm.scrobble': {
+      const track = record(params.track, 'track');
+      for (const key of ['artist', 'track'] as const) {
+        if (!string(track[key], `track.${key}`, LIMITS.text).trim()) fail(`track.${key} is empty`);
+      }
+      if (track.album !== null && track.album !== undefined) string(track.album, 'track.album', LIMITS.text);
+      if (track.durationS !== null && track.durationS !== undefined) integer(track.durationS, 'track.durationS', 0, 86_400);
+      if (method === 'lastfm.scrobble') {
+        if (params.timestamp === undefined) fail('timestamp is missing');
+        integer(params.timestamp, 'timestamp', 1_000_000_000, 10_000_000_000);
+      }
+      return;
+    }
     case 'yt.fetch':
       checkHttpRequest(params);
       return optionalBoolean(params.auth, 'auth');

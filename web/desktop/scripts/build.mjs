@@ -27,8 +27,13 @@ async function bundle(entry, outDir) {
     root,
     logLevel: 'warn',
     resolve: { conditions: ['node'] },
-    // NepTune's Discord application, when the build has one (as the Compose app's DISCORD_APP_ID).
-    define: { __DISCORD_APP_ID__: JSON.stringify((process.env.DISCORD_APP_ID ?? '').trim()) },
+    // NepTune's Discord and Last.fm applications, when the build has them (as the Compose app's
+    // DISCORD_APP_ID, LASTFM_API_KEY and LASTFM_API_SECRET).
+    define: {
+      __DISCORD_APP_ID__: JSON.stringify((process.env.DISCORD_APP_ID ?? '').trim()),
+      __LASTFM_API_KEY__: JSON.stringify((process.env.LASTFM_API_KEY ?? '').trim()),
+      __LASTFM_API_SECRET__: JSON.stringify((process.env.LASTFM_API_SECRET ?? '').trim()),
+    },
     build: {
       ssr: resolve(root, entry),
       outDir: resolve(root, outDir),

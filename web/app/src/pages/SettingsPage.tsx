@@ -3,7 +3,7 @@ import { socialLinks } from '@/config/protocol';
 import { Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { lazyRecovering } from '@/lib/staleBuild';
 import { MdOutlineExtension } from 'react-icons/md';
-import { SiApplemusic, SiDiscord, SiGithub, SiSpotify, SiYoutubemusic } from 'react-icons/si';
+import { SiApplemusic, SiDiscord, SiGithub, SiLastdotfm, SiSpotify, SiYoutubemusic } from 'react-icons/si';
 import { PageHeader } from '@/components/PageHeader';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { LogoMark } from '@/components/icons/LogoMark';
@@ -11,6 +11,8 @@ import { config } from '@/config';
 import { isMobileBrowser } from '@/lib/platform';
 import { DesktopCard } from '@/desktop/DesktopCard';
 import { isDesktop } from '@/desktop/desktop';
+import { useLastFm } from '@/desktop/lastfm';
+import { LastFmDetails, lastFmFooter, LastFmIntegration } from '@/desktop/LastFmSettings';
 import { useRemoteConfig } from '@/config/remote';
 import { useAddons } from '@/addons/client';
 import { useDiscord } from '@/extension/useDiscord';
@@ -27,6 +29,27 @@ import { settingsUi } from './settingsStyles';
 const LyricsSettings = lazyRecovering(() => import('@/shell/LyricsSettings').then((m) => ({ default: m.LyricsSettings })));
 
 /** An integration's coloured glyph, as on the Extension page. */
+/** Last.fm, in the desktop app: the main process holds the session and sends the scrobbles. */
+function LastFmSection() {
+  const state = useLastFm();
+  return (
+    <>
+      <section className={`${settingsUi.group} mt-3`}>
+        <div className={settingsUi.integration}>
+          <Glyph Icon={SiLastdotfm} color="#d51007" />
+          <span className={settingsUi.integrationName}>Last.fm</span>
+          <LastFmIntegration />
+        </div>
+        <LastFmDetails />
+      </section>
+      <p className={settingsUi.footer}>
+        {state?.problem && !state.waiting ? `${state.problem} ` : ''}
+        {lastFmFooter(state?.buildHasKeys ?? true)}
+      </p>
+    </>
+  );
+}
+
 function Glyph({ Icon, color, ink }: { Icon: ComponentType<{ size?: number }>; color: string; ink?: string }) {
   return (
     <span className={settingsUi.integrationIcon} style={{ backgroundColor: color, ...(ink && { color: ink }) }}>
@@ -304,14 +327,12 @@ export default function SettingsPage() {
                 <span className={settingsUi.integrationName}>YouTube Music</span>
                 <span className={settingsUi.value}><span>{youtubeText(yt)}</span></span>
               </div>
-              {/* The desktop app has no Spotify sign-in and no extension. */}
-              {!isDesktop && (
-                <div className={settingsUi.integration}>
-                  <Glyph Icon={SiSpotify} color="#1ed760" ink="#000000" />
-                  <span className={settingsUi.integrationName}>Spotify</span>
-                  {present ? <SpotifyIntegration /> : <span className={settingsUi.value}>Needs the extension</span>}
-                </div>
-              )}
+              <div className={settingsUi.integration}>
+                <Glyph Icon={SiSpotify} color="#1ed760" ink="#000000" />
+                <span className={settingsUi.integrationName}>Spotify</span>
+                {present ? <SpotifyIntegration /> : <span className={settingsUi.value}>Needs the extension</span>}
+              </div>
+              {/* The desktop app has no extension. */}
               <LinkRow to="/settings/discord" icon={<Glyph Icon={SiDiscord} color="#5865f2" />} title="Discord" value={discordText} />
               {!isDesktop && (
                 <LinkRow
@@ -322,6 +343,7 @@ export default function SettingsPage() {
                 />
               )}
             </section>
+            {isDesktop && <LastFmSection />}
             <section className={`${settingsUi.group} mt-3 empty:hidden`}>
               <Toggle
                 label="Share listening activity to YouTube"
@@ -335,20 +357,19 @@ export default function SettingsPage() {
               />
               <CanvasToggle />
             </section>
-            {!isDesktop && (
-              <>
-                <h3 className={settingsUi.sectionHeader}>Apple Music</h3>
-                <section className={settingsUi.group}>
-                  <div className={settingsUi.integration}>
-                    <Glyph Icon={SiApplemusic} color="#fa2d48" />
-                    <span className={settingsUi.integrationName}>Access to Apple Music</span>
-                    {present ? <AppleMusicIntegration /> : <span className={settingsUi.value}>Needs the extension</span>}
-                  </div>
-                  <AppleMusicToggles />
-                </section>
-                <p className={settingsUi.footer}>Animated covers and artist art from Apple Music’s public pages. No Apple Music account needed.</p>
-              </>
-            )}
+            <h3 className={settingsUi.sectionHeader}>Apple Music</h3>
+            <section className={settingsUi.group}>
+              {/* The desktop app reaches Apple Music's pages without asking, as it does the lyric sites. */}
+              {!isDesktop && (
+                <div className={settingsUi.integration}>
+                  <Glyph Icon={SiApplemusic} color="#fa2d48" />
+                  <span className={settingsUi.integrationName}>Access to Apple Music</span>
+                  {present ? <AppleMusicIntegration /> : <span className={settingsUi.value}>Needs the extension</span>}
+                </div>
+              )}
+              <AppleMusicToggles />
+            </section>
+            <p className={settingsUi.footer}>Animated covers and artist art from Apple Music’s public pages. No Apple Music account needed.</p>
           </Section>
 
           <Section id="devices" title="Your Devices">

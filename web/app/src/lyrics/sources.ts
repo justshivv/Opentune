@@ -1,4 +1,3 @@
-import { isDesktop } from '@/desktop/desktop';
 
 /**
  * The lyric providers, in default priority: LyricsSource.kt's declaration
@@ -25,15 +24,9 @@ export const LYRICS_SOURCES = [
 
 export type LyricsSourceId = (typeof LYRICS_SOURCES)[number]['id'];
 
-/**
- * Sources the desktop app leaves out: Genius and Musixmatch are read from their websites, and
- * PaxSenix's keyless route needs Apple Music's web-player token, none of which it takes.
- */
-const NOT_ON_DESKTOP: readonly string[] = ['genius', 'musixmatch', 'paxsenix'];
-
-/** The sources this build offers, in default order. */
+/** The sources this build offers, in default order: every one, in the browser and on the desktop. */
 export function offeredSources(): LyricsSourceId[] {
-  return LYRICS_SOURCES.map((s) => s.id).filter((id) => !isDesktop || !NOT_ON_DESKTOP.includes(id));
+  return LYRICS_SOURCES.map((s) => s.id);
 }
 
 export const sourceById = (id: string) => LYRICS_SOURCES.find((s) => s.id === id);

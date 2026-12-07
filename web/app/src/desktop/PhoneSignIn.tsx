@@ -100,8 +100,11 @@ function Dialog() {
           {!bridge && 'This window can’t make a code right now. Close it and try again in a moment.'}
           {bridge && (state === null || state.step === 'idle') && 'Making a code…'}
           {state?.step === 'code' &&
-            `On your phone, open NepTune, go to Settings, then Link a device, then Computer, and scan this code. Approve it on the phone. Both must be on the same network; the code lasts two minutes. This computer is at ${state.host}.`}
-          {state?.step === 'done' && 'Signed in. Your YouTube Music account is on this computer.'}
+            `On your phone, open NepTune, go to Settings, then Link a device, then Computer, and scan this code. Approve it on the phone, and tick Last.fm there to bring that sign-in too. Both must be on the same network; the code lasts two minutes. This computer is at ${state.host}.`}
+          {state?.step === 'done' &&
+            (state.lastfm
+              ? 'Signed in. Your YouTube Music account and your Last.fm sign-in are on this computer.'
+              : 'Signed in. Your YouTube Music account is on this computer.')}
           {state?.step === 'failed' && FAILED[state.reason]}
         </p>
         <div className="mt-5 flex gap-2 self-end">

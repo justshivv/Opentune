@@ -9,6 +9,7 @@ import {
   type Capability,
   type HttpRequest,
   type HttpResponse,
+  type LastFmTrack,
   type PhoneSignInState,
 } from '@opentune/shared/bridge';
 import { publicHttps } from '@opentune/shared/addons';
@@ -17,8 +18,10 @@ import { fetchWithDeadline, MB, readBounded, serialise } from '../../../extensio
 import { validateParams } from '../../../extension/lib/validate.ts';
 import { selectChannel, setConnected } from '../../../extension/lib/ytAuthCore.ts';
 import type { DiscordPresence } from './discord.ts';
-import { DESKTOP_LYRIC_ORIGINS, isDesktopLyricOrigin, withGranted, type GrantState } from './grants.ts';
+import { DESKTOP_LYRIC_ORIGINS, extraLyricHeaders, isDesktopLyricOrigin, withGranted, type GrantState } from './grants.ts';
 import { PairingError, PairingReceiver, linkOf } from './pairing.ts';
+import type { LastFm } from './lastfm.ts';
+import type { SpotifySession } from './spotify.ts';
 import type { JsonStore } from './store.ts';
 import type { Vault } from './vault.ts';
 import type { YouTubeSession } from './youtube.ts';
@@ -26,21 +29,26 @@ import type { YouTubeSession } from './youtube.ts';
 /**
  * The extension's job, done by the desktop app's main process (as extension/entrypoints/
  * background.ts does it in a browser): the page sends the same envelopes and gets the same
- * answers, so the web player runs unchanged. What the desktop leaves out: Spotify (the
- * extension reads the web player's private session for it) and Discord account tokens
- * (presence goes through the Discord app on this computer instead).
+ * answers, so the web player runs unchanged. What the desktop leaves out: Discord account
+ * tokens (presence goes through the Discord app on this computer instead).
  */
 
-const CAPABILITIES: Capability[] = ['yt', 'yt.auth', 'yt.stats', 'addon', 'lyrics', 'discord', 'discord.local', 'desktop.phone', 'desktop.vault'];
+const CAPABILITIES: Capability[] = ['yt', 'yt.auth', 'yt.stats', 'addon', 'lyrics', 'spotify', 'discord', 'discord.local', 'desktop.phone', 'desktop.vault', 'lastfm'];
 const MAX_ERROR_MESSAGE = 500;
 const PASSED_THROUGH: readonly string[] = ['forbidden', 'unauthenticated', 'permission', 'network', 'protocol', 'unsupported'];
 
 export interface BridgeDeps {
   version: string;
+  /** The Chrome the app runs, as a user agent: lyric sites answer a browser's. */
+  userAgent: string;
   youtube: YouTubeSession;
   vault: Vault;
   discord: DiscordPresence;
   grants: JsonStore<GrantState>;
+  spotify: SpotifySession;
+  lastfm: LastFm;
+  /** Opens Spotify's sign-in window over the app's. */
+  spotifySignIn(): void;
   /** Asks the listener, in a dialog of the app's own, whether the app may reach these add-on [origins]; true when they allow it. */
   askHosts(origins: string[]): Promise<boolean>;
   broadcast(event: BridgeEvent): void;
@@ -121,6 +129,26 @@ export class DesktopBridge {
         return {};
       case 'lyrics.fetch':
         return this.lyricsFetch(request.params as HttpRequest);
+      case 'spotify.authState':
+        return this.deps.spotify.authState(params.refresh === true);
+      case 'spotify.setConnected': {
+        const state = await this.deps.spotify.setConnected(params.connected === true);
+        this.deps.broadcast({ event: 'spotify.authState', data: state });
+        return state;
+      }
+      case 'spotify.signIn':
+        this.deps.spotifySignIn();
+        return {};
+      case 'spotify.playlists':
+        return this.deps.spotify.playlists(Number(params.offset ?? 0));
+      case 'spotify.tracks':
+        return this.deps.spotify.tracks(String(params.playlistId), Number(params.offset ?? 0));
+      case 'spotify.playlist':
+        return this.deps.spotify.playlistInfo(String(params.playlistId));
+      case 'spotify.searchTracks':
+        return this.deps.spotify.searchTracks(String(params.query));
+      case 'spotify.canvas':
+        return { url: await this.deps.spotify.canvas(String(params.trackId)) };
       case 'discord.state':
         return discord.state;
       case 'discord.setEnabled':
@@ -150,6 +178,24 @@ export class DesktopBridge {
         this.deps.broadcast({ event: 'yt.authState', data: state });
         return state;
       }
+      case 'lastfm.state':
+        return this.deps.lastfm.state;
+      case 'lastfm.signIn':
+        return this.deps.lastfm.signIn();
+      case 'lastfm.cancelSignIn':
+        return this.deps.lastfm.cancelSignIn();
+      case 'lastfm.signOut':
+        return this.deps.lastfm.signOut();
+      case 'lastfm.setScrobbling':
+        return this.deps.lastfm.setScrobbling(params.enabled === true);
+      case 'lastfm.setKeys':
+        return this.deps.lastfm.setKeys(String(params.apiKey), String(params.secret));
+      case 'lastfm.nowPlaying':
+        this.deps.lastfm.nowPlaying(params.track as LastFmTrack);
+        return {};
+      case 'lastfm.scrobble':
+        this.deps.lastfm.scrobble(params.track as LastFmTrack, Number(params.timestamp));
+        return {};
       case 'desktop.vault':
         return vault.state;
       case 'desktop.chooseVault':
@@ -173,21 +219,29 @@ export class DesktopBridge {
     previous?.close();
     let receiver: PairingReceiver;
     try {
-      receiver = await PairingReceiver.start();
+      // The phone may hand over its Last.fm sign-in with the session, if the listener ticks it.
+      receiver = await PairingReceiver.start(undefined, ['lastfm']);
     } catch (error) {
       return this.setPhone({ step: 'failed', reason: error instanceof PairingError ? error.reason : 'internal' });
     }
     this.pairing = receiver;
     const showing = this.setPhone({ step: 'code', link: linkOf(receiver.offer), host: receiver.offer.host, expiresInMs: 120_000 });
+    let lastfm = false;
     receiver
-      .receive((cookie) => {
-        this.deps.youtube.signIn(cookie);
-        return true;
-      })
+      .receive(
+        (cookie) => {
+          this.deps.youtube.signIn(cookie);
+          return true;
+        },
+        async (extras) => {
+          lastfm = !!extras.lastfm && (await this.deps.lastfm.adopt(extras.lastfm));
+          return lastfm ? ['lastfm'] : [];
+        },
+      )
       .then(
         async () => {
           if (this.pairing === receiver) this.pairing = null;
-          this.setPhone({ step: 'done' });
+          this.setPhone({ step: 'done', ...(lastfm && { lastfm }) });
           const state = await this.deps.youtube.authState(true).catch(() => null);
           if (state) this.deps.broadcast({ event: 'yt.authState', data: state });
         },
@@ -221,9 +275,10 @@ export class DesktopBridge {
   private async lyricsFetch(request: HttpRequest): Promise<HttpResponse> {
     const url = new URL(request.url);
     if (url.protocol !== 'https:' || !isDesktopLyricOrigin(url.origin)) throw coded('forbidden', `lyrics.fetch doesn't serve ${url.origin}`);
+    const headers = { 'User-Agent': this.deps.userAgent, ...lyricHeaders(request.headers), ...extraLyricHeaders(url) };
     const response = await fetchWithDeadline(url, {
       method: request.method ?? 'GET',
-      headers: lyricHeaders(request.headers),
+      headers,
       ...(request.body !== undefined && { body: request.body }),
       // A redirect may move within a provider's hosts, never off them: where it landed is checked below.
       redirect: 'follow',

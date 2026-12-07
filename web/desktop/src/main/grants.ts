@@ -7,15 +7,24 @@ import { LYRIC_ORIGINS } from '../../../extension/lib/lyricHosts.ts';
  */
 
 /**
- * Lyric providers the desktop app may reach. The extension's list less the ones read by
- * scraping a website or a web player's private token (Musixmatch's and Genius's pages, Apple
- * Music's web player), which this app doesn't do.
+ * Lyric providers the desktop app may reach: all of the extension's (lyricHosts.ts), Apple
+ * Music's pages for artist art and animated covers among them. The extension asks the
+ * browser for each; here they are reached without asking, as the phone app reaches them.
  */
-const LEFT_OUT = new Set(['https://apic.musixmatch.com', 'https://www.musixmatch.com', 'https://genius.com', 'https://music.apple.com', 'https://amp-api.music.apple.com']);
-
-export const DESKTOP_LYRIC_ORIGINS: readonly string[] = LYRIC_ORIGINS.filter((origin) => !LEFT_OUT.has(origin));
+export const DESKTOP_LYRIC_ORIGINS: readonly string[] = LYRIC_ORIGINS;
 
 export const isDesktopLyricOrigin = (origin: string) => DESKTOP_LYRIC_ORIGINS.includes(origin);
+
+/**
+ * Headers the extension's network rules add for two providers (extension/lib/lyricsFetch.ts):
+ * Apple's catalog API answers only its web player's origin, and Musixmatch's routes need its
+ * `mxm_bab` cookie. Set here on the main process's own request instead.
+ */
+export function extraLyricHeaders(url: URL): Record<string, string> {
+  if (url.hostname === 'amp-api.music.apple.com') return { Origin: 'https://music.apple.com', Referer: 'https://music.apple.com/' };
+  if (url.hostname === 'musixmatch.com' || url.hostname.endsWith('.musixmatch.com')) return { Cookie: 'mxm_bab=AB' };
+  return {};
+}
 
 export interface GrantState {
   addons: string[];

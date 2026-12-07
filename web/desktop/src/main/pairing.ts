@@ -13,11 +13,17 @@ import { networkInterfaces } from 'node:os';
  * `nonce(12) || AES-256-GCM(ciphertext || tag)`, with "OpenTune pairing v1/<purpose>" as the
  * associated data. The phone sends purpose "session" (the cookie); this end answers "ack"
  * ("signed-in") or a "nack" naming why ("expired", "session").
+ *
+ * A code that asks for more (`take=lastfm` in the link) then waits up to two seconds for one
+ * more packet, purpose "extras": the phone's other sign-ins the listener ticked for this scan,
+ * `{lastfm?:{session,username,apiKey?,secret?}}`. This end answers "extras-ack" with the
+ * kinds it kept. An older phone sends nothing more, which is the same as sending nothing.
  */
 
 export const LIFETIME_MS = 120_000;
 const MAX_STRANGERS = 48;
 const ACK = 'signed-in';
+export const EXTRAS_WAIT_MS = 2_000;
 export const NACK_EXPIRED = 'expired';
 export const NACK_SESSION = 'session';
 /** The cookies a session must have for its requests to be signed (AccountStore.SESSION_COOKIES). */
@@ -121,15 +127,72 @@ export interface Offer {
   /** Wall-clock expiry, written in the code for older phones; this end times it by its own steady clock. */
   expires: number;
   key: Buffer;
+  /** The phone's other sign-ins this code asks for. */
+  take: ExtraKind[];
   also: string[];
 }
 
-/** The QR's link: `opentune://pair/[?also=…]#<base64url("1|host|port|expires|key")>`. */
+/** The QR's link: `opentune://pair/[?take=…&also=…]#<base64url("1|host|port|expires|key")>`. */
 export function linkOf(offer: Offer): string {
   const payload = b64url(Buffer.from(`1|${offer.host}|${offer.port}|${offer.expires}|${b64url(offer.key)}`, 'utf8'));
-  const also = offer.also.length ? `?also=${offer.also.join(',')}` : '';
-  return `opentune://pair/${also}#${payload}`;
+  const query = [
+    ...(offer.take.length ? [`take=${[...offer.take].sort().join(',')}`] : []),
+    ...(offer.also.length ? [`also=${offer.also.join(',')}`] : []),
+  ];
+  return `opentune://pair/${query.length ? `?${query.join('&')}` : ''}#${payload}`;
 }
+
+// ---- The phone's other sign-ins ------------------------------------------------------
+
+/** The kinds this app can take. (The phone can also hand over Discord; this app uses the Discord app instead.) */
+export type ExtraKind = 'lastfm';
+
+/**
+ * The phone's Last.fm sign-in. A session key works only with the application key that made
+ * it: [apiKey] names that application, and [secret] comes only with the listener's own one.
+ */
+export interface SharedLastFm {
+  session: string;
+  username: string;
+  apiKey: string | null;
+  secret: string | null;
+}
+
+export interface Extras {
+  lastfm?: SharedLastFm;
+}
+
+const KEY = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** What's well formed in [bytes], limited to [take]; anything else is left out rather than trusted (PairingExtras.decode). */
+export function decodeExtras(bytes: Buffer, take: readonly ExtraKind[]): Extras {
+  if (bytes.length > 16384) return {};
+  let root: unknown;
+  try {
+    root = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    return {};
+  }
+  if (!root || typeof root !== 'object' || Array.isArray(root)) return {};
+  const text = (o: Record<string, unknown>, name: string) => (typeof o[name] === 'string' ? (o[name] as string) : null);
+  const out: Extras = {};
+  const l = (root as Record<string, unknown>).lastfm;
+  if (take.includes('lastfm') && l && typeof l === 'object' && !Array.isArray(l)) {
+    const o = l as Record<string, unknown>;
+    const session = text(o, 'session');
+    const username = text(o, 'username')?.trim() ?? '';
+    // eslint-disable-next-line no-control-regex
+    if (session && KEY.test(session) && username.length >= 1 && username.length <= 64 && !/[\u0000-\u001f\u007f-\u009f]/.test(username)) {
+      const apiKey = text(o, 'apiKey');
+      const secret = text(o, 'secret');
+      out.lastfm = { session, username, apiKey: apiKey && KEY.test(apiKey) ? apiKey : null, secret: secret && KEY.test(secret) ? secret : null };
+    }
+  }
+  return out;
+}
+
+/** Takes what it can of the phone's other sign-ins and says which kinds it kept. */
+export type TakeExtras = (extras: Extras) => ExtraKind[] | Promise<ExtraKind[]>;
 
 /** Whether [cookie] has a cookie requests can be signed with, and nothing that could split a header. */
 export function isSession(cookie: string): boolean {
@@ -200,7 +263,14 @@ function writePacket(socket: Socket, bytes: Buffer): void {
 type Outcome = 'accepted' | 'wrong-code' | 'bad-session' | 'expired' | 'silent';
 
 /** One phone's connection (PairingWire.serve). */
-async function serveOne(socket: Socket, key: Buffer, valid: () => boolean, accept: (cookie: string) => boolean): Promise<Outcome> {
+async function serveOne(
+  socket: Socket,
+  key: Buffer,
+  valid: () => boolean,
+  accept: (cookie: string) => boolean,
+  take: readonly ExtraKind[],
+  extras: TakeExtras | null,
+): Promise<Outcome> {
   const reader = new PacketReader(socket);
   let packet: Buffer;
   try {
@@ -228,6 +298,23 @@ async function serveOne(socket: Socket, key: Buffer, valid: () => boolean, accep
   clear.fill(0);
   if (!isSession(cookie) || !accept(cookie)) return refuse(NACK_SESSION);
   writePacket(socket, seal(key, Buffer.from(ACK, 'utf8'), 'ack'));
+  if (take.length && extras) {
+    // Signed in either way: the extras never decide that.
+    try {
+      const plain = open(key, await reader.next(EXTRAS_WAIT_MS), 'extras');
+      let offered: Extras;
+      try {
+        offered = decodeExtras(plain, take);
+      } finally {
+        plain.fill(0);
+      }
+      const kinds = (Object.keys(offered) as ExtraKind[]).filter((k) => offered[k]);
+      const took = kinds.length ? (await extras(offered)).filter((k) => kinds.includes(k)) : [];
+      writePacket(socket, seal(key, Buffer.from([...new Set(took)].sort().join(','), 'utf8'), 'extras-ack'));
+    } catch {
+      /* an older phone, or one with nothing to hand over */
+    }
+  }
   return 'accepted';
 }
 
@@ -260,7 +347,7 @@ export class PairingReceiver {
     this.deadline = performance.now() + LIFETIME_MS;
   }
 
-  static async start(addresses: () => Local[] = locals): Promise<PairingReceiver> {
+  static async start(addresses: () => Local[] = locals, take: ExtraKind[] = []): Promise<PairingReceiver> {
     const ordered = orderAddresses(addresses());
     const main = ordered.find(classicIpv4) ?? ordered.find(homeIpv4);
     if (!main) throw new PairingError('no-network');
@@ -287,6 +374,7 @@ export class PairingReceiver {
       port: address.port,
       expires: Date.now() + LIFETIME_MS,
       key: randomBytes(32),
+      take,
       also: ordered.filter((h) => h !== main).map((h) => h.split('%')[0] ?? h).filter((h, i, all) => all.indexOf(h) === i && h !== main).slice(0, 5),
     };
     return new PairingReceiver(server, offer);
@@ -296,7 +384,7 @@ export class PairingReceiver {
     return performance.now() < this.deadline;
   }
 
-  receive(accept: (cookie: string) => boolean): Promise<void> {
+  receive(accept: (cookie: string) => boolean, extras: TakeExtras | null = null): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       let strangers = 0;
       let wrongCode = false;
@@ -321,7 +409,7 @@ export class PairingReceiver {
           return;
         }
         socket.setNoDelay(true);
-        void serveOne(socket, this.offer.key, () => this.valid(), accept).then((outcome) => {
+        void serveOne(socket, this.offer.key, () => this.valid(), accept, this.offer.take, extras).then((outcome) => {
           // Let the answer reach the phone before the socket goes.
           socket.end();
           setTimeout(() => socket.destroy(), 1000).unref();

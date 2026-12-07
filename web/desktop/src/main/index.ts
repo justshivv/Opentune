@@ -20,6 +20,9 @@ import { DiscordPresence } from './discord.ts';
 import { NO_GRANTS, type GrantState } from './grants.ts';
 import { installNetRules } from './netRules.ts';
 import { APP_ORIGIN, SCHEME, serve } from './serve.ts';
+import { buildKeys, LastFm, NO_LASTFM, type LastFmFile } from './lastfm.ts';
+import { chromeAgent, useSystemProxy } from './proxy.ts';
+import { SpotifySession } from './spotify.ts';
 import { JsonStore } from './store.ts';
 import { Vault } from './vault.ts';
 import { YouTubeSession } from './youtube.ts';
@@ -85,6 +88,8 @@ if (!app.requestSingleInstanceLock()) {
     session.protocol.handle(SCHEME, (request) => serve(RENDERER, request));
     installNetRules(session);
     lockDown(session);
+    // The main process's own requests go the way the system's proxy settings say, as the page's do.
+    useSystemProxy((url) => session.resolveProxy(url));
 
     const vault = await Vault.open(join(data, 'secrets.json'));
     const youtube = new YouTubeSession(vault, join(data, 'youtube.json'));
@@ -96,13 +101,26 @@ if (!app.requestSingleInstanceLock()) {
     };
     vault.onChange((data) => broadcast({ event: 'desktop.vault', data }));
     discord.onChange((data) => broadcast({ event: 'discord.state', data }));
+    const lastfm = new LastFm({
+      buildKeys: buildKeys(),
+      secrets: vault,
+      file: new JsonStore<LastFmFile>(join(data, 'lastfm.json'), NO_LASTFM),
+      openInBrowser: openOutside,
+      changed: (data) => broadcast({ event: 'lastfm.state', data }),
+    });
+    void lastfm.flush();
+    const spotify = new SpotifySession(vault, join(data, 'spotify.json'), session.getUserAgent(), (data) => broadcast({ event: 'spotify.authState', data }));
 
     const bridge = new DesktopBridge({
       version: app.getVersion(),
+      userAgent: chromeAgent(session.getUserAgent()),
       youtube,
       vault,
       discord,
       grants,
+      spotify,
+      lastfm,
+      spotifySignIn: () => spotify.signIn(window),
       broadcast,
       async askHosts(origins) {
         const hosts = origins.map((o) => new URL(o).host);

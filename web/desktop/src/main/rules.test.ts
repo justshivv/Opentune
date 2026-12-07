@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { DiscordNowPlaying, DiscordPresenceOptions } from '@opentune/shared/bridge';
 import { activityOf, cover, line } from './discord.ts';
-import { DESKTOP_LYRIC_ORIGINS, isDesktopLyricOrigin, NO_GRANTS, withGranted, withRevoked } from './grants.ts';
+import { DESKTOP_LYRIC_ORIGINS, extraLyricHeaders, isDesktopLyricOrigin, NO_GRANTS, withGranted, withRevoked } from './grants.ts';
 import { ruleFor } from './netRules.ts';
 import { resolveInside, serve } from './serve.ts';
 import { parseCookie } from './youtube.ts';
@@ -67,11 +67,23 @@ test('grants: add-on hosts kept without repeats, and revoked', () => {
   assert.equal(withGranted(NO_GRANTS, 'addons', ['1', '2', '3'], 2).addons.length, 2);
 });
 
-test('lyric hosts: no scraped providers', () => {
-  assert.ok(isDesktopLyricOrigin('https://lyrics.kugou.com'));
-  for (const origin of ['https://genius.com', 'https://apic.musixmatch.com', 'https://www.musixmatch.com', 'https://music.apple.com', 'https://amp-api.music.apple.com']) {
+test('lyric hosts: the extension’s providers and Apple Music, nothing else', () => {
+  for (const origin of ['https://lyrics.kugou.com', 'https://genius.com', 'https://apic.musixmatch.com', 'https://music.apple.com', 'https://amp-api.music.apple.com']) {
+    assert.ok(isDesktopLyricOrigin(origin), origin);
+  }
+  for (const origin of ['https://music.youtube.com', 'https://open.spotify.com', 'https://genius.com.evil.example', 'http://genius.com']) {
     assert.ok(!DESKTOP_LYRIC_ORIGINS.includes(origin), origin);
   }
+});
+
+test('lyric headers: Apple’s web player origin for its API, Musixmatch’s cookie, nothing for the rest', () => {
+  assert.deepEqual(extraLyricHeaders(new URL('https://amp-api.music.apple.com/v1/catalog/us/search')), {
+    Origin: 'https://music.apple.com',
+    Referer: 'https://music.apple.com/',
+  });
+  assert.deepEqual(extraLyricHeaders(new URL('https://apic.musixmatch.com/ws/1.1/macro.subtitles.get')), { Cookie: 'mxm_bab=AB' });
+  assert.deepEqual(extraLyricHeaders(new URL('https://www.musixmatch.com/lyrics/a/b')), { Cookie: 'mxm_bab=AB' });
+  assert.deepEqual(extraLyricHeaders(new URL('https://lyrics.kugou.com/search')), {});
 });
 
 test('cookies: name=value pairs, later repeats win', () => {

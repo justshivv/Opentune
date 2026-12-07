@@ -6,6 +6,7 @@ import { lazyRecovering } from '@/lib/staleBuild';
 import { Toaster } from '@/components/Toast';
 import '@/together/room';
 import { useDiscordPresence } from '@/playback/discordPresence';
+import { useLastFmScrobbler } from '@/desktop/lastfm';
 import { startHistoryReporting } from '@/playback/historyReporting';
 import { startListenLearning } from '@/playback/listens';
 import { Outlet, useLocation, useNavigationType } from 'react-router';
@@ -125,6 +126,7 @@ export function AppShell() {
   useKeyboardShortcuts();
   useNowPlayingTitle();
   useDiscordPresence();
+  useLastFmScrobbler();
   usePageScroll();
   const edge = useScrollEdge();
   // Plays into the account's YouTube Music history (Settings › Share Listening Activity).
