@@ -49,6 +49,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -63,12 +64,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
+import com.opentune.data.lyrics.LyricLine
 import com.opentune.data.lyrics.sungUntilMs
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,6 +84,7 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Brush
@@ -491,6 +495,8 @@ fun LyricPreview(
         }
     }
     val alpha by androidx.compose.animation.core.animateFloatAsState(if (resting) 0.5f else 1f, label = "previewRest")
+    // Reduced motion keeps the line still and ellipsized, as it always was.
+    val still = AppSettings.ui.collectAsState().value.reduceAnimation
     Row(modifier.clip(AppShapes.small).clickable(onClick = onOpen).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         // Each new line flips in: up from below while the last one goes up and out.
         androidx.compose.animation.AnimatedContent(
@@ -503,9 +509,176 @@ fun LyricPreview(
             label = "previewLine",
             modifier = Modifier.weight(1f, fill = false),
         ) { l ->
-            SungLine(l, pos, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), Modifier.graphicsLayer { this.alpha = alpha })
+            if (still) {
+                SungLine(l, pos, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), Modifier.graphicsLayer { this.alpha = alpha })
+            } else {
+                TrackingLine(l, pos, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), Modifier.graphicsLayer { this.alpha = alpha })
+            }
         }
-        Icon(ImageVector.vectorResource(AppIcons.KeyboardArrowRight), "Open lyrics", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** How far into the room the sweep is kept while a long line slides: past the middle, so a little of what's coming stays in view. */
+private const val SWEEP_KEEP_FRACTION = 0.62f
+
+/** The sideways slide's follow time: a critically damped chase, so it trails the singing a little and never jumps. */
+private const val SLIDE_FOLLOW_SEC = 0.32f
+
+/** A smoothstep of [x] clamped to 0..1: how a line-timed line's slide eases in and out. */
+private fun smoothstep01(x: Float): Float {
+    val t = x.coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/**
+ * The preview line where it's wider than its room: laid out whole instead of
+ * ellipsized, and slid sideways as it's sung. The slide chases where the
+ * singing has got to: the sweep's own front, kept a little past the middle
+ * of the room, where the source timed the words; the line's own progress
+ * through a smoothstep where it timed only the line. A critically damped
+ * follow does the chasing, so the slide glides after a seek instead of
+ * jumping, and the driver rests once it has settled instead of waking every
+ * frame. While the line overflows, its ends dissolve, each following how
+ * much of the line is hidden past it, so they ease in and out with the slide.
+ */
+@Composable
+private fun TrackingLine(
+    line: LyricLine,
+    position: () -> Long,
+    style: androidx.compose.ui.text.TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    val rtl = remember(line) { com.opentune.data.lyrics.readsRightToLeft(line) }
+    val probe = remember(line) { SungLineProbe() }
+    var full by remember(line) { mutableFloatStateOf(0f) }
+    var room by remember { mutableFloatStateOf(0f) }
+    val scroll = remember(line) { mutableFloatStateOf(0f) }
+    val start = line.startMs
+    val end = line.sungUntilMs()
+    val karaoke = line.wordSynced && line.words.isNotEmpty()
+
+    // The slide's driver: one frame loop per line, chasing the target below.
+    // It sleeps once it has settled — and while the song is paused, which
+    // shows here as the position standing still — so an idle line costs
+    // nothing, and a seek wakes it and is glided to, not jumped to.
+    LaunchedEffect(line) {
+        var value = 0f
+        var velocity = 0f
+        var placed = false
+        var lastMs = -1L
+        var lastPos = Long.MIN_VALUE
+        while (true) {
+            var settled = false
+            var hasOverflow = false
+            var posStill = false
+            withFrameMillis { frameMs ->
+                val dt = if (lastMs < 0L) 0.016f else ((frameMs - lastMs) / 1000f).coerceIn(0f, 0.064f)
+                lastMs = frameMs
+                val pos = position()
+                posStill = pos == lastPos
+                lastPos = pos
+                val overflow = (full - room).coerceAtLeast(0f)
+                hasOverflow = overflow > 0f
+                val target = when {
+                    overflow <= 0f || room <= 0f -> 0f
+                    // The front's own place in the text, held at the keep
+                    // fraction of the room from the end it's read from.
+                    karaoke -> (probe.headX - (if (rtl) 1f - SWEEP_KEEP_FRACTION else SWEEP_KEEP_FRACTION) * room).coerceIn(0f, overflow)
+                    else -> {
+                        val span = (end - start).toFloat()
+                        val through = if (span <= 0f) {
+                            if (pos >= start) 1f else 0f
+                        } else {
+                            (pos - start) / span
+                        }
+                        // Nothing for the line's first tenth, the whole slide
+                        // by eighty-five hundredths, eased at both ends.
+                        val eased = smoothstep01((through - 0.1f) / 0.75f)
+                        if (rtl) overflow * (1f - eased) else overflow * eased
+                    }
+                }
+                if (!placed && full > 0f && room > 0f) {
+                    // First measured frame: start where the song already is
+                    // (the far end for a right-to-left line), never glide there.
+                    value = target
+                    velocity = 0f
+                    placed = true
+                    settled = true
+                } else {
+                    // The exact step of a critically damped spring over dt.
+                    val omega = 1f / SLIDE_FOLLOW_SEC
+                    val y = value - target
+                    val e = kotlin.math.exp(-omega * dt)
+                    val tmp = (velocity + omega * y) * dt
+                    value = target + (y + tmp) * e
+                    velocity = (velocity - omega * tmp) * e
+                    if (kotlin.math.abs(value - target) < 0.05f && kotlin.math.abs(velocity) < 1f) {
+                        value = target
+                        velocity = 0f
+                        settled = true
+                    }
+                }
+                if (value != scroll.floatValue) scroll.floatValue = value
+            }
+            if (settled && (!hasOverflow || posStill)) {
+                lastMs = -1L
+                delay(180)
+            }
+        }
+    }
+
+    Box(
+        Modifier.fillMaxWidth().clipToBounds().onSizeChanged { room = it.width.toFloat() }
+            .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val overflow = full - room
+                if (overflow > 0f && room > 0f) {
+                    val fade = 28.dp.toPx()
+                    val shift = scroll.floatValue
+                    // Each end's dissolve follows how much of the line is hidden
+                    // past it, read from the slide itself so the two never
+                    // disagree: the end already sung through grows in over the
+                    // first fade's worth of slide, the end still to come melts
+                    // away as the tail arrives.
+                    val left = (shift / fade).coerceIn(0f, 1f)
+                    val right = ((overflow - shift) / fade).coerceIn(0f, 1f)
+                    if (left > 0f) {
+                        drawRect(
+                            brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(androidx.compose.ui.graphics.Color.Black.copy(alpha = left), androidx.compose.ui.graphics.Color.Transparent),
+                                startX = 0f,
+                                endX = fade,
+                            ),
+                            blendMode = androidx.compose.ui.graphics.BlendMode.DstOut,
+                        )
+                    }
+                    if (right > 0f) {
+                        drawRect(
+                            brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(androidx.compose.ui.graphics.Color.Transparent, androidx.compose.ui.graphics.Color.Black.copy(alpha = right)),
+                                startX = size.width - fade,
+                                endX = size.width,
+                            ),
+                            blendMode = androidx.compose.ui.graphics.BlendMode.DstOut,
+                        )
+                    }
+                }
+            },
+    ) {
+        SungLine(
+            line, position, style,
+            modifier
+                // Measured without a width limit, so the line lays out whole;
+                // the box above is its room, and only the room is reported on.
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints.copy(maxWidth = androidx.compose.ui.unit.Constraints.Infinity))
+                    layout(minOf(placeable.width, constraints.maxWidth), placeable.height) { placeable.placeRelative(0, 0) }
+                }
+                .onSizeChanged { full = it.width.toFloat() }
+                .graphicsLayer { translationX = -scroll.floatValue },
+            probe = probe,
+        )
     }
 }
 
