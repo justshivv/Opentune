@@ -1090,7 +1090,7 @@ fun SeekBar(
     lyricAt: ((Long) -> String?)? = null,
     /** Where the song's parts (verse, chorus) begin, in ms, marked as small gaps in the track. */
     marks: List<Long> = emptyList(),
-    /** Flowing wave lines on the track itself, moving with the beat. Only ever passed for the plain bar. */
+    /** Flowing waves on the track itself, moving with the beat. Only ever passed for the plain bar. */
     visualizer: Boolean = false,
     quality: (@Composable () -> Unit)? = null,
     /** The elapsed/total row under the track (and the quality slot it hosts); off where the caller draws its own times. */
@@ -1159,7 +1159,7 @@ fun SeekBar(
 
     // The wave's path, made again in place each frame rather than a new one every frame.
     val wavePath = remember { Path() }
-    // The flowing lines over the played part, ported from LastWave's wavy
+    // The flowing waves over the played part, ported from LastWave's wavy
     // progress track (WavySeekBar.kt): three rolling gradient waves. Their
     // clock runs only while they are visible and moving; paused or dragging
     // draws the static pose, and scrubbing flattens them so the thumb reads.
@@ -1296,7 +1296,7 @@ fun SeekBar(
                 if (focused) drawRoundRect(focusRing, Offset(-3.dp.toPx(), y - 3.dp.toPx()), Size(size.width + 6.dp.toPx(), h + 6.dp.toPx()), CornerRadius(h / 2 + 3.dp.toPx()), style = Stroke(2.dp.toPx()))
                 // The three rolling waves, drawn FIRST so the bar drawn over them
                 // covers their feet, and spanning the bar's WHOLE width: bright
-                // over the played part, the same lines dimmed over the rest, the
+                // over the played part, the same waves dimmed over the rest, the
                 // thumb covering their junction. Each leaves the bar's left tip,
                 // swells above the track, and lands at the far tip — the line's
                 // baseline is the bar's own outline, so the ends are one piece
@@ -1345,22 +1345,33 @@ fun SeekBar(
                             x += step
                         }
                         path.lineTo(span, mid)
+                        // Close the shape along the bar's own outline, walking
+                        // back underneath the curve, so the layer is a solid
+                        // wave standing on the bar — filled, not a hollow line.
+                        // The two edges meet at the tips (both are mid there),
+                        // so the fill pinches shut at the ends and never spills.
+                        var bx = span - step
+                        while (bx > 0f) {
+                            path.lineTo(bx, baseY(bx))
+                            bx -= step
+                        }
+                        path.lineTo(0f, mid)
+                        path.close()
                     }
                     val t = waveClock.floatValue
                     wave(flowPathA, 160f, waveAmp1, wavePhase(t, 2.4f) + 2.2f, 1.8f)
                     wave(flowPathB, 125f, waveAmp2, wavePhase(t, 1.8f) + 1.2f, 1.8f)
                     wave(flowPathC, 95f, waveAmp3, wavePhase(t, 1.3f), 1f)
-                    val join = StrokeJoin.Round
                     // A layer's brush over one stretch of the bar, dissolving at
-                    // the bar's tips (fadeIn/fadeOut) so no stroke end ever shows.
+                    // the bar's tips (fadeIn/fadeOut) so no hard edge ever shows.
                     // The dissolve is a fixed width in dp at whichever tip the
                     // stretch touches: as a fraction of the stretch it grew and
                     // shrank with the played part, and the lines showed their entry.
-                    fun layerBrush(colors: List<Color>, from: Float, to: Float, fadeIn: Boolean, fadeOut: Boolean): Brush {
+                    fun layerBrush(colors: List<Color>, from: Float, to: Float, fadeIn: Boolean, fadeOut: Boolean, fadeOutWidth: Float = 40.dp.toPx()): Brush {
                         val width = (to - from).coerceAtLeast(1f)
                         val fade = 40.dp.toPx()
                         val inStop = if (fadeIn) (fade / width).coerceIn(0f, 1f) else 0f
-                        val outStop = if (fadeOut) (1f - fade / width).coerceIn(0f, 1f) else 1f
+                        val outStop = if (fadeOut) (1f - fadeOutWidth / width).coerceIn(0f, 1f) else 1f
                         return Brush.horizontalGradient(
                             0f to colors[0].copy(alpha = if (fadeIn) 0f else colors[0].alpha),
                             inStop to colors[0],
@@ -1369,22 +1380,51 @@ fun SeekBar(
                             startX = from, endX = to,
                         )
                     }
-                    fun drawLayer(path: Path, colors: List<Color>, dimmed: List<Color>, widthDp: Float) {
-                        val w = widthDp.dp.toPx()
-                        if (thumbX > 0f) {
-                            clipRect(left = 0f, right = thumbX, top = 0f, bottom = size.height) {
-                                drawPath(path, layerBrush(colors, 0f, thumbX.coerceAtLeast(1f), fadeIn = true, fadeOut = thumbX >= span), style = Stroke(w, cap = StrokeCap.Round, join = join))
-                            }
+                    // One brush for the layer's whole width: its colours run
+                    // uninterrupted from tip to tip, and only the ALPHA melts —
+                    // bright on the played side, easing down across a short
+                    // window centred on the thumb, dimmed from there to the far
+                    // tip. A single fill, so nothing lies over anything else and
+                    // no seam can show; the window stays short, so the thumb
+                    // still marks exactly where the song has reached.
+                    fun junctionBrush(colors: List<Color>, dimmed: List<Color>): Brush {
+                        val melt = 20.dp.toPx()
+                        val tip = 40.dp.toPx()
+                        // The tip fades give way when the thumb comes near them:
+                        // the fade-in must finish before the melt starts, and
+                        // the fade-out must not begin before the melt ends.
+                        // Otherwise the melt's two stops collapse onto the tip
+                        // stop and the junction turns back into a hard line —
+                        // the first seconds of a song showed exactly that.
+                        val m0 = maxOf(0f, thumbX - melt / 2)
+                        val m1 = minOf(span, thumbX + melt / 2)
+                        val fadeInEnd = minOf(tip, m0)
+                        val fadeOutStart = maxOf(span - tip, m1)
+                        val stops = mutableListOf<Pair<Float, Color>>()
+                        var last = 0f
+                        fun stop(atPx: Float, color: Color) {
+                            val v = maxOf((atPx / span).coerceIn(0f, 1f), last)
+                            stops += v to color
+                            last = v
                         }
-                        if (thumbX < span) {
-                            clipRect(left = thumbX, right = span, top = 0f, bottom = size.height) {
-                                drawPath(path, layerBrush(dimmed, thumbX, span, fadeIn = thumbX <= 0f, fadeOut = true), style = Stroke(w, cap = StrokeCap.Round, join = join))
-                            }
+                        stop(0f, colors[0].copy(alpha = 0f))
+                        stop(fadeInEnd, colors[0])
+                        stop(m0, androidx.compose.ui.graphics.lerp(colors[0], colors[1], (m0 / span).coerceIn(0f, 1f)))
+                        stop(m1, androidx.compose.ui.graphics.lerp(dimmed[0], dimmed[1], (m1 / span).coerceIn(0f, 1f)))
+                        stop(fadeOutStart, dimmed[1])
+                        stop(span, dimmed[1].copy(alpha = 0f))
+                        return Brush.horizontalGradient(*stops.toTypedArray(), startX = 0f, endX = span)
+                    }
+                    fun drawLayer(path: Path, colors: List<Color>, dimmed: List<Color>) {
+                        when {
+                            thumbX <= 0f -> drawPath(path, layerBrush(dimmed, 0f, span, fadeIn = true, fadeOut = true))
+                            thumbX >= span -> drawPath(path, layerBrush(colors, 0f, span, fadeIn = true, fadeOut = true))
+                            else -> drawPath(path, junctionBrush(colors, dimmed))
                         }
                     }
-                    drawLayer(flowPathA, waveLayer1, waveDim1, 1.0f)
-                    drawLayer(flowPathB, waveLayer2, waveDim2, 1.2f)
-                    drawLayer(flowPathC, waveLayer3, waveDim3, 1.6f)
+                    drawLayer(flowPathA, waveLayer1, waveDim1)
+                    drawLayer(flowPathB, waveLayer2, waveDim2)
+                    drawLayer(flowPathC, waveLayer3, waveDim3)
                 }
                 val b = if (durationMs > 0) (buffered().toFloat() / durationMs).coerceIn(0f, 1f) else 0f
                 // Under the wave, the straight track starts where the played part ends: drawn the
@@ -1899,7 +1939,7 @@ private fun Modifier.pullToOpen(round: Boolean, onOpen: () -> Unit): Modifier {
 private fun Modifier.hiddenWhilePulled(): Modifier = graphicsLayer {
     // When the whole player is pulled up instead, the mini player keeps its cover under the card.
     alpha = if (com.opentune.ui.components.PlayerMorph.pulling > 0f && !com.opentune.ui.components.PlayerMorph.sheetMorph) 0f
-        else com.opentune.ui.components.LiquidStart.miniCoverAlpha()
+    else com.opentune.ui.components.LiquidStart.miniCoverAlpha()
 }
 
 /** A circle that fills clockwise from the top as [progress] goes 0 to 1. */
