@@ -1187,7 +1187,8 @@ fun SeekBar(
         var highS = 0f
         var last = 0L
         while (true) {
-            androidx.compose.runtime.withFrameNanos { now ->
+            // An endless animation, so tests waiting for the screen to settle don't wait forever.
+            androidx.compose.animation.core.withInfiniteAnimationFrameNanos { now ->
                 val lvl = com.opentune.playback.AudioLevels.atSmooth(position())
                 // The dances arrive already smooth — spring envelopes
                 // timed in the levels themselves, gliding between slices —
