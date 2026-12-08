@@ -241,9 +241,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <!-- Kitty, Chef and Ember are no longer offered. Their aliases stay, with Classic's icon,
-             so a phone that had one picked keeps a launcher icon after the update; the app moves
-             it to Classic when it next starts (retireAppIcons in AppIconDialog.kt). -->
+        <!-- The character icons (Kitty, Sleepy, Chef, Bunny, Skull, Ember) are no longer offered.
+             Their aliases stay, with Classic's icon, so a phone that had one picked keeps a
+             launcher icon after the update; the app moves it to Classic when it next starts
+             (retireAppIcons in AppIconDialog.kt). -->
         <activity-alias android:name=".icon.Kitty" android:targetActivity=".MainActivity"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
@@ -254,7 +255,7 @@
         </activity-alias>
         <activity-alias android:name=".icon.Sleepy" android:targetActivity=".MainActivity"
             android:enabled="false" android:exported="true"
-            android:icon="@mipmap/ic_launcher_sleepy" android:roundIcon="@mipmap/ic_launcher_sleepy" android:label="@string/app_name">
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -270,7 +271,7 @@
         </activity-alias>
         <activity-alias android:name=".icon.Bunny" android:targetActivity=".MainActivity"
             android:enabled="false" android:exported="true"
-            android:icon="@mipmap/ic_launcher_bunny" android:roundIcon="@mipmap/ic_launcher_bunny" android:label="@string/app_name">
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -278,7 +279,7 @@
         </activity-alias>
         <activity-alias android:name=".icon.Skull" android:targetActivity=".MainActivity"
             android:enabled="false" android:exported="true"
-            android:icon="@mipmap/ic_launcher_skull" android:roundIcon="@mipmap/ic_launcher_skull" android:label="@string/app_name">
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

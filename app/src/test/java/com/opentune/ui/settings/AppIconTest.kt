@@ -28,17 +28,19 @@ class AppIconTest {
         }
     }
 
-    @Test fun aRetiredIconMovesToClassic() {
+    @Test fun aRetiredIconMovesToClassic() = RETIRED_ICONS.forEach(::retires)
+
+    private fun retires(name: String) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val pm = context.packageManager
         selectAppIcon(context, AppIcon.Midnight)
-        // As a phone that had Kitty picked before the update.
-        val kitty = ComponentName(context, "${context.packageName}.icon.Kitty")
-        pm.setComponentEnabledSetting(kitty, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+        // As a phone that had this one picked before the update.
+        val retired = ComponentName(context, "${context.packageName}.icon.$name")
+        pm.setComponentEnabledSetting(retired, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
         pm.setComponentEnabledSetting(AppIcon.Midnight.component(context), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
         retireAppIcons(context)
         assertEquals(AppIcon.Classic, AppIcon.selected(context))
-        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(kitty))
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, pm.getComponentEnabledSetting(retired))
         val launchers = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName), 0)
         assertEquals(1, launchers.size)
         // Someone on an icon still offered stays on it.

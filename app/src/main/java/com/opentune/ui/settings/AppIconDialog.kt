@@ -43,8 +43,6 @@ import com.opentune.ui.theme.AppIcons
 internal enum class AppIcon(
     val title: String,
     val resource: Int,
-    /** A picture filling the icon rather than the wave mark on a background (see OpeningReveal). */
-    val art: Boolean = false,
 ) {
     // The names are the launcher aliases in the manifest: kept as they are so a choice made
     // before carries over, whatever each is called on screen now.
@@ -55,10 +53,7 @@ internal enum class AppIcon(
     Ocean("Ocean", R.mipmap.ic_launcher_ocean),
     Aurora("Aurora", R.mipmap.ic_launcher_aurora),
     Gold("Gold", R.mipmap.ic_launcher_gold),
-    Neon("Neon", R.mipmap.ic_launcher_neon),
-    Sleepy("Sleepy", R.mipmap.ic_launcher_sleepy, art = true),
-    Bunny("Bunny", R.mipmap.ic_launcher_bunny, art = true),
-    Skull("Skull", R.mipmap.ic_launcher_skull, art = true);
+    Neon("Neon", R.mipmap.ic_launcher_neon);
 
     fun component(context: Context) = ComponentName(context, "${context.packageName}.icon.$name")
     companion object {
@@ -72,7 +67,7 @@ internal enum class AppIcon(
  * Icons no longer offered. Their launcher aliases stay in the manifest, drawn with Classic's icon,
  * so a phone that had one picked doesn't lose its launcher entry with the update.
  */
-internal val RETIRED_ICONS = listOf("Kitty", "Chef", "Ember")
+internal val RETIRED_ICONS = listOf("Kitty", "Chef", "Ember", "Sleepy", "Bunny", "Skull")
 
 private fun retiredComponent(context: Context, name: String) = ComponentName(context, "${context.packageName}.icon.$name")
 

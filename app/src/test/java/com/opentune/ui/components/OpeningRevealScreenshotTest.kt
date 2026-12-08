@@ -45,27 +45,6 @@ class OpeningRevealScreenshotTest {
 
     @Test fun gold() = icon(com.opentune.ui.settings.AppIcon.Gold)
 
-    /** The skull's eyes light up, then the camera goes into one. */
-    @Test fun skull() = play(
-        com.opentune.ui.settings.AppIcon.Skull,
-        "opening/skull",
-        listOf(300L, 700, 760, 820, 900, 1100, 1350, 1700, 2100, 2500, 3000),
-    )
-
-    /** The sleepy cat opens its eyes, blinks, and the camera goes into one. */
-    @Test fun sleepy() = play(
-        com.opentune.ui.settings.AppIcon.Sleepy,
-        "opening/sleepy",
-        listOf(300L, 750, 850, 950, 1100, 1300, 1550, 1650, 1900, 2400, 2900, 3400),
-    )
-
-    /** The rabbit's way in is slower, through its eye. */
-    @Test fun bunny() = play(
-        com.opentune.ui.settings.AppIcon.Bunny,
-        "opening/bunny",
-        listOf(300L, 900, 1150, 1400, 1650, 1900, 2100, 2300),
-    )
-
     private fun icon(icon: com.opentune.ui.settings.AppIcon) = play(icon, "opening/${icon.name.lowercase()}", listOf(300L, 900, 1100, 1300, 1700, 2000, 2300))
 
     private fun play(icon: com.opentune.ui.settings.AppIcon, folder: String, frames: List<Long>) {
