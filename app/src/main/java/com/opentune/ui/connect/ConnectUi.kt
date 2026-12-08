@@ -84,10 +84,10 @@ fun AccountSyncAsk() {
     )
 }
 
-/** A device's icon by its form: "web", "watch" or "phone" (and the phone's for any other). */
+/** A device's icon by its form: "web", "desktop", "watch", "tv" or "phone" (and the phone's for any other). */
 @Composable
 internal fun formIcon(form: String): ImageVector =
-    ImageVector.vectorResource(when (form) { "web", "desktop" -> AppIcons.Laptop; "watch" -> AppIcons.Watch; else -> AppIcons.Smartphone })
+    ImageVector.vectorResource(when (form) { "web", "desktop" -> AppIcons.Laptop; "watch" -> AppIcons.Watch; "tv" -> AppIcons.Tv; else -> AppIcons.Smartphone })
 
 /** The line a device's song shows under its name: "Song · Artist", or what it's doing instead. */
 internal fun doing(d: Device): String? {
@@ -165,7 +165,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                 Text("Add a device", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "In the web player, open Settings › Your devices and scan its code here, or send it this link. On a watch, choose Pair with phone and scan the code it shows.",
+                    "In the web player, open Settings › Your devices and scan its code here, or send it this link. On a watch, choose Pair with phone. On a TV, open Settings › Pair with your phone. Then scan the code it shows.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

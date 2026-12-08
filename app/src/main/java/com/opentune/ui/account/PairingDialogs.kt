@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
 /** Holds only an unapproved QR offer. Receiving an intent never sends credentials. */
 object PairingLinks {
     val pending = MutableStateFlow<PairingOffer?>(null)
-    /** A watch's pairing code, waiting for the person to add it. */
+    /** A watch's or TV's pairing code, waiting for the person to add it. */
     val watch = MutableStateFlow<com.opentune.data.connect.WatchCode?>(null)
     /** The web player's "Sign in with your phone" code, waiting for approval. */
     val pendingWeb = MutableStateFlow<WebShareOffer?>(null)
@@ -56,7 +56,7 @@ object PairingLinks {
 
     fun receive(intent: Intent?): Boolean {
         val uri = intent?.data ?: return false
-        if (uri.scheme == "opentune" && uri.host == "watch") {
+        if (uri.scheme == "opentune" && (uri.host == "watch" || uri.host == "tv")) {
             watch.value = com.opentune.data.connect.WatchCode.parse(uri.toString())
             return true
         }
@@ -95,44 +95,66 @@ object PairingLinks {
 }
 
 /**
- * A watch's code was scanned: adds the watch to this phone's devices, and
- * signs it in to YouTube Music too if the person ticks that.
+ * A watch's or TV's code was scanned: adds it to this phone's devices, and
+ * signs it in to YouTube Music too if the person ticks that (ticked at first
+ * for a TV, which is mostly there to play the account's music).
  */
 @Composable
 fun ConfirmWatch() {
     val key by PairingLinks.watch.collectAsState()
     val current = key ?: return
+    val context = androidx.compose.ui.platform.LocalContext.current
     val signedIn by AccountStore.signedIn.collectAsState()
     val scope = rememberCoroutineScope()
     var busy by remember(current) { mutableStateOf(false) }
     var status by remember(current) { mutableStateOf<String?>(null) }
-    var withAccount by remember(current) { mutableStateOf(false) }
-    FloatingCard(onDismiss = { if (!busy) PairingLinks.dismissWatch() }, title = "Add your watch") {
+    val tv = current.kind == com.opentune.data.connect.WatchCode.TV
+    var withAccount by remember(current) { mutableStateOf(tv) }
+    FloatingCard(onDismiss = { if (!busy) PairingLinks.dismissWatch() }, title = if (tv) "Add your TV" else "Add your watch") {
         Column(Modifier.padding(4.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("Add this watch to your devices? It will see and control what your other devices play. Approve only if you just scanned the code on your own watch.")
+            Text(
+                if (tv) "Add this TV to your devices? It will see and control what your other devices play. Approve only if you just scanned the code on your own TV."
+                else "Add this watch to your devices? It will see and control what your other devices play. Approve only if you just scanned the code on your own watch."
+            )
             if (signedIn) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 androidx.compose.material3.Checkbox(checked = withAccount, onCheckedChange = { if (!busy) withAccount = it })
-                Text("Also sign the watch in to YouTube Music")
+                Text(if (tv) "Also sign the TV in to YouTube Music" else "Also sign the watch in to YouTube Music")
             }
             status?.let { Text(it) }
-            if (!busy) SheetButton("Add watch", tone = SheetTone.Primary, onClick = {
-                busy = true; status = "Now tap Pair on your watch…"
+            if (!busy) SheetButton(if (tv) "Add TV" else "Add watch", tone = SheetTone.Primary, onClick = {
+                busy = true; status = if (tv) "Now choose Pair on your TV…" else "Now tap Pair on your watch…"
                 scope.launch {
                     try {
                         val name = com.opentune.data.connect.Connect.addWatch(current, withAccount)
                         if (name != null) {
+                            // A TV's code also pairs this phone as its trackpad, when both are on one Wi-Fi.
+                            current.remoteInvite?.let { pairTrackpad(context, it) }
                             status = null
                             PairingLinks.dismissWatch()
-                            com.opentune.data.Pills.info(com.opentune.i18n.Tr.f("{0} is one of your devices now", name.ifBlank { com.opentune.i18n.Tr.t("Your watch") }))
-                        } else status = "The watch didn't pair. Scan a fresh code from it."
+                            com.opentune.data.Pills.info(com.opentune.i18n.Tr.f("{0} is one of your devices now", name.ifBlank { com.opentune.i18n.Tr.t(if (tv) "Your TV" else "Your watch") }))
+                        } else status = if (tv) "The TV didn't pair. Make a fresh code on it and scan that." else "The watch didn't pair. Scan a fresh code from it."
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (_: Exception) { status = "Couldn't reach the watch. Check this phone's connection and try again." }
+                    catch (_: Exception) { status = if (tv) "Couldn't reach the TV. Check this phone's connection and try again." else "Couldn't reach the watch. Check this phone's connection and try again." }
                     finally { busy = false }
                 }
             })
             if (!busy) SheetButton("Cancel", onClick = { PairingLinks.dismissWatch() }, closes = true)
         }
     }
+}
+
+/**
+ * Pairs this phone as the TV's trackpad with the invite that came in the TV's pairing code.
+ * Best effort: it needs the same Wi-Fi, and Connect already works without it.
+ */
+private suspend fun pairTrackpad(context: android.content.Context, link: String) {
+    val invite = com.opentune.data.remote.RemoteInvite.parse(link) ?: return
+    val app = context.applicationContext
+    val name = android.provider.Settings.Global.getString(app.contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+    val tv = withContext(Dispatchers.IO) {
+        runCatching { com.opentune.data.remote.RemoteClient(LanNetworks.sockets(app)) { name }.use { it.pair(invite) } }.getOrNull()
+    } ?: return
+    com.opentune.data.remote.PairedTvs(com.opentune.data.remote.PrefsStorage(app, "remote_tvs")).add(tv)
 }
 
 /** What the phone says when it couldn't sign a device in, in plain words for each reason. */

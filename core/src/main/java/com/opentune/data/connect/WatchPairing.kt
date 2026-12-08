@@ -31,13 +31,14 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
- * Pairing a watch without typing. The watch makes a one-use P-256 key pair and shows only
+ * Pairing a watch (or a TV) without typing. The watch makes a one-use P-256 key pair and shows only
  * its public key, as a QR code (`opentune://watch/#…`). The phone scans it, the person says
  * yes on the phone, and the phone seals the Connect group (and, if they ticked it, the
  * YouTube Music session) for that key with a one-use key of its own, through the relays
  * Connect runs on. Only the watch holding the private key can open it: not someone who saw
  * or photographed the code, nor the relays, nor anyone reading their copies later, since
- * the private key stays in the watch's memory and goes when pairing ends.
+ * the private key stays in the watch's memory and goes when pairing ends. A TV pairs the same
+ * way: its code says `opentune://tv/` instead, and may carry its phone-remote invite too.
  */
 class WatchPairingKey private constructor(private val pair: KeyPair) {
     /** The public key the code shows (uncompressed, 65 bytes). */
@@ -54,27 +55,59 @@ class WatchPairingKey private constructor(private val pair: KeyPair) {
     }
 }
 
-/** A watch's pairing code as the phone reads it: the watch's one-use public key. */
-class WatchCode internal constructor(internal val public: ByteArray) {
+/**
+ * A watch's (or TV's) pairing code as the phone reads it: the device's one-use public key,
+ * what [kind] of device shows it, and for a TV its phone-remote invite
+ * ([com.opentune.data.remote.RemoteInvite]'s link), so one scan also pairs the phone as the
+ * TV's trackpad when both are on one Wi-Fi.
+ */
+class WatchCode internal constructor(
+    internal val public: ByteArray,
+    val kind: String = WATCH,
+    val remoteInvite: String? = null,
+) {
     /** What the relays file the pairing under; it says nothing about the key. */
     val tag: String get() = MessageDigest.getInstance("SHA-256")
         .digest("opentune/watch-pair/${PairingCrypto.encode(public)}".toByteArray(UTF_8)).toHex().take(32)
 
-    val link: String get() = LINK + PairingCrypto.encode(public)
+    val link: String get() {
+        val extra = remoteInvite?.removePrefix(REMOTE_LINK)?.takeIf { kind == TV && it.matches(SAFE) }?.let { "?remote=$it" }.orEmpty()
+        return "opentune://$kind/$extra#" + PairingCrypto.encode(public)
+    }
+
+    /** The same key shown by a TV, with [remoteInvite] riding along. */
+    fun onTv(remoteInvite: String?): WatchCode = WatchCode(public, TV, remoteInvite?.takeIf { it.startsWith(REMOTE_LINK) })
 
     override fun equals(other: Any?) = other is WatchCode && other.public.contentEquals(public)
     override fun hashCode() = public.contentHashCode()
 
     companion object {
+        const val WATCH = "watch"
+        const val TV = "tv"
         const val LINK = "opentune://watch/#"
+        const val TV_LINK = "opentune://tv/#"
         /** 65 bytes in base64url without padding. */
         private val ENCODED = Regex("[A-Za-z0-9_-]{87}")
+        private val SAFE = Regex("[A-Za-z0-9_-]{1,2000}")
+        private const val REMOTE_LINK = "opentune://remote/#"
 
-        /** The code in a scanned `opentune://watch/#…` link, checked to be a point on the curve; null for anything else. */
+        /**
+         * The code in a scanned `opentune://watch/#…` or `opentune://tv/…#…` link, checked to be
+         * a point on the curve; null for anything else.
+         */
         fun parse(text: String?): WatchCode? {
-            val raw = text?.trim()?.takeIf { it.startsWith(LINK) }?.removePrefix(LINK) ?: return null
+            val value = text?.trim() ?: return null
+            val kind = when {
+                value.startsWith("opentune://watch/") -> WATCH
+                value.startsWith("opentune://tv/") -> TV
+                else -> return null
+            }
+            val raw = value.substringAfter('#', "")
             if (!raw.matches(ENCODED)) return null
-            return runCatching { PairingCrypto.decode(raw).also { ShareCrypto.publicKey(it) } }.getOrNull()?.let(::WatchCode)
+            // Only a TV's code carries a remote invite, and only as the one query it knows.
+            val remote = if (kind != TV) null else value.substringBefore('#').substringAfter("?remote=", "")
+                .takeIf { it.matches(SAFE) }?.let { REMOTE_LINK + it }
+            return runCatching { PairingCrypto.decode(raw).also { ShareCrypto.publicKey(it) } }.getOrNull()?.let { WatchCode(it, kind, remote) }
         }
     }
 }
@@ -150,6 +183,15 @@ object WatchPairing {
     suspend fun receive(myName: String, onCode: (WatchCode) -> Unit, confirm: suspend (WatchOffer) -> Boolean): WatchOffer? {
         val key = withContext(Dispatchers.Default) { WatchPairingKey.generate() }
         return receive(key, myName, onCode, transportFor(key.code), OFFER_MS, confirm)
+    }
+
+    /**
+     * A TV's side: as [receive], with the code saying it's a TV's and carrying the TV's
+     * phone-remote invite ([remoteInvite], a `opentune://remote/#…` link) when it has one.
+     */
+    suspend fun receiveOnTv(myName: String, remoteInvite: String?, onCode: (WatchCode) -> Unit, confirm: suspend (WatchOffer) -> Boolean): WatchOffer? {
+        val key = withContext(Dispatchers.Default) { WatchPairingKey.generate() }
+        return receive(key, myName, { onCode(it.onTv(remoteInvite)) }, transportFor(key.code), OFFER_MS, confirm)
     }
 
     internal suspend fun receive(

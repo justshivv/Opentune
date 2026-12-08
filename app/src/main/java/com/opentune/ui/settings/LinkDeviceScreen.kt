@@ -106,7 +106,9 @@ fun LinkDeviceScreen(
                 com.opentune.ui.remote.RemoteCodes.pending.value = text.trim()
                 onRemote()
             }
-            com.opentune.data.remote.ScannedCode.OTHER_NEPTUNE -> com.opentune.ui.Links.receive(view)
+            // A watch's or TV's devices code asks to add it; any other NepTune link opens.
+            com.opentune.data.remote.ScannedCode.OTHER_NEPTUNE ->
+                if (!com.opentune.ui.account.PairingLinks.receive(view)) com.opentune.ui.Links.receive(view)
             com.opentune.data.remote.ScannedCode.NOT_NEPTUNE ->
                 if (com.opentune.ui.Links.parse(text) != null) com.opentune.ui.Links.receive(view)
                 else Pills.error("That isn't a NepTune code. On the TV, open Settings, then Account, and choose Sign in to show one.", context)

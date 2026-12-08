@@ -129,6 +129,8 @@ class ConnectSessionTest {
         val former: List<ConnectGroup> = emptyList(),
         /** How far this device's clock is off the real time (and so the others'). */
         val skew: Long = 0,
+        /** What it does with remote-control input; null for a device that takes none (not a TV). */
+        val remote: ((String, String) -> Boolean)? = null,
     ) {
         val view = MutableStateFlow(ConnectView(id, name))
         val notices = mutableListOf<String>()
@@ -138,7 +140,7 @@ class ConnectSessionTest {
         val clock = { System.currentTimeMillis() + skew }
         fun start(took: Long = 0): Dev {
             link = hub.transport(id, connectMs)
-            session = ConnectSession(g, id, name, "phone", player, link, view, { t, n -> notices += t.replace("{0}", n) }, scope, timings, clock, moved = { movedTo += it }, former = former, took = took)
+            session = ConnectSession(g, id, name, "phone", player, link, view, { t, n -> notices += t.replace("{0}", n) }, scope, timings, clock, moved = { movedTo += it }, former = former, took = took, remoteInput = remote ?: { _, _ -> false })
             onLoop { session.start() }
             return this
         }
@@ -230,6 +232,20 @@ class ConnectSessionTest {
         hub.deaf -= "w"
         eventually("a heard again") { w.view.value.controlling?.state?.track == track('x') }
         assertFalse(w.player.calls.contains("play"))
+    }
+
+    @Test fun aPhoneSendsRemoteKeysAndTextToATvFromAnywhere() {
+        val got = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val tv = Dev("tv", "TV", remote = { action, word -> got += "$action $word"; true }).start()
+        val phone = Dev("p", "Phone").start()
+        pair(tv, phone)
+        onLoop { phone.session.remoteTo("tv", ConnectSession.REMOTE_KEY, "DOWN") }
+        onLoop { phone.session.remoteTo("tv", ConnectSession.REMOTE_TEXT, "daft punk") }
+        eventually("both reached the TV") { got.toList() == listOf("remoteKey DOWN", "remoteText daft punk") }
+        // Not waited on, so nothing is said if a press goes unanswered.
+        assertTrue(phone.notices.isEmpty())
+        // A device that isn't here isn't sent anything.
+        onLoop { phone.session.remoteTo("nobody", ConnectSession.REMOTE_KEY, "OK") }
     }
 
     @Test fun aButtonPressedHereActsOnTheDevicePlaying() {
