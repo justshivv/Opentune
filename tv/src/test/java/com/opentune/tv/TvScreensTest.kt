@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -178,6 +180,22 @@ class TvScreensTest {
         compose.onNodeWithText("1:05").assertExists()
         compose.onNodeWithText("-2:15").assertExists()
         save("tv-lyrics")
+    }
+
+    @Test fun syncedLyricsFollowTheClock() {
+        val lines = (0 until 40).map { i -> LyricLine(i * 4_000L, i * 4_000L + 3_000, "Line $i", emptyList(), false) }
+        val clock = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        show {
+            val position = clock.collectAsState()
+            SyncedLyrics(Lyrics.Synced(lines, "test")) { position.value }
+        }
+        compose.onNodeWithText("Line 0").assertIsDisplayed()
+        for (at in listOf(30, 31, 35)) {
+            clock.value = at * 4_000L + 500
+            compose.waitForIdle()
+            compose.onNodeWithText("Line $at").assertIsDisplayed()
+        }
+        compose.onNodeWithText("Line 0").assertDoesNotExist()
     }
 
     @Test fun settingsOffersSignInWhenSignedOut() {
