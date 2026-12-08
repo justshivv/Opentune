@@ -25,6 +25,9 @@ import com.opentune.data.settings.AppSettings
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import com.opentune.playback.PlaySongs
+import com.opentune.playback.PlaybackService
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,6 +52,7 @@ class HubWidgetScreenshotTest {
     )
 
     @Before fun setUp() {
+        HubWidgets.lookUpSearches = false
         LibraryStore.init(context)
         AppSettings.init(context)
         History.init(context)
@@ -81,6 +85,7 @@ class HubWidgetScreenshotTest {
         val shadow = shadowOf(manager)
         val id = shadow.createWidget(HubWidget::class.java, R.layout.widget_hub)
         HubWidget().onUpdate(context, manager, intArrayOf(id))
+        HubWidgets.rememberTop("mira vale", Song("hubsong0002", "Slow Tide", "Mira Vale", "https://img.test/h2"))
         for (tab in 0..3) {
             // A tap on the tab: the broadcast its PendingIntent sends.
             HubWidget().onReceive(context, Intent(context, HubWidget::class.java).setAction(HubWidgets.ACTION_TAB).putExtra(HubWidgets.EXTRA_TAB, tab))
@@ -101,7 +106,21 @@ class HubWidgetScreenshotTest {
         val library = HubWidgets.rows(context, HubWidgets.Tab.LIBRARY)
         assertEquals(context.getString(R.string.widget_hub_shuffle_liked), library.first().title)
         assertEquals(4, library.size)
-        assertEquals("https://music.youtube.com/watch?v=hubsong0000", HubWidgets.rows(context, HubWidgets.Tab.HOME).first().open.dataString)
+        // Rows play from the widget: songs and Shuffle liked go to the player service, not the app.
+        assertEquals("hubsong0000", (HubWidgets.rows(context, HubWidgets.Tab.HOME).first().tap as HubWidgets.Tap.Songs).songs.single().videoId)
+        assertEquals(HubWidgets.Tap.ShuffleLiked, library.first().tap)
+        val tap = HubWidgets.pendingFor(context, 300, HubWidgets.rows(context, HubWidgets.Tab.HOME).first().tap)
+        assertTrue(shadowOf(tap).isForegroundService)
+        val sent = shadowOf(tap).savedIntent
+        assertEquals(PlaySongs.ACTION, sent.action)
+        assertEquals(PlaybackService::class.java.name, sent.component?.className)
+        assertEquals(listOf("hubsong0000"), sent.getStringArrayExtra(PlaySongs.EXTRA_IDS)!!.toList())
+        // A search not looked up yet opens the app to play it; one looked up plays its best match.
+        assertTrue(HubWidgets.rows(context, HubWidgets.Tab.SEARCH).first().tap is HubWidgets.Tap.App)
+        HubWidgets.rememberTop("late night drive", Song("hubsong0009", "Midnight Road", "Kite Lane", "https://img.test/h1"))
+        val search = HubWidgets.rows(context, HubWidgets.Tab.SEARCH).first()
+        assertEquals("Midnight Road · Kite Lane", search.subtitle)
+        assertEquals("hubsong0009", (search.tap as HubWidgets.Tap.Songs).songs.single().videoId)
     }
 
     @Test fun nothingYet() {

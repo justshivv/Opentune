@@ -1537,6 +1537,38 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    /**
+     * Started by a home-screen widget's row (the hub): plays what it sent at once, with no screen
+     * of the app opened. One song plays alone and its radio follows, as autoplay carries on after
+     * any song; [PlaySongs.LIST_LIKED] plays the liked songs in a random order. It's a foreground start, as
+     * the widget's play key is, and playing at once is what puts the service in the foreground.
+     */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Media3 handles its own (media keys, notification buttons) and passes over the rest.
+        val handled = super.onStartCommand(intent, flags, startId)
+        if (intent?.action != PlaySongs.ACTION) return handled
+        val player = mediaSession?.player ?: return handled
+        val songs = if (intent.getStringExtra(PlaySongs.EXTRA_LIST) == PlaySongs.LIST_LIKED) {
+            LibraryStore.liked.value.shuffled().take(MAX_SENT_SONGS).map { it.toSong() }
+        } else {
+            val ids = intent.getStringArrayExtra(PlaySongs.EXTRA_IDS).orEmpty()
+            val titles = intent.getStringArrayExtra(PlaySongs.EXTRA_TITLES).orEmpty()
+            val artists = intent.getStringArrayExtra(PlaySongs.EXTRA_ARTISTS).orEmpty()
+            val thumbs = intent.getStringArrayExtra(PlaySongs.EXTRA_THUMBS).orEmpty()
+            ids.take(MAX_SENT_SONGS).mapIndexed { i, id ->
+                Song(id, titles.getOrNull(i).orEmpty(), artists.getOrNull(i).orEmpty(), thumbs.getOrNull(i)?.takeIf { it.isNotEmpty() })
+            }
+        }
+        if (songs.isNotEmpty()) {
+            player.setMediaItems(songs.map { it.toMediaItem() }, 0, 0L)
+            player.prepare()
+        }
+        // With nothing sent (no liked songs any more), what's queued plays, so the start still
+        // ends in the foreground.
+        player.play()
+        return handled
+    }
+
     private fun refreshButtons() {
         mediaSession?.setMediaButtonPreferences(mediaButtons())
         remoteSession?.setMediaButtonPreferences(remoteButtons(remotePlayer?.device))
@@ -4063,6 +4095,8 @@ class PlaybackService : MediaLibraryService() {
         val USB_OUTPUTS = setOf(AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET)
         val EXTERNAL_OUTPUTS get() = AudioOutputs.EXTERNAL
         const val ACTION_LIKE = "com.opentune.LIKE"
+        /** The most songs a widget's start command plays. */
+        private const val MAX_SENT_SONGS = 300
         const val ACTION_SHUFFLE = "com.opentune.SHUFFLE"
         val LIKE_COMMAND = SessionCommand(ACTION_LIKE, Bundle.EMPTY)
         val SHUFFLE_COMMAND = SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY)
