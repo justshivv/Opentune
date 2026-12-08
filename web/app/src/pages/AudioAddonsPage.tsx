@@ -1,5 +1,5 @@
 import { ArrowUpRight } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { SiYoutubemusic } from 'react-icons/si';
 import { PageHeader } from '@/components/PageHeader';
 import { addSource, allowSource, allowSources, checkAccess, hostAllowed, syncPublished, useAddons } from '@/addons/client';
@@ -8,6 +8,7 @@ import { SourceList } from './SourceList';
 import { settingsUi } from './settingsStyles';
 import { AddonVerification } from './AddonVerification';
 import { isVerifiedAddon } from '@/addons/verification';
+import { isDesktop } from '@/desktop/desktop';
 
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
@@ -23,14 +24,23 @@ export default function AudioAddonsPage() {
   const [saavnAccess, setSaavnAccess] = useState<boolean | null | undefined>(undefined);
   // The owner's published sources, looked at afresh each time this page opens; then which hosts
   // still need the extension's OK, again on coming back from the extension's tab.
+  const saavn = useCallback(() => void hostAllowed(JIOSAAVN_ORIGIN).then(setSaavnAccess), []);
   useEffect(() => {
-    const saavn = () => void hostAllowed(JIOSAAVN_ORIGIN).then(setSaavnAccess);
     void syncPublished(true).then(() => checkAccess());
     saavn();
     const again = () => { if (document.visibilityState === 'visible') { void checkAccess(); saavn(); } };
     document.addEventListener('visibilitychange', again);
     return () => document.removeEventListener('visibilitychange', again);
-  }, []);
+  }, [saavn]);
+  // The extension asks in a tab of its own, and this page looks again when it comes back. The
+  // desktop app asks in its own dialog and has the answer when the call returns: look again now.
+  const allowed = (inExtension: string, after?: () => void) => () => {
+    if (!isDesktop) return setNotice(inExtension);
+    setNotice('');
+    void checkAccess();
+    saavn();
+    after?.();
+  };
   const add = () => {
     setBusy(true);
     void addSource(url)
@@ -46,8 +56,8 @@ export default function AudioAddonsPage() {
       {[...new Set(sources.filter(source => isVerifiedAddon(source.url)).map(source => new URL(source.url).origin))].map(origin => <AddonVerification key={origin} origin={origin} />)}
       {waiting.length > 0 && <div className="ot-access mb-5" role="status">
         <p><strong>{waiting.length === 1 ? `${waiting[0]!.name} needs your OK` : `${waiting.length} sources need your OK`}</strong>
-          {waiting.length === 1 ? ' It' : ' They'} don’t let web pages ask {waiting.length === 1 ? 'it' : 'them'} directly, so the web player goes through the extension, which asks you once per host.</p>
-        <button type="button" className="ot-allow" onClick={() => void allowSources(waiting).then(() => setNotice('Press Allow in the extension tab that opened, then come back here.')).catch(e => setNotice(message(e, 'Permission unavailable')))}>{waiting.length === 1 ? 'Allow' : 'Allow all'}</button>
+          {isDesktop ? ` NepTune asks you once per host before it reaches ${waiting.length === 1 ? 'it' : 'them'}.` : <>{waiting.length === 1 ? ' It' : ' They'} don’t let web pages ask {waiting.length === 1 ? 'it' : 'them'} directly, so the web player goes through the extension, which asks you once per host.</>}</p>
+        <button type="button" className="ot-allow" onClick={() => void allowSources(waiting).then(allowed('Press Allow in the extension tab that opened, then come back here.')).catch(e => setNotice(message(e, 'Permission unavailable')))}>{waiting.length === 1 ? 'Allow' : 'Allow all'}</button>
       </div>}
 
       <h2 className={settingsUi.sectionHeader}>Lossless add-ons</h2>
@@ -77,10 +87,10 @@ export default function AudioAddonsPage() {
         <div className={`${settingsUi.integrationPlain} !grid-cols-[minmax(0,1fr)_auto]`}>
           <span className={settingsUi.rowText}>
             <span>Access to JioSaavn</span>
-            <span className={settingsUi.rowDetail}>{saavnAccess === true ? 'The extension can read its catalog.' : <>Its catalog is read through the extension: allow <code className="font-mono">www.jiosaavn.com</code> once.</>}</span>
+            <span className={settingsUi.rowDetail}>{saavnAccess === true ? (isDesktop ? 'NepTune can read its catalog.' : 'The extension can read its catalog.') : <>Its catalog is read through {isDesktop ? 'NepTune' : 'the extension'}: allow <code className="font-mono">www.jiosaavn.com</code> once.</>}</span>
           </span>
           {saavnAccess === true ? <span className={settingsUi.value}>Allowed</span>
-            : saavnAccess === false ? <button type="button" className={settingsUi.inlineButton} onClick={() => void allowSource(JIOSAAVN_ORIGIN).then(() => setNotice('Approve JioSaavn in the extension tab that opened.')).catch(e => setNotice(message(e, 'Permission unavailable')))}>Allow</button>
+            : saavnAccess === false ? <button type="button" className={settingsUi.inlineButton} onClick={() => void allowSource(JIOSAAVN_ORIGIN).then(allowed('Approve JioSaavn in the extension tab that opened.')).catch(e => setNotice(message(e, 'Permission unavailable')))}>Allow</button>
             : <span className={settingsUi.value}>{saavnAccess === null ? 'Needs the extension' : 'Checking…'}</span>}
         </div>
       </section>
@@ -94,7 +104,7 @@ export default function AudioAddonsPage() {
         </div>
         <p className="mt-3 type-callout text-secondary">
           A server that refuses web pages can still be added:{' '}
-          <button type="button" className="text-key transition-opacity hover:opacity-75" onClick={() => void allowSource(url).then(() => setNotice('Approve access in the extension tab, then add the source again.')).catch(e => setNotice(message(e, 'Permission unavailable')))}>allow it through the extension</button>
+          <button type="button" className="text-key transition-opacity hover:opacity-75" onClick={() => void allowSource(url).then(allowed('Approve access in the extension tab, then add the source again.', add)).catch(e => setNotice(message(e, 'Permission unavailable')))}>{isDesktop ? 'allow it' : 'allow it through the extension'}</button>
           , then add it again.
         </p>
         {(notice || status) && <p role="status" className="mt-3 whitespace-pre-line type-body-tall text-primary">{notice || status}</p>}

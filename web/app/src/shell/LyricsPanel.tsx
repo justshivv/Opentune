@@ -1,5 +1,6 @@
 // Registers <am-lyrics>.
 import '@uimaxbai/am-lyrics/am-lyrics.js';
+import { isDesktop } from '@/desktop/desktop';
 import { Check, ChevronDown, Loader2, Minus, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useCanvas } from '@/data/spotify/canvas';
@@ -477,7 +478,8 @@ export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' 
       {canvas && variant === 'panel' && <CanvasBackdrop url={canvas} />}
       <ProviderPicker current={result?.source ?? null} full={full} />
       {/* Only worth raising when nothing was found: then the hosts behind the extension might have it. */}
-      {ungranted.length > 0 && !result && !lyrics.isFetching && <PermissionNotice origins={ungranted} />}
+      {/* The desktop app has no permission to ask for: it reaches its lyric providers as they are. */}
+      {ungranted.length > 0 && !isDesktop && !result && !lyrics.isFetching && <PermissionNotice origins={ungranted} />}
       {!hasTrack ? (
         <div className={empty}>
           <p className={emptyTitle}>No lyrics available</p>
