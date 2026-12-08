@@ -248,6 +248,11 @@ jobs:
       TAG: ${{ needs.release.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # For the signing script and the public key the apps carry.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.ref }}
+          path: repo
       - name: SHA256SUMS for the desktop files
         run: |
           set -euo pipefail
@@ -255,4 +260,13 @@ jobs:
           gh release download "$TAG" --repo "${{ github.repository }}" --pattern "OpenTune-$TAG-*.sha256"
           cat ./*.sha256 | sort -k2 > "OpenTune-$TAG-desktop-SHA256SUMS.txt"
           cat "OpenTune-$TAG-desktop-SHA256SUMS.txt"
-          gh release upload "$TAG" "OpenTune-$TAG-desktop-SHA256SUMS.txt" --clobber --repo "${{ github.repository }}"
+      # The signature the app checks before it runs an update (docs/desktop-updates.md).
+      - name: Sign the list for in-app updates
+        env:
+          DESKTOP_UPDATE_SIGNING_KEY: ${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}
+        run: repo/scripts/release/sign-update-sums.sh "sums/OpenTune-$TAG-desktop-SHA256SUMS.txt" repo
+      - name: Attach the list
+        run: |
+          set -euo pipefail
+          cd sums
+          gh release upload "$TAG" OpenTune-$TAG-desktop-SHA256SUMS.txt* --clobber --repo "${{ github.repository }}"
