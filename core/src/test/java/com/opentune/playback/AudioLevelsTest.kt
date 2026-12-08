@@ -3,6 +3,7 @@ package com.opentune.playback
 import kotlin.math.PI
 import kotlin.math.sin
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -152,10 +153,12 @@ class AudioLevelsTest {
 
     @Test fun anotherSongMeasuredElsewherePoisonsNothing() {
         tone(0L, 60.0, 0.8f, 1.0)
+        val alone = AudioLevels.at(500L)!!
         // A second song decoded far ahead, at its own positions (a preload
         // racing through a download): the first song's reads are untouched.
         tone(60_000L, 4_000.0, 0.8f, 1.0)
         val heard = AudioLevels.at(500L)!!
-        assertTrue("bass ${heard.bass}", heard.bass > 0.3f)
+        assertEquals(alone, heard)
+        assertTrue("level ${heard.level}", heard.level > 0.4f)
     }
 }
