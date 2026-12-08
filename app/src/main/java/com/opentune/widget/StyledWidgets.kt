@@ -161,7 +161,14 @@ internal object StyledWidgets {
         wallpaperLight?.let { (at, light) -> if (now - at < 60_000) return light }
         val light = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1 && runCatching {
             val colors = android.app.WallpaperManager.getInstance(context).getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
-            colors != null && colors.colorHints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
+            when {
+                colors == null -> false
+                // The system's own verdict, public from Android 12.
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S ->
+                    colors.colorHints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
+                // Before that, judge by the wallpaper's main colour.
+                else -> androidx.core.graphics.ColorUtils.calculateLuminance(colors.primaryColor.toArgb()) > 0.5
+            }
         }.getOrDefault(false)
         wallpaperLight = now to light
         return light
