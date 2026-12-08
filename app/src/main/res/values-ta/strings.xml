@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">பாக்கெட் பிளேயர்</string>
     <string name="widget_pocket_description">திரையும் வட்டக் கட்டுப்பாட்டுப் பேடும் கொண்ட சிறிய பிளேயர்</string>
     <string name="widget_hub_label">இசை மையம்</string>
-    <string name="widget_hub_description">சமீபத்தில் இயக்கியவை, தேடல், நூலகம், வானொலி, இயங்கும் பாடலுடன்</string>
+    <string name="widget_hub_description">சமீபத்தில் இயக்கியவை, நூலகம், வானொலி, இயங்கும் பாடலுடன்</string>
     <string name="widget_hub_home">முகப்பு</string>
-    <string name="widget_hub_search">தேடு</string>
     <string name="widget_hub_library">நூலகம்</string>
     <string name="widget_hub_radio">வானொலி</string>
     <string name="widget_hub_recent">சமீபத்தில் இயக்கியவை</string>
     <string name="widget_hub_liked">விரும்பிய பாடல்கள்</string>
     <string name="widget_hub_for_you">உங்களுக்கான வானொலி</string>
-    <string name="widget_hub_search_hint">பாடல்கள், கலைஞர்கள், ஆல்பங்கள்</string>
-    <string name="widget_hub_recent_search">சமீபத்திய தேடல்</string>
     <string name="widget_hub_shuffle_liked">விரும்பிய பாடல்களைக் கலக்கு</string>
     <string name="widget_hub_shuffle_liked_hint">நீங்கள் விரும்பிய எல்லாப் பாடல்களும், சீரற்ற வரிசையில்</string>
     <string name="widget_hub_artist_radio">%1$s வானொலி</string>
     <string name="widget_hub_radio_from">%1$s உடன் தொடங்கும்</string>
     <string name="widget_hub_empty_home">நீங்கள் இயக்கும் பாடல்கள் இங்கே தோன்றும்</string>
     <string name="widget_hub_empty_library">நீங்கள் விரும்பும் பாடல்கள் இங்கே தோன்றும்</string>
-    <string name="widget_hub_empty_search">உங்கள் தேடல்கள் இங்கே தோன்றும்</string>
 </resources>

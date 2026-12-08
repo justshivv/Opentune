@@ -52,7 +52,6 @@ class HubWidgetScreenshotTest {
     )
 
     @Before fun setUp() {
-        HubWidgets.lookUpSearches = false
         LibraryStore.init(context)
         AppSettings.init(context)
         History.init(context)
@@ -70,8 +69,6 @@ class HubWidgetScreenshotTest {
         played.take(3).reversed().forEachIndexed { i, (title, artist, _) ->
             LibraryStore.setLiked(Song("hubsong000${2 - i}", title, artist, "https://img.test/h${2 - i}"), true)
         }
-        AppSettings.clearRecentSearches()
-        listOf("late night drive", "mira vale", "lo-fi piano").reversed().forEach(AppSettings::addRecentSearch)
         File(context.cacheDir, "widget-cover.jpg").outputStream().use { cover(0xFF5B6BFF.toInt()).compress(Bitmap.CompressFormat.JPEG, 92, it) }
         context.getSharedPreferences("widget", 0).edit().clear().putString("id", "hubsong0000")
             .putString("title", "Afterlight").putString("artist", "Sela").putString("thumb", "https://img.test/h0")
@@ -79,14 +76,13 @@ class HubWidgetScreenshotTest {
     }
 
     @Test fun eachTab() {
-        val headings = listOf(R.string.widget_hub_recent, R.string.widget_hub_search, R.string.widget_hub_liked, R.string.widget_hub_for_you)
-        val names = listOf("home", "search", "library", "radio")
+        val headings = listOf(R.string.widget_hub_recent, R.string.widget_hub_liked, R.string.widget_hub_for_you)
+        val names = listOf("home", "library", "radio")
         val manager = AppWidgetManager.getInstance(context)
         val shadow = shadowOf(manager)
         val id = shadow.createWidget(HubWidget::class.java, R.layout.widget_hub)
         HubWidget().onUpdate(context, manager, intArrayOf(id))
-        HubWidgets.rememberTop("mira vale", Song("hubsong0002", "Slow Tide", "Mira Vale", "https://img.test/h2"))
-        for (tab in 0..3) {
+        for (tab in 0..2) {
             // A tap on the tab: the broadcast its PendingIntent sends.
             HubWidget().onReceive(context, Intent(context, HubWidget::class.java).setAction(HubWidgets.ACTION_TAB).putExtra(HubWidgets.EXTRA_TAB, tab))
             shadowOf(android.os.Looper.getMainLooper()).idle()
@@ -102,7 +98,6 @@ class HubWidgetScreenshotTest {
 
     @Test fun rowsForEachTab() {
         assertEquals(listOf("Afterlight", "Paper Moons", "Slow Tide", "Northern Line"), HubWidgets.rows(context, HubWidgets.Tab.HOME).map { it.title })
-        assertEquals(listOf("late night drive", "mira vale", "lo-fi piano"), HubWidgets.rows(context, HubWidgets.Tab.SEARCH).map { it.title })
         val library = HubWidgets.rows(context, HubWidgets.Tab.LIBRARY)
         assertEquals(context.getString(R.string.widget_hub_shuffle_liked), library.first().title)
         assertEquals(4, library.size)
@@ -115,17 +110,11 @@ class HubWidgetScreenshotTest {
         assertEquals(PlaySongs.ACTION, sent.action)
         assertEquals(PlaybackService::class.java.name, sent.component?.className)
         assertEquals(listOf("hubsong0000"), sent.getStringArrayExtra(PlaySongs.EXTRA_IDS)!!.toList())
-        // A search not looked up yet opens the app to play it; one looked up plays its best match.
-        assertTrue(HubWidgets.rows(context, HubWidgets.Tab.SEARCH).first().tap is HubWidgets.Tap.App)
-        HubWidgets.rememberTop("late night drive", Song("hubsong0009", "Midnight Road", "Kite Lane", "https://img.test/h1"))
-        val search = HubWidgets.rows(context, HubWidgets.Tab.SEARCH).first()
-        assertEquals("Midnight Road · Kite Lane", search.subtitle)
-        assertEquals("hubsong0009", (search.tap as HubWidgets.Tap.Songs).songs.single().videoId)
     }
 
     @Test fun nothingYet() {
         History.clear()
-        context.getSharedPreferences("widget", 0).edit().clear().putInt("hub-tab", 0).commit()
+        context.getSharedPreferences("widget", 0).edit().clear().putString("hub-tab-name", "HOME").commit()
         val manager = AppWidgetManager.getInstance(context)
         val shadow = shadowOf(manager)
         val id = shadow.createWidget(HubWidget::class.java, R.layout.widget_hub)

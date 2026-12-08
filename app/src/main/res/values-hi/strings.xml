@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">पॉकेट प्लेयर</string>
     <string name="widget_pocket_description">स्क्रीन और गोल कंट्रोल पैड वाला छोटा प्लेयर</string>
     <string name="widget_hub_label">म्यूज़िक हब</string>
-    <string name="widget_hub_description">हाल में चलाए गए, खोज, लाइब्रेरी और रेडियो, चल रहे गाने के साथ</string>
+    <string name="widget_hub_description">हाल में चलाए गए, लाइब्रेरी और रेडियो, चल रहे गाने के साथ</string>
     <string name="widget_hub_home">होम</string>
-    <string name="widget_hub_search">खोजें</string>
     <string name="widget_hub_library">लाइब्रेरी</string>
     <string name="widget_hub_radio">रेडियो</string>
     <string name="widget_hub_recent">हाल में चलाए गए</string>
     <string name="widget_hub_liked">पसंद किए गए गाने</string>
     <string name="widget_hub_for_you">आपके लिए रेडियो</string>
-    <string name="widget_hub_search_hint">गाने, कलाकार, एल्बम</string>
-    <string name="widget_hub_recent_search">हाल की खोज</string>
     <string name="widget_hub_shuffle_liked">पसंद किए गाने शफ़ल करें</string>
     <string name="widget_hub_shuffle_liked_hint">आपके सभी पसंद किए गाने, किसी भी क्रम में</string>
     <string name="widget_hub_artist_radio">%1$s रेडियो</string>
     <string name="widget_hub_radio_from">%1$s से शुरू</string>
     <string name="widget_hub_empty_home">आपके चलाए गाने यहाँ दिखेंगे</string>
     <string name="widget_hub_empty_library">आपके पसंद किए गाने यहाँ दिखेंगे</string>
-    <string name="widget_hub_empty_search">आपकी खोजें यहाँ दिखेंगी</string>
 </resources>

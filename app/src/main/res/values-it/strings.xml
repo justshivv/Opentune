@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Lettore tascabile</string>
     <string name="widget_pocket_description">Un piccolo lettore con uno schermo e un tasto rotondo</string>
     <string name="widget_hub_label">Hub musicale</string>
-    <string name="widget_hub_description">Ascoltati di recente, ricerca, la tua libreria e la radio, con il brano in riproduzione</string>
+    <string name="widget_hub_description">Ascoltati di recente, la tua libreria e la radio, con il brano in riproduzione</string>
     <string name="widget_hub_home">Home</string>
-    <string name="widget_hub_search">Cerca</string>
     <string name="widget_hub_library">Libreria</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Ascoltati di recente</string>
     <string name="widget_hub_liked">Brani preferiti</string>
     <string name="widget_hub_for_you">Radio per te</string>
-    <string name="widget_hub_search_hint">Brani, artisti, album</string>
-    <string name="widget_hub_recent_search">Ricerca recente</string>
     <string name="widget_hub_shuffle_liked">Riproduci a caso i preferiti</string>
     <string name="widget_hub_shuffle_liked_hint">Tutti i tuoi brani preferiti, in ordine casuale</string>
     <string name="widget_hub_artist_radio">Radio di %1$s</string>
     <string name="widget_hub_radio_from">Inizia con %1$s</string>
     <string name="widget_hub_empty_home">I brani che ascolti appariranno qui</string>
     <string name="widget_hub_empty_library">I brani che ti piacciono appariranno qui</string>
-    <string name="widget_hub_empty_search">Le tue ricerche appariranno qui</string>
 </resources>

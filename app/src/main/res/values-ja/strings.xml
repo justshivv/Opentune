@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">ポケットプレーヤー</string>
     <string name="widget_pocket_description">画面と丸い操作パッドの小さなプレーヤー</string>
     <string name="widget_hub_label">ミュージックハブ</string>
-    <string name="widget_hub_description">最近再生した曲、検索、ライブラリ、ラジオと再生中の曲</string>
+    <string name="widget_hub_description">最近再生した曲、ライブラリ、ラジオと再生中の曲</string>
     <string name="widget_hub_home">ホーム</string>
-    <string name="widget_hub_search">検索</string>
     <string name="widget_hub_library">ライブラリ</string>
     <string name="widget_hub_radio">ラジオ</string>
     <string name="widget_hub_recent">最近再生した曲</string>
     <string name="widget_hub_liked">高く評価した曲</string>
     <string name="widget_hub_for_you">あなたへのラジオ</string>
-    <string name="widget_hub_search_hint">曲、アーティスト、アルバム</string>
-    <string name="widget_hub_recent_search">最近の検索</string>
     <string name="widget_hub_shuffle_liked">高く評価した曲をシャッフル</string>
     <string name="widget_hub_shuffle_liked_hint">高く評価したすべての曲をランダムな順番で</string>
     <string name="widget_hub_artist_radio">%1$s のラジオ</string>
     <string name="widget_hub_radio_from">%1$s から開始</string>
     <string name="widget_hub_empty_home">再生した曲がここに表示されます</string>
     <string name="widget_hub_empty_library">高く評価した曲がここに表示されます</string>
-    <string name="widget_hub_empty_search">検索した内容がここに表示されます</string>
 </resources>

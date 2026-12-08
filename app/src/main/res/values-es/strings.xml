@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Reproductor de bolsillo</string>
     <string name="widget_pocket_description">Un pequeño reproductor con pantalla y un mando redondo</string>
     <string name="widget_hub_label">Centro de música</string>
-    <string name="widget_hub_description">Escuchado recientemente, búsqueda, tu biblioteca y radio, con la canción que suena</string>
+    <string name="widget_hub_description">Escuchado recientemente, tu biblioteca y radio, con la canción que suena</string>
     <string name="widget_hub_home">Inicio</string>
-    <string name="widget_hub_search">Buscar</string>
     <string name="widget_hub_library">Biblioteca</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Escuchado recientemente</string>
     <string name="widget_hub_liked">Canciones que te gustan</string>
     <string name="widget_hub_for_you">Radio para ti</string>
-    <string name="widget_hub_search_hint">Canciones, artistas, álbumes</string>
-    <string name="widget_hub_recent_search">Búsqueda reciente</string>
     <string name="widget_hub_shuffle_liked">Mezclar canciones que te gustan</string>
     <string name="widget_hub_shuffle_liked_hint">Todas tus canciones que te gustan, en orden aleatorio</string>
     <string name="widget_hub_artist_radio">Radio de %1$s</string>
     <string name="widget_hub_radio_from">Empieza con %1$s</string>
     <string name="widget_hub_empty_home">Las canciones que escuches aparecerán aquí</string>
     <string name="widget_hub_empty_library">Las canciones que te gusten aparecerán aquí</string>
-    <string name="widget_hub_empty_search">Tus búsquedas aparecerán aquí</string>
 </resources>

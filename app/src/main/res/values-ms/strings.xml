@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Pemain poket</string>
     <string name="widget_pocket_description">Pemain kecil dengan skrin dan pad kawalan bulat</string>
     <string name="widget_hub_label">Hab muzik</string>
-    <string name="widget_hub_description">Dimainkan baru-baru ini, carian, pustaka dan radio, dengan lagu yang dimainkan</string>
+    <string name="widget_hub_description">Dimainkan baru-baru ini, pustaka dan radio, dengan lagu yang dimainkan</string>
     <string name="widget_hub_home">Utama</string>
-    <string name="widget_hub_search">Cari</string>
     <string name="widget_hub_library">Pustaka</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Dimainkan baru-baru ini</string>
     <string name="widget_hub_liked">Lagu yang disukai</string>
     <string name="widget_hub_for_you">Radio untuk anda</string>
-    <string name="widget_hub_search_hint">Lagu, artis, album</string>
-    <string name="widget_hub_recent_search">Carian terkini</string>
     <string name="widget_hub_shuffle_liked">Kocok lagu yang disukai</string>
     <string name="widget_hub_shuffle_liked_hint">Semua lagu yang anda suka, dalam susunan rawak</string>
     <string name="widget_hub_artist_radio">Radio %1$s</string>
     <string name="widget_hub_radio_from">Bermula dengan %1$s</string>
     <string name="widget_hub_empty_home">Lagu yang anda mainkan akan muncul di sini</string>
     <string name="widget_hub_empty_library">Lagu yang anda suka akan muncul di sini</string>
-    <string name="widget_hub_empty_search">Carian anda akan muncul di sini</string>
 </resources>

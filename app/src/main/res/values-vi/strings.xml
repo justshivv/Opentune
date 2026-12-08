@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Máy nghe nhạc bỏ túi</string>
     <string name="widget_pocket_description">Máy nghe nhạc nhỏ có màn hình và bàn phím tròn</string>
     <string name="widget_hub_label">Trung tâm nhạc</string>
-    <string name="widget_hub_description">Đã phát gần đây, tìm kiếm, thư viện và radio, kèm bài đang phát</string>
+    <string name="widget_hub_description">Đã phát gần đây, thư viện và radio, kèm bài đang phát</string>
     <string name="widget_hub_home">Trang chủ</string>
-    <string name="widget_hub_search">Tìm kiếm</string>
     <string name="widget_hub_library">Thư viện</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Đã phát gần đây</string>
     <string name="widget_hub_liked">Bài hát đã thích</string>
     <string name="widget_hub_for_you">Radio cho bạn</string>
-    <string name="widget_hub_search_hint">Bài hát, nghệ sĩ, album</string>
-    <string name="widget_hub_recent_search">Tìm kiếm gần đây</string>
     <string name="widget_hub_shuffle_liked">Phát ngẫu nhiên bài đã thích</string>
     <string name="widget_hub_shuffle_liked_hint">Tất cả bài hát bạn đã thích, theo thứ tự ngẫu nhiên</string>
     <string name="widget_hub_artist_radio">Radio %1$s</string>
     <string name="widget_hub_radio_from">Bắt đầu với %1$s</string>
     <string name="widget_hub_empty_home">Bài hát bạn phát sẽ hiện ở đây</string>
     <string name="widget_hub_empty_library">Bài hát bạn thích sẽ hiện ở đây</string>
-    <string name="widget_hub_empty_search">Các lượt tìm kiếm sẽ hiện ở đây</string>
 </resources>

@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">పాకెట్ ప్లేయర్</string>
     <string name="widget_pocket_description">స్క్రీన్ మరియు గుండ్రని కంట్రోల్ ప్యాడ్ ఉన్న చిన్న ప్లేయర్</string>
     <string name="widget_hub_label">మ్యూజిక్ హబ్</string>
-    <string name="widget_hub_description">ఇటీవల ప్లే చేసినవి, శోధన, లైబ్రరీ మరియు రేడియో, ప్లే అవుతున్న పాటతో</string>
+    <string name="widget_hub_description">ఇటీవల ప్లే చేసినవి, లైబ్రరీ మరియు రేడియో, ప్లే అవుతున్న పాటతో</string>
     <string name="widget_hub_home">హోమ్</string>
-    <string name="widget_hub_search">శోధించు</string>
     <string name="widget_hub_library">లైబ్రరీ</string>
     <string name="widget_hub_radio">రేడియో</string>
     <string name="widget_hub_recent">ఇటీవల ప్లే చేసినవి</string>
     <string name="widget_hub_liked">నచ్చిన పాటలు</string>
     <string name="widget_hub_for_you">మీ కోసం రేడియో</string>
-    <string name="widget_hub_search_hint">పాటలు, కళాకారులు, ఆల్బమ్‌లు</string>
-    <string name="widget_hub_recent_search">ఇటీవలి శోధన</string>
     <string name="widget_hub_shuffle_liked">నచ్చిన పాటలను షఫుల్ చేయి</string>
     <string name="widget_hub_shuffle_liked_hint">మీకు నచ్చిన అన్ని పాటలు, యాదృచ్ఛిక క్రమంలో</string>
     <string name="widget_hub_artist_radio">%1$s రేడియో</string>
     <string name="widget_hub_radio_from">%1$sతో మొదలవుతుంది</string>
     <string name="widget_hub_empty_home">మీరు ప్లే చేసిన పాటలు ఇక్కడ కనిపిస్తాయి</string>
     <string name="widget_hub_empty_library">మీకు నచ్చిన పాటలు ఇక్కడ కనిపిస్తాయి</string>
-    <string name="widget_hub_empty_search">మీ శోధనలు ఇక్కడ కనిపిస్తాయి</string>
 </resources>

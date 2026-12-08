@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Player de buzunar</string>
     <string name="widget_pocket_description">Un player mic cu ecran și un buton rotund</string>
     <string name="widget_hub_label">Centru muzical</string>
-    <string name="widget_hub_description">Ascultate recent, căutare, biblioteca ta și radio, cu melodia care rulează</string>
+    <string name="widget_hub_description">Ascultate recent, biblioteca ta și radio, cu melodia care rulează</string>
     <string name="widget_hub_home">Acasă</string>
-    <string name="widget_hub_search">Caută</string>
     <string name="widget_hub_library">Bibliotecă</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Ascultate recent</string>
     <string name="widget_hub_liked">Melodii apreciate</string>
     <string name="widget_hub_for_you">Radio pentru tine</string>
-    <string name="widget_hub_search_hint">Melodii, artiști, albume</string>
-    <string name="widget_hub_recent_search">Căutare recentă</string>
     <string name="widget_hub_shuffle_liked">Amestecă melodiile apreciate</string>
     <string name="widget_hub_shuffle_liked_hint">Toate melodiile apreciate, în ordine aleatorie</string>
     <string name="widget_hub_artist_radio">Radio %1$s</string>
     <string name="widget_hub_radio_from">Începe cu %1$s</string>
     <string name="widget_hub_empty_home">Melodiile ascultate vor apărea aici</string>
     <string name="widget_hub_empty_library">Melodiile apreciate vor apărea aici</string>
-    <string name="widget_hub_empty_search">Căutările tale vor apărea aici</string>
 </resources>

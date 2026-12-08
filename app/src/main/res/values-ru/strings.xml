@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Карманный плеер</string>
     <string name="widget_pocket_description">Маленький плеер с экраном и круглой панелью кнопок</string>
     <string name="widget_hub_label">Музыкальный центр</string>
-    <string name="widget_hub_description">Недавно прослушанное, поиск, библиотека и радио, с текущей песней</string>
+    <string name="widget_hub_description">Недавно прослушанное, библиотека и радио, с текущей песней</string>
     <string name="widget_hub_home">Главная</string>
-    <string name="widget_hub_search">Поиск</string>
     <string name="widget_hub_library">Библиотека</string>
     <string name="widget_hub_radio">Радио</string>
     <string name="widget_hub_recent">Недавно прослушанное</string>
     <string name="widget_hub_liked">Понравившиеся</string>
     <string name="widget_hub_for_you">Радио для вас</string>
-    <string name="widget_hub_search_hint">Песни, исполнители, альбомы</string>
-    <string name="widget_hub_recent_search">Недавний поиск</string>
     <string name="widget_hub_shuffle_liked">Перемешать понравившиеся</string>
     <string name="widget_hub_shuffle_liked_hint">Все понравившиеся песни в случайном порядке</string>
     <string name="widget_hub_artist_radio">Радио: %1$s</string>
     <string name="widget_hub_radio_from">Начинается с «%1$s»</string>
     <string name="widget_hub_empty_home">Здесь появятся песни, которые вы слушаете</string>
     <string name="widget_hub_empty_library">Здесь появятся песни, которые вам нравятся</string>
-    <string name="widget_hub_empty_search">Здесь появятся ваши запросы</string>
 </resources>

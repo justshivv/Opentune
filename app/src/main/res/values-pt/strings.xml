@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Player de bolso</string>
     <string name="widget_pocket_description">Um pequeno player com tela e um botão redondo</string>
     <string name="widget_hub_label">Central de música</string>
-    <string name="widget_hub_description">Tocadas recentemente, busca, sua biblioteca e rádio, com a música tocando</string>
+    <string name="widget_hub_description">Tocadas recentemente, sua biblioteca e rádio, com a música tocando</string>
     <string name="widget_hub_home">Início</string>
-    <string name="widget_hub_search">Buscar</string>
     <string name="widget_hub_library">Biblioteca</string>
     <string name="widget_hub_radio">Rádio</string>
     <string name="widget_hub_recent">Tocadas recentemente</string>
     <string name="widget_hub_liked">Músicas curtidas</string>
     <string name="widget_hub_for_you">Rádio para você</string>
-    <string name="widget_hub_search_hint">Músicas, artistas, álbuns</string>
-    <string name="widget_hub_recent_search">Busca recente</string>
     <string name="widget_hub_shuffle_liked">Tocar curtidas no aleatório</string>
     <string name="widget_hub_shuffle_liked_hint">Todas as suas músicas curtidas, em ordem aleatória</string>
     <string name="widget_hub_artist_radio">Rádio de %1$s</string>
     <string name="widget_hub_radio_from">Começa com %1$s</string>
     <string name="widget_hub_empty_home">As músicas que você tocar aparecerão aqui</string>
     <string name="widget_hub_empty_library">As músicas que você curtir aparecerão aqui</string>
-    <string name="widget_hub_empty_search">Suas buscas aparecerão aqui</string>
 </resources>

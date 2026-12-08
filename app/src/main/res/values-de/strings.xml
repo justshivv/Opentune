@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Taschenplayer</string>
     <string name="widget_pocket_description">Ein kleiner Player mit Bildschirm und runder Steuertaste</string>
     <string name="widget_hub_label">Musik-Hub</string>
-    <string name="widget_hub_description">Zuletzt gehört, Suche, deine Bibliothek und Radio, mit dem laufenden Song</string>
+    <string name="widget_hub_description">Zuletzt gehört, deine Bibliothek und Radio, mit dem laufenden Song</string>
     <string name="widget_hub_home">Start</string>
-    <string name="widget_hub_search">Suche</string>
     <string name="widget_hub_library">Bibliothek</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Zuletzt gehört</string>
     <string name="widget_hub_liked">Lieblingssongs</string>
     <string name="widget_hub_for_you">Radio für dich</string>
-    <string name="widget_hub_search_hint">Songs, Künstler, Alben</string>
-    <string name="widget_hub_recent_search">Letzte Suche</string>
     <string name="widget_hub_shuffle_liked">Lieblingssongs zufällig abspielen</string>
     <string name="widget_hub_shuffle_liked_hint">Alle deine Lieblingssongs in zufälliger Reihenfolge</string>
     <string name="widget_hub_artist_radio">%1$s-Radio</string>
     <string name="widget_hub_radio_from">Beginnt mit %1$s</string>
     <string name="widget_hub_empty_home">Gespielte Songs erscheinen hier</string>
     <string name="widget_hub_empty_library">Songs, die dir gefallen, erscheinen hier</string>
-    <string name="widget_hub_empty_search">Deine Suchen erscheinen hier</string>
 </resources>

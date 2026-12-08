@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">口袋播放器</string>
     <string name="widget_pocket_description">带屏幕和圆形控制盘的小播放器</string>
     <string name="widget_hub_label">音乐中心</string>
-    <string name="widget_hub_description">最近播放、搜索、音乐库和电台，以及正在播放的歌曲</string>
+    <string name="widget_hub_description">最近播放、音乐库和电台，以及正在播放的歌曲</string>
     <string name="widget_hub_home">首页</string>
-    <string name="widget_hub_search">搜索</string>
     <string name="widget_hub_library">音乐库</string>
     <string name="widget_hub_radio">电台</string>
     <string name="widget_hub_recent">最近播放</string>
     <string name="widget_hub_liked">喜欢的歌曲</string>
     <string name="widget_hub_for_you">为你推荐的电台</string>
-    <string name="widget_hub_search_hint">歌曲、艺人、专辑</string>
-    <string name="widget_hub_recent_search">最近搜索</string>
     <string name="widget_hub_shuffle_liked">随机播放喜欢的歌曲</string>
     <string name="widget_hub_shuffle_liked_hint">所有喜欢的歌曲，随机顺序</string>
     <string name="widget_hub_artist_radio">%1$s 电台</string>
     <string name="widget_hub_radio_from">从《%1$s》开始</string>
     <string name="widget_hub_empty_home">你播放的歌曲会显示在这里</string>
     <string name="widget_hub_empty_library">你喜欢的歌曲会显示在这里</string>
-    <string name="widget_hub_empty_search">你的搜索会显示在这里</string>
 </resources>

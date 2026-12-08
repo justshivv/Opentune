@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Baladeur</string>
     <string name="widget_pocket_description">Un petit lecteur avec un écran et un pavé rond</string>
     <string name="widget_hub_label">Hub musical</string>
-    <string name="widget_hub_description">Écoutés récemment, recherche, votre bibliothèque et la radio, avec le morceau en cours</string>
+    <string name="widget_hub_description">Écoutés récemment, votre bibliothèque et la radio, avec le morceau en cours</string>
     <string name="widget_hub_home">Accueil</string>
-    <string name="widget_hub_search">Rechercher</string>
     <string name="widget_hub_library">Bibliothèque</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Écoutés récemment</string>
     <string name="widget_hub_liked">Morceaux aimés</string>
     <string name="widget_hub_for_you">Radio pour vous</string>
-    <string name="widget_hub_search_hint">Morceaux, artistes, albums</string>
-    <string name="widget_hub_recent_search">Recherche récente</string>
     <string name="widget_hub_shuffle_liked">Lecture aléatoire des morceaux aimés</string>
     <string name="widget_hub_shuffle_liked_hint">Tous vos morceaux aimés, dans le désordre</string>
     <string name="widget_hub_artist_radio">Radio %1$s</string>
     <string name="widget_hub_radio_from">Commence par %1$s</string>
     <string name="widget_hub_empty_home">Les morceaux que vous écoutez apparaîtront ici</string>
     <string name="widget_hub_empty_library">Les morceaux que vous aimez apparaîtront ici</string>
-    <string name="widget_hub_empty_search">Vos recherches apparaîtront ici</string>
 </resources>

@@ -26,21 +26,17 @@
     <string name="widget_pocket_label">Pocket player</string>
     <string name="widget_pocket_description">A little player with a screen and a round control pad</string>
     <string name="widget_hub_label">Music hub</string>
-    <string name="widget_hub_description">Recently played, search, your library and radio, with the song playing</string>
+    <string name="widget_hub_description">Recently played, your library and radio, with the song playing</string>
     <string name="widget_hub_home">Home</string>
-    <string name="widget_hub_search">Search</string>
     <string name="widget_hub_library">Library</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Recently played</string>
     <string name="widget_hub_liked">Liked songs</string>
     <string name="widget_hub_for_you">Radio for you</string>
-    <string name="widget_hub_search_hint">Songs, artists, albums</string>
-    <string name="widget_hub_recent_search">Recent search</string>
     <string name="widget_hub_shuffle_liked">Shuffle liked songs</string>
     <string name="widget_hub_shuffle_liked_hint">All your liked songs, in random order</string>
     <string name="widget_hub_artist_radio">%1$s radio</string>
     <string name="widget_hub_radio_from">Starts with %1$s</string>
     <string name="widget_hub_empty_home">Songs you play will show up here</string>
     <string name="widget_hub_empty_library">Songs you like will show up here</string>
-    <string name="widget_hub_empty_search">Your searches will show up here</string>
 </resources>

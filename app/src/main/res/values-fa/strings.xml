@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">پخش‌کننده جیبی</string>
     <string name="widget_pocket_description">پخش‌کننده‌ای کوچک با نمایشگر و کلید گرد</string>
     <string name="widget_hub_label">مرکز موسیقی</string>
-    <string name="widget_hub_description">اخیراً پخش‌شده، جستجو، کتابخانه و رادیو، با آهنگ در حال پخش</string>
+    <string name="widget_hub_description">اخیراً پخش‌شده، کتابخانه و رادیو، با آهنگ در حال پخش</string>
     <string name="widget_hub_home">خانه</string>
-    <string name="widget_hub_search">جستجو</string>
     <string name="widget_hub_library">کتابخانه</string>
     <string name="widget_hub_radio">رادیو</string>
     <string name="widget_hub_recent">اخیراً پخش‌شده</string>
     <string name="widget_hub_liked">آهنگ‌های پسندیده</string>
     <string name="widget_hub_for_you">رادیو برای شما</string>
-    <string name="widget_hub_search_hint">آهنگ‌ها، هنرمندان، آلبوم‌ها</string>
-    <string name="widget_hub_recent_search">جستجوی اخیر</string>
     <string name="widget_hub_shuffle_liked">پخش تصادفی پسندیده‌ها</string>
     <string name="widget_hub_shuffle_liked_hint">همه آهنگ‌های پسندیده، به ترتیب تصادفی</string>
     <string name="widget_hub_artist_radio">رادیو %1$s</string>
     <string name="widget_hub_radio_from">با %1$s شروع می‌شود</string>
     <string name="widget_hub_empty_home">آهنگ‌هایی که پخش می‌کنید اینجا نشان داده می‌شوند</string>
     <string name="widget_hub_empty_library">آهنگ‌هایی که می‌پسندید اینجا نشان داده می‌شوند</string>
-    <string name="widget_hub_empty_search">جستجوهای شما اینجا نشان داده می‌شوند</string>
 </resources>

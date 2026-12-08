@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Fickspelare</string>
     <string name="widget_pocket_description">En liten spelare med skärm och en rund kontrollplatta</string>
     <string name="widget_hub_label">Musikhubb</string>
-    <string name="widget_hub_description">Nyligen spelat, sök, ditt bibliotek och radio, med låten som spelas</string>
+    <string name="widget_hub_description">Nyligen spelat, ditt bibliotek och radio, med låten som spelas</string>
     <string name="widget_hub_home">Hem</string>
-    <string name="widget_hub_search">Sök</string>
     <string name="widget_hub_library">Bibliotek</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Nyligen spelat</string>
     <string name="widget_hub_liked">Gillade låtar</string>
     <string name="widget_hub_for_you">Radio för dig</string>
-    <string name="widget_hub_search_hint">Låtar, artister, album</string>
-    <string name="widget_hub_recent_search">Senaste sökning</string>
     <string name="widget_hub_shuffle_liked">Blanda gillade låtar</string>
     <string name="widget_hub_shuffle_liked_hint">Alla dina gillade låtar i slumpvis ordning</string>
     <string name="widget_hub_artist_radio">%1$s-radio</string>
     <string name="widget_hub_radio_from">Börjar med %1$s</string>
     <string name="widget_hub_empty_home">Låtar du spelar visas här</string>
     <string name="widget_hub_empty_library">Låtar du gillar visas här</string>
-    <string name="widget_hub_empty_search">Dina sökningar visas här</string>
 </resources>

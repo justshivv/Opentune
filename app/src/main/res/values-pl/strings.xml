@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Odtwarzacz kieszonkowy</string>
     <string name="widget_pocket_description">Mały odtwarzacz z ekranem i okrągłym panelem</string>
     <string name="widget_hub_label">Centrum muzyki</string>
-    <string name="widget_hub_description">Ostatnio odtwarzane, wyszukiwanie, biblioteka i radio, z bieżącym utworem</string>
+    <string name="widget_hub_description">Ostatnio odtwarzane, biblioteka i radio, z bieżącym utworem</string>
     <string name="widget_hub_home">Główna</string>
-    <string name="widget_hub_search">Szukaj</string>
     <string name="widget_hub_library">Biblioteka</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Ostatnio odtwarzane</string>
     <string name="widget_hub_liked">Polubione utwory</string>
     <string name="widget_hub_for_you">Radio dla Ciebie</string>
-    <string name="widget_hub_search_hint">Utwory, wykonawcy, albumy</string>
-    <string name="widget_hub_recent_search">Ostatnie wyszukiwanie</string>
     <string name="widget_hub_shuffle_liked">Losowo polubione utwory</string>
     <string name="widget_hub_shuffle_liked_hint">Wszystkie polubione utwory w losowej kolejności</string>
     <string name="widget_hub_artist_radio">Radio: %1$s</string>
     <string name="widget_hub_radio_from">Zaczyna się od: %1$s</string>
     <string name="widget_hub_empty_home">Tu pojawią się odtwarzane utwory</string>
     <string name="widget_hub_empty_library">Tu pojawią się polubione utwory</string>
-    <string name="widget_hub_empty_search">Tu pojawią się Twoje wyszukiwania</string>
 </resources>

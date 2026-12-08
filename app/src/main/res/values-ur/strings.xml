@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">جیبی پلیئر</string>
     <string name="widget_pocket_description">اسکرین اور گول کنٹرول پیڈ والا چھوٹا پلیئر</string>
     <string name="widget_hub_label">میوزک ہب</string>
-    <string name="widget_hub_description">حال ہی میں چلائے گئے، تلاش، لائبریری اور ریڈیو، چلتے گانے کے ساتھ</string>
+    <string name="widget_hub_description">حال ہی میں چلائے گئے، لائبریری اور ریڈیو، چلتے گانے کے ساتھ</string>
     <string name="widget_hub_home">ہوم</string>
-    <string name="widget_hub_search">تلاش</string>
     <string name="widget_hub_library">لائبریری</string>
     <string name="widget_hub_radio">ریڈیو</string>
     <string name="widget_hub_recent">حال ہی میں چلائے گئے</string>
     <string name="widget_hub_liked">پسندیدہ گانے</string>
     <string name="widget_hub_for_you">آپ کے لیے ریڈیو</string>
-    <string name="widget_hub_search_hint">گانے، فنکار، البمز</string>
-    <string name="widget_hub_recent_search">حالیہ تلاش</string>
     <string name="widget_hub_shuffle_liked">پسندیدہ گانے بے ترتیب چلائیں</string>
     <string name="widget_hub_shuffle_liked_hint">آپ کے تمام پسندیدہ گانے، بے ترتیب</string>
     <string name="widget_hub_artist_radio">%1$s ریڈیو</string>
     <string name="widget_hub_radio_from">%1$s سے شروع</string>
     <string name="widget_hub_empty_home">آپ کے چلائے گانے یہاں دکھائی دیں گے</string>
     <string name="widget_hub_empty_library">آپ کے پسندیدہ گانے یہاں دکھائی دیں گے</string>
-    <string name="widget_hub_empty_search">آپ کی تلاشیں یہاں دکھائی دیں گی</string>
 </resources>

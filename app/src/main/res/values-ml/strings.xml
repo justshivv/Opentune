@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">പോക്കറ്റ് പ്ലെയർ</string>
     <string name="widget_pocket_description">സ്ക്രീനും വട്ടത്തിലുള്ള കൺട്രോൾ പാഡുമുള്ള ചെറിയ പ്ലെയർ</string>
     <string name="widget_hub_label">മ്യൂസിക് ഹബ്</string>
-    <string name="widget_hub_description">അടുത്തിടെ പ്ലേ ചെയ്തവ, തിരയൽ, ലൈബ്രറി, റേഡിയോ, പ്ലേ ചെയ്യുന്ന പാട്ട് സഹിതം</string>
+    <string name="widget_hub_description">അടുത്തിടെ പ്ലേ ചെയ്തവ, ലൈബ്രറി, റേഡിയോ, പ്ലേ ചെയ്യുന്ന പാട്ട് സഹിതം</string>
     <string name="widget_hub_home">ഹോം</string>
-    <string name="widget_hub_search">തിരയുക</string>
     <string name="widget_hub_library">ലൈബ്രറി</string>
     <string name="widget_hub_radio">റേഡിയോ</string>
     <string name="widget_hub_recent">അടുത്തിടെ പ്ലേ ചെയ്തവ</string>
     <string name="widget_hub_liked">ഇഷ്ടപ്പെട്ട പാട്ടുകൾ</string>
     <string name="widget_hub_for_you">നിങ്ങൾക്കുള്ള റേഡിയോ</string>
-    <string name="widget_hub_search_hint">പാട്ടുകൾ, കലാകാരന്മാർ, ആൽബങ്ങൾ</string>
-    <string name="widget_hub_recent_search">സമീപകാല തിരയൽ</string>
     <string name="widget_hub_shuffle_liked">ഇഷ്ടപ്പെട്ട പാട്ടുകൾ ഷഫിൾ ചെയ്യുക</string>
     <string name="widget_hub_shuffle_liked_hint">നിങ്ങൾക്ക് ഇഷ്ടപ്പെട്ട എല്ലാ പാട്ടുകളും, ക്രമമില്ലാതെ</string>
     <string name="widget_hub_artist_radio">%1$s റേഡിയോ</string>
     <string name="widget_hub_radio_from">%1$s മുതൽ തുടങ്ങുന്നു</string>
     <string name="widget_hub_empty_home">നിങ്ങൾ പ്ലേ ചെയ്യുന്ന പാട്ടുകൾ ഇവിടെ കാണിക്കും</string>
     <string name="widget_hub_empty_library">നിങ്ങൾക്ക് ഇഷ്ടപ്പെട്ട പാട്ടുകൾ ഇവിടെ കാണിക്കും</string>
-    <string name="widget_hub_empty_search">നിങ്ങളുടെ തിരയലുകൾ ഇവിടെ കാണിക്കും</string>
 </resources>

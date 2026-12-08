@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Πλέιερ τσέπης</string>
     <string name="widget_pocket_description">Ένα μικρό πλέιερ με οθόνη και στρογγυλό χειριστήριο</string>
     <string name="widget_hub_label">Μουσικό κέντρο</string>
-    <string name="widget_hub_description">Πρόσφατα, αναζήτηση, η βιβλιοθήκη σου και ραδιόφωνο, με το τραγούδι που παίζει</string>
+    <string name="widget_hub_description">Πρόσφατα, η βιβλιοθήκη σου και ραδιόφωνο, με το τραγούδι που παίζει</string>
     <string name="widget_hub_home">Αρχική</string>
-    <string name="widget_hub_search">Αναζήτηση</string>
     <string name="widget_hub_library">Βιβλιοθήκη</string>
     <string name="widget_hub_radio">Ραδιόφωνο</string>
     <string name="widget_hub_recent">Παίχτηκαν πρόσφατα</string>
     <string name="widget_hub_liked">Αγαπημένα τραγούδια</string>
     <string name="widget_hub_for_you">Ραδιόφωνο για σένα</string>
-    <string name="widget_hub_search_hint">Τραγούδια, καλλιτέχνες, άλμπουμ</string>
-    <string name="widget_hub_recent_search">Πρόσφατη αναζήτηση</string>
     <string name="widget_hub_shuffle_liked">Τυχαία αγαπημένα</string>
     <string name="widget_hub_shuffle_liked_hint">Όλα τα αγαπημένα σου τραγούδια, σε τυχαία σειρά</string>
     <string name="widget_hub_artist_radio">Ραδιόφωνο %1$s</string>
     <string name="widget_hub_radio_from">Ξεκινά με %1$s</string>
     <string name="widget_hub_empty_home">Τα τραγούδια που παίζεις θα εμφανίζονται εδώ</string>
     <string name="widget_hub_empty_library">Τα τραγούδια που σου αρέσουν θα εμφανίζονται εδώ</string>
-    <string name="widget_hub_empty_search">Οι αναζητήσεις σου θα εμφανίζονται εδώ</string>
 </resources>

@@ -1,13 +1,11 @@
 package com.opentune.widget
 
 import android.app.PendingIntent
-import android.app.SearchManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.provider.MediaStore
 import android.util.LruCache
 import android.view.KeyEvent
 import android.view.View
@@ -18,20 +16,14 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
-import com.opentune.MainActivity
 import com.opentune.R
-import com.opentune.data.MusicRepository
 import com.opentune.data.history.History
 import com.opentune.data.library.LibraryStore
-import com.opentune.data.model.SearchFilter
-import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
 import com.opentune.data.model.artworkAt
-import com.opentune.data.settings.AppSettings
 import com.opentune.data.subsonic.Subsonic
 import com.opentune.playback.PlaySongs
 import com.opentune.playback.PlaybackService
-import com.opentune.ui.Links
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -43,14 +35,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * The hub: four tabs (Home, Search, Library, Radio) of things to play, the song playing with
- * the heart, play and next, and the tab bar. A tab is a tap away and remembered. A row plays at
- * once, straight from the widget: the player service is started with the songs, and no screen
- * of the app opens. Only the search box and the open button open the app (a widget can't be
- * typed into).
+ * The hub: three tabs (Home, Library, Radio) of things to play, the song playing with the
+ * heart, play and next, and the tab bar. A tab is a tap away and remembered. A row plays at once,
+ * straight from the widget: the player service is started with the songs, and no screen of the
+ * app opens. Only the open button in the corner opens the app.
  */
 class HubWidget : NowPlayingWidget() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -66,11 +56,11 @@ internal object HubWidgets {
     const val ACTION_TAB = "com.opentune.widget.HUB_TAB"
     const val EXTRA_TAB = "tab"
     private const val PREFS = "widget"
-    private const val TAB_KEY = "hub-tab"
+    /** The tab shown, by name, so a tab added or taken away doesn't move it to another. */
+    private const val TAB_KEY = "hub-tab-name"
 
     enum class Tab(val label: Int, val heading: Int) {
         HOME(R.string.widget_hub_home, R.string.widget_hub_recent),
-        SEARCH(R.string.widget_hub_search, R.string.widget_hub_search),
         LIBRARY(R.string.widget_hub_library, R.string.widget_hub_liked),
         RADIO(R.string.widget_hub_radio, R.string.widget_hub_for_you),
     }
@@ -84,8 +74,6 @@ internal object HubWidgets {
         data class Songs(val songs: List<Song>) : Tap
         /** Plays the liked songs in a random order, without opening the app. */
         data object ShuffleLiked : Tap
-        /** Opens the app for it: a search not looked up yet. */
-        data class App(val intent: Intent) : Tap
     }
 
     private val ROWS = listOf(
@@ -98,7 +86,6 @@ internal object HubWidgets {
         Triple(R.id.widget_tab_0, R.id.widget_tab_0_icon, R.id.widget_tab_0_label),
         Triple(R.id.widget_tab_1, R.id.widget_tab_1_icon, R.id.widget_tab_1_label),
         Triple(R.id.widget_tab_2, R.id.widget_tab_2_icon, R.id.widget_tab_2_label),
-        Triple(R.id.widget_tab_3, R.id.widget_tab_3_icon, R.id.widget_tab_3_label),
     )
 
     private class Ids(val row: Int, val cover: Int, val title: Int, val subtitle: Int)
@@ -109,26 +96,16 @@ internal object HubWidgets {
     private var loading: Job? = null
     private var watching = false
     private var accent: Pair<Bitmap?, Int>? = null
-    /** Each recent search's best match, looked up ahead so a tap plays it at once. */
-    private val tops = LruCache<String, Song>(16)
-    private val topMisses = HashSet<String>()
-    private var lookingUp: Job? = null
-    /** Off in tests, which have no network. */
-    internal var lookUpSearches = true
-
-    /** Keeps [song] as [query]'s best match. */
-    internal fun rememberTop(query: String, song: Song) {
-        tops.put(query.lowercase(), song)
-    }
-
     private fun ids(context: Context, manager: AppWidgetManager) = manager.getAppWidgetIds(ComponentName(context, HubWidget::class.java))
 
-    fun tab(context: Context): Tab =
-        Tab.entries.getOrElse(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(TAB_KEY, 0)) { Tab.HOME }
+    fun tab(context: Context): Tab {
+        val name = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(TAB_KEY, null)
+        return Tab.entries.firstOrNull { it.name == name } ?: Tab.HOME
+    }
 
     /** Switches every hub to [index]'s tab. */
     fun select(context: Context, index: Int) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putInt(TAB_KEY, index.coerceIn(0, Tab.entries.size - 1)) }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(TAB_KEY, Tab.entries[index.coerceIn(0, Tab.entries.size - 1)].name) }
         val state = NowPlayingWidget.current(context)
         val manager = AppWidgetManager.getInstance(context) ?: return
         render(context, manager, state, NowPlayingWidget.coverFor(context, state), state.videoId == null, null)
@@ -148,7 +125,6 @@ internal object HubWidgets {
             manager.updateAppWidget(id, views(context, tab, rows, state, cover, empty, w, h))
         }
         fetchCovers(context.applicationContext, rows)
-        lookUp(context.applicationContext)
     }
 
     private fun views(context: Context, tab: Tab, rows: List<Row>, state: NowPlayingWidget.State, cover: Bitmap?, empty: Boolean, wDp: Int, hDp: Int): RemoteViews {
@@ -161,13 +137,9 @@ internal object HubWidgets {
         // Only the button in the corner opens the app; a tap anywhere else does what it shows.
         views.setOnClickPendingIntent(R.id.widget_open, NowPlayingWidget.openApp(context))
 
-        // Search: the box, then recent searches under it.
-        views.setViewVisibility(R.id.widget_hub_search, if (tab == Tab.SEARCH) View.VISIBLE else View.GONE)
-        views.setOnClickPendingIntent(R.id.widget_hub_search, activity(context, 290, Intent(Links.ACTION_SEARCH)))
-        val room = if (tab == Tab.SEARCH) ROWS.size - 1 else ROWS.size
         ROWS.forEachIndexed { i, ids ->
-            val row = rows.getOrNull(i)?.takeIf { i < room }
-            views.setViewVisibility(ids.row, if (row != null) View.VISIBLE else if (i < room) View.INVISIBLE else View.GONE)
+            val row = rows.getOrNull(i)
+            views.setViewVisibility(ids.row, if (row != null) View.VISIBLE else View.INVISIBLE)
             row ?: return@forEachIndexed
             views.setTextViewText(ids.title, row.title)
             views.setTextViewText(ids.subtitle, row.subtitle)
@@ -187,7 +159,6 @@ internal object HubWidgets {
         }
         views.setViewVisibility(R.id.widget_hub_empty, if (rows.isEmpty()) View.VISIBLE else View.GONE)
         views.setTextViewText(R.id.widget_hub_empty, context.getString(when (tab) {
-            Tab.SEARCH -> R.string.widget_hub_empty_search
             Tab.LIBRARY -> R.string.widget_hub_empty_library
             else -> R.string.widget_hub_empty_home
         }))
@@ -229,18 +200,6 @@ internal object HubWidgets {
         Tab.HOME -> History.recents(History.records.value, ROWS.size).map {
             Row(it.title, it.artist, it.thumbnailUrl, null, Tap.Songs(listOf(it)))
         }
-        // A search looked up shows its best match and plays it; one not looked up yet (offline,
-        // or just searched) opens the app to play it.
-        Tab.SEARCH -> AppSettings.recentSearches.value.filter { it.isNotBlank() }.take(ROWS.size - 1).map { query ->
-            val top = tops.get(query.lowercase())
-            if (top != null) {
-                Row(query, listOf(top.title, top.artist).filter { it.isNotBlank() }.joinToString(" · "), top.thumbnailUrl,
-                    R.drawable.symbol_history_rounded, Tap.Songs(listOf(top)))
-            } else {
-                Row(query, context.getString(R.string.widget_hub_recent_search), null, R.drawable.symbol_history_rounded,
-                    Tap.App(Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).putExtra(SearchManager.QUERY, query)))
-            }
-        }
         Tab.LIBRARY -> {
             val liked = LibraryStore.liked.value
             if (liked.isEmpty()) emptyList()
@@ -260,7 +219,6 @@ internal object HubWidgets {
      * key does: playing them is what keeps it in the foreground, and no screen of the app opens.
      */
     internal fun pendingFor(context: Context, code: Int, tap: Tap): PendingIntent = when (tap) {
-        is Tap.App -> activity(context, code, tap.intent)
         is Tap.ShuffleLiked -> service(context, code, playIntent(context).putExtra(PlaySongs.EXTRA_LIST, PlaySongs.LIST_LIKED))
         is Tap.Songs -> service(context, code, playIntent(context).apply {
             putExtra(PlaySongs.EXTRA_IDS, tap.songs.map { it.videoId }.toTypedArray())
@@ -274,33 +232,6 @@ internal object HubWidgets {
 
     private fun service(context: Context, code: Int, intent: Intent): PendingIntent =
         PendingIntent.getForegroundService(context, code, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-
-    /** Looks up the best match of each recent search not known yet, then shows them. */
-    private fun lookUp(context: Context) {
-        if (!lookUpSearches || lookingUp?.isActive == true) return
-        val wanted = AppSettings.recentSearches.value.filter { it.isNotBlank() }.take(ROWS.size - 1)
-            .filter { tops.get(it.lowercase()) == null && it.lowercase() !in topMisses }
-        if (wanted.isEmpty()) return
-        lookingUp = scope.launch {
-            var found = false
-            for (query in wanted) {
-                val top = withTimeoutOrNull(LOOKUP_TIMEOUT_MS) {
-                    runCatching { MusicRepository.search(query, SearchFilter.ALL) }.getOrNull()
-                        ?.firstNotNullOfOrNull { (it as? SearchResult.TopTrack)?.song ?: (it as? SearchResult.Track)?.song }
-                }
-                if (top == null) topMisses += query.lowercase() else {
-                    rememberTop(query, top)
-                    found = true
-                }
-            }
-            if (found) select(context, tab(context).ordinal)
-        }
-    }
-
-    private fun activity(context: Context, code: Int, intent: Intent): PendingIntent = PendingIntent.getActivity(
-        context, code, intent.setClass(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-    )
 
     /** Fetches the covers the rows lack, then shows them. */
     private fun fetchCovers(context: Context, rows: List<Row>) {
@@ -326,13 +257,13 @@ internal object HubWidgets {
         }
     }
 
-    /** Follows history, likes and searches, so the rows stay current while the hub is placed. */
+    /** Follows history and likes, so the rows stay current while the hub is placed. */
     @OptIn(FlowPreview::class)
     private fun watch(context: Context) {
         if (watching) return
         watching = true
         scope.launch {
-            combine(History.records, LibraryStore.liked, AppSettings.recentSearches) { _, _, _ -> }
+            combine(History.records, LibraryStore.liked) { _, _ -> }
                 .drop(1)
                 .debounce(WATCH_DEBOUNCE_MS)
                 .collect {
@@ -346,5 +277,4 @@ internal object HubWidgets {
     private const val FADED = 0x9916181D.toInt()
     private const val ROW_COVER_PX = 144
     private const val WATCH_DEBOUNCE_MS = 1_500L
-    private const val LOOKUP_TIMEOUT_MS = 10_000L
 }

@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">পকেট প্লেয়ার</string>
     <string name="widget_pocket_description">স্ক্রিন ও গোল কন্ট্রোল প্যাডসহ ছোট প্লেয়ার</string>
     <string name="widget_hub_label">মিউজিক হাব</string>
-    <string name="widget_hub_description">সম্প্রতি চালানো, সার্চ, লাইব্রেরি ও রেডিও, চলমান গানসহ</string>
+    <string name="widget_hub_description">সম্প্রতি চালানো, লাইব্রেরি ও রেডিও, চলমান গানসহ</string>
     <string name="widget_hub_home">হোম</string>
-    <string name="widget_hub_search">সার্চ</string>
     <string name="widget_hub_library">লাইব্রেরি</string>
     <string name="widget_hub_radio">রেডিও</string>
     <string name="widget_hub_recent">সম্প্রতি চালানো</string>
     <string name="widget_hub_liked">পছন্দের গান</string>
     <string name="widget_hub_for_you">আপনার জন্য রেডিও</string>
-    <string name="widget_hub_search_hint">গান, শিল্পী, অ্যালবাম</string>
-    <string name="widget_hub_recent_search">সাম্প্রতিক সার্চ</string>
     <string name="widget_hub_shuffle_liked">পছন্দের গান শাফল করুন</string>
     <string name="widget_hub_shuffle_liked_hint">আপনার সব পছন্দের গান, এলোমেলো ক্রমে</string>
     <string name="widget_hub_artist_radio">%1$s রেডিও</string>
     <string name="widget_hub_radio_from">%1$s দিয়ে শুরু</string>
     <string name="widget_hub_empty_home">আপনার চালানো গান এখানে দেখাবে</string>
     <string name="widget_hub_empty_library">আপনার পছন্দের গান এখানে দেখাবে</string>
-    <string name="widget_hub_empty_search">আপনার সার্চ এখানে দেখাবে</string>
 </resources>

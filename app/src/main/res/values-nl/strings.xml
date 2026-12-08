@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Zakspeler</string>
     <string name="widget_pocket_description">Een kleine speler met een scherm en een rond bedieningspaneel</string>
     <string name="widget_hub_label">Muziekhub</string>
-    <string name="widget_hub_description">Onlangs afgespeeld, zoeken, je bibliotheek en radio, met het nummer dat speelt</string>
+    <string name="widget_hub_description">Onlangs afgespeeld, je bibliotheek en radio, met het nummer dat speelt</string>
     <string name="widget_hub_home">Home</string>
-    <string name="widget_hub_search">Zoeken</string>
     <string name="widget_hub_library">Bibliotheek</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Onlangs afgespeeld</string>
     <string name="widget_hub_liked">Leuke nummers</string>
     <string name="widget_hub_for_you">Radio voor jou</string>
-    <string name="widget_hub_search_hint">Nummers, artiesten, albums</string>
-    <string name="widget_hub_recent_search">Recente zoekopdracht</string>
     <string name="widget_hub_shuffle_liked">Leuke nummers shufflen</string>
     <string name="widget_hub_shuffle_liked_hint">Al je leuke nummers, in willekeurige volgorde</string>
     <string name="widget_hub_artist_radio">%1$s-radio</string>
     <string name="widget_hub_radio_from">Begint met %1$s</string>
     <string name="widget_hub_empty_home">Nummers die je afspeelt verschijnen hier</string>
     <string name="widget_hub_empty_library">Nummers die je leuk vindt verschijnen hier</string>
-    <string name="widget_hub_empty_search">Je zoekopdrachten verschijnen hier</string>
 </resources>

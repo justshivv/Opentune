@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">مشغل الجيب</string>
     <string name="widget_pocket_description">مشغل صغير بشاشة ولوحة تحكم دائرية</string>
     <string name="widget_hub_label">مركز الموسيقى</string>
-    <string name="widget_hub_description">ما شُغّل مؤخرًا والبحث ومكتبتك والراديو، مع الأغنية الحالية</string>
+    <string name="widget_hub_description">ما شُغّل مؤخرًا ومكتبتك والراديو، مع الأغنية الحالية</string>
     <string name="widget_hub_home">الرئيسية</string>
-    <string name="widget_hub_search">بحث</string>
     <string name="widget_hub_library">المكتبة</string>
     <string name="widget_hub_radio">راديو</string>
     <string name="widget_hub_recent">شُغّل مؤخرًا</string>
     <string name="widget_hub_liked">الأغاني التي أعجبتك</string>
     <string name="widget_hub_for_you">راديو لك</string>
-    <string name="widget_hub_search_hint">أغانٍ، فنانون، ألبومات</string>
-    <string name="widget_hub_recent_search">بحث حديث</string>
     <string name="widget_hub_shuffle_liked">تشغيل عشوائي للأغاني التي أعجبتك</string>
     <string name="widget_hub_shuffle_liked_hint">كل الأغاني التي أعجبتك بترتيب عشوائي</string>
     <string name="widget_hub_artist_radio">راديو %1$s</string>
     <string name="widget_hub_radio_from">يبدأ بـ %1$s</string>
     <string name="widget_hub_empty_home">ستظهر هنا الأغاني التي تشغّلها</string>
     <string name="widget_hub_empty_library">ستظهر هنا الأغاني التي تعجبك</string>
-    <string name="widget_hub_empty_search">ستظهر عمليات بحثك هنا</string>
 </resources>

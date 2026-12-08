@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Kapesní přehrávač</string>
     <string name="widget_pocket_description">Malý přehrávač s displejem a kulatým ovladačem</string>
     <string name="widget_hub_label">Hudební centrum</string>
-    <string name="widget_hub_description">Nedávno přehrávané, hledání, knihovna a rádio, s hrající skladbou</string>
+    <string name="widget_hub_description">Nedávno přehrávané, knihovna a rádio, s hrající skladbou</string>
     <string name="widget_hub_home">Domů</string>
-    <string name="widget_hub_search">Hledat</string>
     <string name="widget_hub_library">Knihovna</string>
     <string name="widget_hub_radio">Rádio</string>
     <string name="widget_hub_recent">Nedávno přehrávané</string>
     <string name="widget_hub_liked">Oblíbené skladby</string>
     <string name="widget_hub_for_you">Rádio pro vás</string>
-    <string name="widget_hub_search_hint">Skladby, interpreti, alba</string>
-    <string name="widget_hub_recent_search">Nedávné hledání</string>
     <string name="widget_hub_shuffle_liked">Náhodně oblíbené skladby</string>
     <string name="widget_hub_shuffle_liked_hint">Všechny oblíbené skladby v náhodném pořadí</string>
     <string name="widget_hub_artist_radio">Rádio: %1$s</string>
     <string name="widget_hub_radio_from">Začíná skladbou %1$s</string>
     <string name="widget_hub_empty_home">Zde se objeví skladby, které přehrajete</string>
     <string name="widget_hub_empty_library">Zde se objeví skladby, které se vám líbí</string>
-    <string name="widget_hub_empty_search">Zde se objeví vaše hledání</string>
 </resources>

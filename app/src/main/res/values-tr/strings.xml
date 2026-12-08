@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Cep çalar</string>
     <string name="widget_pocket_description">Ekranlı ve yuvarlak kontrol tuşlu küçük bir çalar</string>
     <string name="widget_hub_label">Müzik merkezi</string>
-    <string name="widget_hub_description">Son çalınanlar, arama, kitaplığın ve radyo, çalan şarkıyla</string>
+    <string name="widget_hub_description">Son çalınanlar, kitaplığın ve radyo, çalan şarkıyla</string>
     <string name="widget_hub_home">Ana sayfa</string>
-    <string name="widget_hub_search">Ara</string>
     <string name="widget_hub_library">Kitaplık</string>
     <string name="widget_hub_radio">Radyo</string>
     <string name="widget_hub_recent">Son çalınanlar</string>
     <string name="widget_hub_liked">Beğenilen şarkılar</string>
     <string name="widget_hub_for_you">Sana özel radyo</string>
-    <string name="widget_hub_search_hint">Şarkılar, sanatçılar, albümler</string>
-    <string name="widget_hub_recent_search">Son arama</string>
     <string name="widget_hub_shuffle_liked">Beğenilenleri karıştır</string>
     <string name="widget_hub_shuffle_liked_hint">Beğendiğin tüm şarkılar, rastgele sırayla</string>
     <string name="widget_hub_artist_radio">%1$s radyosu</string>
     <string name="widget_hub_radio_from">%1$s ile başlar</string>
     <string name="widget_hub_empty_home">Çaldığın şarkılar burada görünür</string>
     <string name="widget_hub_empty_library">Beğendiğin şarkılar burada görünür</string>
-    <string name="widget_hub_empty_search">Aramaların burada görünür</string>
 </resources>

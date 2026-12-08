@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">포켓 플레이어</string>
     <string name="widget_pocket_description">화면과 원형 컨트롤 패드가 있는 작은 플레이어</string>
     <string name="widget_hub_label">뮤직 허브</string>
-    <string name="widget_hub_description">최근 재생, 검색, 보관함, 라디오와 재생 중인 곡</string>
+    <string name="widget_hub_description">최근 재생, 보관함, 라디오와 재생 중인 곡</string>
     <string name="widget_hub_home">홈</string>
-    <string name="widget_hub_search">검색</string>
     <string name="widget_hub_library">보관함</string>
     <string name="widget_hub_radio">라디오</string>
     <string name="widget_hub_recent">최근 재생</string>
     <string name="widget_hub_liked">좋아요 표시한 곡</string>
     <string name="widget_hub_for_you">나를 위한 라디오</string>
-    <string name="widget_hub_search_hint">노래, 아티스트, 앨범</string>
-    <string name="widget_hub_recent_search">최근 검색</string>
     <string name="widget_hub_shuffle_liked">좋아요 표시한 곡 셔플</string>
     <string name="widget_hub_shuffle_liked_hint">좋아요 표시한 모든 곡을 무작위 순서로</string>
     <string name="widget_hub_artist_radio">%1$s 라디오</string>
     <string name="widget_hub_radio_from">%1$s(으)로 시작</string>
     <string name="widget_hub_empty_home">재생한 곡이 여기에 표시됩니다</string>
     <string name="widget_hub_empty_library">좋아요 표시한 곡이 여기에 표시됩니다</string>
-    <string name="widget_hub_empty_search">검색 기록이 여기에 표시됩니다</string>
 </resources>

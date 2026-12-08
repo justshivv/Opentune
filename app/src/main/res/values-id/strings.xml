@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Pemutar saku</string>
     <string name="widget_pocket_description">Pemutar kecil dengan layar dan tombol bundar</string>
     <string name="widget_hub_label">Pusat musik</string>
-    <string name="widget_hub_description">Baru diputar, pencarian, koleksi, dan radio, dengan lagu yang diputar</string>
+    <string name="widget_hub_description">Baru diputar, koleksi, dan radio, dengan lagu yang diputar</string>
     <string name="widget_hub_home">Beranda</string>
-    <string name="widget_hub_search">Cari</string>
     <string name="widget_hub_library">Koleksi</string>
     <string name="widget_hub_radio">Radio</string>
     <string name="widget_hub_recent">Baru diputar</string>
     <string name="widget_hub_liked">Lagu yang disukai</string>
     <string name="widget_hub_for_you">Radio untukmu</string>
-    <string name="widget_hub_search_hint">Lagu, artis, album</string>
-    <string name="widget_hub_recent_search">Pencarian terbaru</string>
     <string name="widget_hub_shuffle_liked">Acak lagu yang disukai</string>
     <string name="widget_hub_shuffle_liked_hint">Semua lagu yang kamu sukai, dalam urutan acak</string>
     <string name="widget_hub_artist_radio">Radio %1$s</string>
     <string name="widget_hub_radio_from">Dimulai dengan %1$s</string>
     <string name="widget_hub_empty_home">Lagu yang kamu putar akan muncul di sini</string>
     <string name="widget_hub_empty_library">Lagu yang kamu sukai akan muncul di sini</string>
-    <string name="widget_hub_empty_search">Pencarianmu akan muncul di sini</string>
 </resources>

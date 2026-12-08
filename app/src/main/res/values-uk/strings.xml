@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Кишеньковий плеєр</string>
     <string name="widget_pocket_description">Маленький плеєр з екраном і круглою панеллю кнопок</string>
     <string name="widget_hub_label">Музичний центр</string>
-    <string name="widget_hub_description">Нещодавно прослухане, пошук, бібліотека і радіо, з поточною піснею</string>
+    <string name="widget_hub_description">Нещодавно прослухане, бібліотека і радіо, з поточною піснею</string>
     <string name="widget_hub_home">Головна</string>
-    <string name="widget_hub_search">Пошук</string>
     <string name="widget_hub_library">Бібліотека</string>
     <string name="widget_hub_radio">Радіо</string>
     <string name="widget_hub_recent">Нещодавно прослухане</string>
     <string name="widget_hub_liked">Вподобані</string>
     <string name="widget_hub_for_you">Радіо для вас</string>
-    <string name="widget_hub_search_hint">Пісні, виконавці, альбоми</string>
-    <string name="widget_hub_recent_search">Нещодавній пошук</string>
     <string name="widget_hub_shuffle_liked">Перемішати вподобані</string>
     <string name="widget_hub_shuffle_liked_hint">Усі вподобані пісні у випадковому порядку</string>
     <string name="widget_hub_artist_radio">Радіо: %1$s</string>
     <string name="widget_hub_radio_from">Починається з «%1$s»</string>
     <string name="widget_hub_empty_home">Тут з\'являться пісні, які ви слухаєте</string>
     <string name="widget_hub_empty_library">Тут з\'являться пісні, які вам подобаються</string>
-    <string name="widget_hub_empty_search">Тут з\'являться ваші запити</string>
 </resources>

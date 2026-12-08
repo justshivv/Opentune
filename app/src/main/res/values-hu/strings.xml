@@ -25,21 +25,17 @@
     <string name="widget_pocket_label">Zseblejátszó</string>
     <string name="widget_pocket_description">Kis lejátszó kijelzővel és kerek vezérlővel</string>
     <string name="widget_hub_label">Zenei központ</string>
-    <string name="widget_hub_description">Nemrég játszott, keresés, könyvtár és rádió, a szóló dallal</string>
+    <string name="widget_hub_description">Nemrég játszott, könyvtár és rádió, a szóló dallal</string>
     <string name="widget_hub_home">Kezdőlap</string>
-    <string name="widget_hub_search">Keresés</string>
     <string name="widget_hub_library">Könyvtár</string>
     <string name="widget_hub_radio">Rádió</string>
     <string name="widget_hub_recent">Nemrég játszott</string>
     <string name="widget_hub_liked">Kedvelt dalok</string>
     <string name="widget_hub_for_you">Rádió neked</string>
-    <string name="widget_hub_search_hint">Dalok, előadók, albumok</string>
-    <string name="widget_hub_recent_search">Legutóbbi keresés</string>
     <string name="widget_hub_shuffle_liked">Kedvelt dalok keverése</string>
     <string name="widget_hub_shuffle_liked_hint">Az összes kedvelt dalod véletlen sorrendben</string>
     <string name="widget_hub_artist_radio">%1$s rádió</string>
     <string name="widget_hub_radio_from">Kezdés: %1$s</string>
     <string name="widget_hub_empty_home">A lejátszott dalok itt jelennek meg</string>
     <string name="widget_hub_empty_library">A kedvelt dalok itt jelennek meg</string>
-    <string name="widget_hub_empty_search">A kereséseid itt jelennek meg</string>
 </resources>
