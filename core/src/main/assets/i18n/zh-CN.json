@@ -4457,5 +4457,7 @@
 "Playing": "正在播放",
 "The TV didn't pair. Make a fresh code on it and scan that.": "电视未配对。请在电视上生成新的二维码并扫描。",
 "This TV will be signed in to its YouTube Music account too.": "这台电视也会登录该手机的 YouTube Music 账号。",
-"this phone": "这部手机"
+"this phone": "这部手机",
+"Search songs…": "搜索歌曲…",
+"Type a song name and press Enter": "输入歌曲名称并按 Enter"
 }
