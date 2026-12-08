@@ -1,0 +1,120 @@
+# Ships the next version when the Discord server reaches its member goal.
+#
+# Every hour it reads the server's member count from the public invite (no
+# token needed). Once the count reaches GOAL it bumps app/build.gradle.kts on
+# main to VERSION, starts the Release workflow, and turns itself off.
+#
+# Release notes are picked up the usual way if they are on main by then:
+# docs/releases/<VERSION>.md for the GitHub release, and the fastlane
+# changelog for the new versionCode. Without the first, GitHub writes notes.
+name: Discord milestone release
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: discord-milestone
+  cancel-in-progress: false
+
+env:
+  INVITE: aqGA9ekG2H
+  GOAL: 1000
+  VERSION: 1.2.0
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Member count
+        id: count
+        run: |
+          set -euo pipefail
+          if ! body="$(curl -fsS --retry 3 --max-time 20 "https://discord.com/api/v10/invites/$INVITE?with_counts=true")"; then
+            echo "::warning::Could not read the invite. Is discord.gg/$INVITE still valid?"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          members="$(jq -r '.approximate_member_count // empty' <<< "$body")"
+          if [ -z "$members" ]; then
+            echo "::warning::The invite answered without a member count."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$members of $GOAL members."
+          echo "### $members of $GOAL members" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$members" -ge "$GOAL" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Already released or running?
+        id: state
+        if: steps.count.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" > /dev/null 2>&1; then
+            echo "v$VERSION is already released."
+            echo "released=true" >> "$GITHUB_OUTPUT"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          running=0
+          for status in queued in_progress; do
+            n="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?event=workflow_dispatch&status=$status" --jq '.total_count')"
+            running=$((running + n))
+          done
+          if [ "$running" -gt 0 ]; then
+            echo "A Release run started here is still going."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.state.outputs.go == 'true'
+        with:
+          ref: main
+
+      - name: Bump to ${{ env.VERSION }}
+        if: steps.state.outputs.go == 'true'
+        run: |
+          set -euo pipefail
+          file=app/build.gradle.kts
+          current="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' "$file" | head -n 1)"
+          if [ "$current" = "$VERSION" ]; then
+            echo "main is already at $VERSION."
+            exit 0
+          fi
+          code="$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' "$file" | head -n 1)"
+          sed -i "s/versionCode = $code/versionCode = $((code + 1))/; s/versionName = \"$current\"/versionName = \"$VERSION\"/" "$file"
+          git diff --stat
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release OpenTune $VERSION: the Discord server reached $GOAL members"
+          git push origin HEAD:main
+
+      # A push made with this workflow's token starts no other workflow, so
+      # the release is started directly, on the bump commit.
+      - name: Start the release
+        if: steps.state.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run release.yml --ref main
+          echo "Release of v$VERSION started." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Turn this check off
+        if: steps.state.outputs.go == 'true' || steps.state.outputs.released == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable discord-milestone.yml
