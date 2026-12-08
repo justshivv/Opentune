@@ -153,13 +153,13 @@ internal object StyledWidgets {
     }
 
     /**
-     * Whether the home screen's wallpaper is light (Android says so without any permission), so
+     * Whether the home screen's wallpaper is light (Android 12 and later say so without any permission), so
      * the Glass widget dims its pane enough for white text. Asked at most once a minute.
      */
     private fun lightWallpaper(context: Context): Boolean {
         val now = SystemClock.elapsedRealtime()
         wallpaperLight?.let { (at, light) -> if (now - at < 60_000) return light }
-        val light = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1 && runCatching {
+        val light = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && runCatching {
             val colors = android.app.WallpaperManager.getInstance(context).getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
             colors != null && colors.colorHints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
         }.getOrDefault(false)
