@@ -455,11 +455,18 @@ data class PlaybackSettings(
     val normalizeOnSpeaker: Boolean = false,
     /** Where normalization sets songs: below, at or above YouTube's reference level. */
     val volumeLevel: VolumeLevel = VolumeLevel.LOUD,
+    /** Off by default, and saved under a new name so it goes off once for everyone. */
+    @SerialName("skipSilenceOff")
     val skipSilence: Boolean = false,
     /** Mid/side stereo widening. */
     val spatialAudio: Boolean = false,
     /** The "Clarity" tone curve in the app's DSP. */
     val clarity: Boolean = false,
+    /**
+     * When the queue runs out, recommended songs keep coming. On, and saved under a new name so
+     * it comes on once for everyone who had turned it off.
+     */
+    @SerialName("autoplayOn")
     val autoplay: Boolean = true,
     /** Autoplay won't add anything already played or queued this session. */
     val noRepeatInSession: Boolean = false,
@@ -579,8 +586,12 @@ data class PlaybackSettings(
     val pauseAtZeroVolume: Boolean = false,
     /** Play again when another app (a Reel, a Short) that took the sound stops (see ResumeAfterOthers). */
     val resumeAfterOtherApps: Boolean = false,
-    /** Skip the non-music parts of music videos, from SponsorBlock. */
-    val sponsorBlock: Boolean = true,
+    /**
+     * Skip the non-music parts of music videos, from SponsorBlock. Off by default, and saved
+     * under a new name so it goes off once for everyone.
+     */
+    @SerialName("skipNonMusicOff")
+    val sponsorBlock: Boolean = false,
     /** SponsorBlock categories to skip, by API name. */
     val sponsorBlockCategories: Set<String> = DEFAULT_SPONSORBLOCK_CATEGORIES,
 )
