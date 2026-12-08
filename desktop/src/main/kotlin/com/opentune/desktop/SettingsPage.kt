@@ -123,7 +123,7 @@ private val Group.keywords: String get() = when (this) {
     Group.ACCOUNTS -> "accounts integrations connect devices handoff phone pair youtube music sign in sign out google discord rich presence application id listen button " +
         "lead with the song last.fm lastfm scrobble scrobbling api key shared secret"
     Group.SERVER -> "your music server subsonic navidrome gonic airsonic address user password connect disconnect"
-    Group.ABOUT -> "about version updates check for updates saved sign-ins keyring vault usage source code github community discord " +
+    Group.ABOUT -> "about version updates check for updates download install release saved sign-ins keyring vault usage source code github community discord " +
         "android phone tv web player build an add-on website donate privacy policy"
 }
 
@@ -156,6 +156,11 @@ internal fun SettingsPage(start: String? = null, startQuery: String = "") {
     val toAccounts by ChromeSettingsJump.accounts.collectAsState()
     androidx.compose.runtime.LaunchedEffect(toAccounts) {
         if (toAccounts) { ChromeSettingsJump.accounts.value = false; query = ""; picked = Group.ACCOUNTS.name }
+    }
+    // Asked for from the update banner: the About pane.
+    val toAbout by ChromeSettingsJump.about.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(toAbout) {
+        if (toAbout) { ChromeSettingsJump.about.value = false; query = ""; picked = Group.ABOUT.name }
     }
     val pick: (Group) -> Unit = { picked = it.name; query = "" }
     val pane = @Composable { modifier: Modifier, gutter: androidx.compose.ui.unit.Dp, padTop: androidx.compose.ui.unit.Dp ->

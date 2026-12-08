@@ -40,24 +40,34 @@ internal object Logging {
 }
 
 /**
- * Whether a newer OpenTune is out. Read from where GitHub's "latest release"
- * page redirects to, which carries the version in its address and, unlike
- * GitHub's API, has no hourly limit. Nothing is downloaded or installed: a
- * newer one shows a banner with a link to its release page.
+ * Whether a newer OpenTune is out, from GitHub's API for the latest release: its version, notes
+ * and files. When the API says no (it allows 60 requests an hour from one address), the version
+ * is read from where the "latest release" page redirects to, which has no such limit, and the
+ * files' addresses are built from the names every release uses. Checked at start, at most every
+ * six hours, and from Settings → About; a newer one shows a banner. Nothing is downloaded until
+ * the listener asks (UpdateInstaller).
  */
 internal object Updates {
+    const val LATEST_API = "https://api.github.com/repos/justshivv/Opentune/releases/latest"
     const val LATEST_PAGE = "https://github.com/justshivv/Opentune/releases/latest"
-    private const val EVERY_MS = 12L * 60 * 60 * 1000
+    private const val EVERY_MS = 6L * 60 * 60 * 1000
     private val TAG = Regex("""/releases/tag/v?([0-9][0-9A-Za-z.\-]*)$""")
 
-    data class Found(val version: String, val page: String)
+    /** A newer release: its version without the "v", its tag, page, a line of its notes and its files. */
+    data class Found(
+        val version: String,
+        val tag: String,
+        val page: String,
+        val notes: String = "",
+        val assets: List<UpdateFiles.Asset> = UpdateFiles.expectedAssets(tag),
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs by lazy { appContext.getSharedPreferences("updates", 0) }
     private val client by lazy { Http.client.newBuilder().followRedirects(false).followSslRedirects(false).callTimeout(10, TimeUnit.SECONDS).build() }
 
     private val _enabled = MutableStateFlow(true)
-    /** Settings → About → Check for updates. */
+    /** Settings → About → Check automatically. */
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
     private val _found = MutableStateFlow<Found?>(null)
@@ -71,6 +81,10 @@ internal object Updates {
     /** When the last check answered, or 0. */
     val checked: StateFlow<Long> = _checked.asStateFlow()
 
+    private val _failed = MutableStateFlow(false)
+    /** Whether the last check couldn't reach GitHub. */
+    val failed: StateFlow<Boolean> = _failed.asStateFlow()
+
     private val _dismissed = MutableStateFlow<String?>(null)
     /** The version whose banner was closed: not shown again for that one. */
     val dismissed: StateFlow<String?> = _dismissed.asStateFlow()
@@ -79,14 +93,19 @@ internal object Updates {
         _enabled.value = prefs.getBoolean("enabled", true)
         _dismissed.value = prefs.getString("dismissed", null)
         _checked.value = prefs.getLong("checked", 0L)
-        prefs.getString("found", null)?.let { v -> if (newer(v, BuildConfig.VERSION_NAME)) _found.value = Found(v, pageFor(v)) }
+        prefs.getString("found", null)?.let { v ->
+            if (newer(v, BuildConfig.VERSION_NAME)) {
+                val tag = prefs.getString("foundTag", null) ?: "v$v"
+                _found.value = Found(v, tag, pageFor(tag), prefs.getString("foundNotes", null).orEmpty())
+            }
+        }
         if (_enabled.value && System.currentTimeMillis() - _checked.value > EVERY_MS) scope.launch { check() }
     }
 
     fun setEnabled(on: Boolean) {
         _enabled.value = on
         prefs.edit().putBoolean("enabled", on).apply()
-        if (!on) _found.value = null else scope.launch { check() }
+        if (on) scope.launch { check() }
     }
 
     fun dismiss(version: String) {
@@ -96,22 +115,25 @@ internal object Updates {
 
     fun checkNow() { scope.launch { check() } }
 
-    private fun pageFor(version: String) = "https://github.com/justshivv/Opentune/releases/tag/v$version"
+    private fun pageFor(tag: String) = "https://github.com/justshivv/Opentune/releases/tag/$tag"
 
     private suspend fun check() = withContext(Dispatchers.IO) {
         if (_checking.value) return@withContext
         _checking.value = true
         try {
-            val latest = runCatching { latestVersion() }.onFailure { System.err.println("[updates] ${it.message}") }.getOrNull() ?: return@withContext
+            val latest = runCatching { latestRelease() }
+            _failed.value = latest.isFailure
+            latest.onFailure { System.err.println("[updates] ${it.message}"); return@withContext }
+            val release = latest.getOrNull()
             val now = System.currentTimeMillis()
             _checked.value = now
             val edit = prefs.edit().putLong("checked", now)
-            if (newer(latest, BuildConfig.VERSION_NAME)) {
-                _found.value = Found(latest, pageFor(latest))
-                edit.putString("found", latest)
+            if (release != null && newer(release.version, BuildConfig.VERSION_NAME)) {
+                _found.value = release
+                edit.putString("found", release.version).putString("foundTag", release.tag).putString("foundNotes", release.notes)
             } else {
                 _found.value = null
-                edit.remove("found")
+                edit.remove("found").remove("foundTag").remove("foundNotes")
             }
             edit.apply()
         } finally {
@@ -119,11 +141,41 @@ internal object Updates {
         }
     }
 
-    private fun latestVersion(): String {
+    /** The latest release; null when there's none. Throws when GitHub can't be reached. */
+    private fun latestRelease(): Found? {
+        val viaApi = runCatching {
+            client.newCall(Request.Builder().url(LATEST_API).header("Accept", "application/vnd.github+json").build()).execute().use { r ->
+                if (r.code == 404) return null
+                kotlin.check(r.isSuccessful) { "GitHub's API answered ${r.code}" }
+                parseRelease(JSONObject(r.body?.string().orEmpty()))
+            }
+        }
+        viaApi.getOrNull()?.let { return it }
+        System.err.println("[updates] ${viaApi.exceptionOrNull()?.message ?: "No release in the API's answer"}; reading the releases page")
         client.newCall(Request.Builder().url(LATEST_PAGE).head().build()).execute().use { r ->
             val location = r.header("Location") ?: error("No redirect (HTTP ${r.code})")
-            return versionIn(location) ?: error("No version in $location")
+            val version = versionIn(location) ?: error("No version in $location")
+            val tag = location.substringBefore('?').substringAfterLast('/')
+            return Found(version, tag, pageFor(tag))
         }
+    }
+
+    /** A release as GitHub's API gives it; null without a tag. */
+    fun parseRelease(obj: JSONObject): Found? {
+        val tag = obj.optString("tag_name").takeIf { it.isNotBlank() } ?: return null
+        val assets = obj.optJSONArray("assets") ?: JSONArray()
+        return Found(
+            version = tag.removePrefix("v"),
+            tag = tag,
+            page = obj.optString("html_url").takeIf { it.startsWith("https://github.com/") } ?: pageFor(tag),
+            notes = UpdateFiles.shortNotes(obj.optString("body")),
+            assets = (0 until assets.length()).mapNotNull { i ->
+                val a = assets.optJSONObject(i) ?: return@mapNotNull null
+                val name = a.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val url = a.optString("browser_download_url").takeIf { it.startsWith("https://") } ?: return@mapNotNull null
+                UpdateFiles.Asset(name, url, a.optLong("size", 0))
+            },
+        )
     }
 
     /** The version in a release page's address, without its "v". */
@@ -134,7 +186,7 @@ internal object Updates {
      * release later than its own pre-release ("1.2.0" after "1.2.0-beta").
      */
     fun newer(candidate: String, current: String): Boolean {
-        fun parts(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        fun parts(v: String) = v.removePrefix("v").substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
         val a = parts(candidate)
         val b = parts(current)
         for (i in 0 until maxOf(a.size, b.size)) {

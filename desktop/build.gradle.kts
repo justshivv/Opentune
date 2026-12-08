@@ -241,6 +241,12 @@ tasks.named<ProcessResources>("processResources") {
     from(rootProject.file("core/src/main/assets")) {
         include("i18n/*.json")
     }
+    // The public key update checksum lists are signed with (docs/desktop-updates.md), when the
+    // repository has it. Without it the app builds the same and only points to the release page.
+    from(rootProject.file("keys")) {
+        include("desktop-update-ed25519.pem")
+        into("update")
+    }
 }
 
 kotlin {

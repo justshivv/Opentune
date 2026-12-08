@@ -294,4 +294,6 @@ private fun ChromeMenuRow(
  */
 internal object ChromeSettingsJump {
     val accounts = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Asked for from the update banner: the About pane, where updates are. */
+    val about = kotlinx.coroutines.flow.MutableStateFlow(false)
 }

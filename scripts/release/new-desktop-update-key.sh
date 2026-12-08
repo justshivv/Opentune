@@ -7,6 +7,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 umask 077
 openssl genpkey -algorithm ed25519 -out "$work/private.pem"
+mkdir -p keys
 openssl pkey -in "$work/private.pem" -pubout -out keys/desktop-update-ed25519.pem
 echo "Public key written to keys/desktop-update-ed25519.pem; commit it."
 echo

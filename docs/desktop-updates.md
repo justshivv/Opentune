@@ -42,15 +42,19 @@ Apps built with the old key then stop installing updates and point to the releas
 | Windows | runs `…-windows-x64-setup.exe`, then quits | runs `NepTune-<v>-win-<arch>.exe`, then quits |
 | macOS | opens the `.dmg` for the person to drag in | opens the `.dmg` |
 | Linux AppImage | replaces the AppImage it runs from, then restarts | the same |
-| Linux .deb / .rpm | opens the package with the system's installer | opens the `.deb` (installed under `/opt` only) |
+| Linux .deb / .rpm | opens the `.deb` (or `.rpm` without dpkg) with the system's installer | opens the `.deb` (installed under `/opt` only) |
 
 If the AppImage's folder can't be written to, the app shows the checked file in its folder
-instead. NepTune run from an unpacked folder (no installer, no AppImage) only offers the
-release page.
+instead. A copy that wasn't installed from a release (OpenTune run from the source, NepTune run from an
+unpacked folder) only offers the release page. Linux builds are x86_64 only, so other Linux
+machines get the release page too.
 
 ## When it looks
 
-NepTune looks 15 seconds after it starts and then every six hours, unless "Check for
+OpenTune looks when it starts, at most every six hours, and from Settings → About. If
+GitHub's API refuses (it allows 60 requests an hour from one address), it reads the version
+from the release page's redirect and builds the file addresses from the names every release
+uses. NepTune looks 15 seconds after it starts and then every six hours, unless "Check for
 updates automatically" is off in Settings → About. A development run (`pnpm start`) never
 looks by itself. Each look is one request to the GitHub API for the newest release. The
 checksum list and its signature are fetched only when that release is newer.

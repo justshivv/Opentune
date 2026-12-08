@@ -395,8 +395,11 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                 }
 
                 NoticePill(Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp))
-                // A newer release, until it's closed for that version (Updates).
-                UpdateBanner(Modifier.align(Alignment.TopCenter).padding(top = 56.dp))
+                // A newer release, until it's closed for that version (Updates); it opens Settings → About.
+                UpdateBanner(Modifier.align(Alignment.TopCenter).padding(top = 56.dp)) {
+                    ChromeSettingsJump.about.value = true
+                    go(Page(Tab.SETTINGS))
+                }
                 if (helpOpen) ShortcutsDialog { helpOpen = false }
                 CommentsHost()
                 // Where no keyring answered: asked once how to keep sign-ins.
