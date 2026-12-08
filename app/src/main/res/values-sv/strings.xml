@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Låtens omslag på en liten tv, med föregående, spela och nästa</string>
     <string name="widget_frost_label">Frost</string>
     <string name="widget_frost_description">Frostat glas i omslagets färger, med tiden och kontrollerna</string>
+    <string name="widget_glass_label">Glas</string>
+    <string name="widget_glass_description">Glas över bakgrundsbilden, med tiden och kontrollerna</string>
     <string name="widget_nightstand_label">Nattduksbord</string>
     <string name="widget_nightstand_description">Omslaget stort, över en panel i dess färg med tiden och kontrollerna</string>
     <string name="widget_marquee_label">Ljusskylt</string>

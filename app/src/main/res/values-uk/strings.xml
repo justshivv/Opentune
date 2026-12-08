@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Обкладинка пісні на маленькому телевізорі з кнопками «назад», «грати» і «далі»</string>
     <string name="widget_frost_label">Іній</string>
     <string name="widget_frost_description">Матове скло в кольорах обкладинки, з часом і кнопками</string>
+    <string name="widget_glass_label">Скло</string>
+    <string name="widget_glass_description">Скло поверх шпалер, з часом і кнопками</string>
     <string name="widget_nightstand_label">Тумбочка</string>
     <string name="widget_nightstand_description">Велика обкладинка над панеллю її кольору з часом і кнопками</string>
     <string name="widget_marquee_label">Біжучий рядок</string>

@@ -16,6 +16,8 @@
     <string name="widget_tv_description">작은 TV에 곡의 커버를 띄우고 이전, 재생, 다음 버튼을 함께 표시</string>
     <string name="widget_frost_label">프로스트</string>
     <string name="widget_frost_description">커버 색의 반투명 유리, 시간과 컨트롤 포함</string>
+    <string name="widget_glass_label">글래스</string>
+    <string name="widget_glass_description">배경화면 위의 유리, 시간과 컨트롤 포함</string>
     <string name="widget_nightstand_label">침대 옆</string>
     <string name="widget_nightstand_description">큰 커버와 그 색의 패널, 시간과 컨트롤 포함</string>
     <string name="widget_marquee_label">전광판</string>

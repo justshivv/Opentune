@@ -16,6 +16,8 @@
     <string name="widget_tv_description">在一台小电视上显示歌曲封面，带上一首、播放和下一首按钮</string>
     <string name="widget_frost_label">霜</string>
     <string name="widget_frost_description">封面颜色的磨砂玻璃，带时间和控制按钮</string>
+    <string name="widget_glass_label">玻璃</string>
+    <string name="widget_glass_description">壁纸上的玻璃，带时间和控制按钮</string>
     <string name="widget_nightstand_label">床头</string>
     <string name="widget_nightstand_description">大封面，下方是同色面板，带时间和控制按钮</string>
     <string name="widget_marquee_label">跑马灯</string>

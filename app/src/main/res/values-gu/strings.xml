@@ -16,6 +16,8 @@
     <string name="widget_tv_description">નાના ટીવી પર ગીતનું કવર, પાછલું, ચલાવો અને આગલું સાથે</string>
     <string name="widget_frost_label">ફ્રોસ્ટ</string>
     <string name="widget_frost_description">કવરના રંગોમાં ઝાંખો કાચ, સમય અને નિયંત્રણો સાથે</string>
+    <string name="widget_glass_label">કાચ</string>
+    <string name="widget_glass_description">વૉલપેપર પર કાચ, સમય અને નિયંત્રણો સાથે</string>
     <string name="widget_nightstand_label">પલંગ પાસે</string>
     <string name="widget_nightstand_description">મોટું કવર, તેના રંગની પેનલ પર સમય અને નિયંત્રણો સાથે</string>
     <string name="widget_marquee_label">માર્કી</string>

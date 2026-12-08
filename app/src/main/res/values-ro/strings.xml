@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Coperta melodiei pe un televizor mic, cu anterior, redare și următor</string>
     <string name="widget_frost_label">Brumă</string>
     <string name="widget_frost_description">Sticlă mată în culorile copertei, cu timpul și comenzile</string>
+    <string name="widget_glass_label">Sticlă</string>
+    <string name="widget_glass_description">Sticlă peste imaginea de fundal, cu timpul și comenzile</string>
     <string name="widget_nightstand_label">Noptieră</string>
     <string name="widget_nightstand_description">Coperta mare, deasupra unui panou în culoarea ei, cu timpul și comenzile</string>
     <string name="widget_marquee_label">Reclamă luminoasă</string>

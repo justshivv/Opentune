@@ -16,6 +16,8 @@
     <string name="widget_tv_description">La portada de la canción en una pequeña tele, con anterior, reproducir y siguiente</string>
     <string name="widget_frost_label">Escarcha</string>
     <string name="widget_frost_description">Cristal esmerilado con los colores de la portada, con el tiempo y los controles</string>
+    <string name="widget_glass_label">Cristal</string>
+    <string name="widget_glass_description">Cristal sobre tu fondo de pantalla, con el tiempo y los controles</string>
     <string name="widget_nightstand_label">Mesita de noche</string>
     <string name="widget_nightstand_description">La portada en grande, sobre un panel de su color con el tiempo y los controles</string>
     <string name="widget_marquee_label">Marquesina</string>

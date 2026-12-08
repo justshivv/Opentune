@@ -22,6 +22,9 @@ import kotlinx.coroutines.launch
 /** Frosted glass over the cover's colours: the song, its time and the controls. */
 class FrostWidget : NowPlayingWidget()
 
+/** A pane of glass over the wallpaper, with a thick bright edge, the song, its time and the controls. */
+class GlassWidget : NowPlayingWidget()
+
 /** The cover large, over a panel in its colour with the time and controls. */
 class NightstandWidget : NowPlayingWidget()
 
@@ -45,6 +48,7 @@ internal object StyledWidgets {
 
     private val designs = listOf(
         Design(FrostWidget::class.java, R.layout.widget_frost, 320, 170, hasBar = true),
+        Design(GlassWidget::class.java, R.layout.widget_glass, 320, 170, hasBar = true),
         Design(NightstandWidget::class.java, R.layout.widget_nightstand, 170, 300, hasBar = true),
         Design(MarqueeWidget::class.java, R.layout.widget_marquee, 330, 190, hasBar = true),
         Design(CassetteWidget::class.java, R.layout.widget_cassette, 320, 200, hasBar = false),
@@ -85,6 +89,12 @@ internal object StyledWidgets {
             FrostWidget::class.java -> {
                 views.setImageViewBitmap(R.id.widget_backdrop, WidgetArt.frost(cover, color, px(wDp), px(hDp), 26 * d, d))
                 cover(views, cover, px(58), px(14))
+                clock(views, state, now, remaining = true)
+            }
+            GlassWidget::class.java -> {
+                views.setImageViewBitmap(R.id.widget_backdrop, WidgetArt.glass(color, px(wDp), px(hDp), 28 * d, d, lightWallpaper(context)))
+                if (cover != null) views.setImageViewBitmap(R.id.widget_cover, WidgetArt.glassTile(cover, px(58), 15 * d, d))
+                else views.setImageViewResource(R.id.widget_cover, R.drawable.ic_widget_cover)
                 clock(views, state, now, remaining = true)
             }
             NightstandWidget::class.java -> {
@@ -141,6 +151,23 @@ internal object StyledWidgets {
         views.setOnClickPendingIntent(R.id.widget_next, NowPlayingWidget.mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT))
         views.setOnClickPendingIntent(R.id.widget_like, NowPlayingWidget.likeIntent(context))
     }
+
+    /**
+     * Whether the home screen's wallpaper is light (Android says so without any permission), so
+     * the Glass widget dims its pane enough for white text. Asked at most once a minute.
+     */
+    private fun lightWallpaper(context: Context): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        wallpaperLight?.let { (at, light) -> if (now - at < 60_000) return light }
+        val light = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1 && runCatching {
+            val colors = android.app.WallpaperManager.getInstance(context).getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
+            colors != null && colors.colorHints and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
+        }.getOrDefault(false)
+        wallpaperLight = now to light
+        return light
+    }
+
+    private var wallpaperLight: Pair<Long, Boolean>? = null
 
     private fun playPause(context: Context, state: NowPlayingWidget.State) = if (state.playing) {
         NowPlayingWidget.mediaKey(context, KeyEvent.KEYCODE_MEDIA_PAUSE)

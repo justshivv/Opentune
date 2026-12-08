@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Kulit lagu pada TV kecil, dengan sebelumnya, main dan seterusnya</string>
     <string name="widget_frost_label">Fros</string>
     <string name="widget_frost_description">Kaca kabur dalam warna kulit album, dengan masa dan kawalan</string>
+    <string name="widget_glass_label">Kaca</string>
+    <string name="widget_glass_description">Kaca di atas kertas dinding, dengan masa dan kawalan</string>
     <string name="widget_nightstand_label">Meja sisi katil</string>
     <string name="widget_nightstand_description">Kulit album besar, di atas panel warnanya dengan masa dan kawalan</string>
     <string name="widget_marquee_label">Papan LED</string>

@@ -16,6 +16,8 @@
     <string name="widget_tv_description">చిన్న టీవీలో పాట కవర్, మునుపటి, ప్లే, తదుపరి బటన్‌లతో</string>
     <string name="widget_frost_label">ఫ్రాస్ట్</string>
     <string name="widget_frost_description">కవర్ రంగుల్లో మసక గాజు, సమయం మరియు నియంత్రణలతో</string>
+    <string name="widget_glass_label">గాజు</string>
+    <string name="widget_glass_description">వాల్‌పేపర్ మీద గాజు, సమయం మరియు నియంత్రణలతో</string>
     <string name="widget_nightstand_label">మంచం పక్కన</string>
     <string name="widget_nightstand_description">పెద్ద కవర్, దాని రంగు ప్యానెల్‌పై సమయం మరియు నియంత్రణలతో</string>
     <string name="widget_marquee_label">మార్కీ</string>

@@ -16,6 +16,8 @@
     <string name="widget_tv_description">De hoes van het nummer op een kleine tv, met vorige, afspelen en volgende</string>
     <string name="widget_frost_label">Rijp</string>
     <string name="widget_frost_description">Matglas in de kleuren van de hoes, met de tijd en de knoppen</string>
+    <string name="widget_glass_label">Glas</string>
+    <string name="widget_glass_description">Glas over je achtergrond, met de tijd en de knoppen</string>
     <string name="widget_nightstand_label">Nachtkastje</string>
     <string name="widget_nightstand_description">De hoes groot, boven een paneel in zijn kleur met de tijd en de knoppen</string>
     <string name="widget_marquee_label">Lichtkrant</string>

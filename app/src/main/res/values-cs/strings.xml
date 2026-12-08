@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Obal skladby na malé televizi s tlačítky předchozí, přehrát a další</string>
     <string name="widget_frost_label">Jinovatka</string>
     <string name="widget_frost_description">Matné sklo v barvách obalu, s časem a ovládáním</string>
+    <string name="widget_glass_label">Sklo</string>
+    <string name="widget_glass_description">Sklo přes tapetu, s časem a ovládáním</string>
     <string name="widget_nightstand_label">Noční stolek</string>
     <string name="widget_nightstand_description">Velký obal nad panelem v jeho barvě s časem a ovládáním</string>
     <string name="widget_marquee_label">Světelný nápis</string>

@@ -16,6 +16,8 @@
     <string name="widget_tv_description">சிறிய டிவியில் பாடலின் அட்டை, முந்தையது, இயக்கு, அடுத்தது பொத்தான்களுடன்</string>
     <string name="widget_frost_label">ஃப்ராஸ்ட்</string>
     <string name="widget_frost_description">அட்டையின் நிறங்களில் மங்கலான கண்ணாடி, நேரம் மற்றும் கட்டுப்பாடுகளுடன்</string>
+    <string name="widget_glass_label">கண்ணாடி</string>
+    <string name="widget_glass_description">வால்பேப்பரின் மேல் கண்ணாடி, நேரம் மற்றும் கட்டுப்பாடுகளுடன்</string>
     <string name="widget_nightstand_label">படுக்கை அருகே</string>
     <string name="widget_nightstand_description">பெரிய அட்டை, அதன் நிறப் பேனலில் நேரம் மற்றும் கட்டுப்பாடுகளுடன்</string>
     <string name="widget_marquee_label">மார்கீ</string>

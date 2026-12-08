@@ -16,6 +16,8 @@
     <string name="widget_tv_description">ਛੋਟੇ ਟੀਵੀ ਉੱਤੇ ਗੀਤ ਦਾ ਕਵਰ, ਪਿਛਲਾ, ਚਲਾਓ ਅਤੇ ਅਗਲਾ ਨਾਲ</string>
     <string name="widget_frost_label">ਫ੍ਰੌਸਟ</string>
     <string name="widget_frost_description">ਕਵਰ ਦੇ ਰੰਗਾਂ ਵਿੱਚ ਧੁੰਦਲਾ ਸ਼ੀਸ਼ਾ, ਸਮੇਂ ਅਤੇ ਕੰਟਰੋਲਾਂ ਨਾਲ</string>
+    <string name="widget_glass_label">ਸ਼ੀਸ਼ਾ</string>
+    <string name="widget_glass_description">ਵਾਲਪੇਪਰ ਉੱਤੇ ਸ਼ੀਸ਼ਾ, ਸਮੇਂ ਅਤੇ ਕੰਟਰੋਲਾਂ ਨਾਲ</string>
     <string name="widget_nightstand_label">ਸਿਰਹਾਣੇ</string>
     <string name="widget_nightstand_description">ਵੱਡਾ ਕਵਰ, ਉਸਦੇ ਰੰਗ ਦੇ ਪੈਨਲ ਉੱਤੇ ਸਮੇਂ ਅਤੇ ਕੰਟਰੋਲਾਂ ਨਾਲ</string>
     <string name="widget_marquee_label">ਮਾਰਕੀ</string>

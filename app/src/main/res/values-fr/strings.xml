@@ -16,6 +16,8 @@
     <string name="widget_tv_description">La pochette du morceau sur une petite télé, avec précédent, lecture et suivant</string>
     <string name="widget_frost_label">Givre</string>
     <string name="widget_frost_description">Verre dépoli aux couleurs de la pochette, avec la durée et les commandes</string>
+    <string name="widget_glass_label">Verre</string>
+    <string name="widget_glass_description">Du verre sur votre fond d’écran, avec la durée et les commandes</string>
     <string name="widget_nightstand_label">Chevet</string>
     <string name="widget_nightstand_description">La pochette en grand, sur un panneau de sa couleur avec la durée et les commandes</string>
     <string name="widget_marquee_label">Enseigne</string>

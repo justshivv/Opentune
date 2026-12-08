@@ -29,7 +29,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The five styled widgets, before anything has played and with a song on; saved to build/screenshots. */
+/** The styled widgets, before anything has played and with a song on; saved to build/screenshots. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "xxhdpi", application = Application::class)
@@ -40,6 +40,7 @@ class StyledWidgetsScreenshotTest {
 
     private val cases = listOf(
         Case("frost", FrostWidget::class.java, R.layout.widget_frost, 320, 170),
+        Case("glass", GlassWidget::class.java, R.layout.widget_glass, 320, 170),
         Case("nightstand", NightstandWidget::class.java, R.layout.widget_nightstand, 170, 300),
         Case("marquee", MarqueeWidget::class.java, R.layout.widget_marquee, 330, 190),
         Case("cassette", CassetteWidget::class.java, R.layout.widget_cassette, 320, 200),
@@ -131,7 +132,9 @@ class StyledWidgetsScreenshotTest {
         view.layout(0, 0, w, h)
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(0xFF3B4A5E.toInt())
+        // A wallpaper of sorts, with a shape on it, so a widget you can see through shows it.
+        canvas.drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(), 0xFF9B1C24.toInt(), 0xFF2A0D12.toInt(), Shader.TileMode.CLAMP) })
+        canvas.drawCircle(w * 0.7f, h * 0.55f, h * 0.38f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF14080A.toInt() })
         view.draw(canvas)
         File("build/screenshots/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

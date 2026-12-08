@@ -16,6 +16,8 @@
     <string name="widget_tv_description">ಪುಟ್ಟ ಟಿವಿಯಲ್ಲಿ ಹಾಡಿನ ಕವರ್, ಹಿಂದಿನ, ಪ್ಲೇ ಮತ್ತು ಮುಂದಿನ ಬಟನ್‌ಗಳೊಂದಿಗೆ</string>
     <string name="widget_frost_label">ಫ್ರಾಸ್ಟ್</string>
     <string name="widget_frost_description">ಕವರ್ ಬಣ್ಣಗಳಲ್ಲಿ ಮಸುಕು ಗಾಜು, ಸಮಯ ಮತ್ತು ನಿಯಂತ್ರಣಗಳೊಂದಿಗೆ</string>
+    <string name="widget_glass_label">ಗಾಜು</string>
+    <string name="widget_glass_description">ವಾಲ್‌ಪೇಪರ್ ಮೇಲೆ ಗಾಜು, ಸಮಯ ಮತ್ತು ನಿಯಂತ್ರಣಗಳೊಂದಿಗೆ</string>
     <string name="widget_nightstand_label">ಹಾಸಿಗೆ ಬದಿ</string>
     <string name="widget_nightstand_description">ದೊಡ್ಡ ಕವರ್, ಅದರ ಬಣ್ಣದ ಪ್ಯಾನೆಲ್‌ನಲ್ಲಿ ಸಮಯ ಮತ್ತು ನಿಯಂತ್ರಣಗಳೊಂದಿಗೆ</string>
     <string name="widget_marquee_label">ಮಾರ್ಕೀ</string>

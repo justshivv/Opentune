@@ -16,6 +16,8 @@
     <string name="widget_tv_description">A dal borítója egy kis tévén, előző, lejátszás és következő gombokkal</string>
     <string name="widget_frost_label">Dér</string>
     <string name="widget_frost_description">Matt üveg a borító színeiben, idővel és vezérlőkkel</string>
+    <string name="widget_glass_label">Üveg</string>
+    <string name="widget_glass_description">Üveg a háttérkép fölött, idővel és vezérlőkkel</string>
     <string name="widget_nightstand_label">Éjjeliszekrény</string>
     <string name="widget_nightstand_description">Nagy borító, alatta a színében egy panel idővel és vezérlőkkel</string>
     <string name="widget_marquee_label">Fényújság</string>

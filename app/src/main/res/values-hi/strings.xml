@@ -16,6 +16,8 @@
     <string name="widget_tv_description">छोटे से टीवी पर गाने का कवर, पिछला, चलाएँ और अगला के साथ</string>
     <string name="widget_frost_label">फ़्रॉस्ट</string>
     <string name="widget_frost_description">कवर के रंगों में धुंधला कांच, समय और कंट्रोल के साथ</string>
+    <string name="widget_glass_label">कांच</string>
+    <string name="widget_glass_description">वॉलपेपर पर कांच, समय और कंट्रोल के साथ</string>
     <string name="widget_nightstand_label">सिरहाना</string>
     <string name="widget_nightstand_description">बड़ा कवर, उसके रंग के पैनल पर समय और कंट्रोल के साथ</string>
     <string name="widget_marquee_label">मार्की</string>

@@ -16,6 +16,8 @@
     <string name="widget_tv_description">छोट्या टीव्हीवर गाण्याचे कव्हर, मागील, प्ले आणि पुढील सह</string>
     <string name="widget_frost_label">फ्रॉस्ट</string>
     <string name="widget_frost_description">कव्हरच्या रंगांतील धूसर काच, वेळ आणि नियंत्रणांसह</string>
+    <string name="widget_glass_label">काच</string>
+    <string name="widget_glass_description">वॉलपेपरवर काच, वेळ आणि नियंत्रणांसह</string>
     <string name="widget_nightstand_label">उशाशी</string>
     <string name="widget_nightstand_description">मोठे कव्हर, त्याच्या रंगाच्या पॅनलवर वेळ आणि नियंत्रणांसह</string>
     <string name="widget_marquee_label">मार्की</string>

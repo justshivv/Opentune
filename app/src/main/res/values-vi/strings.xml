@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Ảnh bìa bài hát trên một chiếc TV nhỏ, kèm nút trước, phát và tiếp</string>
     <string name="widget_frost_label">Sương giá</string>
     <string name="widget_frost_description">Kính mờ theo màu ảnh bìa, có thời gian và nút điều khiển</string>
+    <string name="widget_glass_label">Kính</string>
+    <string name="widget_glass_description">Kính trên hình nền, có thời gian và nút điều khiển</string>
     <string name="widget_nightstand_label">Đầu giường</string>
     <string name="widget_nightstand_description">Ảnh bìa lớn, trên bảng cùng màu có thời gian và nút điều khiển</string>
     <string name="widget_marquee_label">Bảng đèn</string>

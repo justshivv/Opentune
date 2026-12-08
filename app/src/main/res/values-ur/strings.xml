@@ -16,6 +16,8 @@
     <string name="widget_tv_description">ایک چھوٹے ٹی وی پر گانے کا کور، پچھلا، چلائیں اور اگلا کے ساتھ</string>
     <string name="widget_frost_label">کہر</string>
     <string name="widget_frost_description">سرورق کے رنگوں میں دھندلا شیشہ، وقت اور کنٹرولز کے ساتھ</string>
+    <string name="widget_glass_label">شیشہ</string>
+    <string name="widget_glass_description">وال پیپر پر شیشہ، وقت اور کنٹرولز کے ساتھ</string>
     <string name="widget_nightstand_label">سرہانے</string>
     <string name="widget_nightstand_description">بڑا سرورق، اس کے رنگ کے پینل پر وقت اور کنٹرولز کے ساتھ</string>
     <string name="widget_marquee_label">روشن بورڈ</string>

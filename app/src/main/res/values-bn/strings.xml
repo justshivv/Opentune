@@ -16,6 +16,8 @@
     <string name="widget_tv_description">ছোট একটা টিভিতে গানের কভার, সাথে আগের, চালান আর পরের</string>
     <string name="widget_frost_label">ফ্রস্ট</string>
     <string name="widget_frost_description">কভারের রঙে ঘষা কাচ, সময় ও কন্ট্রোলসহ</string>
+    <string name="widget_glass_label">কাচ</string>
+    <string name="widget_glass_description">ওয়ালপেপারের ওপর কাচ, সময় ও কন্ট্রোলসহ</string>
     <string name="widget_nightstand_label">বিছানার পাশে</string>
     <string name="widget_nightstand_description">বড় কভার, তার রঙের প্যানেলে সময় ও কন্ট্রোলসহ</string>
     <string name="widget_marquee_label">মারকি</string>

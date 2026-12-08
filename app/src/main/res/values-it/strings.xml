@@ -16,6 +16,8 @@
     <string name="widget_tv_description">La copertina del brano su una piccola TV, con precedente, riproduci e successivo</string>
     <string name="widget_frost_label">Brina</string>
     <string name="widget_frost_description">Vetro smerigliato nei colori della copertina, con il tempo e i comandi</string>
+    <string name="widget_glass_label">Vetro</string>
+    <string name="widget_glass_description">Vetro sopra lo sfondo, con il tempo e i comandi</string>
     <string name="widget_nightstand_label">Comodino</string>
     <string name="widget_nightstand_description">La copertina in grande, su un pannello del suo colore con il tempo e i comandi</string>
     <string name="widget_marquee_label">Insegna</string>

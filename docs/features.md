@@ -159,7 +159,10 @@ Everything OpenTune does, in detail. The short version is in the [README](../REA
   at launch, paused, without fetching anything until you press play.
 - **Home-screen widget.** Cover, title and artist, with previous,
   play/pause, next and like. Play on the widget, or on a Bluetooth headset,
-  starts the saved queue even after the app was closed.
+  starts the saved queue even after the app was closed. Styled ones too,
+  among them Glass, a pane over your wallpaper with a thick bright edge (a
+  widget can't blur what's behind it, so the wallpaper shows through clear),
+  and Frost, the same glass over the cover blurred.
 - **Like and shuffle in the notification.** Both sit in the media
   notification's extra buttons and in Android Auto, and stay in step with the
   app.
