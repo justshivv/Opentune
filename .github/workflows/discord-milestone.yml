@@ -2,7 +2,8 @@
 #
 # Every hour it reads the server's member count from the public invite (no
 # token needed). Once the count reaches GOAL it:
-#   1. bumps app/build.gradle.kts to VERSION on top of main, and pushes that
+#   1. merges the development branch (DEV_BRANCH) into main, so every
+#      addition goes out, bumps app/build.gradle.kts to VERSION, and pushes that
 #      commit as the tag v<VERSION> and the branch release-<VERSION>. Main
 #      only takes pull requests, and this workflow's token can't skip that
 #      rule, so main itself is left for you to bump by merging that branch.
@@ -34,6 +35,8 @@ env:
   INVITE: aqGA9ekG2H
   GOAL: 1000
   VERSION: 1.2.0
+  # Where new work lands; the release takes all of it.
+  DEV_BRANCH: fix/crossfade-automix
 
 jobs:
   check:
@@ -92,6 +95,7 @@ jobs:
         if: steps.state.outputs.go == 'true'
         with:
           ref: main
+          fetch-depth: 0
 
       - name: Tag v${{ env.VERSION }}
         if: steps.state.outputs.go == 'true'
@@ -101,14 +105,24 @@ jobs:
             echo "The tag v$VERSION is already there; releasing it as it is."
             exit 0
           fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Everything on the development branch goes into the release, also what was added
+          # after main last took it. If the two can't be merged on their own, nothing is released.
+          git fetch --quiet origin "$DEV_BRANCH"
+          if ! git merge --no-edit -m "Merge $DEV_BRANCH for $VERSION" FETCH_HEAD; then
+            git merge --abort || true
+            echo "::error::$DEV_BRANCH doesn't merge into main on its own. Merge it by hand, then run this workflow again."
+            exit 1
+          fi
+          git merge-base --is-ancestor FETCH_HEAD HEAD
+          echo "Releasing main with $DEV_BRANCH at $(git rev-parse --short FETCH_HEAD)." >> "$GITHUB_STEP_SUMMARY"
           file=app/build.gradle.kts
           current="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' "$file" | head -n 1)"
           if [ "$current" != "$VERSION" ]; then
             code="$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' "$file" | head -n 1)"
             sed -i "s/versionCode = $code/versionCode = $((code + 1))/; s/versionName = \"$current\"/versionName = \"$VERSION\"/" "$file"
             git diff --stat
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -am "Release OpenTune $VERSION: the Discord server reached $GOAL members"
           fi
           git push origin "HEAD:refs/tags/v$VERSION"
