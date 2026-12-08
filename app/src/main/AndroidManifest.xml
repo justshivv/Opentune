@@ -370,6 +370,30 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_tv_info" />
         </receiver>
+        <receiver android:name=".widget.FrostWidget" android:exported="false" android:label="@string/widget_frost_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_frost_info" />
+        </receiver>
+        <receiver android:name=".widget.NightstandWidget" android:exported="false" android:label="@string/widget_nightstand_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_nightstand_info" />
+        </receiver>
+        <receiver android:name=".widget.MarqueeWidget" android:exported="false" android:label="@string/widget_marquee_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_marquee_info" />
+        </receiver>
+        <receiver android:name=".widget.CassetteWidget" android:exported="false" android:label="@string/widget_cassette_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_cassette_info" />
+        </receiver>
+        <receiver android:name=".widget.PocketWidget" android:exported="false" android:label="@string/widget_pocket_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pocket_info" />
+        </receiver>
+        <receiver android:name=".widget.HubWidget" android:exported="false" android:label="@string/widget_hub_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_hub_info" />
+        </receiver>
         <receiver
             android:name=".widget.NowPlayingWidget"
             android:exported="false"

@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.SizeF
 import android.view.KeyEvent
 import android.view.View
@@ -17,6 +18,7 @@ import android.widget.RemoteViews
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import coil3.imageLoader
@@ -99,14 +101,32 @@ open class NowPlayingWidget : AppWidgetProvider() {
         }
     }
 
-    private data class State(
+    internal data class State(
         val videoId: String? = null,
         val title: String = "",
         val artist: String = "",
         val thumbnailUrl: String? = null,
         val playing: Boolean = false,
         val liked: Boolean = false,
-    )
+        /** Where the song was at [sampledAt] (elapsedRealtime), and its length; 0 when unknown. */
+        val positionMs: Long = 0,
+        val durationMs: Long = 0,
+        val sampledAt: Long = 0,
+        /** The titles of the next few songs in the queue. */
+        val upNext: List<String> = emptyList(),
+    ) {
+        /** Where the song is at [now], running on from [positionMs] while it plays. */
+        fun positionAt(now: Long): Long {
+            val moved = if (playing && sampledAt > 0) now - sampledAt else 0L
+            val at = positionMs + moved
+            return if (durationMs > 0) at.coerceIn(0, durationMs) else at.coerceAtLeast(0)
+        }
+
+        /** The same thing on screen: equal but for the clock, which runs on its own. */
+        fun looksLike(other: State, now: Long): Boolean =
+            copy(positionMs = 0, sampledAt = 0) == other.copy(positionMs = 0, sampledAt = 0) &&
+                kotlin.math.abs(positionAt(now) - other.positionAt(now)) < CLOCK_SLACK_MS
+    }
 
     companion object {
         private const val ACTION_LIKE = "com.opentune.widget.LIKE"
@@ -124,6 +144,7 @@ open class NowPlayingWidget : AppWidgetProvider() {
         fun refresh(context: Context, player: Player?) {
             val item = player?.currentMediaItem
             val song = item?.toSong()
+            val duration = player?.duration ?: C.TIME_UNSET
             val state = State(
                 videoId = song?.videoId,
                 title = song?.title.orEmpty(),
@@ -131,8 +152,12 @@ open class NowPlayingWidget : AppWidgetProvider() {
                 thumbnailUrl = song?.thumbnailUrl,
                 playing = player?.isPlaying == true,
                 liked = song?.videoId?.let(LibraryStore::isLiked) == true,
+                positionMs = player?.currentPosition?.coerceAtLeast(0) ?: 0,
+                durationMs = if (duration == C.TIME_UNSET || duration < 0) 0 else duration,
+                sampledAt = SystemClock.elapsedRealtime(),
+                upNext = player?.let(::upNextOf).orEmpty(),
             )
-            if (state == last) return
+            if (last?.looksLike(state, state.sampledAt) == true) return
             last = state
             save(context, state)
             render(context, state)
@@ -144,17 +169,34 @@ open class NowPlayingWidget : AppWidgetProvider() {
             }
         }
 
+        /** The titles of the next few songs, in the order they'll play (shuffle included). */
+        private fun upNextOf(player: Player): List<String> {
+            val timeline = player.currentTimeline
+            if (timeline.isEmpty) return emptyList()
+            val titles = ArrayList<String>(UP_NEXT)
+            var index = player.currentMediaItemIndex
+            while (titles.size < UP_NEXT) {
+                index = timeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+                if (index == C.INDEX_UNSET) break
+                player.getMediaItemAt(index).mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }?.let(titles::add)
+            }
+            return titles
+        }
+
         /** Whether any of the widget's designs is on a home screen. */
         private fun anyPlaced(context: Context): Boolean = runCatching {
             val manager = AppWidgetManager.getInstance(context) ?: return true
-            listOf(NowPlayingWidget::class.java, AlbumArtWidget::class.java, StudioWidget::class.java, TvWidget::class.java)
+            (listOf(NowPlayingWidget::class.java, AlbumArtWidget::class.java, StudioWidget::class.java, TvWidget::class.java, HubWidget::class.java) + StyledWidgets.providers)
                 .any { manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() }
         }.getOrDefault(true)
 
-        /** The player has gone: keep the song shown, with Play rather than Pause. */
+        /** The player has gone: keep the song shown, with Play rather than Pause, stopped where it was. */
         fun stopped(context: Context) {
-            val state = (last ?: load(context)).copy(playing = false)
+            val now = SystemClock.elapsedRealtime()
+            val before = last ?: load(context)
+            val state = before.copy(playing = false, positionMs = before.positionAt(now), sampledAt = now)
             last = state
+            save(context, state)
             render(context, state)
         }
 
@@ -189,20 +231,15 @@ open class NowPlayingWidget : AppWidgetProvider() {
 
         private fun render(context: Context, state: State, only: Class<out NowPlayingWidget>? = null) {
             val manager = AppWidgetManager.getInstance(context)
-            val cover = coverFile(context).takeIf {
-                state.videoId != null && it.exists() && state.thumbnailUrl != null &&
-                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("cover-thumbnail", null) == state.thumbnailUrl
-            }?.let { file ->
-                val key = "${state.thumbnailUrl}@${file.lastModified()}"
-                decodedCover?.takeIf { it.first == key }?.second
-                    ?: BitmapFactory.decodeFile(file.path)?.also { decodedCover = key to it }
-            }
+            val cover = coverFor(context, state)
             val empty = state.videoId == null
             val designs = listOf(
                 NowPlayingWidget::class.java to R.layout.widget_now_playing,
                 AlbumArtWidget::class.java to R.layout.widget_album_art,
                 StudioWidget::class.java to R.layout.widget_studio,
             )
+            StyledWidgets.render(context, manager, state, cover, empty, only)
+            HubWidgets.render(context, manager, state, cover, empty, only)
             if (only == null || only == TvWidget::class.java) {
                 val tvIds = manager.getAppWidgetIds(ComponentName(context, TvWidget::class.java))
                 if (tvIds.isNotEmpty()) {
@@ -287,10 +324,31 @@ open class NowPlayingWidget : AppWidgetProvider() {
                 mediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY, foreground = true)
             })
             views.setOnClickPendingIntent(R.id.widget_next, mediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT))
-            views.setOnClickPendingIntent(R.id.widget_like, PendingIntent.getBroadcast(
-                context, 1, Intent(context, NowPlayingWidget::class.java).setAction(ACTION_LIKE),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            ))
+            views.setOnClickPendingIntent(R.id.widget_like, likeIntent(context))
+        }
+
+        /** The heart: likes the song shown, or takes the like back. */
+        internal fun likeIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+            context, 1, Intent(context, NowPlayingWidget::class.java).setAction(ACTION_LIKE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        /** Opens the app. */
+        internal fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
+            context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        /** The song shown now, for a widget that redraws on its own (the hub's tabs). */
+        internal fun current(context: Context): State = last ?: load(context)
+
+        /** The cover saved for [state], if it's the one on disk. */
+        internal fun coverFor(context: Context, state: State): Bitmap? = coverFile(context).takeIf {
+            state.videoId != null && it.exists() && state.thumbnailUrl != null &&
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("cover-thumbnail", null) == state.thumbnailUrl
+        }?.let { file ->
+            val key = "${state.thumbnailUrl}@${file.lastModified()}"
+            decodedCover?.takeIf { it.first == key }?.second
+                ?: BitmapFactory.decodeFile(file.path)?.also { decodedCover = key to it }
         }
 
         /**
@@ -411,16 +469,24 @@ open class NowPlayingWidget : AppWidgetProvider() {
             putString("artist", s.artist)
             putString("thumb", s.thumbnailUrl)
             putBoolean("liked", s.liked)
+            putLong("position", s.positionMs)
+            putLong("duration", s.durationMs)
+            putString("up-next", s.upNext.joinToString("\n"))
         }
 
         private fun load(context: Context): State {
             val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val id = p.getString("id", null)
             return State(id, p.getString("title", "").orEmpty(), p.getString("artist", "").orEmpty(), p.getString("thumb", null),
-                playing = last?.playing == true, liked = id?.let(LibraryStore::isLiked) == true)
+                playing = last?.playing == true, liked = id?.let(LibraryStore::isLiked) == true,
+                positionMs = p.getLong("position", 0), durationMs = p.getLong("duration", 0), sampledAt = SystemClock.elapsedRealtime(),
+                upNext = p.getString("up-next", null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty())
         }
 
         private const val COVER_PX = 384
+        /** How far the clock may drift from the player's before a widget is sent again. */
+        private const val CLOCK_SLACK_MS = 1_500L
+        private const val UP_NEXT = 4
         /** From this height (dp) the Now playing widget is two rows, with room for lyrics. */
         private const val TALL_DP = 145
         private const val LIKE_SAVE_MS = 2_000L

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A plain cassette shell, shown until the widget draws its own labelled one. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape><corners android:radius="14dp" /><solid android:color="#FF1F1F22" /></shape></item>
+    <item android:left="14dp" android:top="12dp" android:right="14dp" android:bottom="40dp"><shape><corners android:radius="8dp" /><solid android:color="#FFB23A2E" /></shape></item>
+</layer-list>

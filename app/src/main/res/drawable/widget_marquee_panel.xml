@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Marquee's bright panel; the widget tints it with the cover's colour. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"><corners android:radius="18dp" /><solid android:color="#FFB3A6FF" /></shape>

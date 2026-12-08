@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The control ring: a pale dish with a soft edge. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="oval"><solid android:color="#FFC9CACF" /></shape></item>
+    <item android:left="1dp" android:top="1dp" android:right="1dp" android:bottom="1dp">
+        <shape android:shape="oval"><gradient android:angle="270" android:startColor="#FFFFFFFF" android:endColor="#FFE9EAEE" /></shape></item>
+</layer-list>

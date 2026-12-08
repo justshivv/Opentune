@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The hub: Home, Search, Library and Radio in tabs, with the song playing above the tab bar. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/widget_backdrop" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"
+        android:importantForAccessibility="no" android:src="@drawable/widget_hub_default" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="12dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="40dp" android:orientation="horizontal" android:gravity="center_vertical"
+            android:paddingStart="6dp">
+            <TextView android:id="@+id/widget_hub_heading" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:maxLines="1" android:ellipsize="end" android:textColor="#FF16181D" android:textSize="21sp" android:fontFamily="sans-serif-black"
+                android:text="@string/widget_hub_recent" />
+            <ImageButton android:id="@+id/widget_open" android:layout_width="36dp" android:layout_height="36dp" android:padding="8dp" android:scaleType="fitCenter"
+                android:background="@drawable/widget_hub_round" android:src="@drawable/symbol_open_in_new_rounded" android:tint="#FF16181D"
+                android:contentDescription="@string/widget_open" tools:ignore="UseAppTint" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/widget_hub_search" android:layout_width="match_parent" android:layout_height="42dp" android:layout_marginTop="6dp"
+            android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="14dp" android:paddingEnd="14dp"
+            android:background="@drawable/widget_hub_pill" android:visibility="gone" android:contentDescription="@string/widget_hub_search">
+            <ImageView android:layout_width="20dp" android:layout_height="20dp" android:importantForAccessibility="no" android:src="@drawable/symbol_search_rounded"
+                android:tint="#B316181D" tools:ignore="UseAppTint" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="10dp" android:maxLines="1"
+                android:text="@string/widget_hub_search_hint" android:textColor="#B316181D" android:textSize="14sp" android:importantForAccessibility="no" />
+        </LinearLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="6dp">
+            <LinearLayout android:id="@+id/widget_hub_rows" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+            <LinearLayout android:id="@+id/widget_row_0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="6dp" android:paddingEnd="6dp"
+                android:background="@drawable/widget_hub_row">
+                <ImageView android:id="@+id/widget_row_0_cover" android:layout_width="42dp" android:layout_height="42dp" android:scaleType="fitCenter"
+                    android:background="@drawable/widget_hub_tile" android:importantForAccessibility="no" android:src="@drawable/ic_widget_cover" />
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+                    <TextView android:id="@+id/widget_row_0_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+                        android:textColor="#FF16181D" android:textSize="14sp" android:fontFamily="sans-serif-medium" tools:text="Song 1" />
+                    <TextView android:id="@+id/widget_row_0_subtitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+                        android:layout_marginTop="1dp" android:textColor="#9916181D" android:textSize="12sp" tools:text="Artist" />
+                </LinearLayout>
+                <ImageView android:id="@+id/widget_row_0_go" android:layout_width="20dp" android:layout_height="20dp" android:layout_marginStart="8dp"
+                    android:importantForAccessibility="no" android:src="@drawable/ic_widget_play" android:tint="#8016181D" tools:ignore="UseAppTint" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/widget_row_1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="6dp" android:paddingEnd="6dp"
+                android:background="@drawable/widget_hub_row">
+                <ImageView android:id="@+id/widget_row_1_cover" android:layout_width="42dp" android:layout_height="42dp" android:scaleType="fitCenter"
+                    android:background="@drawable/widget_hub_tile" android:importantForAccessibility="no" android:src="@drawable/ic_widget_cover" />
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+                    <TextView android:id="@+id/widget_row_1_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+                        android:textColor="#FF16181D" android:textSize="14sp" android:fontFamily="sans-serif-medium" tools:text="Song 2" />
+                    <TextView android:id="@+id/widget_row_1_subtitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+                        android:layout_marginTop="1dp" android:textColor="#9916181D" android:textSize="12sp" tools:text="Artist" />
+                </LinearLayout>
+                <ImageView android:id="@+id/widget_row_1_go" android:layout_width="20dp" android:layout_height="20dp" android:layout_marginStart="8dp"
+                    android:importantForAccessibility="no" android:src="@drawable/ic_widget_play" android:tint="#8016181D" tools:ignore="UseAppTint" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/widget_row_2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="6dp" android:paddingEnd="6dp"
+                android:background="@drawable/widget_hub_row">
+                <ImageView android:id="@+id/widget_row_2_cover" android:layout_width="42dp" android:layout_height="42dp" android:scaleType="fitCenter"
+                    android:background="@drawable/widget_hub_tile" android:importantForAccessibility="no" android:src="@drawable/ic_widget_cover" />
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+                    <TextView android:id="@+id/widget_row_2_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+                        android:textColor="#FF16181D" android:textSize="14sp" android:fontFamily="sans-serif-medium" tools:text="Song 3" />
+                    <TextView android:id="@+id/widget_row_2_subtitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+                        android:layout_marginTop="1dp" android:textColor="#9916181D" android:textSize="12sp" tools:text="Artist" />
+                </LinearLayout>
+                <ImageView android:id="@+id/widget_row_2_go" android:layout_width="20dp" android:layout_height="20dp" android:layout_marginStart="8dp"
+                    android:importantForAccessibility="no" android:src="@drawable/ic_widget_play" android:tint="#8016181D" tools:ignore="UseAppTint" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/widget_row_3" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="6dp" android:paddingEnd="6dp"
+                android:background="@drawable/widget_hub_row">
+                <ImageView android:id="@+id/widget_row_3_cover" android:layout_width="42dp" android:layout_height="42dp" android:scaleType="fitCenter"
+                    android:background="@drawable/widget_hub_tile" android:importantForAccessibility="no" android:src="@drawable/ic_widget_cover" />
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp" android:orientation="vertical">
+                    <TextView android:id="@+id/widget_row_3_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+                        android:textColor="#FF16181D" android:textSize="14sp" android:fontFamily="sans-serif-medium" tools:text="Song 4" />
+                    <TextView android:id="@+id/widget_row_3_subtitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"
+                        android:layout_marginTop="1dp" android:textColor="#9916181D" android:textSize="12sp" tools:text="Artist" />
+                </LinearLayout>
+                <ImageView android:id="@+id/widget_row_3_go" android:layout_width="20dp" android:layout_height="20dp" android:layout_marginStart="8dp"
+                    android:importantForAccessibility="no" android:src="@drawable/ic_widget_play" android:tint="#8016181D" tools:ignore="UseAppTint" />
+            </LinearLayout>
+            </LinearLayout>
+            <TextView android:id="@+id/widget_hub_empty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center"
+                android:padding="16dp" android:textColor="#9916181D" android:textSize="14sp" android:visibility="gone" tools:text="Songs you play will show up here" />
+        </FrameLayout>
+        <LinearLayout android:id="@+id/widget_hub_player" android:layout_width="match_parent" android:layout_height="58dp" android:layout_marginTop="6dp"
+            android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="8dp" android:paddingEnd="4dp" android:background="@drawable/widget_hub_player">
+            <ImageView android:id="@+id/widget_cover" android:layout_width="42dp" android:layout_height="42dp" android:scaleType="fitCenter"
+                android:importantForAccessibility="no" android:src="@drawable/ic_widget_cover" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" android:orientation="vertical">
+                <TextView android:id="@+id/widget_title" style="@style/WidgetTitle" android:textSize="14sp" android:text="@string/widget_nothing_playing" tools:text="Afterlight" />
+                <TextView android:id="@+id/widget_artist" style="@style/WidgetArtist" android:textSize="12sp" android:layout_marginTop="1dp" android:text="@string/widget_open" tools:text="Sela" />
+            </LinearLayout>
+            <ImageButton android:id="@+id/widget_play" android:layout_width="44dp" android:layout_height="44dp" android:padding="11dp" android:scaleType="fitCenter"
+                android:background="@drawable/widget_glass_button" android:src="@drawable/ic_widget_play" android:contentDescription="@string/widget_play" />
+            <ImageButton android:id="@+id/widget_next" android:layout_width="44dp" android:layout_height="44dp" android:padding="12dp" android:scaleType="fitCenter"
+                android:background="@drawable/widget_glass_button" android:src="@drawable/ic_widget_next" android:contentDescription="@string/widget_next" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="52dp" android:layout_marginTop="6dp" android:orientation="horizontal">
+        <LinearLayout android:id="@+id/widget_tab_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_hub_tab" android:contentDescription="@string/widget_hub_home">
+            <ImageView android:id="@+id/widget_tab_0_icon" android:layout_width="22dp" android:layout_height="22dp" android:importantForAccessibility="no"
+                android:src="@drawable/symbol_home_rounded" android:tint="#FF16181D" tools:ignore="UseAppTint" />
+            <TextView android:id="@+id/widget_tab_0_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+                android:text="@string/widget_hub_home" android:textColor="#FF16181D" android:textSize="11sp" android:fontFamily="sans-serif-medium"
+                android:importantForAccessibility="no" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/widget_tab_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_hub_tab" android:contentDescription="@string/widget_hub_search">
+            <ImageView android:id="@+id/widget_tab_1_icon" android:layout_width="22dp" android:layout_height="22dp" android:importantForAccessibility="no"
+                android:src="@drawable/symbol_search_rounded" android:tint="#FF16181D" tools:ignore="UseAppTint" />
+            <TextView android:id="@+id/widget_tab_1_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+                android:text="@string/widget_hub_search" android:textColor="#FF16181D" android:textSize="11sp" android:fontFamily="sans-serif-medium"
+                android:importantForAccessibility="no" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/widget_tab_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_hub_tab" android:contentDescription="@string/widget_hub_library">
+            <ImageView android:id="@+id/widget_tab_2_icon" android:layout_width="22dp" android:layout_height="22dp" android:importantForAccessibility="no"
+                android:src="@drawable/symbol_library_music_rounded" android:tint="#FF16181D" tools:ignore="UseAppTint" />
+            <TextView android:id="@+id/widget_tab_2_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+                android:text="@string/widget_hub_library" android:textColor="#FF16181D" android:textSize="11sp" android:fontFamily="sans-serif-medium"
+                android:importantForAccessibility="no" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/widget_tab_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center" android:background="@drawable/widget_hub_tab" android:contentDescription="@string/widget_hub_radio">
+            <ImageView android:id="@+id/widget_tab_3_icon" android:layout_width="22dp" android:layout_height="22dp" android:importantForAccessibility="no"
+                android:src="@drawable/symbol_radio_rounded" android:tint="#FF16181D" tools:ignore="UseAppTint" />
+            <TextView android:id="@+id/widget_tab_3_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+                android:text="@string/widget_hub_radio" android:textColor="#FF16181D" android:textSize="11sp" android:fontFamily="sans-serif-medium"
+                android:importantForAccessibility="no" />
+        </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>
