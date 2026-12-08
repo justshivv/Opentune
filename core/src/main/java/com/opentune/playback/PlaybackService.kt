@@ -770,6 +770,7 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         scope.launch { PlaybackRequests.upgrade.collect { scheduleUpgrade(force = true) } }
+        scope.launch { PlaybackRequests.revert.collect { scheduleRevert() } }
         scope.launch { PlaybackRequests.videoMode.collect { (id, on) -> switchVideo(id, on) } }
         // Another video size chosen: the playing video item is built again on it where it
         // stands, with the song's audio on the same rendition (see audioUriFor), the way a
@@ -2179,6 +2180,12 @@ class PlaybackService : MediaLibraryService() {
         val item = player.currentMediaItem ?: return
         val uri = item.localConfiguration?.uri ?: return
         val id = videoIdOf(uri) ?: return
+        // Put back on its original stream from the menu, a song stays there:
+        // only asking for the upgrade again from the menu lifts the hold.
+        if (id in revertHold) {
+            if (!asked) return
+            revertHold = revertHold - id
+        }
         // Video mode is a rendition the user picked: upgrading it away would
         // swap the picture out from under them mid-song. Its audio side
         // already went through the factory's own source choice.
@@ -2321,6 +2328,46 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
+     * The menu's way back: the playing song leaves the better stream an add-on
+     * (or YouTube's own upgrade) gave it and returns to its original stream,
+     * from where it stands, on the same swap the upgrade rides. The song is
+     * held there afterwards (see [revertHold]), and the outcome is always
+     * told: it was asked for.
+     */
+    private fun scheduleRevert() {
+        val player = mediaSession?.player as? ExoPlayer ?: return
+        val item = player.currentMediaItem ?: return
+        val uri = item.localConfiguration?.uri ?: return
+        val id = videoIdOf(uri) ?: return
+        // Video mode is a rendition the user picked, as with the upgrade.
+        if (isVideoUri(uri) || isVideoOnlyUri(uri)) return
+        val playing = selectedUri(uri)
+        if (externalStreamKeyOf(playing) == null && !isUpgradedUri(playing)) {
+            PlaybackRequests.report("This song is already on its original stream")
+            return
+        }
+        holdRevert(id)
+        upgradeAsked = false
+        upgradeJob?.cancel()
+        upgradeJob = scope.launch {
+            val left = player.duration - player.currentPosition
+            if (player.duration > 0 && left < UPGRADE_MIN_REMAINING_MS) {
+                PlaybackRequests.report("Too close to the end of the song to switch")
+                return@launch
+            }
+            val ok = switchStream(player, id, youtubeFallbackUri(id)) { false }
+            if (player.currentMediaItem?.mediaId == id) {
+                PlaybackRequests.report(
+                    if (ok) "Back on the song's original stream"
+                    else "The original stream didn't load in time, so this one keeps playing",
+                )
+            }
+        }
+        val currentJob = upgradeJob
+        currentJob?.invokeOnCompletion { if (upgradeJob === currentJob) NerdStats.onUpgrade(null) }
+    }
+
+    /**
      * The safety net under the upgrade. Every few seconds while a song plays, with nothing
      * already at work on it: if a better stream is known for it than the one playing, or its
      * FLAC search never ran or came back empty only because servers erred, the upgrade runs
@@ -2337,6 +2384,7 @@ class PlaybackService : MediaLibraryService() {
             val player = mediaSession?.player as? ExoPlayer ?: continue
             val item = player.currentMediaItem ?: continue
             val id = item.mediaId
+            if (id in revertHold) continue
             val now = SystemClock.elapsedRealtime()
             if (id != song) { song = id; tries = 0; lastAt = now - GUARD_GAP_MS }
             if (!player.isPlaying || upgradeJob?.isActive == true || swappingTo != null || swapRamping || crossfade?.blending == true) continue
@@ -2826,6 +2874,21 @@ class PlaybackService : MediaLibraryService() {
 
     /** Whether the running upgrade was asked for from the menu, so "upgrading" stays up through all of it. */
     private var upgradeAsked = false
+
+    /**
+     * Songs the listener put back on their original stream from the menu. The
+     * quality guard and the automatic upgrade leave them there; asking for the
+     * upgrade again from the menu is what lifts a song out. Session-only, and
+     * capped oldest-first so the set can never grow without bound.
+     */
+    @Volatile private var revertHold: Set<String> = emptySet()
+
+    private fun holdRevert(id: String) {
+        val next = LinkedHashSet(revertHold)
+        next += id
+        while (next.size > REVERT_HOLD_MAX) next.remove(next.first())
+        revertHold = next
+    }
 
     /** What [uri] plays, for the log: the external source's label, or YouTube's better stream. */
     private fun streamName(id: String, uri: android.net.Uri): String =
@@ -4105,6 +4168,8 @@ class PlaybackService : MediaLibraryService() {
         /** Playing this long means the track's stream really works. */
         const val PLAYED_OK_MS = 10_000L
         const val UPGRADE_MIN_REMAINING_MS = 20_000L
+        /** Most songs a listener can have put back on their original stream at once (see revertHold). */
+        const val REVERT_HOLD_MAX = 256
         /** A FLAC search that failed only on server errors: its erring add-ons are asked again after each of these waits. */
         val LOSSLESS_RETRY_MS = longArrayOf(3_000L, 6_000L, 12_000L)
         /** With a FLAC already found, the add-ons that erred are asked again after each of these waits. */
