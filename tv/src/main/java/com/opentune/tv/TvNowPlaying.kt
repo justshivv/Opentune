@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Lyrics
@@ -81,6 +82,7 @@ import com.opentune.data.lyrics.LyricLine
 import com.opentune.data.lyrics.Lyrics
 import com.opentune.data.lyrics.lyricsOffset
 import com.opentune.data.model.Song
+import com.opentune.i18n.Tr
 import com.opentune.playback.MeasuredBitrate
 import com.opentune.playback.dolbyName
 
@@ -96,7 +98,7 @@ import com.opentune.playback.dolbyName
  * the panel away: the cover slides to the middle, the one movement on this screen, done once.
  */
 
-private enum class Pane { None, Lyrics, Queue }
+private enum class Pane { None, Lyrics, Queue, Devices }
 
 /** How long the cover takes to slide to the middle and back. */
 private const val COVER_SLIDE_MS = 320
@@ -122,6 +124,7 @@ private fun NothingPlaying(nav: TvNav) {
         Text("Pick something from Home, Explore or your Library.", style = TvType.Body, color = TvColors.TextDim)
         Spacer(Modifier.height(TvSpace.XL))
         TvPillButton("Go to Home", { nav.goTab(Dest.Home) }, primary = true, entryFocus = true)
+        PlayingElsewhere(Modifier.padding(top = TvSpace.XXL))
     }
 }
 
@@ -166,6 +169,7 @@ private fun PlayerBody(nav: TvNav, song: Song) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (if (pane == Pane.None) shown else pane) {
                         Pane.Queue -> QueuePane(nav, queueEntry, queueJumps, onBack = { runCatching { queueButton.requestFocus() } })
+                        Pane.Devices -> DevicesPane()
                         else -> LyricsPane(p)
                     }
                 }
@@ -179,6 +183,7 @@ private fun PlayerBody(nav: TvNav, song: Song) {
             // Pressed again while its panel shows, each puts the panel away; the focus stays on it.
             onLyrics = { pane = if (pane == Pane.Lyrics) Pane.None else Pane.Lyrics },
             onQueue = { if (pane == Pane.Queue) pane = Pane.None else { pane = Pane.Queue; queueJumps++ } },
+            onDevices = { pane = if (pane == Pane.Devices) Pane.None else Pane.Devices },
         )
     }
 }
@@ -197,7 +202,17 @@ private fun SongHeading(p: TvPlayer, song: Song) {
             by.joinToString(" · "), style = TvType.Body, color = TvColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(TvSpace.M))
-        FormatLine(p)
+        val elsewhere by p.controlling.collectAsState()
+        val other = elsewhere
+        if (other != null) {
+            val quality by p.remoteQuality.collectAsState()
+            val where = Tr.f("Playing on {0}", other.name.ifBlank { Tr.t("Another device") })
+            Text(
+                listOfNotNull(where, quality?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                style = TvType.Meta, color = TvColors.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.height(FORMAT_LINE_HEIGHT),
+            )
+        } else FormatLine(p)
     }
 }
 
@@ -220,8 +235,8 @@ private fun FormatLine(p: TvPlayer) {
 private val FORMAT_LINE_HEIGHT = 30.dp
 
 /**
- * The buttons: shuffle, previous, play/pause, next and repeat in the middle; like, lyrics and the
- * queue at the right. Lyrics and Queue show which pane is up, and put it away when pressed again.
+ * The buttons: Play on (the devices) at the left; shuffle, previous, play/pause, next and repeat in
+ * the middle; like, lyrics and the queue at the right. Lyrics and Queue show which pane is up, and put it away when pressed again.
  */
 @Composable
 private fun Controls(
@@ -232,12 +247,18 @@ private fun Controls(
     queueButton: FocusRequester,
     onLyrics: () -> Unit,
     onQueue: () -> Unit,
+    onDevices: () -> Unit,
 ) {
     val shuffle by p.shuffle.collectAsState()
     val repeat by p.repeat.collectAsState()
     val likedList by LibraryStore.liked.collectAsState()
     val liked = remember(likedList, song.videoId) { likedList.any { it.videoId == song.videoId } }
     Box(Modifier.fillMaxWidth()) {
+        // Where the music plays, at the left: the one control about the devices, not the song.
+        TvIconButton(
+            Icons.Rounded.Devices, "Play on", onDevices, Modifier.align(Alignment.CenterStart),
+            active = pane == Pane.Devices, focusKey = "np:devices",
+        )
         Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TvSpace.M)) {
             TvIconButton(Icons.Rounded.Shuffle, "Shuffle", p::toggleShuffle, active = shuffle, focusKey = "np:shuffle")
             TvIconButton(Icons.Rounded.SkipPrevious, "Previous", p::skipPrevious, focusKey = "np:previous")
