@@ -81,10 +81,11 @@ fun OpenTuneTheme(
     val dark = settings.isDark()
     val seed = artworkSeed?.takeIf { settings.colorFromArtwork }
     val useWallpaper = seed == null && settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    // The Material look (Material 3 Expressive) takes the phone's own wallpaper scheme as it is, so
-    // the app matches the system's apps. Its colours are the usual ones: the 2025 colour spec
-    // makes dark theme's containers pale pastels, which sit badly on the phone's own darker ones.
-    // Rounder shapes and springy motion come with it.
+    // The Material look (Material 3 Expressive) takes its hue from the same place, the wallpaper
+    // or the chosen colour, but lays it out its own way (see [expressiveScheme]): graphite
+    // surfaces with only a trace of the hue, and a clear, saturated accent. The wallpaper's own
+    // scheme tints every surface, which a warm wallpaper turns brown. Rounder shapes and springy
+    // motion come with it.
     val expressive = expressiveLook()
     val context = LocalContext.current
 
@@ -95,10 +96,11 @@ fun OpenTuneTheme(
         style = settings.paletteStyle.toPaletteStyle(),
     )
     val wallpaper = if (useWallpaper) wallpaperScheme(context, dark) else null
-    val base = if (wallpaper != null) {
-        wallpaper
-    } else {
-        generated
+    val accentSeed = seed ?: wallpaper?.primary ?: Color(settings.seedColor)
+    val base = when {
+        expressive -> remember(generated, accentSeed, dark) { expressiveScheme(generated, accentSeed, dark) }
+        wallpaper != null -> wallpaper
+        else -> generated
     }
     val scheme = if (dark && settings.pureBlack) base.toPureBlack() else base
     val shapes = shapesFor(expressive)

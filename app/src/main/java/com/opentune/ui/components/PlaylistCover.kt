@@ -66,8 +66,11 @@ fun PlaylistCover(
     val wave = remember(name) { waveFor(name) }
     BoxWithConstraints(modifier.clip(shape)) {
         val large = maxWidth >= 120.dp
+        // The tiles fill the box whatever its shape: a page's full-width cover is taller than it
+        // is wide, and square tiles left a band of nothing under them.
+        val tall = if (constraints.hasBoundedHeight) maxHeight else maxWidth
         val half = maxWidth / 2
-        val full = maxWidth
+        val halfTall = tall / 2
         when (distinct.size) {
             0 -> Canvas(Modifier.matchParentSize()) {
                 drawRect(Brush.linearGradient(listOf(from, to), start = Offset.Zero, end = Offset(size.width, size.height)))
@@ -92,19 +95,19 @@ fun PlaylistCover(
             }
             1 -> Artwork(distinct[0].artworkAt(CARD_ART_PX), Modifier.matchParentSize(), RectangleShape)
             2 -> Row {
-                Artwork(distinct[0].artworkAt(CARD_ART_PX), Modifier.size(half, full), RectangleShape)
-                Artwork(distinct[1].artworkAt(CARD_ART_PX), Modifier.size(half, full), RectangleShape)
+                Artwork(distinct[0].artworkAt(CARD_ART_PX), Modifier.size(half, tall), RectangleShape)
+                Artwork(distinct[1].artworkAt(CARD_ART_PX), Modifier.size(half, tall), RectangleShape)
             }
             3 -> Row {
-                Artwork(distinct[0].artworkAt(CARD_ART_PX), Modifier.size(half, full), RectangleShape)
+                Artwork(distinct[0].artworkAt(CARD_ART_PX), Modifier.size(half, tall), RectangleShape)
                 Column {
-                    Artwork(distinct[1].artworkAt(CARD_ART_PX), Modifier.size(half), RectangleShape)
-                    Artwork(distinct[2].artworkAt(CARD_ART_PX), Modifier.size(half), RectangleShape)
+                    Artwork(distinct[1].artworkAt(CARD_ART_PX), Modifier.size(half, halfTall), RectangleShape)
+                    Artwork(distinct[2].artworkAt(CARD_ART_PX), Modifier.size(half, halfTall), RectangleShape)
                 }
             }
             else -> Column {
                 for (r in 0..1) Row {
-                    for (c in 0..1) Artwork(distinct[r * 2 + c].artworkAt(CARD_ART_PX), Modifier.size(half), RectangleShape)
+                    for (c in 0..1) Artwork(distinct[r * 2 + c].artworkAt(CARD_ART_PX), Modifier.size(half, halfTall), RectangleShape)
                 }
             }
         }

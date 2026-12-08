@@ -241,9 +241,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <!-- Kitty, Chef and Ember are no longer offered. Their aliases stay, with Classic's icon,
+             so a phone that had one picked keeps a launcher icon after the update; the app moves
+             it to Classic when it next starts (retireAppIcons in AppIconDialog.kt). -->
         <activity-alias android:name=".icon.Kitty" android:targetActivity=".MainActivity"
             android:enabled="false" android:exported="true"
-            android:icon="@mipmap/ic_launcher_kitty" android:roundIcon="@mipmap/ic_launcher_kitty" android:label="@string/app_name">
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -259,7 +262,7 @@
         </activity-alias>
         <activity-alias android:name=".icon.Chef" android:targetActivity=".MainActivity"
             android:enabled="false" android:exported="true"
-            android:icon="@mipmap/ic_launcher_chef" android:roundIcon="@mipmap/ic_launcher_chef" android:label="@string/app_name">
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -283,7 +286,7 @@
         </activity-alias>
         <activity-alias android:name=".icon.Ember" android:targetActivity=".MainActivity"
             android:enabled="false" android:exported="true"
-            android:icon="@mipmap/ic_launcher_ember" android:roundIcon="@mipmap/ic_launcher_ember" android:label="@string/app_name">
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

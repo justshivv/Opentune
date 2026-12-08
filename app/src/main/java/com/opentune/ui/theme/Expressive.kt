@@ -16,6 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.opentune.data.settings.AppSettings
+import androidx.compose.material3.ColorScheme
+import androidx.compose.ui.graphics.toArgb
+import com.materialkolor.hct.Hct
 
 /*
  * The Material look, drawn the Material 3 Expressive way: springy motion, rounder shapes, colour
@@ -97,6 +100,52 @@ fun tonalContainer(index: Int): Pair<Color, Color> {
         else -> c.secondaryContainer to c.onSecondaryContainer
     }
 }
+
+/**
+ * The Material look's colours, from [seed]'s hue alone:
+ *  - surfaces of near-neutral graphite with only a trace of the hue. Material's own schemes tint
+ *    every surface, which a warm wallpaper turns brown and a green one khaki;
+ *  - a clear primary (more saturated than Material's pastel one) and calmer containers;
+ *  - a tertiary a sixth of the wheel round, turned the other way when it would land on the
+ *    oranges and yellows that go brown in a dark container.
+ * [base] gives what isn't hue-based (error colours, the fixed roles).
+ */
+internal fun expressiveScheme(base: ColorScheme, seed: Color, dark: Boolean): ColorScheme {
+    val hue = Hct.fromInt(seed.toArgb()).hue
+    fun c(h: Double, chroma: Double, tone: Double) = Color(Hct.from(h, chroma, tone).toInt())
+    fun n(tone: Double) = c(hue, NEUTRAL_CHROMA, tone)
+    fun v(tone: Double) = c(hue, NEUTRAL_VARIANT_CHROMA, tone)
+    val third = ((hue + 60) % 360).let { if (it in 45.0..115.0) (hue + 300) % 360 else it }
+    // Accent, its text, container, its text: light tones on dark, dark on light.
+    val (accent, onAccent, box, onBox) = if (dark) listOf(80.0, 20.0, 30.0, 90.0) else listOf(40.0, 100.0, 90.0, 10.0)
+    return base.copy(
+        primary = c(hue, PRIMARY_CHROMA, accent), onPrimary = c(hue, PRIMARY_CHROMA, onAccent),
+        primaryContainer = c(hue, CONTAINER_CHROMA, box), onPrimaryContainer = c(hue, CONTAINER_CHROMA, onBox),
+        inversePrimary = c(hue, PRIMARY_CHROMA, if (dark) 40.0 else 80.0),
+        secondary = c(hue, SECONDARY_CHROMA, accent), onSecondary = c(hue, SECONDARY_CHROMA, onAccent),
+        secondaryContainer = c(hue, SECONDARY_CHROMA, box), onSecondaryContainer = c(hue, SECONDARY_CHROMA, onBox),
+        tertiary = c(third, TERTIARY_CHROMA, accent), onTertiary = c(third, TERTIARY_CHROMA, onAccent),
+        tertiaryContainer = c(third, CONTAINER_CHROMA, box), onTertiaryContainer = c(third, CONTAINER_CHROMA, onBox),
+        background = n(if (dark) 6.0 else 98.0), onBackground = n(if (dark) 92.0 else 10.0),
+        surface = n(if (dark) 6.0 else 98.0), onSurface = n(if (dark) 92.0 else 10.0),
+        surfaceDim = n(if (dark) 6.0 else 87.0), surfaceBright = n(if (dark) 24.0 else 98.0),
+        surfaceContainerLowest = n(if (dark) 3.0 else 100.0), surfaceContainerLow = n(if (dark) 9.0 else 96.0),
+        surfaceContainer = n(if (dark) 12.0 else 94.0), surfaceContainerHigh = n(if (dark) 16.0 else 92.0),
+        surfaceContainerHighest = n(if (dark) 21.0 else 89.0),
+        surfaceVariant = v(if (dark) 28.0 else 90.0), onSurfaceVariant = v(if (dark) 78.0 else 30.0),
+        outline = v(if (dark) 58.0 else 50.0), outlineVariant = v(if (dark) 30.0 else 80.0),
+        inverseSurface = n(if (dark) 92.0 else 20.0), inverseOnSurface = n(if (dark) 18.0 else 95.0),
+        surfaceTint = c(hue, PRIMARY_CHROMA, accent), scrim = Color.Black,
+    )
+}
+
+/** How much of the seed's hue the Material look's surfaces carry: under half of Material's usual. */
+private const val NEUTRAL_CHROMA = 2.5
+private const val NEUTRAL_VARIANT_CHROMA = 5.0
+private const val PRIMARY_CHROMA = 60.0
+private const val SECONDARY_CHROMA = 18.0
+private const val TERTIARY_CHROMA = 48.0
+private const val CONTAINER_CHROMA = 36.0
 
 /** A plain card in the Material look, and the colour drawn on it: for rows of like cards (mixes, playlists). */
 @Composable

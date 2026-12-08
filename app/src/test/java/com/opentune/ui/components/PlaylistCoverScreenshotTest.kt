@@ -63,4 +63,34 @@ class PlaylistCoverScreenshotTest {
         view.draw(android.graphics.Canvas(bitmap))
         File("build/screenshots/library/playlist-covers.png").apply { parentFile!!.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    /** A playlist hero is taller than it is wide: the covers fill it to the bottom, with no band under them. */
+    @Test fun tallCoverFillsItsBox() {
+        val colors = listOf(0xFFE0457B, 0xFF3A7BD5, 0xFF2BB673, 0xFFF2A93B)
+        val engine = FakeImageLoaderEngine.Builder().apply {
+            colors.forEachIndexed { i, c -> intercept({ it is String && it.contains("/c$i") }, android.graphics.drawable.ColorDrawable(c.toInt()).asImage()) }
+        }.build()
+        SingletonImageLoader.setUnsafe(ImageLoader.Builder(compose.activity).components { add(engine) }.build())
+        compose.setContent {
+            MaterialTheme(darkColorScheme()) {
+                Row(Modifier.fillMaxSize().background(Color(0xFF101014)).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    PlaylistCover("On repeat", (0..3).map { "https://img/c$it" }, Modifier.size(width = 110.dp, height = 300.dp))
+                    PlaylistCover("Three", (0..2).map { "https://img/c$it" }, Modifier.size(width = 110.dp, height = 300.dp))
+                    PlaylistCover("Two", (0..1).map { "https://img/c$it" }, Modifier.size(width = 110.dp, height = 300.dp))
+                }
+            }
+        }
+        compose.waitForIdle()
+        val view = compose.activity.window.decorView
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        view.draw(android.graphics.Canvas(bitmap))
+        File("build/screenshots/library/playlist-cover-tall.png").apply { parentFile!!.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val px = view.resources.displayMetrics.density
+        val inks = colors.map { it.toInt() or 0xFF000000.toInt() }.toSet()
+        // Just above the bottom edge of each cover, near its left and right sides.
+        for (left in listOf(16, 142, 268)) for (x in listOf(left + 12, left + 98)) {
+            val p = bitmap.getPixel((x * px).toInt(), ((16 + 290) * px).toInt())
+            org.junit.Assert.assertTrue("cover at ${x}dp shows ${Integer.toHexString(p)} at its bottom, not artwork", p in inks)
+        }
+    }
 }

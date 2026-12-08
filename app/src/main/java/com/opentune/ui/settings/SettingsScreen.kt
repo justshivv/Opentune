@@ -1500,7 +1500,7 @@ private fun settingsSections(
                     NavRow("App language", { languageDialog = true }, icon = ImageVector.vectorResource(AppIcons.Language),
                         value = com.opentune.ui.theme.AppLanguages.selected(context).label)
                 },
-                Entry("App icon", "launcher icon design glass pearl midnight rose ocean cat kitty sleepy chef bunny rabbit skull ember flame cute character") {
+                Entry("App icon", "launcher icon design glass pearl midnight rose sunset ocean aurora gold neon sleepy bunny rabbit skull cat cute character") {
                     NavRow("App icon", { appIconDialog = true }, summary = "Choose the NepTune icon on your home screen", icon = ImageVector.vectorResource(AppIcons.Palette))
                 },
                 Entry("Fonts & readability", "font typeface text weight bold thin ttf otf import custom") {
@@ -2548,100 +2548,3 @@ private fun CentredAction(label: String, danger: Boolean = false, onClick: () ->
     }
 }
 
-/**
- * Who you listen as: the Google accounts signed in on this phone, then the profiles the one in
- * use can listen as (its own and any Brand channel it owns, read from YouTube when opened; the
- * one chosen is remembered for the account). Tapping another account switches to it. Edit shows
- * a remove button on every account: another one goes at once, the one in use asks first, since
- * removing it signs it out.
- */
-@Composable
-private fun ListenAsSheet(onDismiss: () -> Unit, onAddAccount: () -> Unit, onSignOutActive: () -> Unit) {
-    val listeningAs by AccountStore.listeningAs.collectAsState()
-    val accounts by AccountStore.accounts.collectAsState()
-    val active = accounts.firstOrNull { it.active }
-    var editing by remember { mutableStateOf(false) }
-    // Read again whenever another account takes over.
-    val profiles by androidx.compose.runtime.produceState<List<com.opentune.data.model.AccountChannel>?>(null, active?.id) {
-        value = null
-        value = withContext(Dispatchers.IO) { AccountStore.profiles() }
-    }
-    // Signed out of the last account: nothing is left to listen as.
-    LaunchedEffect(accounts.isEmpty()) { if (accounts.isEmpty()) onDismiss() }
-    com.opentune.ui.components.FloatingCard(
-        onDismiss = onDismiss, title = "Listen as", expandable = true, fullFraction = 1f,
-        actions = {
-            androidx.compose.material3.TextButton(onClick = { editing = !editing }) {
-                Text(if (editing) "Done" else "Edit", style = MaterialTheme.typography.titleSmall)
-            }
-        },
-    ) {
-        Column(Modifier.padding(bottom = 12.dp)) {
-            SheetLabel(if (accounts.size == 1) "Account" else "Accounts")
-            accounts.forEach { acc ->
-                SettingRow(
-                    acc.name.ifBlank { com.opentune.i18n.Tr.t("Signed in") },
-                    summary = acc.email.ifBlank { null },
-                    leading = { Artwork(acc.thumbnailUrl, Modifier.size(40.dp), CircleShape) },
-                    trailing = when {
-                        editing -> ({
-                            androidx.compose.material3.IconButton(onClick = { if (acc.active) onSignOutActive() else AccountStore.remove(acc.id) }) {
-                                Icon(
-                                    ImageVector.vectorResource(AppIcons.RemoveCircleOutline),
-                                    com.opentune.i18n.Tr.f("Remove {0}", acc.name.ifBlank { acc.email }),
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        })
-                        acc.active -> ({ Icon(ImageVector.vectorResource(AppIcons.Check), "In use", tint = MaterialTheme.colorScheme.primary) })
-                        else -> null
-                    },
-                    onClick = if (editing || acc.active) null else ({ AccountStore.switchTo(acc.id) }),
-                )
-            }
-            if (!editing) SettingRow(
-                "Add another account",
-                summary = "Sign in with another Google account",
-                icon = ImageVector.vectorResource(AppIcons.PersonAdd),
-                onClick = onAddAccount,
-            )
-            if (active != null) {
-                SheetLabel(com.opentune.i18n.Tr.f("Profiles on {0}", active.name.ifBlank { active.email }))
-                val list = profiles
-                when {
-                    list == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                    }
-                    list.isEmpty() -> Text(
-                        "YouTube didn't list any other profiles for this account.",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-                    )
-                    else -> list.forEach { p ->
-                        // The account's own profile is the one that isn't a delegated page.
-                        val own = p.pageId == null
-                        val chosen = if (listeningAs == null) own else p.name == listeningAs
-                        SettingRow(
-                            p.name,
-                            summary = p.subtitle.ifBlank { if (own) "Personal" else "Brand" },
-                            leading = { Artwork(p.thumbnailUrl, Modifier.size(40.dp), CircleShape) },
-                            trailing = if (chosen) ({ Icon(ImageVector.vectorResource(AppIcons.Check), "In use", tint = MaterialTheme.colorScheme.primary) }) else null,
-                            onClick = if (editing) null else ({ if (!chosen) AccountStore.listenAs(p, own); onDismiss() }),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** A small heading over a group of rows in a sheet. */
-@Composable
-private fun SheetLabel(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 4.dp),
-    )
-}

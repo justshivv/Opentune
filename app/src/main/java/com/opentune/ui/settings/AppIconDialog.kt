@@ -40,7 +40,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
 
-internal enum class AppIcon(val title: String, val resource: Int) {
+internal enum class AppIcon(
+    val title: String,
+    val resource: Int,
+    /** A picture filling the icon rather than the wave mark on a background (see OpeningReveal). */
+    val art: Boolean = false,
+) {
     // The names are the launcher aliases in the manifest: kept as they are so a choice made
     // before carries over, whatever each is called on screen now.
     Classic("Classic", R.mipmap.ic_launcher),
@@ -51,12 +56,9 @@ internal enum class AppIcon(val title: String, val resource: Int) {
     Aurora("Aurora", R.mipmap.ic_launcher_aurora),
     Gold("Gold", R.mipmap.ic_launcher_gold),
     Neon("Neon", R.mipmap.ic_launcher_neon),
-    Kitty("Kitty", R.mipmap.ic_launcher_kitty),
-    Sleepy("Sleepy", R.mipmap.ic_launcher_sleepy),
-    Chef("Chef", R.mipmap.ic_launcher_chef),
-    Bunny("Bunny", R.mipmap.ic_launcher_bunny),
-    Skull("Skull", R.mipmap.ic_launcher_skull),
-    Ember("Ember", R.mipmap.ic_launcher_ember);
+    Sleepy("Sleepy", R.mipmap.ic_launcher_sleepy, art = true),
+    Bunny("Bunny", R.mipmap.ic_launcher_bunny, art = true),
+    Skull("Skull", R.mipmap.ic_launcher_skull, art = true);
 
     fun component(context: Context) = ComponentName(context, "${context.packageName}.icon.$name")
     companion object {
@@ -66,12 +68,29 @@ internal enum class AppIcon(val title: String, val resource: Int) {
     }
 }
 
+/**
+ * Icons no longer offered. Their launcher aliases stay in the manifest, drawn with Classic's icon,
+ * so a phone that had one picked doesn't lose its launcher entry with the update.
+ */
+internal val RETIRED_ICONS = listOf("Kitty", "Chef", "Ember")
+
+private fun retiredComponent(context: Context, name: String) = ComponentName(context, "${context.packageName}.icon.$name")
+
+/** At start: a phone still on a retired icon moves to Classic. */
+internal fun retireAppIcons(context: Context) {
+    val pm = context.packageManager
+    val onRetired = RETIRED_ICONS.any {
+        runCatching { pm.getComponentEnabledSetting(retiredComponent(context, it)) }.getOrNull() == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+    }
+    if (onRetired) runCatching { selectAppIcon(context, AppIcon.Classic) }
+}
+
 /** Enable the new alias first. MainActivity itself is never disabled or restarted. */
 internal fun selectAppIcon(context: Context, choice: AppIcon) {
     val pm = context.packageManager
     pm.setComponentEnabledSetting(choice.component(context), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-    AppIcon.entries.filter { it != choice }.forEach {
-        pm.setComponentEnabledSetting(it.component(context), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+    (AppIcon.entries.filter { it != choice }.map { it.component(context) } + RETIRED_ICONS.map { retiredComponent(context, it) }).forEach {
+        pm.setComponentEnabledSetting(it, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
     }
     // The icon's shortcuts belong to the launcher entry: they move to the new one.
     com.opentune.ui.LauncherShortcuts.update(context, force = true)

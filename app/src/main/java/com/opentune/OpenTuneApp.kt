@@ -75,6 +75,8 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
         }
         // Settings › Equalizer › Each output its own: follows the output from now on.
         com.opentune.playback.OutputEqualizer.start(this)
+        // A launcher icon that's no longer offered (Kitty, Chef, Ember) becomes Classic.
+        com.opentune.ui.settings.retireAppIcons(this)
         // The icon's long-press shortcuts, published again only for a new version or language.
         com.opentune.ui.LauncherShortcuts.update(this)
         // The "What's this song?" widget's tap: the card over other apps, or the app, as allowed now.

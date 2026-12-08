@@ -216,14 +216,19 @@ class ExpressiveLookScreenshotTest {
 
     @Test fun libraryTilesLight() = library(dark = false, "expressive/library-light")
 
-    private fun library(dark: Boolean, name: String) {
+    /** A warm seed, as a sunset or wood wallpaper gives: the surfaces stay graphite, the accent stays bright. */
+    @Test fun libraryTilesWarm() = library(dark = true, "expressive/library-warm", seed = 0xFF9C4A3E.toInt())
+
+    @Test fun libraryTilesWarmLight() = library(dark = false, "expressive/library-warm-light", seed = 0xFF9C4A3E.toInt())
+
+    private fun library(dark: Boolean, name: String, seed: Int = theme.seedColor) {
         com.opentune.data.library.LibraryStore.init(ApplicationProvider.getApplicationContext())
         listOf("Lub", "Old Hindi Romantic Songs", "Throwback Workout", "Late night drive", "Punjabi hits", "Ghazals").forEachIndexed { i, name ->
             com.opentune.data.library.LibraryStore.createPlaylist(name, Song("v$i", "Song $i", "Artist $i", null))
         }
         val nav = com.opentune.ui.library.LibraryNav({}, {}, {}, {}, {}, {}, {}, {}, {})
         compose.setContent {
-            OpenTuneTheme(theme.copy(mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT)) {
+            OpenTuneTheme(theme.copy(mode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, seedColor = seed)) {
                 Surface(color = MaterialTheme.colorScheme.background) {
                     com.opentune.ui.library.LibraryScreen(PaddingValues(), com.opentune.ui.browse.SongActions(null, false, { _, _, _, _ -> }, {}, {}), nav)
                 }
