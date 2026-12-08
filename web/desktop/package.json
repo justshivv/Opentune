@@ -85,7 +85,8 @@
         "deb"
       ],
       "synopsis": "Music from YouTube Music, with lyrics and lossless add-ons",
-      "executableName": "neptune"
+      "executableName": "neptune",
+      "maintainer": "NepTune <78946189+justshivv@users.noreply.github.com>"
     },
     "deb": {
       "depends": [

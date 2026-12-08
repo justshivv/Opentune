@@ -9,7 +9,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { builtinModules } from 'node:module';
+import { builtinModules, createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
@@ -55,8 +55,13 @@ await bundle('src/preload/index.ts', 'dist/preload');
 
 if (withApp) {
   rmSync(resolve(root, 'dist/renderer'), { recursive: true, force: true });
-  execFileSync('pnpm', ['--filter', '@opentune/app', 'exec', 'vite', 'build', '--outDir', resolve(root, 'dist/renderer'), '--emptyOutDir'], {
-    cwd: web,
+  // The web player's own Vite, run by this Node: `pnpm` as a command isn't found on Windows
+  // without a shell, and Node's own path needs no lookup.
+  const app = resolve(web, 'app');
+  const vitePackage = createRequire(resolve(app, 'package.json')).resolve('vite/package.json');
+  const vite = resolve(dirname(vitePackage), 'bin/vite.js');
+  execFileSync(process.execPath, [vite, 'build', '--outDir', resolve(root, 'dist/renderer'), '--emptyOutDir'], {
+    cwd: app,
     stdio: 'inherit',
     env: { ...process.env, OPENTUNE_WEB_BASE: '/', VITE_DESKTOP: '1' },
   });
