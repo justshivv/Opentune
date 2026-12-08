@@ -78,8 +78,16 @@ object PlaybackRequests {
         _upgrade.tryEmit(Unit)
     }
 
+    private val _revert = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val revert: kotlinx.coroutines.flow.SharedFlow<Unit> = _revert
+
+    /** Put the current song back on its original stream, leaving the better one an add-on gave it. */
+    fun revertQuality() {
+        _revert.tryEmit(Unit)
+    }
+
     private val _upgradeResult = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
-    /** How an [upgradeQuality] request went, in a sentence for the listener. */
+    /** How an [upgradeQuality] or [revertQuality] request went, in a sentence for the listener. */
     val upgradeResult: kotlinx.coroutines.flow.SharedFlow<String> = _upgradeResult
 
     fun report(message: String) {
