@@ -1182,31 +1182,63 @@ fun SeekBar(
     LaunchedEffect(wavesActive) {
         if (!wavesActive) return@LaunchedEffect
         var paceS = 0f
-        var lowS = 0f
-        var midS = 0f
-        var highS = 0f
+        // Each layer's dance, with its spring velocity, stepped HERE —
+        // once per drawn frame, with the frame's own dt. The levels
+        // supply only the target each dance is chasing (their gliding
+        // onset target, read through atSmooth): the ballistics that
+        // shape it live at frame rate, the way dedicated visualizers
+        // run theirs, because a spring stepped at the levels' 23 ms
+        // slice rate reaches the screen as a staircase whatever its
+        // tuning — on dense beats most of a rise lands inside a
+        // single frame and the wave cuts instead of animating. (A
+        // 10 ms one-pole sat here before: a one-pole spends most of a
+        // step in its first frame, so it passed the staircase
+        // through almost untouched.) The spring's S-curve is the
+        // point: velocity starts and ends at rest, so no frame ever
+        // jumps. Seeded from the first reading, so resuming playback
+        // never swells the waves up from nothing.
+        val lowXV = floatArrayOf(0f, 0f)
+        val midXV = floatArrayOf(0f, 0f)
+        val highXV = floatArrayOf(0f, 0f)
+        var seeded = false
         var last = 0L
         while (true) {
             // An endless animation, so tests waiting for the screen to settle don't wait forever.
             androidx.compose.animation.core.withInfiniteAnimationFrameNanos { now ->
                 val lvl = com.opentune.playback.AudioLevels.atSmooth(position())
-                // The dances arrive already smooth — spring envelopes
-                // timed in the levels themselves, gliding between slices —
-                // so the frame loop adds almost nothing of its own (a 10 ms
-                // whisper against frame jitter) and the tracking stays
-                // tight to the sound. The flow's speed follows the song's
-                // pace (how busy its hits are, averaged over seconds in
-                // the levels): a calm song drifts, a fast one rolls, and
-                // the speed itself never lurches.
+                // The flow's speed follows the song's pace (how busy
+                // its hits are, averaged over seconds in the levels):
+                // a calm song drifts, a fast one rolls, and the speed
+                // itself never lurches.
                 val dtF = if (last != 0L) ((now - last) / 1_000_000_000f).coerceIn(0f, 0.1f) else 0f
                 paceS += ((lvl?.pace ?: 0f) - paceS) * (1f - kotlin.math.exp(-dtF / 0.4f))
-                val ease = 1f - kotlin.math.exp(-dtF / 0.010f)
-                lowS += ((lvl?.low ?: 0f) - lowS) * ease
-                midS += ((lvl?.mid ?: 0f) - midS) * ease
-                highS += ((lvl?.high ?: 0f) - highS) * ease
-                waveLow.floatValue = lowS
-                waveMid.floatValue = midS
-                waveHigh.floatValue = highS
+                // One critically damped spring step, closed form like
+                // the levels' own. The stiffness grades with the gap:
+                // ω = 22 only when the goal is decisively above the
+                // dance (a real hit), easing to ω = 10 as it settles —
+                // quick, but spread over enough frames to be seen
+                // moving, never a teleport.
+                fun step(xv: FloatArray, goal: Float) {
+                    val omega = 10f + 12f * ((goal - xv[0]) / 0.12f).coerceIn(0f, 1f)
+                    val a = xv[0] - goal
+                    val b = xv[1] + omega * a
+                    val e = kotlin.math.exp(-omega * dtF)
+                    xv[0] = goal + (a + b * dtF) * e
+                    xv[1] = (b - omega * (a + b * dtF)) * e
+                }
+                if (!seeded) {
+                    lowXV[0] = lvl?.tLow ?: 0f
+                    midXV[0] = lvl?.tMid ?: 0f
+                    highXV[0] = lvl?.tHigh ?: 0f
+                    seeded = true
+                } else if (dtF > 0f) {
+                    step(lowXV, lvl?.tLow ?: 0f)
+                    step(midXV, lvl?.tMid ?: 0f)
+                    step(highXV, lvl?.tHigh ?: 0f)
+                }
+                waveLow.floatValue = lowXV[0].coerceIn(0f, 1f)
+                waveMid.floatValue = midXV[0].coerceIn(0f, 1f)
+                waveHigh.floatValue = highXV[0].coerceIn(0f, 1f)
                 if (last != 0L) {
                     val dt = (now - last) / 1_000_000_000f
                     waveClock.floatValue = (waveClock.floatValue + dt * (0.3f + paceS * 1.3f)) % 93.6f
