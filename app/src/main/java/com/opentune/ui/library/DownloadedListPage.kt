@@ -1,5 +1,6 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.browse.grouped
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -144,13 +145,14 @@ fun DownloadedListScreen(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val band = com.opentune.ui.components.rememberRubberBand()
     LaunchedEffect(searching, query) { if (searching) listState.scrollToItem(0) }
-    val shown = remember(rows, query, order) {
+    val years = com.opentune.ui.browse.rememberReleaseYears(order, rows.map { it.song })
+    val shown = remember(rows, query, order, years.takeIf { order == ListOrder.RELEASE }) {
         val q = query.trim()
         val found = if (q.isEmpty()) rows else rows.filter { it.song.title.contains(q, true) || it.song.artist.contains(q, true) }
         when (order) {
             ListOrder.A_TO_Z -> found.sortedBy { it.song.title.lowercase() }
             ListOrder.Z_TO_A -> found.sortedByDescending { it.song.title.lowercase() }
-            else -> found
+            else -> order.grouped(found, years) { it.song }
         }
     }
     // What Play, Shuffle and a tap play: the downloaded songs among those shown, in their order.

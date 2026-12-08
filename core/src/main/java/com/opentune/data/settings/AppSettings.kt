@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -793,8 +794,13 @@ data class InterfaceSettings(
     val lyricsAlign: LyricsAlign = LyricsAlign.LEFT,
     /** A soft glow around the line being sung, whatever the lyrics animation. */
     val lyricsGlow: Boolean = false,
-    /** While lyrics are on screen, the screen stays on instead of dimming and locking. */
-    val keepScreenOnLyrics: Boolean = false,
+    /**
+     * While lyrics are on screen and a song plays, the screen stays on instead of dimming and
+     * locking. On by default; saved under a new name so it comes on once for everyone, as the
+     * old one was off unless picked.
+     */
+    @SerialName("keepLyricsAwake")
+    val keepScreenOnLyrics: Boolean = true,
     /** On the lyrics page the device's navigation bar is hidden, its space left empty. */
     val hideNavigationBarOnLyrics: Boolean = false,
     /** On the lyrics page the phone's status bar is hidden, its space left empty. */

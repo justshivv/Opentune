@@ -1,5 +1,6 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.browse.grouped
 import com.opentune.ui.theme.AppShapes
 
 import com.opentune.ui.pageBleed
@@ -165,7 +166,8 @@ fun LocalMusicScreen(contentPadding: PaddingValues, actions: SongActions, onBack
         if (searching) listState.scrollToItem(0)
     }
     val all = songs.orEmpty()
-    val shown = remember(all, dated, query, order) {
+    val years = com.opentune.ui.browse.rememberReleaseYears(order, all)
+    val shown = remember(all, dated, query, order, years.takeIf { order == com.opentune.ui.browse.ListOrder.RELEASE }) {
         val q = query.trim()
         val found = if (q.isEmpty()) all else all.filter { it.title.contains(q, true) || it.artist.contains(q, true) }
         when (order) {
@@ -177,6 +179,7 @@ fun LocalMusicScreen(contentPadding: PaddingValues, actions: SongActions, onBack
             }
             com.opentune.ui.browse.ListOrder.A_TO_Z -> found.sortedBy { it.title.lowercase() }
             com.opentune.ui.browse.ListOrder.Z_TO_A -> found.sortedByDescending { it.title.lowercase() }
+            else -> order.grouped(found, years) { it }
         }
     }
     val selectionRows = remember(shown) { shown.map { it.videoId to it } }

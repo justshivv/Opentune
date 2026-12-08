@@ -3,6 +3,9 @@ package com.opentune.ui.player
 import android.app.Application
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -31,7 +34,8 @@ import org.robolectric.annotation.Config
 /**
  * Issue #57: Settings › Keep the screen on for lyrics holds the screen on while the lyrics
  * are the page in view, and only then. The lyrics stay built behind the cover, so the view
- * held the flag itself for as long as the player was open, on the cover too.
+ * held the flag itself for as long as the player was open, on the cover too. Paused, it
+ * lets the screen sleep.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = Application::class)
@@ -54,13 +58,14 @@ class LyricsKeepScreenOnTest {
     @Test fun onlyTheLyricsPageKeepsTheScreenOn() {
         val song = Song("test", "Test track", "Test artist", null, "3:00")
         val lyrics = Lyrics.Synced(listOf(LyricLine(0, 19_000, "First line", emptyList(), false), LyricLine(20_000, 30_000, "Second line", emptyList(), false)), "test")
-        val state = PlayerUiState(
+        val playing = PlayerUiState(
             song = song, isPlaying = true, isSounding = true, isBuffering = false, hasNext = true,
             shuffle = false, repeatMode = Player.REPEAT_MODE_OFF, durationMs = 180_000,
             lyrics = LyricsState.Found(lyrics), queue = listOf(song), currentIndex = 0, upNext = emptyList(),
             sound = SoundSettings(), theme = ThemeSettings(), source = null,
-            ui = InterfaceSettings(keepScreenOnLyrics = true, reduceAnimation = true),
+            ui = InterfaceSettings(keepScreenOnLyrics = true, reduceAnimation = true, seekbarWaveform = false),
         )
+        var state by mutableStateOf(playing)
         compose.setContent {
             OpenTuneTheme(ThemeSettings()) {
                 PlayerLayout(state, { 5_000L }, { 0L }, PlayerActions({}, {}, {}, {}, {}, {}, {}, {}, {}))
@@ -72,6 +77,12 @@ class LyricsKeepScreenOnTest {
         compose.onNodeWithContentDescription("Lyrics").performClick()
         compose.mainClock.advanceTimeBy(1_000)
         assertTrue("the lyrics page holds the screen on", screenHeld())
+        state = playing.copy(isPlaying = false, isSounding = false)
+        compose.mainClock.advanceTimeBy(1_000)
+        assertFalse("paused, the screen may sleep over the lyrics", screenHeld())
+        state = playing
+        compose.mainClock.advanceTimeBy(1_000)
+        assertTrue("playing again, the lyrics hold the screen on again", screenHeld())
         compose.onNodeWithContentDescription("Lyrics").performClick()
         compose.mainClock.advanceTimeBy(1_000)
         assertFalse("back on the cover, the screen may sleep again", screenHeld())

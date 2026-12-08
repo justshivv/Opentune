@@ -994,7 +994,8 @@ fun PlayerLayout(
             }
         }
 
-        // Settings › Keep the screen on for lyrics: only while the lyrics are the page in view.
+        // Settings › Keep the screen on for lyrics: only while the lyrics are the page in view
+        // and a song plays; paused, the screen may sleep as usual.
         // The lyrics view is kept built behind the cover, so it can't hold the flag itself:
         // it kept the screen on as long as the player was open, on any page.
         val lyricsInView = pane == Pane.LYRICS || (pane == Pane.COVER && style == PlayerStyle.LYRICS_FIRST && !landscape)
@@ -1004,7 +1005,7 @@ fun PlayerLayout(
         // other's hold and the screen slept over the lyrics.
         val lyricsView = androidx.compose.ui.platform.LocalView.current
         androidx.compose.runtime.SideEffect {
-            ScreenHolds.set(lyricsView, "lyrics", state.ui.keepScreenOnLyrics && lyricsInView)
+            ScreenHolds.set(lyricsView, "lyrics", state.ui.keepScreenOnLyrics && lyricsInView && (state.isPlaying || state.isBuffering))
         }
         DisposableEffect(Unit) {
             onDispose { ScreenHolds.set(lyricsView, "lyrics", false) }

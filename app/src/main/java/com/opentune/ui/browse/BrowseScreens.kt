@@ -578,6 +578,45 @@ internal enum class ListOrder(val label: String) {
     RECENT("Recently added"),
     A_TO_Z("Alphabetical (A to Z)"),
     Z_TO_A("Alphabetical (Z to A)"),
+    /** By artist, each artist's songs by album, then in the list's own order. */
+    ARTIST("Artist"),
+    /** By album name, each album's songs in the list's own order. */
+    ALBUM("Album"),
+    /** Newest release first, by the year of each song's album; songs with no year come last. */
+    RELEASE("Release date"),
+}
+
+/**
+ * [items] in this order where it is one that groups by artist, album or release; as they
+ * are for the others, which each page sorts its own way. Ties keep the list's own order.
+ */
+internal fun <T> ListOrder.grouped(items: List<T>, years: Map<String, Int>, song: (T) -> com.opentune.data.model.Song): List<T> {
+    fun key(s: String?) = s?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
+    // Blank names go last; String comparison alone would put them first.
+    val byName = Comparator<String?> { a, b -> when { a == b -> 0; a == null -> 1; b == null -> -1; else -> a.compareTo(b) } }
+    return when (this) {
+        ListOrder.ARTIST -> items.sortedWith(compareBy(byName) { t: T -> key(song(t).artist) }.thenBy(byName) { t: T -> key(song(t).albumName) })
+        ListOrder.ALBUM -> items.sortedWith(compareBy(byName) { t: T -> key(song(t).albumName) })
+        ListOrder.RELEASE -> items.sortedWith(
+            compareByDescending<T> { song(it).albumId?.let(years::get)?.takeIf { y -> y > 0 } ?: Int.MIN_VALUE }
+                .thenBy(byName) { key(song(it).albumName) },
+        )
+        else -> items
+    }
+}
+
+/**
+ * The album years known so far, looking up those [songs] need while [order] is by release date.
+ * The list sorts again as each one arrives.
+ */
+@Composable
+internal fun rememberReleaseYears(order: ListOrder, songs: List<com.opentune.data.model.Song>): Map<String, Int> {
+    val years by com.opentune.data.library.ReleaseYears.known.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(order, songs) {
+        if (order == ListOrder.RELEASE) com.opentune.data.library.ReleaseYears.load(context, songs.map { it.albumId })
+    }
+    return years
 }
 
 /**
@@ -676,6 +715,9 @@ internal fun ListSortMenu(
                                                 ListOrder.DEFAULT -> ImageVector.vectorResource(AppIcons.Reorder)
                                                 ListOrder.RECENT -> ImageVector.vectorResource(AppIcons.History)
                                                 ListOrder.A_TO_Z, ListOrder.Z_TO_A -> ImageVector.vectorResource(AppIcons.SortByAlpha)
+                                                ListOrder.ARTIST -> ImageVector.vectorResource(AppIcons.Person)
+                                                ListOrder.ALBUM -> ImageVector.vectorResource(AppIcons.Album)
+                                                ListOrder.RELEASE -> ImageVector.vectorResource(AppIcons.Update)
                                             },
                                             null,
                                             Modifier.size(20.dp),
@@ -1394,7 +1436,8 @@ fun CollectionScreen(
             pageActions.alsoOnPlay { com.opentune.data.history.ListenedCollections.played(browseId, c.title, c.subtitle, c.thumbnailUrl) }
         } ?: pageActions
     }
-    val shown = remember(loaded, query, order, removed) {
+    val years = rememberReleaseYears(order, loaded?.songs.orEmpty())
+    val shown = remember(loaded, query, order, removed, years.takeIf { order == ListOrder.RELEASE }) {
         val songs = loaded?.songs.orEmpty().filter { it.videoId !in removed }
         val q = query.trim()
         val found = if (q.isEmpty()) songs else songs.filter { it.title.contains(q, ignoreCase = true) || it.artist.contains(q, ignoreCase = true) }
@@ -1403,6 +1446,7 @@ fun CollectionScreen(
             ListOrder.RECENT -> found.asReversed()
             ListOrder.A_TO_Z -> found.sortedBy { it.title.lowercase() }
             ListOrder.Z_TO_A -> found.sortedByDescending { it.title.lowercase() }
+            else -> order.grouped(found, years) { it }
         }
     }
     com.opentune.ui.components.PreloadCandidates("collection:$browseId", shown.take(3))

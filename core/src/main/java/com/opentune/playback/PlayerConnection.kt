@@ -437,8 +437,10 @@ class PlayerConnection(private val context: Context) {
 
     /**
      * Replaces the queue with [songs], starting at [startIndex]. With
-     * [shuffle], the list is shuffled up front (so turning shuffle off later
-     * keeps the shuffled order) and playback starts from its first track.
+     * [shuffle], the list is shuffled up front and playback starts from its
+     * first track; shuffle shows as on, and turning it off puts the songs to
+     * come back in the list's order. With shuffle already on, a song picked
+     * from the list plays first and the rest come shuffled after it.
      *
      * [fromList] says the songs are a playlist, album or other list the user
      * opened, which smart shuffle can be turned on for; false for a radio
@@ -463,17 +465,22 @@ class PlayerConnection(private val context: Context) {
         PlaybackRequests.startAsVideo(null)
         val controller = controller ?: return
         if (songs.isEmpty()) return
+        // A song picked in a list while shuffle is on plays first, and the rest of the list
+        // comes shuffled after it, so shuffle stays on rather than going off with each tap.
+        val keepShuffle = !shuffle && !smart && fromList && songs.size > 1 && _shuffleMode.value == ShuffleMode.ON
         _error.value = null
         _source.value = source
         endSmartShuffle()
         val origin = if (fromList) SmartShuffle.startList(songs) else { SmartShuffle.clear(); null }
         val mixing = smart && origin != null && origin.canMix
-        val shuffled = shuffle || smart
+        val shuffled = shuffle || smart || keepShuffle
+        val picked = startIndex.coerceIn(songs.indices)
         val seed = Random.nextLong()
         // Smart shuffle starts on the list alone, in the order the mix will
         // have, so the first song plays at once; the picks are slotted in later.
         val list = songs.map { it.copy(queueTier = QueueTier.CONTEXT, queueSource = source) }
         val ordered = when {
+            keepShuffle -> listOf(list[picked]) + QueueEngine.shuffle(list.filterIndexed { i, _ -> i != picked }, Random(seed), listenerProfile()) { it }
             // Artists spread out and songs heard in the last few hours further back (see QueueEngine.shuffle).
             shuffled -> QueueEngine.shuffle(list, Random(seed), listenerProfile()) { it }
             else -> list
@@ -492,9 +499,22 @@ class PlayerConnection(private val context: Context) {
         // from one shuffled (see albumRunsOn).
         val places = if (fromList) songs.withIndex().associate { it.value.videoId to it.index } else emptyMap()
         val landing = setQueue(controller, ordered, startAt, startPositionMs.coerceAtLeast(0L), places)
+        if (shuffled && !mixing) rememberListOrder(list, ordered.first())
         controller.prepare()
         controller.play()
         if (mixing) startSmartShuffle(origin, songs, seed, landing)
+    }
+
+    /**
+     * Shuffle stays on for a list that starts shuffled: turning it off puts the list's songs
+     * still to come back in the list's order, as for shuffle turned on from the player.
+     */
+    private fun rememberListOrder(list: List<Song>, first: Song) {
+        val rest = list.toMutableList().apply { remove(first) }
+        beforeShuffle = rest.map { MediaItem.Builder().setMediaId(it.videoId).build() }
+        this.shuffled = { it.queueTier == QueueTier.CONTEXT }
+        shuffleKnown.clear()
+        list.mapTo(shuffleKnown) { it.videoId }
     }
 
     /** Stamps each queue hand-over; a newer playAll supersedes one still landing. */

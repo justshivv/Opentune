@@ -1,5 +1,6 @@
 package com.opentune.ui.library
 
+import com.opentune.ui.browse.grouped
 import com.opentune.ui.theme.AppShapes
 import androidx.compose.foundation.shape.CircleShape
 
@@ -1718,7 +1719,8 @@ fun LikedScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
     LaunchedEffect(searching, query) {
         if (searching) listState.scrollToItem(0)
     }
-    val shown = remember(songs, query, order) {
+    val years = com.opentune.ui.browse.rememberReleaseYears(order, songs)
+    val shown = remember(songs, query, order, years.takeIf { order == com.opentune.ui.browse.ListOrder.RELEASE }) {
         val q = query.trim()
         val found = if (q.isEmpty()) songs else songs.filter { it.title.contains(q, true) || it.artist.contains(q, true) }
         when (order) {
@@ -1727,6 +1729,7 @@ fun LikedScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () 
             com.opentune.ui.browse.ListOrder.RECENT -> found
             com.opentune.ui.browse.ListOrder.A_TO_Z -> found.sortedBy { it.title.lowercase() }
             com.opentune.ui.browse.ListOrder.Z_TO_A -> found.sortedByDescending { it.title.lowercase() }
+            else -> order.grouped(found, years) { it }
         }
     }
     val selectionRows = remember(shown) { shown.map { it.videoId to it } }
@@ -2081,7 +2084,8 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
     LaunchedEffect(searching, query) {
         if (searching) listState.scrollToItem(0)
     }
-    val matching = remember(songs, query, order) {
+    val years = com.opentune.ui.browse.rememberReleaseYears(order, songs)
+    val matching = remember(songs, query, order, years.takeIf { order == com.opentune.ui.browse.ListOrder.RELEASE }) {
         val found = songs.indices.filter { songs[it].title.contains(query.trim(), true) || songs[it].artist.contains(query.trim(), true) }
         when (order) {
             com.opentune.ui.browse.ListOrder.DEFAULT -> found
@@ -2092,6 +2096,7 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
                 else found.asReversed()
             com.opentune.ui.browse.ListOrder.A_TO_Z -> found.sortedBy { songs[it].title.lowercase() }
             com.opentune.ui.browse.ListOrder.Z_TO_A -> found.sortedByDescending { songs[it].title.lowercase() }
+            else -> order.grouped(found, years) { songs[it] }
         }
     }
     val shown = matching.map(songs::get)
