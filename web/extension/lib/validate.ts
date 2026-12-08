@@ -129,7 +129,11 @@ export function validateParams(method: string, value: unknown): void {
     case 'lastfm.signIn':
     case 'lastfm.cancelSignIn':
     case 'lastfm.signOut':
+    case 'desktop.update':
+    case 'desktop.checkUpdate':
+    case 'desktop.installUpdate':
       return;
+    case 'desktop.setAutoUpdate':
     case 'lastfm.setScrobbling':
       if (typeof params.enabled !== 'boolean') fail('enabled must be true or false');
       return;

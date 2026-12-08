@@ -13,6 +13,7 @@ import { DesktopCard } from '@/desktop/DesktopCard';
 import { isDesktop } from '@/desktop/desktop';
 import { useLastFm } from '@/desktop/lastfm';
 import { LastFmDetails, lastFmFooter, LastFmIntegration } from '@/desktop/LastFmSettings';
+import { DesktopUpdateSection } from '@/desktop/UpdateSettings';
 import { useRemoteConfig } from '@/config/remote';
 import { useAddons } from '@/addons/client';
 import { useDiscord } from '@/extension/useDiscord';
@@ -395,7 +396,8 @@ export default function SettingsPage() {
           </Section>
 
           <Section id="about" title="About">
-            <section className={settingsUi.group}>
+            {isDesktop && <DesktopUpdateSection />}
+            <section className={`${settingsUi.group}${isDesktop ? ' mt-5' : ''}`}>
               <ExternalRow href={config.androidAppUrl} icon={<Glyph Icon={Smartphone} color="#2fa84f" />} title="NepTune for Android" value="Download" />
               <ExternalRow href={links.tv} icon={<Glyph Icon={Tv} color="#3478f6" />} title="NepTune on TV" />
               <ExternalRow href="https://justshivv.github.io/Opentune/addons/" icon={<Glyph Icon={Wrench} color="#e5483a" />} title="Build an add-on" />

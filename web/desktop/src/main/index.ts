@@ -1,4 +1,6 @@
-import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { chmod, copyFile, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -24,6 +26,7 @@ import { buildKeys, LastFm, NO_LASTFM, type LastFmFile } from './lastfm.ts';
 import { chromeAgent, useSystemProxy } from './proxy.ts';
 import { SpotifySession } from './spotify.ts';
 import { JsonStore } from './store.ts';
+import { builtInKey, Updater, type InstallKind } from './updates.ts';
 import { Vault } from './vault.ts';
 import { YouTubeSession } from './youtube.ts';
 
@@ -111,6 +114,19 @@ if (!app.requestSingleInstanceLock()) {
     void lastfm.flush();
     const spotify = new SpotifySession(vault, join(data, 'spotify.json'), session.getUserAgent(), (data) => broadcast({ event: 'spotify.authState', data }));
 
+    const updater = new Updater({
+      version: app.getVersion(),
+      host: { platform: process.platform, arch: process.arch, appImage: process.env.APPIMAGE, execPath: process.execPath },
+      publicKey: builtInKey(),
+      downloadDir: app.getPath('temp'),
+      fetch: (input, init) => globalThis.fetch(input, init),
+      settings: new JsonStore(join(data, 'updates.json'), { auto: true }),
+      changed: (data) => broadcast({ event: 'desktop.update', data }),
+      install: installUpdate,
+    });
+    // Only in a packaged build: a development run has no release of its own to move to.
+    if (app.isPackaged) updater.start();
+
     const bridge = new DesktopBridge({
       version: app.getVersion(),
       userAgent: chromeAgent(session.getUserAgent()),
@@ -120,6 +136,7 @@ if (!app.requestSingleInstanceLock()) {
       grants,
       spotify,
       lastfm,
+      updater,
       spotifySignIn: () => spotify.signIn(window),
       broadcast,
       async askHosts(origins) {
@@ -153,8 +170,48 @@ if (!app.requestSingleInstanceLock()) {
 
     app.on('before-quit', () => {
       quitting = true;
+      updater.stop();
       void discord.shutdown();
     });
+  }
+
+  /**
+   * Puts a checked update (updates.ts has matched its SHA-256 to the signed list) to work:
+   * the Windows installer runs and the app quits for it; an AppImage takes the old one's
+   * place and the app restarts; a .dmg or .deb opens in the system's own installer.
+   */
+  async function installUpdate(file: string, kind: InstallKind): Promise<string | undefined> {
+    if (kind === 'run') {
+      spawn(file, [], { detached: true, stdio: 'ignore' }).unref();
+      setTimeout(() => app.quit(), 800);
+      return 'The installer is open. NepTune closes so it can finish.';
+    }
+    if (kind === 'replace-appimage') {
+      const target = process.env.APPIMAGE;
+      if (!target) throw new Error('NepTune isn’t running from an AppImage.');
+      // Copied beside the old one first, so the last step is a rename on the same disk.
+      const next = `${target}.update`;
+      try {
+        await copyFile(file, next);
+        await chmod(next, 0o755);
+        await rename(next, target);
+      } catch {
+        await rm(next, { force: true }).catch(() => undefined);
+        shell.showItemInFolder(file);
+        return `NepTune can’t write to ${dirname(target)}. The checked AppImage is in the folder that opened: put it in place of the old one.`;
+      }
+      app.relaunch({ execPath: target, args: process.argv.slice(1) });
+      app.exit(0);
+      return undefined;
+    }
+    const problem = await shell.openPath(file);
+    if (problem) {
+      shell.showItemInFolder(file);
+      return `The installer didn’t open (${problem}). It’s in the folder that opened.`;
+    }
+    return process.platform === 'darwin'
+      ? 'Drag NepTune into Applications, replacing the old one, then open it again.'
+      : 'Finish in the installer that opened, then open NepTune again.';
   }
 
   function createWindow(session: Session, data: string): BrowserWindow {

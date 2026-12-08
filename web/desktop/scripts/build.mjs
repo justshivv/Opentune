@@ -8,7 +8,7 @@
  * `--no-app` skips the web player (for working on the main process alone).
  */
 import { execFileSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { builtinModules, createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,11 @@ import { build } from 'vite';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const web = resolve(root, '..');
 const withApp = !process.argv.includes('--no-app');
+
+// The public key the app checks its updates with (docs/desktop-updates.md); a build made
+// before it's committed carries none, and offers the release page instead of installing.
+const updateKeyFile = resolve(web, '..', 'keys', 'desktop-update-ed25519.pem');
+const updateKey = existsSync(updateKeyFile) ? readFileSync(updateKeyFile, 'utf8').trim() : '';
 
 const external = ['electron', ...builtinModules, ...builtinModules.map((m) => `node:${m}`)];
 
@@ -33,6 +38,7 @@ async function bundle(entry, outDir) {
       __DISCORD_APP_ID__: JSON.stringify((process.env.DISCORD_APP_ID ?? '').trim()),
       __LASTFM_API_KEY__: JSON.stringify((process.env.LASTFM_API_KEY ?? '').trim()),
       __LASTFM_API_SECRET__: JSON.stringify((process.env.LASTFM_API_SECRET ?? '').trim()),
+      __UPDATE_PUBLIC_KEY__: JSON.stringify(updateKey),
     },
     build: {
       ssr: resolve(root, entry),

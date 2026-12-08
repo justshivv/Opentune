@@ -22,6 +22,7 @@ import { DESKTOP_LYRIC_ORIGINS, extraLyricHeaders, isDesktopLyricOrigin, withGra
 import { PairingError, PairingReceiver, linkOf } from './pairing.ts';
 import type { LastFm } from './lastfm.ts';
 import type { SpotifySession } from './spotify.ts';
+import type { Updater } from './updates.ts';
 import type { JsonStore } from './store.ts';
 import type { Vault } from './vault.ts';
 import type { YouTubeSession } from './youtube.ts';
@@ -33,7 +34,7 @@ import type { YouTubeSession } from './youtube.ts';
  * tokens (presence goes through the Discord app on this computer instead).
  */
 
-const CAPABILITIES: Capability[] = ['yt', 'yt.auth', 'yt.stats', 'addon', 'lyrics', 'spotify', 'discord', 'discord.local', 'desktop.phone', 'desktop.vault', 'lastfm'];
+const CAPABILITIES: Capability[] = ['yt', 'yt.auth', 'yt.stats', 'addon', 'lyrics', 'spotify', 'discord', 'discord.local', 'desktop.phone', 'desktop.vault', 'lastfm', 'desktop.update'];
 const MAX_ERROR_MESSAGE = 500;
 const PASSED_THROUGH: readonly string[] = ['forbidden', 'unauthenticated', 'permission', 'network', 'protocol', 'unsupported'];
 
@@ -47,6 +48,7 @@ export interface BridgeDeps {
   grants: JsonStore<GrantState>;
   spotify: SpotifySession;
   lastfm: LastFm;
+  updater: Updater;
   /** Opens Spotify's sign-in window over the app's. */
   spotifySignIn(): void;
   /** Asks the listener, in a dialog of the app's own, whether the app may reach these add-on [origins]; true when they allow it. */
@@ -198,6 +200,14 @@ export class DesktopBridge {
         return {};
       case 'desktop.vault':
         return vault.state;
+      case 'desktop.update':
+        return this.deps.updater.current;
+      case 'desktop.checkUpdate':
+        return this.deps.updater.check();
+      case 'desktop.installUpdate':
+        return this.deps.updater.install();
+      case 'desktop.setAutoUpdate':
+        return this.deps.updater.setAuto(params.enabled === true);
       case 'desktop.chooseVault':
         if (params.choice !== 'plain' && params.choice !== 'session') throw coded('protocol', 'Malformed request: choice must be plain or session');
         return vault.choose(params.choice);
