@@ -20,11 +20,14 @@ android {
         // Android Gradle plugin is moved up; the compiler checks the same thing.
         disable += "Instantiatable"
     }
+    // The code's package; the app's id below is the phone's.
     namespace = "com.opentune.wear"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.opentune.wear"
+        // The phone app's id, as Wear OS's data layer needs: it only links a phone and a watch app
+        // that share their package name and signing key (both are signed with the same key).
+        applicationId = "com.opentune"
         // Wear OS 3 and later.
         minSdk = 30
         targetSdk = 36
