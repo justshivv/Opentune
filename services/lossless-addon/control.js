@@ -82,11 +82,19 @@ function renderSources() {
     card.append(actions); $('sources').append(card);
   });
 }
+const REQUIRED = ['github', 'discord', 'web', 'tv'];
+const LINK_LABELS = {
+  github: 'GitHub', discord: 'Discord', web: 'Web player', tv: 'TV information', website: 'Website', privacy: 'Privacy policy',
+  donate: 'Donate (Ko-fi, Buy Me a Coffee, PayPal, GitHub Sponsors, Liberapay, Patreon, Open Collective)',
+  x: 'X (Twitter)', instagram: 'Instagram', youtube: 'YouTube', telegram: 'Telegram', reddit: 'Reddit',
+};
 function render() {
   $('revision').textContent = revision ? 'Published revision ' + revision : 'No configuration published';
   renderSections(); $('links').replaceChildren();
-  for (const [key, value] of Object.entries(data.links)) {
-    const label = node('label', key === 'tv' ? 'TV information' : key); const input = node('input'); input.type = 'url'; input.value = value;
+  // Every link the apps read, set or not, so an older configuration still shows the new fields.
+  for (const [key, name] of Object.entries(LINK_LABELS)) {
+    const label = node('label', name); const input = node('input'); input.type = 'url'; input.value = data.links[key] || '';
+    if (!REQUIRED.includes(key)) input.placeholder = 'Not shown when empty';
     input.oninput = () => data.links[key] = input.value; label.append(input); $('links').append(label);
   }
   renderSources();
@@ -115,7 +123,7 @@ $('previewButton').onclick = () => void action(async () => {
   const list = node('ol'); value.sections.filter(x => x.enabled).forEach(x => list.append(node('li', x.title || x.id))); $('preview').append(list);
   status('Preview updated. Changes have not been published.');
 });
-$('exampleBanner').onclick = () => void action(async () => { const values = readList('banners'); values.push({ id: 'community-' + Date.now(), enabled: true, title: 'Made for music. Built together.', body: 'Join the OpenTune community.', action: 'Join Discord', url: data.links.discord, platforms: ['android', 'tv', 'web'] }); $('banners').value = JSON.stringify(values, null, 2); });
+$('exampleBanner').onclick = () => void action(async () => { const values = readList('banners'); values.push({ id: 'community-' + Date.now(), enabled: true, title: 'Made for music. Built together.', body: 'Join the NepTune community.', action: 'Join Discord', url: data.links.discord, platforms: ['android', 'tv', 'web'] }); $('banners').value = JSON.stringify(values, null, 2); });
 $('examplePlaylist').onclick = () => void action(async () => { const values = readList('playlists'); values.push({ id: 'playlist-' + Date.now(), title: 'Your playlist title', browseId: 'VL_REPLACE_WITH_PLAYLIST_ID', artwork: '' }); $('playlists').value = JSON.stringify(values, null, 2); });
 
 $('manageSources').onchange = () => { if (!$('manageSources').checked && !confirm('Return to the legacy catalog? This discards the catalog in this draft.')) { $('manageSources').checked = true; return; } data.sources = $('manageSources').checked ? [] : null; renderSources(); };

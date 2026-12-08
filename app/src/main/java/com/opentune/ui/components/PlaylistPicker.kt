@@ -1,5 +1,7 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -26,13 +28,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +55,8 @@ import com.opentune.data.model.UserPlaylist
 import com.opentune.data.model.artworkAt
 import com.opentune.ui.theme.Icon
 import com.opentune.ui.theme.Text
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /** A playlist to pick, with how much of what's being added is in it already. */
 internal data class PickTarget(
@@ -140,11 +137,10 @@ internal fun PlaylistPicker(
     FloatingCard(
         onDismiss = onDismiss,
         title = if (naming) "New playlist" else if (single != null) "Add to playlist" else com.opentune.i18n.Tr.f("Add {0} songs", songs.size),
-        // The list opens most of the way up; dragged or scrolled up, it takes over the page.
+        // The list opens at half height; dragged or scrolled up, it takes over the page.
         expandable = !naming,
         fitContent = naming,
         fullFraction = 1f,
-        openFraction = OPEN_FRACTION,
         header = {
             // Naming shows the songs as the new playlist's cover instead.
             if (!naming) AddingStrip(songs, Modifier.padding(horizontal = 14.dp).padding(bottom = 10.dp))
@@ -183,11 +179,11 @@ internal fun PlaylistPicker(
                     if (q.isEmpty()) NewTile(if (single != null) "With this song in it" else com.opentune.i18n.Tr.f("With these {0} songs in it", songs.size)) { naming = true }
                     val choosing = picked.isNotEmpty()
                     if (mine.isNotEmpty()) {
-                        SectionLabel(Icons.Rounded.PhoneAndroid, "Your playlists")
+                        SectionLabel(ImageVector.vectorResource(AppIcons.PhoneAndroid), "Your playlists")
                         mine.forEach { t -> TargetRow(t, adding, t.key in picked, choosing, onTap = { if (choosing) toggle(t) else addOne(t) }, onPick = { if (whole(t)) untick(t) else toggle(t) }) }
                     }
                     if (theirs.isNotEmpty()) {
-                        SectionLabel(Icons.AutoMirrored.Rounded.QueueMusic, "On YouTube Music")
+                        SectionLabel(ImageVector.vectorResource(AppIcons.QueueMusic), "On YouTube Music")
                         theirs.forEach { t -> TargetRow(t, adding, t.key in picked, choosing, onTap = { if (choosing) toggle(t) else addOne(t) }, onPick = { if (whole(t)) untick(t) else toggle(t) }) }
                     }
                     if (mine.isNotEmpty() || theirs.isNotEmpty()) Text(
@@ -211,17 +207,17 @@ internal fun PlaylistPicker(
 private fun AddingStrip(songs: List<Song>, modifier: Modifier = Modifier) {
     val single = songs.singleOrNull()
     Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = FIELD_TINT)).padding(10.dp),
+        modifier.fillMaxWidth().clip(AppShapes.medium).background(MaterialTheme.colorScheme.onSurface.copy(alpha = FIELD_TINT)).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (single != null) {
-            Artwork(single.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(44.dp), RoundedCornerShape(10.dp))
+            Artwork(single.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(44.dp), AppShapes.small)
         } else {
             Box(Modifier.width(44.dp + 12.dp * (minOf(songs.size, 3) - 1)).height(44.dp)) {
                 songs.take(3).forEachIndexed { i, s ->
                     Artwork(s.thumbnailUrl.artworkAt(ROW_ART_PX),
-                        Modifier.offset(x = 12.dp * i).size(44.dp).border(2.dp, MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(10.dp)),
-                        RoundedCornerShape(10.dp))
+                        Modifier.offset(x = 12.dp * i).size(44.dp).border(2.dp, MaterialTheme.colorScheme.surfaceContainer, AppShapes.small),
+                        AppShapes.small)
                 }
             }
         }
@@ -238,16 +234,16 @@ private fun AddingStrip(songs: List<Song>, modifier: Modifier = Modifier) {
 private fun FindField(query: String, onQuery: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
     Row(
-        modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(16.dp)).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(start = 14.dp, end = 4.dp),
+        modifier.fillMaxWidth().height(48.dp).clip(AppShapes.medium).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(start = 14.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Search, null, tint = c.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        Icon(ImageVector.vectorResource(AppIcons.Search), null, tint = c.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Box(Modifier.weight(1f).padding(start = 10.dp)) {
             if (query.isEmpty()) Text("Find a playlist", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
             BasicTextField(query, onQuery, singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = c.onSurface),
                 cursorBrush = SolidColor(c.primary), modifier = Modifier.fillMaxWidth())
         }
-        if (query.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { onQuery("") }) { Icon(Icons.Rounded.Close, "Clear", Modifier.size(20.dp)) }
+        if (query.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { onQuery("") }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear", Modifier.size(20.dp)) }
     }
 }
 
@@ -266,12 +262,12 @@ private fun SectionLabel(icon: ImageVector, text: String) {
 private fun NewTile(line: String, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().padding(top = 2.dp).clip(RoundedCornerShape(20.dp)).background(c.primary.copy(alpha = 0.12f))
+        Modifier.fillMaxWidth().padding(top = 2.dp).clip(AppShapes.large).background(c.primary.copy(alpha = 0.12f))
             .clickable(role = Role.Button, onClick = onClick).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(c.primary), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Add, null, tint = c.onPrimary, modifier = Modifier.size(28.dp))
+        Box(Modifier.size(52.dp).clip(AppShapes.medium).background(c.primary), contentAlignment = Alignment.Center) {
+            Icon(ImageVector.vectorResource(AppIcons.Add), null, tint = c.onPrimary, modifier = Modifier.size(28.dp))
         }
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text("New playlist", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -291,13 +287,13 @@ private fun TargetRow(t: PickTarget, adding: Int, picked: Boolean, choosing: Boo
     val all = t.already != null && t.already >= adding
     val some = t.already != null && t.already in 1 until adding
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().clip(AppShapes.medium)
             .then(if (picked) Modifier.background(c.primary.copy(alpha = 0.12f)) else Modifier)
             .clickable(role = Role.Button) { haptics.press(); onTap() }
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp))) { t.cover(Modifier.fillMaxSize()) }
+        Box(Modifier.size(52.dp).clip(AppShapes.medium)) { t.cover(Modifier.fillMaxSize()) }
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(t.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
@@ -331,9 +327,9 @@ private fun TargetRow(t: PickTarget, adding: Int, picked: Boolean, choosing: Boo
                 contentAlignment = Alignment.Center,
             ) {
                 when {
-                    picked -> Icon(Icons.Rounded.Check, "Picked", tint = c.onPrimary, modifier = Modifier.size(18.dp))
-                    all -> Icon(Icons.Rounded.Check, "In this playlist", tint = c.primary, modifier = Modifier.size(18.dp))
-                    !choosing -> Icon(Icons.Rounded.Add, null, tint = c.onSurface, modifier = Modifier.size(18.dp))
+                    picked -> Icon(ImageVector.vectorResource(AppIcons.Check), "Picked", tint = c.onPrimary, modifier = Modifier.size(18.dp))
+                    all -> Icon(ImageVector.vectorResource(AppIcons.Check), "In this playlist", tint = c.primary, modifier = Modifier.size(18.dp))
+                    !choosing -> Icon(ImageVector.vectorResource(AppIcons.Add), null, tint = c.onSurface, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -357,7 +353,7 @@ private fun NameStep(
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // The covers only: the name is written beside it, as it's typed, not over the art.
-            Box(Modifier.size(88.dp).clip(RoundedCornerShape(18.dp))) {
+            Box(Modifier.size(88.dp).clip(AppShapes.medium)) {
                 PlaylistCover(name.ifBlank { "New playlist" }, songs.map { it.thumbnailUrl }, Modifier.fillMaxSize(), RectangleShape, named = false)
             }
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
@@ -374,7 +370,7 @@ private fun NameStep(
         }
         Spacer(Modifier.height(16.dp))
         Box(
-            Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(18.dp)).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(horizontal = 18.dp),
+            Modifier.fillMaxWidth().height(56.dp).clip(AppShapes.medium).background(c.onSurface.copy(alpha = FIELD_TINT)).padding(horizontal = 18.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             if (name.isEmpty()) Text("Name your playlist", style = MaterialTheme.typography.titleMedium, color = c.onSurfaceVariant)
@@ -409,7 +405,7 @@ internal fun localTarget(p: LocalPlaylist, already: Int, add: () -> Unit, remove
 /** One of the account's playlists on YouTube Music, to pick. */
 internal fun accountTarget(p: UserPlaylist, already: Int?, add: () -> Unit, remove: (() -> Unit)? = null) = PickTarget(
     "yt:${p.playlistId}", p.title, p.subtitle.ifBlank { "YouTube Music" }, already,
-    { m -> Artwork(p.thumbnailUrl, m, RectangleShape, placeholder = Icons.AutoMirrored.Rounded.QueueMusic) },
+    { m -> Artwork(p.thumbnailUrl, m, RectangleShape, placeholder = ImageVector.vectorResource(AppIcons.QueueMusic)) },
     add,
     remove,
 )

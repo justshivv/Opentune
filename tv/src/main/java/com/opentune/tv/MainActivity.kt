@@ -12,17 +12,26 @@ import com.opentune.data.remote.PrefsStorage
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
-    /** What was asked of the TV's voice search ("play … on OpenTune"), until Search picks it up. */
+    /** What was asked of the TV's voice search ("play … on NepTune"), until Search picks it up. */
     private val voice = MutableStateFlow<String?>(null)
     private lateinit var remote: TvRemote
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        com.opentune.data.AppInUse.started.value = true
         super.onCreate(savedInstanceState)
         voice.value = spokenQuery(intent)
         // Paired phones find this TV and control it for as long as OpenTune is open here.
         remote = TvRemote(this, PairedPhones(PrefsStorage(this, "remote_phones")))
         remote.start()
         setContent { TvTheme { TvRoot(viewModel(), voice, remote) } }
+    }
+
+    /** Leaving NepTune for the TV's home or another app pauses the music, when asked to (#137). */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && com.opentune.data.settings.AppSettings.playback.value.pauseWhenLeaving) {
+            androidx.lifecycle.ViewModelProvider(this)[TvPlayer::class.java].pause()
+        }
     }
 
     override fun onDestroy() {

@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Downloads run as a WorkManager foreground job. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- "What's this song?" over other apps listens from a microphone foreground service,
+         only while its card says Listening. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android 16+: the playing song as a Live Update in the status bar. Granted at install. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -24,6 +27,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Taps and buzzes at the strength set in Settings. -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Floating lyrics, over other apps; asked for only when that setting is turned on. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Reverb runs as an auxiliary effect on the output mix. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Local music. -->
@@ -79,22 +84,26 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:windowSoftInputMode="adjustResize"
+            android:windowSoftInputMode="adjustResize|stateAlwaysHidden"
             android:theme="@style/Theme.OpenTune"
+            android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout">
             <!-- Turning, folding, unfolding and resizing the window are handled by the
                  Compose UI, which picks its layout from the window's size, so pages,
                  scroll positions and the player stay as they were rather than the
-                 activity starting over. -->
+                 activity starting over. The same four cover going into and out of the
+                 small picture-in-picture window (music videos only), so that doesn't
+                 start it over either. -->
             <!-- The TV home screen's row of apps. -->
             <!-- Open YouTube Music and YouTube links: songs, playlists, albums, channels.
-                 Not autoVerify: these domains aren't ours, so the user picks OpenTune. -->
+                 Not autoVerify: these domains aren't ours, so the user turns them on (Settings, Open YouTube Music links). -->
             <intent-filter tools:ignore="AppLinkWarning">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" />
                 <data android:host="music.youtube.com" />
+                <data android:host="m.music.youtube.com" />
                 <data android:host="www.youtube.com" />
                 <data android:host="youtube.com" />
                 <data android:host="m.youtube.com" />
@@ -106,11 +115,38 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="opentune" android:host="pair" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="opentune" android:host="add-source" />
+            </intent-filter>
             <intent-filter tools:ignore="AppLinkWarning">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="justshivv.github.io" android:pathPrefix="/Opentune/pair/" />
+            </intent-filter>
+            <!-- A watch's pairing code: opentune://watch/#<one-use key>. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="opentune" android:host="watch" />
+            </intent-filter>
+            <!-- A TV's code for pairing this phone as its remote, scanned with the camera app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="opentune" android:host="remote" />
+            </intent-filter>
+            <!-- Adding this phone to the person's devices: opentune://connect/#<secret>. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="opentune" android:host="connect" />
             </intent-filter>
             <!-- Invites to a Listen together room: opentune://together/<code>. -->
             <intent-filter>
@@ -205,6 +241,58 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <!-- The character icons (Kitty, Sleepy, Chef, Bunny, Skull, Ember) are no longer offered.
+             Their aliases stay, with Classic's icon, so a phone that had one picked keeps a
+             launcher icon after the update; the app moves it to Classic when it next starts
+             (retireAppIcons in AppIconDialog.kt). -->
+        <activity-alias android:name=".icon.Kitty" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true"
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".icon.Sleepy" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true"
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".icon.Chef" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true"
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".icon.Bunny" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true"
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".icon.Skull" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true"
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".icon.Ember" android:targetActivity=".MainActivity"
+            android:enabled="false" android:exported="true"
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
 
         <service
@@ -251,12 +339,15 @@
             android:theme="@style/Theme.OpenTune"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- Account browsers fill their own window, outside the player and app chrome. -->
+        <!-- Account browsers fill their own window, outside the player and app chrome.
+             Turning the phone mid sign-in keeps the page: made again, the sign-in cleared
+             its cookies and started over at Google's first page, losing what was typed. -->
         <activity
             android:name=".ui.account.SignInActivity"
             android:exported="false"
             android:theme="@style/Theme.OpenTune"
-            android:windowSoftInputMode="adjustResize" />
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
 
         <!-- Spotify's sign-in in its own screen, for Canvas. -->
         <activity
@@ -274,6 +365,34 @@
         <receiver android:name=".widget.StudioWidget" android:exported="false" android:label="@string/widget_studio_label">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_studio_info" />
+        </receiver>
+        <receiver android:name=".widget.TvWidget" android:exported="false" android:label="@string/widget_tv_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_tv_info" />
+        </receiver>
+        <receiver android:name=".widget.FrostWidget" android:exported="false" android:label="@string/widget_frost_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_frost_info" />
+        </receiver>
+        <receiver android:name=".widget.NightstandWidget" android:exported="false" android:label="@string/widget_nightstand_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_nightstand_info" />
+        </receiver>
+        <receiver android:name=".widget.MarqueeWidget" android:exported="false" android:label="@string/widget_marquee_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_marquee_info" />
+        </receiver>
+        <receiver android:name=".widget.CassetteWidget" android:exported="false" android:label="@string/widget_cassette_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_cassette_info" />
+        </receiver>
+        <receiver android:name=".widget.PocketWidget" android:exported="false" android:label="@string/widget_pocket_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pocket_info" />
+        </receiver>
+        <receiver android:name=".widget.HubWidget" android:exported="false" android:label="@string/widget_hub_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_hub_info" />
         </receiver>
         <receiver
             android:name=".widget.NowPlayingWidget"
@@ -309,6 +428,19 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+        <!-- The microphone for the card over other apps, started by the card once it's on screen. -->
+        <service
+            android:name=".widget.RecognizeOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <!-- The icon's "Recognize" shortcut: shows nothing, puts the card up (or opens the app) and goes. -->
+        <activity
+            android:name=".widget.RecognizeShortcutActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <!-- Media buttons (the widget's, a headset's after the app was closed)
              start the player and resume the saved queue. -->

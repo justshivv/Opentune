@@ -36,7 +36,18 @@ import org.robolectric.annotation.GraphicsMode
 class OpeningRevealScreenshotTest {
     @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
-    @Test fun frames() {
+    @Test fun frames() = play(com.opentune.ui.settings.AppIcon.Classic, "opening", listOf(0L, 300, 700, 850, 1000, 1150, 1300, 1500, 1700, 1900, 2100, 2300))
+
+    // The opening follows the icon chosen in Settings › App icon.
+    @Test fun pearl() = icon(com.opentune.ui.settings.AppIcon.Pearl)
+
+    @Test fun ocean() = icon(com.opentune.ui.settings.AppIcon.Ocean)
+
+    @Test fun gold() = icon(com.opentune.ui.settings.AppIcon.Gold)
+
+    private fun icon(icon: com.opentune.ui.settings.AppIcon) = play(icon, "opening/${icon.name.lowercase()}", listOf(300L, 900, 1100, 1300, 1700, 2000, 2300))
+
+    private fun play(icon: com.opentune.ui.settings.AppIcon, folder: String, frames: List<Long>) {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             var dive by remember { mutableFloatStateOf(0f) }
@@ -51,14 +62,14 @@ class OpeningRevealScreenshotTest {
                         Box(Modifier.fillMaxWidth().height(120.dp).padding(vertical = 8.dp).background(Color(c), RoundedCornerShape(16.dp)))
                     }
                 }
-                if (on) OpeningReveal(onDive = { dive = it }, onDone = { on = false })
+                if (on) OpeningReveal(onDive = { dive = it }, onDone = { on = false }, icon = icon)
             }
         }
         var at = 0L
-        listOf(0L, 300, 700, 900, 1100, 1250, 1400, 1550, 1700).forEach { t ->
+        frames.forEach { t ->
             compose.mainClock.advanceTimeBy(t - at)
             at = t
-            save("opening/${"%04d".format(t)}")
+            save("$folder/${"%04d".format(t)}")
         }
     }
 

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A plain record, before the widget draws its own with the cover on the label. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="96dp" android:height="96dp" android:viewportWidth="96" android:viewportHeight="96">
+    <path android:fillColor="#FF0E0E10" android:pathData="M48,0a48,48 0,1 1,0 96a48,48 0,1 1,0 -96z" />
+    <path android:strokeColor="#26FFFFFF" android:strokeWidth="1" android:pathData="M48,8a40,40 0,1 1,0 80a40,40 0,1 1,0 -80zM48,16a32,32 0,1 1,0 64a32,32 0,1 1,0 -64zM48,24a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z" />
+    <path android:fillColor="#FF8E7CF0" android:pathData="M48,31a17,17 0,1 1,0 34a17,17 0,1 1,0 -34z" />
+    <path android:fillColor="#FF0E0E10" android:pathData="M48,46a2,2 0,1 1,0 4a2,2 0,1 1,0 -4z" />
+</vector>

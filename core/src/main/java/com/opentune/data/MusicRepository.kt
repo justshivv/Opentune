@@ -76,11 +76,47 @@ object MusicRepository {
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** What Home showed last time, kept on disk so the app opens on it. */
+    /**
+     * What Home showed last time, kept on disk so the app opens on it, and the
+     * [homeLocale] it was made for (none in copies saved before it was kept).
+     */
     @Serializable
-    private class SavedHome(val first: List<HomeShelf>, val more: List<HomeShelf> = emptyList())
+    private class SavedHome(val first: List<HomeShelf>, val more: List<HomeShelf> = emptyList(), val locale: String? = null)
+
+    /**
+     * The country and language Home is made for. YouTube's Home, charts, new releases
+     * and moods differ by both, so what's kept of Home is kept per locale: after a move
+     * to another country (a new SIM, a trip) Home is fetched for it, not shown for the old one.
+     */
+    fun homeLocale(): String = "${Innertube.currentRegion}-${Innertube.currentLanguage}"
+
+    /**
+     * The [homeLocale] of the Home [init] read from disk. A copy saved before the
+     * locale was kept counts as this one's, so an update doesn't open on an empty Home.
+     */
+    @Volatile var savedHomeLocale: String? = null
+        private set
 
     private val _homeMore = MutableStateFlow<List<HomeShelf>>(emptyList())
+
+    /** The last "Mixed for you" read, and when, so the Radio tab opens on it at once. */
+    @Volatile private var mixesCache: Fetched? = null
+
+    /**
+     * YouTube Music's mixes made for the signed-in account (see [RadioMixes] for how the
+     * Radio page lays them out). Kept for half an hour; [fresh] reads them again. Signed
+     * out, YouTube refuses the page, and this throws.
+     */
+    suspend fun mixedForYou(fresh: Boolean = false): List<HomeShelf> = io {
+        mixesCache?.takeIf { !fresh && System.currentTimeMillis() - it.at < MIXES_TTL_MS }?.let { return@io it.shelves }
+        val shelves = InnertubeParser.parseMixedForYou(Innertube.browse("FEmusic_mixed_for_you"))
+        DebugLog.d("Radio", "mixed for you: " + shelves.joinToString { "${it.title} (${it.items.size})" })
+        mixesCache = Fetched(shelves, System.currentTimeMillis())
+        shelves
+    }
+
+    /** What [mixedForYou] last read, if anything, without going to the network. */
+    fun cachedMixes(): List<HomeShelf>? = mixesCache?.shelves
 
     /**
      * Home's shelves past the first page. YouTube Music sends Home a few
@@ -105,14 +141,21 @@ object MusicRepository {
     fun init(context: Context): List<HomeShelf>? {
         val f = File(context.filesDir, "home.json")
         homeFile = f
+        homeSavedAt = runCatching { f.lastModified() }.getOrDefault(0L)
         val text = runCatching { f.readText() }.getOrNull() ?: return null
         val saved = runCatching { json.decodeFromString(SavedHome.serializer(), text) }.getOrNull()
         // Copies saved before Home had more pages were a bare list.
             ?: runCatching { SavedHome(json.decodeFromString(ListSerializer(HomeShelf.serializer()), text)) }.getOrNull()
             ?: return null
+        savedHomeLocale = saved.locale ?: homeLocale()
+        homeMoreLocale = savedHomeLocale
         _homeMore.value = saved.more
         return saved.first
     }
+
+    /** When the saved Home was fetched, so an open can tell a recent page from a stale one. */
+    @Volatile var homeSavedAt: Long = 0L
+        private set
 
     private val homeRefreshRequested = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -147,7 +190,17 @@ object MusicRepository {
     /** The songs the last picks shelf showed, so a refresh brings new ones forward. */
     @Volatile private var lastPicks: Set<String> = emptySet()
 
+    /** The [homeLocale] [homeMore] was made for. */
+    @Volatile private var homeMoreLocale: String? = null
+
     suspend fun home(): List<HomeShelf> = io { coroutineScope {
+        val locale = homeLocale()
+        if (homeMoreLocale != null && homeMoreLocale != locale) {
+            // Another country's shelves don't stay up while this one's load.
+            homeMoreJob?.cancelAndJoin()
+            _homeMore.value = emptyList()
+        }
+        homeMoreLocale = locale
         if (homeRefreshRequested.getAndSet(false)) {
             // Join before invalidating, so an older load cannot repopulate stale caches.
             homeMoreJob?.cancelAndJoin()
@@ -170,7 +223,7 @@ object MusicRepository {
         // In the exported log, so a Home that looks wrong can be compared with what YouTube sent.
         DebugLog.d("Home", "first page: " + first.joinToString { "${it.title} (${it.items.size}${if (it.personal) ", for the account" else ""})" })
         homeMoreJob?.cancel()
-        homeMoreJob = scope.launch { followHome(first, InnertubeParser.sectionListContinuation(response)) }
+        homeMoreJob = scope.launch { followHome(first, InnertubeParser.sectionListContinuation(response), locale) }
         first
     } }
 
@@ -189,14 +242,17 @@ object MusicRepository {
      * The shelves from the last load stay up until the first new batch
      * arrives, so a refresh doesn't empty the bottom of the page.
      */
-    private suspend fun followHome(first: List<HomeShelf>, token: String?) = coroutineScope {
+    private suspend fun followHome(first: List<HomeShelf>, token: String?, locale: String) = coroutineScope {
         val lock = Any()
         val pages = mutableListOf<HomeShelf>()
         val extras = arrayOfNulls<List<HomeShelf>>(HomeSource.entries.size)
         fun publish() = synchronized(lock) {
             val seen = first.mapTo(HashSet()) { it.dedupeKey() }
-            _homeMore.value = (pages + extras.filterNotNull().flatten())
-                .filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) }
+            // Rows of videos are kept apart, so two never sit one under the other.
+            _homeMore.value = HomeVideos.spacedApart(
+                (pages + extras.filterNotNull().flatten()).filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) },
+                after = first.lastOrNull(),
+            )
         }
         launch {
             var next = token
@@ -223,13 +279,19 @@ object MusicRepository {
             }
         }
     }.also {
-        saveHome(SavedHome(first, _homeMore.value))
+        saveHome(SavedHome(first, _homeMore.value, locale))
     }
 
     /** Where Home's extra shelves come from, in the order they're shown. */
-    private enum class HomeSource { SEED, RADIO, LISTENBRAINZ, ARTISTS, NEW_RELEASES, CHARTS, EXPLORE, MOODS }
+    private enum class HomeSource { SEED, RADIO, VIDEOS, LISTENBRAINZ, ARTISTS, NEW_RELEASES, LIVE, CHARTS, EXPLORE, MOODS }
 
-    private class Fetched(val shelves: List<HomeShelf>, val at: Long, val engine: Recommender = AppSettings.playback.value.recommender)
+    private class Fetched(
+        val shelves: List<HomeShelf>,
+        val at: Long,
+        val engine: Recommender = AppSettings.playback.value.recommender,
+        /** Charts, new releases and moods are a country's own: not reused in another. */
+        val locale: String = homeLocale(),
+    )
     private val extrasCache = java.util.concurrent.ConcurrentHashMap<HomeSource, Fetched>()
 
     /**
@@ -244,8 +306,9 @@ object MusicRepository {
         if (History.records.value.isNotEmpty() && source in setOf(HomeSource.CHARTS, HomeSource.EXPLORE)) return emptyList()
         val now = System.currentTimeMillis()
         val engine = AppSettings.playback.value.recommender
+        val locale = homeLocale()
         val cached = extrasCache[source]?.takeIf {
-            source != HomeSource.RADIO || it.engine == engine
+            (source != HomeSource.RADIO || it.engine == engine) && it.locale == locale
         }
         // The seed follows whoever is followed now, so it keeps its own cache.
         if (source != HomeSource.SEED) cached?.takeIf { now - it.at < EXTRAS_FRESH_MS }?.let { return it.shelves }
@@ -254,9 +317,11 @@ object MusicRepository {
                 HomeSource.SEED -> seedShelves()
                 HomeSource.RADIO -> radioShelf(engine)
                 HomeSource.LISTENBRAINZ -> listenBrainzShelf()
+                HomeSource.VIDEOS -> videoShelves().filter { it.title == videosTitle() }
+                HomeSource.LIVE -> videoShelves().filter { it.title == liveTitle() }
                 HomeSource.ARTISTS -> artistShelves()
                 HomeSource.NEW_RELEASES -> shelvesOf("FEmusic_new_releases")
-                HomeSource.CHARTS -> shelvesOf("FEmusic_charts")
+                HomeSource.CHARTS -> chartShelves()
                 HomeSource.EXPLORE -> shelvesOf("FEmusic_explore")
                 HomeSource.MOODS -> moodShelves()
             }
@@ -266,7 +331,7 @@ object MusicRepository {
             DebugLog.w("MusicRepository", "Home's ${source.name.lowercase()} shelves failed", e)
             return cached?.shelves.orEmpty()
         }
-        extrasCache[source] = Fetched(shelves, now, engine)
+        extrasCache[source] = Fetched(shelves, now, engine, locale)
         return shelves
     }
 
@@ -288,7 +353,7 @@ object MusicRepository {
         val artists = HomeSeed.artists(NewReleases.followed.value, History.records.value.size)
         val ids = artists.map { it.browseId }
         val now = System.currentTimeMillis()
-        val cached = seedCache?.takeIf { it.first == ids && now - it.second.at < EXTRAS_FRESH_MS }
+        val cached = seedCache?.takeIf { it.first == ids && it.second.locale == homeLocale() && now - it.second.at < EXTRAS_FRESH_MS }
         if (cached != null) return@coroutineScope cached.second.shelves
         val seeds = artists.map { a ->
             async {
@@ -399,6 +464,40 @@ object MusicRepository {
         }.awaitAll().flatten()
     }
 
+    /**
+     * "Music videos for you" and "Live performances": the music videos and live performances of
+     * the artists played most, else those followed, else those popular in the listener's country,
+     * a turn each ([HomeVideos]). Signed in or out, so Home always has videos, as YouTube's own
+     * Home only sometimes does.
+     */
+    private fun videosTitle() = com.opentune.i18n.Tr.t("Music videos for you")
+    private fun liveTitle() = com.opentune.i18n.Tr.t("Live performances")
+
+    private suspend fun videoShelves(): List<HomeShelf> = coroutineScope {
+        val hidden = com.opentune.data.library.LibraryStore.hidden.value
+        val played = personalArtists().map { it.browseId to it.name }
+        val followed = NewReleases.followed.value.sortedByDescending { it.followedAt }.map { it.browseId to it.name }
+        var artists = (played + followed).distinctBy { it.first }.filterNot { hidden.hidesArtist(it.second) }.take(VIDEO_ARTISTS)
+        if (artists.size < 3) {
+            val popular = runCatching { popularArtists(Innertube.currentRegion).artists }.getOrDefault(emptyList())
+            artists = (artists + popular.map { it.browseId to it.name }).distinctBy { it.first }
+                .filterNot { hidden.hidesArtist(it.second) }.take(VIDEO_ARTISTS)
+        }
+        val slots = kotlinx.coroutines.sync.Semaphore(3)
+        val pages = artists.map { (id, _) ->
+            async {
+                slots.acquire()
+                try { personalArtistPage(id) } catch (e: CancellationException) { throw e } catch (_: Exception) { null } finally { slots.release() }
+            }
+        }.awaitAll().filterNotNull()
+        HomeVideos.shelves(
+            pages,
+            videosTitle = videosTitle(),
+            liveTitle = liveTitle(),
+        ).map { shelf -> shelf.copy(items = shelf.items.filterNot { hidden.hides(it.videoId, it.subtitle) }) }
+            .filter { it.items.size >= 3 }
+    }
+
     private val personalArtistPages = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, ArtistPage>>()
     private val personalArtistLocks = Array(8) { kotlinx.coroutines.sync.Mutex() }
     private suspend fun personalArtistPage(id: String): ArtistPage {
@@ -464,26 +563,122 @@ object MusicRepository {
             val tmp = File(f.parentFile, "home.json.tmp")
             tmp.writeText(json.encodeToString(SavedHome.serializer(), saved))
             tmp.renameTo(f)
+            homeSavedAt = f.lastModified()
         }
     }
 
     private const val MAX_HOME_PAGES = 8
+    private const val MIXES_TTL_MS = 30 * 60_000L
     private const val EXTRAS_FRESH_MS = 30 * 60 * 1000L
+
+    /** How many artists Home's video rows are made from. */
+    private const val VIDEO_ARTISTS = 6
     /** How many recent songs Home's picks take turns to start from. */
     private const val RECENT_SEEDS = 6
     private const val MAX_PICKS = 16
 
     /**
-     * Popular artists for [country] (an ISO code, or null), from the
-     * charts' "Top artists"; the default charts' when that country's have none.
+     * Where a YouTube or YouTube Music [url] leads: a podcast show, playlist, channel or song.
+     * YouTube Music is asked first, as it knows a podcast's playlist link is a show; YouTube's own
+     * site next, as only it knows channel handles (@name, /c/name, /user/name). Null when
+     * neither knows the link.
      */
-    suspend fun chartArtists(country: String?): List<ExploreFeed.Artist> = io {
-        suspend fun of(c: String?) = ExploreFeed.artistsOf(InnertubeParser.parseHome(Innertube.charts(c)))
-        val local = country?.let {
-            try { of(it) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
-        }.orEmpty()
-        local.ifEmpty { of(null) }
+    suspend fun resolveLink(url: String): com.opentune.data.innertube.ResolvedLink? = io {
+        val clean = ChannelLink.base(url)
+        suspend fun ask(call: suspend (String) -> kotlinx.serialization.json.JsonObject) = try {
+            InnertubeParser.parseResolvedUrl(call(clean))
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        ask(Innertube::resolveMusicUrl) ?: ask(Innertube::resolveWebUrl)
     }
+
+    /** A charts page and the country it is for, as a two-letter code. */
+    class Charts(val country: String?, val page: kotlinx.serialization.json.JsonObject)
+
+    /**
+     * The charts a listener in [country] should see: that country's own, else
+     * those of a big market of the phone's [language]. Never the global charts,
+     * which YouTube answers a country without charts of its own with, and whose
+     * top artists are nearly all Indian film singers (see [ChartRegion]).
+     */
+    suspend fun localCharts(
+        country: String? = Innertube.currentRegion,
+        language: String = Innertube.currentLanguage,
+    ): Charts = io {
+        val asked = country?.uppercase(java.util.Locale.ROOT)?.takeIf { it.length == 2 && it != ChartRegion.GLOBAL }
+        if (asked != null) {
+            val page = try { Innertube.charts(asked) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+            if (page != null) {
+                // A page without the country menu can't say it fell back: taken at its word.
+                val shown = InnertubeParser.chartCountry(page)
+                if (shown == null || shown == asked) return@io Charts(asked, page)
+            }
+        }
+        val instead = ChartRegion.fallback(language).takeIf { it != asked } ?: "US"
+        val page = Innertube.charts(instead)
+        Charts(InnertubeParser.chartCountry(page)?.takeIf { it != ChartRegion.GLOBAL } ?: instead, page)
+    }
+
+    /** The local charts as shelves, for Home and Explore. */
+    suspend fun chartShelves(): List<HomeShelf> = io {
+        val page = localCharts().page
+        ContentFilter.shelves(
+            InnertubeParser.parseHome(page).ifEmpty { InnertubeParser.parseHomeContinuation(page) }
+                .filter { it.items.isNotEmpty() },
+        )
+    }
+
+    /** Artists to start a new listener from, and the country whose charts they came from. */
+    data class PopularArtists(val country: String?, val artists: List<ExploreFeed.Artist>)
+
+    /**
+     * Popular artists for a listener in [country] (an ISO code, or null): its
+     * charts' "Top artists", or those of a country of the phone's language when
+     * it has no charts. In India, the artists of the listener's own language
+     * come first, by the phone's language or else the [state] they're in.
+     */
+    suspend fun popularArtists(
+        country: String?,
+        state: String? = null,
+        language: String = Innertube.currentLanguage,
+    ): PopularArtists = io {
+        val charts = localCharts(country, language)
+        val national = ExploreFeed.artistsOf(InnertubeParser.parseHome(charts.page))
+        val own = if (charts.country == "IN") {
+            ChartRegion.indianLanguage(language, state)?.let { lang ->
+                try { languageArtists(lang) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    DebugLog.w("MusicRepository", "${lang.name.lowercase()} artists failed", e)
+                    emptyList()
+                }
+            }.orEmpty()
+        } else emptyList()
+        PopularArtists(charts.country, (own + national).distinctBy { it.browseId })
+    }
+
+    /**
+     * The artists most often on an Indian language's weekly top list, with
+     * their photos off their pages; a page that's slow or fails leaves its
+     * artist without one rather than holding the rest up.
+     */
+    private suspend fun languageArtists(language: ChartRegion.IndianLanguage): List<ExploreFeed.Artist> = coroutineScope {
+        val songs = InnertubeParser.parsePlaylistShelf(Innertube.browse("VL${language.playlistId}"))?.songs.orEmpty()
+        // Grouping keeps the order of first appearance, and the sort is stable: ties keep the list's order.
+        songs.filter { it.artistId?.startsWith("UC") == true }
+            .groupBy { it.artistId!! }
+            .entries.sortedByDescending { it.value.size }
+            .take(LANGUAGE_ARTISTS)
+            .map { (id, rows) ->
+                async {
+                    val page = try {
+                        kotlinx.coroutines.withTimeoutOrNull(ARTIST_PAGE_WAIT_MS) { artist(id) }
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                    val credited = rows.first().artist.split(", ", " & ").first().trim()
+                    ExploreFeed.Artist(id, page?.name?.takeIf(String::isNotBlank) ?: credited, page?.thumbnailUrl)
+                }
+            }.awaitAll()
+    }
+
+    private const val LANGUAGE_ARTISTS = 16
+    private const val ARTIST_PAGE_WAIT_MS = 8_000L
 
     suspend fun moodsAndGenres(): List<MoodGenreSection> = io {
         InnertubeParser.parseMoodAndGenres(Innertube.browse("FEmusic_moods_and_genres"))
@@ -499,8 +694,42 @@ object MusicRepository {
     }
 
     suspend fun search(query: String, filter: SearchFilter): List<SearchResult> = io {
-        val response = Innertube.search(query, filter.params)
-        ContentFilter.results(InnertubeParser.parseSearchPage(response, includeVideos = filter == SearchFilter.VIDEOS).rows)
+        val page = InnertubeParser.parseSearchPage(Innertube.search(query, filter.params), includeVideos = filter == SearchFilter.VIDEOS)
+        ContentFilter.results(songsOrVideos(query, filter, page) { Innertube.search(query, SearchFilter.VIDEOS.params) }.rows)
+    }
+
+    /**
+     * [page] as it is, except a Songs search YouTube Music answered with nothing: then the same
+     * search's videos, which play just the same. Some listeners (signed out in some places, or
+     * on some networks) are offered no song catalogue at all: no Songs or Albums chip on the
+     * site, and a Songs search says "No results" while the videos are there (issue #141).
+     */
+    internal suspend fun songsOrVideos(query: String, filter: SearchFilter, page: InnertubeParser.SearchPage, videos: suspend () -> kotlinx.serialization.json.JsonObject): InnertubeParser.SearchPage {
+        if (filter != SearchFilter.SONGS || page.rows.isNotEmpty() || query.isBlank()) return page
+        val fallback = runCatching { InnertubeParser.parseSearchPage(videos(), includeVideos = true) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrNull() ?: return page
+        if (fallback.rows.isNotEmpty()) DebugLog.i("Search", "No songs for this search here; showing its videos")
+        return fallback
+    }
+
+    /**
+     * A filtered search's first page, with the token for its next ([searchMore]); null when
+     * there's no more, and always for the mixed All page, whose shelves don't page.
+     */
+    suspend fun searchPage(query: String, filter: SearchFilter): Pair<List<SearchResult>, String?> = io {
+        val first = InnertubeParser.parseSearchPage(Innertube.search(query, filter.params), includeVideos = filter == SearchFilter.VIDEOS)
+        val page = songsOrVideos(query, filter, first) { Innertube.search(query, SearchFilter.VIDEOS.params) }
+        ContentFilter.results(page.rows) to page.continuation.takeIf { filter != SearchFilter.ALL }
+    }
+
+    /** The page of a filtered search after [token], with the token for the one after it. */
+    suspend fun searchMore(token: String, filter: SearchFilter): Pair<List<SearchResult>, String?> = io {
+        // A Songs search may have fallen back to videos (see songsOrVideos), whose next pages are
+        // videos too; a real Songs page has no video rows, so reading them costs it nothing.
+        val page = InnertubeParser.parseSearchPage(Innertube.searchContinuation(token), includeVideos = filter == SearchFilter.VIDEOS || filter == SearchFilter.SONGS)
+        // The same token again would only bring the same page back.
+        ContentFilter.results(page.rows) to page.continuation?.takeIf { it != token }
     }
 
     suspend fun suggestions(input: String): List<String> = io {
@@ -509,6 +738,8 @@ object MusicRepository {
 
     suspend fun collection(browseId: String, onPage: ((Collection) -> Unit)? = null): Collection = io {
         val owner = com.opentune.data.library.LibraryCache.owner()
+        // A change made here while the pages are read means what's read is already out of date.
+        val edits = com.opentune.data.library.LibraryCache.editMark(browseId)
         val mixId = browseId.removePrefix("VL").takeIf { it.startsWith("RD") }
         val response = try {
             Innertube.browse(browseId)
@@ -551,7 +782,7 @@ object MusicRepository {
             onPage?.invoke(snapshot())
             token = next.continuation
         }
-        snapshot().also { com.opentune.data.library.LibraryCache.save(it, owner) }
+        snapshot().also { com.opentune.data.library.LibraryCache.save(it, owner, since = edits) }
     }
 
     /** A mix read as the player's queue for it, or null when that has no songs either. */
@@ -577,6 +808,10 @@ object MusicRepository {
         val seen = HashSet<String>()
         while (token != null && seen.add(token) && seen.size <= 100) {
             val next = InnertubeParser.parsePlaylistContinuation(Innertube.browseContinuation(token))
+            // A page a token was issued for carries songs; one that reads
+            // empty is an answer that didn't come through whole, and the
+            // syncs reading here would take the short list as the truth.
+            if (next.songs.isEmpty()) error("a playlist page came back empty")
             songs += next.songs
             token = next.continuation
         }
@@ -665,8 +900,37 @@ object MusicRepository {
         items.distinctBy { it.browseId }.filterNot { hide && it.explicit }
     }
 
-    /** The signed-in account's playlists on YouTube Music, without the "New playlist" tile. */
-    suspend fun libraryPlaylists(): List<ShelfItem> = io {
+    /**
+     * The artists the signed-in account subscribes to on YouTube Music (Library › Artists ›
+     * Subscriptions), every page of them. Only channel pages (`UC…`). A page that says nobody is
+     * signed in throws, so an empty answer is never mistaken for "subscribed to no one".
+     */
+    suspend fun subscribedArtists(): List<ShelfItem> = io {
+        val firstJson = Innertube.browse("FEmusic_library_corpus_artists")
+        val first = InnertubeParser.parseLibraryItemPage(firstJson)
+        val all = LinkedHashMap<String, ShelfItem>()
+        fun take(items: List<ShelfItem>) = items.forEach { item ->
+            item.browseId?.takeIf { it.startsWith("UC") }?.let { all.putIfAbsent(it, item) }
+        }
+        take(first.items)
+        var token = first.continuation
+        var pages = 0
+        while (token != null && pages++ < LIBRARY_PAGES) {
+            val page = InnertubeParser.parseLibraryItemPage(Innertube.browseContinuation(token))
+            val before = all.size
+            take(page.items)
+            if (all.size == before || page.continuation == token) break
+            token = page.continuation
+        }
+        if (all.isEmpty() && InnertubeParser.answeredSignedOut(firstJson)) throw LibrarySignedOut()
+        all.values.toList()
+    }
+
+    /**
+     * The signed-in account's playlists on YouTube Music, without the "New playlist" tile
+     * and, unless [withConnect], without the one Connect keeps its secret in.
+     */
+    suspend fun libraryPlaylists(withConnect: Boolean = false): List<ShelfItem> = io {
         // Whose these are is the session that asked. The account's profile (and so its email, which names
         // the cache) can arrive while this is still running; asking again at the end for who owns the
         // cache finds the right one, and only a different session in between drops the result.
@@ -706,13 +970,17 @@ object MusicRepository {
             if (items.isEmpty() && InnertubeParser.answeredSignedOut(firstJson)) throw LibrarySignedOut()
             if (items.isNotEmpty()) DebugLog.d("Library", "Found ${items.size} playlists in another layout")
         }
-        if (Innertube.cookie != session) return@io items
+        // Connect's playlist is only a place for its secret: never shown, saved or played.
+        val shown = items.filterNot(com.opentune.data.connect.ConnectAccountSync::isConnectPlaylist)
+        val result = if (withConnect) items else shown
+        if (Innertube.cookie != session) return@io result
         val owner = com.opentune.data.library.LibraryCache.owner()
-        items.also {
+        shown.let {
             com.opentune.data.library.LibraryCache.savePlaylists(it, owner)
-            // Fill saved playlists one at a time, without blocking the Library screen.
+            // Fill saved playlists one at a time, without blocking the Library screen; not when
+            // Settings say playlists aren't kept.
             libraryWarmJob?.cancel()
-            libraryWarmJob = scope.launch {
+            if (com.opentune.data.library.LibraryCache.cachingPages()) libraryWarmJob = scope.launch {
                 for (item in it) {
                     val id = item.browseId ?: continue
                     if (com.opentune.data.library.LibraryCache.owner() != owner) break
@@ -722,6 +990,12 @@ object MusicRepository {
                 }
             }
         }
+        result
+    }
+
+    /** The albums saved in the account's library, first page; for the watch, which shows a short list. */
+    suspend fun libraryAlbums(): List<ShelfItem> = io {
+        InnertubeParser.parseLibraryItemPage(Innertube.browse("FEmusic_liked_albums")).items.filter { it.browseId != null }
     }
 
     /**
@@ -757,15 +1031,29 @@ object MusicRepository {
     }
 
     /**
-     * The page of one of [song]'s artists by [name], when a song has several:
-     * the row's own artist id for the first name, else YouTube Music's artist
-     * search, taking the result whose name matches before the top one.
+     * The page of one of [song]'s artists by [name], when a song has several: the row's own
+     * artist id for the first name; else the artist the song itself links that name to on
+     * YouTube Music; only then YouTube Music's artist search, taking the result whose name
+     * matches before the top one. Many artists share a name ("KK"): a search alone opened
+     * whichever namesake came first, so the song's own links are asked before it.
      */
     suspend fun artistIdFor(song: Song, name: String): String? {
         val first = song.artist.split(", ", " & ").first().trim()
         if (name.equals(first, ignoreCase = true)) song.artistId?.let { return it }
-        val key = name.trim().lowercase()
+        val name0 = name.trim().lowercase()
+        // Remembered per song: the same name on another song may be someone else.
+        val key = "${song.videoId}|$name0"
         synchronized(artistIds) { artistIds[key] }?.let { return it }
+        if (isYouTubeId(song.videoId)) {
+            val linked = io {
+                runCatching { InnertubeParser.watchArtistLinks(Innertube.next(song.videoId), song.videoId)[name0] }
+                    .onFailure { if (it is CancellationException) throw it }.getOrNull()
+            }
+            if (linked != null) {
+                synchronized(artistIds) { artistIds[key] = linked }
+                return linked
+            }
+        }
         // A search can fail on a slow network: tried twice, then, for the first artist, the player's own queue.
         val found = io {
             repeat(2) {
@@ -784,7 +1072,8 @@ object MusicRepository {
     /**
      * The album page for [song]: its own album id when the row carried one, else
      * the one YouTube Music's watch data gives the track, else the album of a
-     * search result that's the same song by the same artist.
+     * search result that's the same song by the same artist, else, for a title
+     * naming its film or album (`Song (From "Film")`), that album by the same people.
      */
     suspend fun albumIdFor(song: Song): String? {
         song.albumId?.let { return it }
@@ -794,12 +1083,24 @@ object MusicRepository {
                 .getOrNull()
                 ?: runCatching {
                     val first = song.artist.split(", ", " & ").first().trim()
-                    val tracks = InnertubeParser.parseSearchPage(Innertube.search("${song.title} $first", SearchFilter.SONGS.params)).rows
+                    val bare = AlbumMatch.bareTitle(song.title)
+                    val tracks = InnertubeParser.parseSearchPage(Innertube.search("$bare $first", SearchFilter.SONGS.params)).rows
                         .mapNotNull { (it as? SearchResult.Track)?.song ?: (it as? SearchResult.TopTrack)?.song }
-                    // Only the same recording, or one with the same title by the same artist: a
-                    // near miss would open some other album with confidence.
+                    // Only the same recording, or one with the same title by one of the same
+                    // artists: a near miss would open some other album with confidence. Titles
+                    // are compared without their brackets, so `Song (From "Film")` or
+                    // `Song (Official Video)` matches the plain `Song` on the album.
                     (tracks.firstOrNull { it.videoId == song.videoId }
-                        ?: tracks.firstOrNull { it.albumId != null && it.title.equals(song.title, ignoreCase = true) && it.artist.contains(first, ignoreCase = true) })?.albumId
+                        ?: tracks.firstOrNull { it.albumId != null && AlbumMatch.sameTitle(it.title, song.title) && AlbumMatch.sharesArtist(it.artist, song.artist) })?.albumId
+                }.getOrNull()
+                ?: runCatching {
+                    // `Song (From "Film")`: the film's soundtrack, by a name in common.
+                    val from = AlbumMatch.fromTitle(song.title) ?: return@runCatching null
+                    val first = song.artist.split(", ", " & ").first().trim()
+                    InnertubeParser.parseSearchPage(Innertube.search("$from $first", SearchFilter.ALBUMS.params)).rows
+                        .mapNotNull { (it as? SearchResult.Browse)?.item?.takeIf { i -> i.type == BrowseType.ALBUM } }
+                        .firstOrNull { AlbumMatch.sameTitle(it.title, from) && AlbumMatch.sharesArtist(it.subtitle, song.artist) }
+                        ?.browseId
                 }.getOrNull()
         }
         if (found != null) synchronized(albumIds) { albumIds[song.videoId] = found }

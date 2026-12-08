@@ -9,8 +9,22 @@ import java.util.UUID
 
 /** URL paths may contain private access tokens. Store locally and never include them in diagnostics. */
 data class AudioAddon(val key: String, val base: String, val manifest: AddonManifest, val enabled: Boolean = true, val admin: Boolean = false,
-    /** An admin source its owner turned off in the published list: nothing is sent to it, whatever the listener's switch says. */
-    val ownerOff: Boolean = false)
+                      /** An admin source its owner turned off in the published list: nothing is sent to it, whatever the listener's switch says. */
+                      val ownerOff: Boolean = false)
+/**
+ * The Monochrome source OpenTune used to offer: the built-in module and the "Add Monochrome" shortcut both
+ * saved OpenTune's own service at /monochrome/ (or its root serving that manifest). It is no longer
+ * offered, so a saved one is dropped and songs play from the remaining sources. A listener's own
+ * server is kept, whatever its manifest says.
+ */
+internal object RetiredSources {
+    private const val MONOCHROME_ID = "org.opentune.monochrome"
+
+    fun matches(source: AudioAddon): Boolean = source.key == "builtin:monochrome" || FirstPartyAddonAuth.ORIGINS.any { origin ->
+        source.base == "$origin/monochrome/" || (source.base == "$origin/" && source.manifest.id == MONOCHROME_ID)
+    }
+}
+
 object AddonStore {
     private var preferences: android.content.SharedPreferences? = null
     private val state = MutableStateFlow<List<AudioAddon>>(emptyList())
@@ -18,23 +32,35 @@ object AddonStore {
     val revision = MutableStateFlow(0L)
     var outputAllowed: () -> Boolean = { false }
     var onChanged: () -> Unit = {}
+    /** When the add-on list and manifests were last checked, by the wall clock; kept across restarts. */
+    var checkedAt: Long
+        get() = preferences?.getLong("checked-at", 0L) ?: 0L
+        set(value) { preferences?.edit()?.putLong("checked-at", value)?.apply() }
     fun init(context: Context) {
         FirstPartyAddonAuth.init(context)
         preferences = context.getSharedPreferences("audio_addons", Context.MODE_PRIVATE)
-        state.value = runCatching {
+        val saved = runCatching {
             val a = JSONArray(preferences?.getString("items", "[]"))
             (0 until a.length()).map { i -> val e = a.getJSONObject(i)
                 AudioAddon(e.getString("key"), AddonProtocol.normalize(e.getString("base")), AddonProtocol.manifest(e.getJSONObject("manifest").toString()), e.optBoolean("enabled", true), e.optBoolean("admin", false), e.optBoolean("ownerOff", false)) }
         }.getOrDefault(emptyList())
+        val kept = saved.filterNot(RetiredSources::matches)
+        state.value = kept
+        if (kept.size != saved.size) runCatching { save(kept, bump = false) }
         // Retire obsolete verification credentials without touching saved music.
         context.getSharedPreferences("spotiflac", Context.MODE_PRIVATE).edit().clear().apply()
     }
     @Synchronized fun add(base: String, manifest: AddonManifest) {
         val normalized = AddonProtocol.normalize(base)
-        require(state.value.count { !it.admin } < 20 || state.value.any { it.base == normalized }) { "You can add up to 20 audio add-ons." }
+        require(!RetiredSources.matches(AudioAddon("", normalized, manifest))) { "OpenTune no longer offers this source." }
+        // A source is its manifest id, not its address: a fresh personal link for a source
+        // that is already installed updates that entry's address instead of adding a
+        // second copy of the same source.
         val old = state.value.firstOrNull { it.base == normalized }
+            ?: state.value.firstOrNull { !it.admin && it.manifest.id == manifest.id }
+        require(old != null || state.value.count { !it.admin } < 20) { "You can add up to 20 audio add-ons." }
         save(if (old == null) state.value + AudioAddon(UUID.randomUUID().toString(), normalized, manifest)
-            else state.value.map { if (it.key == old.key) it.copy(manifest = if (it.admin) manifest.copy(name = it.manifest.name) else manifest) else it })
+        else state.value.map { if (it.key == old.key) it.copy(base = normalized, manifest = if (it.admin) manifest.copy(name = it.manifest.name) else manifest) else it })
     }
     @Synchronized fun remove(key: String) = save(state.value.filterNot { it.key == key })
     @Synchronized fun enable(key: String, enabled: Boolean) = save(state.value.map { if (it.key == key) it.copy(enabled = enabled) else it })
@@ -56,12 +82,14 @@ object AddonStore {
         save(state.value.map { if (it.key == key) it.copy(manifest = visible) else it }, bump = matters)
     }
     @Synchronized fun syncCommunity(incoming: List<AudioAddon>) {
-        val incomingByKey = incoming.associateBy { it.key }
+        // A published list that still names the retired source doesn't bring it back.
+        val offered = incoming.filterNot(RetiredSources::matches)
+        val incomingByKey = offered.associateBy { it.key }
         val retained = state.value.mapNotNull { old ->
             if (!old.admin) old else incomingByKey[old.key]?.copy(enabled = old.enabled)
         }
         val currentKeys = retained.map { it.key }.toSet()
-        val next = retained + incoming.filter { it.key !in currentKeys }
+        val next = retained + offered.filter { it.key !in currentKeys }
         if (next != state.value) save(next)
     }
     fun usable(addon: AudioAddon): Boolean = addon.enabled && !addon.ownerOff && (!addon.manifest.outputRequired || outputAllowed())

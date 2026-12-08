@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import com.opentune.data.settings.AppSettings
@@ -34,6 +36,16 @@ object AudioCache {
     /** Whether any of [videoId]'s audio is kept here, in any quality or from any source. */
     fun holds(context: Context, videoId: String): Boolean =
         runCatching { get(context).keys.any { videoId in it } }.getOrDefault(false)
+
+    /**
+     * Whether all of the stream kept under [key] is here: its length is on record and every byte
+     * of it is cached. Such a song plays from the phone from start to end, so it needs no stream
+     * address and nothing of it is fetched.
+     */
+    fun holdsWhole(cache: Cache, key: String): Boolean = runCatching {
+        val length = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+        length > 0 && cache.isCached(key, 0, length)
+    }.getOrDefault(false)
 
     /** Drops [videoId]'s kept audio, every copy of it; it's fetched again the next time it plays. */
     fun remove(context: Context, videoId: String) {

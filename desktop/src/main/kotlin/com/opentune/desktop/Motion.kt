@@ -1,9 +1,12 @@
 package com.opentune.desktop
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -30,15 +33,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.opentune.ui.theme.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +70,37 @@ internal object Motion {
     fun <T> soft() = spring<T>(dampingRatio = 0.9f, stiffness = 380f)
     fun <T> bouncy() = spring<T>(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 500f)
     fun <T> fade(ms: Int = 220) = tween<T>(ms, easing = FastOutSlowInEasing)
+
+    // The web player's curves (web/app/src/styles/motion.css and tokens.css), so the chrome moves as it does there.
+    /** A quick settle with no overshoot: presses, switches, the sidebar folding. */
+    val Settle = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    /** Material's emphasized decelerate, for things arriving. */
+    val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    /** Leaving: gathers speed, so what goes doesn't linger under what comes. */
+    val Exit = CubicBezierEasing(0.4f, 0f, 1f, 1f)
+    /** The side panel sliding in, and its sections changing. */
+    val Panel = CubicBezierEasing(0.215f, 0.61f, 0.355f, 1f)
+
+    /**
+     * One section of a panel giving way to another: the new one fades in with a
+     * 10dp lift over 260ms (the web's ot-panel-swap), the old one goes quickly.
+     * With smooth motion off, a short fade and no movement.
+     */
+    fun swap(still: Boolean, liftPx: Float): ContentTransform =
+        if (still) fadeIn(tween(120)) togetherWith fadeOut(tween(90))
+        else (fadeIn(tween(200, easing = Timing.EaseOut)) + slideInVertically(tween(Timing.PAGE, easing = Timing.EaseOut)) { (liftPx * 0.7f).toInt() }) togetherWith
+            fadeOut(tween(90, easing = Exit))
+}
+
+/**
+ * The web player's press feedback on a button: it gives a little (to 90%)
+ * while held, over 150ms, and settles back. Nothing moves with smooth motion off.
+ */
+internal fun Modifier.pressGive(source: MutableInteractionSource, enabled: Boolean = true, to: Float = 0.9f): Modifier = composed {
+    val pressed by source.collectIsPressedAsState()
+    val still = com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceAnimation
+    val scale by animateFloatAsState(if (pressed && enabled && !still) to else 1f, tween(150, easing = Motion.Settle), label = "give")
+    graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
 /** Grows a little under the pointer and settles back when it leaves; pressed, it gives a little. */
@@ -80,7 +109,7 @@ internal fun Modifier.hoverLift(source: MutableInteractionSource, grow: Float = 
     val pressed by source.collectIsPressedAsState()
     // With smooth motion off, things stay their size.
     val still = com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceAnimation
-    val scale by animateFloatAsState(if (still) 1f else if (pressed) 0.97f else if (hovered) grow else 1f, Motion.soft(), label = "lift")
+    val scale by animateFloatAsState(if (still) 1f else if (pressed) 0.97f else if (hovered) grow else 1f, tween(Timing.CONTROL, easing = Timing.EaseOut), label = "lift")
     hoverable(source).graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
@@ -88,7 +117,7 @@ internal fun Modifier.hoverLift(source: MutableInteractionSource, grow: Float = 
 internal fun Modifier.hoverWash(source: MutableInteractionSource, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(10.dp)): Modifier = composed {
     val hovered by source.collectIsHoveredAsState()
     val wash by animateColorAsState(
-        if (hovered) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f) else Color.Transparent, Motion.fade(160), label = "wash",
+        if (hovered) Ink.hover else Color.Transparent, tween(Timing.HOVER), label = "wash",
     )
     hoverable(source).clip(shape).background(wash)
 }
@@ -100,16 +129,18 @@ internal fun Modifier.hoverWash(source: MutableInteractionSource, shape: android
  */
 internal fun Modifier.appear(index: Int, since: Long = 0L): Modifier = composed {
     val fresh = since == 0L || System.nanoTime() - since < 600_000_000L
-    val shown = remember { Animatable(if (index < 14 && fresh) 0f else 1f) }
+    // With smooth motion off, rows are simply there.
+    val still = com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceAnimation
+    val shown = remember { Animatable(if (index < 14 && fresh && !still) 0f else 1f) }
     LaunchedEffect(Unit) {
         if (shown.value < 1f) {
-            delay(index * 24L)
-            shown.animateTo(1f, Motion.fade(280))
+            delay(index * 18L)
+            shown.animateTo(1f, tween(Timing.PAGE, easing = Timing.EaseOut))
         }
     }
     graphicsLayer {
         alpha = shown.value
-        translationY = (1f - shown.value) * 14.dp.toPx()
+        translationY = (1f - shown.value) * 8.dp.toPx()
     }
 }
 
@@ -174,15 +205,15 @@ internal fun LikeButton(liked: Boolean, onToggle: () -> Unit, idle: Color = Mate
     var last by remember { mutableStateOf(liked) }
     LaunchedEffect(liked) {
         if (liked && !last) {
-            pop.animateTo(1.35f, tween(110))
-            pop.animateTo(1f, Motion.bouncy())
+            pop.animateTo(1.22f, tween(100, easing = Timing.EaseOut))
+            pop.animateTo(1f, tween(Timing.CONTROL, easing = Timing.EaseOut))
         }
         last = liked
     }
     val ink by animateColorAsState(if (liked) MaterialTheme.colorScheme.primary else idle, Motion.fade(), label = "heart")
     IconButton(onClick = onToggle) {
         Icon(
-            if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) "Unlike" else "Like", tint = ink,
+            if (liked) Glyph.HeartFilled else Glyph.Heart, if (liked) "Unlike" else "Like", tint = ink,
             modifier = Modifier.size(size).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
         )
     }

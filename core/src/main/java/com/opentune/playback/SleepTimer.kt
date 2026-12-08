@@ -78,8 +78,16 @@ object PlaybackRequests {
         _upgrade.tryEmit(Unit)
     }
 
+    private val _revert = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val revert: kotlinx.coroutines.flow.SharedFlow<Unit> = _revert
+
+    /** Put the current song back on its original stream, leaving the better one an add-on gave it. */
+    fun revertQuality() {
+        _revert.tryEmit(Unit)
+    }
+
     private val _upgradeResult = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
-    /** How an [upgradeQuality] request went, in a sentence for the listener. */
+    /** How an [upgradeQuality] or [revertQuality] request went, in a sentence for the listener. */
     val upgradeResult: kotlinx.coroutines.flow.SharedFlow<String> = _upgradeResult
 
     fun report(message: String) {
@@ -93,5 +101,45 @@ object PlaybackRequests {
     /** The stream picked in Search for [videoId] is ready now; if that song is playing, it moves onto it. */
     fun switchToPicked(videoId: String) {
         _picked.tryEmit(videoId)
+    }
+
+    private val _videoMode = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, Boolean>>(extraBufferCapacity = 1)
+    /** Show or hide the playing song's music video, as (song, on) pairs. */
+    val videoMode: kotlinx.coroutines.flow.SharedFlow<Pair<String, Boolean>> = _videoMode
+
+    /** Ask the service to put [videoId] onto its music video, or back onto the song. */
+    fun setVideoMode(videoId: String, on: Boolean) {
+        _videoMode.tryEmit(videoId to on)
+    }
+
+    private class StartAsVideo(val videoId: String, val at: Long)
+    @Volatile private var startAsVideo: StartAsVideo? = null
+
+    /**
+     * [videoId], about to be played, plays as its music video from the start; null withdraws
+     * the request (anything else played instead). A request is good for [START_AS_VIDEO_MS].
+     */
+    fun startAsVideo(videoId: String?) {
+        startAsVideo = videoId?.let { StartAsVideo(it, android.os.SystemClock.elapsedRealtime()) }
+    }
+
+    /** The song asked to start as a video, if it's [videoId] and it was asked just now; asked once. */
+    fun takeStartAsVideo(videoId: String?): String? {
+        val asked = startAsVideo ?: return null
+        if (android.os.SystemClock.elapsedRealtime() - asked.at > START_AS_VIDEO_MS) { startAsVideo = null; return null }
+        if (videoId != asked.videoId) return null
+        startAsVideo = null
+        return asked.videoId
+    }
+
+    private const val START_AS_VIDEO_MS = 15_000L
+
+    private val _videoQuality = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
+    /** Songs whose music video should move onto the picture size now chosen. */
+    val videoQuality: kotlinx.coroutines.flow.SharedFlow<String> = _videoQuality
+
+    /** The chosen video size changed: if [videoId] is playing its video, it moves to that size where it stands. */
+    fun setVideoQuality(videoId: String) {
+        _videoQuality.tryEmit(videoId)
     }
 }

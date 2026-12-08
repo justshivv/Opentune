@@ -23,6 +23,8 @@ targets:
       - path: OpenTune
     dependencies:
       - package: OpenTuneCore
+    scheme:
+      testTargets: [OpenTuneUITests]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.opentune.ios
@@ -42,6 +44,23 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
-        UIUserInterfaceStyle: Dark
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+  # Screenshots of the main screens in the simulator (CI keeps them as an
+  # artifact), for checking a design change without a phone.
+  OpenTuneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: OpenTuneUITests
+    dependencies:
+      - target: OpenTune
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.opentune.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: OpenTune
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""

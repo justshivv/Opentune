@@ -1,5 +1,7 @@
 package com.opentune.ui.home
 
+import com.opentune.ui.theme.AppShapes
+
 import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -31,17 +33,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.automirrored.rounded.ViewList
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.LocalFireDepartment
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.foundation.layout.Spacer
 import com.opentune.ui.theme.Icon
 import androidx.compose.material3.IconButton
@@ -94,9 +85,22 @@ import com.opentune.ui.components.Shelf
 import com.opentune.ui.components.ShelfPlaceholder
 import com.opentune.ui.components.SongListItem
 import com.opentune.ui.rememberLoader
+import com.opentune.ui.opens
 import com.opentune.ui.toSong
 import com.opentune.ui.type
 import com.opentune.ui.cardMenu
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
+
+/**
+ * Home's [com.opentune.ui.ScreenCache] key: one per recommendation engine, and per country
+ * and language ([MusicRepository.homeLocale]), so another country's Home is never shown as this one's.
+ */
+internal fun homeCacheKey(
+    recommender: com.opentune.data.settings.Recommender = AppSettings.playback.value.recommender,
+    locale: String = MusicRepository.homeLocale(),
+): String = "home:${recommender.name}:$locale"
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -115,28 +119,32 @@ fun HomeScreen(
     val platform = "android"
     val runtime by com.opentune.data.config.RemoteConfig.state.collectAsState()
     val closedBanners by com.opentune.data.config.HomeDismissals.banners.collectAsState()
+    val festival = rememberFestivalPrompt()
     val closedPlaylists by com.opentune.data.config.HomeDismissals.playlists.collectAsState()
     val playback by AppSettings.playback.collectAsState()
-    val loader = rememberLoader("home:${playback.recommender.name}") { MusicRepository.home() }
+    val loader = rememberLoader(homeCacheKey(playback.recommender)) { MusicRepository.home() }
     val state by loader.state.collectAsState()
     val refreshing by loader.refreshing.collectAsState()
     // New picks shown as soon as they're made, while the rest of the page reloads. They stay
     // until the next refresh: YouTube Music's own Quick picks, the same every time, showed
     // first and were swapped for these a few seconds later.
-    var freshPicks by remember { mutableStateOf<HomeShelf?>(null) }
-    var picksPending by remember { mutableStateOf(false) }
     val pickScope = androidx.compose.runtime.rememberCoroutineScope()
+    val fresh = remember(pickScope) { FreshPicks(pickScope) }
+    val freshPicks = fresh.shelf
+    val picksPending = fresh.pending
     // Pulling Home down also shuffles the rows below its top (see HomeLayout).
     var shuffleTurn by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
-    val refreshHome: () -> Unit = {
-        shuffleTurn++
-        freshPicks = null
-        picksPending = true
-        val picks = MusicRepository.refreshPicks()
-        pickScope.launch {
-            try { picks.await().firstOrNull()?.let { freshPicks = it } } finally { picksPending = false }
-        }
+    // [reorder] for a refresh asked for (a pull, Home tapped again); the quiet one after a
+    // listen keeps the rows where they are, so they don't move about under the finger.
+    val reloadHome: (reorder: Boolean) -> Unit = { reorder ->
+        if (reorder) shuffleTurn++
+        fresh.refresh(MusicRepository.refreshPicks())
         loader.reload(keepContent = true)
+    }
+    val refreshHome: () -> Unit = {
+        reloadHome(true)
+        // A pull also asks the dashboard again, so a banner just published shows at once.
+        pickScope.launch { com.opentune.data.config.RemoteConfig.refresh(force = true) }
     }
     val moreAll by MusicRepository.homeMore.collectAsState()
     val library by AppSettings.library.collectAsState()
@@ -148,29 +156,44 @@ fun HomeScreen(
     val newestListen = records.firstOrNull()?.playedAt
     var shownListen by remember { mutableStateOf(newestListen) }
     var lastListeningRefresh by remember { mutableStateOf(0L) }
+    var lastListeningReload by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
     LaunchedEffect(newestListen, covered) {
         if (!covered && newestListen != shownListen) {
             val wait = (60_000L - (android.os.SystemClock.elapsedRealtime() - lastListeningRefresh)).coerceAtLeast(0)
             kotlinx.coroutines.delay(wait)
             shownListen = newestListen
-            lastListeningRefresh = android.os.SystemClock.elapsedRealtime()
-            refreshHome()
+            val now = android.os.SystemClock.elapsedRealtime()
+            lastListeningRefresh = now
+            // While saving data, a listen refreshes the picks only. The whole page, the costly
+            // part, waits out its freshness (see ScreenCache); a pull still fetches it at once.
+            if (com.opentune.data.DataPolicy.saving() && now - lastListeningReload < com.opentune.ui.ScreenCache.SAVING_FRESH_MS) {
+                fresh.refresh(MusicRepository.refreshPicks())
+            } else {
+                lastListeningReload = now
+                reloadHome(false)
+            }
         }
     }
-    val recents = remember(records, hideExplicit) { ContentFilter.songs(History.recents(records, 100), hideExplicit) }
+    val recents = rememberHomeDerived("recents", records, hideExplicit, initial = emptyList()) { ContentFilter.songs(History.recents(records, 100), hideExplicit) }
     // Not saved with the page: a page opened from inside it (an artist, from a
     // song's menu) is left with one back press, not one that brings the list up again.
     var historyOpen by remember { mutableStateOf(false) }
-    val first = (state as? UiState.Success<List<HomeShelf>>)?.data?.let { hidden.shelves(ContentFilter.shelves(it, hideExplicit)) }.orEmpty()
-    val allShelves = first + more
-    val feed = remember(first, more) {
-        val firstPage = arrangeHomeShelves(first)
-        arrangeHomeShelves(allShelves).copy(quickPicks = firstPage.quickPicks ?: arrangeHomeShelves(allShelves).quickPicks)
+    // Kept, not worked out again on every recomposition (a listen, the clock, a scroll's covers):
+    // a new list each time also made the arrangement below run again each time.
+    val first = remember(state, hidden, hideExplicit) {
+        (state as? UiState.Success<List<HomeShelf>>)?.data?.let { hidden.shelves(ContentFilter.shelves(it, hideExplicit)) }.orEmpty()
+    }
+    // Podcasts turned off in Settings: YouTube Music's podcast rows are left off Home too (issue 65).
+    val ui by AppSettings.ui.collectAsState()
+    val podcastsOn = ui.podcasts
+    val feed = remember(first, more, podcastsOn) {
+        val all = arrangeHomeShelves(withoutPodcasts(first + more, !podcastsOn))
+        all.copy(quickPicks = arrangeHomeShelves(withoutPodcasts(first, !podcastsOn)).quickPicks ?: all.quickPicks)
     }
     // YouTube Music's own Speed dial when it sends one (signed in), else the songs
     // played most on this phone, with what's hidden or filtered left out.
     val collectionPlays by com.opentune.data.history.ListenedCollections.plays.collectAsState()
-    val localDial = remember(records, collectionPlays, hidden, hideExplicit) {
+    val localDial = rememberHomeDerived("speedDial", records, collectionPlays, hidden, hideExplicit, initial = emptyList()) {
         val picks = com.opentune.data.history.SpeedDial.fromHistory(records, collections = collectionPlays)
         hidden.shelves(ContentFilter.shelves(listOf(HomeShelf(com.opentune.data.history.SpeedDial.TITLE, picks)), hideExplicit))
             .firstOrNull()?.items.orEmpty()
@@ -184,7 +207,7 @@ fun HomeScreen(
         seedsAll.filterNot { hidden.hidesArtist(it.name, it.browseId) }
             .map { it.copy(top = hidden.songs(it.top), radio = hidden.songs(it.radio)) }
     }
-    val mixes = remember(records, seeds, hidden) {
+    val mixes = rememberHomeDerived("mixes", records, seeds, hidden, initial = emptyList()) {
         com.opentune.data.reco.HomeSeed.mixes(com.opentune.data.history.DailyMixes.build(records, hidden = hidden), seeds, records.size)
     }
     // One mix for each genre played most, from the artists' genres as they're learnt; the most
@@ -210,10 +233,13 @@ fun HomeScreen(
     // The artists picked at the welcome count too, so a new install has genres from the start.
     val followed by com.opentune.data.releases.NewReleases.followed.collectAsState()
     LaunchedEffect(records.size / 25, hidden, followed.size) {
-        val top = hidden.records(records).groupBy { com.opentune.data.history.Wrapped.mainArtist(it.artist) }
-            .filterKeys { it.isNotBlank() }.toList().sortedByDescending { it.second.size }.take(GENRE_ARTISTS).map { it.first }
-        val picked = followed.sortedByDescending { it.followedAt }.map { it.name }.filterNot { hidden.hidesArtist(it) }
-        val ask = (top + picked).distinct()
+        // Over the whole history, so off the main thread, as the derived rows are.
+        val ask = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val top = hidden.records(records).groupBy { com.opentune.data.history.Wrapped.mainArtist(it.artist) }
+                .filterKeys { it.isNotBlank() }.toList().sortedByDescending { it.second.size }.take(GENRE_ARTISTS).map { it.first }
+            val picked = followed.sortedByDescending { it.followedAt }.map { it.name }.filterNot { hidden.hidesArtist(it) }
+            (top + picked).distinct()
+        }
         if (ask.isNotEmpty()) com.opentune.data.metadata.ArtistGenres.learn(ask)
     }
     // The daylist, turning over with the part of the day: checked every few minutes, rebuilt
@@ -225,13 +251,13 @@ fun HomeScreen(
             daylistPart = com.opentune.data.history.Daylist.partAt(System.currentTimeMillis())
         }
     }
-    val daylist = remember(records, artistGenres, hidden, daylistPart) {
+    val daylist = rememberHomeDerived("daylist", records, artistGenres, hidden, daylistPart, initial = null) {
         com.opentune.data.history.Daylist.build(records, { artistGenres[com.opentune.data.metadata.ArtistGenres.key(it)] }, hidden = hidden)
     }
     // Discover: songs not played yet from the radios of each genre's favourites, made once a day.
     // While history is short, the welcome's artists' top songs stand in as each genre's favourites.
     val discoverMixes by com.opentune.data.reco.GenreDiscover.mixes.collectAsState()
-    val discoverSeeds = remember(records, artistGenres, hidden, seeds) {
+    val discoverSeeds = rememberHomeDerived("discoverSeeds", records, artistGenres, hidden, seeds, initial = LinkedHashMap()) {
         val genreOf = { a: String -> artistGenres[com.opentune.data.metadata.ArtistGenres.key(a)] }
         val fromHistory = com.opentune.data.history.GenreMixes.favourites(records, genreOf, hidden)
         if (com.opentune.data.reco.HomeSeed.isShort(records.size)) {
@@ -244,8 +270,11 @@ fun HomeScreen(
     }
     LaunchedEffect(discoverSeeds.keys.toList()) {
         if (discoverSeeds.isEmpty()) return@LaunchedEffect
-        val played = records.mapTo(HashSet()) { it.videoId } + com.opentune.data.library.LibraryStore.liked.value.map { it.videoId }
-        val known = records.mapTo(HashSet()) { com.opentune.data.history.Wrapped.mainArtist(it.artist) } + followed.map { it.name }
+        val liked = com.opentune.data.library.LibraryStore.liked.value
+        val (played, known) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            (records.mapTo(HashSet()) { it.videoId } + liked.map { it.videoId }) to
+                (records.mapTo(HashSet()) { com.opentune.data.history.Wrapped.mainArtist(it.artist) } + followed.map { it.name })
+        }
         com.opentune.data.reco.GenreDiscover.refresh(
             discoverSeeds, played, hidden,
             { a -> com.opentune.data.metadata.ArtistGenres.genreOf(a) }, known,
@@ -254,8 +283,7 @@ fun HomeScreen(
     val discover = remember(discoverMixes, hidden) {
         discoverMixes.mapNotNull { m -> hidden.songs(m.songs).takeIf { it.size >= 6 }?.let { m.copy(songs = it) } }
     }
-    val badges = remember(records) { com.opentune.data.history.Streaks.badges(records) }
-    val ui by AppSettings.ui.collectAsState()
+    val badges = rememberHomeDerived("badges", records, initial = emptyList()) { com.opentune.data.history.Streaks.badges(records) }
     // Spotify's own mixes for the listener, when Spotify is connected (see SpotifySync).
     val spotifyConnected by com.opentune.ui.spotify.SpotifyConnection.connected.collectAsState()
     val spotifyMixesAll by com.opentune.data.spotify.SpotifySync.mixes.collectAsState()
@@ -269,7 +297,9 @@ fun HomeScreen(
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val savedAccounts by AccountStore.accounts.collectAsState()
-    val homeAccount = signedIn to savedAccounts.firstOrNull { it.active }?.id
+    val listeningAs by AccountStore.listeningAs.collectAsState()
+    // Each profile an account listens as (Settings › Listen as) has its own recommendations too.
+    val homeAccount = Triple(signedIn, savedAccounts.firstOrNull { it.active }?.id, listeningAs)
     // Switching between two signed-in accounts must refresh recommendations too.
     var seenAccount by remember { mutableStateOf(homeAccount) }
     LaunchedEffect(homeAccount) {
@@ -292,20 +322,31 @@ fun HomeScreen(
                 .first { it }
             historyOpen = false
         }
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { historyOpen = false }) {
-            // Frosted behind, like the long-press menus and the other sheets.
-            com.opentune.ui.components.FrostBehind(enabled = !com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceBlur)
+        com.opentune.ui.components.FloatingCard(
+            onDismiss = { historyOpen = false },
+            contentPadding = PaddingValues(0.dp),
+            expandable = true,
+            fitContent = true,
+            fullFraction = 1f,
+        ) {
             if (recents.isEmpty()) Text(com.opentune.ui.theme.tr("Your recently played songs will appear here"), Modifier.padding(24.dp))
             else Recents(recents, ui.recentsAsGrid, actions) {
                 AppSettings.updateUi { it.copy(recentsAsGrid = !it.recentsAsGrid) }
             }
-            Spacer(Modifier.height(24.dp))
         }
     }
 
     // One or two of the big cards below move their cover while the page sits still.
     val covers = rememberMovingCovers(LocalLayoutDirection.current == LayoutDirection.Rtl, covered)
     val listState = rememberLazyListState()
+    // The recogniser goes in the tab pill, before the account (whose button brings its own menu and update dot).
+    val tabPill = com.opentune.ui.components.rememberTabPill {
+        if (onRecognize != null) {
+            IconButton(onClick = onRecognize) {
+                Icon(ImageVector.vectorResource(AppIcons.GraphicEq), "Name a song playing nearby")
+            }
+        }
+    }
     LaunchedEffect(listState, covers) {
         snapshotFlow { listState.isScrollInProgress }.collect { covers.pageScrolling = it }
     }
@@ -320,24 +361,24 @@ fun HomeScreen(
     }
 
     // Which rows are on, and the order of the ones below Home's top (see homeOrder).
-        val on = runtime.sections.filter { it.enabled }.associateBy { it.id }
-        val showsCommunity = "featured-playlists" in on &&
+    val on = runtime.sections.filter { it.enabled }.associateBy { it.id }
+    val showsCommunity = "featured-playlists" in on &&
             com.opentune.data.config.HomeDismissals.showsPlaylists(runtime.playlists.map { it.id }, closedPlaylists)
-        val personal = buildList {
-            if ("mixes" in on && mixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("mixes", 1.0))
-            if ("mixes" in on && genreMixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("genres", 0.9))
-            if ("mixes" in on && discover.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("discover", 0.8))
-            if ("spotify-mixes" in on && spotifyMixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("spotify", 0.7))
-            if (showsCommunity) add(com.opentune.data.reco.HomeLayout.Personal("community", 0.3))
-        }
-        val shelves = if ("recommendations" in on && state is UiState.Success) (if (ui.liteMode) feed.cards.take(LITE_SHELVES) else feed.cards) else emptyList()
-        val order = homeOrder(personal, shelves, shuffleTurn)
-        // Shelves without repeats, in the order they're shown: a card already higher up is left off.
-        val shownShelves = remember(order, shelves) {
-            val ids = order.filter { it.startsWith(SHELF_ID) && shelves.getOrNull(it.removePrefix(SHELF_ID).toIntOrNull() ?: -1) != null }
-            val clean = com.opentune.data.reco.HomeLayout.withoutRepeats(ids.map { shelves[it.removePrefix(SHELF_ID).toInt()] })
-            ids.zip(clean).toMap()
-        }
+    val personal = buildList {
+        if ("mixes" in on && mixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("mixes", 1.0))
+        if ("mixes" in on && genreMixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("genres", 0.9))
+        if ("mixes" in on && discover.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("discover", 0.8))
+        if ("spotify-mixes" in on && spotifyMixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("spotify", 0.7))
+        if (showsCommunity) add(com.opentune.data.reco.HomeLayout.Personal("community", 0.3))
+    }
+    val shelves = if ("recommendations" in on && state is UiState.Success) (if (ui.liteMode) feed.cards.take(LITE_SHELVES) else feed.cards) else emptyList()
+    val order = homeOrder(personal, shelves, shuffleTurn)
+    // Shelves without repeats, in the order they're shown: a card already higher up is left off.
+    val shownShelves = remember(order, shelves) {
+        val ids = order.filter { it.startsWith(SHELF_ID) && shelves.getOrNull(it.removePrefix(SHELF_ID).toIntOrNull() ?: -1) != null }
+        val clean = com.opentune.data.reco.HomeLayout.withoutRepeats(ids.map { shelves[it.removePrefix(SHELF_ID).toInt()] })
+        ids.zip(clean).toMap()
+    }
     com.opentune.ui.components.MarkRefreshBox(
         isRefreshing = refreshing,
         onRefresh = refreshHome,
@@ -359,10 +400,11 @@ fun HomeScreen(
                     in 17..21 -> "Good evening"
                     else -> "Late night"
                 }
-                // A name only when there really is one: the signed-in account's, or the
-                // one entered for Listen together. Otherwise the greeting stands alone.
-                val firstName = (account?.name ?: com.opentune.data.together.Together.savedName)
-                    .substringBefore(' ').trim().takeIf { it.isNotBlank() }
+                // A name only when there really is one: the signed-in account's. The name typed
+                // for Listen together is how friends in a room see you; it isn't a profile name and
+                // has no setting of its own, so it stays in the room (issue 45).
+                val firstName = account?.name
+                    ?.substringBefore(' ')?.trim()?.takeIf { it.isNotBlank() }
                 Column(
                     Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars)
                         .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
@@ -371,7 +413,18 @@ fun HomeScreen(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f)) {
-                            if (firstName != null) {
+                            if (com.opentune.ui.components.posterLayout()) {
+                                // The Poster layout: the greeting in spaced capitals over the name, heavy and large.
+                                if (firstName != null) com.opentune.ui.components.PosterCaps(com.opentune.ui.theme.tr(greeting), style = MaterialTheme.typography.labelLarge,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Start)
+                                Text(
+                                    firstName ?: com.opentune.ui.theme.tr(greeting),
+                                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Black, letterSpacing = (-0.5).sp),
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = if (firstName != null) 6.dp else 0.dp),
+                                )
+                            } else if (firstName != null) {
                                 Text(com.opentune.ui.theme.tr(greeting), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                                 Text(
                                     firstName,
@@ -384,28 +437,19 @@ fun HomeScreen(
                                 Text(com.opentune.ui.theme.tr(greeting), style = MaterialTheme.typography.displaySmall, maxLines = 2)
                             }
                         }
-                        if (onRecognize != null) {
-                            GlassIconButton(Icons.Rounded.GraphicEq, "Name a song playing nearby", onRecognize, size = 48.dp)
-                        }
-                        com.opentune.ui.components.WithUpdateDot {
-                            // The account menu (switch, add, manage, Settings) where the shell provides it.
-                            val menu = com.opentune.ui.components.LocalAccountMenu.current
-                            var menuOpen by remember { mutableStateOf(false) }
-                            if (menuOpen && menu != null) com.opentune.ui.components.AccountMenu(menu, onDismiss = { menuOpen = false })
-                            GlassIconButton(Icons.Rounded.Person, "Account and settings", if (menu != null) ({ menuOpen = true }) else onOpenSettings, size = 48.dp) {
-                                val photo = account?.thumbnailUrl
-                                if (photo != null) Artwork(photo, Modifier.size(48.dp), CircleShape)
-                                else Icon(Icons.Rounded.Person, "Account and settings", Modifier.size(24.dp))
-                            }
-                        }
+                        // The recogniser and the account share the tab pages' top-right pill, which
+                        // the app holds still over the pages; its room is kept here.
+                        com.opentune.ui.components.TabPillSlot(tabPill, onOpenSettings, buttons = if (onRecognize != null) 1 else 0)
                     }
                 }
             }
             if (ui.homeStreaks && badges.isNotEmpty()) item(key = "streaks") { StreakPills(badges) }
-            item(key = "festival") { FestivalCard() }
-            itemsIndexed(runtime.banners.filter { platform in it.platforms && it.id !in closedBanners }, key = { _, banner -> "remote-banner:${banner.id}" }) { _, banner ->
-                RemoteBannerCard(banner)
-            }
+            // One card at a time above the music, so it starts on the first screen: the festival
+            // corner first, then the dashboard's banners (Discord's last), once the corner is known empty.
+            item(key = "festival") { FestivalCard(festival) }
+            val banner = if (festival.showing || !festival.loaded) null
+                else homeBanner(runtime.banners.filter { platform in it.platforms && it.id !in closedBanners }, runtime.discord)
+            if (banner != null) item(key = "remote-banner:${banner.id}") { RemoteBannerCard(banner) }
             // Home's top stays put: Speed dial, the daylist, Quick picks. Under it, the rows made
             // for you and YouTube Music's shelves in an order of their own (see HomeLayout).
             if ("speed-dial" in on && ui.speedDial && speedDial.size >= SPEED_DIAL_MIN) item(key = "speed-dial") {
@@ -414,7 +458,7 @@ fun HomeScreen(
                     avatarUrl = account?.thumbnailUrl, onItemClick = onItemClick, onOpenAll = onOpenSpeedDial,
                     title = runtime.title("speed-dial", "Speed dial"))
             }
-            if ("mixes" in on && daylist != null) item(key = "daylist") {
+            if ("mixes" in on && ui.homeDaylist && daylist != null) item(key = "daylist") {
                 DaylistHero(daylist) {
                     com.opentune.data.reco.HomeEngagement.record("daylist")
                     actions.playAll(daylist.songs, 0, false, daylist.title)
@@ -423,14 +467,17 @@ fun HomeScreen(
             if ("quick-picks" in on) item(key = "quick-picks") {
                 val historyAction: @Composable () -> Unit = {
                     IconButton(onClick = { historyOpen = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.History, "Recently played", Modifier.size(22.dp))
+                        Icon(ImageVector.vectorResource(AppIcons.History), "Recently played", Modifier.size(22.dp))
                     }
                 }
                 val title = runtime.title("quick-picks", "Quick picks")
                 val picks = freshPicks ?: feed.quickPicks
-                if ((refreshing || picksPending) && freshPicks == null) SongRowPlaceholder()
-                else if (picks != null) QuickPicks(picks.copy(title = title, subtitle = ""), onItemClick, historyAction)
-                else SectionHeader(title, action = historyAction)
+                // Quick picks sits at Home's top: no Poster hairline above it.
+                // A loading row only when there's nothing to show yet: the picks on hand stay up
+                // while Home refreshes behind them (on opening, after a listen, on a pull).
+                if (picks == null && (refreshing || picksPending)) SongRowPlaceholder()
+                else if (picks != null) QuickPicks(picks.copy(title = title, subtitle = ""), onItemClick, historyAction, rule = false)
+                else SectionHeader(title, action = historyAction, rule = false)
             }
             order.forEach { id ->
                 when {
@@ -451,14 +498,14 @@ fun HomeScreen(
                     }
                     id == "community" -> item(key = "featured-playlists") {
                         HomeShelfView(HomeShelf(runtime.title("featured-playlists", "From the community"), runtime.playlists.map {
-                            ShelfItem(it.title, "OpenTune picks", it.artwork, null, it.browseId)
+                            ShelfItem(it.title, "NepTune picks", it.artwork, null, it.browseId)
                         }), { item -> com.opentune.data.reco.HomeEngagement.record("community"); onItemClick(item) },
                             songRows = false, covers = covers, coverKey = "featured-playlists", action = {
-                            // Closed until a playlist is added that wasn't there now.
-                            IconButton(onClick = { com.opentune.data.config.HomeDismissals.dismissPlaylists(runtime.playlists.map { it.id }) }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Rounded.Close, "Dismiss", Modifier.size(22.dp))
-                            }
-                        })
+                                // Closed until a playlist is added that wasn't there now.
+                                IconButton(onClick = { com.opentune.data.config.HomeDismissals.dismissPlaylists(runtime.playlists.map { it.id }) }, modifier = Modifier.size(48.dp)) {
+                                    Icon(ImageVector.vectorResource(AppIcons.Close), "Dismiss", Modifier.size(22.dp))
+                                }
+                            })
                     }
                     id.startsWith(SHELF_ID) -> {
                         val i = id.removePrefix(SHELF_ID).toIntOrNull() ?: return@forEach
@@ -490,10 +537,10 @@ fun HomeScreen(
 @Composable
 private fun Recents(songs: List<Song>, asGrid: Boolean, actions: SongActions, onToggleLayout: () -> Unit) {
     Column {
-        SectionHeader("Recents", action = {
+        SectionHeader("Recents", rule = false, action = {
             IconButton(onClick = onToggleLayout) {
                 Icon(
-                    if (asGrid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                    if (asGrid) ImageVector.vectorResource(AppIcons.ViewList) else ImageVector.vectorResource(AppIcons.GridView),
                     if (asGrid) "Show as list" else "Show as grid",
                 )
             }
@@ -506,8 +553,8 @@ private fun Recents(songs: List<Song>, asGrid: Boolean, actions: SongActions, on
                     flingBehavior = rememberSnapFlingBehavior(rowState, snapPosition = SnapPosition.Start),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                 ) {
-                    itemsIndexed(songs, key = { _, song -> song.videoId }) { i, song ->
-                        ItemCard(song.title, song.artist, song.thumbnailUrl, null, onClick = { actions.playAll(songs, i, false, "Recents") }, explicit = song.isExplicit == true, menu = com.opentune.ui.components.CardMenu.ForSong(song))
+                    itemsIndexed(songs, key = { _, song -> song.videoId }) { _, song ->
+                        ItemCard(song.title, song.artist, song.thumbnailUrl, null, onClick = { actions.playSong(song, "Recents") }, explicit = song.isExplicit == true, menu = com.opentune.ui.components.CardMenu.ForSong(song))
                     }
                 }
             } else {
@@ -524,7 +571,8 @@ private fun Recents(songs: List<Song>, asGrid: Boolean, actions: SongActions, on
                             val song = songs[i]
                             SongListItem(
                                 song = song,
-                                onClick = { actions.playAll(songs, i, false, "Recents") },
+                                // The songs around it were only played around the same time: it plays with its radio.
+                                onClick = { actions.playSong(song, "Recents") },
                                 modifier = Modifier.fillMaxWidth().height(64.dp),
                                 isCurrent = song.videoId == actions.currentVideoId,
                                 isPlaying = actions.isPlaying,
@@ -542,9 +590,28 @@ private fun Recents(songs: List<Song>, asGrid: Boolean, actions: SongActions, on
     }
 }
 
+/**
+ * [shelves] without podcasts when [drop]: a row named for podcasts or episodes goes, and so do
+ * podcast shows (MPSP… pages) in any other row, a row left empty going with them.
+ */
+internal fun withoutPodcasts(shelves: List<HomeShelf>, drop: Boolean): List<HomeShelf> {
+    if (!drop) return shelves
+    return shelves.mapNotNull { shelf ->
+        if (PODCAST_WORDS.containsMatchIn(shelf.title)) return@mapNotNull null
+        val items = shelf.items.filterNot { it.browseId?.startsWith("MPSP") == true }
+        when {
+            items.size == shelf.items.size -> shelf
+            items.isEmpty() -> null
+            else -> shelf.copy(items = items)
+        }
+    }
+}
+
+private val PODCAST_WORDS = Regex("podcast|episode", RegexOption.IGNORE_CASE)
+
 /** Songs-only shelves of four or more are laid out as quick picks. */
 private fun HomeShelf.isQuickPicks(): Boolean =
-    items.size >= 4 && items.all { it.videoId != null && it.browseId == null }
+    !videos && items.size >= 4 && items.all { it.videoId != null && it.browseId == null }
 
 /** Home uses a single paged track list followed by collection and track cards. */
 internal data class HomeSections(val quickPicks: HomeShelf?, val cards: List<HomeShelf>, val speedDial: HomeShelf? = null)
@@ -592,12 +659,14 @@ fun HomeShelfView(
     action: (@Composable () -> Unit)? = null,
 ) {
     Box(modifier) {
-        if (songRows && shelf.isQuickPicks()) {
+        if (shelf.videos) {
+            VideoShelf(shelf, onItemClick, action)
+        } else if (songRows && shelf.isQuickPicks()) {
             QuickPicks(shelf, onItemClick)
         } else {
             if (covers == null) {
                 Shelf(title = shelf.title, subtitle = shelf.subtitle, items = shelf.items, action = action) { item ->
-                    ItemCard(item.title, item.subtitle, item.thumbnailUrl, item.type(), onClick = { onItemClick(item) }, explicit = item.explicit, menu = item.cardMenu())
+                    ItemCard(item.title, item.subtitle, item.thumbnailUrl, item.type(), onClick = { onItemClick(item) }, explicit = item.explicit, menu = item.cardMenu(), opens = item.opens())
                 }
             } else {
                 // By place in the shelf, since a shelf can hold the same item twice.
@@ -618,6 +687,7 @@ fun HomeShelfView(
                         imageModifier = motion.art,
                         onArtLoaded = motion.onArtLoaded,
                         menu = item.cardMenu(),
+                        opens = item.opens(),
                     )
                 }
             }
@@ -627,16 +697,20 @@ fun HomeShelfView(
 
 /** A shelf of single tracks, laid out four rows deep like YouTube Music's quick picks. */
 @Composable
-private fun QuickPicks(shelf: HomeShelf, onItemClick: (ShelfItem) -> Unit, action: (@Composable () -> Unit)? = null) {
+private fun QuickPicks(shelf: HomeShelf, onItemClick: (ShelfItem) -> Unit, action: (@Composable () -> Unit)? = null, rule: Boolean = true) {
     Column {
-        SectionHeader(shelf.title, subtitle = shelf.subtitle, action = action)
+        SectionHeader(shelf.title, subtitle = shelf.subtitle, action = action, rule = rule)
         val pages = rememberPagerState(pageCount = { (shelf.items.size + 3) / 4 })
+        // On a large screen as many columns of four as fit a row's comfortable width side by
+        // side, rather than one column of rows stretched across the whole page.
+        val spread = com.opentune.ui.currentPageSpread() != com.opentune.ui.PageSpread.PHONE
         HorizontalPager(
             state = pages,
             modifier = Modifier.fillMaxWidth().height(64.dp * 4),
             verticalAlignment = Alignment.Top,
             // The next column's covers peek at the edge, so there's clearly more.
             contentPadding = PaddingValues(end = 40.dp),
+            pageSize = if (spread) QUICK_PICKS_COLUMNS else androidx.compose.foundation.pager.PageSize.Fill,
         ) { page ->
             Column(Modifier.fillMaxWidth()) {
                 for (item in shelf.items.drop(page * 4).take(4)) {
@@ -668,7 +742,16 @@ private fun QuickPicks(shelf: HomeShelf, onItemClick: (ShelfItem) -> Unit, actio
     }
 }
 
-private const val MIXES_LINE = "Daily mixes from what you play, new each day"
+/** Quick picks' columns on a large screen: as many as are at least [QUICK_PICKS_COLUMN_MIN] wide. */
+private val QUICK_PICKS_COLUMN_MIN = 340.dp
+private val QUICK_PICKS_COLUMNS = object : androidx.compose.foundation.pager.PageSize {
+    override fun androidx.compose.ui.unit.Density.calculateMainAxisPageSize(availableSpace: Int, pageSpacing: Int): Int {
+        val columns = (availableSpace / QUICK_PICKS_COLUMN_MIN.toPx()).toInt().coerceAtLeast(1)
+        return (availableSpace - pageSpacing * (columns - 1)) / columns
+    }
+}
+
+private const val MIXES_LINE ="Daily mixes from what you play, new each day"
 private const val GENRE_MIXES_LINE = "What you play, sorted by genre, in a new order each day"
 private const val DISCOVER_LINE = "Songs you haven't played, from the radios of your favourites in each genre"
 /** How many of the most played artists have their genre looked up. */
@@ -703,8 +786,8 @@ private fun homeOrder(personal: List<com.opentune.data.reco.HomeLayout.Personal>
 @Composable
 internal fun DaylistHero(mix: com.opentune.data.history.DailyMixes.Mix, onPlay: () -> Unit) {
     val covers = mix.covers
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)
-    val blurs = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+    val shape = AppShapes.extraLarge
+    val blurs = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && !com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceBlur
     val white = androidx.compose.ui.graphics.Color.White
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).clip(shape)
@@ -754,14 +837,14 @@ internal fun DaylistHero(mix: com.opentune.data.history.DailyMixes.Mix, onPlay: 
                         .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = androidx.compose.ui.graphics.Color.Black, modifier = Modifier.size(20.dp))
+                    Icon(ImageVector.vectorResource(AppIcons.PlayArrow), null, tint = androidx.compose.ui.graphics.Color.Black, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Play", style = MaterialTheme.typography.labelLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                         color = androidx.compose.ui.graphics.Color.Black)
                 }
             }
             Spacer(Modifier.width(14.dp))
-            Box(Modifier.size(112.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))) {
+            Box(Modifier.size(112.dp).clip(AppShapes.medium)) {
                 if (covers.size >= 4) {
                     Column { for (row in 0..1) Row { for (col in 0..1) Artwork(covers[row * 2 + col], Modifier.size(56.dp), androidx.compose.ui.graphics.RectangleShape) } }
                 } else {
@@ -782,12 +865,12 @@ internal fun StreakPills(badges: List<com.opentune.data.history.Streaks.Badge>) 
         items(badges.size) { i ->
             val (icon, text) = when (val b = badges[i]) {
                 is com.opentune.data.history.Streaks.Badge.DayStreak ->
-                    Icons.Rounded.LocalFireDepartment to com.opentune.i18n.Tr.f("{0}-day streak", b.days)
+                    ImageVector.vectorResource(AppIcons.LocalFireDepartment) to com.opentune.i18n.Tr.f("{0}-day streak", b.days)
                 is com.opentune.data.history.Streaks.Badge.NewArtists ->
-                    Icons.Rounded.AutoAwesome to com.opentune.i18n.Tr.f("{0} new artists this week", b.count)
+                    ImageVector.vectorResource(AppIcons.AutoAwesome) to com.opentune.i18n.Tr.f("{0} new artists this week", b.count)
                 is com.opentune.data.history.Streaks.Badge.ArtistHours ->
-                    Icons.Rounded.Headphones to (if (b.hours == 1) com.opentune.i18n.Tr.f("Your first hour of {0}", b.artist)
-                        else com.opentune.i18n.Tr.f("{0} hours of {1}", b.hours, b.artist))
+                    ImageVector.vectorResource(AppIcons.Headphones) to (if (b.hours == 1) com.opentune.i18n.Tr.f("Your first hour of {0}", b.artist)
+                    else com.opentune.i18n.Tr.f("{0} hours of {1}", b.hours, b.artist))
             }
             Row(
                 Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
@@ -838,23 +921,32 @@ internal fun MixesShelf(
 
 @Composable
 private fun MixCard(mix: com.opentune.data.history.DailyMixes.Mix, onClick: () -> Unit) {
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
+    // In the Material look the mix is a rounded card with its covers set inside it.
+    val card = if (com.opentune.ui.theme.expressiveLook()) com.opentune.ui.theme.expressiveCard() else null
+    val shape = if (card != null) AppShapes.medium else AppShapes.large
+    val art = if (card != null) 140.dp else 156.dp
     // Only the art is cut to the rounded shape: cutting the whole card took the corners
-    // off the first letters of the artists' second line under it.
-    Column(Modifier.width(156.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
-        Box(Modifier.size(156.dp).clip(shape)) {
+    // off the first letters of the artists' second line under it. A tonal card is padded,
+    // so its own rounding clears the words.
+    Column(
+        Modifier.width(156.dp).clip(if (card != null) AppShapes.large else AppShapes.small)
+            .then(if (card != null) Modifier.background(card.first) else Modifier)
+            .clickable(onClick = onClick)
+            .then(if (card != null) Modifier.padding(8.dp) else Modifier),
+    ) {
+        Box(Modifier.size(art).clip(shape)) {
             val covers = mix.covers
             if (covers.size >= 4) {
                 Column {
                     for (row in 0..1) Row {
-                        for (col in 0..1) Artwork(covers[row * 2 + col], Modifier.size(78.dp), androidx.compose.ui.graphics.RectangleShape)
+                        for (col in 0..1) Artwork(covers[row * 2 + col], Modifier.size(art / 2), androidx.compose.ui.graphics.RectangleShape)
                     }
                 }
             } else {
-                Artwork(covers.firstOrNull(), Modifier.size(156.dp), androidx.compose.ui.graphics.RectangleShape)
+                Artwork(covers.firstOrNull(), Modifier.size(art), androidx.compose.ui.graphics.RectangleShape)
             }
             // A band of colour at the foot with the mix's name.
-            val accent = MaterialTheme.colorScheme.primary
+            val accent = card?.first ?: MaterialTheme.colorScheme.primary
             Box(
                 Modifier
                     .matchParentSize()
@@ -878,7 +970,7 @@ private fun MixCard(mix: com.opentune.data.history.DailyMixes.Mix, onClick: () -
         Text(
             mix.subtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = card?.second ?: MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp, bottom = 6.dp),

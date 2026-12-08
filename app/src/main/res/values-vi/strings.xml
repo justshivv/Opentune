@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">Bài đang phát, kèm phát, bỏ qua và thích</string>
     <string name="widget_nothing_playing">Không có gì đang phát</string>
-    <string name="widget_open">Nhấn để mở OpenTune</string>
+    <string name="widget_open">Nhấn để mở NepTune</string>
     <string name="widget_like">Thích</string>
     <string name="widget_unlike">Xóa khỏi mục Đã thích</string>
     <string name="widget_previous">Trước</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">Một lần nhấn để nghe bài hát đang phát gần bạn và thêm vào thư viện</string>
     <string name="widget_album_art_label">Ảnh bìa album</string>
     <string name="widget_studio_label">Điều khiển phòng thu</string>
+    <string name="widget_tv_label">TV cổ điển</string>
+    <string name="widget_tv_description">Ảnh bìa bài hát trên một chiếc TV nhỏ, kèm nút trước, phát và tiếp</string>
+    <string name="widget_frost_label">Sương giá</string>
+    <string name="widget_frost_description">Kính mờ theo màu ảnh bìa, có thời gian và nút điều khiển</string>
+    <string name="widget_nightstand_label">Đầu giường</string>
+    <string name="widget_nightstand_description">Ảnh bìa lớn, trên bảng cùng màu có thời gian và nút điều khiển</string>
+    <string name="widget_marquee_label">Bảng đèn</string>
+    <string name="widget_marquee_description">Bài hát trên bảng LED, đĩa than có ảnh bìa và thời gian</string>
+    <string name="widget_cassette_label">Băng cát-xét</string>
+    <string name="widget_cassette_description">Bài hát trên nhãn băng cát-xét, kèm bài tiếp theo</string>
+    <string name="widget_pocket_label">Máy nghe nhạc bỏ túi</string>
+    <string name="widget_pocket_description">Máy nghe nhạc nhỏ có màn hình và bàn phím tròn</string>
+    <string name="widget_hub_label">Trung tâm nhạc</string>
+    <string name="widget_hub_description">Đã phát gần đây, thư viện và radio, kèm bài đang phát</string>
+    <string name="widget_hub_home">Trang chủ</string>
+    <string name="widget_hub_library">Thư viện</string>
+    <string name="widget_hub_radio">Radio</string>
+    <string name="widget_hub_recent">Đã phát gần đây</string>
+    <string name="widget_hub_liked">Bài hát đã thích</string>
+    <string name="widget_hub_for_you">Radio cho bạn</string>
+    <string name="widget_hub_shuffle_liked">Phát ngẫu nhiên bài đã thích</string>
+    <string name="widget_hub_shuffle_liked_hint">Tất cả bài hát bạn đã thích, theo thứ tự ngẫu nhiên</string>
+    <string name="widget_hub_artist_radio">Radio %1$s</string>
+    <string name="widget_hub_radio_from">Bắt đầu với %1$s</string>
+    <string name="widget_hub_empty_home">Bài hát bạn phát sẽ hiện ở đây</string>
+    <string name="widget_hub_empty_library">Bài hát bạn thích sẽ hiện ở đây</string>
 </resources>

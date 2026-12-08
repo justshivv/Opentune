@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">ਚੱਲ ਰਹੇ ਗਾਣੇ ਨੂੰ ਚਲਾਓ, ਛੱਡੋ ਜਾਂ ਪਸੰਦ ਕਰੋ</string>
     <string name="widget_nothing_playing">ਕੁਝ ਨਹੀਂ ਚੱਲ ਰਿਹਾ</string>
-    <string name="widget_open">OpenTune ਖੋਲ੍ਹਣ ਲਈ ਟੈਪ ਕਰੋ</string>
+    <string name="widget_open">NepTune ਖੋਲ੍ਹਣ ਲਈ ਟੈਪ ਕਰੋ</string>
     <string name="widget_like">ਪਸੰਦ ਕਰੋ</string>
     <string name="widget_unlike">ਪਸੰਦੀਦਾ ਗਾਣਿਆਂ ਵਿੱਚੋਂ ਹਟਾਓ</string>
     <string name="widget_previous">ਪਿਛਲਾ</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">ਇੱਕ ਟੈਪ ਨਾਲ ਨੇੜੇ ਚੱਲ ਰਹੇ ਗਾਣੇ ਨੂੰ ਪਛਾਣੋ ਅਤੇ ਆਪਣੀ ਲਾਇਬ੍ਰੇਰੀ ਵਿੱਚ ਜੋੜੋ</string>
     <string name="widget_album_art_label">ਐਲਬਮ ਕਵਰ</string>
     <string name="widget_studio_label">ਸਟੂਡੀਓ ਕੰਟਰੋਲ</string>
+    <string name="widget_tv_label">ਰੈਟਰੋ ਟੀਵੀ</string>
+    <string name="widget_tv_description">ਛੋਟੇ ਟੀਵੀ ਉੱਤੇ ਗੀਤ ਦਾ ਕਵਰ, ਪਿਛਲਾ, ਚਲਾਓ ਅਤੇ ਅਗਲਾ ਨਾਲ</string>
+    <string name="widget_frost_label">ਫ੍ਰੌਸਟ</string>
+    <string name="widget_frost_description">ਕਵਰ ਦੇ ਰੰਗਾਂ ਵਿੱਚ ਧੁੰਦਲਾ ਸ਼ੀਸ਼ਾ, ਸਮੇਂ ਅਤੇ ਕੰਟਰੋਲਾਂ ਨਾਲ</string>
+    <string name="widget_nightstand_label">ਸਿਰਹਾਣੇ</string>
+    <string name="widget_nightstand_description">ਵੱਡਾ ਕਵਰ, ਉਸਦੇ ਰੰਗ ਦੇ ਪੈਨਲ ਉੱਤੇ ਸਮੇਂ ਅਤੇ ਕੰਟਰੋਲਾਂ ਨਾਲ</string>
+    <string name="widget_marquee_label">ਮਾਰਕੀ</string>
+    <string name="widget_marquee_description">LED ਬੋਰਡ ਉੱਤੇ ਗੀਤ, ਕਵਰ ਵਾਲਾ ਰਿਕਾਰਡ ਅਤੇ ਸਮਾਂ</string>
+    <string name="widget_cassette_label">ਕੈਸੇਟ</string>
+    <string name="widget_cassette_description">ਕੈਸੇਟ ਦੇ ਲੇਬਲ ਉੱਤੇ ਗੀਤ, ਅਗਲੇ ਗੀਤਾਂ ਨਾਲ</string>
+    <string name="widget_pocket_label">ਪਾਕੇਟ ਪਲੇਅਰ</string>
+    <string name="widget_pocket_description">ਸਕ੍ਰੀਨ ਅਤੇ ਗੋਲ ਕੰਟਰੋਲ ਪੈਡ ਵਾਲਾ ਛੋਟਾ ਪਲੇਅਰ</string>
+    <string name="widget_hub_label">ਮਿਊਜ਼ਿਕ ਹੱਬ</string>
+    <string name="widget_hub_description">ਹਾਲ ਹੀ ਵਿੱਚ ਚਲਾਏ, ਲਾਇਬ੍ਰੇਰੀ ਅਤੇ ਰੇਡੀਓ, ਚੱਲ ਰਹੇ ਗੀਤ ਨਾਲ</string>
+    <string name="widget_hub_home">ਹੋਮ</string>
+    <string name="widget_hub_library">ਲਾਇਬ੍ਰੇਰੀ</string>
+    <string name="widget_hub_radio">ਰੇਡੀਓ</string>
+    <string name="widget_hub_recent">ਹਾਲ ਹੀ ਵਿੱਚ ਚਲਾਏ</string>
+    <string name="widget_hub_liked">ਪਸੰਦ ਕੀਤੇ ਗੀਤ</string>
+    <string name="widget_hub_for_you">ਤੁਹਾਡੇ ਲਈ ਰੇਡੀਓ</string>
+    <string name="widget_hub_shuffle_liked">ਪਸੰਦ ਕੀਤੇ ਗੀਤ ਸ਼ਫਲ ਕਰੋ</string>
+    <string name="widget_hub_shuffle_liked_hint">ਤੁਹਾਡੇ ਸਾਰੇ ਪਸੰਦ ਕੀਤੇ ਗੀਤ, ਬੇਤਰਤੀਬ ਕ੍ਰਮ ਵਿੱਚ</string>
+    <string name="widget_hub_artist_radio">%1$s ਰੇਡੀਓ</string>
+    <string name="widget_hub_radio_from">%1$s ਨਾਲ ਸ਼ੁਰੂ</string>
+    <string name="widget_hub_empty_home">ਤੁਹਾਡੇ ਚਲਾਏ ਗੀਤ ਇੱਥੇ ਦਿਖਣਗੇ</string>
+    <string name="widget_hub_empty_library">ਤੁਹਾਡੇ ਪਸੰਦ ਕੀਤੇ ਗੀਤ ਇੱਥੇ ਦਿਖਣਗੇ</string>
 </resources>

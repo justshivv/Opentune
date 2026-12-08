@@ -75,7 +75,7 @@ object SpotifySync {
     }
 
     @Serializable
-    private data class Saved(val lastSynced: Long = 0, val found: Map<String, SongRef> = emptyMap(), val mixes: List<Mix> = emptyList())
+    private data class Saved(val lastSynced: Long = 0, val found: Map<String, SongRef> = emptyMap(), val mixes: List<Mix> = emptyList(), val creditsReset: Boolean = false)
 
     /** The fewest songs found for a mix to be worth showing. */
     private const val MIX_MIN = 6
@@ -87,6 +87,12 @@ object SpotifySync {
     private var file: File? = null
     /** YouTube Music's song for each Spotify song id found so far. */
     private val found = ConcurrentHashMap<String, SongRef>()
+    /** Matches saved before credits were kept whole: used only when a song's new search fails. */
+    private val earlier = ConcurrentHashMap<String, SongRef>()
+    /** Reading the saved state; a sync waits for it. */
+    @Volatile private var loaded: kotlinx.coroutines.Job? = null
+    /** Whether the one-time re-read for whole credits has been set up. */
+    @Volatile private var creditsReset = false
     private val _status = MutableStateFlow(Status())
     val status: StateFlow<Status> = _status.asStateFlow()
     private val _mixes = MutableStateFlow<List<Mix>>(emptyList())
@@ -96,9 +102,13 @@ object SpotifySync {
     fun init(context: Context) {
         val f = File(context.applicationContext.filesDir, "spotify-sync.json")
         file = f
-        scope.launch {
+        loaded = scope.launch {
             runCatching { json.decodeFromString(Saved.serializer(), f.readText()) }.getOrNull()?.let { saved ->
-                found.putAll(saved.found)
+                creditsReset = saved.creditsReset
+                // Matches saved before credits were kept whole are searched
+                // again, so their credits come back whole; they are kept aside
+                // for a song whose new search fails, which keeps its old match.
+                if (saved.creditsReset) found.putAll(saved.found) else earlier.putAll(saved.found)
                 _mixes.value = saved.mixes
                 _status.update { it.copy(lastSynced = saved.lastSynced) }
             }
@@ -144,6 +154,18 @@ object SpotifySync {
     fun cancel() = job?.cancel()
 
     private suspend fun run(cookie: String, force: Boolean, withMixes: Boolean) {
+        // The saved state first: started before it's read, the one-time re-read below ran again.
+        loaded?.join()
+        // One-time: playlists stored before credits were kept whole are
+        // re-read once, so their songs are matched again and stored with
+        // every performer named. Forgetting the kept revisions is what
+        // makes the sync re-read them; the flag is saved with the sync.
+        if (!creditsReset) {
+            creditsReset = true
+            LibraryStore.playlists.value.filter { it.spotifyId != null && it.spotifyRevision != null }.forEach { p ->
+                LibraryStore.putSpotifyPlaylistRefs(p.spotifyId!!, p.name, p.songs, null, p.coverUrl)
+            }
+        }
         if (withMixes && com.opentune.data.settings.AppSettings.ui.value.spotifyMixes) {
             try {
                 syncMixes(cookie, force)
@@ -171,7 +193,7 @@ object SpotifySync {
                     val revision = gate.withPermit { SpotifyLibrary.revision(cookie, list.id) }
                     if (revision == null || revision != mine.spotifyRevision) return@async list
                     if (mine.name != list.name || mine.coverUrl != list.imageUrl) {
-                        LibraryStore.putSpotifyPlaylist(list.id, list.name, mine.songs.map { it.toSong() }, revision, list.imageUrl)
+                        LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, mine.songs, revision, list.imageUrl)
                     }
                     null
                 }
@@ -182,7 +204,7 @@ object SpotifySync {
             _status.update { it.copy(current = list.name, index = i + 1, count = stale.size) }
             val (items, revision) = SpotifyLibrary.tracks(cookie, list.id)
             val songs = matchAll(items)
-            LibraryStore.putSpotifyPlaylist(list.id, list.name, songs.map { it.toSong() }, revision, list.imageUrl)
+            LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, songs, revision, list.imageUrl)
             save(_status.value.lastSynced)
         }
         // Only after the whole library was listed: a failed read must not empty Library.
@@ -215,16 +237,28 @@ object SpotifySync {
         val gate = Semaphore(PARALLEL)
         items.map { item ->
             async {
-                found[item.uri] ?: gate.withPermit {
-                    runCatching { PlaylistImport.match(item.track) }.getOrNull()?.let(SongRef::of)?.also { found[item.uri] = it }
+                val ref = found[item.uri] ?: gate.withPermit {
+                    val matched = try {
+                        PlaylistImport.match(item.track)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                    // A search that fails (rate limit, timeout) or now scores too low keeps the
+                    // song's earlier match: re-reading for credits never takes a song out.
+                    (matched?.let(SongRef::of) ?: earlier[item.uri])?.also { found[item.uri] = it }
                 }
+                // Each song carries when it was added to this list on Spotify, so the
+                // list's order by recency lives in the songs, not in their positions.
+                ref?.copy(addedAt = item.addedAt)
             }
         }.awaitAll().filterNotNull()
     }
 
     private fun save(lastSynced: Long) {
         val f = file ?: return
-        runCatching { f.writeText(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value))) }
+        runCatching { f.writeText(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value, creditsReset))) }
             .onFailure { Log.w(TAG, "couldn't save", it) }
     }
 }

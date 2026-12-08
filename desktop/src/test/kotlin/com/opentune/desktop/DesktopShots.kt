@@ -41,12 +41,34 @@ class DesktopShots {
         scene.close()
     }
 
+    /** Search with every kind of result, and the queue as it can be edited. */
+    @Test fun searchAndQueue() {
+        assumeTrue(folder != null)
+        AppSettings.init(appContext)
+        shotVault()
+        AppSettings.updateTheme { it.copy(mode = com.opentune.data.settings.ThemeMode.DARK) }
+        shoot("desktop-search-results", 1400, 1700, 14_000) {
+            DesktopTheme { Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) { SearchPage("the weeknd", {}, 1, {}, {}) } }
+        }
+        val songs = listOf("Blinding Lights", "Save Your Tears", "Starboy", "The Hills", "Die For You").mapIndexed { i, t ->
+            com.opentune.data.model.Song("w${i.toString().padStart(10, '0')}", t, "The Weeknd", "https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg", "3:2$i")
+        }
+        Player.cue(songs, 1)
+        shoot("desktop-queue-page", 1200, 800, 4_000) {
+            DesktopTheme { Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) { QueuePage(songs, 1) } }
+        }
+        shoot("desktop-shortcuts", 700, 800, 2_000) { DesktopTheme { ShortcutsDialog {} } }
+    }
+
     @Test fun windows() {
         assumeTrue(folder != null)
         AppSettings.init(appContext)
+        shotVault()
         AppSettings.updateTheme { it.copy(mode = com.opentune.data.settings.ThemeMode.DARK) }
         shoot("desktop-wide", 1280, 800, 9_000) { DesktopApp() }
         shoot("desktop-narrow", 640, 900, 9_000) { DesktopApp() }
+        // A tile in a tiling compositor (Niri, Sway): a third or half of a laptop screen (#140).
+        shoot("desktop-tile-480", 480, 760, 9_000) { DesktopApp() }
         // With a song loaded: the song in the top bar, the lyrics and queue column beside the page, the full player.
         val song = com.opentune.data.model.Song(
             "4NRXx6U8ABQ", "Blinding Lights", "The Weeknd",
@@ -80,6 +102,7 @@ class DesktopShots {
             "fRh_vgS2dFE" to ("Sorry" to "Justin Bieber"), "kJQP7kiw5Fk" to ("Despacito" to "Luis Fonsi"),
         ).map { (id, t) -> com.opentune.data.model.Song(id, t.first, t.second, "https://i.ytimg.com/vi/$id/hqdefault.jpg", "3:30") }
         listened.forEachIndexed { i, s -> repeat(listened.size - i) { Library.played(s) } }
+        Library.settle()
         listened.take(5).forEach { Library.setLiked(it, true) }
         Library.createPlaylist("Late night drive").also { id -> listened.take(6).forEach { Library.addToPlaylist(id, it) } }
         Library.createPlaylist("Gym").also { id -> listened.drop(4).forEach { Library.addToPlaylist(id, it) } }

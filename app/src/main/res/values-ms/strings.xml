@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">Lagu yang sedang dimainkan, dengan main, langkau dan suka</string>
     <string name="widget_nothing_playing">Tiada apa-apa dimainkan</string>
-    <string name="widget_open">Ketik untuk membuka OpenTune</string>
+    <string name="widget_open">Ketik untuk membuka NepTune</string>
     <string name="widget_like">Suka</string>
     <string name="widget_unlike">Alih keluar daripada Disukai</string>
     <string name="widget_previous">Sebelumnya</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">Satu ketikan untuk mendengar lagu yang dimainkan berdekatan dan menambahkannya ke pustaka anda</string>
     <string name="widget_album_art_label">Kulit album</string>
     <string name="widget_studio_label">Kawalan studio</string>
+    <string name="widget_tv_label">TV retro</string>
+    <string name="widget_tv_description">Kulit lagu pada TV kecil, dengan sebelumnya, main dan seterusnya</string>
+    <string name="widget_frost_label">Fros</string>
+    <string name="widget_frost_description">Kaca kabur dalam warna kulit album, dengan masa dan kawalan</string>
+    <string name="widget_nightstand_label">Meja sisi katil</string>
+    <string name="widget_nightstand_description">Kulit album besar, di atas panel warnanya dengan masa dan kawalan</string>
+    <string name="widget_marquee_label">Papan LED</string>
+    <string name="widget_marquee_description">Lagu pada paparan LED, piring hitam dengan kulit albumnya, dan masa</string>
+    <string name="widget_cassette_label">Kaset</string>
+    <string name="widget_cassette_description">Lagu pada label kaset, dengan yang seterusnya</string>
+    <string name="widget_pocket_label">Pemain poket</string>
+    <string name="widget_pocket_description">Pemain kecil dengan skrin dan pad kawalan bulat</string>
+    <string name="widget_hub_label">Hab muzik</string>
+    <string name="widget_hub_description">Dimainkan baru-baru ini, pustaka dan radio, dengan lagu yang dimainkan</string>
+    <string name="widget_hub_home">Utama</string>
+    <string name="widget_hub_library">Pustaka</string>
+    <string name="widget_hub_radio">Radio</string>
+    <string name="widget_hub_recent">Dimainkan baru-baru ini</string>
+    <string name="widget_hub_liked">Lagu yang disukai</string>
+    <string name="widget_hub_for_you">Radio untuk anda</string>
+    <string name="widget_hub_shuffle_liked">Kocok lagu yang disukai</string>
+    <string name="widget_hub_shuffle_liked_hint">Semua lagu yang anda suka, dalam susunan rawak</string>
+    <string name="widget_hub_artist_radio">Radio %1$s</string>
+    <string name="widget_hub_radio_from">Bermula dengan %1$s</string>
+    <string name="widget_hub_empty_home">Lagu yang anda mainkan akan muncul di sini</string>
+    <string name="widget_hub_empty_library">Lagu yang anda suka akan muncul di sini</string>
 </resources>

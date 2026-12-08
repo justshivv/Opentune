@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">Ami most szól, lejátszással, átugrással és kedveléssel</string>
     <string name="widget_nothing_playing">Semmi sem szól</string>
-    <string name="widget_open">Koppints az OpenTune megnyitásához</string>
+    <string name="widget_open">Koppints az NepTune megnyitásához</string>
     <string name="widget_like">Tetszik</string>
     <string name="widget_unlike">Eltávolítás a kedveltek közül</string>
     <string name="widget_previous">Előző</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">Egy koppintással felismeri a közelben szóló dalt, és hozzáadja a könyvtáradhoz</string>
     <string name="widget_album_art_label">Albumborító</string>
     <string name="widget_studio_label">Stúdióvezérlők</string>
+    <string name="widget_tv_label">Retró tévé</string>
+    <string name="widget_tv_description">A dal borítója egy kis tévén, előző, lejátszás és következő gombokkal</string>
+    <string name="widget_frost_label">Dér</string>
+    <string name="widget_frost_description">Matt üveg a borító színeiben, idővel és vezérlőkkel</string>
+    <string name="widget_nightstand_label">Éjjeliszekrény</string>
+    <string name="widget_nightstand_description">Nagy borító, alatta a színében egy panel idővel és vezérlőkkel</string>
+    <string name="widget_marquee_label">Fényújság</string>
+    <string name="widget_marquee_description">A dal LED-kijelzőn, egy lemez a borítóval és az idő</string>
+    <string name="widget_cassette_label">Kazetta</string>
+    <string name="widget_cassette_description">A dal egy kazetta címkéjén, a következőkkel</string>
+    <string name="widget_pocket_label">Zseblejátszó</string>
+    <string name="widget_pocket_description">Kis lejátszó kijelzővel és kerek vezérlővel</string>
+    <string name="widget_hub_label">Zenei központ</string>
+    <string name="widget_hub_description">Nemrég játszott, könyvtár és rádió, a szóló dallal</string>
+    <string name="widget_hub_home">Kezdőlap</string>
+    <string name="widget_hub_library">Könyvtár</string>
+    <string name="widget_hub_radio">Rádió</string>
+    <string name="widget_hub_recent">Nemrég játszott</string>
+    <string name="widget_hub_liked">Kedvelt dalok</string>
+    <string name="widget_hub_for_you">Rádió neked</string>
+    <string name="widget_hub_shuffle_liked">Kedvelt dalok keverése</string>
+    <string name="widget_hub_shuffle_liked_hint">Az összes kedvelt dalod véletlen sorrendben</string>
+    <string name="widget_hub_artist_radio">%1$s rádió</string>
+    <string name="widget_hub_radio_from">Kezdés: %1$s</string>
+    <string name="widget_hub_empty_home">A lejátszott dalok itt jelennek meg</string>
+    <string name="widget_hub_empty_library">A kedvelt dalok itt jelennek meg</string>
 </resources>

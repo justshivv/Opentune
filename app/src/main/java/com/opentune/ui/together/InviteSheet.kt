@@ -1,5 +1,7 @@
 package com.opentune.ui.together
 
+import com.opentune.ui.theme.AppShapes
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -21,10 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Link
 import com.opentune.ui.theme.Icon
 import androidx.compose.material3.MaterialTheme
 import com.opentune.ui.theme.Text
@@ -56,6 +54,9 @@ import com.opentune.ui.components.SheetButton
 import com.opentune.ui.components.SheetTone
 import com.opentune.ui.components.rememberHaptics
 import kotlinx.coroutines.delay
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /**
  * How to bring friends in: the room link to share, and a QR code of it with
@@ -70,13 +71,13 @@ internal fun InviteSheet(code: RoomCode, hosting: Boolean, onDismiss: () -> Unit
                 "Share link",
                 onClick = { shareRoom(context, code) },
                 tone = SheetTone.Primary,
-                icon = Icons.Rounded.Link,
+                icon = ImageVector.vectorResource(AppIcons.Link),
                 modifier = Modifier.heightIn(min = 56.dp),
             )
             Spacer(Modifier.height(12.dp))
             Row(
                 Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(AppShapes.large)
                     .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f))
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -105,7 +106,7 @@ internal fun InviteSheet(code: RoomCode, hosting: Boolean, onDismiss: () -> Unit
                 Spacer(Modifier.width(16.dp))
                 // White under the code whatever the theme: scanners want dark on light.
                 Box(
-                    Modifier.size(140.dp).clip(RoundedCornerShape(22.dp)).background(Color.White).padding(12.dp),
+                    Modifier.size(140.dp).clip(AppShapes.large).background(Color.White).padding(12.dp),
                     contentAlignment = Alignment.Center,
                 ) { QrCode(code.link, Modifier.fillMaxSize()) }
             }
@@ -132,7 +133,7 @@ private fun CopyPill(code: RoomCode) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy, null, Modifier.size(16.dp))
+        Icon(if (copied) ImageVector.vectorResource(AppIcons.Check) else ImageVector.vectorResource(AppIcons.ContentCopy), null, Modifier.size(16.dp))
         Text(if (copied) "Copied" else "Copy code", style = MaterialTheme.typography.labelLarge)
     }
 }
@@ -194,11 +195,11 @@ internal fun readBack(qr: QrModules, scale: Int = 4, quiet: Int = 4): String? {
 
 /** Opens the share sheet with the room's link and code. */
 internal fun shareRoom(context: Context, code: RoomCode) {
-    val text = com.opentune.i18n.Tr.f("Listen with me on OpenTune. Room code: {0}\n{1}", code.pretty, code.link)
+    val text = com.opentune.i18n.Tr.f("Listen with me on NepTune. Room code: {0}\n{1}", code.pretty, code.link)
     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Invite to your room"))
 }
 
 internal fun copyCode(context: Context, code: RoomCode, toast: Boolean = true) {
-    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("OpenTune room", code.pretty))
+    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("NepTune room", code.pretty))
     if (toast) com.opentune.data.Pills.done("Code copied", context)
 }

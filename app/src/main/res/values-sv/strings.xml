@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">Det som spelas, med spela, hoppa över och gilla</string>
     <string name="widget_nothing_playing">Inget spelas</string>
-    <string name="widget_open">Tryck för att öppna OpenTune</string>
+    <string name="widget_open">Tryck för att öppna NepTune</string>
     <string name="widget_like">Gilla</string>
     <string name="widget_unlike">Ta bort från gillade</string>
     <string name="widget_previous">Föregående</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">Ett tryck lyssnar efter låten som spelas i närheten och lägger till den i ditt bibliotek</string>
     <string name="widget_album_art_label">Skivomslag</string>
     <string name="widget_studio_label">Studiokontroller</string>
+    <string name="widget_tv_label">Retro-tv</string>
+    <string name="widget_tv_description">Låtens omslag på en liten tv, med föregående, spela och nästa</string>
+    <string name="widget_frost_label">Frost</string>
+    <string name="widget_frost_description">Frostat glas i omslagets färger, med tiden och kontrollerna</string>
+    <string name="widget_nightstand_label">Nattduksbord</string>
+    <string name="widget_nightstand_description">Omslaget stort, över en panel i dess färg med tiden och kontrollerna</string>
+    <string name="widget_marquee_label">Ljusskylt</string>
+    <string name="widget_marquee_description">Låten på en LED-skylt, en skiva med omslaget och tiden</string>
+    <string name="widget_cassette_label">Kassett</string>
+    <string name="widget_cassette_description">Låten på en kassetts etikett, med vad som kommer härnäst</string>
+    <string name="widget_pocket_label">Fickspelare</string>
+    <string name="widget_pocket_description">En liten spelare med skärm och en rund kontrollplatta</string>
+    <string name="widget_hub_label">Musikhubb</string>
+    <string name="widget_hub_description">Nyligen spelat, ditt bibliotek och radio, med låten som spelas</string>
+    <string name="widget_hub_home">Hem</string>
+    <string name="widget_hub_library">Bibliotek</string>
+    <string name="widget_hub_radio">Radio</string>
+    <string name="widget_hub_recent">Nyligen spelat</string>
+    <string name="widget_hub_liked">Gillade låtar</string>
+    <string name="widget_hub_for_you">Radio för dig</string>
+    <string name="widget_hub_shuffle_liked">Blanda gillade låtar</string>
+    <string name="widget_hub_shuffle_liked_hint">Alla dina gillade låtar i slumpvis ordning</string>
+    <string name="widget_hub_artist_radio">%1$s-radio</string>
+    <string name="widget_hub_radio_from">Börjar med %1$s</string>
+    <string name="widget_hub_empty_home">Låtar du spelar visas här</string>
+    <string name="widget_hub_empty_library">Låtar du gillar visas här</string>
 </resources>

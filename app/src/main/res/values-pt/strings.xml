@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">O que está tocando, com tocar, pular e curtir</string>
     <string name="widget_nothing_playing">Nada tocando</string>
-    <string name="widget_open">Toque para abrir o OpenTune</string>
+    <string name="widget_open">Toque para abrir o NepTune</string>
     <string name="widget_like">Curtir</string>
     <string name="widget_unlike">Remover das curtidas</string>
     <string name="widget_previous">Anterior</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">Com um toque, ouve a música tocando por perto e a adiciona à sua biblioteca</string>
     <string name="widget_album_art_label">Capa do álbum</string>
     <string name="widget_studio_label">Controles de estúdio</string>
+    <string name="widget_tv_label">TV retrô</string>
+    <string name="widget_tv_description">A capa da música numa pequena TV, com anterior, reproduzir e próxima</string>
+    <string name="widget_frost_label">Geada</string>
+    <string name="widget_frost_description">Vidro fosco nas cores da capa, com o tempo e os controles</string>
+    <string name="widget_nightstand_label">Mesa de cabeceira</string>
+    <string name="widget_nightstand_description">A capa em destaque, sobre um painel da sua cor com o tempo e os controles</string>
+    <string name="widget_marquee_label">Letreiro</string>
+    <string name="widget_marquee_description">A música num painel de LED, um disco com a capa e o tempo</string>
+    <string name="widget_cassette_label">Fita cassete</string>
+    <string name="widget_cassette_description">A música na etiqueta de uma fita, com o que vem a seguir</string>
+    <string name="widget_pocket_label">Player de bolso</string>
+    <string name="widget_pocket_description">Um pequeno player com tela e um botão redondo</string>
+    <string name="widget_hub_label">Central de música</string>
+    <string name="widget_hub_description">Tocadas recentemente, sua biblioteca e rádio, com a música tocando</string>
+    <string name="widget_hub_home">Início</string>
+    <string name="widget_hub_library">Biblioteca</string>
+    <string name="widget_hub_radio">Rádio</string>
+    <string name="widget_hub_recent">Tocadas recentemente</string>
+    <string name="widget_hub_liked">Músicas curtidas</string>
+    <string name="widget_hub_for_you">Rádio para você</string>
+    <string name="widget_hub_shuffle_liked">Tocar curtidas no aleatório</string>
+    <string name="widget_hub_shuffle_liked_hint">Todas as suas músicas curtidas, em ordem aleatória</string>
+    <string name="widget_hub_artist_radio">Rádio de %1$s</string>
+    <string name="widget_hub_radio_from">Começa com %1$s</string>
+    <string name="widget_hub_empty_home">As músicas que você tocar aparecerão aqui</string>
+    <string name="widget_hub_empty_library">As músicas que você curtir aparecerão aqui</string>
 </resources>

@@ -1,11 +1,9 @@
 package com.opentune.desktop
 
-import java.io.ByteArrayOutputStream
 import java.nio.ShortBuffer
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javax.sound.sampled.AudioFormat
 import org.bytedeco.ffmpeg.global.avcodec
 import org.bytedeco.javacv.FFmpegFrameRecorder
 import org.bytedeco.javacv.Frame
@@ -37,27 +35,57 @@ class MediaTest {
             stop()
             release()
         }
-        val out = Capture()
+        val device = CaptureDevice.install()
         val ended = CountDownLatch(1)
         var length = 0L
         var problem: String? = null
         val engine = FfmpegEngine(
             file.absolutePath, startAtMs = { 0 }, autoplay = true,
             onReady = { length = it }, onStarted = {}, onPlaying = {},
-            onEnd = { ended.countDown() }, onError = { problem = it; ended.countDown() }, out = out,
+            onEnd = { ended.countDown() }, onError = { problem = it; ended.countDown() },
         )
         assertTrue("it should reach the end", ended.await(20, TimeUnit.SECONDS))
         engine.dispose()
+        AudioBus.reset()
         assertEquals(null, problem)
         // The length comes from the file's header, which FFmpeg's own recorder only estimates; YouTube's is exact.
         assertTrue("length $length", length > 0)
-        assertEquals(48_000f, out.format!!.sampleRate)
-        // Exactly the two seconds put in, as 16-bit stereo, and actual sound in it, not silence.
-        val pcm = out.bytes.toByteArray()
-        assertEquals(48_000 * 2 * 4, pcm.size)
-        var loudest = 0
-        for (i in 0 until pcm.size / 2) loudest = maxOf(loudest, kotlin.math.abs(((pcm[i * 2].toInt() and 0xff) or (pcm[i * 2 + 1].toInt() shl 8)).toShort().toInt()))
-        assertTrue("peak $loudest", loudest in 8_000..16_000)
+        // Exactly the two seconds put in, as stereo floats at the bus's rate, and actual sound in it.
+        val pcm = device.samples()
+        assertEquals(48_000 * 2 * 2, pcm.size)
+        val loudest = pcm.maxOf { kotlin.math.abs(it) }
+        assertTrue("peak $loudest", loudest in 0.25f..0.5f)
+    }
+
+    @Test fun everyPieceAFilterGivesOutIsKept() {
+        assertTrue("FFmpeg should load", Ffmpeg.available)
+        // A filter that gives four pieces for each frame pushed, as atempo does when it slows a song.
+        val filter = org.bytedeco.javacv.FFmpegFrameFilter("asetnsamples=n=240", 2).apply {
+            sampleFormat = org.bytedeco.ffmpeg.global.avutil.AV_SAMPLE_FMT_FLT
+            sampleRate = 48_000
+            start()
+        }
+        try {
+            val input = FloatArray(960 * 2) { it.toFloat() }
+            val frame = Frame().apply {
+                sampleRate = 48_000
+                audioChannels = 2
+                samples = arrayOf(java.nio.FloatBuffer.wrap(input))
+            }
+            val out = ArrayList<Float>()
+            var pieces = 0
+            FfmpegEngine.filterEach(filter, frame) { piece ->
+                pieces++
+                val b = piece.samples!!.first() as java.nio.FloatBuffer
+                while (b.hasRemaining()) out += b.get()
+                true
+            }
+            assertEquals(4, pieces)
+            assertEquals(input.toList(), out)
+        } finally {
+            filter.stop()
+            filter.release()
+        }
     }
 
     @Test fun graalJsRunsCurrentJavaScript() {
@@ -72,25 +100,5 @@ class MediaTest {
             fail("broken code should be refused")
         } catch (expected: RuntimeException) {
         }
-    }
-
-    /** A sound card that keeps what it's given, as fast as it's given. */
-    private class Capture : PcmOut {
-        var format: AudioFormat? = null
-        val bytes = ByteArrayOutputStream()
-        private var frames = 0L
-        override fun open(format: AudioFormat): AudioFormat = format.also { this.format = it }
-        override fun write(bytes: ByteArray, off: Int, len: Int): Int {
-            this.bytes.write(bytes, off, len)
-            frames += len / 4
-            return len
-        }
-        override fun start() = Unit
-        override fun stop() = Unit
-        override fun flush() = Unit
-        override fun drain() = Unit
-        override fun close() = Unit
-        override val framePosition: Long get() = frames
-        override fun setGainDb(db: Float) = true
     }
 }

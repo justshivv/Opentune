@@ -34,6 +34,12 @@ internal class StartupSelection(
     private val saavnWanted: () -> Boolean = { ExternalStreams.allowed(false) },
     private val lookupBudgetMs: Long = 6_000L,
     private val findJioSaavn: suspend (Song, Long) -> ExternalStreams.Rendition? = ExternalStreams::findJioSaavn,
+    /**
+     * Whether this song may start on a lossless file now: the one playing, or one of the next two
+     * readied ahead with Preload upcoming songs on. Any other song opened early starts on YouTube
+     * or JioSaavn, and its FLAC is fetched once it plays.
+     */
+    private val losslessNow: () -> Boolean = { true },
     private val cached: (String) -> ExternalStreams.Rendition? = ExternalStreams::cached,
 ) {
     private val mutex = Mutex()
@@ -42,10 +48,12 @@ internal class StartupSelection(
     suspend fun resolve(spec: DataSpec): DataSpec = mutex.withLock {
         currentCoroutineContext().ensureActive()
         if (selected == null) {
-            // A lossless file found ahead of time starts the song whenever lossless is on, not only at Max.
+            // A lossless file already found starts the song whenever lossless is on, not only at Max,
+            // but only the song playing now or one readied ahead for it: any other opened early waits until it plays.
             // A stream picked by hand in Search starts the song whatever the quality setting.
-            val ready = picked(song.videoId)?.takeIf { it.mimeType == null }
-                ?: if (maximum() || losslessWanted()) cached(song.videoId)?.takeIf { it.mimeType == null && it.lossless } else null
+            val now = losslessNow()
+            val ready = picked(song.videoId)?.takeIf { it.mimeType == null && (now || !it.lossless) }
+                ?: if (now && (maximum() || losslessWanted())) cached(song.videoId)?.takeIf { it.mimeType == null && it.lossless } else null
             // The song starts on YouTube only if JioSaavn has no match or is slower than the budget; the lookup itself
             // carries on (see ExternalStreams.findJioSaavn) and the upgrade switches to it when it answers.
             val rendition = ready ?: if (maximum() || saavnWanted()) try {
@@ -59,6 +67,7 @@ internal class StartupSelection(
             selected = rendition?.let { externalStreamUri(song.videoId, it.key) } ?: original
             com.opentune.data.DebugLog.d("StartupSelection", "${song.videoId} starts on " + when {
                 rendition != null -> rendition.label
+                !now && (maximum() || losslessWanted()) -> "YouTube for now: opened ahead of time, not readied in lossless, so its lossless file waits until it plays"
                 maximum() || saavnWanted() -> "YouTube: JioSaavn had no match within ${lookupBudgetMs / 1000}s"
                 else -> "YouTube: external sources are off for this quality setting"
             })

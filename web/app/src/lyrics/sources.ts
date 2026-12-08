@@ -1,3 +1,4 @@
+
 /**
  * The lyric providers, in default priority: LyricsSource.kt's declaration
  * order, minus its hidden entries (SimpMusic and Megalobiz). The user can
@@ -23,6 +24,11 @@ export const LYRICS_SOURCES = [
 
 export type LyricsSourceId = (typeof LYRICS_SOURCES)[number]['id'];
 
+/** The sources this build offers, in default order: every one, in the browser and on the desktop. */
+export function offeredSources(): LyricsSourceId[] {
+  return LYRICS_SOURCES.map((s) => s.id);
+}
+
 export const sourceById = (id: string) => LYRICS_SOURCES.find((s) => s.id === id);
 
 /**
@@ -31,7 +37,7 @@ export const sourceById = (id: string) => LYRICS_SOURCES.find((s) => s.id === id
  * one it's declared behind, so it lands where a fresh install puts it.
  */
 export function orderedSources(saved: readonly string[]): LyricsSourceId[] {
-  const offered = LYRICS_SOURCES.map((s) => s.id);
+  const offered = offeredSources();
   const result = [...new Set(saved)].filter((id): id is LyricsSourceId => (offered as readonly string[]).includes(id));
   offered.forEach((id, index) => {
     if (result.includes(id)) return;

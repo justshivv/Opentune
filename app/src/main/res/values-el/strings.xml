@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">Ό,τι παίζει τώρα, με αναπαραγωγή, παράλειψη και «μου αρέσει»</string>
     <string name="widget_nothing_playing">Δεν παίζει τίποτα</string>
-    <string name="widget_open">Πατήστε για να ανοίξει το OpenTune</string>
+    <string name="widget_open">Πατήστε για να ανοίξει το NepTune</string>
     <string name="widget_like">Μου αρέσει</string>
     <string name="widget_unlike">Αφαίρεση από τα αγαπημένα</string>
     <string name="widget_previous">Προηγούμενο</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">Με ένα πάτημα ακούει το τραγούδι που παίζει κοντά σας και το προσθέτει στη βιβλιοθήκη σας</string>
     <string name="widget_album_art_label">Εξώφυλλο άλμπουμ</string>
     <string name="widget_studio_label">Χειριστήρια στούντιο</string>
+    <string name="widget_tv_label">Ρετρό τηλεόραση</string>
+    <string name="widget_tv_description">Το εξώφυλλο του τραγουδιού σε μια μικρή τηλεόραση, με προηγούμενο, αναπαραγωγή και επόμενο</string>
+    <string name="widget_frost_label">Πάχνη</string>
+    <string name="widget_frost_description">Θαμπό γυαλί στα χρώματα του εξωφύλλου, με τον χρόνο και τα κουμπιά</string>
+    <string name="widget_nightstand_label">Κομοδίνο</string>
+    <string name="widget_nightstand_description">Το εξώφυλλο μεγάλο, πάνω από ένα πάνελ στο χρώμα του με τον χρόνο και τα κουμπιά</string>
+    <string name="widget_marquee_label">Φωτεινή επιγραφή</string>
+    <string name="widget_marquee_description">Το τραγούδι σε οθόνη LED, ένας δίσκος με το εξώφυλλο και ο χρόνος</string>
+    <string name="widget_cassette_label">Κασέτα</string>
+    <string name="widget_cassette_description">Το τραγούδι στην ετικέτα μιας κασέτας, με ό,τι ακολουθεί</string>
+    <string name="widget_pocket_label">Πλέιερ τσέπης</string>
+    <string name="widget_pocket_description">Ένα μικρό πλέιερ με οθόνη και στρογγυλό χειριστήριο</string>
+    <string name="widget_hub_label">Μουσικό κέντρο</string>
+    <string name="widget_hub_description">Πρόσφατα, η βιβλιοθήκη σου και ραδιόφωνο, με το τραγούδι που παίζει</string>
+    <string name="widget_hub_home">Αρχική</string>
+    <string name="widget_hub_library">Βιβλιοθήκη</string>
+    <string name="widget_hub_radio">Ραδιόφωνο</string>
+    <string name="widget_hub_recent">Παίχτηκαν πρόσφατα</string>
+    <string name="widget_hub_liked">Αγαπημένα τραγούδια</string>
+    <string name="widget_hub_for_you">Ραδιόφωνο για σένα</string>
+    <string name="widget_hub_shuffle_liked">Τυχαία αγαπημένα</string>
+    <string name="widget_hub_shuffle_liked_hint">Όλα τα αγαπημένα σου τραγούδια, σε τυχαία σειρά</string>
+    <string name="widget_hub_artist_radio">Ραδιόφωνο %1$s</string>
+    <string name="widget_hub_radio_from">Ξεκινά με %1$s</string>
+    <string name="widget_hub_empty_home">Τα τραγούδια που παίζεις θα εμφανίζονται εδώ</string>
+    <string name="widget_hub_empty_library">Τα τραγούδια που σου αρέσουν θα εμφανίζονται εδώ</string>
 </resources>

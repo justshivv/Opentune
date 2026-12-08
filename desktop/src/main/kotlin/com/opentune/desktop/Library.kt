@@ -5,6 +5,7 @@ import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
@@ -21,8 +22,17 @@ import kotlinx.serialization.json.Json
  */
 object Library {
     @Serializable
-    data class Saved(val id: String, val title: String, val artist: String, val cover: String? = null, val length: String? = null) {
-        fun toSong() = Song(id, title, artist, cover, length)
+    data class Saved(
+        val id: String,
+        val title: String,
+        val artist: String,
+        val cover: String? = null,
+        val length: String? = null,
+        val album: String? = null,
+        val albumId: String? = null,
+        val artistId: String? = null,
+    ) {
+        fun toSong() = Song(id, title, artist, cover, length, artistId = artistId, albumId = albumId, albumName = album)
     }
 
     @Serializable
@@ -57,28 +67,88 @@ object Library {
     init { publish() }
 
     /** For tests: keeps the library beside [at] (the old JSON file's place) instead. */
-    @Synchronized
     internal fun useFile(at: File) {
-        runCatching { db.close() }
-        legacy = at
-        db = open(at)
-        publish()
+        settle()
+        synchronized(this) {
+            runCatching { db.close() }
+            legacy = at
+            db = open(at)
+            publish()
+        }
+    }
+
+    /** Plays being saved, one at a time and in order, off the window's thread. */
+    private val plays = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "library-plays").apply { isDaemon = true } }
+
+    /** Waits for the plays already recorded to be saved. Not from [plays]' own thread. */
+    internal fun settle() {
+        runCatching { plays.submit {}.get() }
     }
 
     fun isLiked(id: String) = _liked.value.any { it.videoId == id }
 
-    fun setLiked(song: Song, liked: Boolean) = write {
-        if (liked) {
-            keep(song.saved())
-            exec("INSERT OR REPLACE INTO liked(id, at) VALUES (?, ?)", song.videoId, System.currentTimeMillis())
-        } else {
-            exec("DELETE FROM liked WHERE id = ?", song.videoId)
+    fun setLiked(song: Song, liked: Boolean) {
+        write {
+            if (liked) {
+                keep(song.saved())
+                exec("INSERT OR REPLACE INTO liked(id, at) VALUES (?, ?)", song.videoId, System.currentTimeMillis())
+            } else {
+                exec("DELETE FROM liked WHERE id = ?", song.videoId)
+            }
         }
+        // Signed in, the like reaches YouTube Music too, as on the phone and the web player, and
+        // shows in the account's Liked songs at once.
+        AccountLibrary.sendLike(song, liked)
     }
 
-    fun played(song: Song) = write {
-        keep(song.saved())
-        exec("INSERT INTO plays(id, at) VALUES (?, ?)", song.videoId, System.currentTimeMillis())
+    /**
+     * Records a play: saved in the background, then the song moved to the front of [recent]. Each
+     * song start did this on the window's thread and read the whole library back, liked songs,
+     * playlists and the recent list from every play; with a big library that was a stall each time.
+     * Returns the play's time, which [heard] finds it by.
+     */
+    fun played(song: Song): Long {
+        val at = System.currentTimeMillis()
+        plays.execute { record(song, at) }
+        return at
+    }
+
+    /** How much of the play of [id] at [at] was heard, saved once the listen ends (see reco.Recommender). */
+    fun heard(id: String, at: Long, ms: Long) {
+        plays.execute { saveHeard(id, at, ms) }
+    }
+
+    @Synchronized
+    private fun saveHeard(id: String, at: Long, ms: Long) {
+        runCatching { db.exec("UPDATE plays SET heard = ? WHERE id = ? AND at = ?", ms, id, at) }
+            .onFailure { System.err.println("Library: couldn't save how much was heard: $it") }
+    }
+
+    @Synchronized
+    private fun record(song: Song, at: Long) {
+        runCatching {
+            db.autoCommit = false
+            try {
+                db.keep(song.saved())
+                db.exec("INSERT INTO plays(id, at) VALUES (?, ?)", song.videoId, at)
+                db.commit()
+            } catch (e: Exception) {
+                db.rollback()
+                throw e
+            } finally {
+                db.autoCommit = true
+            }
+            // Only what changed: the song as saved now (details it lacked kept from before), at the front.
+            val now = db.query("SELECT $SONG FROM songs s WHERE s.id = ?", song.videoId, row = ::song).firstOrNull() ?: return
+            _recent.value = (listOf(now) + _recent.value.filter { it.videoId != now.videoId }).take(RECENT)
+            if (_liked.value.any { it.videoId == now.videoId && it != now }) {
+                _liked.value = _liked.value.map { if (it.videoId == now.videoId) now else it }
+            }
+            val saved = now.saved()
+            if (_playlists.value.any { p -> p.songs.any { it.id == saved.id && it != saved } }) {
+                _playlists.value = _playlists.value.map { p -> if (p.songs.none { it.id == saved.id }) p else p.copy(songs = p.songs.map { if (it.id == saved.id) saved else it }) }
+            }
+        }.onFailure { System.err.println("Library: couldn't save a play: $it") }
     }
 
     /** A new, empty playlist; its id is returned. */
@@ -120,18 +190,31 @@ object Library {
      * stats, mixes and speed dial the shared code makes from it. At most
      * [limit], read fresh each time.
      */
-    @Synchronized
-    fun history(limit: Int = 10_000): List<com.opentune.data.history.PlayRecord> = runCatching {
+    fun history(limit: Int = 10_000): List<com.opentune.data.history.PlayRecord> {
+        // The plays just recorded included.
+        settle()
+        return synchronized(this) { readHistory(limit) }
+    }
+
+    private fun readHistory(limit: Int): List<com.opentune.data.history.PlayRecord> = runCatching {
         db.query(
-            "SELECT s.id, s.title, s.artist, s.cover, s.length, p.at FROM plays p JOIN songs s ON s.id = p.id ORDER BY p.at DESC, p.rowid DESC LIMIT ?",
+            "SELECT s.id, s.title, s.artist, s.cover, s.length, p.at, COALESCE(p.heard, 0) FROM plays p JOIN songs s ON s.id = p.id ORDER BY p.at DESC, p.rowid DESC LIMIT ?",
             limit,
-        ) { r -> com.opentune.data.history.PlayRecord(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), playedAt = r.getLong(6)) }
+        ) { r ->
+            com.opentune.data.history.PlayRecord(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), playedAt = r.getLong(6), listenedMs = r.getLong(7))
+        }
     }.getOrDefault(emptyList())
 
     fun volume(): Double = volume
-    fun setVolume(v: Double) = write { exec("INSERT OR REPLACE INTO settings(key, value) VALUES ('volume', ?)", v.toString()) }
+    /** Keeps the volume. Nothing on the pages changes with it, so the library isn't read back afterwards. */
+    @Synchronized
+    fun setVolume(v: Double) {
+        volume = v
+        runCatching { db.exec("INSERT OR REPLACE INTO settings(key, value) VALUES ('volume', ?)", v.toString()) }
+            .onFailure { System.err.println("Library: couldn't save the volume: $it") }
+    }
 
-    private fun Song.saved() = Saved(videoId, title, artist, thumbnailUrl, durationText)
+    private fun Song.saved() = Saved(videoId, title, artist, thumbnailUrl, durationText, albumName?.takeIf { it.isNotBlank() }, albumId, artistId)
 
     // ---- The database -------------------------------------------------------------
 
@@ -153,16 +236,28 @@ object Library {
         publish()
     }
 
-    /** Every song's details, once, however many lists it's on. */
+    /**
+     * Every song's details, once, however many lists it's on. Saved again from somewhere that knows
+     * less (no album, say), it keeps what was known before rather than losing it.
+     */
     private fun Connection.keep(s: Saved) =
-        exec("INSERT OR REPLACE INTO songs(id, title, artist, cover, length) VALUES (?, ?, ?, ?, ?)", s.id, s.title, s.artist, s.cover, s.length)
+        exec(
+            "INSERT INTO songs(id, title, artist, cover, length, album, album_id, artist_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
+                "ON CONFLICT(id) DO UPDATE SET title = excluded.title, artist = excluded.artist, cover = COALESCE(excluded.cover, cover), " +
+                "length = COALESCE(excluded.length, length), album = COALESCE(excluded.album, album), " +
+                "album_id = COALESCE(excluded.album_id, album_id), artist_id = COALESCE(excluded.artist_id, artist_id)",
+            s.id, s.title, s.artist, s.cover, s.length, s.album, s.albumId, s.artistId,
+        )
+
+    /** The columns a song is read back from, in [song]'s order. */
+    private const val SONG = "s.id, s.title, s.artist, s.cover, s.length, s.album, s.album_id, s.artist_id"
 
     @Synchronized
     private fun publish() {
         runCatching {
-            _liked.value = db.query("SELECT s.id, s.title, s.artist, s.cover, s.length FROM liked l JOIN songs s ON s.id = l.id ORDER BY l.at DESC, l.rowid DESC", row = ::song)
+            _liked.value = db.query("SELECT $SONG FROM liked l JOIN songs s ON s.id = l.id ORDER BY l.at DESC, l.rowid DESC", row = ::song)
             _recent.value = db.query(
-                "SELECT s.id, s.title, s.artist, s.cover, s.length FROM (SELECT id, MAX(rowid) AS last FROM plays GROUP BY id) p " +
+                "SELECT $SONG FROM (SELECT id, MAX(rowid) AS last FROM plays GROUP BY id) p " +
                     "JOIN songs s ON s.id = p.id ORDER BY p.last DESC LIMIT $RECENT",
                 row = ::song,
             )
@@ -171,16 +266,17 @@ object Library {
                 Playlist(
                     id, name,
                     db.query(
-                        "SELECT s.id, s.title, s.artist, s.cover, s.length FROM playlist_songs p JOIN songs s ON s.id = p.id WHERE p.playlist = ? ORDER BY p.position",
+                        "SELECT $SONG FROM playlist_songs p JOIN songs s ON s.id = p.id WHERE p.playlist = ? ORDER BY p.position",
                         id,
-                    ) { r -> Saved(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5)) },
+                    ) { r -> Saved(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), r.getString(6), r.getString(7), r.getString(8)) },
                 )
             }
             volume = db.query("SELECT value FROM settings WHERE key = 'volume'") { it.getString(1).toDoubleOrNull() }.firstOrNull() ?: 0.8
         }.onFailure { System.err.println("Library: couldn't read: $it") }
     }
 
-    private fun song(r: java.sql.ResultSet) = Song(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5))
+    private fun song(r: java.sql.ResultSet) =
+        Song(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), artistId = r.getString(8), albumId = r.getString(7), albumName = r.getString(6))
 
     private fun open(legacyFile: File): Connection {
         val folder = legacyFile.absoluteFile.parentFile.apply { mkdirs() }
@@ -195,6 +291,14 @@ object Library {
             st.executeUpdate("CREATE TABLE IF NOT EXISTS playlist_songs(playlist TEXT NOT NULL, position INTEGER NOT NULL, id TEXT NOT NULL)")
             st.executeUpdate("CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT)")
         }
+        // What a library from before these were kept lacks: each song's album and its artist's page.
+        val have = c.createStatement().use { st -> st.executeQuery("PRAGMA table_info(songs)").use { r -> buildSet { while (r.next()) add(r.getString("name")) } } }
+        c.createStatement().use { st ->
+            listOf("album", "album_id", "artist_id").filter { it !in have }.forEach { st.executeUpdate("ALTER TABLE songs ADD COLUMN $it TEXT") }
+        }
+        // How much of each play was heard, from when the desktop learned from it; null before.
+        val playColumns = c.createStatement().use { st -> st.executeQuery("PRAGMA table_info(plays)").use { r -> buildSet { while (r.next()) add(r.getString("name")) } } }
+        if ("heard" !in playColumns) c.createStatement().use { st -> st.executeUpdate("ALTER TABLE plays ADD COLUMN heard INTEGER") }
         importLegacy(c, legacyFile)
         return c
     }

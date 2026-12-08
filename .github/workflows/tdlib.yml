@@ -1,0 +1,72 @@
+# TDLib for the phone app's Telegram source, built from pinned sources by
+# third_party/tdlib/build-android.sh: TDLib and OpenSSL fetched with git and checked by
+# commit hash, compiled with the NDK for arm64-v8a, armeabi-v7a and x86_64.
+#
+# The libraries are cached under a key made of the TDLib commit, the OpenSSL tag and commit,
+# the NDK, and the script's own hash, so they're built once per change, not per push. Every
+# workflow that builds the phone APK calls this one and downloads the "tdlib-android" artifact
+# into third_party/tdlib/out; the APK build fails if a library is missing.
+name: TDLib (Android)
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # A first build of all three ABIs takes a couple of hours; a cached one, a minute.
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache key
+        id: key
+        run: echo "key=tdlib-android-$(third_party/tdlib/build-android.sh --key)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: third_party/tdlib/out
+          key: ${{ steps.key.outputs.key }}
+
+      - uses: actions/setup-java@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          packages: ndk;27.2.12479018 cmake;3.22.1
+
+      - name: Build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo apt-get update && sudo apt-get install -y gperf php-cli
+
+      - name: Build TDLib
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: third_party/tdlib/build-android.sh --jobs 4 --work "$RUNNER_TEMP/tdlib-work" --sdk "$ANDROID_SDK_ROOT"
+
+      # The JsonClient.java checked in beside the script is TDLib's own, at the same commit.
+      - name: Check JsonClient.java
+        run: third_party/tdlib/build-android.sh --check-java --work "$RUNNER_TEMP/tdlib-check"
+
+      - name: Check the libraries
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            test -s "third_party/tdlib/out/jniLibs/$abi/libtdjsonjava.so" || { echo "TDLib missing for $abi"; exit 1; }
+          done
+          cat third_party/tdlib/out/BUILD-INFO third_party/tdlib/out/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tdlib-android
+          path: third_party/tdlib/out
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">Что играет сейчас: воспроизведение, пропуск и лайк</string>
     <string name="widget_nothing_playing">Ничего не играет</string>
-    <string name="widget_open">Нажмите, чтобы открыть OpenTune</string>
+    <string name="widget_open">Нажмите, чтобы открыть NepTune</string>
     <string name="widget_like">Нравится</string>
     <string name="widget_unlike">Убрать из понравившегося</string>
     <string name="widget_previous">Предыдущий</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">Одно нажатие — и песня, играющая рядом, будет распознана и добавлена в вашу медиатеку</string>
     <string name="widget_album_art_label">Обложка альбома</string>
     <string name="widget_studio_label">Студийное управление</string>
+    <string name="widget_tv_label">Ретро-телевизор</string>
+    <string name="widget_tv_description">Обложка трека на маленьком телевизоре с кнопками «назад», «играть» и «вперёд»</string>
+    <string name="widget_frost_label">Иней</string>
+    <string name="widget_frost_description">Матовое стекло в цветах обложки, со временем и кнопками</string>
+    <string name="widget_nightstand_label">Тумбочка</string>
+    <string name="widget_nightstand_description">Большая обложка над панелью её цвета со временем и кнопками</string>
+    <string name="widget_marquee_label">Бегущая строка</string>
+    <string name="widget_marquee_description">Песня на светодиодном табло, пластинка с обложкой и время</string>
+    <string name="widget_cassette_label">Кассета</string>
+    <string name="widget_cassette_description">Песня на наклейке кассеты и что будет дальше</string>
+    <string name="widget_pocket_label">Карманный плеер</string>
+    <string name="widget_pocket_description">Маленький плеер с экраном и круглой панелью кнопок</string>
+    <string name="widget_hub_label">Музыкальный центр</string>
+    <string name="widget_hub_description">Недавно прослушанное, библиотека и радио, с текущей песней</string>
+    <string name="widget_hub_home">Главная</string>
+    <string name="widget_hub_library">Библиотека</string>
+    <string name="widget_hub_radio">Радио</string>
+    <string name="widget_hub_recent">Недавно прослушанное</string>
+    <string name="widget_hub_liked">Понравившиеся</string>
+    <string name="widget_hub_for_you">Радио для вас</string>
+    <string name="widget_hub_shuffle_liked">Перемешать понравившиеся</string>
+    <string name="widget_hub_shuffle_liked_hint">Все понравившиеся песни в случайном порядке</string>
+    <string name="widget_hub_artist_radio">Радио: %1$s</string>
+    <string name="widget_hub_radio_from">Начинается с «%1$s»</string>
+    <string name="widget_hub_empty_home">Здесь появятся песни, которые вы слушаете</string>
+    <string name="widget_hub_empty_library">Здесь появятся песни, которые вам нравятся</string>
 </resources>

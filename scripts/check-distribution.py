@@ -37,7 +37,7 @@ assert 100 <= len(home.matches('meta', name='description')[0]['content']) <= 170
 assert home.matches('meta', name='twitter:title') and home.matches('meta', name='twitter:description')
 assert home.matches('meta', property='og:image')[0]['content'] == BASE + 'img/share-card-v3.jpg'
 app = next(x for x in home.ld if x['@type'] == 'SoftwareApplication')
-assert app['name'] == 'NepTune' and app['url'] == BASE and app['offers']['price'] == '0'
+assert app['name'] == 'OpenTune' and app['url'] == BASE and app['offers']['price'] == '0'
 assert 'aggregateRating' not in app
 assert app['downloadUrl'] == 'https://github.com/justshivv/Opentune/releases/latest'
 assert len(home.matches('details')) >= 6

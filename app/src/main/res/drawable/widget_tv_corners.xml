@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The screen's corners in the bezel's colour, over the picture: rounds it on every launcher,
+    whether or not it clips the widget's views to their outline. A thick stroke on a rounded
+    rectangle drawn 40 dp past every edge, whose inner edge is the screen's own 15 dp corner (35 dp less half the stroke). The 7 dp bezel keeps the mask's square outer corner inside the bezel's 22 dp curve.
+-->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:left="-40dp" android:top="-40dp" android:right="-40dp" android:bottom="-40dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="35dp" />
+            <stroke android:width="40dp" android:color="#FF050506" />
+        </shape>
+    </item>
+</layer-list>

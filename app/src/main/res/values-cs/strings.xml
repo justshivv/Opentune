@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">Co právě hraje, s přehráváním, přeskočením a označením Líbí se mi</string>
     <string name="widget_nothing_playing">Nic nehraje</string>
-    <string name="widget_open">Klepnutím otevřete OpenTune</string>
+    <string name="widget_open">Klepnutím otevřete NepTune</string>
     <string name="widget_like">Líbí se mi</string>
     <string name="widget_unlike">Odebrat z oblíbených</string>
     <string name="widget_previous">Předchozí</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">Jedním klepnutím rozpozná skladbu, která hraje poblíž, a přidá ji do vaší knihovny</string>
     <string name="widget_album_art_label">Obal alba</string>
     <string name="widget_studio_label">Studiové ovládání</string>
+    <string name="widget_tv_label">Retro televize</string>
+    <string name="widget_tv_description">Obal skladby na malé televizi s tlačítky předchozí, přehrát a další</string>
+    <string name="widget_frost_label">Jinovatka</string>
+    <string name="widget_frost_description">Matné sklo v barvách obalu, s časem a ovládáním</string>
+    <string name="widget_nightstand_label">Noční stolek</string>
+    <string name="widget_nightstand_description">Velký obal nad panelem v jeho barvě s časem a ovládáním</string>
+    <string name="widget_marquee_label">Světelný nápis</string>
+    <string name="widget_marquee_description">Skladba na LED displeji, deska s obalem a čas</string>
+    <string name="widget_cassette_label">Kazeta</string>
+    <string name="widget_cassette_description">Skladba na štítku kazety, s tím, co bude dál</string>
+    <string name="widget_pocket_label">Kapesní přehrávač</string>
+    <string name="widget_pocket_description">Malý přehrávač s displejem a kulatým ovladačem</string>
+    <string name="widget_hub_label">Hudební centrum</string>
+    <string name="widget_hub_description">Nedávno přehrávané, knihovna a rádio, s hrající skladbou</string>
+    <string name="widget_hub_home">Domů</string>
+    <string name="widget_hub_library">Knihovna</string>
+    <string name="widget_hub_radio">Rádio</string>
+    <string name="widget_hub_recent">Nedávno přehrávané</string>
+    <string name="widget_hub_liked">Oblíbené skladby</string>
+    <string name="widget_hub_for_you">Rádio pro vás</string>
+    <string name="widget_hub_shuffle_liked">Náhodně oblíbené skladby</string>
+    <string name="widget_hub_shuffle_liked_hint">Všechny oblíbené skladby v náhodném pořadí</string>
+    <string name="widget_hub_artist_radio">Rádio: %1$s</string>
+    <string name="widget_hub_radio_from">Začíná skladbou %1$s</string>
+    <string name="widget_hub_empty_home">Zde se objeví skladby, které přehrajete</string>
+    <string name="widget_hub_empty_library">Zde se objeví skladby, které se vám líbí</string>
 </resources>

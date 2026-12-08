@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Marquee: an LED strip reading out the song, a record with the cover on its label, and a bright panel with the time. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="10dp" android:background="@drawable/widget_marquee_body">
+    <ImageView android:id="@+id/widget_marquee" android:layout_width="match_parent" android:layout_height="24dp" android:layout_marginStart="4dp" android:layout_marginEnd="4dp"
+        android:layout_marginTop="2dp" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="8dp" android:orientation="horizontal">
+        <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="0.8" android:padding="8dp" android:background="@drawable/widget_marquee_well">
+            <ImageView android:id="@+id/widget_record" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter"
+                android:importantForAccessibility="no" android:src="@drawable/widget_record_default" />
+        </FrameLayout>
+        <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1.25" android:layout_marginStart="8dp">
+            <ImageView android:id="@+id/widget_panel" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY"
+                android:importantForAccessibility="no" android:src="@drawable/widget_marquee_panel" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="10dp">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                    <ImageView android:id="@+id/widget_cover" android:layout_width="34dp" android:layout_height="34dp" android:scaleType="fitCenter"
+                        android:importantForAccessibility="no" android:src="@drawable/ic_widget_cover" />
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="8dp" android:orientation="vertical">
+                        <TextView android:id="@+id/widget_title" style="@style/WidgetTitle" android:textSize="14sp" android:textColor="#FF141417"
+                            android:text="@string/widget_nothing_playing" tools:text="Violet Hours" />
+                        <TextView android:id="@+id/widget_artist" style="@style/WidgetArtist" android:textSize="11sp" android:textColor="#B3141417"
+                            android:text="@string/widget_open" tools:text="Nell Okafor" />
+                    </LinearLayout>
+                </LinearLayout>
+                <ProgressBar android:id="@+id/widget_progress" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="match_parent" android:layout_height="8dp"
+                    android:layout_marginTop="10dp"
+                    android:max="1000" android:progress="0" android:progressDrawable="@drawable/widget_marquee_progress" />
+                <TextView android:importantForAccessibility="no" android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                    <Chronometer android:id="@+id/widget_elapsed" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:textColor="#FF141417" android:textSize="24sp" android:fontFamily="sans-serif-medium" android:includeFontPadding="false" />
+                    <TextView android:id="@+id/widget_total" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top"
+                        android:layout_marginStart="3dp" android:textColor="#99141417" android:textSize="10sp" tools:text="5:29" />
+                    <TextView android:importantForAccessibility="no" android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+                    <ImageButton android:id="@+id/widget_play" android:layout_width="38dp" android:layout_height="38dp" android:padding="9dp" android:scaleType="fitCenter"
+                        android:background="@drawable/widget_marquee_play" android:src="@drawable/ic_widget_play" android:contentDescription="@string/widget_play" />
+                </LinearLayout>
+            </LinearLayout>
+        </FrameLayout>
+    </LinearLayout>
+</LinearLayout>

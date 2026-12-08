@@ -7,7 +7,7 @@ import type { QueueSource } from '@/playback/queue/timeline';
 import { useLiquidGlass } from '@/lib/liquidGlass';
 import { browseHref } from './links';
 import { CircleLockup, SquareLockup, TrackLockup, VideoLockup } from './Lockups';
-import { playList } from './play';
+import { playList, playTrack } from './play';
 
 // Arrow buttons: round frosted discs at each end, only ≥1000px, rising in on shelf hover (.ot-arrow).
 const arrow =
@@ -122,17 +122,19 @@ export const trackItem = (track: Track): MusicItem => ({
 });
 
 /**
- * Songs in four rows, as the phone's Top Songs and Recently Played: any one
- * plays the whole shelf from there.
+ * Songs in four rows, as the phone's Top Songs and Recently Played. In a list
+ * that belongs together (an artist's Top Songs) any one plays the whole shelf
+ * from there; with [radio] (Recently Played: songs with nothing to do with each
+ * other) each starts its own radio instead, as on YouTube Music.
  */
-export function TrackShelf({ title, to, tracks, source }: { title: string; to?: string | null; tracks: Track[]; source: QueueSource }) {
+export function TrackShelf({ title, to, tracks, source, radio = false }: { title: string; to?: string | null; tracks: Track[]; source: QueueSource; radio?: boolean }) {
   return (
     <section className={shelfSection} aria-label={title}>
       <ShelfTitle title={title} to={to} />
       <ShelfScroller key={tracks.length} kind="tracks">
         {tracks.map((track, i) => (
           <li key={track.videoId}>
-            <TrackLockup item={trackItem(track)} onPlay={() => playList(tracks, i, { source })} />
+            <TrackLockup item={trackItem(track)} onPlay={radio ? () => playTrack(track) : () => playList(tracks, i, { source })} />
           </li>
         ))}
       </ShelfScroller>

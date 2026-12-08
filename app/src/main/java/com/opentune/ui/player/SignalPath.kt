@@ -1,5 +1,7 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.AppShapes
+
 import android.media.AudioManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,14 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Speaker
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.HorizontalDivider
 import com.opentune.ui.theme.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,12 +53,15 @@ import com.opentune.data.NerdStats
 import com.opentune.data.settings.AppSettings
 import com.opentune.playback.AudioFormatInfo
 import com.opentune.playback.BitPerfectUsb
-import com.opentune.ui.components.FloatingDialog
+import com.opentune.ui.components.FloatingCard
 import com.opentune.ui.components.SheetButton
+import com.opentune.ui.components.SheetTone
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /**
  * Every stage the sound passes through, from the stream to the speaker, as
@@ -87,6 +84,9 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
     val sound by AppSettings.sound.collectAsState()
     val pb by AppSettings.playback.collectAsState()
     val source by NerdStats.playbackSource.collectAsState()
+    val addons by com.opentune.data.addons.AddonStore.addons.collectAsState()
+    // The names the playing source may be badged for: only AerTune itself, proven by its origin.
+    val officialNames = remember(addons) { addons.filter { com.opentune.data.addons.FirstPartyAddonAuth.isAerTune(it.base) }.map { it.manifest.name }.toSet() }
     val lossless by NerdStats.externalSource.collectAsState()
     val gain by NerdStats.loudnessGainDb.collectAsState()
     val speakerHold by NerdStats.loudnessOffOnSpeaker.collectAsState()
@@ -121,7 +121,7 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
 
     val stages = listOf(
         Stage(
-            Icons.Rounded.Description, "Track info",
+            ImageVector.vectorResource(AppIcons.Description), "Track info",
             emptyList(),
             content = {
                 TrackInfo(
@@ -135,18 +135,19 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
                     ),
                     pcmKbps = pcmKbps,
                     picked = source?.selectionDetail,
+                    officialNames = officialNames,
                 )
             },
         ),
         Stage(
-            Icons.Rounded.Memory, "Decoder",
+            ImageVector.vectorResource(AppIcons.Memory), "Decoder",
             listOfNotNull(
                 "Decoder Name" to (pipe.decoderName ?: if (pipe.offload) "Hardware offload" else "Starting…"),
                 pipe.decoderOutput?.let { "Format" to it },
             ),
         ),
         Stage(
-            Icons.Rounded.Tune, "Resampler",
+            ImageVector.vectorResource(AppIcons.Tune), "Resampler",
             listOf(
                 "I/O Rate" to (if (trackRate != null) "${khz(trackRate)} → ${khz(mixerRate ?: trackRate)}" else "Unknown"),
                 "Type" to if (resampled) "Android mixer resampler" else "None",
@@ -155,7 +156,7 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
             ),
         ),
         Stage(
-            Icons.Rounded.GraphicEq, "DSP",
+            ImageVector.vectorResource(AppIcons.GraphicEq), "DSP",
             listOfNotNull(
                 "PCM Format" to if (pb.floatOutput) "Float32" else "16-bit PCM",
                 "Effects" to (if (dspStages.isEmpty()) "Bypassed" else dspStages.joinToString(", ")),
@@ -174,7 +175,7 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
             ),
         ),
         Stage(
-            if (route == OutputRoute.PHONE) Icons.Rounded.Speaker else route.icon,
+            if (route == OutputRoute.PHONE) ImageVector.vectorResource(AppIcons.Speaker) else route.icon,
             "Output",
             listOfNotNull(
                 "Device" to device,
@@ -192,23 +193,25 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
         ),
     )
 
-    FloatingDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Audio Pipeline") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    "Live signal path, decoder to output",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 14.dp),
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                Timeline(stages)
-            }
-        },
-        confirmButton = { SheetButton("Done", onClick = onDismiss, closes = true) },
-    )
+    FloatingCard(
+        onDismiss = onDismiss,
+        title = "Audio Pipeline",
+        expandable = true,
+        fullFraction = 1f,
+        fitContent = false,
+        actions = { SheetButton("Done", onClick = onDismiss, modifier = Modifier.weight(1f), tone = SheetTone.Primary, closes = true) },
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text(
+                "Live signal path, decoder to output",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 14.dp),
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Timeline(stages)
+        }
+    }
 }
 
 /** One node on the pipeline: an icon, its name, and what the player says about it. */
@@ -251,10 +254,16 @@ internal fun sourceAnswers(detail: String): List<SourceAnswer> = detail.lines().
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picked: String?) {
+private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picked: String?, officialNames: Set<String> = emptySet()) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-        Text(source, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+        // One badge per surface, at the highest identity mention: the title
+        // when AerTune is the playing source, else its line in the answers.
+        val titleOfficial = source in officialNames
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(source, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            if (titleOfficial) com.opentune.ui.components.OfficialBadge(Modifier.padding(start = 8.dp))
+        }
         if (specs.isNotEmpty()) {
             androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
@@ -266,7 +275,7 @@ private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picke
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.onSurface,
                         modifier = Modifier
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                            .clip(AppShapes.extraSmall)
                             .background(colors.onSurface.copy(alpha = 0.08f))
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     )
@@ -277,6 +286,7 @@ private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picke
             Text(com.opentune.i18n.Tr.f("{0} kbps of PCM once decoded", pcmKbps), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
         val answers = picked?.let(::sourceAnswers).orEmpty()
+        val badgeAnswer = if (titleOfficial) -1 else answers.indexOfFirst { it.who != null && it.who in officialNames }
         if (answers.isNotEmpty()) {
             Text(
                 "HOW IT WAS CHOSEN",
@@ -288,12 +298,12 @@ private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picke
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                    .clip(AppShapes.medium)
                     .background(colors.onSurface.copy(alpha = 0.05f))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
             ) {
-                answers.forEach { a ->
+                answers.forEachIndexed { index, a ->
                     Row(verticalAlignment = Alignment.Top) {
                         val dot = when (a.outcome) {
                             SourceAnswer.Outcome.CHOSEN -> Color(0xFF4ADE80)
@@ -302,7 +312,10 @@ private fun TrackInfo(source: String, specs: List<String>, pcmKbps: Long?, picke
                         }
                         Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(dot))
                         Column(Modifier.padding(start = 10.dp)) {
-                            if (a.who != null) Text(a.who, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                            if (a.who != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(a.who, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                                if (index == badgeAnswer) com.opentune.ui.components.OfficialBadge(Modifier.padding(start = 8.dp))
+                            }
                             Text(a.said, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
                     }

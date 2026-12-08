@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">ഇപ്പോൾ പ്ലേ ചെയ്യുന്ന പാട്ട്, പ്ലേ, സ്‌കിപ്പ്, ലൈക്ക് എന്നിവയോടൊപ്പം</string>
     <string name="widget_nothing_playing">ഒന്നും പ്ലേ ചെയ്യുന്നില്ല</string>
-    <string name="widget_open">OpenTune തുറക്കാൻ ടാപ്പ് ചെയ്യുക</string>
+    <string name="widget_open">NepTune തുറക്കാൻ ടാപ്പ് ചെയ്യുക</string>
     <string name="widget_like">ലൈക്ക്</string>
     <string name="widget_unlike">ലൈക്ക് ചെയ്തവയിൽ നിന്ന് നീക്കുക</string>
     <string name="widget_previous">മുമ്പത്തേത്</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">ഒറ്റ ടാപ്പിൽ അടുത്ത് പ്ലേ ചെയ്യുന്ന പാട്ട് കേട്ട് നിങ്ങളുടെ ലൈബ്രറിയിൽ ചേർക്കുന്നു</string>
     <string name="widget_album_art_label">ആൽബം കവർ</string>
     <string name="widget_studio_label">സ്റ്റുഡിയോ നിയന്ത്രണങ്ങൾ</string>
+    <string name="widget_tv_label">റെട്രോ ടിവി</string>
+    <string name="widget_tv_description">ഒരു ചെറിയ ടിവിയിൽ പാട്ടിന്റെ കവർ, മുമ്പത്തേത്, പ്ലേ, അടുത്തത് എന്നിവയോടൊപ്പം</string>
+    <string name="widget_frost_label">ഫ്രോസ്റ്റ്</string>
+    <string name="widget_frost_description">കവറിന്റെ നിറങ്ങളിൽ മങ്ങിയ ഗ്ലാസ്, സമയവും നിയന്ത്രണങ്ങളും സഹിതം</string>
+    <string name="widget_nightstand_label">കട്ടിലരികെ</string>
+    <string name="widget_nightstand_description">വലിയ കവർ, അതിന്റെ നിറത്തിലുള്ള പാനലിൽ സമയവും നിയന്ത്രണങ്ങളും</string>
+    <string name="widget_marquee_label">മാർക്കീ</string>
+    <string name="widget_marquee_description">LED ബോർഡിൽ പാട്ട്, കവറുള്ള റെക്കോർഡ്, സമയം</string>
+    <string name="widget_cassette_label">കാസറ്റ്</string>
+    <string name="widget_cassette_description">കാസറ്റിന്റെ ലേബലിൽ പാട്ട്, അടുത്ത പാട്ടുകൾ സഹിതം</string>
+    <string name="widget_pocket_label">പോക്കറ്റ് പ്ലെയർ</string>
+    <string name="widget_pocket_description">സ്ക്രീനും വട്ടത്തിലുള്ള കൺട്രോൾ പാഡുമുള്ള ചെറിയ പ്ലെയർ</string>
+    <string name="widget_hub_label">മ്യൂസിക് ഹബ്</string>
+    <string name="widget_hub_description">അടുത്തിടെ പ്ലേ ചെയ്തവ, ലൈബ്രറി, റേഡിയോ, പ്ലേ ചെയ്യുന്ന പാട്ട് സഹിതം</string>
+    <string name="widget_hub_home">ഹോം</string>
+    <string name="widget_hub_library">ലൈബ്രറി</string>
+    <string name="widget_hub_radio">റേഡിയോ</string>
+    <string name="widget_hub_recent">അടുത്തിടെ പ്ലേ ചെയ്തവ</string>
+    <string name="widget_hub_liked">ഇഷ്ടപ്പെട്ട പാട്ടുകൾ</string>
+    <string name="widget_hub_for_you">നിങ്ങൾക്കുള്ള റേഡിയോ</string>
+    <string name="widget_hub_shuffle_liked">ഇഷ്ടപ്പെട്ട പാട്ടുകൾ ഷഫിൾ ചെയ്യുക</string>
+    <string name="widget_hub_shuffle_liked_hint">നിങ്ങൾക്ക് ഇഷ്ടപ്പെട്ട എല്ലാ പാട്ടുകളും, ക്രമമില്ലാതെ</string>
+    <string name="widget_hub_artist_radio">%1$s റേഡിയോ</string>
+    <string name="widget_hub_radio_from">%1$s മുതൽ തുടങ്ങുന്നു</string>
+    <string name="widget_hub_empty_home">നിങ്ങൾ പ്ലേ ചെയ്യുന്ന പാട്ടുകൾ ഇവിടെ കാണിക്കും</string>
+    <string name="widget_hub_empty_library">നിങ്ങൾക്ക് ഇഷ്ടപ്പെട്ട പാട്ടുകൾ ഇവിടെ കാണിക്കും</string>
 </resources>

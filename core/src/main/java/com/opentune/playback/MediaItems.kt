@@ -10,7 +10,9 @@ import com.opentune.data.download.Downloads
 import com.opentune.data.innertube.UpgradedTracks
 import com.opentune.data.local.LocalMusic
 import com.opentune.data.model.QueueTier
+import com.opentune.data.model.NOTIFICATION_ART_PX
 import com.opentune.data.model.Song
+import com.opentune.data.model.artworkAt
 import com.opentune.data.subsonic.Subsonic
 import com.opentune.data.radio.Radio
 import androidx.media3.common.MimeTypes
@@ -30,6 +32,10 @@ private const val EXTRA_EXPLICIT = "explicit"
 private const val EXTRA_ARTIST_ID = "artistId"
 private const val EXTRA_SMART_SHUFFLE = "smartShuffle"
 private const val EXTRA_TIER = "tier"
+private const val EXTRA_SOURCE = "source"
+private const val EXTRA_ALBUM_ID = "albumId"
+private const val EXTRA_LIST_POSITION = "listPosition"
+private const val EXTRA_VIDEO = "video"
 
 /**
  * Local files play straight from MediaStore and downloads from their file;
@@ -37,6 +43,9 @@ private const val EXTRA_TIER = "tier"
  */
 fun trackUri(videoId: String): Uri = when {
     LocalMusic.isLocal(videoId) -> LocalMusic.contentUri(videoId)
+    // A song from Telegram streams through TDLib from its message; Uri.EMPTY fails the item
+    // cleanly when it's gone from the library or Telegram has been signed out since.
+    com.opentune.data.telegram.Telegram.isTelegram(videoId) -> com.opentune.data.telegram.Telegram.uriOf(videoId)
     // Your own server streams the stored file directly; Uri.EMPTY fails the
     // item cleanly if the server has been disconnected since it was queued.
     Subsonic.isSubsonic(videoId) -> Subsonic.streamUrl(videoId)?.let(Uri::parse) ?: Uri.EMPTY
@@ -44,11 +53,11 @@ fun trackUri(videoId: String): Uri = when {
     Radio.isRadio(videoId) -> Radio.streamUrl(videoId)?.let(Uri::parse) ?: Uri.EMPTY
     // An audiobook's chapter plays straight from the Internet Archive.
     com.opentune.data.audiobooks.Audiobooks.isChapter(videoId) -> Uri.parse(com.opentune.data.audiobooks.Audiobooks.urlOf(videoId))
-    // A download is played from its file offline; with internet it streams, so it starts
-    // in the best quality found (the file is YouTube's audio as saved), unless that's off.
-    else -> Downloads.fileFor(videoId)
-        ?.takeUnless { com.opentune.data.settings.AppSettings.playback.value.streamDownloadsOnline && com.opentune.data.settings.AppSettings.isOnline() }
-        ?.let(Uri::fromFile)
+    // A podcast episode from the show's own feed plays straight from its audio file.
+    com.opentune.data.podcasts.PodcastFeeds.isFeedEpisode(videoId) -> Uri.parse(com.opentune.data.podcasts.PodcastFeeds.urlOf(videoId))
+    // A download plays its file offline. With internet it streams in the best quality
+    // found, on Wi-Fi only or on any network as chosen, unless the file is lossless.
+    else -> Downloads.playableFile(videoId)?.let(Uri::fromFile)
         ?: streamUri(videoId, upgraded = UpgradedTracks.contains(videoId))
 }
 
@@ -70,9 +79,47 @@ fun externalStreamUri(videoId: String, rendition: String): Uri =
 fun externalStreamKeyOf(uri: Uri): String? =
     if (videoIdOf(uri) != null) uri.getQueryParameter("external")?.takeIf { it.isNotBlank() } else null
 
-/** The song cache key: the video id, kept apart for an upgraded copy. */
+/**
+ * The same song as its music video: an alternate rendition, like an external stream. [step] counts the
+ * picture's stall step-downs (see PlaybackService's video stall watch); [height] is a picture size the
+ * listener chose (720 for 720p), 0 for Auto.
+ */
+fun videoStreamUri(videoId: String, step: Int = 0, height: Int = 0): Uri =
+    streamUri(videoId, upgraded = false).buildUpon().appendQueryParameter("video", "1")
+        .apply { if (step > 0) appendQueryParameter("vstep", step.toString()) }
+        .apply { if (height > 0) appendQueryParameter("vh", height.toString()) }
+        .build()
+
+fun isVideoUri(uri: Uri): Boolean =
+    videoIdOf(uri) != null && uri.getQueryParameter("video") == "1"
+
+/** The video rendition's picture alone, without its own audio: the factory's video side. */
+fun videoOnlyUri(videoId: String, step: Int = 0, height: Int = 0): Uri =
+    streamUri(videoId, upgraded = false).buildUpon().appendQueryParameter("video", "only")
+        .apply { if (step > 0) appendQueryParameter("vstep", step.toString()) }
+        .apply { if (height > 0) appendQueryParameter("vh", height.toString()) }
+        .build()
+
+/** How many times a video item's picture has stepped down after a stall. */
+fun videoStepOf(uri: Uri): Int =
+    if (videoIdOf(uri) != null) uri.getQueryParameter("vstep")?.toIntOrNull() ?: 0 else 0
+
+/** The picture size a video item was built for, 0 for Auto. */
+fun videoHeightOf(uri: Uri): Int =
+    if (videoIdOf(uri) != null) uri.getQueryParameter("vh")?.toIntOrNull() ?: 0 else 0
+
+fun isVideoOnlyUri(uri: Uri): Boolean =
+    videoIdOf(uri) != null && uri.getQueryParameter("video") == "only"
+
+/** The song cache key: the video id, kept apart for an upgraded or video copy. */
 fun cacheKeyOf(uri: Uri): String? = videoIdOf(uri)?.let { id ->
-    externalStreamKeyOf(uri)?.let { "$id:external:$it" } ?: if (isUpgradedUri(uri)) "$id:hq" else id
+    externalStreamKeyOf(uri)?.let { "$id:external:$it" }
+        ?: if (isVideoUri(uri) || isVideoOnlyUri(uri)) {
+            // Each size its own entry: a picture half cached from one format and finished from another never parses.
+            val step = videoStepOf(uri)
+            val height = videoHeightOf(uri)
+            "$id:video" + (if (step > 0) ":s$step" else "") + (if (height > 0) ":h$height" else "")
+        } else if (isUpgradedUri(uri)) "$id:hq" else id
 }
 
 private const val QUALITY_PARAM = "q"
@@ -87,20 +134,27 @@ fun Song.toMediaItem(): MediaItem =
             MediaMetadata.Builder()
                 .setTitle(title)
                 .setArtist(artist)
-                // A downloaded cover keeps the notification and lock screen right offline.
-                .setArtworkUri(Downloads.artFor(videoId)?.let(Uri::fromFile) ?: Subsonic.resolveCover(thumbnailUrl)?.let(Uri::parse))
+                // A downloaded cover keeps the notification and lock screen right offline. A song from
+                // a list carries the list's small thumbnail (60 to 120 px): asked for at the size the
+                // media card draws, not stretched over it in blocks.
+                .setArtworkUri(Downloads.artFor(videoId)?.let(Uri::fromFile) ?: Subsonic.resolveCover(thumbnailUrl).artworkAt(NOTIFICATION_ART_PX)?.let(Uri::parse))
                 .setAlbumTitle(albumName)
                 .setExtras(
                     Bundle().apply {
                         putString(EXTRA_DURATION_TEXT, durationText)
                         putString(EXTRA_ALBUM, albumName)
+                        // Kept for the gapless-album guard (see albumRunsOn), and for the album's page.
+                        albumId?.let { putString(EXTRA_ALBUM_ID, it) }
                         // The cover as the song stores it: a server's carries no credentials.
                         putString(EXTRA_THUMB, thumbnailUrl)
                         isExplicit?.let { putBoolean(EXTRA_EXPLICIT, it) }
                         // Kept so "Don't play [artist]" from the player knows the artist by id too.
                         artistId?.let { putString(EXTRA_ARTIST_ID, it) }
                         if (smartShuffle) putBoolean(EXTRA_SMART_SHUFFLE, true)
+                        // A music video's runtime vouches for less than a track's: lossless matching needs to know.
+                        if (isVideo) putBoolean(EXTRA_VIDEO, true)
                         if (queueTier != QueueTier.CONTEXT) putString(EXTRA_TIER, queueTier.name)
+                        queueSource?.let { putString(EXTRA_SOURCE, it) }
                     },
                 )
                 .build(),
@@ -115,10 +169,13 @@ fun MediaItem.toSong(): Song =
         thumbnailUrl = mediaMetadata.extras?.getString(EXTRA_THUMB) ?: mediaMetadata.artworkUri?.toString(),
         durationText = mediaMetadata.extras?.getString(EXTRA_DURATION_TEXT),
         albumName = mediaMetadata.extras?.getString(EXTRA_ALBUM) ?: mediaMetadata.albumTitle?.toString(),
+        albumId = mediaMetadata.extras?.getString(EXTRA_ALBUM_ID),
         isExplicit = mediaMetadata.extras?.takeIf { it.containsKey(EXTRA_EXPLICIT) }?.getBoolean(EXTRA_EXPLICIT),
         artistId = mediaMetadata.extras?.getString(EXTRA_ARTIST_ID),
         smartShuffle = mediaMetadata.extras?.getBoolean(EXTRA_SMART_SHUFFLE) == true,
+        isVideo = mediaMetadata.extras?.getBoolean(EXTRA_VIDEO) == true,
         queueTier = mediaMetadata.extras?.getString(EXTRA_TIER)?.let { t -> QueueTier.entries.firstOrNull { it.name == t } } ?: QueueTier.CONTEXT,
+        queueSource = mediaMetadata.extras?.getString(EXTRA_SOURCE),
     )
 
 /** Update credits for this exact recording without touching its selected audio or queue extras. */
@@ -132,9 +189,33 @@ internal fun MediaItem.withTrackArtistCredit(credit: Song): MediaItem {
     return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setArtist(credit.artist).setExtras(extras).build()).build()
 }
 
+/** This entry marked as the [position]th song of the list it was queued from. */
+fun MediaItem.atListPosition(position: Int): MediaItem {
+    val extras = Bundle(mediaMetadata.extras ?: Bundle()).apply { putInt(EXTRA_LIST_POSITION, position) }
+    return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
+}
+
+/** Where this entry sits on its album, for the gapless-album guard. */
+val MediaItem.albumSpot: AlbumSpot
+    get() {
+        val extras = mediaMetadata.extras
+        return AlbumSpot(
+            albumId = extras?.getString(EXTRA_ALBUM_ID),
+            albumName = extras?.getString(EXTRA_ALBUM) ?: mediaMetadata.albumTitle?.toString(),
+            artist = mediaMetadata.albumArtist?.toString() ?: mediaMetadata.artist?.toString(),
+            trackNumber = mediaMetadata.trackNumber,
+            listPosition = extras?.takeIf { it.containsKey(EXTRA_LIST_POSITION) }?.getInt(EXTRA_LIST_POSITION),
+            tier = queueTier,
+        )
+    }
+
 /** Which part of the queue this entry is in. */
 val MediaItem.queueTier: QueueTier
     get() = mediaMetadata.extras?.getString(EXTRA_TIER)?.let { t -> QueueTier.entries.firstOrNull { it.name == t } } ?: QueueTier.CONTEXT
+
+/** The "Playing from" label this entry was queued under, if it carries one. */
+val MediaItem.queueSource: String?
+    get() = mediaMetadata.extras?.getString(EXTRA_SOURCE)
 
 /**
  * Queue indices in the order they will play from here: the current item

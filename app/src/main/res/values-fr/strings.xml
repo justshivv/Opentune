@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">Le titre en cours, avec lecture, passage et j\'aime</string>
     <string name="widget_nothing_playing">Aucune lecture</string>
-    <string name="widget_open">Appuyez pour ouvrir OpenTune</string>
+    <string name="widget_open">Appuyez pour ouvrir NepTune</string>
     <string name="widget_like">J’aime</string>
     <string name="widget_unlike">Retirer des titres aimés</string>
     <string name="widget_previous">Précédent</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">D\'un appui, écoute le titre qui passe autour de vous et l\'ajoute à votre bibliothèque</string>
     <string name="widget_album_art_label">Pochette de l\'album</string>
     <string name="widget_studio_label">Commandes studio</string>
+    <string name="widget_tv_label">TV rétro</string>
+    <string name="widget_tv_description">La pochette du morceau sur une petite télé, avec précédent, lecture et suivant</string>
+    <string name="widget_frost_label">Givre</string>
+    <string name="widget_frost_description">Verre dépoli aux couleurs de la pochette, avec la durée et les commandes</string>
+    <string name="widget_nightstand_label">Chevet</string>
+    <string name="widget_nightstand_description">La pochette en grand, sur un panneau de sa couleur avec la durée et les commandes</string>
+    <string name="widget_marquee_label">Enseigne</string>
+    <string name="widget_marquee_description">Le morceau sur un écran LED, un vinyle avec sa pochette et la durée</string>
+    <string name="widget_cassette_label">Cassette</string>
+    <string name="widget_cassette_description">Le morceau sur l\'étiquette d\'une cassette, avec la suite</string>
+    <string name="widget_pocket_label">Baladeur</string>
+    <string name="widget_pocket_description">Un petit lecteur avec un écran et un pavé rond</string>
+    <string name="widget_hub_label">Hub musical</string>
+    <string name="widget_hub_description">Écoutés récemment, votre bibliothèque et la radio, avec le morceau en cours</string>
+    <string name="widget_hub_home">Accueil</string>
+    <string name="widget_hub_library">Bibliothèque</string>
+    <string name="widget_hub_radio">Radio</string>
+    <string name="widget_hub_recent">Écoutés récemment</string>
+    <string name="widget_hub_liked">Morceaux aimés</string>
+    <string name="widget_hub_for_you">Radio pour vous</string>
+    <string name="widget_hub_shuffle_liked">Lecture aléatoire des morceaux aimés</string>
+    <string name="widget_hub_shuffle_liked_hint">Tous vos morceaux aimés, dans le désordre</string>
+    <string name="widget_hub_artist_radio">Radio %1$s</string>
+    <string name="widget_hub_radio_from">Commence par %1$s</string>
+    <string name="widget_hub_empty_home">Les morceaux que vous écoutez apparaîtront ici</string>
+    <string name="widget_hub_empty_library">Les morceaux que vous aimez apparaîtront ici</string>
 </resources>

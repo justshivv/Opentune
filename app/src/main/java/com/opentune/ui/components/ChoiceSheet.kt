@@ -1,5 +1,7 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
+
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.animation.core.Animatable
@@ -33,9 +35,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import com.opentune.ui.theme.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +82,9 @@ import com.opentune.data.settings.ChoiceMenuStyle
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /**
  * Pick one of a few options: on a page of its own, or in a [FloatingCard] sheet, as chosen in
@@ -108,7 +110,10 @@ fun <T> ChoiceSheet(
     footer: (@Composable () -> Unit)? = null,
 ) {
     val ui by AppSettings.ui.collectAsState()
-    if (ui.choiceMenus == ChoiceMenuStyle.SCREEN) {
+    // As it was when this one opened: choosing in Settings › Choice menus itself swapped this
+    // menu for the other kind mid-choice, a fresh one that stayed open on what was just picked.
+    val style = remember { ui.choiceMenus }
+    if (style == ChoiceMenuStyle.SCREEN) {
         ChoiceScreen(title, options, selected, label, onSelect, onDismiss, enabled, keepOpen, footer)
         return
     }
@@ -117,10 +122,12 @@ fun <T> ChoiceSheet(
     val scope = rememberCoroutineScope()
     var picked by remember { mutableStateOf(selected) }
     var done by remember { mutableStateOf(false) }
-    FloatingCard(onDismiss = onDismiss, title = title, contentPadding = PaddingValues(0.dp)) {
+    FloatingCard(onDismiss = onDismiss, title = title, contentPadding = PaddingValues(0.dp), expandable = true, fullFraction = 1f) {
         val card = LocalFloatingCard.current
-        Column {
-            Options(options, picked, label, still, enabled = enabled) { o ->
+        // The options sit in the sheet's own scrolling column, not in a scroller of
+        // their own: two nested scrollers fought the card's growth and lagged.
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Options(options, picked, label, still, scrolls = false, enabled = enabled) { o ->
                 if (done) return@Options
                 if (o != picked) {
                     haptics.tick()
@@ -268,7 +275,7 @@ private fun <T> Options(
         }
     }
     // The options sit together in one rimmed tray; the choice is a filled lens inside it.
-    val tray = RoundedCornerShape(28.dp)
+    val tray = AppShapes.extraLarge
     Box(
         Modifier
             .padding(horizontal = 14.dp)
@@ -353,7 +360,7 @@ private fun OptionRow(text: String, selected: Boolean, index: Int, still: Boolea
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Rounded.Check, null,
+                    ImageVector.vectorResource(AppIcons.Check), null,
                     tint = scheme.onPrimary,
                     modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = (1f - check) * -40f },
                 )

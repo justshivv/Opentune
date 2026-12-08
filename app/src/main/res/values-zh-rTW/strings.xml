@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">正在播放的內容，可播放、跳過和喜歡</string>
     <string name="widget_nothing_playing">目前沒有播放</string>
-    <string name="widget_open">輕觸以開啟 OpenTune</string>
+    <string name="widget_open">輕觸以開啟 NepTune</string>
     <string name="widget_like">喜歡</string>
     <string name="widget_unlike">從喜歡的歌曲中移除</string>
     <string name="widget_previous">上一首</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">輕觸一下即可辨識附近播放的歌曲並加入你的音樂庫</string>
     <string name="widget_album_art_label">專輯封面</string>
     <string name="widget_studio_label">錄音室控制項</string>
+    <string name="widget_tv_label">復古電視</string>
+    <string name="widget_tv_description">在一台小電視上顯示歌曲封面，附上一首、播放和下一首按鈕</string>
+    <string name="widget_frost_label">霜</string>
+    <string name="widget_frost_description">封面顏色的霧面玻璃，附時間與控制按鈕</string>
+    <string name="widget_nightstand_label">床頭</string>
+    <string name="widget_nightstand_description">大封面，下方是同色面板，附時間與控制按鈕</string>
+    <string name="widget_marquee_label">跑馬燈</string>
+    <string name="widget_marquee_description">LED 螢幕上的歌曲、附封面的唱片與時間</string>
+    <string name="widget_cassette_label">卡帶</string>
+    <string name="widget_cassette_description">卡帶標籤上的歌曲與接下來的曲目</string>
+    <string name="widget_pocket_label">口袋播放器</string>
+    <string name="widget_pocket_description">附螢幕與圓形控制盤的小播放器</string>
+    <string name="widget_hub_label">音樂中心</string>
+    <string name="widget_hub_description">最近播放、音樂庫與電台，以及正在播放的歌曲</string>
+    <string name="widget_hub_home">首頁</string>
+    <string name="widget_hub_library">音樂庫</string>
+    <string name="widget_hub_radio">電台</string>
+    <string name="widget_hub_recent">最近播放</string>
+    <string name="widget_hub_liked">喜歡的歌曲</string>
+    <string name="widget_hub_for_you">為你推薦的電台</string>
+    <string name="widget_hub_shuffle_liked">隨機播放喜歡的歌曲</string>
+    <string name="widget_hub_shuffle_liked_hint">所有喜歡的歌曲，隨機順序</string>
+    <string name="widget_hub_artist_radio">%1$s 電台</string>
+    <string name="widget_hub_radio_from">從《%1$s》開始</string>
+    <string name="widget_hub_empty_home">你播放的歌曲會顯示在這裡</string>
+    <string name="widget_hub_empty_library">你喜歡的歌曲會顯示在這裡</string>
 </resources>

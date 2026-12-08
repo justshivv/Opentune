@@ -6,6 +6,7 @@ import { currentBrowser, downloadsFor } from '@/extension/downloads';
 import { recheckExtension, useExtension } from '@/extension/useExtension';
 import { usePublishedExtension } from '@/extension/useExtensionUpdate';
 import { useHostAccess } from '@/extension/useHostAccess';
+import { isDesktop } from '@/desktop/desktop';
 import { isMobileBrowser } from '@/lib/platform';
 import { LYRIC_EXTENSION_ORIGINS } from '@/lyrics/http';
 
@@ -78,25 +79,30 @@ export function useAllowGate(): { locked: boolean; gate: ReactNode } {
   // It answered on this browser before: while it wakes (or if it has stopped answering) the
   // player isn't put behind the setup popup, only a small note. A refusal still gets the popup.
   const quiet = !mobile && extension.state !== 'present' && !!extension.seenBefore && !refused;
-  const lyrics = useHostAccess(LYRIC_EXTENSION_ORIGINS, present ? extension.extension : null);
+  // The desktop app reaches its lyric providers without asking: only the add-on step is left.
+  const lyrics = useHostAccess(LYRIC_EXTENSION_ORIGINS, present && !isDesktop ? extension.extension : null);
   const addons = useAddonAccess(present);
   const [asked, setAsked] = useState<'lyrics' | 'addons' | null>(null);
   const [message, setHint] = useState('');
 
   const extensionStep: StepState = extension.state === 'checking' ? 'checking' : present ? 'done' : 'todo';
   // An extension too old to answer can't be asked either: it doesn't hold the player back.
-  const lyricsStep: StepState = !present
-    ? 'waiting'
-    : lyrics.access === 'checking'
-      ? 'checking'
-      : lyrics.access === 'needed'
-        ? 'todo'
-        : 'done';
+  // The desktop app reaches the lyric providers it offers without asking.
+  const lyricsStep: StepState = isDesktop
+    ? 'done'
+    : !present
+      ? 'waiting'
+      : lyrics.access === 'checking'
+        ? 'checking'
+        : lyrics.access === 'needed'
+          ? 'todo'
+          : 'done';
   const addonsStep: StepState = !present ? 'waiting' : !addons.checked ? 'checking' : addons.waiting.length ? 'todo' : 'done';
   const steps = [extensionStep, lyricsStep, addonsStep];
   const allDone = steps.every((s) => s === 'done');
   // Someone who has been through it before isn't shown it while the checks run, only if one fails.
-  const needed = mobile || quiet ? false : steps.includes('todo') || (!rememberedDone() && !allDone);
+  // In the desktop app the window is the player: the popup is only for add-on hosts still to allow.
+  const needed = isDesktop ? addonsStep === 'todo' : mobile || quiet ? false : steps.includes('todo') || (!rememberedDone() && !allDone);
 
   // Once open it stays open until "Start Listening", so the last step's tick is seen.
   const [open, setOpen] = useState(false);
@@ -104,7 +110,7 @@ export function useAllowGate(): { locked: boolean; gate: ReactNode } {
     if (needed) setOpen(true);
   }, [needed]);
   useEffect(() => {
-    if (mobile || !present) return;
+    if (mobile || isDesktop || !present) return;
     // Only a host that is no longer allowed undoes it; the extension being slow to answer doesn't.
     if (allDone) remember(true);
     else if (steps.includes('todo')) remember(false);
@@ -119,7 +125,8 @@ export function useAllowGate(): { locked: boolean; gate: ReactNode } {
   const allowAddons = useCallback(() => {
     setAsked('addons');
     void allowSources(addons.waiting)
-      .then(() => setHint('Press Allow in the extension tab that opened, then come back here.'))
+      // The desktop app asks in a dialog of its own and has the answer when this resolves.
+      .then(() => (isDesktop ? checkAccess().then(() => setHint('')) : setHint('Press Allow in the extension tab that opened, then come back here.')))
       .catch((e: unknown) => setHint(e instanceof Error ? e.message : 'The extension couldn’t open its permission page.'));
   }, [addons.waiting]);
 
@@ -223,49 +230,57 @@ function GateDialog(props: GateProps) {
         data-allow-gate=""
       >
         <h2 id="allow-gate-title" className="type-title-2-emphasized">
-          {allDone ? 'You’re all set' : 'Set up the web player'}
+          {allDone ? 'You’re all set' : isDesktop ? 'Allow audio add-ons' : 'Set up the web player'}
         </h2>
         <p className="mt-1.5 type-body text-secondary text-pretty">
-          {allDone
-            ? 'The extension is connected and can reach your lyric providers and audio add-ons.'
-            : 'The NepTune extension does the work a web page isn’t allowed to: playback, sign-in, lyrics from most providers and lossless add-ons. Finish these steps to start listening.'}
+          {isDesktop
+            ? allDone
+              ? 'NepTune can reach your audio add-ons.'
+              : 'Your lossless sources are on hosts NepTune hasn’t been allowed to reach yet. Allow them here or later in Settings.'
+            : allDone
+              ? 'The extension is connected and can reach your lyric providers and audio add-ons.'
+              : 'The NepTune extension does the work a web page isn’t allowed to: playback, sign-in, lyrics from most providers and lossless add-ons. Finish these steps to start listening.'}
         </p>
 
         <ol className="mt-3 divide-y-[0.5px] divide-divider" aria-live="polite">
+          {!isDesktop && (
+            <Step
+              n={1}
+              title="Install the NepTune extension"
+              detail={
+                safari
+                  ? 'Safari can’t run it. Open NepTune in Chrome, Edge, Brave or Firefox.'
+                  : props.refused
+                    ? props.refused.code === 'protocol'
+                      ? 'The installed extension is too old for this page. Download the new one below and install it over the old one.'
+                      : `The installed extension didn’t accept this page: ${props.refused.message}`
+                    : 'This page notices it on its own once it’s loaded.'
+              }
+              state={extensionStep}
+              doneText={version ? `Connected · v${version}` : 'Connected'}
+              action={<span>Waiting…</span>}
+            />
+          )}
+          {!isDesktop && (
+            <Step
+              n={2}
+              title="Allow lyric providers"
+              detail="Musixmatch, KuGou, Genius, Apple Music and PaxSenix don’t answer web pages directly, so the extension asks for them."
+              state={lyricsStep}
+              doneText="Allowed"
+              action={
+                <button type="button" className={allowButton} onClick={props.onAllowLyrics}>
+                  {asked === 'lyrics' ? 'Ask Again' : 'Allow'}
+                </button>
+              }
+            />
+          )}
           <Step
-            n={1}
-            title="Install the NepTune extension"
-            detail={
-              safari
-                ? 'Safari can’t run it. Open NepTune in Chrome, Edge, Brave or Firefox.'
-                : props.refused
-                  ? props.refused.code === 'protocol'
-                    ? 'The installed extension is too old for this page. Download the new one below and install it over the old one.'
-                    : `The installed extension didn’t accept this page: ${props.refused.message}`
-                  : 'This page notices it on its own once it’s loaded.'
-            }
-            state={extensionStep}
-            doneText={version ? `Connected · v${version}` : 'Connected'}
-            action={<span>Waiting…</span>}
-          />
-          <Step
-            n={2}
-            title="Allow lyric providers"
-            detail="Musixmatch, KuGou, Genius, Apple Music and PaxSenix don’t answer web pages directly, so the extension asks for them."
-            state={lyricsStep}
-            doneText="Allowed"
-            action={
-              <button type="button" className={allowButton} onClick={props.onAllowLyrics}>
-                {asked === 'lyrics' ? 'Ask Again' : 'Allow'}
-              </button>
-            }
-          />
-          <Step
-            n={3}
+            n={isDesktop ? 1 : 3}
             title="Allow audio add-ons"
             detail={
               addonsStep === 'todo'
-                ? `${addonCount === 1 ? 'One lossless source needs' : `${addonCount} lossless sources need`} the extension to reach ${addonCount === 1 ? 'its host' : 'their hosts'}.`
+                ? `${addonCount === 1 ? 'One lossless source needs' : `${addonCount} lossless sources need`} ${isDesktop ? 'NepTune' : 'the extension'} to reach ${addonCount === 1 ? 'its host' : 'their hosts'}.`
                 : 'Lossless sources whose hosts web pages can’t reach directly.'
             }
             state={addonsStep}
@@ -278,7 +293,7 @@ function GateDialog(props: GateProps) {
           />
         </ol>
 
-        {extensionStep === 'todo' && !safari && (
+        {extensionStep === 'todo' && !safari && !isDesktop && (
           <div className="mt-2 rounded-[14px] bg-quinary p-3">
             <div className="flex flex-wrap items-center gap-2">
               <a className={`${allowButton} inline-flex items-center gap-2`} href={here.href} download onClick={() => setChosen(here)}>

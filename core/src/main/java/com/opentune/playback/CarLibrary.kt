@@ -51,7 +51,7 @@ class CarLibrary(private val context: Context) {
 
     private var homeCache: Pair<Long, List<HomeShelf>>? = null
 
-    fun root(): MediaItem = folder(ROOT, "OpenTune", browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
+    fun root(): MediaItem = folder(ROOT, "NepTune", browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
 
     /** Extras for the root: search is supported, folders show as a grid and songs as a list. */
     fun rootExtras(): Bundle = Bundle().apply {
@@ -109,7 +109,7 @@ class CarLibrary(private val context: Context) {
 
     /**
      * Items a browser asked to play, as queue items. A single tapped song
-     * brings its list with it; a spoken request ("play … on OpenTune")
+     * brings its list with it (see [queueFor]); a spoken request ("play … on OpenTune")
      * plays the best match, and autoplay carries on after it.
      */
     suspend fun resolve(items: List<MediaItem>, startIndex: Int, startPositionMs: Long): MediaSession.MediaItemsWithStartPosition {
@@ -125,12 +125,25 @@ class CarLibrary(private val context: Context) {
                 }
                 val at = songs?.indexOfFirst { it.videoId == videoId } ?: -1
                 if (songs != null && at >= 0) {
-                    return MediaSession.MediaItemsWithStartPosition(songs.map { it.toMediaItem() }, at, startPositionMs)
+                    val (queue, start) = queueFor(parent, songs, at)
+                    return MediaSession.MediaItemsWithStartPosition(queue.map { it.toMediaItem() }, start, startPositionMs)
                 }
             }
         }
         return MediaSession.MediaItemsWithStartPosition(items.map(::toQueueItem), startIndex, startPositionMs)
     }
+
+    /**
+     * The queue for the song at [at] in [songs], tapped in the list [parent]: a list of its own
+     * (an album, a playlist, Liked songs, an artist's top songs, the radio stations) plays on from
+     * there, in its order. Home's rows of songs (Quick picks, Listen again), Recent and search
+     * results only sit together loosely: the song plays alone, and its radio follows it, as on
+     * YouTube Music and in the app. Queued with the rest of such a row, the songs after it had
+     * nothing to do with the song playing.
+     */
+    internal fun queueFor(parent: String, songs: List<Song>, at: Int): Pair<List<Song>, Int> =
+        if (parent.startsWith(HOME_SHELF) || parent == RECENT || parent == SEARCH) listOf(songs[at]) to 0
+        else songs to at
 
     /** A queue item for anything a controller sends: the app's own, or a browsed song. */
     fun toQueueItem(item: MediaItem): MediaItem {
@@ -169,8 +182,9 @@ class CarLibrary(private val context: Context) {
             val shelfSongs = shelf.items.mapNotNull { it.toSongOrNull() }
             listed[parent] = shelfSongs
             shelf.items.take(PER_SHELF).mapNotNull { item ->
-                val built = if (item.browseId != null) {
-                    browseFolder(item.browseId, item.title, item.subtitle, item.thumbnailUrl, shelf.title)
+                val browseId = item.browseId
+                val built = if (browseId != null) {
+                    browseFolder(browseId, item.title, item.subtitle, item.thumbnailUrl, shelf.title)
                 } else {
                     item.toSongOrNull()?.let { song(parent, it, group = shelf.title) }
                 }
@@ -324,7 +338,7 @@ class CarLibrary(private val context: Context) {
         const val LIKED = "liked"
         const val DOWNLOADS = "downloads"
         const val SEARCH = "search"
-        private const val HOME_SHELF = "home:"
+        internal const val HOME_SHELF = "home:"
         private const val PLAYLIST = "playlist:"
         private const val COLLECTION = "collection:"
         private const val ARTIST = "artist:"

@@ -55,6 +55,24 @@ object ExternalStreams {
      */
     private val saavnReports = ConcurrentHashMap<String, String>()
 
+    /**
+     * The fuller artist credit JioSaavn billed for a song it matched, by video id:
+     * everyone performing on the recording, where the queue's own byline names
+     * only some of them. Display only — stream choice never reads it.
+     */
+    private val catalogArtists = ConcurrentHashMap<String, String>()
+    /** Fires with a video id when its fuller artist credit lands. */
+    val artistsReady: kotlinx.coroutines.flow.SharedFlow<String> get() = _artistsReady
+    private val _artistsReady = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /** The catalogue's fuller artist credit for [videoId], when one was found. */
+    fun artistLine(videoId: String): String? = catalogArtists[videoId]
+
+    internal fun rememberArtistLine(videoId: String, line: String) {
+        if (catalogArtists.size > 256) catalogArtists.clear()
+        if (catalogArtists.put(videoId, line) != line) _artistsReady.tryEmit(videoId)
+    }
+
     /** What the add-ons and JioSaavn each said for [videoId], add-ons first, each line once. */
     fun selectionDetail(videoId: String): String? =
         ((reports[videoId]?.lines().orEmpty()) + (saavnReports[videoId]?.lines().orEmpty()))
@@ -97,9 +115,10 @@ object ExternalStreams {
     private suspend fun lookupJioSaavn(song: Song, durationMs: Long): Rendition? {
         val duration = CatalogMetadata.duration(song, durationMs)
         if (duration <= 0) return null
-        val url = JioSaavnSource.resolve(song, duration, report = { reportSaavn(song.videoId, it) }) ?: return null
-        val rendition = Rendition(java.util.UUID.randomUUID().toString(), url, "JioSaavn · 320 kbps (lossy)", false, now(),
-            provider = "JioSaavn", kbps = 320, sessionRevision = com.opentune.data.addons.AddonStore.revision.value)
+        val hit = JioSaavnStreamSource.find(song, duration, report = { reportSaavn(song.videoId, it) },
+            onArtists = { rememberArtistLine(song.videoId, it) }) ?: return null
+        val rendition = Rendition(java.util.UUID.randomUUID().toString(), hit.url, "${hit.provider} · 320 kbps (lossy)", false, now(),
+            provider = hit.provider, kbps = hit.kbps, sessionRevision = com.opentune.data.addons.AddonStore.revision.value)
         // Keep this lossy fallback address, but never overwrite a FLAC which
         // answered while JioSaavn was still searching. Decide atomically.
         remember(song.videoId, rendition, preserveLossless = true)
@@ -133,15 +152,21 @@ object ExternalStreams {
         if ("\nCouldn't switch" in detail) report(videoId, detail.substringBefore("\nCouldn't switch"))
     }
 
-    fun allowed(lossless: Boolean? = null): Boolean = AppSettings.playback.value.let {
+    /** [playing]: for what plays now, which the output matters to; a download keeps its FLAC whatever plays it later. */
+    fun allowed(lossless: Boolean? = null, playing: Boolean = true): Boolean = AppSettings.playback.value.let {
         val maximum = AppSettings.effectiveAudioQuality == AudioQuality.MAX
-        val enabled = when (lossless) { true -> maximum || it.losslessStreaming; false -> it.jioSaavnQuality; null -> maximum || it.losslessStreaming || it.jioSaavnQuality }
+        val flac = (maximum || it.losslessStreaming) && !(playing && speakerHold())
+        val enabled = when (lossless) { true -> flac; false -> it.jioSaavnQuality; null -> flac || it.jioSaavnQuality }
         enabled && (lossless != false || AppSettings.effectiveAudioQuality.maxKbps >= 320) &&
-            (!it.losslessUnmeteredOnly || !AppSettings.onMeteredNetwork())
+            (!it.losslessWifiOnly || !AppSettings.onMeteredNetwork())
     }
+
+    /** Lossless is held back: sound is on the phone's speaker and the setting asks for that. */
+    fun speakerHold(): Boolean = AppSettings.playback.value.losslessOffSpeaker && AppSettings.onPhoneSpeaker()
 
     private val losslessInFlight = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<Rendition?>>()
 
+    /** Whether [videoId]'s first FLAC search is still out, with nothing found for it yet; songs readied ahead wait for it. */
     internal fun awaitingFirstLossless(videoId: String): Boolean =
         losslessInFlight[videoId]?.isActive == true && cached(videoId)?.lossless != true
 
@@ -212,13 +237,14 @@ object ExternalStreams {
             return null
         }
         if (!allowed()) {
-            report(videoId, if (AppSettings.playback.value.losslessUnmeteredOnly && AppSettings.onMeteredNetwork())
+            report(videoId, if (AppSettings.playback.value.losslessWifiOnly && AppSettings.onMeteredNetwork())
                 "External sources skipped: Unmetered networks only is on. Turn it off in Settings to try FLAC and JioSaavn on mobile data."
+                else if (speakerHold()) "Lossless skipped: sound is on the phone's speaker and Not on the phone's speaker is on. Connect headphones or turn it off in Settings."
                 else "External sources disabled for the current quality settings.")
             return null
         }
         val now = now()
-        if (force) { losslessMissUntil.remove(videoId); saavnMissUntil.remove(videoId) }
+        if (force) { losslessMissUntil.remove(videoId); saavnMissUntil.remove(videoId); SaavnMatches.book()?.takeIf { it.missed(videoId) }?.let { SaavnMatches.forget(videoId) } }
         val losslessMissed = (losslessMissUntil[videoId] ?: 0) > now
         val saavnMissed = (saavnMissUntil[videoId] ?: 0) > now
         if (losslessMissed && (losslessOnly || saavnMissed)) return null
@@ -252,11 +278,11 @@ object ExternalStreams {
             if (heard.size > 256) heard.clear()
             heard[videoId] = Heard(revision, heardAt, settledNow.toSet(), erredNow.toSet(), addonLines(detail))
         }
-        fun losslessRendition(track: LosslessSource.Track) = Rendition(java.util.UUID.randomUUID().toString(), track.url,
+        fun losslessRendition(track: SourceHit) = Rendition(keyFor(videoId, track.addonId, track.trackId, track.tier), track.url,
             "${track.provider} · lossless requested", true, now(), provider = track.provider, bits = track.bits, sampleRate = track.sampleRate,
             maximumSearch = beforePlayback, sessionRevision = com.opentune.data.addons.AddonStore.revision.value, addonId = track.addonId, mimeType = track.mimeType,
-            trackId = track.trackId.ifEmpty { null }, tier = track.tier.ifEmpty { null }, codec = track.codec)
-        val tracks = if (allowed(true) && !losslessMissed) LosslessSource.resolveAll(song, duration,
+            trackId = track.trackId, tier = track.tier, codec = track.codec)
+        val tracks = if (allowed(true) && !losslessMissed) AddonStreamSource.findAll(song, duration,
             beforePlayback || AppSettings.playback.value.losslessHiRes, bestAvailable = beforePlayback, report = { line ->
                 synchronized(detail) {
                     val prefix = line.substringBefore(":", "")
@@ -299,14 +325,15 @@ object ExternalStreams {
         if (earlier != null && earlier === held && fresh == null) detail += com.opentune.i18n.Tr.f("{0}: verified FLAC, found earlier and available for playback", earlier.provider)
         if (allowed(true)) detail += if (track == null && earlier == null) "FLAC: no verified matching stream available" else "Verified FLAC available; the track info above shows the source currently playing"
         val askedSaavn = !losslessOnly && track == null && earlier == null && allowed(false) && !saavnMissed && (beforePlayback || StreamResolver.worthExternalUpgrade(videoId, 320))
-        val saavn = if (askedSaavn) JioSaavnSource.resolve(song, duration, report = { detail += it }) else null
+        val saavn = if (askedSaavn) JioSaavnStreamSource.find(song, duration, report = { detail += it },
+            onArtists = { rememberArtistLine(song.videoId, it) }) else null
         report(videoId, detail.joinToString("\n").ifEmpty { "No external source eligible for this quality setting." })
         if (track == null && earlier == null && allowed(true) && !losslessMissed) {
             // Servers that erred or didn't answer say nothing about whether the song is there.
             val erred = erredNow.isNotEmpty() || detail.any { line -> TRANSIENT.any { it in line } }
             if (erred) transientMiss += videoId
-            else { transientMiss.remove(videoId); remember(losslessMissUntil, videoId) }
-        } else if (track != null || earlier != null) transientMiss.remove(videoId)
+            else { transientMiss.remove(videoId); remember(losslessMissUntil, videoId); com.opentune.data.download.Downloads.noteLosslessLookup(videoId, found = false) }
+        } else if (track != null || earlier != null) { transientMiss.remove(videoId); com.opentune.data.download.Downloads.noteLosslessLookup(videoId, found = true) }
         if (askedSaavn && saavn == null) remember(saavnMissUntil, videoId)
         // Only re-asked add-ons came back, and what they had is no better than the file on record.
         if (earlier != null) {
@@ -316,10 +343,10 @@ object ExternalStreams {
         }
         if (track == null && saavn == null) return null
         // Even two FLACs of the same recording can have different byte offsets.
-        val rendition = Rendition(java.util.UUID.randomUUID().toString(), track?.url ?: saavn!!,
-            track?.let { "${it.provider} · lossless requested" } ?: "JioSaavn · 320 kbps (lossy)", track != null, now(),
-            provider = track?.provider ?: "JioSaavn", bits = track?.bits, sampleRate = track?.sampleRate,
-            kbps = if (track == null) 320 else null, maximumSearch = beforePlayback, sessionRevision = com.opentune.data.addons.AddonStore.revision.value, addonId = track?.addonId, mimeType = track?.mimeType,
+        val rendition = Rendition(keyFor(videoId, track?.addonId, track?.trackId, track?.tier), track?.url ?: saavn!!.url,
+            track?.let { "${it.provider} · lossless requested" } ?: "${saavn!!.provider} · 320 kbps (lossy)", track != null, now(),
+            provider = track?.provider ?: saavn!!.provider, bits = track?.bits, sampleRate = track?.sampleRate,
+            kbps = if (track == null) saavn!!.kbps else null, maximumSearch = beforePlayback, sessionRevision = com.opentune.data.addons.AddonStore.revision.value, addonId = track?.addonId, mimeType = track?.mimeType,
             trackId = track?.trackId?.ifEmpty { null }, tier = track?.tier?.ifEmpty { null }, codec = track?.codec)
         remember(videoId, rendition)
         // The other verified files of this recording, to fall back on if this one won't load.
@@ -362,7 +389,7 @@ object ExternalStreams {
      * are allowed (see [cached]).
      */
     fun offer(videoId: String, stream: com.opentune.data.addons.AddonStream): Rendition {
-        val rendition = Rendition(java.util.UUID.randomUUID().toString(), stream.url,
+        val rendition = Rendition(keyFor(videoId, stream.addonId, stream.trackId, stream.tier), stream.url,
             "${stream.provider} · ${if (stream.lossless) "lossless requested" else stream.codec}", stream.lossless, now(),
             provider = stream.provider, bits = stream.bits, sampleRate = stream.sampleRate, kbps = stream.kbps,
             maximumSearch = true, sessionRevision = com.opentune.data.addons.AddonStore.revision.value,
@@ -476,7 +503,7 @@ object ExternalStreams {
 
     /** A JioSaavn stream still held for [videoId]: what a failed add-on stream falls back to before YouTube. */
     fun saavnFor(videoId: String): Rendition? = if (!allowed(false)) null else
-        pinned.values.firstOrNull { (id, r) -> id == videoId && r.addonId == null && !r.lossless && r.provider == "JioSaavn" && now() - r.at < TTL }?.second
+        pinned.values.firstOrNull { (id, r) -> id == videoId && r.addonId == null && !r.lossless && r.provider == JioSaavnStreamSource.provider && now() - r.at < TTL }?.second
 
     private fun addonAllowed(rendition: Rendition): Boolean = rendition.addonId?.let { key ->
         com.opentune.data.addons.AddonStore.addons.value.firstOrNull { it.key == key }?.let(com.opentune.data.addons.AddonStore::usable) == true
@@ -484,7 +511,21 @@ object ExternalStreams {
 
     private fun now(): Long = System.nanoTime() / 1_000_000
 
-    /** A definite miss for [videoId] in [misses], for a minute. */
+    /**
+     * A file's key, the same each time the same add-on offers the same track for the song. The
+     * song cache is keyed by it, so a song played again comes from the cache instead of being
+     * downloaded whole once more; a fresh key every search meant every replay after a few
+     * minutes fetched the FLAC again. A file nothing identifies gets a key of its own.
+     */
+    internal fun keyFor(videoId: String, addonId: String?, trackId: String?, tier: String?): String =
+        if (addonId.isNullOrEmpty() || trackId.isNullOrEmpty()) java.util.UUID.randomUUID().toString()
+        else java.util.UUID.nameUUIDFromBytes("$videoId\u0000$addonId\u0000$trackId\u0000${tier.orEmpty()}".toByteArray()).toString()
+
+    /**
+     * A definite miss for [videoId] in [misses], for some hours: add-on catalogues don't change
+     * by the minute, and asking every add-on again on each replay or rebuffer cost data. A change
+     * of add-ons clears these, and Upgrade quality asks again regardless.
+     */
     private fun remember(misses: ConcurrentHashMap<String, Long>, videoId: String) {
         if (misses.size > 256) misses.clear()
         misses[videoId] = now() + MISS_MS
@@ -496,7 +537,7 @@ object ExternalStreams {
     /** Whether a FLAC search for [videoId] has run to the end. */
     fun losslessSearched(videoId: String): Boolean = videoId in losslessSearched
 
-    private const val MISS_MS = 60_000L
+    private const val MISS_MS = 6 * 60 * 60_000L
     private const val VERIFIED_FRESH_MS = 120_000L
     /** New links asked for one file at most this many times, this far apart, each waited on this long. */
     private const val LINK_ASKS = 4

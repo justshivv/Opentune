@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">Çalan şarkı; oynatma, atlama ve beğenme ile</string>
     <string name="widget_nothing_playing">Hiçbir şey çalmıyor</string>
-    <string name="widget_open">OpenTune\'u açmak için dokunun</string>
+    <string name="widget_open">NepTune\'u açmak için dokunun</string>
     <string name="widget_like">Beğen</string>
     <string name="widget_unlike">Beğenilenlerden kaldır</string>
     <string name="widget_previous">Önceki</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">Tek dokunuşla yakında çalan şarkıyı dinler ve kitaplığınıza ekler</string>
     <string name="widget_album_art_label">Albüm kapağı</string>
     <string name="widget_studio_label">Stüdyo kontrolleri</string>
+    <string name="widget_tv_label">Retro TV</string>
+    <string name="widget_tv_description">Şarkının kapağı küçük bir televizyonda; önceki, oynat ve sonraki tuşlarıyla</string>
+    <string name="widget_frost_label">Buzlu cam</string>
+    <string name="widget_frost_description">Kapağın renklerinde buzlu cam, süre ve kontrollerle</string>
+    <string name="widget_nightstand_label">Komodin</string>
+    <string name="widget_nightstand_description">Büyük kapak, altında kendi renginde süre ve kontrollerin olduğu bir panel</string>
+    <string name="widget_marquee_label">Kayan yazı</string>
+    <string name="widget_marquee_description">Şarkı LED ekranda, kapaklı bir plak ve süre</string>
+    <string name="widget_cassette_label">Kaset</string>
+    <string name="widget_cassette_description">Şarkı bir kasetin etiketinde, sıradakilerle</string>
+    <string name="widget_pocket_label">Cep çalar</string>
+    <string name="widget_pocket_description">Ekranlı ve yuvarlak kontrol tuşlu küçük bir çalar</string>
+    <string name="widget_hub_label">Müzik merkezi</string>
+    <string name="widget_hub_description">Son çalınanlar, kitaplığın ve radyo, çalan şarkıyla</string>
+    <string name="widget_hub_home">Ana sayfa</string>
+    <string name="widget_hub_library">Kitaplık</string>
+    <string name="widget_hub_radio">Radyo</string>
+    <string name="widget_hub_recent">Son çalınanlar</string>
+    <string name="widget_hub_liked">Beğenilen şarkılar</string>
+    <string name="widget_hub_for_you">Sana özel radyo</string>
+    <string name="widget_hub_shuffle_liked">Beğenilenleri karıştır</string>
+    <string name="widget_hub_shuffle_liked_hint">Beğendiğin tüm şarkılar, rastgele sırayla</string>
+    <string name="widget_hub_artist_radio">%1$s radyosu</string>
+    <string name="widget_hub_radio_from">%1$s ile başlar</string>
+    <string name="widget_hub_empty_home">Çaldığın şarkılar burada görünür</string>
+    <string name="widget_hub_empty_library">Beğendiğin şarkılar burada görünür</string>
 </resources>

@@ -22,6 +22,10 @@ import {
 } from '@/playback/queue/timeline';
 import { trackLog } from '@/playback/trackLog';
 import type { LoadedTrack, YouTubeEngine } from '@/playback/youtube/engine';
+import { ARTIST_GAP, seeds, shuffle as engineShuffle, steer, upNext } from '@/reco/queueEngine';
+import { ListeningSession } from '@/reco/session';
+import { profileNow, tasteNow } from '@/reco/signals';
+import { songOfEntry, songOfTrack } from '@/reco/song';
 
 export interface NowPlaying {
   videoId: string;
@@ -236,6 +240,8 @@ let partyHooks: PartyHooks | null = null;
 export function setPartyHooks(hooks: PartyHooks | null): void {
   partyHooks = hooks;
 }
+/** Following someone else's room: what plays is their queue, not this listener's choices. */
+export const inParty = (): boolean => partyHooks?.inParty() ?? false;
 const intent = () => {
   partyHooks?.onIntent();
   connectHooks?.onIntent?.();
@@ -251,6 +257,21 @@ export interface ConnectHooks {
   intercept(control: ConnectControl): boolean;
   /** The user did something to playback here. */
   onIntent?(): void;
+  /** Music started here: true when it went to the device playing elsewhere. */
+  play?(tracks: Track[], startIndex: number, shuffle: boolean): boolean;
+  /** Play next / add to queue here: true when it went to the device playing elsewhere. */
+  queue?(tracks: Track[], next: boolean): boolean;
+  /** What another of the person's devices plays while this one controls it, for the system's media controls; null otherwise. */
+  remote?(): RemoteMedia | null;
+}
+
+export interface RemoteMedia {
+  title: string;
+  artist: string;
+  artworkUrl: string | null;
+  playing: boolean;
+  posSec: number;
+  durationSec: number | null;
 }
 let connectHooks: ConnectHooks | null = null;
 export function setConnectHooks(hooks: ConnectHooks | null): void {
@@ -349,11 +370,12 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
   playTracks(tracks, startIndex, source) {
     if (!tracks.length) return;
     if (partyHooks?.suggest([tracks[startIndex] ?? tracks[0]!], true)) return;
+    if (connectHooks?.play?.(tracks, startIndex, get().shuffle)) return;
     const { queue, index, shuffle } = get();
     const built = buildContextQueue(queue, index, tracks, startIndex, source);
     if (shuffle) {
       canonical = positions(built.timeline);
-      set({ queue: shuffledStartingOrder(built.timeline, built.startIndex) });
+      set({ queue: shuffledStartingOrder(built.timeline, built.startIndex, undefined, smartOrder) });
       void startAt(0);
     } else {
       canonical = null;
@@ -365,6 +387,7 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
 
   playTrack(track, source) {
     if (partyHooks?.suggest([track], true)) return;
+    if (connectHooks?.play?.([track], 0, false)) return;
     const { queue, index } = get();
     canonical = null;
     set({ queue: buildOneOffQueue(queue, index, track, source) });
@@ -391,12 +414,14 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
 
   playNext(tracks, source = null) {
     if (partyHooks?.suggest(tracks, false)) return;
+    if (connectHooks?.queue?.(tracks, true)) return;
     insertUser(tracks, source, true);
     intent();
   },
 
   addToQueue(tracks, source = null) {
     if (partyHooks?.suggest(tracks, false)) return;
+    if (connectHooks?.queue?.(tracks, false)) return;
     insertUser(tracks, source, false);
     intent();
   },
@@ -494,7 +519,11 @@ export const usePlayer = create<PlayerState>()((set, get) => ({
     const upcoming = queue.slice(index + 1);
     if (!shuffle) {
       canonical = positions(queue);
-      const order = shuffledUpcomingOrder(upcoming.map((e) => e.tier));
+      const order = shuffledUpcomingOrder(
+        upcoming.map((e) => e.tier),
+        undefined,
+        (indices) => smartOrder(indices.map((i) => ({ i, entry: upcoming[i]! }))).map((x) => x.i),
+      );
       set({ shuffle: true, queue: [...head, ...order.map((i) => upcoming[i]!)] });
     } else {
       // Back to the order the queue had, by section; tracks added since keep their place at the end.
@@ -570,6 +599,15 @@ if (import.meta.env.DEV) Object.assign(window, { __bcPlayer: usePlayer });
 
 function positions(queue: readonly QueueEntry[]): Map<string, number> {
   return new Map(queue.map((e, i) => [e.entryId, i]));
+}
+
+/**
+ * Shuffle's order (reco/queueEngine.ts shuffle): artists spread out, songs
+ * heard in the last few hours and songs usually skipped further back, songs
+ * played again and again a little sooner.
+ */
+export function smartOrder<T extends QueueEntry | { entry: QueueEntry }>(items: readonly T[], random: () => number = Math.random): T[] {
+  return engineShuffle(items, random, profileNow(), (x) => songOfEntry('entry' in x ? x.entry : x));
 }
 
 function insertUser(tracks: Track[], source: QueueSource | null, isNext: boolean) {
@@ -676,7 +714,10 @@ async function advance(auto: boolean): Promise<void> {
   }
   let plan = planNext(auto);
   if (!plan && usePlayer.getState().autoplay) {
+    const token = loadToken;
     await refillAutoplay(true);
+    // Another song was started while the radio loaded: that one plays, nothing moves on from it.
+    if (token !== loadToken) return;
     plan = planNext(auto);
   }
   if (!plan) {
@@ -718,54 +759,102 @@ function afterTrackStarted() {
  * station arriving in one burst once the queue has run dry.
  */
 const MAX_QUEUED_AUTOPLAY = 10;
-let refilling: Promise<void> | null = null;
+/** The radio being loaded, and the track it is for. */
+let refilling: { seed: string; done: Promise<void> } | null = null;
 /** The track the last top-up was seeded from, so one track isn't asked about twice. */
 let autoplaySeed: string | null = null;
 /** Seeds that gave nothing new, so the same empty radio isn't asked for again. */
 const exhaustedSeeds = new Set<string>();
+
+const queuedAutoplay = (queue: readonly QueueEntry[], index: number) => queue.slice(index + 1).filter((e) => e.tier === 'autoplay').length;
 
 function refillAutoplay(force = false): Promise<void> {
   const { autoplay, repeat, queue, index } = usePlayer.getState();
   if (!autoplay || repeat !== 'off' || index < 0) return Promise.resolve();
   // A guest plays the host's queue; the host's AutoPlay fills it for everyone.
   if (partyHooks?.inParty()) return Promise.resolve();
-  const needed = MAX_QUEUED_AUTOPLAY - queue.slice(index + 1).filter((e) => e.tier === 'autoplay').length;
-  if (needed <= 0) return Promise.resolve();
+  if (MAX_QUEUED_AUTOPLAY - queuedAutoplay(queue, index) <= 0) return Promise.resolve();
   // Seeded from the playing track (loadAutoplayForCurrentTrack), not the queue's tail.
   const seed = queue[index]?.track;
   if (!seed || exhaustedSeeds.has(seed.videoId)) return Promise.resolve();
+  if (refilling?.seed === seed.videoId) return refilling.done;
   if (!force && autoplaySeed === seed.videoId) return Promise.resolve();
   autoplaySeed = seed.videoId;
-  refilling ??= (async () => {
+  // What the listener let play this session leads over what they skipped: after two of
+  // AutoPlay's songs skipped in a row, the radio comes from the last song they played
+  // through instead (reco/queueEngine.ts seeds).
+  const leader = seeds(queue.slice(0, index + 1).map(songOfEntry), ListeningSession.snapshot(), () => true)[0];
+  const radioSeed = leader && !exhaustedSeeds.has(leader.videoId) ? { videoId: leader.videoId, title: leader.title } : seed;
+  // A radio still loading for an earlier track doesn't hold this one up: its answer is
+  // dropped when it comes (the track moved on), and this track asks for its own now.
+  const run = { seed: seed.videoId, done: Promise.resolve() };
+  run.done = (async () => {
     try {
       const { fetchRadio } = await import('@/data/music/api');
-      const candidates = await fetchRadio(seed.videoId);
+      const candidates = await fetchRadio(radioSeed.videoId);
       const current = usePlayer.getState();
-      const extra = extendStation(
+      // Still on the same track? One that moved on has its own top-up.
+      if (current.queue[current.index]?.track.videoId !== seed.videoId || !current.autoplay || current.repeat !== 'off' || partyHooks?.inParty()) {
+        if (autoplaySeed === seed.videoId) autoplaySeed = null;
+        return;
+      }
+      // Counted on the queue as it is now: it may have changed while the radio loaded.
+      const needed = MAX_QUEUED_AUTOPLAY - queuedAutoplay(current.queue, current.index);
+      if (needed <= 0) return;
+      // Everything usable from the radio (nothing queued already, artists capped), then put
+      // in the order this listener most likely plays through (learned in this browser from
+      // their listens, likes, playlists and this session), spaced by artist and album.
+      const usable = extendStation(
         current.queue.map((e) => e.track),
         candidates,
-        needed,
+        Infinity,
       );
-      if (!extra.length) {
-        exhaustedSeeds.add(seed.videoId);
+      if (!usable.length) {
+        exhaustedSeeds.add(radioSeed.videoId);
         return;
       }
-      const source: QueueSource = { title: `${seed.title} Radio`, type: 'radio', id: `RDAMVM${seed.videoId}` };
-      // Still on the same track? One that moved on gets its own top-up.
-      if (current.queue[current.index]?.track.videoId !== seed.videoId || !current.autoplay) {
-        autoplaySeed = null;
-        return;
-      }
+      const videos = new Set(candidates.filter((c) => c.isVideo).map((c) => c.track.videoId));
+      const byId = new Map(usable.map((t) => [t.videoId, t]));
+      const ranked = upNext(
+        usable.map((t) => songOfTrack(t, 'autoplay', null, videos.has(t.videoId))),
+        tasteNow(),
+        current.queue.slice(-ARTIST_GAP).map(songOfEntry),
+      );
+      const extra = ranked.slice(0, needed).map((s) => byId.get(s.videoId)!);
+      const source: QueueSource = { title: `${radioSeed.title} Radio`, type: 'radio', id: `RDAMVM${radioSeed.videoId}` };
       usePlayer.setState({ queue: [...current.queue, ...extra.map((t) => asEntry(t, 'autoplay', source))] });
-      trackLog.i(`AutoPlay added ${extra.length} tracks from ${seed.title}'s radio`, seed.videoId);
+      trackLog.i(`AutoPlay added ${extra.length} tracks from ${radioSeed.title}'s radio`, radioSeed.videoId);
     } catch (error) {
       trackLog.w(`AutoPlay couldn't load the radio: ${String(error)}`, seed.videoId);
-      autoplaySeed = null;
+      if (autoplaySeed === seed.videoId) autoplaySeed = null;
     } finally {
-      refilling = null;
+      if (refilling === run) refilling = null;
     }
   })();
-  return refilling;
+  refilling = run;
+  return run.done;
+}
+
+/**
+ * After a skip, AutoPlay's songs still to come put back in order with it taken
+ * in (reco/queueEngine.ts steer). The next song stays: it may be loading or
+ * fading in already. Not under shuffle or repeat-one, nor in someone else's room.
+ */
+export function steerAfterSkip(): void {
+  const { queue, index, shuffle, repeat } = usePlayer.getState();
+  if (shuffle || repeat === 'one' || index < 0 || partyHooks?.inParty()) return;
+  const from = index + 2;
+  const tail = queue.slice(from);
+  if (tail.filter((e) => e.tier === 'autoplay').length < 2) return;
+  const order = steer(tail.map(songOfEntry), tasteNow(), queue.slice(0, from).slice(-ARTIST_GAP).map(songOfEntry));
+  if (!order) return;
+  // The queue's own entries go back in the new order, so each keeps its id.
+  const byId = new Map<string, QueueEntry[]>();
+  for (const e of tail) byId.set(e.track.videoId, [...(byId.get(e.track.videoId) ?? []), e]);
+  const moved = order.map((s) => byId.get(s.videoId)?.shift()).filter((e): e is QueueEntry => !!e);
+  if (moved.length !== tail.length) return;
+  usePlayer.setState({ queue: [...queue.slice(0, from), ...moved] });
+  trackLog.d('AutoPlay reordered after a skip');
 }
 
 // ---- Crossfade ----------------------------------------------------------------------
@@ -813,16 +902,33 @@ function maybeCrossfade() {
   applyVolumes();
   trackLog.i(`crossfading into the next track over ${Math.round(remaining)}s`, entry.track.videoId);
 
+  /** The fade is given up: whatever comes next then starts when this one ends (or fades in, if there is still time). */
+  const giveUp = () => {
+    fade = null;
+    back.gain = 1;
+    void back.engine.stop().catch(() => {});
+    applyVolumes();
+    // If the track in front already ended while this loaded, move on now.
+    if (front.audio.ended) void advance(true);
+  };
+
   back.engine
     .load(entry.track.videoId, { autoplay: true, hint: searchHintOf(entry.track) })
     .then((track) => {
       if (!fade || fade.token !== token || !decks) return;
+      // The queue may have changed while the track loaded (a song queued or removed, shuffle,
+      // AutoPlay's top-up): fade only into what still comes next, in the queue as it is now.
+      const now = planNext(true);
+      if (now?.kind !== 'index' || now.queue[now.index]?.entryId !== entry.entryId) {
+        trackLog.i('the queue changed while the next track loaded; not fading into it', entry.track.videoId);
+        return giveUp();
+      }
       fade.pending = false;
       const from = front;
       const to = back;
       // The new track is the one playing now, as far as everything else knows.
       active = 1 - active;
-      usePlayer.setState((s) => ({ queue: plan.queue, index: plan.index, deck: s.deck + 1, status: 'playing' }));
+      usePlayer.setState((s) => ({ queue: now.queue, index: now.index, deck: s.deck + 1, status: 'playing' }));
       setLoudness(to, track);
       applyTrack(track, entry.track);
       afterTrackStarted();
@@ -850,12 +956,7 @@ function maybeCrossfade() {
     .catch((error: unknown) => {
       if (!fade || fade.token !== token) return;
       trackLog.w(`crossfade load failed: ${String(error)}; the next track starts when this one ends`, entry.track.videoId);
-      fade = null;
-      back.gain = 1;
-      void back.engine.stop().catch(() => {});
-      applyVolumes();
-      // If the track in front already ended while this loaded, move on now.
-      if (front.audio.ended) void advance(true);
+      giveUp();
     });
 }
 
@@ -920,10 +1021,10 @@ function bindElement(deck: Deck, n: number) {
     });
   }
   element.addEventListener('play', () => {
-    if (inFront() && 'mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+    if (inFront() && !connectHooks?.remote?.() && 'mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
   });
   element.addEventListener('pause', () => {
-    if (inFront() && 'mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+    if (inFront() && !connectHooks?.remote?.() && 'mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
   });
 }
 
@@ -931,20 +1032,52 @@ function bindElement(deck: Deck, n: number) {
 
 let handlersBound = false;
 
+/**
+ * The system's media controls (Windows' media flyout, a keyboard's media
+ * keys) say again what plays: the device playing elsewhere while this one
+ * controls it, otherwise this player's song.
+ */
+export function refreshMediaSession(): void {
+  updateMediaSession(usePlayer.getState().nowPlaying);
+  if (!('mediaSession' in navigator) || connectHooks?.remote?.()) return;
+  const audio = getAudio();
+  navigator.mediaSession.playbackState = audio && !audio.paused ? 'playing' : audio ? 'paused' : 'none';
+  updatePositionState();
+}
+
+function showRemoteMedia(session: MediaSession, far: RemoteMedia) {
+  session.metadata = new MediaMetadata({
+    title: far.title,
+    artist: far.artist,
+    artwork: far.artworkUrl ? [96, 256, 512].map((px) => ({ src: artworkAtPixels(far.artworkUrl!, px), sizes: `${px}x${px}` })) : [],
+  });
+  session.playbackState = far.playing ? 'playing' : 'paused';
+  if (far.durationSec && far.durationSec > 0) {
+    try {
+      session.setPositionState({ duration: far.durationSec, playbackRate: 1, position: Math.min(Math.max(far.posSec, 0), far.durationSec) });
+    } catch {
+      // A position just past the end; the next report corrects it.
+    }
+  }
+}
+
 function updateMediaSession(track: NowPlaying | null) {
   if (!('mediaSession' in navigator)) return;
   const session = navigator.mediaSession;
-  if (!track) {
+  const far = connectHooks?.remote?.();
+  if (far) showRemoteMedia(session, far);
+  else if (!track) {
     session.metadata = null;
     return;
+  } else {
+    session.metadata = new MediaMetadata({
+      title: track.title,
+      artist: track.artist,
+      artwork: track.artworkUrl
+        ? [96, 256, 512].map((px) => ({ src: artworkAtPixels(track.artworkUrl!, px), sizes: `${px}x${px}` }))
+        : [],
+    });
   }
-  session.metadata = new MediaMetadata({
-    title: track.title,
-    artist: track.artist,
-    artwork: track.artworkUrl
-      ? [96, 256, 512].map((px) => ({ src: artworkAtPixels(track.artworkUrl!, px), sizes: `${px}x${px}` }))
-      : [],
-  });
 
   if (handlersBound) return;
   handlersBound = true;
@@ -956,20 +1089,27 @@ function updateMediaSession(track: NowPlaying | null) {
     }
   };
   const player = () => usePlayer.getState();
-  // Through the store, so a party hears about them like any other press.
-  handle('play', () => getAudio()?.paused && player().togglePlay());
-  handle('pause', () => getAudio()?.paused === false && player().togglePlay());
+  // Through the store, so a party hears about them like any other press, and
+  // the device playing elsewhere (Connect) gets them while this one controls it.
+  const playing = () => {
+    const far = connectHooks?.remote?.();
+    return far ? far.playing : getAudio()?.paused === false;
+  };
+  const position = () => connectHooks?.remote?.()?.posSec ?? getAudio()?.currentTime ?? 0;
+  handle('play', () => !playing() && player().togglePlay());
+  handle('pause', () => playing() && player().togglePlay());
   handle('seekto', (details) => {
     if (details.seekTime !== undefined) player().seek(details.seekTime);
   });
-  handle('seekbackward', (details) => player().seek((getAudio()?.currentTime ?? 0) - (details.seekOffset ?? 10)));
-  handle('seekforward', (details) => player().seek((getAudio()?.currentTime ?? 0) + (details.seekOffset ?? 10)));
+  handle('seekbackward', (details) => player().seek(position() - (details.seekOffset ?? 10)));
+  handle('seekforward', (details) => player().seek(position() + (details.seekOffset ?? 10)));
   handle('previoustrack', () => player().previous());
   handle('nexttrack', () => player().next());
 }
 
 function updatePositionState() {
   const audio = getAudio();
+  if (connectHooks?.remote?.()) return;
   if (!audio || !('mediaSession' in navigator) || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
   try {
     navigator.mediaSession.setPositionState({

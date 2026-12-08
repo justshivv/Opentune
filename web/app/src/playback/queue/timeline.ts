@@ -215,30 +215,34 @@ export function avoidIdentityShuffle(original: readonly number[], shuffledOrder:
 
 /**
  * A queue started with shuffle on: the picked track leads, the user's queue
- * stays in order behind it, the context and AutoPlay are each shuffled.
+ * stays in order behind it, the context and AutoPlay are each shuffled, by
+ * [order] when given (the player passes the engine's shuffle, reco/queueEngine.ts).
  */
-export function shuffledStartingOrder(entries: readonly QueueEntry[], startIndex: number, random?: () => number): QueueEntry[] {
+export function shuffledStartingOrder(
+  entries: readonly QueueEntry[],
+  startIndex: number,
+  random?: () => number,
+  order: (items: readonly QueueEntry[]) => QueueEntry[] = (items) => shuffled(items, random),
+): QueueEntry[] {
   if (!entries.length) return [];
   const at = Math.min(Math.max(startIndex, 0), entries.length - 1);
   const rest = entries.filter((_, i) => i !== at);
-  return [
-    entries[at]!,
-    ...rest.filter((e) => e.tier === 'user'),
-    ...shuffled(rest.filter((e) => e.tier === 'context'), random),
-    ...shuffled(rest.filter((e) => e.tier === 'autoplay'), random),
-  ];
+  return [entries[at]!, ...rest.filter((e) => e.tier === 'user'), ...order(rest.filter((e) => e.tier === 'context')), ...order(rest.filter((e) => e.tier === 'autoplay'))];
 }
 
-/** Shuffle applied to what is still to come, as a permutation of [upcoming]: the user queue never moves. */
-export function shuffledUpcomingOrder(upcoming: readonly QueueTier[], random?: () => number): number[] {
+/**
+ * Shuffle applied to what is still to come, as a permutation of [upcoming]: the
+ * user queue never moves. [order] shuffles a section's indices; plainly unless given.
+ */
+export function shuffledUpcomingOrder(
+  upcoming: readonly QueueTier[],
+  random?: () => number,
+  order: (indices: readonly number[]) => number[] = (indices) => shuffled(indices, random),
+): number[] {
   const of = (tier: QueueTier) => range(0, upcoming.length).filter((i) => upcoming[i] === tier);
   const context = of('context');
   const autoplay = of('autoplay');
-  return [
-    ...of('user'),
-    ...avoidIdentityShuffle(context, shuffled(context, random)),
-    ...avoidIdentityShuffle(autoplay, shuffled(autoplay, random)),
-  ];
+  return [...of('user'), ...avoidIdentityShuffle(context, order(context)), ...avoidIdentityShuffle(autoplay, order(autoplay))];
 }
 
 /** Puts restored upcoming rows back in their sections (user, context, AutoPlay), keeping their order within each. */

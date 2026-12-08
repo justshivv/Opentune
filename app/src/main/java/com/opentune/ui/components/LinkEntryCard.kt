@@ -1,5 +1,7 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,10 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -39,6 +37,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.opentune.ui.theme.Icon
 import com.opentune.ui.theme.Text
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /**
  * A card for typing or pasting a web address: what it's for in a line, the link field with
@@ -60,7 +60,7 @@ internal fun LinkEntryCard(
     confirming: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-    icon: ImageVector = Icons.Rounded.Link,
+    icon: ImageVector = ImageVector.vectorResource(AppIcons.Link),
     /** A blank field may be confirmed (it means the standard address). */
     blankAllowed: Boolean = false,
     extra: (@Composable () -> Unit)? = null,
@@ -87,12 +87,12 @@ internal fun LinkEntryCard(
         Column(Modifier.padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(description, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
             Row(
-                Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(18.dp)).background(c.onSurface.copy(alpha = FIELD_TINT))
-                    .then(if (error != null) Modifier.border(1.5.dp, c.error, RoundedCornerShape(18.dp)) else Modifier)
+                Modifier.fillMaxWidth().height(58.dp).clip(AppShapes.medium).background(c.onSurface.copy(alpha = FIELD_TINT))
+                    .then(if (error != null) Modifier.border(1.5.dp, c.error, AppShapes.medium) else Modifier)
                     .padding(start = 16.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Link, null, tint = c.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                Icon(ImageVector.vectorResource(AppIcons.Link), null, tint = c.onSurfaceVariant, modifier = Modifier.size(22.dp))
                 Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     if (input.isEmpty()) Text("https://…", style = MaterialTheme.typography.bodyLarge, color = c.onSurfaceVariant)
                     BasicTextField(
@@ -112,15 +112,15 @@ internal fun LinkEntryCard(
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) { Text("Paste", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = c.surface) }
                 } else if (!working) {
-                    IconButton(onClick = { onInput("") }) { Icon(Icons.Rounded.Close, "Clear", Modifier.size(20.dp)) }
+                    IconButton(onClick = { onInput("") }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear", Modifier.size(20.dp)) }
                 }
             }
             when {
                 error != null -> Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.errorContainer).padding(12.dp),
+                    Modifier.fillMaxWidth().clip(AppShapes.medium).background(c.errorContainer).padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.ErrorOutline, null, tint = c.onErrorContainer, modifier = Modifier.size(20.dp))
+                    Icon(ImageVector.vectorResource(AppIcons.ErrorOutline), null, tint = c.onErrorContainer, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(error, style = MaterialTheme.typography.bodyMedium, color = c.onErrorContainer)
                 }

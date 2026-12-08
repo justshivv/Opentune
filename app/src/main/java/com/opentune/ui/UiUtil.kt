@@ -40,10 +40,13 @@ fun formatTime(ms: Long): String {
 fun ShelfItem.toSong(): Song? = videoId?.let {
     // The credit, not the card's first word: "Song • Karan Aujla" played as by "Song", which then
     // looked its lyrics up under that name and found another song's.
-    Song(videoId = it, title = title, artist = com.opentune.data.innertube.InnertubeParser.artistFromSubtitle(subtitle), thumbnailUrl = thumbnailUrl, isExplicit = explicit.takeIf { e -> e })
+    Song(videoId = it, title = title, artist = com.opentune.data.innertube.InnertubeParser.artistFromSubtitle(subtitle), thumbnailUrl = thumbnailUrl, isVideo = video, isExplicit = explicit.takeIf { e -> e })
 }
 
 fun ShelfItem.type(): BrowseType? = browseId?.let(MusicRepository::typeOf)
+
+/** The album or playlist page this card opens, which can grow out of its cover; null for anything else. */
+fun ShelfItem.opens(): String? = browseId?.takeIf { type().let { it == BrowseType.ALBUM || it == BrowseType.PLAYLIST } }
 
 /** What a long press on this card opens: an album's or playlist's menu, or a song's. Artists have none. */
 fun ShelfItem.cardMenu(): com.opentune.ui.components.CardMenu? {
@@ -82,6 +85,17 @@ internal object ScreenCache {
     fun invalidate(key: String) { entries[key]?.let { entries[key] = Entry(it.value, 0L) } }
 
     const val FRESH_MS = 2 * 60 * 1000L
+
+    /**
+     * While data is being saved (see [com.opentune.data.DataPolicy]) a page counts as fresh for
+     * longer: coming back to it shows what's there rather than fetching it again. Asking to
+     * refresh still fetches at once.
+     */
+    const val SAVING_FRESH_MS = 30 * 60 * 1000L
+
+    /** How old a page may be, right now, before it's quietly fetched again. */
+    fun freshMs(): Long = if (com.opentune.data.DataPolicy.saving()) SAVING_FRESH_MS else FRESH_MS
+
     private const val MAX_ENTRIES = 48
 }
 
@@ -102,7 +116,7 @@ class LoaderViewModel<T>(private val key: String, private val load: suspend () -
         if (cached != null) {
             @Suppress("UNCHECKED_CAST")
             _state.value = UiState.Success(cached.first as T)
-            if (System.currentTimeMillis() - cached.second > ScreenCache.FRESH_MS) reload(keepContent = true, quiet = true)
+            if (System.currentTimeMillis() - cached.second > ScreenCache.freshMs()) reload(keepContent = true, quiet = true)
         } else {
             viewModelScope.launch {
                 saved()?.let { _state.value = UiState.Success(it) }
@@ -111,8 +125,16 @@ class LoaderViewModel<T>(private val key: String, private val load: suspend () -
         }
     }
 
+    private var loading: kotlinx.coroutines.Job? = null
+
+    /**
+     * Loads again. A reload still on its way is called off: the newer one is what's wanted
+     * (after an account switch, say), and the older finishing last would put back what it
+     * found, and end the newer one's [refreshing] before it was done.
+     */
     fun reload(keepContent: Boolean = false, quiet: Boolean = false) {
-        viewModelScope.launch {
+        loading?.cancel()
+        loading = viewModelScope.launch {
             val hasContent = keepContent && _state.value is UiState.Success
             if (hasContent) {
                 if (!quiet) _refreshing.value = true

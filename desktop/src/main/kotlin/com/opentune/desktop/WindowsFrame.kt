@@ -45,8 +45,10 @@ internal object WindowsFrame {
     /** Whether the next start draws its own title bar. Read once at start; changing it needs a restart. */
     val ownFrame: StateFlow<Boolean> = _ownFrame.asStateFlow()
 
+    // Off unless chosen: a see-through window, which Mica and Acrylic need, stalled Direct3D for
+    // seconds as it opened and then closed the app on some Windows 11 computers.
     private val _material = MutableStateFlow(
-        runCatching { Material.valueOf(saved().optString("material", Material.MICA.name)) }.getOrDefault(Material.MICA),
+        runCatching { Material.valueOf(saved().optString("material", Material.OFF.name)) }.getOrDefault(Material.OFF),
     )
     /** The material asked for in Settings. */
     val material: StateFlow<Material> = _material.asStateFlow()
@@ -68,7 +70,7 @@ internal object WindowsFrame {
 
     private fun save() = runCatching {
         file.parentFile.mkdirs()
-        file.writeText(JSONObject().put("ownFrame", _ownFrame.value).put("material", _material.value.name).toString())
+        file.writeText(JSONObject().put("ownFrame", _ownFrame.value).put("material", _material.value.name).put("renderer", _renderer.value.name).toString())
     }
 
     // ---- At start --------------------------------------------------------------------
@@ -79,8 +81,132 @@ internal object WindowsFrame {
      */
     val drawn: Boolean by lazy { isWindows && _ownFrame.value && Native.POINTER_SIZE == 8 && api != null }
 
-    /** Whether the window is made see-through, for a material to show through it. Also fixed at creation. */
-    val transparent: Boolean by lazy { drawn && isWindows11 }
+    /**
+     * Whether the window is made see-through, for a material to show through it: only when one is
+     * chosen, and not after a see-through start that didn't last (see [settleCheck]). Also fixed
+     * at creation, so a change between Off and a material takes effect at the next start.
+     */
+    val transparent: Boolean by lazy {
+        // A see-through window needs Direct3D: with OpenGL or software chosen, the material waits.
+        val wanted = drawn && isWindows11 && _material.value != Material.OFF && (drawingWith == null || drawingWith == "DIRECT3D")
+        val ok = wanted && settleCheck()
+        startGuard(ok)
+        ok
+    }
+
+    private val startFile = File(System.getProperty("user.home"), ".opentune/window-start.json")
+
+    /**
+     * False when the last start opened a see-through window and never settled: the app closed
+     * within its first moments. The material then goes back to Off, saved, so a setting this
+     * computer can't draw never keeps the app from opening.
+     */
+    private fun settleCheck(): Boolean {
+        val last = runCatching { JSONObject(startFile.readText()) }.getOrNull() ?: return true
+        if (last.optBoolean("pending") && last.optBoolean("transparent")) {
+            System.err.println("OpenTune: the last start with a see-through window didn't settle; the window material is Off now")
+            _material.value = Material.OFF
+            save()
+            return false
+        }
+        return true
+    }
+
+    /** Marks this start as not yet settled, then settled after [SETTLE_MS] of running. */
+    private fun startGuard(transparent: Boolean) = runCatching {
+        startFile.parentFile.mkdirs()
+        val api = (rendererOf(drawingWith) ?: effective(_renderer.value, transparent)).name
+        startFile.writeText(JSONObject().put("pending", true).put("transparent", transparent).put("renderer", api).toString())
+        Thread({
+            Thread.sleep(SETTLE_MS)
+            runCatching { startFile.writeText(JSONObject().put("pending", false).put("transparent", transparent).put("renderer", api).toString()) }
+        }, "window-settle").apply { isDaemon = true; start() }
+    }
+
+    // ---- How the window is drawn -------------------------------------------------------
+
+    /**
+     * Which of Skia's ways of drawing the window uses on Windows. Automatic is OpenGL, as
+     * BitChord's desktop app draws by default: Direct3D, Skia's own pick, stalled seconds as the
+     * window opened and then closed the app on some Windows 11 computers. Direct3D is still
+     * used for a see-through window (Mica or Acrylic), which needs it.
+     */
+    enum class Renderer(val label: String, val skiko: String?) {
+        AUTO("Automatic", null), OPENGL("OpenGL", "OPENGL"), DIRECT3D("Direct3D", "DIRECT3D"), SOFTWARE("Software", "SOFTWARE_FAST"),
+    }
+
+    private val _renderer = MutableStateFlow(
+        runCatching { Renderer.valueOf(saved().optString("renderer", Renderer.AUTO.name)) }.getOrDefault(Renderer.AUTO),
+    )
+    /** The renderer chosen for the next start; this one's is fixed when the window is made. */
+    val renderer: StateFlow<Renderer> = _renderer.asStateFlow()
+
+    fun setRenderer(r: Renderer) { _renderer.value = r; save() }
+
+    /** The renderer this run draws with, as Skia names it: what was asked for, then what the window got. */
+    @Volatile var drawingWith: String? = null
+        private set
+
+    /** Which of [Renderer] Skia's [api] name is: any of its software ones is Software. */
+    fun rendererOf(api: String?): Renderer? = when {
+        api == null -> null
+        api.startsWith("SOFTWARE") -> Renderer.SOFTWARE
+        else -> Renderer.entries.firstOrNull { it.skiko == api }
+    }
+
+    /**
+     * What the window really draws with once it's open ([api], Skia's name for it): Skia moves on
+     * to the next renderer by itself when one won't start, and SKIKO_RENDER_API overrides the choice.
+     */
+    fun drew(api: String?) {
+        if (isWindows && api != null && api != "UNKNOWN") drawingWith = api
+    }
+
+    /** What [r] comes to on this computer: Automatic is Direct3D for a see-through window, OpenGL otherwise. */
+    private fun effective(r: Renderer, seeThrough: Boolean): Renderer = when (r) {
+        Renderer.AUTO -> if (seeThrough) Renderer.DIRECT3D else Renderer.OPENGL
+        else -> r
+    }
+
+    /**
+     * Run first thing, before anything draws. On Windows, a plain window's start that didn't
+     * settle (closed within its first moments, with no report) moves the next start on: Direct3D
+     * to OpenGL, OpenGL to Software. The choice is saved, as BitChord saves OpenGL back after
+     * its other renderer fails, so a renderer this computer can't run never keeps the app shut.
+     */
+    fun chooseRenderer() {
+        if (!isWindows) return
+        val last = runCatching { JSONObject(startFile.readText()) }.getOrNull()
+        if (last != null && last.optBoolean("pending") && !last.optBoolean("transparent")) {
+            val failed = runCatching { Renderer.valueOf(last.optString("renderer", Renderer.OPENGL.name)) }.getOrDefault(Renderer.OPENGL)
+            val next = when (failed) {
+                Renderer.DIRECT3D -> Renderer.OPENGL
+                Renderer.OPENGL, Renderer.AUTO -> Renderer.SOFTWARE
+                Renderer.SOFTWARE -> null
+            }
+            if (next != null) {
+                System.err.println("OpenTune: the last start with ${failed.label} didn't settle; drawing with ${next.label} now")
+                _renderer.value = next
+                save()
+            }
+        }
+        // SKIKO_RENDER_API set by hand (the way round a blank window, issue 93) is what Skia reads
+        // first, whatever is chosen here: what this run draws with is that.
+        forcedApi?.let { drawingWith = it; return }
+        val seeThrough = drawn && isWindows11 && _material.value != Material.OFF
+        val use = effective(_renderer.value, seeThrough)
+        drawingWith = use.skiko
+        use.skiko?.let { System.setProperty("skiko.renderApi", it) }
+    }
+
+    /** The renderer SKIKO_RENDER_API asks for, as Skia reads it; null when it's not set. */
+    private val forcedApi: String? get() = System.getenv("SKIKO_RENDER_API")?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        ?.let { if (it == "SOFTWARE") "SOFTWARE_FAST" else it }
+
+    private const val SETTLE_MS = 20_000L
+
+    /** Whether this computer can have a material at all (Windows 11 with OpenTune's own title bar). */
+    val materialsPossible: Boolean get() = drawn && isWindows11
 
     private var hwnd: Pointer? = null
     private var previous: Pointer? = null

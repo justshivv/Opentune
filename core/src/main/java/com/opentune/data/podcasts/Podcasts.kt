@@ -44,9 +44,22 @@ object Podcasts {
     }
 
     @Serializable
-    private class Saved(val shows: List<PodcastShow> = emptyList(), val progress: List<Progress> = emptyList())
+    private class Saved(
+        val shows: List<PodcastShow> = emptyList(),
+        val progress: List<Progress> = emptyList(),
+        /** How often each topic chip was picked. */
+        val topics: Map<String, Int> = emptyMap(),
+    )
 
-    data class Home(val popular: List<PodcastEpisode>, val shows: List<PodcastShow>, val more: List<Pair<String, List<PodcastShow>>>)
+    data class Home(
+        val popular: List<PodcastEpisode>,
+        val shows: List<PodcastShow>,
+        val more: List<Pair<String, List<PodcastShow>>>,
+        /** Shows like those listened to, by the show they're like ("Because you listened to …"). */
+        val becauseOf: List<Pair<String, List<PodcastShow>>> = emptyList(),
+        /** Episodes like those listened to. */
+        val suggested: List<PodcastEpisode> = emptyList(),
+    )
 
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -62,9 +75,26 @@ object Podcasts {
         file = f
         runCatching { json.decodeFromString(Saved.serializer(), f.readText()) }.getOrNull()?.let { s ->
             _subscriptions.value = s.shows
+            _topicUse.value = s.topics
             _progress.value = s.progress.associateBy { it.episode.videoId }
         }
     }
+
+    // ---- Topics -------------------------------------------------------------
+
+    private val _topicUse = MutableStateFlow<Map<String, Int>>(emptyMap())
+    /** How often each topic was picked, to put the reader's first. */
+    val topicUse: StateFlow<Map<String, Int>> = _topicUse.asStateFlow()
+
+    fun pickedTopic(topic: String) {
+        if (topic !in TOPICS) return
+        _topicUse.value = _topicUse.value + (topic to (_topicUse.value[topic] ?: 0) + 1)
+        save()
+    }
+
+    /** The topics, the listener's first: those picked most and those their listening falls under (see [PodcastInterests]). */
+    fun topicsInOrder(use: Map<String, Int> = _topicUse.value, progress: Collection<Progress> = _progress.value.values): List<String> =
+        PodcastInterests.topicsInOrder(use, PodcastInterests.topicScores(progress))
 
     // ---- Subscriptions ------------------------------------------------------
 
@@ -127,23 +157,121 @@ object Podcasts {
             val page = async { runCatching { Innertube.browse("FEmusic_non_music_audio") }.getOrNull() }
             val explore = async { runCatching { Innertube.browse("FEmusic_explore") }.getOrNull() }
             val home = async { runCatching { Innertube.browse("FEmusic_home") }.getOrNull() }
+            val personal = async { runCatching { forYou() }.onFailure { Log.w(TAG, "suggestions failed", it) }.getOrNull() }
             val own = page.await()
             val popular = (own?.let { PodcastParser.episodesIn(it) }.orEmpty() + explore.await()?.let { PodcastParser.episodesIn(it) }.orEmpty())
                 .distinctBy { it.videoId }
             val shows = (own?.let { PodcastParser.showsIn(it) }.orEmpty() + home.await()?.let { PodcastParser.showsIn(it) }.orEmpty())
                 .distinctBy { it.browseId }
-            if (popular.isEmpty() && shows.isEmpty()) throw java.io.IOException("YouTube Music sent no podcasts")
-            // Two topics filled in up front, a different pair each day.
+            val mine = personal.await() ?: ForYou(emptyList(), emptyList())
+            // Topics filled in up front, different ones each day: two beside other picks, more
+            // when there are none (signed out, YouTube Music's podcasts page answers 404 and
+            // Explore and Home carry no podcasts), since topics are found by search, which works.
             val day = (System.currentTimeMillis() / 86_400_000L).toInt() + homeVisits.getAndIncrement()
-            val picks = listOf(day % TOPICS.size, (day * 7 + 3) % TOPICS.size).distinct().map { TOPICS[it] }
+            val nothingElse = popular.isEmpty() && shows.isEmpty() && mine.shows.isEmpty() && mine.episodes.isEmpty()
+            val favourites = PodcastInterests.favouriteTopics(_topicUse.value, PodcastInterests.topicScores(_progress.value.values))
+            val picks = topicsToShow(day, nothingElse, enoughFor(mine), favourites)
             val more = picks.map { topic -> async { topic to runCatching { searchShows(topic) }.getOrDefault(emptyList()) } }.awaitAll()
                 .filter { it.second.isNotEmpty() }
-            Home(popular, shows, more)
+            // Nothing at all came back: that's the connection, or YouTube Music refusing.
+            if (nothingElse && more.isEmpty()) throw java.io.IOException("YouTube Music sent no podcasts")
+            Home(popular, shows, more, mine.shows, mine.episodes)
         }
     }
 
+    /** Suggestions from what was listened to: shows under the show that brought them, and episodes. */
+    data class ForYou(val shows: List<Pair<String, List<PodcastShow>>>, val episodes: List<PodcastEpisode>)
+
+    /**
+     * The episodes suggestions are drawn from: the last few listened to, one a show; with none
+     * yet, the newest of the subscribed shows.
+     */
+    fun seeds(all: Map<String, Progress> = _progress.value, limit: Int = 3): List<PodcastEpisode> =
+        all.values.sortedByDescending { it.updatedAt }.map { it.episode }
+            .distinctBy { it.showBrowseId ?: it.showTitle }.take(limit)
+
+    /** What YouTube Music lists beside [videoId] (its Related tab): similar episodes, and suggested shows. */
+    suspend fun related(videoId: String): Pair<List<PodcastEpisode>, List<PodcastShow>> = withContext(Dispatchers.IO) {
+        // An episode from a feed has no YouTube Music page to ask.
+        if (PodcastFeeds.isFeedEpisode(videoId)) return@withContext emptyList<PodcastEpisode>() to emptyList()
+        val r = Innertube.browse("MPPR$videoId")
+        PodcastParser.episodesIn(r) to PodcastParser.showsIn(r)
+    }
+
+    private suspend fun forYou(): ForYou = coroutineScope {
+        val seeds = seeds().ifEmpty {
+            _subscriptions.value.take(2).map { s -> async { runCatching { show(s.browseId).episodes.firstOrNull() }.getOrNull() } }.awaitAll().filterNotNull()
+        }
+        if (seeds.isEmpty()) return@coroutineScope ForYou(emptyList(), emptyList())
+        val related = seeds.map { s -> async { runCatching { related(s.videoId) }.getOrNull() } }.awaitAll()
+        suggestions(seeds, related, _subscriptions.value.map { it.browseId }.toSet(), _progress.value.keys)
+    }
+
+    /**
+     * The suggestions to show for [seeds] and what's related to each ([related], null where it
+     * didn't load): shows not already [subscribed] to, each shown once, under the first seed
+     * that brought it; and the related episodes, taken from each seed in turn, leaving out
+     * those already [heard] and the seeds' own shows' (those are in Continue listening).
+     */
+    internal fun suggestions(
+        seeds: List<PodcastEpisode>,
+        related: List<Pair<List<PodcastEpisode>, List<PodcastShow>>?>,
+        subscribed: Set<String>,
+        heard: Set<String>,
+    ): ForYou {
+        val seedShows = seeds.mapNotNull { it.showBrowseId }.toSet()
+        val placed = HashSet<String>()
+        val shows = seeds.zip(related).mapNotNull { (seed, r) ->
+            val list = r?.second.orEmpty().filter { it.browseId !in subscribed && it.browseId !in seedShows && placed.add(it.browseId) }.take(MAX_SUGGESTED)
+            if (list.isEmpty()) null else seed.showTitle.ifBlank { seed.title } to list
+        }
+        val lists = related.map { r -> r?.first.orEmpty().filter { it.videoId !in heard && it.showBrowseId !in seedShows } }
+        val episodes = (0 until (lists.maxOfOrNull { it.size } ?: 0)).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }
+            .distinctBy { it.videoId }.take(MAX_SUGGESTED)
+        return ForYou(shows, episodes)
+    }
+
+    private const val MAX_SUGGESTED = 10
+
+    /** Suggestions enough to fill the page on their own: two shelves' worth or more. */
+    internal fun enoughFor(mine: ForYou): Boolean =
+        mine.shows.size + (if (mine.episodes.size >= 3) 1 else 0) >= 2
+
+    /**
+     * The topics on the front page: four of the day's when there's nothing else; with
+     * [enough] suggestions, only the reader's favourite one (no others); otherwise two, the
+     * reader's favourite first.
+     */
+    internal fun topicsToShow(day: Int, nothingElse: Boolean, enough: Boolean, favourites: List<String>): List<String> = when {
+        nothingElse -> (favourites.take(2) + topicPicks(day, 6)).distinct().take(4)
+        enough -> favourites.take(1)
+        else -> (favourites.take(1) + topicPicks(day, 3)).distinct().take(2)
+    }
+
+    /** [count] different topics for [day]; a step of 7 through the 16 topics brings each up in turn. */
+    internal fun topicPicks(day: Int, count: Int): List<String> =
+        (0 until count.coerceAtMost(TOPICS.size)).map { TOPICS[Math.floorMod(day + it * 7, TOPICS.size)] }
+
+    /**
+     * Shows for [query]: YouTube Music's first, then those from Apple's podcast directory that
+     * YouTube Music doesn't have (most smaller shows), played from their own feeds. Either
+     * source failing leaves the other's.
+     */
     suspend fun searchShows(query: String): List<PodcastShow> = withContext(Dispatchers.IO) {
-        PodcastParser.parseShowSearch(Innertube.search(query, SEARCH_SHOWS))
+        coroutineScope {
+            val youtube = async { runCatching { PodcastParser.parseShowSearch(Innertube.search(query, SEARCH_SHOWS)) } }
+            val directory = async { runCatching { PodcastFeeds.search(query) }.onFailure { Log.w(TAG, "directory search failed", it) } }
+            mergeShows(youtube.await(), directory.await())
+        }
+    }
+
+    /** YouTube Music's shows, then the directory's not already among them by name; fails only when both did. */
+    internal fun mergeShows(youtube: Result<List<PodcastShow>>, directory: Result<List<PodcastShow>>): List<PodcastShow> {
+        if (youtube.isFailure && directory.isFailure) throw youtube.exceptionOrNull()!!
+        val first = youtube.getOrDefault(emptyList())
+        fun key(s: PodcastShow) = s.title.lowercase().filter(Char::isLetterOrDigit)
+        val have = first.map(::key).toHashSet()
+        return first + directory.getOrDefault(emptyList()).filter { have.add(key(it)) }
     }
 
     suspend fun searchEpisodes(query: String): List<PodcastEpisode> = withContext(Dispatchers.IO) {
@@ -151,6 +279,8 @@ object Podcasts {
     }
 
     suspend fun show(browseId: String): PodcastShowPage = withContext(Dispatchers.IO) {
+        // A show from Apple's directory or a pasted feed: read from its own feed.
+        if (PodcastFeeds.isFeedShow(browseId)) return@withContext PodcastFeeds.load(browseId)
         PodcastParser.parseShow(browseId, Innertube.browse(browseId))
     }
 
@@ -158,9 +288,9 @@ object Podcasts {
         PodcastParser.parseMoreEpisodes(Innertube.browseContinuation(token), show)
     }
 
-    /** The newest few episodes of each subscribed show, show by show. */
-    suspend fun latestFromSubscriptions(perShow: Int = 2): List<PodcastEpisode> = coroutineScope {
-        _subscriptions.value.take(12).map { s ->
+    /** The newest few episodes of each subscribed show (the first [shows] of them), show by show. */
+    suspend fun latestFromSubscriptions(perShow: Int = 2, shows: Int = 12): List<PodcastEpisode> = coroutineScope {
+        _subscriptions.value.take(shows).map { s ->
             async {
                 runCatching { show(s.browseId).episodes.take(perShow) }
                     .onFailure { Log.w(TAG, "latest of ${s.title} failed", it) }
@@ -171,7 +301,7 @@ object Podcasts {
 
     private fun save() {
         val f = file ?: return
-        val saved = Saved(_subscriptions.value, _progress.value.values.toList())
+        val saved = Saved(_subscriptions.value, _progress.value.values.toList(), _topicUse.value)
         scope.launch {
             runCatching {
                 val tmp = File(f.parentFile, "${f.name}.tmp")

@@ -2,10 +2,23 @@ import OpenTuneCore
 import SwiftUI
 
 enum Theme {
+    /** The app's one colour, used sparingly: button titles, credits, the selected tab, what's playing. */
     static let accent = Color(red: 1.0, green: 0.353, blue: 0.396)
-    static let background = Color(red: 0.043, green: 0.043, blue: 0.055)
-    static let card = Color(white: 0.11)
-    static let subtle = Color.white.opacity(0.6)
+    static let background = Color(uiColor: .systemBackground)
+    /** Where a cover or a block of text will be, before it loads. */
+    static let card = Color(uiColor: .tertiarySystemFill)
+    static let subtle = Color(uiColor: .secondaryLabel)
+    static let separator = Color(uiColor: .separator)
+}
+
+/** Sizes shared by the screens. */
+enum Metrics {
+    static let rowArt: CGFloat = 48
+    static let rowCorner: CGFloat = 5
+    static let shelfCard: CGFloat = 160
+    static let shelfCorner: CGFloat = 8
+    static let pageArt: CGFloat = 240
+    static let pageCorner: CGFloat = 10
 }
 
 /** Where a tap on a card or row goes. */
@@ -14,13 +27,19 @@ enum Route: Hashable {
     case artist(browseId: String)
     /** A playlist made on the phone. */
     case playlist(id: String)
+    /** Every card of a shelf, as a grid. */
+    case shelf(title: String, items: [ShelfItem])
+    /** Every song of a shelf of songs, as a list. */
+    case songs(title: String, songs: [Song])
+    case library(LibrarySection)
+    case settings
 
     static func of(browseId: String, title: String? = nil) -> Route {
         BrowseType.of(browseId) == .artist ? .artist(browseId: browseId) : .collection(browseId: browseId, title: title)
     }
 }
 
-/** A cover, fetched at the size it's drawn. */
+/** A cover, fetched at the size it's drawn, with a hairline edge so light covers keep their shape. */
 struct Artwork: View {
     let url: String?
     var size: Int = Art.row
@@ -35,23 +54,30 @@ struct Artwork: View {
                 default:
                     ZStack {
                         Theme.card
-                        Image(systemName: "music.note").foregroundStyle(.white.opacity(0.35))
+                        Image(systemName: "music.note").foregroundStyle(Color(uiColor: .tertiaryLabel))
                     }
                 }
             }
         }
-        .clipShape(circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: corner, style: .continuous)))
+        .clipShape(shape)
+        .overlay {
+            if circle || corner > 0 { shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5) }
+        }
+    }
+
+    private var shape: AnyShape {
+        circle ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
     }
 }
 
-/** YouTube Music's explicit mark, a small square E in front of a subtitle. */
+/** YouTube Music's explicit mark, a small square E beside a title or subtitle. */
 struct ExplicitBadge: View {
     var body: some View {
         Text("E")
             .font(.system(size: 9, weight: .bold))
             .foregroundStyle(Theme.subtle)
             .frame(width: 14, height: 14)
-            .background(RoundedRectangle(cornerRadius: 3).fill(.white.opacity(0.18)))
+            .background(RoundedRectangle(cornerRadius: 3).fill(Theme.card))
             .accessibilityLabel("Explicit")
     }
 }
@@ -69,43 +95,54 @@ struct SubtitleLine: View {
     }
 }
 
-/** One track in a list: tap plays, the menu queues it, likes it or opens its pages. */
+/** A row that greys under the finger, edge to edge, as list rows do. */
+struct RowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Color(uiColor: .systemFill).opacity(configuration.isPressed ? 1 : 0).padding(.horizontal, -16))
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+/**
+ * One track in a list: its cover (or its number on an album), title and
+ * artist, and the "…" menu. Tap plays it.
+ */
 struct SongRow: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: Library
     let song: Song
     var number: Int?
     var inPlaylist: String?
+    /** Its place in the player's up next, for a "Remove from queue" item. */
+    var queueOffset: Int?
+    /** A hairline under the text, for rows outside a List (which draws its own). */
+    var separator = false
     var onTap: () -> Void
 
     var body: some View {
+        let playing = player.current?.videoId == song.videoId
         Button(action: onTap) {
             HStack(spacing: 12) {
-                if let number {
-                    Text("\(number)").font(.subheadline.monospacedDigit()).foregroundStyle(Theme.subtle).frame(width: 28)
-                } else {
-                    ZStack {
-                        Artwork(url: song.thumbnailUrl).frame(width: 50, height: 50)
-                        if player.current?.videoId == song.videoId {
-                            RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.45)).frame(width: 50, height: 50)
-                            NowPlayingBars(playing: player.isPlaying)
-                        }
-                    }
-                }
+                leading(playing)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title).font(.body.weight(.medium)).lineLimit(1)
-                        .foregroundStyle(player.current?.videoId == song.videoId ? Theme.accent : .white)
                     HStack(spacing: 5) {
-                        if library.isDownloaded(song) {
-                            Image(systemName: "arrow.down.circle.fill").font(.caption2).foregroundStyle(Theme.accent).accessibilityLabel("Downloaded")
+                        Text(song.title).font(.body).lineLimit(1)
+                            .foregroundStyle(playing ? Theme.accent : Color.primary)
+                        if number != nil, song.isExplicit == true { ExplicitBadge() }
+                    }
+                    if number == nil {
+                        HStack(spacing: 5) {
+                            if library.isDownloaded(song) { downloadedMark }
+                            SubtitleLine(text: song.artist, explicit: song.isExplicit == true)
                         }
-                        SubtitleLine(text: [song.artist, song.durationText].compactMap { $0 }.joined(separator: " • "), explicit: song.isExplicit == true)
                     }
                 }
                 Spacer(minLength: 0)
+                if number != nil, library.isDownloaded(song) { downloadedMark }
                 if let fraction = library.downloading[song.videoId] {
                     ZStack {
-                        Circle().stroke(.white.opacity(0.15), lineWidth: 2.5)
+                        Circle().stroke(Theme.card, lineWidth: 2.5)
                         Circle().trim(from: 0, to: max(0.03, fraction))
                             .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                             .rotationEffect(.degrees(-90))
@@ -114,11 +151,43 @@ struct SongRow: View {
                     .frame(width: 18, height: 18)
                     .accessibilityLabel("Downloading")
                 }
-                SongMenu(song: song, inPlaylist: inPlaylist).foregroundStyle(Theme.subtle)
+                SongMenu(song: song, inPlaylist: inPlaylist, queueOffset: queueOffset).foregroundStyle(Color.primary)
+            }
+            .padding(.vertical, number == nil ? 6 : 10)
+            .overlay(alignment: .bottom) {
+                if separator {
+                    Theme.separator.frame(height: 0.5).padding(.leading, number == nil ? Metrics.rowArt + 12 : 40)
+                }
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowButtonStyle())
+    }
+
+    @ViewBuilder private func leading(_ playing: Bool) -> some View {
+        if let number {
+            ZStack {
+                if playing {
+                    NowPlayingBars(playing: player.isPlaying, color: Theme.accent)
+                } else {
+                    Text("\(number)").font(.body.monospacedDigit()).foregroundStyle(Theme.subtle)
+                }
+            }
+            .frame(width: 28)
+        } else {
+            ZStack {
+                Artwork(url: song.thumbnailUrl, corner: Metrics.rowCorner)
+                if playing {
+                    RoundedRectangle(cornerRadius: Metrics.rowCorner, style: .continuous).fill(.black.opacity(0.45))
+                    NowPlayingBars(playing: player.isPlaying)
+                }
+            }
+            .frame(width: Metrics.rowArt, height: Metrics.rowArt)
+        }
+    }
+
+    private var downloadedMark: some View {
+        Image(systemName: "arrow.down.circle.fill").font(.caption2).foregroundStyle(Theme.subtle).accessibilityLabel("Downloaded")
     }
 }
 
@@ -130,33 +199,62 @@ struct SongMenu: View {
     let song: Song
     /** The playlist this row is in, for a "Remove from playlist" item. */
     var inPlaylist: String?
+    /** Its place in the player's up next, for a "Remove from queue" item. */
+    var queueOffset: Int?
+    /** The player's own: a round button, with the sleep timer and speed in it too. */
+    var inPlayer = false
     @State private var choosingPlaylist = false
 
     var body: some View {
         Menu {
-            Button { player.playNext(song) } label: { Label("Play next", systemImage: "text.insert") }
-            Button { player.addToQueue(song) } label: { Label("Add to queue", systemImage: "text.append") }
-            Button { player.play([song]) } label: { Label("Start radio", systemImage: "dot.radiowaves.left.and.right") }
-            Button { library.toggleLike(song) } label: {
-                library.isLiked(song) ? Label("Remove from liked", systemImage: "heart.slash") : Label("Like", systemImage: "heart")
+            Section {
+                Button { player.playNext(song) } label: { Label("Play next", systemImage: "text.insert") }
+                Button { player.addToQueue(song) } label: { Label("Add to queue", systemImage: "text.append") }
+                Button { player.play([song]) } label: { Label("Start radio", systemImage: "dot.radiowaves.left.and.right") }
+                if let queueOffset {
+                    Button(role: .destructive) { player.remove(at: IndexSet(integer: queueOffset)) } label: { Label("Remove from queue", systemImage: "minus.circle") }
+                }
             }
-            Button { choosingPlaylist = true } label: { Label("Add to playlist", systemImage: "text.badge.plus") }
-            if let inPlaylist {
-                Button(role: .destructive) { library.remove(song.videoId, from: inPlaylist) } label: { Label("Remove from playlist", systemImage: "minus.circle") }
+            Section {
+                Button { library.toggleLike(song) } label: {
+                    library.isLiked(song) ? Label("Remove from liked", systemImage: "heart.slash") : Label("Like", systemImage: "heart")
+                }
+                Button { choosingPlaylist = true } label: { Label("Add to playlist", systemImage: "text.badge.plus") }
+                if let inPlaylist {
+                    Button(role: .destructive) { library.remove(song.videoId, from: inPlaylist) } label: { Label("Remove from playlist", systemImage: "minus.circle") }
+                }
+                if library.isDownloaded(song) {
+                    Button(role: .destructive) { library.removeDownload(song.videoId) } label: { Label("Remove download", systemImage: "trash") }
+                } else if library.downloading[song.videoId] != nil {
+                    Button { library.cancelDownload(song.videoId) } label: { Label("Stop downloading", systemImage: "xmark.circle") }
+                } else {
+                    Button { library.download(song) } label: { Label("Download", systemImage: "arrow.down.circle") }
+                }
             }
-            if library.isDownloaded(song) {
-                Button(role: .destructive) { library.removeDownload(song.videoId) } label: { Label("Remove download", systemImage: "trash") }
-            } else if library.downloading[song.videoId] != nil {
-                Button { library.cancelDownload(song.videoId) } label: { Label("Stop downloading", systemImage: "xmark.circle") }
-            } else {
-                Button { library.download(song) } label: { Label("Download", systemImage: "arrow.down.circle") }
+            Section {
+                if let openRoute, let artistId = song.artistId { Button { openRoute(.artist(browseId: artistId)) } label: { Label("Go to artist", systemImage: "person") } }
+                if let openRoute, let albumId = song.albumId { Button { openRoute(.collection(browseId: albumId, title: song.albumName)) } label: { Label("Go to album", systemImage: "square.stack") } }
+                ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(song.videoId)")!) { Label("Share", systemImage: "square.and.arrow.up") }
             }
-            if let openRoute, let artistId = song.artistId { Button { openRoute(.artist(browseId: artistId)) } label: { Label("Go to artist", systemImage: "person") } }
-            if let openRoute, let albumId = song.albumId { Button { openRoute(.collection(browseId: albumId, title: song.albumName)) } label: { Label("Go to album", systemImage: "square.stack") } }
-            ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(song.videoId)")!) { Label("Share", systemImage: "square.and.arrow.up") }
+            if inPlayer {
+                Section {
+                    SleepTimerMenu()
+                    SpeedMenu()
+                }
+            }
         } label: {
-            Image(systemName: "ellipsis").frame(width: 36, height: 36).contentShape(Rectangle())
+            if inPlayer {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(.white.opacity(0.15)))
+                    .contentShape(Circle())
+            } else {
+                Image(systemName: "ellipsis").frame(width: 36, height: 36).contentShape(Rectangle())
+            }
         }
+        .accessibilityLabel("More")
         .sheet(isPresented: $choosingPlaylist) { PlaylistPicker(song: song) }
     }
 }
@@ -172,7 +270,7 @@ struct PlaylistPicker: View {
     var body: some View {
         NavigationStack {
             List {
-                Button { naming = true } label: { Label("New playlist", systemImage: "plus") }
+                Button { naming = true } label: { Label("New Playlist…", systemImage: "plus") }
                 ForEach(library.playlists) { p in
                     let there = p.songs.contains { $0.videoId == song.videoId }
                     Button {
@@ -180,9 +278,9 @@ struct PlaylistPicker: View {
                         dismiss()
                     } label: {
                         HStack(spacing: 12) {
-                            PlaylistCover(playlist: p).frame(width: 44, height: 44)
+                            PlaylistCover(playlist: p, corner: Metrics.rowCorner).frame(width: 44, height: 44)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(p.name).foregroundStyle(.white)
+                                Text(p.name).foregroundStyle(Color.primary)
                                 Text(songCount(p.songs.count)).font(.caption).foregroundStyle(Theme.subtle)
                             }
                             Spacer()
@@ -192,7 +290,8 @@ struct PlaylistPicker: View {
                     .disabled(there)
                 }
             }
-            .navigationTitle("Add to playlist")
+            .listStyle(.plain)
+            .navigationTitle("Add to Playlist")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .alert("New playlist", isPresented: $naming) {
@@ -211,7 +310,7 @@ struct PlaylistPicker: View {
 /** A playlist's tile: four covers in a square, one when there's one, a note when there are none. */
 struct PlaylistCover: View {
     let playlist: LocalPlaylist
-    var corner: CGFloat = 8
+    var corner: CGFloat = Metrics.shelfCorner
 
     var body: some View {
         let covers = playlist.covers
@@ -227,8 +326,8 @@ struct PlaylistCover: View {
                     Artwork(url: first, size: Art.card, corner: 0)
                 } else {
                     ZStack {
-                        LinearGradient(colors: [Theme.accent.opacity(0.55), Theme.card], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        Image(systemName: "music.note.list").font(.system(size: geo.size.width * 0.32)).foregroundStyle(.white.opacity(0.8))
+                        LinearGradient(colors: [Color(uiColor: .systemGray3), Color(uiColor: .systemGray5)], startPoint: .top, endPoint: .bottom)
+                        Image(systemName: "music.note.list").font(.system(size: geo.size.width * 0.3)).foregroundStyle(Theme.subtle)
                     }
                 }
             }
@@ -236,6 +335,7 @@ struct PlaylistCover: View {
         }
         .aspectRatio(1, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
     }
 
     private func tile(_ url: String, _ side: CGFloat) -> some View {
@@ -245,54 +345,99 @@ struct PlaylistCover: View {
 
 func songCount(_ n: Int) -> String { n == 1 ? "1 song" : "\(n) songs" }
 
-/** A card in a horizontal shelf. */
+/** "12 songs, 48 minutes", for under a list of songs. */
+func songsFooter(_ songs: [Song]) -> String {
+    let total = songs.reduce(Int64(0)) { $0 + $1.durationMs } / 1000
+    var parts = [songCount(songs.count)]
+    if total >= 3600 {
+        parts.append("\(total / 3600) hr \(total % 3600 / 60) min")
+    } else if total >= 60 {
+        parts.append(total / 60 == 1 ? "1 minute" : "\(total / 60) minutes")
+    }
+    return parts.joined(separator: ", ")
+}
+
+/**
+ * A card in a shelf: the square cover with a soft shadow, then its title and
+ * subtitle under it. With no width it fills its grid column.
+ */
 struct ShelfCard: View {
     let item: ShelfItem
-    var width: CGFloat = 150
+    var width: CGFloat? = Metrics.shelfCard
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Artwork(url: item.thumbnailUrl, size: Art.card, corner: 10, circle: item.type == .artist)
+        let artist = item.type == .artist
+        VStack(alignment: artist ? .center : .leading, spacing: 6) {
+            Artwork(url: item.thumbnailUrl, size: Art.card, corner: Metrics.shelfCorner, circle: artist)
                 .frame(width: width, height: width)
-            Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                .frame(maxWidth: width, alignment: item.type == .artist ? .center : .leading)
-            if !item.subtitle.isEmpty || item.explicit {
-                SubtitleLine(text: item.subtitle, explicit: item.explicit, font: .caption)
-                    .frame(maxWidth: width, alignment: item.type == .artist ? .center : .leading)
+                .aspectRatio(1, contentMode: .fit)
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+            VStack(alignment: artist ? .center : .leading, spacing: 1) {
+                Text(item.title).font(.footnote).foregroundStyle(Color.primary).lineLimit(2)
+                    .multilineTextAlignment(artist ? .center : .leading)
+                if !item.subtitle.isEmpty || item.explicit {
+                    SubtitleLine(text: item.subtitle, explicit: item.explicit, font: .footnote)
+                }
             }
+            .frame(maxWidth: width ?? .infinity, alignment: artist ? .center : .leading)
         }
         .frame(width: width)
+        .contentShape(Rectangle())
     }
 }
 
 /** Three bars that move while the song plays. */
 struct NowPlayingBars: View {
     let playing: Bool
+    var color: Color = .white
     @State private var phase = false
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 2) {
             ForEach(0..<3) { i in
-                Capsule().fill(.white)
+                Capsule().fill(color)
                     .frame(width: 3, height: playing ? (phase ? [14, 8, 11][i] : [6, 14, 8][i]) : 4)
             }
         }
         .frame(height: 16)
         .animation(playing ? .easeInOut(duration: 0.45).repeatForever(autoreverses: true) : .default, value: phase)
         .onAppear { phase.toggle() }
+        .accessibilityHidden(true)
     }
 }
 
-struct SectionTitle: View {
+/** A shelf's title in bold; with somewhere to go, a chevron after it and the whole of it a link. */
+struct SectionHeader: View {
     let title: String
     var strapline: String = ""
+    var route: Route?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            if !strapline.isEmpty { Text(strapline.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(Theme.subtle) }
-            Text(title).font(.title3.weight(.bold))
+        if let route {
+            NavigationLink(value: route) { label(chevron: true) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows all")
+        } else {
+            label(chevron: false)
+        }
+    }
+
+    private func label(chevron: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !strapline.isEmpty {
+                Text(strapline).font(.footnote).foregroundStyle(Theme.subtle).lineLimit(1)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(title).font(.title2.bold()).foregroundStyle(Color.primary).lineLimit(1)
+                if chevron {
+                    Image(systemName: "chevron.right").font(.headline.weight(.bold)).foregroundStyle(Theme.subtle)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -304,10 +449,35 @@ struct ErrorState: View {
         VStack(spacing: 12) {
             Image(systemName: "wifi.exclamationmark").font(.largeTitle).foregroundStyle(Theme.subtle)
             Text(message).multilineTextAlignment(.center).foregroundStyle(Theme.subtle)
-            if let retry { Button("Try again", action: retry).buttonStyle(.borderedProminent) }
+            if let retry {
+                Button(action: retry) {
+                    Text("Try Again").font(.headline).foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 22).padding(.vertical, 11)
+                        .background(Theme.card, in: Capsule())
+                }
+                .buttonStyle(.pressable)
+            }
         }
         .padding(32)
         .frame(maxWidth: .infinity)
+    }
+}
+
+/** A note where a list is empty: a symbol in the app's colour, a title and a line of help. */
+struct EmptyNote: View {
+    let icon: String
+    let title: String
+    let message: String
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 40, weight: .regular)).foregroundStyle(Theme.accent).padding(.bottom, 6)
+            Text(title).font(.title3.bold()).foregroundStyle(Color.primary)
+            Text(message).font(.subheadline).foregroundStyle(Theme.subtle).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 48)
     }
 }
 
@@ -325,7 +495,7 @@ extension EnvironmentValues {
     }
 }
 
-/** A tab's navigation stack, with album, playlist and artist pages wired in. */
+/** A tab's navigation stack, with every page wired in. */
 struct RoutedStack<Content: View>: View {
     @State private var path = NavigationPath()
     @ViewBuilder var content: () -> Content
@@ -338,10 +508,27 @@ struct RoutedStack<Content: View>: View {
                     case let .collection(id, title): CollectionView(browseId: id, initialTitle: title)
                     case let .artist(id): ArtistView(browseId: id)
                     case let .playlist(id): LocalPlaylistView(id: id)
+                    case let .shelf(title, items): ShelfGridView(title: title, items: items)
+                    case let .songs(title, songs): SongListView(title: title, songs: songs)
+                    case let .library(section): LibrarySectionView(section: section)
+                    case .settings: AppearanceView()
                     }
                 }
         }
         .environment(\.openRoute) { path.append($0) }
+    }
+}
+
+extension View {
+    /** Calls [change] with where the view is on screen, again whenever it moves (as it scrolls). */
+    func onGlobalFrame(_ change: @escaping (CGRect) -> Void) -> some View {
+        background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { change(geo.frame(in: .global)) }
+                    .onChange(of: geo.frame(in: .global)) { change($0) }
+            }
+        )
     }
 }
 

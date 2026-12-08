@@ -1,5 +1,7 @@
 package com.opentune.ui.remote
 
+import com.opentune.ui.theme.AppShapes
+
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
@@ -29,28 +31,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material.icons.rounded.VolumeDown
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import com.opentune.ui.theme.Icon
@@ -109,6 +89,8 @@ import com.opentune.ui.components.rememberHaptics
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /**
  * The phone as the TV's remote. Pick a TV that has been paired (or pair one by scanning the
@@ -140,7 +122,7 @@ fun TvRemoteScreen(
         if (connected) {
             val tvName = (state as? RemoteClient.State.Connected)?.tv ?: ""
             val now by vm.now.collectAsState()
-            RemotePad(tvName, now, vm::send, contentPadding, onLeave = { vm.disconnect() })
+            RemotePad(tvName, now, vm::send, contentPadding, onLeave = { vm.disconnect() }, keyboard = vm.keyboard)
         }
         else TvPicker(vm, contentPadding, onBack)
     }
@@ -158,9 +140,19 @@ private fun TvPicker(vm: TvRemoteViewModel, contentPadding: PaddingValues, onBac
     var scanning by remember { mutableStateOf(false) }
     var forgetting by remember { mutableStateOf<PairedTv?>(null) }
 
+    // A code read elsewhere (Link a device, the camera app) for this page.
+    val handed by RemoteCodes.pending.collectAsState()
+    LaunchedEffect(handed) { handed?.let { RemoteCodes.pending.value = null; vm.pair(it) } }
     if (scanning) QrScannerDialog(onDismiss = { scanning = false }) { text ->
         scanning = false
-        if (!vm.pair(text)) Pills.error("That isn't a code from OpenTune on a TV", context)
+        when (com.opentune.data.remote.ScannedCode.of(text)) {
+            // The TV's sign-in code, scanned here: it goes to signing the TV in, which asks to approve.
+            com.opentune.data.remote.ScannedCode.SIGN_IN, com.opentune.data.remote.ScannedCode.WEB_SIGN_IN -> {
+                com.opentune.ui.account.PairingLinks.receive(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(text.trim())))
+                Pills.info("That was the TV's sign-in code, so it's signing the TV in. To use this phone as a remote, scan the code under the TV's Settings, Pair a phone.", context)
+            }
+            else -> if (!vm.pair(text)) Pills.error("That isn't a code from NepTune on a TV. On the TV, open Settings, then Pair a phone, and scan the code it shows.", context)
+        }
     }
     forgetting?.let { tv ->
         AlertDialog(
@@ -176,7 +168,7 @@ private fun TvPicker(vm: TvRemoteViewModel, contentPadding: PaddingValues, onBac
         item { PageHeader("Control the TV", onBack = onBack) }
         item {
             Text(
-                "Use this phone as a trackpad and remote for OpenTune on your TV. Both need to be on the same Wi-Fi, with OpenTune open on the TV.",
+                "Use this phone as a trackpad and remote for NepTune on your TV. Both need to be on the same Wi-Fi, with NepTune open on the TV.",
                 style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
             )
@@ -194,7 +186,7 @@ private fun TvPicker(vm: TvRemoteViewModel, contentPadding: PaddingValues, onBac
             item {
                 Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Pair your TV once", style = MaterialTheme.typography.titleMedium)
-                    Text("1. On the TV, open OpenTune, then Settings, then Pair a phone.", style = MaterialTheme.typography.bodyMedium)
+                    Text("1. On the TV, open NepTune, then Settings, then Pair a phone.", style = MaterialTheme.typography.bodyMedium)
                     Text("2. Scan the code it shows.", style = MaterialTheme.typography.bodyMedium)
                     Text("After that this phone finds the TV by itself.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -207,7 +199,7 @@ private fun TvPicker(vm: TvRemoteViewModel, contentPadding: PaddingValues, onBac
         }
         item {
             Row(Modifier.padding(20.dp)) {
-                BigButton(if (paired.isEmpty()) "Scan the code on the TV" else "Pair another TV", Icons.Rounded.QrCodeScanner, onClick = { scanning = true })
+                BigButton(if (paired.isEmpty()) "Scan the code on the TV" else "Pair another TV", ImageVector.vectorResource(AppIcons.QrCodeScanner), onClick = { scanning = true })
             }
         }
     }
@@ -216,15 +208,16 @@ private fun TvPicker(vm: TvRemoteViewModel, contentPadding: PaddingValues, onBac
 @Composable
 private fun Notice(text: String, isError: Boolean = false, working: Boolean = false, onDismiss: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp).clip(AppShapes.medium)
             .background(if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(14.dp),
+            // The close button's 40dp hit area reaches into the right padding, so its cross sits where it did.
+            .padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = if (onDismiss != null) 4.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (working) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp).also { Spacer(Modifier.width(12.dp)) }
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
             color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface)
-        if (onDismiss != null) Icon(Icons.Rounded.Close, "Dismiss", Modifier.size(20.dp).clickable(onClick = onDismiss))
+        if (onDismiss != null) Icon(ImageVector.vectorResource(AppIcons.Close), "Dismiss", Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onDismiss).padding(10.dp))
     }
 }
 
@@ -234,11 +227,11 @@ private fun TvRow(tv: PairedTv, online: Boolean, onClick: () -> Unit, onForget: 
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Tv, null, Modifier.size(28.dp), tint = if (online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(ImageVector.vectorResource(AppIcons.Tv), null, Modifier.size(28.dp), tint = if (online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.padding(start = 16.dp).weight(1f)) {
             Text(tv.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                if (online) "On this network" else "Not seen yet. Open OpenTune on the TV",
+                if (online) "On this network" else "Not seen yet. Open NepTune on the TV",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -261,11 +254,20 @@ private fun BigButton(label: String, icon: ImageVector, onClick: () -> Unit, mod
 // ---- The remote ----
 
 @Composable
-internal fun RemotePad(tvName: String, now: RemoteMessage.Now?, send: (RemoteMessage) -> Unit, contentPadding: PaddingValues, onLeave: () -> Unit) {
+internal fun RemotePad(
+    tvName: String,
+    now: RemoteMessage.Now?,
+    send: (RemoteMessage) -> Unit,
+    contentPadding: PaddingValues,
+    onLeave: () -> Unit,
+    /** The keyboard for the TV's focused text field; a TV that never says has none open. */
+    keyboard: RemoteKeyboard? = null,
+) {
     val ui by AppSettings.ui.collectAsState()
     val haptics = rememberHaptics()
     var trackpad by rememberSaveable { mutableStateOf(ui.remoteStartOnTrackpad) }
     var typing by remember { mutableStateOf(false) }
+    val field by (keyboard?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(RemoteKeyboard.State()) }).collectAsState()
     var options by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
@@ -273,7 +275,8 @@ internal fun RemotePad(tvName: String, now: RemoteMessage.Now?, send: (RemoteMes
 
     // The cursor is there for the trackpad, and out of the way for the buttons.
     LaunchedEffect(trackpad) { send(RemoteMessage.Cursor(trackpad)); AppSettings.updateUi { it.copy(remoteStartOnTrackpad = trackpad) } }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    // On the pad, for the volume keys; back there once the TV's keyboard closes.
+    LaunchedEffect(field.open) { if (!field.open) runCatching { focus.requestFocus() } }
 
     if (typing) TypeToTv(onSend = { text -> send(RemoteMessage.Text(text)); typing = false }, onDismiss = { typing = false })
     if (options) RemoteOptions(onDismiss = { options = false })
@@ -294,11 +297,13 @@ internal fun RemotePad(tvName: String, now: RemoteMessage.Now?, send: (RemoteMes
         PageHeader(
             tvName, onBack = onLeave,
             actions = {
-                Icon(Icons.Rounded.HelpOutline, "Gestures", Modifier.size(44.dp).clip(CircleShape).clickable { help = true }.padding(10.dp))
-                Icon(Icons.Rounded.Tune, "Remote settings", Modifier.size(44.dp).clip(CircleShape).clickable { options = true }.padding(10.dp))
+                Icon(ImageVector.vectorResource(AppIcons.HelpOutline), "Gestures", Modifier.size(44.dp).clip(CircleShape).clickable { help = true }.padding(10.dp))
+                Icon(ImageVector.vectorResource(AppIcons.Tune), "Remote settings", Modifier.size(44.dp).clip(CircleShape).clickable { options = true }.padding(10.dp))
             },
         )
         NowStrip(now)
+        // The TV's search field has the focus: its text, here, with the keyboard up.
+        if (keyboard != null && field.open) LiveTyping(field, onType = keyboard::type, onSubmit = keyboard::submit, onDismiss = keyboard::dismiss)
         ModeSwitch(trackpad, onChange = { trackpad = it; haptics.tick() })
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
             if (trackpad) {
@@ -311,7 +316,8 @@ internal fun RemotePad(tvName: String, now: RemoteMessage.Now?, send: (RemoteMes
                 })
             } else ButtonPad(send, haptics = { haptics.tick() })
         }
-        BottomBar(send, playing = now?.playing == true, onKeyboard = { typing = true }, tick = { haptics.tick() })
+        // Into the TV's focused field when it has one; else the older way, a search typed whole.
+        BottomBar(send, playing = now?.playing == true, onKeyboard = { if (keyboard?.open() != true) typing = true }, tick = { haptics.tick() })
     }
 }
 
@@ -319,13 +325,15 @@ internal fun RemotePad(tvName: String, now: RemoteMessage.Now?, send: (RemoteMes
 private fun NowStrip(now: RemoteMessage.Now?) {
     val received = remember(now) { SystemClock.elapsedRealtime() }
     var tick by remember { mutableLongStateOf(received) }
-    LaunchedEffect(now?.playing) { while (now?.playing == true) { tick = SystemClock.elapsedRealtime(); delay(250) } }
+    LaunchedEffect(now?.playing) {
+        while (now?.playing == true) { com.opentune.playback.AppOnScreen.awaitShown(); tick = SystemClock.elapsedRealtime(); delay(250) }
+    }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(AppShapes.medium)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(now?.artworkUrl, Modifier.size(44.dp), RoundedCornerShape(8.dp))
+        Artwork(now?.artworkUrl, Modifier.size(44.dp), AppShapes.extraSmall)
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Text(now?.title ?: "Nothing playing", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(now?.artist.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -372,9 +380,9 @@ private fun Trackpad(send: (RemoteMessage) -> Unit, config: TrackpadConfig, hapt
     // Where each finger is, drawn as a soft dot, so the pad answers the touch.
     val fingers = remember { mutableStateListOf<Offset>() }
     Box(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(32.dp))
+        Modifier.fillMaxSize().clip(AppShapes.extraLarge)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(32.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, AppShapes.extraLarge)
             .semantics { contentDescription = "Trackpad" }
             .pointerInput(engine) {
                 awaitEachGesture {
@@ -431,10 +439,10 @@ private fun ButtonPad(send: (RemoteMessage) -> Unit, haptics: () -> Unit) {
             onKey = { k, repeat -> if (!repeat) haptics(); key(k, repeat) },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            PadButton(Icons.Rounded.SkipPrevious, "Previous") { haptics(); key(RemoteKey.PREVIOUS) }
-            PadButton(Icons.Rounded.FastRewind, "Back 10 seconds", repeating = { r -> key(RemoteKey.REWIND, r) }) { }
-            PadButton(Icons.Rounded.FastForward, "Forward 10 seconds", repeating = { r -> key(RemoteKey.FORWARD, r) }) { }
-            PadButton(Icons.Rounded.SkipNext, "Next") { haptics(); key(RemoteKey.NEXT) }
+            PadButton(ImageVector.vectorResource(AppIcons.SkipPrevious), "Previous") { haptics(); key(RemoteKey.PREVIOUS) }
+            PadButton(ImageVector.vectorResource(AppIcons.FastRewind), "Back 10 seconds", repeating = { r -> key(RemoteKey.REWIND, r) }) { }
+            PadButton(ImageVector.vectorResource(AppIcons.FastForward), "Forward 10 seconds", repeating = { r -> key(RemoteKey.FORWARD, r) }) { }
+            PadButton(ImageVector.vectorResource(AppIcons.SkipNext), "Next") { haptics(); key(RemoteKey.NEXT) }
         }
     }
 }
@@ -443,10 +451,10 @@ private fun ButtonPad(send: (RemoteMessage) -> Unit, haptics: () -> Unit) {
 private fun DPad(onKey: (RemoteKey, Boolean) -> Unit) {
     val ring = MaterialTheme.colorScheme.surfaceContainerHigh
     Box(Modifier.size(248.dp).clip(CircleShape).background(ring), contentAlignment = Alignment.Center) {
-        PadButton(Icons.Rounded.KeyboardArrowUp, "Up", Modifier.align(Alignment.TopCenter).padding(top = 8.dp), plain = true, repeating = { r -> onKey(RemoteKey.UP, r) }) {}
-        PadButton(Icons.Rounded.KeyboardArrowDown, "Down", Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), plain = true, repeating = { r -> onKey(RemoteKey.DOWN, r) }) {}
-        PadButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Left", Modifier.align(Alignment.CenterStart).padding(start = 8.dp), plain = true, repeating = { r -> onKey(RemoteKey.LEFT, r) }) {}
-        PadButton(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Right", Modifier.align(Alignment.CenterEnd).padding(end = 8.dp), plain = true, repeating = { r -> onKey(RemoteKey.RIGHT, r) }) {}
+        PadButton(ImageVector.vectorResource(AppIcons.KeyboardArrowUp), "Up", Modifier.align(Alignment.TopCenter).padding(top = 8.dp), plain = true, repeating = { r -> onKey(RemoteKey.UP, r) }) {}
+        PadButton(ImageVector.vectorResource(AppIcons.KeyboardArrowDown), "Down", Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), plain = true, repeating = { r -> onKey(RemoteKey.DOWN, r) }) {}
+        PadButton(ImageVector.vectorResource(AppIcons.KeyboardArrowLeft), "Left", Modifier.align(Alignment.CenterStart).padding(start = 8.dp), plain = true, repeating = { r -> onKey(RemoteKey.LEFT, r) }) {}
+        PadButton(ImageVector.vectorResource(AppIcons.KeyboardArrowRight), "Right", Modifier.align(Alignment.CenterEnd).padding(end = 8.dp), plain = true, repeating = { r -> onKey(RemoteKey.RIGHT, r) }) {}
         Box(
             Modifier.size(92.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable { onKey(RemoteKey.OK, false) }
                 .semantics { contentDescription = "OK" },
@@ -501,13 +509,13 @@ private fun BottomBar(send: (RemoteMessage) -> Unit, playing: Boolean, onKeyboar
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
     ) {
-        PadButton(Icons.AutoMirrored.Rounded.ArrowBack, "TV back", size = 50.dp) { key(RemoteKey.BACK) }
-        PadButton(Icons.Rounded.Home, "TV home", size = 50.dp) { key(RemoteKey.HOME) }
-        PadButton(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play", size = 50.dp) { key(RemoteKey.PLAY_PAUSE) }
-        PadButton(Icons.Rounded.VolumeDown, "Volume down", size = 50.dp, repeating = { r -> send(RemoteMessage.Key(RemoteKey.VOLUME_DOWN, r)) }) {}
-        PadButton(Icons.Rounded.VolumeUp, "Volume up", size = 50.dp, repeating = { r -> send(RemoteMessage.Key(RemoteKey.VOLUME_UP, r)) }) {}
-        PadButton(Icons.Rounded.VolumeOff, "Mute", size = 50.dp) { key(RemoteKey.MUTE) }
-        PadButton(Icons.Rounded.Keyboard, "Type", size = 50.dp) { tick(); onKeyboard() }
+        PadButton(ImageVector.vectorResource(AppIcons.ArrowBack), "TV back", size = 50.dp) { key(RemoteKey.BACK) }
+        PadButton(ImageVector.vectorResource(AppIcons.Home), "TV home", size = 50.dp) { key(RemoteKey.HOME) }
+        PadButton(if (playing) ImageVector.vectorResource(AppIcons.Pause) else ImageVector.vectorResource(AppIcons.PlayArrow), if (playing) "Pause" else "Play", size = 50.dp) { key(RemoteKey.PLAY_PAUSE) }
+        PadButton(ImageVector.vectorResource(AppIcons.VolumeDown), "Volume down", size = 50.dp, repeating = { r -> send(RemoteMessage.Key(RemoteKey.VOLUME_DOWN, r)) }) {}
+        PadButton(ImageVector.vectorResource(AppIcons.VolumeUp), "Volume up", size = 50.dp, repeating = { r -> send(RemoteMessage.Key(RemoteKey.VOLUME_UP, r)) }) {}
+        PadButton(ImageVector.vectorResource(AppIcons.VolumeOff), "Mute", size = 50.dp) { key(RemoteKey.MUTE) }
+        PadButton(ImageVector.vectorResource(AppIcons.Keyboard), "Type", size = 50.dp) { tick(); onKeyboard() }
     }
 }
 
@@ -528,6 +536,37 @@ internal fun TypeToTv(onSend: (String) -> Unit, onDismiss: () -> Unit) {
         confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = { onSend(text.trim()) }) { Text("Search") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/**
+ * Typing into the TV's focused field as it's typed, at the top of the remote: opens with what
+ * the field holds and the phone's keyboard up, ready; Enter (or Search) runs it on the TV.
+ */
+@Composable
+internal fun LiveTyping(state: RemoteKeyboard.State, onType: (String) -> Unit, onSubmit: () -> Unit, onDismiss: () -> Unit) {
+    var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(state.text, androidx.compose.ui.text.TextRange(state.text.length))) }
+    // Typed on the TV meanwhile: shown here, the cursor at its end.
+    if (state.text != value.text) value = androidx.compose.ui.text.input.TextFieldValue(state.text, androidx.compose.ui.text.TextRange(state.text.length))
+    val focus = remember { FocusRequester() }
+    val ime = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() }; ime?.show() }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(AppShapes.large)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value, { v -> value = v; onType(v.text) },
+            singleLine = true,
+            label = { Text("Typing on the TV") },
+            placeholder = { Text(state.hint ?: "A song, album or artist") },
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSubmit() }, onDone = { onSubmit() }, onGo = { onSubmit() }),
+            modifier = Modifier.weight(1f).focusRequester(focus),
+        )
+        TextButton(onClick = onSubmit) { Text("Search") }
+        Icon(ImageVector.vectorResource(AppIcons.Close), "Close the keyboard", Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onDismiss).padding(8.dp))
+    }
 }
 
 @Composable

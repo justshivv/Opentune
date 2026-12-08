@@ -108,6 +108,51 @@ class Haptics internal constructor(private val view: View, private val strength:
         return c.compose()
     }
 
+    /**
+     * The feels a story page plays as it shows things, from lightest to heaviest: a soft
+     * tap as a page comes in, a tick as a row or a count moves on, a click as a number
+     * lands, a scatter of specks, a quick rise into a click (a card turning over), a low
+     * rumble that builds (a wall of covers coming in), and a deep thud (a reveal).
+     */
+    enum class Cue { SOFT, TICK, CLICK, SPARKLE, RISE, RUMBLE, THUD }
+
+    fun cue(c: Cue) {
+        val s = strength().coerceIn(0f, 1f)
+        if (s <= 0f || !systemFeedbackOn(view.context)) return
+        val v = vibrator ?: return play(if (c <= Cue.TICK) Kind.TICK else Kind.PRESS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            cueComposition(v, c, s)?.let { v.vibrate(it); return }
+        }
+        if (v.hasAmplitudeControl()) {
+            val (timings, levels) = cueWaveform(c, s)
+            v.vibrate(VibrationEffect.createWaveform(timings, levels, -1))
+        } else {
+            play(if (c <= Cue.TICK) Kind.TICK else Kind.PRESS)
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+    private fun cueComposition(v: Vibrator, c: Cue, s: Float): VibrationEffect? {
+        val tick = VibrationEffect.Composition.PRIMITIVE_TICK
+        val low = VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+        val click = VibrationEffect.Composition.PRIMITIVE_CLICK
+        val steps: List<Triple<Int, Float, Int>> = when (c) {
+            Cue.SOFT -> listOf(Triple(low, 0.55f, 0))
+            Cue.TICK -> listOf(Triple(tick, 0.5f, 0))
+            Cue.CLICK -> listOf(Triple(click, 0.85f, 0), Triple(low, 0.5f, 0))
+            // Specks flung out: a quick fading run of ticks.
+            Cue.SPARKLE -> listOf(Triple(tick, 0.75f, 0), Triple(tick, 0.55f, 35), Triple(tick, 0.4f, 35), Triple(tick, 0.25f, 35))
+            Cue.RISE -> listOf(Triple(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.6f, 0), Triple(click, 1f, 0))
+            // Low taps, closer and stronger, as the wall slides in.
+            Cue.RUMBLE -> listOf(0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f).mapIndexed { i, a -> Triple(low, a, if (i == 0) 0 else 70) }
+            Cue.THUD -> listOf(Triple(VibrationEffect.Composition.PRIMITIVE_THUD, 1f, 0), Triple(low, 0.7f, 60))
+        }
+        if (!v.areAllPrimitivesSupported(*steps.map { it.first }.distinct().toIntArray())) return null
+        val comp = VibrationEffect.startComposition()
+        steps.forEach { (prim, scale, delay) -> comp.addPrimitive(prim, (scale * (0.45f + 0.55f * s)).coerceIn(0f, 1f), delay) }
+        return comp.compose()
+    }
+
     internal fun play(kind: Kind) {
         val s = strength().coerceIn(0f, 1f)
         if (s <= 0f || !systemFeedbackOn(view.context)) return
@@ -165,6 +210,20 @@ class Haptics internal constructor(private val view: View, private val strength:
                 Pattern.PAUSE -> longArrayOf(0, 45, 25, 25) to intArrayOf(0, 255, a(0.6f), a(0.25f))
                 Pattern.NEXT -> longArrayOf(0, 20, 30, 35, 14) to intArrayOf(0, a(0.6f), 255, 0, a(0.7f))
                 Pattern.PREVIOUS -> longArrayOf(0, 30, 20, 20, 35, 12) to intArrayOf(0, 255, a(0.6f), a(0.3f), 0, a(0.6f))
+            }
+        }
+
+        /** The story's feels as on/off pulses, for phones without primitives. */
+        internal fun cueWaveform(c: Cue, s: Float): Pair<LongArray, IntArray> {
+            fun a(f: Float) = (f * (110 + 145 * s)).toInt().coerceIn(1, 255)
+            return when (c) {
+                Cue.SOFT -> longArrayOf(0, 12) to intArrayOf(0, a(0.4f))
+                Cue.TICK -> longArrayOf(0, 10) to intArrayOf(0, a(0.55f))
+                Cue.CLICK -> longArrayOf(0, 22) to intArrayOf(0, a(0.9f))
+                Cue.SPARKLE -> longArrayOf(0, 10, 28, 10, 28, 10) to intArrayOf(0, a(0.8f), 0, a(0.55f), 0, a(0.35f))
+                Cue.RISE -> longArrayOf(0, 25, 25, 18) to intArrayOf(0, a(0.25f), a(0.5f), 255)
+                Cue.RUMBLE -> longArrayOf(0, 60, 60, 60, 60, 60, 60) to intArrayOf(0, a(0.2f), a(0.3f), a(0.4f), a(0.5f), a(0.6f), a(0.7f))
+                Cue.THUD -> longArrayOf(0, 45, 30) to intArrayOf(0, 255, a(0.4f))
             }
         }
 

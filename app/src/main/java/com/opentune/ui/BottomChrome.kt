@@ -1,5 +1,6 @@
 package com.opentune.ui
 
+import com.opentune.ui.components.tipAnchor
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.Crossfade
@@ -7,10 +8,17 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.layout
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -30,6 +38,8 @@ import androidx.compose.runtime.collectAsState
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.GlassStyle
 import com.opentune.ui.components.LocalBackdrop
+import com.opentune.ui.components.lensSource
+import com.opentune.ui.components.raisedLens
 import com.opentune.ui.components.liquidGlassOn
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -57,8 +67,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
 import com.opentune.ui.theme.Icon
 import androidx.compose.material3.MaterialTheme
 import com.opentune.ui.theme.Text
@@ -95,6 +103,8 @@ import androidx.compose.foundation.layout.sizeIn
 import com.opentune.data.settings.DockLens
 import com.opentune.data.settings.DockMotion
 import com.opentune.ui.components.glass
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /** Room the chrome takes when shown, for content padding. */
 val CHROME_TAB_HEIGHT = 64.dp
@@ -123,6 +133,14 @@ private const val SINK_GONE = 0.7f
 internal val DOCK_SHAPE = RoundedCornerShape(32.dp)
 internal val LENS_SHAPE = RoundedCornerShape(26.dp)
 internal val DOCK_INSET = 6.dp
+
+/**
+ * The open dock's width in a chrome [width] wide: all of it but Search and the gap before it.
+ * Never less than its two insets, so a window narrower than the dock and Search together (a
+ * zero-width measure as the phone unlocks) can't give the tabs a negative width, which the
+ * layout refuses by throwing, taking the app and the music with it.
+ */
+internal fun dockWidth(width: Dp): Dp = maxOf(DOCK_INSET * 2, width - CHROME_TAB_HEIGHT - SEARCH_GAP)
 
 /**
  * Tucks the dock away while content scrolls down and brings it back when it
@@ -218,9 +236,22 @@ fun BottomChrome(
     mini: (@Composable (inline: Boolean, modifier: Modifier) -> Unit)?,
     modifier: Modifier = Modifier,
     motion: DockMotion = DockMotion.MINIMIZE,
+    dockAway: Boolean = false,
     lens: DockLens = DockLens.STRETCH,
     reduceMotion: Boolean = false,
 ) {
+    // On destination pages the dock and Search slide away past the
+    // screen's edge and the mini player has the bottom to itself. [away]
+    // runs 0 (the chrome as usual) to 1 (away), and every piece reads
+    // it, so nothing is ever clipped: each piece travels whole, shadow
+    // and all, the dock far enough to clear the edge — its own height,
+    // the room under the chrome, and its shadow's reach.
+    val awayProgress = animateFloatAsState(
+        if (dockAway) 1f else 0f,
+        if (reduceMotion) androidx.compose.animation.core.snap() else tween(420, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)),
+        label = "dockAway",
+    )
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val c = ChromeContent(
         tabs,
         selected,
@@ -230,7 +261,9 @@ fun BottomChrome(
         onSearch,
         onSearchLongPress,
         mini,
-        if (reduceMotion) DockLens.GLIDE else lens
+        if (reduceMotion) DockLens.GLIDE else lens,
+        { awayProgress.value },
+        CHROME_TAB_HEIGHT + navBottom + 32.dp,
     )
     val chrome: @Composable (Boolean, () -> Float, Modifier) -> Unit = { folded, progress, m ->
         when (motion) {
@@ -272,6 +305,10 @@ private class ChromeContent(
     val onSearchLongPress: () -> Unit,
     val mini: (@Composable (inline: Boolean, modifier: Modifier) -> Unit)?,
     val lens: DockLens,
+    /** How far the dock and Search have slid away, 0 to 1; see [BottomChrome]. */
+    val away: () -> Float,
+    /** How far the dock and Search travel to clear the screen's edge. */
+    val drop: Dp,
 )
 
 /** The spring each [DockMotion] runs on, from open to folded and back. */
@@ -302,9 +339,9 @@ private fun ramp(from: Float, to: Float, t: Float): Float {
 }
 
 /** The chrome's height at a given moment. Everything in it is placed from the bottom edge, which stays put. */
-private fun Modifier.chromeHeight(progress: () -> Float, open: Dp, folded: Dp): Modifier =
+private fun Modifier.chromeHeight(progress: () -> Float, open: Dp, folded: Dp, away: () -> Float = { 0f }, awayHeight: Dp = 0.dp): Modifier =
     this.layout { measurable, constraints ->
-        val h = lerp(open, folded, progress()).roundToPx().coerceAtLeast(0)
+        val h = lerp(lerp(open, folded, progress()), awayHeight, away()).roundToPx().coerceAtLeast(0)
         val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
         layout(placeable.width, h) { placeable.place(0, 0) }
     }
@@ -315,15 +352,21 @@ private fun Modifier.placed(
     x: (Float) -> Dp,
     bottom: (Float) -> Dp,
     w: (Float) -> Dp,
-    h: (Float) -> Dp
+    h: (Float) -> Dp,
+    away: () -> Float = { 0f },
+    awayDrop: Dp = 0.dp
 ): Modifier =
     this.layout { measurable, constraints ->
         val t = progress()
         val pw = w(t).roundToPx().coerceAtLeast(0)
         val ph = h(t).roundToPx().coerceAtLeast(0)
         val placeable = measurable.measure(Constraints.fixed(pw, ph))
+        // Slid away, a piece travels [awayDrop] further down, whole: the
+        // dock and Search go past the screen's edge, the mini player only
+        // as far as the bottom they leave it.
+        val b = bottom(t) - awayDrop * away()
         layout(constraints.maxWidth, constraints.maxHeight) {
-            placeable.place(x(t).roundToPx(), constraints.maxHeight - bottom(t).roundToPx() - ph)
+            placeable.place(x(t).roundToPx(), constraints.maxHeight - b.roundToPx() - ph)
         }
     }
 
@@ -347,12 +390,12 @@ private fun MinimizeChrome(
         .fillMaxWidth()
         .padding(horizontal = 12.dp)) {
         val width = maxWidth
-        val fullDock = width - CHROME_TAB_HEIGHT - SEARCH_GAP
+        val fullDock = dockWidth(width)
         val openHeight =
             if (c.mini != null) CHROME_MINI_HEIGHT + CARD_GAP + CHROME_TAB_HEIGHT else CHROME_TAB_HEIGHT
         Box(Modifier
             .fillMaxWidth()
-            .chromeHeight(progress, openHeight, MINI_ROW)) {
+            .chromeHeight(progress, openHeight, MINI_ROW, c.away, openHeight - CHROME_TAB_HEIGHT - CARD_GAP)) {
             val row = { t: Float -> lerp(CHROME_TAB_HEIGHT, MINI_ROW, t) }
             c.mini?.invoke(
                 false,
@@ -362,6 +405,8 @@ private fun MinimizeChrome(
                     bottom = { t -> lerp(CHROME_TAB_HEIGHT + CARD_GAP, 0.dp, t) },
                     w = { t -> lerp(width, width - (MINI_ROW + SEARCH_GAP) * 2, t) },
                     h = { t -> lerp(CHROME_MINI_HEIGHT, MINI_ROW, t) },
+                    away = c.away,
+                    awayDrop = CHROME_TAB_HEIGHT + CARD_GAP,
                 ),
             )
             // The dock, contracting to the left into a circle.
@@ -372,7 +417,9 @@ private fun MinimizeChrome(
                     x = { 0.dp },
                     bottom = { 0.dp },
                     w = { t -> lerp(fullDock, MINI_ROW, t) },
-                    h = row
+                    h = row,
+                    away = c.away,
+                    awayDrop = c.drop
                 ),
             )
             SearchOrb(
@@ -382,7 +429,9 @@ private fun MinimizeChrome(
                     x = { t -> width - row(t) },
                     bottom = { 0.dp },
                     w = row,
-                    h = row
+                    h = row,
+                    away = c.away,
+                    awayDrop = c.drop
                 ),
                 onClick = {
                     if (!c.searchSelected) haptics.tick()
@@ -419,7 +468,7 @@ private fun CapsuleChrome(
         .fillMaxWidth()
         .padding(horizontal = 12.dp)) {
         val width = maxWidth
-        val fullDock = width - CHROME_TAB_HEIGHT - SEARCH_GAP
+        val fullDock = dockWidth(width)
         val openHeight =
             if (c.mini != null) CHROME_MINI_HEIGHT + CARD_GAP + CHROME_TAB_HEIGHT else CHROME_TAB_HEIGHT
         val left = (width - CAPSULE_WIDTH) / 2
@@ -430,7 +479,7 @@ private fun CapsuleChrome(
         val mini = c.mini
         Box(Modifier
             .fillMaxWidth()
-            .chromeHeight(progress, openHeight, MINI_ROW)) {
+            .chromeHeight(progress, openHeight, MINI_ROW, c.away, openHeight - CHROME_TAB_HEIGHT - CARD_GAP)) {
             val onSearch = {
                 if (!c.searchSelected) haptics.tick()
                 c.onSearch()
@@ -446,7 +495,9 @@ private fun CapsuleChrome(
                                 x = { 0.dp },
                                 bottom = row,
                                 w = { width },
-                                h = { CHROME_MINI_HEIGHT + CARD_GAP })
+                                h = { CHROME_MINI_HEIGHT + CARD_GAP },
+                                away = c.away,
+                                awayDrop = CHROME_TAB_HEIGHT + CARD_GAP)
                             .clipToBounds(),
                     ) {
                         mini(
@@ -485,6 +536,8 @@ private fun CapsuleChrome(
                                 bottom = { t -> (row(t) - orb(t)) / 2 },
                                 w = orb,
                                 h = orb,
+                                away = c.away,
+                                awayDrop = c.drop,
                             )
                             .graphicsLayer { alpha = 1f - ramp(0f, 0.45f, progress()) },
                         onClick = onSearch,
@@ -500,6 +553,8 @@ private fun CapsuleChrome(
                     bottom = { 0.dp },
                     w = { t -> lerp(fullDock, CAPSULE_WIDTH, t) },
                     h = { t -> lerp(CHROME_TAB_HEIGHT, MINI_ROW, t) },
+                    away = c.away,
+                    awayDrop = c.drop,
                 ),
             )
             if (mini == null) {
@@ -512,7 +567,9 @@ private fun CapsuleChrome(
                         x = { t -> lerp(width - CHROME_TAB_HEIGHT, endX, t) },
                         bottom = { t -> lerp(0.dp, CAPSULE_INSET, t) },
                         w = orb,
-                        h = orb
+                        h = orb,
+                        away = c.away,
+                        awayDrop = c.drop
                     ),
                     onClick = onSearch,
                     onLongPress = { c.onSearchLongPress() },
@@ -526,7 +583,9 @@ private fun CapsuleChrome(
                             x = { endX },
                             bottom = { CAPSULE_INSET },
                             w = { end },
-                            h = { end })
+                            h = { end },
+                            away = c.away,
+                            awayDrop = c.drop)
                         .graphicsLayer {
                             val a = ramp(0.6f, 1f, progress())
                             alpha = a
@@ -568,7 +627,7 @@ private fun SinkChrome(
         val foldedHeight = if (c.mini != null) CHROME_MINI_HEIGHT else MINI_ROW
         Box(Modifier
             .fillMaxWidth()
-            .chromeHeight(progress, openHeight, foldedHeight)) {
+            .chromeHeight(progress, openHeight, foldedHeight, c.away, openHeight - CHROME_TAB_HEIGHT - CARD_GAP)) {
             if (dockShown) {
                 Box(
                     Modifier
@@ -590,7 +649,7 @@ private fun SinkChrome(
                             val scale = 1f - 0.08f * s
                             scaleX = scale
                             scaleY = scale
-                            translationY = 14.dp.toPx() * s
+                            translationY = 14.dp.toPx() * s + c.drop.toPx() * c.away()
                             val r = 18.dp.toPx() * s
                             renderEffect =
                                 if (blur && r >= 0.5f) BlurEffect(r, r, TileMode.Decal) else null
@@ -600,7 +659,7 @@ private fun SinkChrome(
                     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                         DockPill(
                             c,
-                            width - CHROME_TAB_HEIGHT - SEARCH_GAP,
+                            dockWidth(width),
                             inline,
                             { 0f },
                             anchor = MINI_ROW / 2,
@@ -625,7 +684,7 @@ private fun SinkChrome(
                 mini(
                     false,
                     Modifier
-                        .placed(progress, x = { 0.dp }, bottom = { t -> lerp(CHROME_TAB_HEIGHT + CARD_GAP, 0.dp, t) }, w = { width }, h = { CHROME_MINI_HEIGHT })
+                        .placed(progress, x = { 0.dp }, bottom = { t -> lerp(CHROME_TAB_HEIGHT + CARD_GAP, 0.dp, t) }, w = { width }, h = { CHROME_MINI_HEIGHT }, away = c.away, awayDrop = CHROME_TAB_HEIGHT + CARD_GAP)
                         .zIndex(if (com.opentune.ui.components.PlayerMorph.miniDismiss > 0f) -1f else 0f),
                 )
             } else if (buttonShown) {
@@ -669,7 +728,8 @@ private fun DockPill(
     val haptics = com.opentune.ui.components.rememberHaptics()
     val ink = dockInk()
     val pill = RoundedCornerShape(percent = 50)
-    val slot = (full - DOCK_INSET * 2) / c.tabs.size
+    // Never negative, whatever width the dock is given (see dockWidth).
+    val slot = ((full - DOCK_INSET * 2) / maxOf(1, c.tabs.size)).coerceAtLeast(0.dp)
     val shown = c.selected?.takeIf { it in c.tabs.indices }
     // The lens rests where it last was while Search is open, faded out.
     var resting by remember { mutableIntStateOf(shown ?: 0) }
@@ -687,9 +747,54 @@ private fun DockPill(
     var dragCentre by remember { mutableStateOf<Dp?>(null) }
     val currentShown by rememberUpdatedState(shown)
     val currentContent by rememberUpdatedState(c)
+    // Stretch, the default lens: at rest a soft pill behind the open tab; picking another, it lifts
+    // off as a raised Liquid Glass lens bigger than the dock, flies across and lands back into the
+    // pill with a small squash. Jelly and Glide keep their stretching lens; reduced motion glides.
+    // The Material look: a solid bar with the open tab in a filled tonal pill that springs, with
+    // a little bounce, to the tab picked (Material 3 Expressive's navigation bar), not glass.
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val hops = c.lens == DockLens.STRETCH && !expressive
+    val motion = remember { PillMotion(resting.toFloat()) }
+    val scrubbing = dragCentre != null
+    LaunchedEffect(resting, hops, scrubbing) {
+        if (!hops) return@LaunchedEffect
+        if (scrubbing) {
+            // Held and scrubbed: the raised lens rides under the finger.
+            androidx.compose.runtime.snapshotFlow { dragCentre }.collect { centre ->
+                centre?.let { motion.hold(it / slot - 0.5f) }
+            }
+            return@LaunchedEffect
+        }
+        val target = resting.toFloat()
+        if (motion.x == target && motion.settled()) return@LaunchedEffect
+        motion.takeOff()
+        var last = -1L
+        while (true) {
+            val now = withFrameNanos { it }
+            if (last >= 0) motion.step(target, ((now - last) / 1_000_000f).coerceAtMost(PILL_FRAME_MS))
+            last = now
+            if (motion.x == target && motion.settled()) break
+        }
+    }
+    // The soft pill and the raised lens are in the page's own ink, not the accent: a neutral
+    // light over a dark theme, a neutral shade over a light one.
+    val softPill = MaterialTheme.colorScheme.onSurface
+    // The raised lens is real glass where the phone can bend what's behind (Android 13+, blur on,
+    // not Lite): the dock itself is recorded, over the page's own recording, so the tabs it
+    // passes over swell and bend at its rim with a colour fringe.
+    val lensSource = if (hops) com.opentune.ui.components.rememberLensSource() else null
+    // The lens fades where it last was while Search is open.
+    val lensAlpha by animateFloatAsState(
+        if (shown != null) 1f else 0f,
+        tween(260, easing = FastOutSlowInEasing),
+        label = "lensAlpha"
+    )
+    Box(modifier) {
     Box(
-        modifier
-            .dockShadow(pill)
+        Modifier
+            .fillMaxSize()
+            .dockShadow(pill, soft = expressive)
+            .lensSource(lensSource)
             .glass(pill, tint = ink.film ?: MaterialTheme.colorScheme.surfaceContainerHigh)
             .dockHighlight(pill)
             .clip(pill)
@@ -706,9 +811,10 @@ private fun DockPill(
                     // slots so the lens never slides past the dock.
                     fun centreAt(x: Float): Dp {
                         val half = slotPx / 2
+                        // An empty range (no room for the tabs) would throw: it stays at the first.
                         return (x - insetPx).coerceIn(
                             half,
-                            slotPx * currentContent.tabs.size - half
+                            maxOf(half, slotPx * currentContent.tabs.size - half)
                         ).toDp()
                     }
                     awaitEachGesture {
@@ -782,7 +888,7 @@ private fun DockPill(
                 }
             },
     ) {
-        val (left, right) = rememberStretchingLens(dragTarget ?: resting, slot, c.lens, dragCentre)
+        val (left, right) = rememberStretchingLens(dragTarget ?: resting, slot, if (expressive) DockLens.JELLY else c.lens, dragCentre)
         // Held, the lens swells a little, the way iOS's does; let go and it
         // springs back to its natural size.
         val lensScale by animateFloatAsState(
@@ -791,11 +897,6 @@ private fun DockPill(
             label = "lensScale"
         )
 
-        val lensAlpha by animateFloatAsState(
-            if (shown != null) 1f else 0f,
-            tween(260, easing = FastOutSlowInEasing),
-            label = "lensAlpha"
-        )
         Box(
             Modifier
                 .layout { measurable, constraints ->
@@ -811,7 +912,22 @@ private fun DockPill(
                     ) { placeable.place(inset + slide.roundToInt(), inset) }
                 },
         ) {
-            Box(
+            if (hops) Box(
+                Modifier
+                    .offset { IntOffset((motion.x * slot.toPx()).roundToInt(), 0) }
+                    .width(slot)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        val h = motion.hop
+                        // Gone while it's up in the air as the lens; back as it lands, squashing wide and low.
+                        alpha = lensAlpha * (1f - fold()).coerceIn(0f, 1f) * (1f - h.coerceIn(0f, 1f))
+                        scaleX = 1f - 0.10f * h.coerceAtMost(0f)
+                        scaleY = 1f + 0.14f * h.coerceAtMost(0f)
+                    }
+                    .clip(pill)
+                    .background(Brush.verticalGradient(listOf(softPill.copy(alpha = 0.16f), softPill.copy(alpha = 0.07f))))
+                    .border(1.dp, Brush.verticalGradient(listOf(softPill.copy(alpha = 0.28f), softPill.copy(alpha = 0.04f))), pill),
+            ) else Box(
                 Modifier
                     .offset { IntOffset(left().roundToPx(), 0) }
                     .layout { measurable, constraints ->
@@ -826,12 +942,14 @@ private fun DockPill(
                         scaleX = lensScale
                         scaleY = lensScale
                     }
-                    .clip(LENS_SHAPE)
+                    .clip(if (expressive) pill else LENS_SHAPE)
                     .background(Brush.verticalGradient(listOf(ink.lensTop, ink.lensBottom)))
-                    .border(
-                        1.dp,
-                        Brush.verticalGradient(listOf(ink.rimTop, ink.rimBottom)),
-                        LENS_SHAPE
+                    .then(
+                        if (expressive) Modifier else Modifier.border(
+                            1.dp,
+                            Brush.verticalGradient(listOf(ink.rimTop, ink.rimBottom)),
+                            LENS_SHAPE
+                        )
                     ),
             )
             Row(Modifier.fillMaxSize()) {
@@ -870,6 +988,120 @@ private fun DockPill(
             )
         }
     }
+    if (hops) {
+        // The raised lens: a round piece of clear glass, about a tab wide and a little taller than
+        // the dock. It grows out of the soft pill as it lifts, flies to the new tab at full size,
+        // and there shrinks back into the pill as the pill fills in again. Where the phone can bend
+        // what's behind it, the tabs under it swell and bend at its rim with a colour fringe.
+        val dark = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
+        Box(
+            Modifier
+                .matchParentSize()
+                .layout { measurable, constraints ->
+                    val h = constraints.maxHeight
+                    val up = motion.hop.coerceIn(0f, 1f)
+                    val round = maxOf(slot.toPx(), h * LENS_HEIGHT)
+                    val w = androidx.compose.ui.util.lerp(slot.toPx(), round, up)
+                    val lh = androidx.compose.ui.util.lerp(h - DOCK_INSET.toPx() * 2, round, up)
+                    val placeable = measurable.measure(Constraints.fixed(w.roundToInt().coerceAtLeast(0), lh.roundToInt().coerceAtLeast(0)))
+                    layout(constraints.maxWidth, h) {
+                        val slide = (anchor - DOCK_INSET - slot * (resting + 0.5f)).toPx() * fold()
+                        val centre = DOCK_INSET.toPx() + slot.toPx() * (motion.x + 0.5f) + slide
+                        placeable.place((centre - w / 2f).roundToInt(), ((h - lh) / 2f).roundToInt())
+                    }
+                }
+                .graphicsLayer {
+                    // Fully there for most of the hop, fading only in the last moment of landing.
+                    alpha = (motion.hop / 0.3f).coerceIn(0f, 1f) * lensAlpha * (1f - fold()).coerceIn(0f, 1f)
+                }
+                .raisedLens(lensSource, pill, dark)
+                .border(
+                    1.dp,
+                    Brush.linearGradient(
+                        0f to Color.White.copy(alpha = if (dark) 0.55f else 0.85f),
+                        0.5f to Color.White.copy(alpha = if (dark) 0.08f else 0.2f),
+                        1f to Color.White.copy(alpha = if (dark) 0.35f else 0.6f),
+                    ),
+                    pill,
+                ),
+        )
+    }
+    }
+}
+
+/** The longest a frame counts for in the dock pill's motion, in milliseconds. */
+private const val PILL_FRAME_MS = 20f
+
+/** The raised lens's size against the dock's height: a little taller, as BitChord's is. */
+private const val LENS_HEIGHT = 1.18f
+
+/**
+ * The dock pill's hop, stepped by hand so each frame's time can be capped: its place, a spring
+ * toward the open slot (damping 0.9, stiffness 520), and its height, which rises over the
+ * first 90 ms, stays up until the lens is over the new tab, and then falls back on a looser
+ * spring (0.72, 300), dipping once below rest as it lands: the squash. Held under a finger it stays up where the finger is.
+ */
+private class PillMotion(start: Float) {
+    var x by mutableFloatStateOf(start)
+    var hop by mutableFloatStateOf(0f)
+    private var vx = 0f
+    private var vh = 0f
+    /** How far into the rise, in milliseconds; past [RISE_MS] the height is on its spring. */
+    private var lift = RISE_MS
+    /** The height the rise started from: picked again mid-hop, it carries on from where it is. */
+    private var from = 0f
+
+    fun takeOff() {
+        from = hop.coerceAtLeast(0f)
+        lift = 0f
+    }
+
+    /** Up, at [at] (in slots), under a finger. */
+    fun hold(at: Float) {
+        x = at
+        vx = 0f
+        hop = 1f
+        vh = 0f
+        lift = RISE_MS
+    }
+
+    fun settled() = kotlin.math.abs(vx) < 0.001f && kotlin.math.abs(hop) < 0.001f && kotlin.math.abs(vh) < 0.001f && lift >= RISE_MS
+
+    fun step(target: Float, ms: Float) {
+        // Small steps keep the springs steady whatever the frame's length.
+        var left = ms / 1000f
+        while (left > 0f) {
+            val dt = minOf(left, 0.004f)
+            left -= dt
+            vx += (-X_STIFF * (x - target) - X_DAMP * vx) * dt
+            x += vx * dt
+            if (lift < RISE_MS) {
+                lift += dt * 1000f
+                hop = from + (1f - from) * FastOutSlowInEasing.transform((lift / RISE_MS).coerceAtMost(1f))
+                vh = 0f
+            } else if (kotlin.math.abs(x - target) > ARRIVED) {
+                // Still on its way: it stays up, at full size, until it's over the new tab.
+                hop = 1f
+                vh = 0f
+            } else {
+                vh += (-H_STIFF * hop - H_DAMP * vh) * dt
+                hop += vh * dt
+            }
+        }
+        if (kotlin.math.abs(x - target) < 0.001f && kotlin.math.abs(vx) < 0.001f) { x = target; vx = 0f }
+        if (lift >= RISE_MS && kotlin.math.abs(hop) < 0.001f && kotlin.math.abs(vh) < 0.001f) { hop = 0f; vh = 0f }
+    }
+
+    private companion object {
+        const val RISE_MS = 90f
+        /** How close to the new tab, in tabs, the lens is before it starts to land. */
+        const val ARRIVED = 0.12f
+        // Flies across quickly without wobbling about the new place, then lands with a small squash.
+        const val X_STIFF = 520f
+        val X_DAMP = 2f * 0.9f * kotlin.math.sqrt(520f)
+        const val H_STIFF = 300f
+        val H_DAMP = 2f * 0.72f * kotlin.math.sqrt(300f)
+    }
 }
 
 /** One destination: the icon, filled and lifted a little when open, over its name. */
@@ -883,14 +1115,11 @@ internal fun DockItem(
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    val expressive = com.opentune.ui.theme.expressiveLook()
     val scale by animateFloatAsState(
-        when {
-            pressed -> 0.9f
-            selected -> 1.06f
-            else -> 1f
-        },
-        spring(dampingRatio = 0.85f, stiffness = 320f),
+        if (selected) (if (expressive) 1.12f else 1.06f) else 1f,
+        // The Material look's pick bounces, as Expressive's motion does.
+        if (expressive) spring(dampingRatio = 0.45f, stiffness = 420f) else spring(dampingRatio = 0.85f, stiffness = 320f),
         label = "dockScale",
     )
     val ink = dockInk()
@@ -970,6 +1199,12 @@ internal fun SearchOrb(selected: Boolean, modifier: Modifier = Modifier, onLongP
         spring(stiffness = 500f),
         label = "orbFill"
     )
+    // Holding Search listens for the song playing nearby; pointed out once, from the second launch.
+    val recognizeTip = com.opentune.ui.components.rememberTipTarget(
+        com.opentune.data.tips.Tip.RECOGNIZE,
+        "Press and hold Search to find out what's playing around you.",
+        enabled = onLongPress != null,
+    )
     val ink = dockInk()
     val fg by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.onPrimary else ink.search,
@@ -979,8 +1214,9 @@ internal fun SearchOrb(selected: Boolean, modifier: Modifier = Modifier, onLongP
         modifier
             .sizeIn(maxWidth = CHROME_TAB_HEIGHT, maxHeight = CHROME_TAB_HEIGHT)
             .aspectRatio(1f)
+            .tipAnchor(recognizeTip)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .dockShadow(CircleShape)
+            .dockShadow(CircleShape, soft = com.opentune.ui.theme.expressiveLook())
             .glass(CircleShape, tint = ink.film ?: MaterialTheme.colorScheme.surfaceContainerHigh)
             .dockHighlight(CircleShape)
             .padding(DOCK_INSET)
@@ -990,12 +1226,14 @@ internal fun SearchOrb(selected: Boolean, modifier: Modifier = Modifier, onLongP
                 interactionSource = interaction,
                 indication = com.opentune.ui.components.FocusRing(CircleShape),
                 onClick = onClick,
-                onLongClick = onLongPress
+                onLongClick = onLongPress?.let { long ->
+                    { com.opentune.data.tips.Tips.done(com.opentune.data.tips.Tip.RECOGNIZE); long() }
+                }
             )
             .semantics { role = Role.Tab; this.selected = selected },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Rounded.Search, "Search", tint = fg, modifier = Modifier.size(26.dp))
+        Icon(ImageVector.vectorResource(AppIcons.Search), "Search", tint = fg, modifier = Modifier.size(26.dp))
     }
 }
 
@@ -1023,7 +1261,7 @@ private fun TabOrb(
         modifier
             .size(MINI_ROW)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .dockShadow(CircleShape)
+            .dockShadow(CircleShape, soft = com.opentune.ui.theme.expressiveLook())
             .glass(CircleShape, tint = ink.film ?: MaterialTheme.colorScheme.surfaceContainerHigh)
             .dockHighlight(CircleShape)
             .clip(CircleShape)
@@ -1048,6 +1286,8 @@ private fun TabOrb(
 /** A hairline of light along the top edge, fading down, so the glass reads as lit from above. */
 @Composable
 internal fun Modifier.dockHighlight(shape: androidx.compose.ui.graphics.Shape): Modifier {
+    // Solid Material surfaces aren't lit glass: no hairline of light.
+    if (com.opentune.ui.theme.expressiveLook()) return this
     val light =
         Color.White.copy(alpha = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) 0.22f else 0.6f)
     return this.border(
@@ -1073,8 +1313,18 @@ internal class DockInk(
 internal fun dockInk(): DockInk {
     val scheme = MaterialTheme.colorScheme
     val ui by AppSettings.ui.collectAsState()
+    // The Material look: a solid bar, the open tab in the secondary container (Material 3
+    // Expressive's navigation bar), the others in the scheme's muted ink.
+    if (ui.materialLook) return DockInk(
+        on = scheme.onSecondaryContainer, off = scheme.onSurfaceVariant, search = scheme.onSurface,
+        lensTop = scheme.secondaryContainer, lensBottom = scheme.secondaryContainer,
+        rimTop = Color.Transparent, rimBottom = Color.Transparent,
+        film = scheme.surfaceContainerHigh, shade = null,
+    )
+    // The two Liquid Glass styles: the web player's (Liquid Glass) and Apple's frosted one (Frosted).
+    val web = ui.glassStyle == GlassStyle.WEB
     val liquid =
-        LocalBackdrop.current != null && liquidGlassOn() && ui.glassStyle == GlassStyle.LIQUID
+        LocalBackdrop.current != null && liquidGlassOn() && (web || ui.glassStyle == GlassStyle.LIQUID)
     if (!liquid) {
         val a = scheme.primary
         // Over a glass dock with content showing through, the muted inactive tint
@@ -1109,7 +1359,9 @@ internal fun dockInk(): DockInk {
         on = Color.White, off = Color.White.copy(alpha = 0.92f), search = Color.White,
         lensTop = Color.Black.copy(alpha = 0.36f), lensBottom = Color.Black.copy(alpha = 0.28f),
         rimTop = Color.White.copy(alpha = 0.24f), rimBottom = Color.White.copy(alpha = 0.04f),
-        film = Color.Black.copy(alpha = if (dark) 0.14f else 0.28f),
+        // The web player's glass is barely blurred, so what's behind stays sharp under the names:
+        // it takes a dark smoke, under which white reads.
+        film = if (web) com.opentune.ui.components.POSTER_SMOKE.copy(alpha = 0.42f) else Color.Black.copy(alpha = if (dark) 0.14f else 0.28f),
         shade = androidx.compose.ui.graphics.Shadow(
             Color.Black.copy(alpha = 0.35f),
             blurRadius = 6f
@@ -1117,9 +1369,15 @@ internal fun dockInk(): DockInk {
     )
 }
 
-/** A soft drop shadow so the dock floats over the page. */
-internal fun Modifier.dockShadow(shape: androidx.compose.ui.graphics.Shape): Modifier =
-    shadow(
+/** A soft drop shadow so the dock floats over the page; a low, [soft] one for the Material look's solid bar. */
+internal fun Modifier.dockShadow(shape: androidx.compose.ui.graphics.Shape, soft: Boolean = false): Modifier =
+    if (soft) shadow(
+        6.dp,
+        shape,
+        clip = false,
+        ambientColor = Color.Black.copy(alpha = 0.18f),
+        spotColor = Color.Black.copy(alpha = 0.22f)
+    ) else shadow(
         18.dp,
         shape,
         clip = false,

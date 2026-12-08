@@ -230,7 +230,9 @@ Everything OpenTune does, in detail. The short version is in the [README](../REA
   songs come from (played, liked, downloaded or all), how often and how
   lately they were played, liked, downloaded or lossless only, one artist,
   the order and how many. Save as playlist keeps a copy as it is now.
-- **Replay:** top songs, artists and albums from this device's history.
+- **Replay:** top songs, artists and albums from this device's history,
+  plus plays shared by your linked computer (Your devices › Share plays
+  between my devices). The desktop and web player have a Replay page too.
 - **Wrapped:** your listening as a quiet animated story. Each page is a
   flat field of colour with one large shape drifting slowly on it (a low
   sun, a wave, nested arcs, a grid of dots) under a fine film grain, with

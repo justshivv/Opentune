@@ -48,89 +48,108 @@ import androidx.compose.ui.unit.sp
 internal val LocalArtworkSeed = staticCompositionLocalOf<Color?> { null }
 
 /**
- * The desktop's theme: calm neutral greys with white as the accent, as a Mac
- * music app looks, so the covers bring the colour; a light version in light
- * mode, and the chosen typeface. The phone's true-black setting is left to
- * the player here: a whole desktop window of black is harsh on a big screen.
+ * The desktop's theme: calm neutral surfaces (dark and light alike first-class), the accent as
+ * the key colour for what's chosen and playing so the covers bring the rest of the colour, and
+ * the chosen typeface on one type scale (see Tokens.kt). The phone's true-black setting is left to the player here: a whole desktop window
+ * of black is harsh on a big screen.
  */
 @Composable
 fun DesktopTheme(artworkSeed: Color? = null, content: @Composable () -> Unit) {
     val settings by AppSettings.theme.collectAsState()
     val dark = when (settings.mode) { ThemeMode.DARK -> true; ThemeMode.LIGHT -> false; ThemeMode.SYSTEM -> isSystemInDarkTheme() }
-    val scheme = studioScheme(dark)
+    val scheme = studioScheme(dark, Color(settings.seedColor))
     val type = rememberType(settings)
     MaterialTheme(colorScheme = scheme, typography = type, shapes = AppShapes) {
-        CompositionLocalProvider(LocalArtworkSeed provides artworkSeed, content = content)
+        // The keyboard's ring in the accent, readable on light pages as well as dark.
+        CompositionLocalProvider(
+            LocalArtworkSeed provides artworkSeed,
+            com.opentune.ui.components.LocalFocusRingColor provides readableKey(Color(settings.seedColor), dark),
+            // Thin, rounded scroll bars in the theme's ink, a little stronger under the pointer.
+            androidx.compose.foundation.LocalScrollbarStyle provides androidx.compose.foundation.ScrollbarStyle(
+                minimalHeight = 32.dp, thickness = 6.dp, shape = RoundedCornerShape(3.dp), hoverDurationMillis = 160,
+                unhoverColor = scheme.onSurface.copy(alpha = if (dark) 0.2f else 0.18f), hoverColor = scheme.onSurface.copy(alpha = if (dark) 0.4f else 0.36f),
+            ),
+            content = content,
+        )
     }
 }
 
-/** The desktop's own greys, the ones every page and bar is drawn from. */
+/** Colours that keep their meaning in either theme. */
 internal object Studio {
-    val Page = Color(0xFF1E1E20)
-    val Sidebar = Color(0xFF171719)
-    val Raised = Color(0xFF2A2A2D)
-    val Secondary = Color(0xFF8E8E93)
-    val Divider = Color(0xFF2C2C2E)
     val Destructive = Color(0xFFFF453A)
 }
 
-internal fun studioScheme(dark: Boolean): ColorScheme = if (dark) {
-    val page = Studio.Page
+/** [base] leaning [amount] of the way toward [seed], as opentune.css's color-mix does. */
+private fun lean(base: Long, seed: Color, amount: Float): Color = androidx.compose.ui.graphics.lerp(Color(base), seed, amount)
+
+/**
+ * The window's scheme from the accent [seed]: a calm neutral grey in dark (the page #1C1C1E,
+ * the sidebar a step deeper, raised layers a step lighter each) and white pages on a pale grey
+ * in light, leaning only a hair toward the accent so the covers bring the colour. The key
+ * colour is the accent itself, lifted or deepened until it reads as text on the page.
+ */
+internal fun studioScheme(dark: Boolean, seed: Color = Color(0xFFE53935)): ColorScheme = if (dark) {
+    val page = lean(0xFF1C1C1E, seed, 0.012f)
+    val key = readableKey(seed, dark = true)
+    val ink = Color(0xFFF5F5F7)
     darkColorScheme(
-        primary = Color.White,
-        onPrimary = Color.Black,
-        primaryContainer = Color.White.copy(alpha = 0.16f),
-        onPrimaryContainer = Color.White,
-        secondary = Color(0xFFD1D1D6),
-        onSecondary = Color.Black,
-        secondaryContainer = Studio.Raised,
-        onSecondaryContainer = Color.White,
-        tertiary = Color(0xFFD1D1D6),
-        tertiaryContainer = Studio.Raised,
-        onTertiaryContainer = Color.White,
+        primary = key,
+        onPrimary = inkOn(key),
+        primaryContainer = key.copy(alpha = 0.18f),
+        onPrimaryContainer = ink,
+        secondary = Color(0xFFC7C7CC),
+        onSecondary = Color(0xFF1C1C1E),
+        secondaryContainer = lean(0xFF2C2C2E, seed, 0.015f),
+        onSecondaryContainer = ink,
+        tertiary = Color(0xFFC7C7CC),
+        tertiaryContainer = lean(0xFF2C2C2E, seed, 0.015f),
+        onTertiaryContainer = ink,
         background = page,
-        onBackground = Color.White,
+        onBackground = ink,
         surface = page,
-        onSurface = Color.White,
-        surfaceVariant = Studio.Raised,
-        onSurfaceVariant = Studio.Secondary,
-        surfaceContainerLowest = Color(0xFF121214),
-        surfaceContainerLow = Studio.Sidebar,
-        surfaceContainer = Color(0xFF232325),
-        surfaceContainerHigh = Studio.Raised,
-        surfaceContainerHighest = Color(0xFF353538),
-        outline = Color(0xFF48484A),
-        outlineVariant = Studio.Divider,
+        onSurface = ink,
+        surfaceVariant = lean(0xFF2C2C2E, seed, 0.015f),
+        onSurfaceVariant = Color(0xFFA1A1A6),
+        surfaceContainerLowest = lean(0xFF0F0F10, seed, 0.01f),
+        surfaceContainerLow = lean(0xFF161618, seed, 0.012f),
+        surfaceContainer = lean(0xFF232325, seed, 0.012f),
+        surfaceContainerHigh = lean(0xFF2C2C2E, seed, 0.015f),
+        surfaceContainerHighest = lean(0xFF3A3A3C, seed, 0.015f),
+        outline = Color(0xFF545458),
+        outlineVariant = Color(0xFF38383A),
         error = Studio.Destructive,
-        surfaceTint = Color.White,
+        surfaceTint = key,
     )
 } else {
+    val page = Color.White
+    val key = readableKey(seed, dark = false)
+    val ink = Color(0xFF1D1D1F)
     lightColorScheme(
-        primary = Color.Black,
-        onPrimary = Color.White,
-        primaryContainer = Color.Black.copy(alpha = 0.08f),
-        onPrimaryContainer = Color.Black,
-        secondary = Color(0xFF3A3A3C),
-        secondaryContainer = Color(0xFFE5E5EA),
-        onSecondaryContainer = Color.Black,
-        tertiary = Color(0xFF3A3A3C),
-        tertiaryContainer = Color(0xFFE5E5EA),
-        onTertiaryContainer = Color.Black,
-        background = Color(0xFFFAFAFC),
-        onBackground = Color(0xFF1C1C1E),
-        surface = Color(0xFFFAFAFC),
-        onSurface = Color(0xFF1C1C1E),
-        surfaceVariant = Color(0xFFE5E5EA),
+        primary = key,
+        onPrimary = inkOn(key),
+        primaryContainer = key.copy(alpha = 0.12f),
+        onPrimaryContainer = ink,
+        secondary = Color(0xFF48484A),
+        secondaryContainer = lean(0xFFEFEFF1, seed, 0.01f),
+        onSecondaryContainer = ink,
+        tertiary = Color(0xFF48484A),
+        tertiaryContainer = lean(0xFFEFEFF1, seed, 0.01f),
+        onTertiaryContainer = ink,
+        background = page,
+        onBackground = ink,
+        surface = page,
+        onSurface = ink,
+        surfaceVariant = lean(0xFFEFEFF1, seed, 0.01f),
         onSurfaceVariant = Color(0xFF6E6E73),
         surfaceContainerLowest = Color.White,
-        surfaceContainerLow = Color(0xFFF0F0F3),
-        surfaceContainer = Color(0xFFEBEBEF),
-        surfaceContainerHigh = Color(0xFFE5E5EA),
-        surfaceContainerHighest = Color(0xFFDCDCE0),
-        outline = Color(0xFFC7C7CC),
-        outlineVariant = Color(0xFFE0E0E5),
-        error = Color(0xFFFF3B30),
-        surfaceTint = Color.Black,
+        surfaceContainerLow = lean(0xFFF4F4F6, seed, 0.01f),
+        surfaceContainer = lean(0xFFEFEFF1, seed, 0.01f),
+        surfaceContainerHigh = lean(0xFFE8E8EB, seed, 0.01f),
+        surfaceContainerHighest = lean(0xFFDEDEE2, seed, 0.01f),
+        outline = Color(0xFFC6C6C8),
+        outlineVariant = Color(0xFFE5E5EA),
+        error = Color(0xFFD70015),
+        surfaceTint = key,
     )
 }
 
@@ -159,12 +178,15 @@ internal fun PlayerTheme(seed: Color?, content: @Composable () -> Unit) {
 @Composable
 private fun rememberType(settings: com.opentune.data.settings.ThemeSettings): Typography {
     val family = when (settings.font) {
-        AppFont.OUTFIT -> Outfit
         AppFont.SERIF -> FontFamily.Serif
         AppFont.MONO -> FontFamily.Monospace
-        else -> FontFamily.SansSerif
+        // NepTune's own typeface, the default here (the default choice, SYSTEM, and OUTFIT alike):
+        // the system's sans (DejaVu on Linux, Segoe on Windows) looked unlike the rest of NepTune.
+        else -> Outfit
     }
-    return remember(family, settings.textWeight) { readableType(family, settings.textWeight.minimum) }
+    // The weight floor a little lighter than the phone's for Medium: Outfit at 500 reads heavy at a desktop's sizes.
+    val floor = when (settings.textWeight) { com.opentune.data.settings.TextWeight.REGULAR -> 400; com.opentune.data.settings.TextWeight.MEDIUM -> 450; else -> 600 }
+    return remember(family, settings.textWeight) { readableType(family, floor) }
 }
 
 /** As on the phone: true black, with greys that don't lean toward the accent. */
@@ -250,7 +272,8 @@ private val outfitData: ByteArray by lazy {
 /** Outfit, OpenTune's typeface (SIL Open Font License; see third_party/outfit), one variable file. */
 private val Outfit: FontFamily by lazy {
     FontFamily(
-        listOf(400, 500, 600, 700, 800).map { w ->
+        // Every 50 from 300 to 800, so the scale's in-between weights (450, 650) are drawn as asked.
+        (300..800 step 50).map { w ->
             Font("Outfit-$w", outfitData, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
         },
     )
@@ -258,44 +281,44 @@ private val Outfit: FontFamily by lazy {
 
 private val base = Typography()
 
-private fun TextStyle.outfit(weight: FontWeight? = null, spacing: Float? = null) =
-    copy(fontFamily = Outfit, fontWeight = weight ?: fontWeight, letterSpacing = spacing?.sp ?: letterSpacing)
-
-private val Type: Typography by lazy {
+/** Material's names, set to the desktop's one scale (Tokens.kt's Type) for the places that still ask Material. */
+private val BaseType: Typography by lazy {
+    fun step(size: Int, line: Int, weight: Int, tracking: Float = 0f) =
+        base.bodyMedium.copy(fontFamily = Outfit, fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight(weight), letterSpacing = (tracking * size).sp)
     Typography(
-        displayLarge = base.displayLarge.outfit(FontWeight.Bold, -1.2f),
-        displayMedium = base.displayMedium.outfit(FontWeight.Bold, -1f),
-        displaySmall = base.displaySmall.outfit(FontWeight.Bold, -0.6f),
-        headlineLarge = base.headlineLarge.outfit(FontWeight.Bold, -0.4f),
-        headlineMedium = base.headlineMedium.outfit(FontWeight.SemiBold, -0.3f),
-        headlineSmall = base.headlineSmall.outfit(FontWeight.SemiBold, -0.2f),
-        titleLarge = base.titleLarge.outfit(FontWeight.SemiBold, -0.1f),
-        titleMedium = base.titleMedium.outfit(FontWeight.Medium),
-        titleSmall = base.titleSmall.outfit(FontWeight.Medium),
-        bodyLarge = base.bodyLarge.outfit(),
-        bodyMedium = base.bodyMedium.outfit(),
-        bodySmall = base.bodySmall.outfit(),
-        labelLarge = base.labelLarge.outfit(FontWeight.Medium),
-        labelMedium = base.labelMedium.outfit(FontWeight.Medium),
-        labelSmall = base.labelSmall.outfit(FontWeight.Medium),
+        displayLarge = step(40, 46, 650, -0.026f),
+        displayMedium = step(34, 40, 650, -0.024f),
+        displaySmall = step(30, 36, 650, -0.022f),
+        headlineLarge = step(28, 34, 650, -0.02f),
+        headlineMedium = step(24, 30, 650, -0.016f),
+        headlineSmall = step(20, 26, 600, -0.012f),
+        titleLarge = step(17, 22, 600, -0.006f),
+        titleMedium = step(15, 20, 500),
+        titleSmall = step(14, 19, 600),
+        bodyLarge = step(15, 21, 400),
+        bodyMedium = step(14, 20, 400),
+        bodySmall = step(13, 18, 400),
+        labelLarge = step(14, 18, 500),
+        labelMedium = step(12, 16, 500),
+        labelSmall = step(11, 14, 500, 0.01f),
     )
 }
 
 private val AppShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(14.dp),
+    extraLarge = RoundedCornerShape(20.dp),
 )
 
 private fun readableType(family: FontFamily, minimum: Int): Typography {
     fun TextStyle.readable() = copy(fontFamily = family, fontWeight = FontWeight(maxOf(fontWeight?.weight ?: 400, minimum)))
     return Typography(
-        displayLarge = Type.displayLarge.readable(), displayMedium = Type.displayMedium.readable(), displaySmall = Type.displaySmall.readable(),
-        headlineLarge = Type.headlineLarge.readable(), headlineMedium = Type.headlineMedium.readable(), headlineSmall = Type.headlineSmall.readable(),
-        titleLarge = Type.titleLarge.readable(), titleMedium = Type.titleMedium.readable(), titleSmall = Type.titleSmall.readable(),
-        bodyLarge = Type.bodyLarge.readable(), bodyMedium = Type.bodyMedium.readable(), bodySmall = Type.bodySmall.readable(),
-        labelLarge = Type.labelLarge.readable(), labelMedium = Type.labelMedium.readable(), labelSmall = Type.labelSmall.readable(),
+        displayLarge = BaseType.displayLarge.readable(), displayMedium = BaseType.displayMedium.readable(), displaySmall = BaseType.displaySmall.readable(),
+        headlineLarge = BaseType.headlineLarge.readable(), headlineMedium = BaseType.headlineMedium.readable(), headlineSmall = BaseType.headlineSmall.readable(),
+        titleLarge = BaseType.titleLarge.readable(), titleMedium = BaseType.titleMedium.readable(), titleSmall = BaseType.titleSmall.readable(),
+        bodyLarge = BaseType.bodyLarge.readable(), bodyMedium = BaseType.bodyMedium.readable(), bodySmall = BaseType.bodySmall.readable(),
+        labelLarge = BaseType.labelLarge.readable(), labelMedium = BaseType.labelMedium.readable(), labelSmall = BaseType.labelSmall.readable(),
     )
 }

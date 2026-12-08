@@ -271,12 +271,11 @@ private const val GLIDE_MAX_MS = 2_000.0
 private const val LOST_MS = 3_000.0
 
 /**
- * [raw] (the player's position) as a smooth, steered clock for the lyrics. The
- * position is read fresh each frame, so every reading is taken now; [playing]
- * is the intent to play (true through a buffer stall, so a stall coasts rather
- * than snapping the words back), [discontinuity] changes on a seek or skip so
- * those jumps are taken cleanly, and [trackKey] restarts the clock for a new
- * song.
+ * [raw] (the player's position) as a smooth, steered clock for the lyrics, advanced
+ * on every frame. [playing] is the intent to play (true through a buffer stall, so a
+ * stall coasts rather than snapping the words back), [discontinuity] changes on a
+ * seek or skip so those jumps are taken cleanly, and [trackKey] restarts the clock
+ * for a new song. The returned reader is the same object for the life of the clock.
  */
 @Composable
 internal fun rememberLyricsClock(
@@ -290,32 +289,71 @@ internal fun rememberLyricsClock(
     val jump by rememberUpdatedState(discontinuity)
     val shown = remember { mutableLongStateOf(read()) }
     LaunchedEffect(trackKey) {
-        val clock = LyricClock(read())
+        val driver = LyricClockDriver(read())
         shown.longValue = read()
-        var lastRaw = read()
-        var movedAtNs = -1L
         while (true) {
             val nowNs = withFrameNanos { it }
-            val nowMs = nowNs / 1_000_000.0
-            val r = read()
-            if (r != lastRaw) { lastRaw = r; movedAtNs = nowNs }
-            // The position advances every frame while the song is really playing, so a
-            // frozen one is a pause or a buffer stall, not playback — the frame loop
-            // then idles, which also lets Compose settle in tests.
-            val advancing = movedAtNs >= 0 && (nowNs - movedAtNs) / 1_000_000 < STILL_MS
-            when {
-                advancing -> shown.longValue = clock.frame(nowMs, r, nowMs, jump())
-                // Paused: the words settle exactly on the player; a seek while paused
-                // still moves them, because hold runs for every reading.
-                !isPlaying() -> { clock.hold(r, nowMs); shown.longValue = r; delay(100) }
-                // The position is frozen though playback means to run — a buffer stall.
-                // Hold the words where they are (never back) and wait for it to move.
-                else -> { clock.restart(); delay(100) }
-            }
+            val moving = driver.frame(nowNs / 1_000_000.0, read(), isPlaying(), jump())
+            shown.longValue = driver.shownMs
+            // Paused or stalled: look again in a while rather than every frame, which also
+            // lets Compose settle in tests.
+            if (!moving) delay(100)
         }
     }
-    return { shown.longValue }
+    return remember(shown) { { shown.longValue } }
 }
 
-/** A position unchanged for this long is a pause or a stall, not playback. */
-private const val STILL_MS = 100L
+/**
+ * The frame loop's side of the lyric playhead: tells playback from a pause or a
+ * stall and feeds [LyricClock] each frame. A reading is dated by when it was first
+ * seen, so a player that reports its position only now and then (a remote, a
+ * polled one) is carried forward between reports instead of being read again
+ * every frame as if it were new. Plain arithmetic, tested frame by frame.
+ */
+internal class LyricClockDriver(startMs: Long) {
+    private val clock = LyricClock(startMs)
+
+    /** Where the lyrics are drawn, in song milliseconds. */
+    var shownMs: Long = startMs
+        private set
+
+    private var lastRaw = startMs
+    private var seenAtMs = Double.NaN
+    /** About how often the reading changes while playing: fast to grow, slow to shrink. */
+    private var intervalMs = 16.0
+
+    /**
+     * One frame at [nowMs], with the player's reading [raw]. Returns whether the song is
+     * moving; when it isn't (paused, or stalled with nothing to coast on) the loop can
+     * wait a while before the next frame.
+     */
+    fun frame(nowMs: Double, raw: Long, playing: Boolean, discontinuity: Long): Boolean {
+        if (raw != lastRaw) {
+            val gap = nowMs - seenAtMs
+            // Learnt only from playback: the wait across a pause says nothing about the player.
+            if (!gap.isNaN() && playing && gap < MAX_STILL_MS) {
+                intervalMs = if (gap > intervalMs) gap else intervalMs * 0.95 + gap * 0.05
+                intervalMs = intervalMs.coerceIn(8.0, MAX_STILL_MS)
+            }
+            lastRaw = raw
+            seenAtMs = nowMs
+        }
+        // A reading that hasn't changed for well over its usual wait is a pause or a stall.
+        val still = (intervalMs * 1.6 + 50.0).coerceIn(STILL_MS, MAX_STILL_MS)
+        val advancing = !seenAtMs.isNaN() && nowMs - seenAtMs < still
+        return when {
+            advancing -> { shownMs = clock.frame(nowMs, raw, seenAtMs, discontinuity); true }
+            // Paused: the words settle exactly on the player; a seek while paused still
+            // moves them, because hold runs for every reading.
+            !playing -> { clock.hold(raw, nowMs); shownMs = raw; false }
+            // Frozen though playback means to run: a buffer stall. Hold the words where they
+            // are (never back) and wait for it to move.
+            else -> { clock.restart(); false }
+        }
+    }
+}
+
+/** A reading unchanged for this long is a pause or a stall, not playback, from a player that reports every frame… */
+private const val STILL_MS = 100.0
+/** …and however seldom a player reports, one unchanged this long is. */
+private const val MAX_STILL_MS = 1_200.0

@@ -69,3 +69,12 @@ jobs:
         working-directory: usage-api
         run: |
           npx --yes wrangler@4 d1 execute opentune-usage --remote --json --command "SELECT t.day, t.installations AS stored_installs, t.plays AS stored_plays, (SELECT COUNT(DISTINCT installation) FROM activity_ist a WHERE a.day = t.day) AS counted_installs, (SELECT COALESCE(SUM(plays),0) FROM activity_ist a WHERE a.day = t.day) AS counted_plays FROM daily_totals t WHERE t.zone = 'Asia/Kolkata' AND t.day >= date('now', '-3 days') ORDER BY t.day" || true
+      - name: Yesterday's activity rows by how they arrived and app version (about 15,000 rows read)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: usage-api
+        run: |
+          # Current apps send a day once it's over; older ones save today's plays as they go (at
+          # most every two hours), so a row last written on its own day came from an older app.
+          npx --yes wrangler@4 d1 execute opentune-usage --remote --json --command "SELECT CASE WHEN substr(received_at, 1, 10) > day THEN 'sent after the day' ELSE 'saved during the day' END AS arrived, version, COUNT(*) AS rows FROM activity_ist WHERE day = date('now', '+330 minutes', '-1 day') GROUP BY arrived, version ORDER BY rows DESC LIMIT 30" || true

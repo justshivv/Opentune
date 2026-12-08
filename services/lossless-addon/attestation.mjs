@@ -74,6 +74,20 @@ export function validateDescription(bytes, challenge, signerDigests) {
   if (!signerDigests.includes(hex(typed(signers[0], 4).value))) fail('APP_SIGNER_MISMATCH');
 }
 let trustCache;
+// Google's hardware attestation root public keys (SubjectPublicKeyInfo, DER, base64),
+// taken from the PEMs served at https://android.googleapis.com/attestation/root
+// (fetched 2026-11-29; listed at developer.android.com/privacy-and-security/security-key-attestation).
+// Public keys only. Used when that list cannot be fetched; otherwise the fetched list decides.
+// Google has issued the RSA key in more than one root certificate (one from 2016 expired
+// 2026-05-24; the listed one is from 2022), and older phones' factory chains end in the
+// older one, so a chain is anchored by the key, never by the certificate's bytes.
+export const GOOGLE_ROOT_KEYS = Object.freeze([
+  // RSA 4096, subject serialNumber=f92009e853b6b045; SPKI SHA-256 feb2ea7551ee316ed4bb443c8293b884dbfdea40b603ee3e4f4a897e4580fbae
+  'MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAr7bHgiuxpwHsK7Qui8xUFmOr75gvMsd/dTEDDJdSSxtf6An7xyqpRR90PL2abxM1dEqlXnf2tqw1Ne4Xwl5jlRfdnJLmN0pTy/4lj4/7tv0Sk3iiKkypnEUtR6WfMgH0QZfKHM1+di+y9TFRtv6y//0rb+T+W8a9nsNL/ggjnar86461qO0rOs2cXjp3kOG1FEJ5MVmFmBGtnrKpa73XpXyTqRxB/M0n1n/W9nGqC4FSYa04T6N5RIZGBN2z2MT5IKGbFlbC8UrW0DxW7AYImQQcHtGl/m00QLVWutHQoVJYnFPlXTcHYvASLu+RhhsbDmxMgJJ0mcDpvsC4PjvB+TxywElgS70vE0XmLD+OJtvsBslHZvPBKCOdT0MS+tgSOIfga+z1Z1g7+DVagf7quvmag8jfPioyKvxnK/EgsTUVi2ghzq8wm27ud/mIM7AY2qEORR8Go3TVB4HzWQgpZrt3i5MIlCaY504LzSRiigHCzAPlHws+W0rB5N+er5/2pJKnfBSDiCiFAVtCLOZ7gLiMm0jhO2B6tUXHI/+MRPjy02i59lINMRRev56GKtcd9qO/0kUJWdZTdA2XoS82ixPvZtXQpUpuL12ab+9EaDK8Z4RHJYYfCT3Q5vNAXaiWQ+8PTWm2QgBR/bkwSWc+NpUFgNPN9PvQi8WEg5UmAGMCAwEAAQ==',
+  // ECDSA P-384, subject CN=Key Attestation CA1, OU=Android, O=Google LLC; SPKI SHA-256 3ee44512a1af2beb39c889490c60ea3f82e43f5d5a5532f5ab9419f676cd07ec
+  'MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEI9ojcU7fPlsFCjxy6IRqzgeOoK0b+YsV9FPQywiyw8EQRTkJ9u3qwfnI4DGoSLlBqClTXJfgfCcZvs60FikNMHnu4fkRzObfgDkU2KNXezT9/RQ+XvNslxPHrHCowhGr',
+]);
+const spki = cert => cert.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
 async function boundedJson(url, fetcher) {
   const part = url.endsWith('/root') ? 'ROOTS' : 'REVOCATIONS';
   let r;
@@ -88,30 +102,62 @@ async function boundedJson(url, fetcher) {
   try { return JSON.parse(Buffer.concat(parts).toString('utf8')); }
   catch { throw new Error(`ATTESTATION_${part}_INVALID_JSON`); }
 }
-export async function googleTrust(fetcher = fetch) {
-  if (trustCache?.until > Date.now()) return trustCache;
-  const [roots, revocations] = await Promise.all([
+/**
+ * The revocation list is required: without it nothing is trusted. If only the
+ * root list cannot be fetched, the pinned Google root keys stand in, and the list
+ * is asked for again after 5 minutes instead of an hour.
+ */
+export async function googleTrust(fetcher = fetch, { fresh = false, log = console.warn } = {}) {
+  if (!fresh && trustCache?.until > Date.now()) return trustCache;
+  const [rootList, revocations] = await Promise.allSettled([
     boundedJson('https://android.googleapis.com/attestation/root', fetcher),
     boundedJson('https://android.googleapis.com/attestation/status', fetcher),
   ]);
-  if (!Array.isArray(roots) || !roots.length || !revocations?.entries || typeof revocations.entries !== 'object') throw new Error('ATTESTATION_TRUST_INVALID_SCHEMA');
-  let certificates;
-  try { certificates = roots.map(pem => new X509Certificate(pem)); } catch { throw new Error('ATTESTATION_ROOTS_INVALID_CERTIFICATE'); }
-  trustCache = { roots: certificates, revoked: revocations.entries, until: Date.now() + 3600_000 };
+  if (revocations.status === 'rejected') throw revocations.reason;
+  if (!revocations.value?.entries || typeof revocations.value.entries !== 'object') throw new Error('ATTESTATION_TRUST_INVALID_SCHEMA');
+  let roots = null;
+  try {
+    if (rootList.status === 'rejected') throw rootList.reason;
+    if (!Array.isArray(rootList.value) || !rootList.value.length) throw new Error('ATTESTATION_TRUST_INVALID_SCHEMA');
+    try { roots = rootList.value.map(pem => new X509Certificate(pem)); } catch { throw new Error('ATTESTATION_ROOTS_INVALID_CERTIFICATE'); }
+  } catch (e) { log(`attestation: Google root list unavailable (${e.message}); using the pinned Google root keys`); }
+  trustCache = roots
+    ? { roots, revoked: revocations.value.entries, until: Date.now() + 3600_000 }
+    : { roots: [], rootKeys: GOOGLE_ROOT_KEYS, revoked: revocations.value.entries, until: Date.now() + 300_000 };
   return trustCache;
 }
-/** trust is passed by the server, never from enrollment JSON. */
-export function verifyAttestation(input, { roots, revoked }, signerDigests, now = Date.now()) {
+// AOSP's software Keymaster signs with these; such a chain proves nothing about hardware.
+const softwareAttestation = cert => /Android Keystore Software Attestation/i.test(cert.subject + '\n' + cert.issuer);
+function rejection(code, anchor, log) {
+  if (anchor) log(`attestation: rejected ${code}; anchor sha256=${createHash('sha256').update(anchor.raw).digest('hex')} ` +
+    `serial=${anchor.serialNumber} subject=${JSON.stringify(anchor.subject)}`);
+  else log(`attestation: rejected ${code}; certificate chain unreadable`);
+}
+/**
+ * trust is passed by the server, never from enrollment JSON: { roots: X509Certificate[],
+ * rootKeys?: base64 SPKI[], revoked }. On rejection only the anchor (a Google or OEM
+ * root, never device-unique) is logged, so reports can be matched to a root.
+ */
+export function verifyAttestation(input, trust, signerDigests, now = Date.now(), { log = console.warn } = {}) {
+  let anchor = null;
+  try { return verifyChain(input, trust, signerDigests, now, cert => { anchor = cert; }); }
+  catch (e) { rejection(e instanceof AttestationFailure ? e.code : 'ATTESTATION_INVALID', anchor, log); throw e; }
+}
+function verifyChain(input, { roots, rootKeys = [], revoked }, signerDigests, now, seen) {
   if (!Array.isArray(input.chain) || input.chain.length < 2 || input.chain.length > 6 || !/^[A-Za-z0-9_-]{43}$/.test(input.challenge || '') || !signerDigests.length) fail();
   const chain = input.chain.map(value => {
     if (typeof value !== 'string' || value.length > 12000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) fail();
-    return new X509Certificate(Buffer.from(value, 'base64'));
+    try { return new X509Certificate(Buffer.from(value, 'base64')); } catch { fail(); }
   });
-  const anchor = chain.at(-1);
-  if (!roots.some(root => root.raw.equals(anchor.raw))) fail('UNTRUSTED_ATTESTATION_ROOT');
+  const anchor = chain.at(-1); seen(anchor);
+  // RFC 5280 trust anchor: Google's key, whichever certificate carries it.
+  const trusted = new Set([...rootKeys, ...roots.map(spki)]);
+  if (!trusted.has(spki(anchor))) fail(chain.some(softwareAttestation) ? 'SOFTWARE_ATTESTATION' : 'UNKNOWN_ROOT_KEY');
   for (let i = 0; i < chain.length; i++) {
-    const cert = chain[i];
-    if (!(Date.parse(cert.validFrom) <= now && now <= Date.parse(cert.validTo))) fail('ATTESTATION_CERTIFICATE_EXPIRED');
+    const cert = chain[i], isAnchor = i === chain.length - 1;
+    // A trust anchor's own dates are not part of path validation (RFC 5280 6.1);
+    // every certificate it vouches for must be in date.
+    if (!isAnchor && !(Date.parse(cert.validFrom) <= now && now <= Date.parse(cert.validTo))) fail('ATTESTATION_CERTIFICATE_EXPIRED');
     const encodedSerial = cert.serialNumber.toLowerCase();
     const serial = encodedSerial.replace(/^0+/, '') || '0';
     if (revoked[encodedSerial] || revoked[serial] || revoked[BigInt('0x' + serial).toString()]) fail('ATTESTATION_CERTIFICATE_REVOKED');

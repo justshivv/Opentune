@@ -16,7 +16,7 @@ import org.jflac.FLACDecoder
 import org.jflac.io.RandomFileInputStream
 import org.jflac.metadata.StreamInfo
 
-/** A song playing, whichever way: JavaFX for YouTube, JioSaavn and servers, [FlacEngine] for lossless files. */
+/** A song playing: [FfmpegEngine] on the bus for everything, [FlacEngine] for a bit-perfect FLAC. */
 internal interface Engine {
     fun play()
     fun pause()
@@ -28,7 +28,7 @@ internal interface Engine {
     fun dispose()
 }
 
-/** Where decoded samples go: the sound card, or in tests a stand-in. */
+/** Where a bit-perfect FLAC's samples go: the device through miniaudio, Java Sound, or in tests a stand-in. */
 internal interface PcmOut {
     /** Opens for [format], or for 16-bit at the same rate when the card won't take more; the format it opened. */
     fun open(format: AudioFormat): AudioFormat
@@ -45,7 +45,7 @@ internal interface PcmOut {
     fun setGainDb(db: Float): Boolean
 }
 
-/** The computer's default output, through Java Sound, at the song's own rate and depth when it takes them. */
+/** The computer's output (the chosen device, else the default), through Java Sound, at the song's own rate and depth when it takes them. */
 internal class SoundCard : PcmOut {
     private var line: SourceDataLine? = null
 
@@ -54,7 +54,9 @@ internal class SoundCard : PcmOut {
         var last: Exception? = null
         for (f in tries) {
             try {
-                val l = AudioSystem.getLine(DataLine.Info(SourceDataLine::class.java, f)) as SourceDataLine
+                // The device chosen in Settings, or the system's default.
+                val info = DataLine.Info(SourceDataLine::class.java, f)
+                val l = (AudioDevices.mixer()?.takeIf { it.isLineSupported(info) }?.getLine(info) ?: AudioSystem.getLine(info)) as SourceDataLine
                 // Half a second of sound in hand: enough to ride out a busy moment, little to wait for on a seek.
                 l.open(f, (f.frameRate * f.frameSize / 2).toInt())
                 line = l
@@ -83,7 +85,7 @@ internal class SoundCard : PcmOut {
 }
 
 /**
- * A FLAC file from an add-on, played bit for bit where the volume is full:
+ * A FLAC file from an add-on, with bit-perfect lossless on, played bit for bit where the volume is full:
  * decoded here (jflac) and sent to the sound card at the file's own sample
  * rate and bit depth. The file is saved to a temporary file as it arrives;
  * playing starts as soon as the first frames are in, and a seek within the
@@ -109,6 +111,9 @@ internal class FlacEngine(
     @Volatile private var complete = false
     @Volatile private var failed: String? = null
     @Volatile private var disposed = false
+    /** The download's thread and the player's have finished with the file. */
+    @Volatile private var fetched = false
+    @Volatile private var played = false
     @Volatile private var paused = !autoplay
     @Volatile private var seekRequest: Long? = null
     /** Where a seek is going, said as the position until its first sound plays. */
@@ -128,6 +133,14 @@ internal class FlacEngine(
 
     private val download = Thread({ fetch() }, "flac-download").apply { isDaemon = true; start() }
     private val player = Thread({ run() }, "flac-play").apply { isDaemon = true; priority = Thread.MAX_PRIORITY; start() }
+
+    /** Whether the device opened for this app alone (WASAPI or ALSA exclusive mode). */
+    val exclusive: Boolean get() = (out as? NativePcmOut)?.isExclusive == true
+
+    /** Waits up to [ms] for the device to be closed after [dispose], so another output can take it. */
+    fun awaitClosed(ms: Long) {
+        runCatching { player.join(ms) }
+    }
 
     /** Whether the whole file is saved, so a seek anywhere is immediate. */
     internal val arrivedAll: Boolean get() = complete
@@ -155,7 +168,18 @@ internal class FlacEngine(
             if (!disposed) failed = e.message ?: "the download stopped"
         } finally {
             synchronized(lock) { lock.notifyAll() }
+            fetched = true
+            tidy()
         }
+    }
+
+    /**
+     * Deletes the saved file once the engine is disposed and neither thread has it open (Windows
+     * won't delete an open file). Each of the three calls this as it finishes; the last one deletes.
+     * Left until the app quit, a long listen filled the temp folder with a whole FLAC per song.
+     */
+    private fun tidy() = synchronized(file) {
+        if (disposed && fetched && played) file.delete()
     }
 
     /** The saved file, read as it grows: waits for more rather than ending early. */
@@ -204,7 +228,8 @@ internal class FlacEngine(
             if (!disposed) onError(e.message ?: "couldn't play the file")
         } finally {
             out.close()
-            if (disposed) file.delete()
+            played = true
+            tidy()
         }
     }
 
@@ -352,7 +377,11 @@ internal class FlacEngine(
         runCatching { input?.close() }
         synchronized(lock) { lock.notifyAll() }
         download.interrupt()
+        tidy()
     }
+
+    /** For tests: the file the download is saved to. */
+    internal val savedFile: File get() = file
 
     internal companion object {
         /** 24-bit little-endian samples to 16-bit, with triangular dither so the rounding is noise, not distortion. */

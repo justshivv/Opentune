@@ -1,5 +1,8 @@
 package com.opentune.ui.settings
 
+import com.opentune.ui.theme.AppShapes
+
+import com.opentune.ui.theme.tabular
 import android.content.Intent
 import android.text.format.Formatter
 import androidx.compose.foundation.clickable
@@ -16,8 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
 import com.opentune.ui.theme.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Android
 import com.opentune.ui.components.FloatingCard
 import com.opentune.ui.components.ReleaseHero
 import com.opentune.ui.components.ReleaseNotes
@@ -47,6 +48,9 @@ import com.opentune.ui.components.SheetButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /**
  * Downloading a release's APK and handing it to Android's installer, with the
@@ -63,7 +67,7 @@ internal class UpdateInstall(private val context: android.content.Context, priva
     fun start(onHandedOver: () -> Unit = {}) {
         if (!Updater.canInstall(context)) {
             runCatching { context.startActivity(Updater.allowInstallsIntent(context)) }
-            error = "Allow OpenTune to install apps, then tap Update again."
+            error = "Allow NepTune to install apps, then tap Update again."
             return
         }
         error = null
@@ -118,7 +122,7 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
 
     FloatingCard(
         onDismiss = onDismiss,
-        title = "A new OpenTune",
+        title = "A new NepTune",
         dismissible = progress == null,
         actions = {
             Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
@@ -128,7 +132,7 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
                         onDismiss()
                     } else start()
                 }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    Text(if (progress != null) "Downloading…" else if (apk == null) "Open release page" else "Update OpenTune")
+                    Text(if (progress != null) "Downloading…" else if (apk == null) "Open release page" else "Update NepTune")
                 }
                 TextButton(onClick = {
                     if (progress != null) install.cancel() else onNotNow(release)
@@ -141,12 +145,12 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
             ReleaseHero(release.version, com.opentune.i18n.Tr.f("Update available · you have {0}", BuildConfig.VERSION_NAME))
             ReleaseNotes(release.notes)
             if (apk != null) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                Column(Modifier.fillMaxWidth().clip(AppShapes.large)
                     .background(MaterialTheme.colorScheme.surfaceContainer).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Ready for your phone", style = MaterialTheme.typography.titleMedium)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Icon(Icons.Rounded.Android, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+                        Icon(ImageVector.vectorResource(AppIcons.Android), null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(apk.name, style = MaterialTheme.typography.bodyMedium)
                             Text(if (apk.bytes > 0) com.opentune.i18n.Tr.f("Android app · {0}", Formatter.formatShortFileSize(context, apk.bytes)) else "Android app",
@@ -155,7 +159,7 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
                     }
                     progress?.let { p ->
                         LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                        Text(com.opentune.i18n.Tr.f("Downloading · {0}%", (p * 100).toInt()), style = MaterialTheme.typography.labelMedium)
+                        Text(com.opentune.i18n.Tr.f("Downloading · {0}%", (p * 100).toInt()), style = MaterialTheme.typography.labelMedium.tabular)
                     }
                     if (progress == null && kept > 0) TextButton(onClick = { Updater.deleteCached(context); install.kept = 0 }) {
                         Text(com.opentune.i18n.Tr.f("Remove saved update ({0})", Formatter.formatShortFileSize(context, kept)))
@@ -164,7 +168,7 @@ fun UpdateDialog(found: UpdateCheck.Release, onDismiss: () -> Unit, onNotNow: (U
             }
             error?.let {
                 Text(it, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                    modifier = Modifier.fillMaxWidth().clip(AppShapes.medium)
                         .background(MaterialTheme.colorScheme.errorContainer).padding(16.dp))
             }
             Spacer(Modifier.height(4.dp))

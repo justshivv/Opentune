@@ -46,6 +46,12 @@ jobs:
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
+      - name: Newest Xcode
+        run: |
+          latest="$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          echo "Using $latest"
+          sudo xcode-select -s "$latest"
+
       - name: Generate the Xcode project
         working-directory: ios
         run: |
@@ -102,3 +108,52 @@ jobs:
             gh release create ios --target "$GITHUB_SHA" --prerelease --title "$title" --notes "$notes"
           fi
           gh release upload ios OpenTune-iOS.ipa --clobber
+
+  # The main screens in the simulator, kept as pictures, so a design change
+  # can be looked at without a phone. Not on main: it doesn't gate a release.
+  screens:
+    runs-on: macos-15
+    timeout-minutes: 45
+    needs: core
+    if: github.ref != 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Newest Xcode
+        run: |
+          latest="$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          echo "Using $latest"
+          sudo xcode-select -s "$latest"
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Screenshots
+        working-directory: ios
+        run: |
+          xcodebuild -version
+          device="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          found = [d for runtime, ds in json.load(sys.stdin)["devices"].items() if "iOS" in runtime for d in ds if d["name"].startswith("iPhone") and "Pro" in d["name"]]
+          print(found[-1]["udid"] if found else "")')"
+          echo "Simulator: $device"
+          mkdir -p screens
+          TEST_RUNNER_SCREENS_DIR="$PWD/screens" xcodebuild test \
+            -project OpenTune.xcodeproj \
+            -scheme OpenTune \
+            -destination "id=$device" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            > test.log 2>&1 && status=0 || status=$?
+          grep -E "error:|Test Case|TEST (SUCCEEDED|FAILED)" test.log || true
+          ls -la screens
+          if [ "$status" -ne 0 ]; then tail -n 60 test.log; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: OpenTune-iOS-screens
+          path: ios/screens

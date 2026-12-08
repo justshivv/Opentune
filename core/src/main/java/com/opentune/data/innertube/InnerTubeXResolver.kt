@@ -1,5 +1,6 @@
 package com.opentune.data.innertube
 
+import kotlinx.coroutines.flow.first
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
@@ -63,6 +64,11 @@ object InnerTubeXResolver {
         /** InnerTubeX's catalog id for the exact client variant; what exclusions key on. */
         val profileId: String,
         val headers: Map<String, String>,
+        /** A video's picture size, 0 when unknown or for audio. */
+        val width: Int = 0,
+        val height: Int = 0,
+        /** The picture heights the video is offered at, for the quality list. */
+        val availableHeights: List<Int> = emptyList(),
     )
 
     private var prefs: SharedPreferences? = null
@@ -77,6 +83,8 @@ object InnerTubeXResolver {
         playerDir = File(app.filesDir, "innertubex_players").apply { mkdirs() }
         scope.launch {
             cipherService.setPreprocessedPlayerCache(::readPlayer, ::writePlayer)
+            // Not in a process started only for a background job: the BotGuard WebView is heavy.
+            com.opentune.data.AppInUse.started.first { it }
             warm(WARM_DELAY_MS)
         }
     }
@@ -241,6 +249,51 @@ object InnerTubeXResolver {
             clientName = stream.clientName,
             profileId = stream.profileId,
             headers = stream.headers,
+        )
+        if (minted.size >= MAX_REMEMBERED) minted.clear()
+        minted[extracted.url] = extracted
+        return extracted
+    }
+
+    /**
+     * The video side of an extraction: the track's music-video stream, minted
+     * by the same PoToken-backed clients as the audio. Null when the chosen
+     * client offers the track no plain-HTTPS video.
+     */
+    suspend fun extractVideo(
+        videoId: String,
+        skipClients: Set<String> = emptySet(),
+        /** The tallest picture wanted, in pixels; null for no limit. */
+        maxHeight: Int? = null,
+    ): Extracted? {
+        if (prefs == null) return null
+        bindSession()
+        val stream = extractor.extract(
+            videoId = videoId,
+            // wantVideo is the whole point of this ask: without it the
+            // extractor runs audio-only and the stream it returns has no
+            // videoUrl, so this function could only ever answer null (the
+            // 2026-11-21 device log shows 27 extractions, all wantVideo=false).
+            hints = ContentHints(wantVideo = true, maxVideoHeight = maxHeight)
+                .withStreamCapabilities(allowHls = false, allowSabr = false, allowBoundedRange = true),
+            excludedClients = excludedFor(videoId) + skipClients,
+            audioQuality = AudioQuality.AUTO,
+            clientPlaybackNonce = generateClientPlaybackNonce(),
+        ) ?: return null
+        val url = stream.videoUrl?.takeIf { it.isNotBlank() } ?: return null
+        val mime = stream.videoMimeType.orEmpty()
+        val extracted = Extracted(
+            videoId = videoId,
+            url = url,
+            kbps = (stream.videoBitrate ?: 0) / 1000,
+            mimeType = if (stream.videoCodecs.isNullOrBlank()) mime else "$mime; codecs=\"${stream.videoCodecs}\"",
+            loudnessDb = null,
+            clientName = stream.clientName,
+            profileId = stream.profileId,
+            headers = stream.headers,
+            width = stream.videoWidth ?: 0,
+            height = stream.videoHeight ?: 0,
+            availableHeights = stream.availableVideoHeights.orEmpty(),
         )
         if (minted.size >= MAX_REMEMBERED) minted.clear()
         minted[extracted.url] = extracted

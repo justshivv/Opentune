@@ -1,5 +1,7 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
@@ -200,7 +202,7 @@ fun PillHost(reduceMotion: Boolean, modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier
                         .graphicsLayer { alpha = ((stretch.value - 0.5f) / 0.5f).coerceIn(0f, 1f) }
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(AppShapes.small)
                         .clickable { pill.onAction?.invoke(); dismissals.trySend(Unit) }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 )

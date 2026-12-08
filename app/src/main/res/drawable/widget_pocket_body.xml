@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The pocket player's shell; the widget tints it a pale shade of the cover's colour. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"><corners android:radius="28dp" /><solid android:color="#FFEDEDF0" /></shape>

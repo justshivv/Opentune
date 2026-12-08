@@ -1,5 +1,7 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,14 +30,14 @@ import com.opentune.R
 @Composable
 internal fun ReleaseHero(version: String, status: String) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(28.dp)
+    val shape = AppShapes.extraLarge
     Column(Modifier.fillMaxWidth().clip(shape)
         .background(Brush.linearGradient(listOf(colors.primaryContainer, colors.secondaryContainer)))
         .border(1.dp, colors.onPrimaryContainer.copy(alpha = .12f), shape)
         .padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(painterResource(com.opentune.core.R.drawable.ic_stat_opentune), null, Modifier.size(28.dp), tint = colors.onPrimaryContainer)
-            Text("OpenTune", style = MaterialTheme.typography.titleMedium, color = colors.onPrimaryContainer)
+            Text("NepTune", style = MaterialTheme.typography.titleMedium, color = colors.onPrimaryContainer)
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("VERSION", style = MaterialTheme.typography.labelSmall, color = colors.onPrimaryContainer.copy(alpha = .7f))
@@ -65,7 +67,7 @@ internal fun ReleaseHero(version: String, status: String) {
 @Composable
 internal fun ReleaseNotes(text: String) {
     val lines = remember(text) { text.trim().lines().map { it.trim() }.filter { it.isNotBlank() } }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+    Column(Modifier.fillMaxWidth().clip(AppShapes.large)
         .background(MaterialTheme.colorScheme.surfaceContainer).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("In this update", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })

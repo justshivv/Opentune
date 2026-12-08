@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">جو گانا چل رہا ہے، چلانے، چھوڑنے اور پسند کرنے کے ساتھ</string>
     <string name="widget_nothing_playing">کچھ نہیں چل رہا</string>
-    <string name="widget_open">OpenTune کھولنے کے لیے تھپتھپائیں</string>
+    <string name="widget_open">NepTune کھولنے کے لیے تھپتھپائیں</string>
     <string name="widget_like">پسند کریں</string>
     <string name="widget_unlike">پسندیدہ سے ہٹائیں</string>
     <string name="widget_previous">پچھلا</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">ایک تھپکی میں قریب بجتا گانا سنتا ہے اور اسے آپ کی لائبریری میں شامل کرتا ہے</string>
     <string name="widget_album_art_label">البم کور</string>
     <string name="widget_studio_label">اسٹوڈیو کنٹرولز</string>
+    <string name="widget_tv_label">ریٹرو ٹی وی</string>
+    <string name="widget_tv_description">ایک چھوٹے ٹی وی پر گانے کا کور، پچھلا، چلائیں اور اگلا کے ساتھ</string>
+    <string name="widget_frost_label">کہر</string>
+    <string name="widget_frost_description">سرورق کے رنگوں میں دھندلا شیشہ، وقت اور کنٹرولز کے ساتھ</string>
+    <string name="widget_nightstand_label">سرہانے</string>
+    <string name="widget_nightstand_description">بڑا سرورق، اس کے رنگ کے پینل پر وقت اور کنٹرولز کے ساتھ</string>
+    <string name="widget_marquee_label">روشن بورڈ</string>
+    <string name="widget_marquee_description">LED بورڈ پر گانا، سرورق والا ریکارڈ، اور وقت</string>
+    <string name="widget_cassette_label">کیسٹ</string>
+    <string name="widget_cassette_description">کیسٹ کے لیبل پر گانا، اگلے گانوں کے ساتھ</string>
+    <string name="widget_pocket_label">جیبی پلیئر</string>
+    <string name="widget_pocket_description">اسکرین اور گول کنٹرول پیڈ والا چھوٹا پلیئر</string>
+    <string name="widget_hub_label">میوزک ہب</string>
+    <string name="widget_hub_description">حال ہی میں چلائے گئے، لائبریری اور ریڈیو، چلتے گانے کے ساتھ</string>
+    <string name="widget_hub_home">ہوم</string>
+    <string name="widget_hub_library">لائبریری</string>
+    <string name="widget_hub_radio">ریڈیو</string>
+    <string name="widget_hub_recent">حال ہی میں چلائے گئے</string>
+    <string name="widget_hub_liked">پسندیدہ گانے</string>
+    <string name="widget_hub_for_you">آپ کے لیے ریڈیو</string>
+    <string name="widget_hub_shuffle_liked">پسندیدہ گانے بے ترتیب چلائیں</string>
+    <string name="widget_hub_shuffle_liked_hint">آپ کے تمام پسندیدہ گانے، بے ترتیب</string>
+    <string name="widget_hub_artist_radio">%1$s ریڈیو</string>
+    <string name="widget_hub_radio_from">%1$s سے شروع</string>
+    <string name="widget_hub_empty_home">آپ کے چلائے گانے یہاں دکھائی دیں گے</string>
+    <string name="widget_hub_empty_library">آپ کے پسندیدہ گانے یہاں دکھائی دیں گے</string>
 </resources>

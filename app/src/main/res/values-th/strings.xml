@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">เพลงที่กำลังเล่น พร้อมปุ่มเล่น ข้าม และถูกใจ</string>
     <string name="widget_nothing_playing">ไม่มีเพลงที่กำลังเล่น</string>
-    <string name="widget_open">แตะเพื่อเปิด OpenTune</string>
+    <string name="widget_open">แตะเพื่อเปิด NepTune</string>
     <string name="widget_like">ถูกใจ</string>
     <string name="widget_unlike">นำออกจากรายการที่ถูกใจ</string>
     <string name="widget_previous">ก่อนหน้า</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">แตะครั้งเดียวเพื่อฟังเพลงที่เล่นอยู่ใกล้ๆ และเพิ่มลงในคลังเพลงของคุณ</string>
     <string name="widget_album_art_label">ปกอัลบั้ม</string>
     <string name="widget_studio_label">ตัวควบคุมสตูดิโอ</string>
+    <string name="widget_tv_label">ทีวีย้อนยุค</string>
+    <string name="widget_tv_description">ปกเพลงบนทีวีเครื่องเล็ก พร้อมปุ่มก่อนหน้า เล่น และถัดไป</string>
+    <string name="widget_frost_label">ฟรอสต์</string>
+    <string name="widget_frost_description">กระจกฝ้าในสีของปก พร้อมเวลาและปุ่มควบคุม</string>
+    <string name="widget_nightstand_label">ข้างเตียง</string>
+    <string name="widget_nightstand_description">ปกขนาดใหญ่ เหนือแผงสีเดียวกันพร้อมเวลาและปุ่มควบคุม</string>
+    <string name="widget_marquee_label">ป้ายไฟ</string>
+    <string name="widget_marquee_description">เพลงบนป้ายไฟ LED แผ่นเสียงพร้อมปก และเวลา</string>
+    <string name="widget_cassette_label">เทปคาสเซ็ต</string>
+    <string name="widget_cassette_description">เพลงบนฉลากเทปคาสเซ็ต พร้อมเพลงถัดไป</string>
+    <string name="widget_pocket_label">เครื่องเล่นพกพา</string>
+    <string name="widget_pocket_description">เครื่องเล่นเล็กๆ ที่มีจอและแป้นกลม</string>
+    <string name="widget_hub_label">ศูนย์รวมเพลง</string>
+    <string name="widget_hub_description">เล่นล่าสุด คลังเพลง และวิทยุ พร้อมเพลงที่กำลังเล่น</string>
+    <string name="widget_hub_home">หน้าแรก</string>
+    <string name="widget_hub_library">คลังเพลง</string>
+    <string name="widget_hub_radio">วิทยุ</string>
+    <string name="widget_hub_recent">เล่นล่าสุด</string>
+    <string name="widget_hub_liked">เพลงที่ชอบ</string>
+    <string name="widget_hub_for_you">วิทยุสำหรับคุณ</string>
+    <string name="widget_hub_shuffle_liked">สุ่มเพลงที่ชอบ</string>
+    <string name="widget_hub_shuffle_liked_hint">เพลงที่คุณชอบทั้งหมด เรียงแบบสุ่ม</string>
+    <string name="widget_hub_artist_radio">วิทยุ %1$s</string>
+    <string name="widget_hub_radio_from">เริ่มด้วย %1$s</string>
+    <string name="widget_hub_empty_home">เพลงที่คุณเล่นจะแสดงที่นี่</string>
+    <string name="widget_hub_empty_library">เพลงที่คุณชอบจะแสดงที่นี่</string>
 </resources>

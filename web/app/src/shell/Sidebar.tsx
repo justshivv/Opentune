@@ -13,6 +13,7 @@ import {
   MadeForYouIcon,
   NewIcon,
   RecentlyAddedIcon,
+  ReplayIcon,
   SearchIcon,
   SongsIcon,
   type NavIconProps,
@@ -25,6 +26,7 @@ import { useSpotifyPlaylists } from '@/data/spotify/queries';
 import { useExtensionUpdate } from '@/extension/useExtensionUpdate';
 import { useSpotifySignedIn } from '@/extension/useSpotifyAuth';
 import { useUi } from '@/state/ui';
+import { isDesktop } from '@/desktop/desktop';
 import { AccountButton } from './AccountButton';
 
 interface NavItem {
@@ -37,6 +39,8 @@ const PRIMARY: NavItem[] = [
   { to: '/search', label: 'Search', Icon: SearchIcon },
   { to: '/home', label: 'Home', Icon: HomeIcon },
   { to: '/new', label: 'New', Icon: NewIcon },
+  // From this browser's own plays and the other devices', so it needs no account.
+  { to: '/replay', label: 'Replay', Icon: ReplayIcon },
 ];
 
 const LIBRARY_ICONS: Record<Exclude<LibrarySection, 'playlists'>, NavItem['Icon']> = {
@@ -219,18 +223,21 @@ export function Sidebar() {
           {spotifySignedIn && <SpotifyNav onNavigate={close} />}
         </div>
         <div className="ot-side-bottom flex flex-col gap-2 pt-3 pr-3 pb-5 pl-5">
-          <PrefetchNavLink to="/extension" className={`${item} relative`} onClick={close} title={tip('NepTune Extension')}>
-            {/* Chrome's own toolbar glyph for extensions (Material "extension"). */}
-            <span className={icon}>
-              <MdOutlineExtension size={18} />
-            </span>
-            <span className={navLabel}>NepTune Extension</span>
-            {update.state === 'available' && (
-              <span className="ot-side-badge ml-auto rounded-[10px] bg-key px-[7px] py-0.5 type-subhead-emphasized text-white" title={`Version ${update.latest.version} is available`}>
-                Update
+          {/* The desktop app is its own extension. */}
+          {!isDesktop && (
+            <PrefetchNavLink to="/extension" className={`${item} relative`} onClick={close} title={tip('NepTune Extension')}>
+              {/* Chrome's own toolbar glyph for extensions (Material "extension"). */}
+              <span className={icon}>
+                <MdOutlineExtension size={18} />
               </span>
-            )}
-          </PrefetchNavLink>
+              <span className={navLabel}>NepTune Extension</span>
+              {update.state === 'available' && (
+                <span className="ot-side-badge ml-auto rounded-[10px] bg-key px-[7px] py-0.5 type-subhead-emphasized text-white" title={`Version ${update.latest.version} is available`}>
+                  Update
+                </span>
+              )}
+            </PrefetchNavLink>
+          )}
           <div className="ot-side-full flex flex-col">
             <AccountButton />
           </div>

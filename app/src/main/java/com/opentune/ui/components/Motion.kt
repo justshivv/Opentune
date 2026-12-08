@@ -14,21 +14,35 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 
 /**
+ * Whether the system has animations removed (Developer options' animation scales at off, or
+ * Accessibility's "Remove animations"). Compose's own animations then finish at once; the
+ * app's loops that run on every frame (moving backdrops and covers, spinning designs) are
+ * held still for it as they are for Settings' Reduce animation.
+ */
+fun systemAnimationsRemoved(): Boolean = !android.animation.ValueAnimator.areAnimatorsEnabled()
+
+/**
  * A click that sinks a little under the finger and springs back, the way
  * iOS tiles do. Use on cards and tiles; list rows keep their ripple.
+ * [shape] is the tile's own, so a remote's focus ring follows its outline.
  */
 @Composable
-fun Modifier.pressable(onClick: () -> Unit, pressedScale: Float = 0.95f): Modifier {
+fun Modifier.pressable(
+    onClick: () -> Unit,
+    pressedScale: Float = 0.97f,
+    shape: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+): Modifier {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         if (pressed) pressedScale else 1f,
-        spring(dampingRatio = 0.55f, stiffness = 600f),
+        // Damped enough that it settles without a wobble.
+        spring(dampingRatio = 0.8f, stiffness = 600f),
         label = "press",
     )
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .clickable(interactionSource = interaction, indication = FocusRing(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)), onClick = onClick)
+        .clickable(interactionSource = interaction, indication = FocusRing(shape), onClick = onClick)
 }
 
 /**

@@ -23,8 +23,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateListOf
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -59,33 +57,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilterChip
@@ -95,7 +66,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import com.opentune.ui.theme.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -123,6 +94,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -130,6 +102,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -160,16 +133,20 @@ import kotlinx.coroutines.launch
 
 /** The sidebar's pages; an opened album, playlist or artist goes over them. */
 internal enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
-    HOME("Home", Icons.Outlined.Home, Icons.Rounded.Home),
-    NEW("Explore", Icons.Rounded.GridView, Icons.Rounded.GridView),
-    SEARCH("Search", Icons.Rounded.Search, Icons.Rounded.Search),
-    LIBRARY("Library", Icons.Outlined.LibraryMusic, Icons.Rounded.LibraryMusic),
-    QUEUE("Up next", Icons.AutoMirrored.Outlined.QueueMusic, Icons.AutoMirrored.Rounded.QueueMusic),
-    SETTINGS("Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),
+    HOME("Home", Glyph.Home, Glyph.Home),
+    NEW("Explore", Glyph.Grid, Glyph.Grid),
+    SEARCH("Search", Glyph.Search, Glyph.Search),
+    LIBRARY("Library", Glyph.Library, Glyph.Library),
+    QUEUE("Up next", Glyph.Queue, Glyph.Queue),
+    TOGETHER("Listen together", Glyph.People, Glyph.People),
+    SETTINGS("Settings", Glyph.Settings, Glyph.Settings),
 }
 
 /** A playlist made here, opened from the sidebar or Library. */
 internal data class PlaylistKey(val id: String)
+
+/** One of the account's playlists in the sidebar, by its id without the `VL`: it opens as its page. */
+internal data class AccountPlaylistKey(val id: String)
 
 /** What fills the page area: a tab, or something opened over it. */
 private data class Page(val tab: Tab, val shelf: Shelf? = null, val opened: Any? = null)
@@ -182,27 +159,66 @@ private data class Page(val tab: Tab, val shelf: Shelf? = null, val opened: Any?
  * pictures). Clicking the song in the bar opens the full player.
  */
 @Composable
-fun DesktopApp(startPanel: SidePanel? = null) {
-    var page by remember { mutableStateOf(Page(Tab.HOME)) }
-    // Back goes through what was opened, the way it came.
-    val history = remember { mutableStateListOf<Page>() }
-    var query by remember { mutableStateOf("") }
-    var searches by remember { mutableStateOf(0) }
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false, startSearch: String? = null, startSearched: Boolean = false) {
+    // Back goes through what was opened, the way it came, each page as it was left.
+    val (stack, saved) = rememberPageStack(Page(if (startSearch != null) Tab.SEARCH else Tab.HOME))
+    val page = stack.page
+    var query by remember { mutableStateOf(startSearch.orEmpty()) }
+    var searches by remember { mutableStateOf(if (startSearched) 1 else 0) }
     var playerOpen by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf(startPanel) }
+    // The sidebar folded or opened by hand; until then it follows the window's width.
+    var foldPick by remember { mutableStateOf<Boolean?>(null) }
     val queue by Player.queue.collectAsState()
     val index by Player.index.collectAsState()
     val song = queue.getOrNull(index)
     val ui by AppSettings.ui.collectAsState()
-    fun go(to: Page) {
-        if (to == page) return
-        history.add(page)
-        if (history.size > 30) history.removeAt(0)
-        page = to
+    fun go(to: Page) { stack.go(to) }
+    val back: () -> Unit = { stack.back() }
+    val forward: () -> Unit = { stack.forward() }
+    var helpOpen by remember { mutableStateOf(false) }
+    var accountOpen by remember { mutableStateOf(startAccountMenu) }
+    // What a room has to say ("Only the host can skip"), as a notice.
+    LaunchedEffect(Unit) { com.opentune.data.together.Together.notices.collect { Notice.show(it) } }
+    // opentune:// links, from a browser or another start of the app (DeepLinks).
+    LaunchedEffect(Unit) {
+        DeepLinks.incoming.collect { target ->
+            playerOpen = false
+            when (target) {
+                is DeepLinks.Target.Song -> playLinkedSong(target.videoId)
+                is DeepLinks.Target.Artist -> go(stack.page.copy(opened = ShelfItem("", "", null, null, target.browseId)))
+                is DeepLinks.Target.Album -> go(stack.page.copy(opened = linkedCollection(target.browseId)))
+                is DeepLinks.Target.Playlist -> go(stack.page.copy(opened = linkedCollection(target.browseId)))
+                is DeepLinks.Target.Room -> {
+                    val t = com.opentune.data.together.Together
+                    t.join(target.code, t.savedName.ifBlank { com.opentune.data.account.AccountStore.account.value?.name.orEmpty() }.ifBlank { "Listener" })
+                    go(Page(Tab.TOGETHER))
+                }
+                is DeepLinks.Target.Connect -> DesktopConnect.requestJoinFromLink(target.group)
+            }
+        }
     }
-    val back: () -> Unit = { history.removeLastOrNull()?.let { page = it } }
+    LaunchedEffect(Unit) {
+        Shortcuts.commands.collect { c ->
+            when (c) {
+                Shortcuts.Command.SEARCH -> { playerOpen = false; if (stack.page.tab != Tab.SEARCH || stack.page.opened != null) go(Page(Tab.SEARCH)) }
+                Shortcuts.Command.SETTINGS -> { playerOpen = false; go(Page(Tab.SETTINGS)) }
+                Shortcuts.Command.LYRICS -> panel = if (panel == SidePanel.LYRICS) null else SidePanel.LYRICS
+                Shortcuts.Command.QUEUE -> panel = if (panel == SidePanel.QUEUE) null else SidePanel.QUEUE
+                Shortcuts.Command.CLOSE -> if (helpOpen) helpOpen = false else if (accountOpen) accountOpen = false else playerOpen = false
+                Shortcuts.Command.HELP -> helpOpen = true
+                Shortcuts.Command.TOGETHER -> { playerOpen = false; go(Page(Tab.TOGETHER)) }
+                Shortcuts.Command.BACK -> if (!playerOpen) stack.back()
+                Shortcuts.Command.FORWARD -> if (!playerOpen) stack.forward()
+            }
+        }
+    }
+    val account by AccountLibrary.state.collectAsState()
     val sideSelected: Any? = when {
         page.opened is PlaylistKey -> page.opened
+        page.opened is ShelfItem && account.playlists.any { AccountLibrary.playlistId(it.browseId) == AccountLibrary.playlistId(page.opened.browseId) } ->
+            AccountPlaylistKey(AccountLibrary.playlistId(page.opened.browseId))
         page.opened != null -> null
         page.tab == Tab.LIBRARY -> page.shelf ?: Tab.LIBRARY
         else -> page.tab
@@ -215,6 +231,7 @@ fun DesktopApp(startPanel: SidePanel? = null) {
         val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
         androidx.compose.runtime.LaunchedEffect(dark, chosenMaterial) { WindowsFrame.applyMaterial(dark) }
         val clear = material != WindowsFrame.Material.OFF
+        val openAnywhere: (Any) -> Unit = { playerOpen = false; go(stack.page.copy(opened = it)) }
         // The ink named outright: Surface works it out from its colour only when that is the
         // theme's own, and the see-through page over a material isn't, which left text black.
         Surface(
@@ -222,23 +239,78 @@ fun DesktopApp(startPanel: SidePanel? = null) {
             contentColor = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.fillMaxSize(),
         ) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
+            CompositionLocalProvider(
+                LocalOpen provides openAnywhere,
+                // Right-click menus in the theme's own light or dark.
+                androidx.compose.foundation.LocalContextMenuRepresentation provides
+                    if (dark) androidx.compose.foundation.DarkDefaultContextMenuRepresentation else androidx.compose.foundation.LightDefaultContextMenuRepresentation,
+            ) {
+            BoxWithConstraints(
+                Modifier.fillMaxSize().onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press) { e ->
+                    // A mouse's own back and forward buttons go back and forward through the pages.
+                    when {
+                        playerOpen -> Unit
+                        e.button == androidx.compose.ui.input.pointer.PointerButton.Back -> stack.back()
+                        e.button == androidx.compose.ui.input.pointer.PointerButton.Forward -> stack.forward()
+                    }
+                },
+            ) {
                 val roomForPanel = maxWidth >= 1100.dp
                 val panelShown = panel != null && song != null && roomForPanel
-                val folded = maxWidth < 900.dp
+                // Folded to its rail on a narrow window, or as the button at its head last left it.
+                val folded = foldPick ?: (maxWidth < 900.dp)
+                // The sidebar eases between its widths over 380ms, as the web's does; the room it takes
+                // changes in one step and the page slides from where it was (see below), so nothing on
+                // the page is laid out again on each frame of it.
+                val fold by animateFloatAsState(
+                    if (folded) 1f else 0f,
+                    if (ui.reduceAnimation) androidx.compose.animation.core.snap() else tween(Timing.PANEL + 20, easing = Timing.EaseOut),
+                    label = "fold",
+                )
                 val haze = rememberHazeState()
+                val pendingConnect by DesktopConnect.pendingLink.collectAsState()
+                if (pendingConnect != null) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = DesktopConnect::dismissPendingLink,
+                        title = { Text("Pair with a Connect group?") },
+                        text = {
+                            Text(
+                                "A link asked this computer to join a Connect device group. Only continue if you opened this link from one of your own devices.",
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = DesktopConnect::confirmPendingLink) { Text("Pair") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = DesktopConnect::dismissPendingLink) { Text("Cancel") }
+                        },
+                    )
+                }
                 // Behind the whole window, so the see-through sidebar and side column take its colour
                 // as well as the page; a source for the top bar's blur under the page's own.
                 Box(Modifier.fillMaxSize().hazeSource(haze, zIndex = 0f)) { WindowBackdrop(song?.thumbnailUrl, clear) }
                 Row(Modifier.fillMaxSize()) {
-                    Sidebar(sideSelected, folded = folded) { key ->
+                    Sidebar(
+                        sideSelected, folded = folded, fold = fold, haze = haze.takeIf { !ui.reduceBlur }, onFold = { foldPick = !folded },
+                        query = query,
+                        // Typing in the sidebar's field opens the Search page and drives it.
+                        onQuery = { query = it; if (it.isNotBlank() && (stack.page.tab != Tab.SEARCH || stack.page.opened != null)) { playerOpen = false; go(Page(Tab.SEARCH)) } },
+                        onSearch = { if (stack.page.tab != Tab.SEARCH || stack.page.opened != null) go(Page(Tab.SEARCH)); searches++ },
+                    ) { key ->
                         when (key) {
                             is Tab -> go(Page(key))
                             is Shelf -> go(Page(Tab.LIBRARY, key))
                             is PlaylistKey -> go(Page(Tab.LIBRARY, Shelf.PLAYLISTS, key))
+                            is ShelfItem -> go(Page(Tab.LIBRARY, Shelf.PLAYLISTS, key))
                         }
                     }
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight().graphicsLayer {
+                            // Where the sidebar is drawn this frame against the room it now takes.
+                            val drawn = androidx.compose.ui.unit.lerp(SIDEBAR_WIDTH, SIDEBAR_FOLDED, fold)
+                            translationX = (drawn - if (folded) SIDEBAR_FOLDED else SIDEBAR_WIDTH).toPx()
+                        },
+                    ) {
                         // The page is what the frosted player bar blurs; every page starts below it.
                         CompositionLocalProvider(
                             LocalPageTop provides TOP_BAR_HEIGHT + DesktopWindow.topInset,
@@ -247,7 +319,9 @@ fun DesktopApp(startPanel: SidePanel? = null) {
                         ) {
                             Box(Modifier.fillMaxSize().hazeSource(haze, zIndex = 1f)) {
                                 Pages(
-                                    page = page,
+                                    entry = stack.current,
+                                    isBack = stack::isBack,
+                                    saved = saved,
                                     still = ui.reduceAnimation,
                                     queue = queue,
                                     index = index,
@@ -255,40 +329,73 @@ fun DesktopApp(startPanel: SidePanel? = null) {
                                     onQuery = { query = it },
                                     searches = searches,
                                     onSearch = { searches++ },
-                                    onOpen = { go(page.copy(opened = it)) },
-                                    onOpenAny = { go(page.copy(opened = it)) },
+                                    onOpen = { go(stack.page.copy(opened = it)) },
+                                    onOpenAny = { go(stack.page.copy(opened = it)) },
                                     onShelf = { go(Page(Tab.LIBRARY, it)) },
                                     onPlaylist = { go(Page(Tab.LIBRARY, Shelf.PLAYLISTS, PlaylistKey(it))) },
                                     onBack = { back() },
+                                    fieldInSidebar = !folded,
                                 )
                             }
                             TopBar(
-                                song, canGoBack = history.isNotEmpty(), onBack = back,
+                                song, canGoBack = stack.canGoBack, onBack = back,
                                 panel = panel.takeIf { panelShown },
                                 onPanel = { p -> panel = if (panel == p && panelShown) null else p },
                                 onOpenPlayer = { playerOpen = true },
                                 modifier = Modifier.align(Alignment.TopCenter),
                                 panelRoom = roomForPanel,
+                                onQueuePage = { go(Page(Tab.QUEUE)) },
+                                onAccount = { accountOpen = !accountOpen },
+                                accountOpen = accountOpen,
+                                canGoForward = stack.canGoForward,
+                                onForward = forward,
                             )
+                            // Songs picked on the page: what can be done with them, over its foot.
+                            PageSelectionBar(page, Modifier.align(Alignment.BottomCenter))
                         }
                     }
                     val shown = rememberLast(panel)
+                    // The column slides in from the window's edge over 300ms and back out over 220ms, as
+                    // the web's side panel does. It takes its room in one step, so the page beside it
+                    // isn't laid out again on every frame of the slide.
                     AnimatedVisibility(
                         visible = panelShown,
-                        enter = if (ui.reduceAnimation) fadeIn(tween(140)) else expandHorizontally(Motion.soft(), Alignment.Start) + fadeIn(tween(220, 80)),
-                        exit = if (ui.reduceAnimation) fadeOut(tween(120)) else shrinkHorizontally(tween(260), Alignment.Start) + fadeOut(tween(160)),
+                        enter = if (ui.reduceAnimation) fadeIn(tween(140)) else slideInHorizontally(tween(Timing.PANEL, easing = Timing.EaseOut)) { it } + fadeIn(tween(Timing.CONTROL)),
+                        exit = if (ui.reduceAnimation) fadeOut(tween(120)) else slideOutHorizontally(tween(220, easing = Motion.Exit)) { it } + fadeOut(tween(220, easing = Motion.Exit)),
                     ) {
-                        if (song != null && shown != null) RightPanel(shown, song, queue, index, onPanel = { panel = it }, onOpenArtist = { go(page.copy(opened = it)) })
+                        if (song != null && shown != null) RightPanel(
+                            shown, song, queue, index, haze = haze.takeIf { !ui.reduceBlur },
+                            onPanel = { panel = it }, onOpenArtist = { go(stack.page.copy(opened = it)) },
+                        )
                     }
                 }
 
-                // The full player rises over everything.
+                // The account menu, under the picture at the top bar's right end.
+                ChromeAccountMenu(
+                    accountOpen, haze.takeIf { !ui.reduceBlur }, onDismiss = { accountOpen = false },
+                    onSettings = { go(Page(Tab.SETTINGS)) },
+                    onAccounts = { ChromeSettingsJump.accounts.value = true; go(Page(Tab.SETTINGS)) },
+                )
+
+                // The full player rises over everything (see PlayerOverlay).
                 val full = rememberLast(song)
-                AnimatedVisibility(
-                    visible = playerOpen && song != null,
-                    enter = PageMotion.playerIn(ui.playerMotion, ui.reduceAnimation),
-                    exit = PageMotion.playerOut(ui.playerMotion, ui.reduceAnimation),
-                ) { full?.let { NowPlaying(it, docked = false, onClose = { playerOpen = false }) } }
+                PlayerOverlay(open = playerOpen && song != null, cover = song?.thumbnailUrl, onClose = { playerOpen = false }) {
+                    full?.let {
+                        NowPlaying(
+                            it, docked = false, onClose = { playerOpen = false },
+                            onOpenTogether = { playerOpen = false; go(Page(Tab.TOGETHER)) },
+                        )
+                    }
+                }
+
+                NoticePill(Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp))
+                // A newer release, until it's closed for that version (Updates).
+                UpdateBanner(Modifier.align(Alignment.TopCenter).padding(top = 56.dp))
+                if (helpOpen) ShortcutsDialog { helpOpen = false }
+                CommentsHost()
+                // Where no keyring answered: asked once how to keep sign-ins.
+                KeyringChoiceDialog()
+            }
             }
         }
     }
@@ -300,7 +407,9 @@ fun DesktopApp(startPanel: SidePanel? = null) {
  */
 @Composable
 private fun Pages(
-    page: Page,
+    entry: PageStack.Entry<Page>,
+    isBack: (PageStack.Entry<Page>, PageStack.Entry<Page>) -> Boolean,
+    saved: androidx.compose.runtime.saveable.SaveableStateHolder,
     still: Boolean,
     queue: List<Song>,
     index: Int,
@@ -313,38 +422,65 @@ private fun Pages(
     onShelf: (Shelf) -> Unit,
     onPlaylist: (String) -> Unit,
     onBack: () -> Unit,
+    fieldInSidebar: Boolean = false,
 ) {
     val pxPerDp = androidx.compose.ui.platform.LocalDensity.current.density
     AnimatedContent(
-        page,
+        entry,
         transitionSpec = {
-            // A desktop page changes with a quick fade and a short rise, not the phone's
-            // full-page slides and scales: moving a whole window of covers each frame stutters.
-            val back = initialState.opened != null && targetState.opened == null
-            val rise = (if (still) 0 else if (back) -12 else 16) * pxPerDp
-            (fadeIn(tween(if (still) 120 else 200, delayMillis = if (still) 0 else 40)) +
-                slideInVertically(tween(260, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) { rise.toInt() }) togetherWith
-                fadeOut(tween(if (still) 90 else 110))
+            // A desktop page changes with a quick fade and a short rise (a short drop going back), 220ms
+            // easing out with no bounce, not the phone's full-page slides and scales: moving a whole
+            // window of covers each frame stutters. With smooth motion off, a plain short fade.
+            val back = isBack(initialState, targetState)
+            if (still) fadeIn(tween(110)) togetherWith fadeOut(tween(80))
+            else {
+                val rise = (if (back) -6 else 8) * pxPerDp
+                (fadeIn(tween(Timing.PAGE - 40, delayMillis = 20, easing = Timing.EaseOut)) +
+                    slideInVertically(tween(Timing.PAGE, easing = Timing.EaseOut)) { rise.toInt() }) togetherWith
+                    fadeOut(tween(100, easing = Timing.EaseIn))
+            }
         },
         label = "page",
         modifier = Modifier.fillMaxSize(),
-    ) { shown ->
+    ) { at ->
+        // Each entry keeps what its page remembers, so going back shows it as it was left.
+        saved.SaveableStateProvider(at.key) { PageContent(at.page, still, queue, index, query, onQuery, searches, onSearch, onOpen, onOpenAny, onShelf, onPlaylist, onBack, fieldInSidebar) }
+    }
+}
+
+@Composable
+private fun PageContent(
+    shown: Page,
+    still: Boolean,
+    queue: List<Song>,
+    index: Int,
+    query: String,
+    onQuery: (String) -> Unit,
+    searches: Int,
+    onSearch: () -> Unit,
+    onOpen: (ShelfItem) -> Unit,
+    onOpenAny: (Any) -> Unit,
+    onShelf: (Shelf) -> Unit,
+    onPlaylist: (String) -> Unit,
+    onBack: () -> Unit,
+    fieldInSidebar: Boolean,
+) {
         val opened = shown.opened
         when {
             opened is ShelfItem && opened.browseId?.startsWith("UC") == true -> ArtistView(opened, onOpen)
-            opened is ShelfItem -> CollectionPage(opened)
+            opened is ShelfItem -> CollectionPage(opened, onBack = onBack)
             opened is PlaylistKey -> PlaylistPage(opened.id, onBack = onBack)
             opened is MoodKey -> MoodPage(opened, onOpen)
             opened is DailyMixes.Mix -> MixPage(opened)
-            shown.tab == Tab.SEARCH -> SearchPage(query, onQuery, searches, onSearch, onOpenAny)
+            shown.tab == Tab.SEARCH -> SearchPage(query, onQuery, searches, onSearch, onOpenAny, fieldInSidebar)
             shown.tab == Tab.NEW -> NewPage(onOpen)
             shown.tab == Tab.HOME -> HomePage(onOpen = onOpen, onOpenAny = onOpenAny)
-            shown.tab == Tab.LIBRARY -> shown.shelf?.let { LibraryPage(it, onShelf, onPlaylist) }
+            shown.tab == Tab.LIBRARY -> shown.shelf?.let { LibraryPage(it, onShelf, onPlaylist, onOpenAny) }
                 ?: LibraryHome(onShelf = onShelf, onPlaylist = onPlaylist, onOpenAny = onOpenAny)
             shown.tab == Tab.SETTINGS -> SettingsPage()
-            else -> SongPage("Up next", queue, "The queue is empty.", current = index, onPlay = { _, i -> Player.playAt(i) })
+            shown.tab == Tab.TOGETHER -> ListenTogetherPage()
+            else -> QueuePage(queue, index)
         }
-    }
 }
 
 /** The last non-null [value], so something leaving can be drawn as it goes. */
@@ -366,165 +502,172 @@ private const val MATERIAL_PAGE_ALPHA = 0.45f
 // ---- Pages -------------------------------------------------------------------
 
 /**
- * Search: a big field at the top. Before a search, what you searched for
- * lately as chips and every mood and genre as coloured tiles to browse; after
- * it, the best match as a large card beside the first few songs, then every
- * song found.
+ * Search. The query is typed in the sidebar's field (on a folded sidebar, in a field at the top
+ * of the page). Before a search, what you searched for lately as chips and every mood and genre
+ * as coloured tiles to browse. While typing, YouTube Music's suggestions, then a few results for
+ * what's typed so far; after Enter, every kind found (songs, artists, albums, playlists,
+ * videos) as flat rows under their headings.
  */
 @Composable
-internal fun SearchPage(query: String, onQuery: (String) -> Unit, searches: Int, onSearch: () -> Unit, onOpenAny: (Any) -> Unit) {
-    var results by remember { mutableStateOf<List<Song>?>(null) }
+internal fun SearchPage(
+    query: String,
+    onQuery: (String) -> Unit,
+    searches: Int,
+    onSearch: () -> Unit,
+    onOpenAny: (Any) -> Unit,
+    fieldInSidebar: Boolean = false,
+) {
+    // What was found last, so coming back to Search shows it again rather than asking afresh.
+    var results by remember { mutableStateOf(SearchMemory.found.takeIf { SearchMemory.shownFor == query.trim() }) }
+    var shownFor by remember { mutableStateOf(if (results != null) SearchMemory.shownFor else "") }
     var searching by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    var shownFor by remember { mutableStateOf("") }
     val recentSearches by AppSettings.recentSearches.collectAsState()
     val moods by produceState(emptyList<com.opentune.data.model.MoodGenre>()) { value = runCatching { Pages.moods() }.getOrDefault(emptyList()) }
     LaunchedEffect(searches) {
+        // Each Enter once: opening the page again doesn't search again.
+        if (searches == 0 || searches == SearchMemory.handled) return@LaunchedEffect
+        SearchMemory.handled = searches
         val q = query.trim().takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
         AppSettings.addRecentSearch(q)
         searching = true
         failed = false
-        runCatching { Pages.search(q) }.onSuccess { results = it; shownFor = q }.onFailure { failed = true }
+        runCatching { Pages.searchAll(q) }
+            .onSuccess { results = it; shownFor = q; SearchMemory.found = it; SearchMemory.shownFor = q }
+            .onFailure { failed = true }
         searching = false
+    }
+    // While typing, until Enter searches: YouTube Music's suggestions, and a few of its results.
+    val typed = query.trim()
+    val typing = typed.isNotEmpty() && typed != shownFor && !searching
+    var suggestions by remember { mutableStateOf(emptyList<String>()) }
+    var quick by remember { mutableStateOf(emptyList<ChromeSearchHit>()) }
+    LaunchedEffect(typed, shownFor) {
+        if (typed.isEmpty() || typed == shownFor) { suggestions = emptyList(); return@LaunchedEffect }
+        kotlinx.coroutines.delay(200)
+        suggestions = runCatching { Pages.suggestions(typed) }.getOrDefault(emptyList()).filterNot { it.equals(typed, ignoreCase = true) }.take(6)
+    }
+    LaunchedEffect(typed, shownFor) {
+        if (typed.isEmpty() || typed == shownFor) { quick = emptyList(); return@LaunchedEffect }
+        kotlinx.coroutines.delay(380)
+        quick = runCatching { ChromeSearchHits.quick(typed) }.getOrDefault(emptyList())
     }
     // Cleared: back to browsing.
     LaunchedEffect(query) { if (query.isBlank()) { results = null; shownFor = "" } }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val askedForFocus by Shortcuts.searchFocus.collectAsState()
+    LaunchedEffect(askedForFocus, fieldInSidebar) { if (!fieldInSidebar) runCatching { focus.requestFocus() } }
     val found = results
-    ScrollPage("Search", spacing = 22.dp) {
-        item(key = "field") { SearchField(query, onQuery, onSearch, focus) }
+    // Which kinds are showing all they found rather than the first few.
+    val expanded = remember(shownFor) { mutableStateMapOf<String, Boolean>() }
+    ScrollPage("Search", spacing = 8.dp) {
+        if (!fieldInSidebar) item(key = "field") { SearchField(query, onQuery, onSearch, focus) }
         when {
+            typing -> {
+                if (suggestions.isNotEmpty()) item(key = "suggestions") {
+                    Column(Modifier.padding(horizontal = GUTTER - 12.dp)) {
+                        suggestions.forEach { s ->
+                            ChromeSuggestionRow(s, onPick = { onQuery(s); onSearch() }, onFill = { onQuery(s) })
+                        }
+                    }
+                }
+                if (quick.isNotEmpty()) {
+                    if (suggestions.isNotEmpty()) item(key = "quick-line") { ChromeSearchHairline() }
+                    val songs = quick.mapNotNull { (it as? ChromeSearchHit.Track)?.song }
+                    items(quick, key = { "q:" + it.key }) { hit ->
+                        Box(Modifier.padding(horizontal = GUTTER - 12.dp)) {
+                            when (hit) {
+                                is ChromeSearchHit.Track -> ChromeSongResultRow(hit.song, songs, songs.indexOf(hit.song), kind = "Song")
+                                is ChromeSearchHit.Item -> ChromeItemResultRow(hit.item, kind = hit.kind) { ChromeSearchHits.open(hit.item, onOpenAny) }
+                            }
+                        }
+                    }
+                }
+            }
             searching -> item(key = "loading") { Loading() }
             failed -> item(key = "failed") { Message("Couldn't search", "Check your connection and try again.") }
             found == null -> {
-                if (recentSearches.isNotEmpty()) item(key = "recent") { RecentSearches(recentSearches) { onQuery(it); onSearch() } }
+                if (recentSearches.isNotEmpty()) item(key = "recent") { Box(Modifier.padding(top = 14.dp)) { RecentSearches(recentSearches) { onQuery(it); onSearch() } } }
                 if (moods.isNotEmpty()) item(key = "browse") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Browse all", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = GUTTER))
+                    Column(Modifier.padding(top = 22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Browse all", style = Type.title2, modifier = Modifier.padding(horizontal = GUTTER))
                         BrowseTiles(moods) { onOpenAny(MoodKey(it.title, it.browseId, it.params)) }
                     }
                 }
-                if (recentSearches.isEmpty() && moods.isEmpty()) item(key = "hint") { Message("Find something to play", "Type a song or an artist and press Enter.", icon = Icons.Rounded.Search) }
+                if (recentSearches.isEmpty() && moods.isEmpty()) item(key = "hint") { Message("Find something to play", "Type a song or an artist and press Enter.", icon = Glyph.Search) }
             }
-            found.isEmpty() -> item(key = "none") { Message("No results for “$shownFor”", "Try different words.", icon = Icons.Rounded.SearchOff) }
+            found.isEmpty -> item(key = "none") { Message("No results for “$shownFor”", "Try different words.", icon = Glyph.SearchOff) }
             else -> {
-                item(key = "top") { TopResult(found) }
-                item(key = "all-head") {
-                    Text("Songs", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = GUTTER, vertical = 4.dp))
+                // Each kind under its heading, the first few at once and the rest on asking.
+                fun section(title: String, count: Int, few: Int, row: androidx.compose.foundation.lazy.LazyListScope.(Int) -> Unit) {
+                    if (count == 0) return
+                    item(key = "head:$title") {
+                        ChromeResultsHead(title, more = count > few, open = expanded[title] == true) { expanded[title] = expanded[title] != true }
+                    }
+                    val shown = if (expanded[title] == true) count else minOf(count, few)
+                    for (i in 0 until shown) row(i)
                 }
-                tracks(found)
+                section("Songs", found.songs.size, 5) { i ->
+                    item(key = "song:$i:${found.songs[i].videoId}") {
+                        Box(Modifier.padding(horizontal = GUTTER - 12.dp)) { ChromeSongResultRow(found.songs[i], found.songs, i) }
+                    }
+                }
+                listOf("Artists" to found.artists, "Albums" to found.albums, "Playlists" to found.playlists, "Videos" to found.videos).forEach { (title, list) ->
+                    section(title, list.size, 4) { i ->
+                        item(key = "$title:$i:${list[i].browseId ?: list[i].videoId}") {
+                            Box(Modifier.padding(horizontal = GUTTER - 12.dp)) { ChromeItemResultRow(list[i]) { ChromeSearchHits.open(list[i], onOpenAny) } }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-/** The search box: wide, rounded and frosted, with a clear button once there's something in it. */
+/** The last search shown, kept while the app runs, so Search opens on it again. */
+private object SearchMemory {
+    var handled = -1
+    var shownFor = ""
+    var found: Pages.Found? = null
+}
+
+/** The search box on the page itself, while the sidebar is folded to its rail: flat, rounded, with a clear button once there's something in it. */
 @Composable
 private fun SearchField(query: String, onQuery: (String) -> Unit, onSearch: () -> Unit, focus: androidx.compose.ui.focus.FocusRequester) {
     val onSurface = MaterialTheme.colorScheme.onSurface
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val shape = RoundedCornerShape(16.dp)
+    val muted = ChromeInk.secondary()
+    val shape = Radius.medium
     Row(
-        Modifier.padding(horizontal = GUTTER).widthIn(max = 720.dp).fillMaxWidth().height(56.dp)
-            .glass(shape, onSurface.copy(alpha = 0.08f)).padding(horizontal = 18.dp),
+        Modifier.padding(horizontal = GUTTER).padding(top = 16.dp, bottom = 8.dp).widthIn(max = 720.dp).fillMaxWidth().height(40.dp)
+            .clip(shape).background(ChromeInk.field()).padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Search, null, tint = muted, modifier = Modifier.size(22.dp))
-        Box(Modifier.weight(1f).padding(start = 12.dp), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) Text("What do you want to listen to?", color = muted, style = MaterialTheme.typography.bodyLarge)
+        Icon(Glyph.Search, null, tint = muted, modifier = Modifier.size(16.dp))
+        Box(Modifier.weight(1f).padding(start = 10.dp), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) Text("Search", color = muted, style = Type.body)
             androidx.compose.foundation.text.BasicTextField(
                 query, onQuery, singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = onSurface),
+                textStyle = Type.body.copy(color = onSurface),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(onSurface),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { e ->
-                    if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
-                        (e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter)
-                    ) { onSearch(); true } else false
-                },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                    .then(androidx.compose.ui.Modifier.chromeLabel("Search"))
+                    .onPreviewKeyEvent { e ->
+                        if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                            (e.key == androidx.compose.ui.input.key.Key.Enter || e.key == androidx.compose.ui.input.key.Key.NumPadEnter)
+                        ) { onSearch(); true } else false
+                    },
             )
         }
-        if (query.isNotEmpty()) HoverIcon(Icons.Rounded.Close, "Clear", size = 30.dp, iconSize = 18.dp) { onQuery("") }
+        if (query.isNotEmpty()) HoverIcon(Glyph.Close, "Clear", size = 30.dp, iconSize = 18.dp) { onQuery("") }
     }
 }
 
-/** The best match, large, beside the next four songs. */
-@Composable
-private fun TopResult(found: List<Song>) {
-    val top = found.first()
-    val base = MaterialTheme.colorScheme.surfaceContainer
-    val colour = rememberCoverColor(top.thumbnailUrl, base)
-    val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
-    Row(Modifier.padding(horizontal = GUTTER).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        Column(Modifier.width(400.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Top result", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Box(
-                Modifier.fillMaxWidth().height(232.dp).hoverLift(hover, 1.01f).clip(RoundedCornerShape(16.dp))
-                    .background(Brush.linearGradient(listOf(tint(colour, base, 0.55f), tint(colour, base, 0.2f))))
-                    .clickable(interactionSource = hover, indication = null) { Player.playAll(found, 0) }.padding(20.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Cover(top.thumbnailUrl, 104.dp, RoundedCornerShape(12.dp), Modifier.shadow(16.dp, RoundedCornerShape(12.dp)))
-                    Text(top.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(top.artist, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            "Song", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.3f)).padding(horizontal = 10.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-                androidx.compose.animation.AnimatedVisibility(
-                    hovered, enter = fadeIn(Motion.fade(160)) + slideInVertically(Motion.soft()) { it / 2 }, exit = fadeOut(Motion.fade(120)),
-                    modifier = Modifier.align(Alignment.BottomEnd),
-                ) {
-                    Box(Modifier.size(52.dp).shadow(14.dp, CircleShape).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.Black, modifier = Modifier.size(30.dp))
-                    }
-                }
-            }
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Songs", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
-            found.drop(1).take(4).forEachIndexed { i, s ->
-                val h = remember { MutableInteractionSource() }
-                Row(
-                    Modifier.fillMaxWidth().hoverWash(h, RoundedCornerShape(10.dp)).clickable(interactionSource = h, indication = null) { Player.playAll(found, i + 1) }.padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Cover(s.thumbnailUrl, 44.dp, RoundedCornerShape(8.dp))
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(s.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(s.artist, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(s.durationText.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
-
-/** Every mood and genre as a coloured tile, in a grid that fills the width. */
+/** Every mood and genre as Explore's tiles: a band of its colour beside its cover dyed in it, in a grid that fills the width. */
 @Composable
 private fun BrowseTiles(moods: List<com.opentune.data.model.MoodGenre>, onOpen: (com.opentune.data.model.MoodGenre) -> Unit) {
-    val palette = listOf(0xFF2E7D32, 0xFF1565C0, 0xFF6A1B9A, 0xFFC62828, 0xFFEF6C00, 0xFF00838F, 0xFFAD1457, 0xFF4E342E, 0xFF283593, 0xFF9E9D24)
-    androidx.compose.foundation.layout.FlowRow(
-        Modifier.padding(horizontal = GUTTER).fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        moods.forEach { m ->
-            val hover = remember { MutableInteractionSource() }
-            val colour = Color(palette[(m.title.hashCode() and 0x7fffffff) % palette.size])
-            Box(
-                Modifier.width(210.dp).height(110.dp).hoverLift(hover, 1.03f).clip(RoundedCornerShape(14.dp))
-                    .background(Brush.linearGradient(listOf(colour, androidx.compose.ui.graphics.lerp(colour, Color.Black, 0.4f))))
-                    .clickable(interactionSource = hover, indication = null) { onOpen(m) }.padding(16.dp),
-            ) { Text(m.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2) }
-        }
-    }
+    MoodGrid(moods, onOpen)
 }
 
 /** What you searched for lately, as chips; each comes off with its cross. */
@@ -533,8 +676,8 @@ private fun BrowseTiles(moods: List<com.opentune.data.model.MoodGenre>, onOpen: 
 private fun RecentSearches(queries: List<String>, onPick: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.padding(horizontal = GUTTER), verticalAlignment = Alignment.CenterVertically) {
-            Text("Recent searches", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = AppSettings::clearRecentSearches) { Text("Clear") }
+            Text("Recent searches", style = Type.title2, modifier = Modifier.weight(1f))
+            PageTextToggle("Clear", on = false, description = "Clear recent searches", onClick = AppSettings::clearRecentSearches)
         }
         androidx.compose.foundation.layout.FlowRow(Modifier.padding(horizontal = GUTTER), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             queries.forEach { q ->
@@ -547,9 +690,9 @@ private fun RecentSearches(queries: List<String>, onPick: (String) -> Unit) {
                         .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                    Text(q, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp))
-                    HoverIcon(Icons.Rounded.Close, "Remove", size = 24.dp, iconSize = 14.dp) { AppSettings.removeRecentSearch(q) }
+                    Icon(Glyph.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                    Text(q, style = Type.callout, modifier = Modifier.padding(horizontal = 8.dp))
+                    HoverIcon(Glyph.Close, "Remove", size = 24.dp, iconSize = 14.dp) { AppSettings.removeRecentSearch(q) }
                 }
             }
         }
@@ -561,77 +704,189 @@ private fun RecentSearches(queries: List<String>, onPick: (String) -> Unit) {
  * pages with a cover of their own, your playlists as tiles, your server.
  */
 @Composable
-internal fun LibraryPage(shelf: Shelf, onShelf: (Shelf) -> Unit, onPlaylist: (String) -> Unit) {
-    val liked by Library.liked.collectAsState()
-    val played by Library.recent.collectAsState()
-    val server by Subsonic.server.collectAsState()
-    when (shelf) {
-        Shelf.LIKED -> CollectionLayout("Liked songs", liked.firstOrNull()?.thumbnailUrl, liked, failed = false, onRemove = { Library.setLiked(it, false) }, empty = "Click the heart on a song to keep it here.") {
-            CollectionHero(
-                cover = { m -> IconCover(Icons.Rounded.Favorite, listOf(Color(0xFF5B3CFF), Color(0xFFB7A6FF)), m) },
-                coverUrl = liked.firstOrNull()?.thumbnailUrl, kind = "Playlist", title = "Liked songs", subtitle = "Songs you hearted, newest first", songs = liked,
-            )
-        }
-        Shelf.RECENT -> CollectionLayout("Recently played", played.firstOrNull()?.thumbnailUrl, played, failed = false, empty = "Songs you play show here.") {
-            CollectionHero(
-                cover = { m -> IconCover(Icons.Rounded.History, listOf(Color(0xFF0F7B6C), Color(0xFF7FE0C8)), m) },
-                coverUrl = played.firstOrNull()?.thumbnailUrl, kind = "History", title = "Recently played", subtitle = "The last songs you played here", songs = played,
-            )
-        }
-        Shelf.PLAYLISTS -> Column(Modifier.fillMaxSize().padding(top = LocalPageTop.current + 28.dp)) {
-            Text("Playlists", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = GUTTER, vertical = 4.dp))
-            PlaylistGrid(onOpen = onPlaylist)
-        }
-        Shelf.SERVER -> Box(Modifier.fillMaxSize().padding(top = LocalPageTop.current + 12.dp)) {
-            if (server != null) ServerShelf() else Message("No music server connected", "Connect one in Settings.")
+internal fun LibraryPage(shelf: Shelf, onShelf: (Shelf) -> Unit, onPlaylist: (String) -> Unit, onOpenAny: (Any) -> Unit = {}) =
+    LibraryShelfPage(shelf, onShelf, onPlaylist, onOpenAny)
+
+/**
+ * A list's own cover where it has no artwork: its icon on a gradient. The icon is drawn as its
+ * own path ([VectorGlyph]), not through an Icon: a card's cover sits in layers that lift, clip
+ * and zoom it, and a large Icon's cached picture drawn through them came out with grey and pale
+ * blocks cut across it on some graphics cards, as the old morphing play button did.
+ */
+@Composable
+internal fun IconCover(icon: ImageVector, colours: List<Color>, modifier: Modifier) {
+    Box(modifier.background(Brush.linearGradient(colours)), contentAlignment = Alignment.Center) {
+        VectorGlyph(icon, Color.White, Modifier.size(84.dp))
+    }
+}
+
+/**
+ * [icon] drawn straight onto the canvas in [tint], sized to [modifier]: its lines stroked (a
+ * little lighter than at icon size, as a large symbol is drawn) and its filled shapes filled. No
+ * picture of it is cached or drawn offscreen, so it's drawn cleanly at any scale.
+ */
+@Composable
+internal fun VectorGlyph(icon: ImageVector, tint: Color, modifier: Modifier) {
+    val parts = remember(icon) { glyphParts(icon) }
+    Canvas(modifier) {
+        val sx = size.width / icon.viewportWidth
+        val sy = size.height / icon.viewportHeight
+        val line = Stroke(width = GLYPH_STROKE * 0.8f, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+        scale(sx, sy, pivot = Offset.Zero) {
+            parts.forEach { (path, filled, stroked) ->
+                if (filled) drawPath(path, tint)
+                if (stroked) drawPath(path, tint, style = line)
+            }
         }
     }
 }
 
-/** A list's own cover where it has no artwork: its icon on a gradient. */
-@Composable
-internal fun IconCover(icon: ImageVector, colours: List<Color>, modifier: Modifier) {
-    Box(modifier.background(Brush.linearGradient(colours)), contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = Color.White, modifier = Modifier.size(84.dp))
+/** Each path of [icon] in its viewport's units, with whether it's filled and whether it's stroked. */
+private fun glyphParts(icon: ImageVector): List<Triple<androidx.compose.ui.graphics.Path, Boolean, Boolean>> {
+    val out = mutableListOf<Triple<androidx.compose.ui.graphics.Path, Boolean, Boolean>>()
+    fun walk(group: androidx.compose.ui.graphics.vector.VectorGroup) {
+        group.forEach { node ->
+            when (node) {
+                is androidx.compose.ui.graphics.vector.VectorPath -> out += Triple(
+                    androidx.compose.ui.graphics.vector.PathParser().addPathNodes(node.pathData).toPath().apply { fillType = node.pathFillType },
+                    node.fill != null, node.stroke != null,
+                )
+                is androidx.compose.ui.graphics.vector.VectorGroup -> walk(node)
+            }
+        }
     }
+    walk(icon.root)
+    return out
+}
+
+/** Every path of [icon] as one, in its viewport's units. */
+internal fun glyphPath(icon: ImageVector): androidx.compose.ui.graphics.Path {
+    val out = androidx.compose.ui.graphics.Path()
+    fun walk(group: androidx.compose.ui.graphics.vector.VectorGroup) {
+        group.forEach { node ->
+            when (node) {
+                is androidx.compose.ui.graphics.vector.VectorPath -> out.addPath(
+                    androidx.compose.ui.graphics.vector.PathParser().addPathNodes(node.pathData).toPath().apply { fillType = node.pathFillType },
+                )
+                is androidx.compose.ui.graphics.vector.VectorGroup -> walk(node)
+            }
+        }
+    }
+    walk(icon.root)
+    return out
 }
 
 internal enum class Shelf(val label: String) { LIKED("Liked songs"), PLAYLISTS("Playlists"), SERVER("Your server"), RECENT("Recently played") }
 
-/** A plain list of songs under a big title, such as Up next. */
+/**
+ * An album, playlist or podcast: the head (its cover large, what it is, who made it, the year
+ * and how long it runs), then its tracks, every page of a long playlist as it comes. A playlist
+ * the signed-in account owns says who can see it, and can be renamed, made private, unlisted or
+ * public, have songs taken out, and be deleted ([onBack] leaves it then), as on the phone.
+ * What was read is kept a while, so coming back to it shows it at once.
+ */
 @Composable
-private fun SongPage(title: String, songs: List<Song>, empty: String, current: Int = -1, onPlay: (List<Song>, Int) -> Unit) {
-    ScrollPage(title, if (songs.isEmpty()) null else lengthLine(songs), spacing = 4.dp) {
-        if (songs.isEmpty()) item { Message(empty, null) }
-        else {
-            item { TrackHeader() }
-            tracks(songs)
+internal fun CollectionPage(item: ShelfItem, onBack: () -> Unit = {}) {
+    val id = item.browseId.orEmpty()
+    var listing by remember(item) { mutableStateOf(Pages.cachedListing(id)) }
+    var failed by remember(item) { mutableStateOf(false) }
+    var title by remember(item) { mutableStateOf(item.title) }
+    LaunchedEffect(item) {
+        if (listing != null) return@LaunchedEffect
+        runCatching { Pages.listing(id) { listing = it } }.onSuccess { listing = it }.onFailure { if (listing == null) failed = true }
+    }
+    val songs = listing?.songs
+    val owned = listing?.owned == true
+    val privacy = listing?.privacy
+    val kinds = setOf("Album", "Single", "EP", "Playlist", "Podcast") + com.opentune.data.model.PlaylistPrivacy.entries.map { it.label }
+    val album = id.startsWith("MPRE") || id.startsWith("OLAK")
+    val kind = when {
+        id.startsWith("MPSP") -> "Podcast"
+        id == "FEmusic_history" -> "History"
+        album -> item.subtitle.substringBefore(" • ").takeIf { it in setOf("Album", "Single", "EP") } ?: "Album"
+        else -> "Playlist"
+    }
+    // "Album • The Weeknd • 2020": who made it on its own line, the year with the facts under it.
+    val parts = item.subtitle.split(" • ").map { it.trim() }.filter { it.isNotEmpty() && it !in kinds }
+    val year = parts.firstOrNull { it.length == 4 && it.all(Char::isDigit) }
+    val owner = parts.filter { it != year && !it.endsWith(" views") && !it.endsWith(" songs") && !it.endsWith(" tracks") }.joinToString(" • ")
+    val scope = rememberCoroutineScope()
+    var renaming by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    /** An edit to the account's playlist: shown at once, sent off the window's thread, taken back if refused. */
+    fun edit(change: (Pages.Listing) -> Pages.Listing, failure: String, send: suspend () -> Unit) {
+        val before = listing ?: return
+        listing = change(before).also { Pages.keepListing(id, it) }
+        scope.launch {
+            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { send() } }.onFailure {
+                listing = before; Pages.keepListing(id, before)
+                Notice.show(failure)
+            }
+        }
+    }
+    val remove: ((Song) -> Unit)? = if (!owned) null else { song ->
+        val entry = song.setVideoId
+        if (entry == null) Notice.show("Couldn't take ${song.title} out here; try again once the playlist reloads")
+        else edit({ l -> l.copy(songs = l.songs.filterNot { it.setVideoId == entry }) }, "Couldn't take ${song.title} out of $title") {
+            com.opentune.data.innertube.Innertube.removeFromPlaylist(id, listOf(entry to song.videoId))
+        }
+    }
+    CollectionLayout(title, item.thumbnailUrl, songs, failed, onRemove = remove, album = title.takeIf { album }) {
+        CollectionHero(
+            cover = { m -> CoverFill(item.thumbnailUrl, m) },
+            coverUrl = item.thumbnailUrl, kind = listOfNotNull(kind, year, privacy?.label).joinToString(" • "), title = title,
+            subtitle = owner,
+            songs = songs,
+            extra = {
+                ListMoreButton(songs.orEmpty(), linkOf(id), more = if (!owned) null else ({
+                    WebMenuItem("Rename…", Glyph.Edit) { renaming = true }
+                    WebMenuItem("Who can see it…", Glyph.Lock) { choosing = true }
+                    WebMenuItem("Delete playlist…", Glyph.Delete) { deleting = true }
+                }))
+            },
+        )
+    }
+    if (renaming) {
+        NameDialog("Rename playlist", title, "Rename", onDismiss = { renaming = false }) { name ->
+            renaming = false
+            val was = title
+            val clean = name.trim()
+            title = clean
+            AccountLibrary.notePlaylistRenamed(id, clean)
+            scope.launch {
+                runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.opentune.data.innertube.Innertube.renamePlaylist(id, clean) } }
+                    .onFailure { title = was; AccountLibrary.notePlaylistRenamed(id, was); Notice.show("Couldn't rename it on YouTube Music") }
+            }
+        }
+    }
+    if (choosing) {
+        PagePrivacyDialog(privacy, onDismiss = { choosing = false }) { p ->
+            choosing = false
+            edit({ it.copy(privacy = p) }, "Couldn't change who can see $title") { com.opentune.data.innertube.Innertube.setPlaylistPrivacy(id, p) }
+        }
+    }
+    if (deleting) {
+        PageConfirmDialog(
+            "Delete $title?", "It goes from your YouTube Music account, on every device.", "Delete",
+            onDismiss = { deleting = false },
+        ) {
+            deleting = false
+            scope.launch {
+                runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.opentune.data.innertube.Innertube.deletePlaylist(id) } }
+                    .onSuccess { AccountLibrary.notePlaylistDeleted(id); Pages.forgetListing(id); Notice.show("Deleted $title"); onBack() }
+                    .onFailure { Notice.show("Couldn't delete $title") }
+            }
         }
     }
 }
 
-/** An album, playlist or podcast: the head over a blur of its cover, then its tracks. */
-@Composable
-internal fun CollectionPage(item: ShelfItem) {
-    var songs by remember(item) { mutableStateOf<List<Song>?>(null) }
-    var failed by remember(item) { mutableStateOf(false) }
-    LaunchedEffect(item) {
-        runCatching { Pages.songsOf(item.browseId!!) }.onSuccess { songs = it }.onFailure { failed = true }
-    }
-    val id = item.browseId.orEmpty()
-    val kind = when {
-        id.startsWith("MPSP") -> "Podcast"
-        id.startsWith("MPRE") || id.startsWith("OLAK") -> item.subtitle.substringBefore(" • ").takeIf { it in setOf("Album", "Single", "EP") } ?: "Album"
-        else -> "Playlist"
-    }
-    CollectionLayout(item.title, item.thumbnailUrl, songs, failed) {
-        CollectionHero(
-            cover = { m -> Cover(item.thumbnailUrl, 228.dp, RoundedCornerShape(14.dp), m) },
-            coverUrl = item.thumbnailUrl, kind = kind, title = item.title,
-            subtitle = item.subtitle.split(" • ").filter { it !in setOf("Album", "Single", "EP", "Playlist") }.joinToString(" • "),
-            songs = songs,
-        )
-    }
+/** The YouTube Music address of an album, playlist or podcast, to share. */
+internal fun linkOf(browseId: String): String? = when {
+    browseId.isBlank() -> null
+    browseId.startsWith("VL") -> "https://music.youtube.com/playlist?list=${browseId.removePrefix("VL")}"
+    browseId.startsWith("PL") || browseId.startsWith("RD") || browseId.startsWith("OLAK") -> "https://music.youtube.com/playlist?list=$browseId"
+    else -> "https://music.youtube.com/browse/$browseId"
 }
 
 // ---- Rows and cards ----------------------------------------------------------
@@ -639,7 +894,7 @@ internal fun CollectionPage(item: ShelfItem) {
 /** Songs, one to a row: play on click, add to a playlist, like, and [onRemove] where a list can lose them. */
 @Composable
 internal fun SongList(songs: List<Song>, current: Int = -1, onRemove: ((Song) -> Unit)? = null, onPlay: (List<Song>, Int) -> Unit) {
-    val liked by Library.liked.collectAsState()
+    val liked by LikedSongs.ids.collectAsState()
     val queue by Player.queue.collectAsState()
     val index by Player.index.collectAsState()
     val playingId = queue.getOrNull(index)?.videoId
@@ -648,15 +903,19 @@ internal fun SongList(songs: List<Song>, current: Int = -1, onRemove: ((Song) ->
     val since = remember(songs) { System.nanoTime() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = LocalPageBottom.current)) {
         itemsIndexed(songs, key = { i, s -> "$i:${s.videoId}" }) { i, song ->
-            val isLiked = liked.any { it.videoId == song.videoId }
+            val isLiked = song.videoId in liked
             val isCurrent = if (current >= 0) i == current else song.videoId == playingId
             var adding by remember { mutableStateOf(false) }
             val hover = remember { MutableInteractionSource() }
+            val pick = rememberRowPick(songs, i)
+            SongContextMenu(song) {
             Row(
                 Modifier.appear(i, since).padding(horizontal = 8.dp).fillMaxWidth().hoverWash(hover, RoundedCornerShape(12.dp))
-                    .clickable(interactionSource = hover, indication = null) { onPlay(songs, i) }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    .then(pick?.capture ?: Modifier)
+                    .clickable(interactionSource = hover, indication = null) { pick?.click { onPlay(songs, i) } ?: onPlay(songs, i) }.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (pick != null) PickSlot(pick, song.title, hover)
                 Box(contentAlignment = Alignment.Center) {
                     Cover(song.thumbnailUrl, 52.dp, MaterialTheme.shapes.small)
                     androidx.compose.animation.AnimatedVisibility(isCurrent, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
@@ -677,16 +936,18 @@ internal fun SongList(songs: List<Song>, current: Int = -1, onRemove: ((Song) ->
                 }
                 Box {
                     IconButton(onClick = { adding = true }) {
-                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Glyph.ListAdd, "Add to playlist", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     AddToPlaylistMenu(song, adding) { adding = false }
                 }
                 LikeButton(isLiked, { Library.setLiked(song, !isLiked) }, size = 24.dp)
+                SongMoreButton(song, size = 36.dp)
                 if (onRemove != null) {
                     IconButton(onClick = { onRemove(song) }) {
-                        Icon(Icons.Rounded.Close, "Remove", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Glyph.Close, "Remove", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+            }
             }
         }
     }
@@ -703,7 +964,7 @@ internal fun Card(item: ShelfItem, onClick: () -> Unit) {
     val align = if (round) TextAlign.Center else TextAlign.Start
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    val zoom by animateFloatAsState(if (hovered) 1.07f else 1f, tween(420, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)), label = "card zoom")
+    val zoom by animateFloatAsState(if (hovered && !stillMotion()) 1.04f else 1f, tween(260, easing = Timing.EaseOut), label = "card zoom")
     val shade by animateFloatAsState(if (hovered) 1f else 0f, tween(220), label = "card shade")
     val shape = if (round) CircleShape else RoundedCornerShape(12.dp)
     Column(
@@ -713,11 +974,11 @@ internal fun Card(item: ShelfItem, onClick: () -> Unit) {
             Cover(item.thumbnailUrl, 172.dp, shape, Modifier.graphicsLayer { scaleX = zoom; scaleY = zoom })
             Box(Modifier.matchParentSize().graphicsLayer { alpha = shade }.background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.55f))))
             androidx.compose.animation.AnimatedVisibility(
-                hovered, enter = fadeIn(Motion.fade(160)) + slideInVertically(Motion.soft()) { it / 2 }, exit = fadeOut(Motion.fade(120)) + slideOutVertically(tween(160)) { it / 2 },
+                hovered, enter = fadeIn(tween(Timing.HOVER)) + slideInVertically(tween(Timing.CONTROL, easing = Timing.EaseOut)) { it / 3 }, exit = fadeOut(tween(100)) + slideOutVertically(tween(120)) { it / 3 },
                 modifier = Modifier.align(if (round) Alignment.Center else Alignment.BottomEnd).padding(10.dp),
             ) {
                 Box(Modifier.size(44.dp).shadow(12.dp, CircleShape).clip(CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(26.dp))
+                    Icon(Glyph.Play, null, tint = Color.Black, modifier = Modifier.size(26.dp))
                 }
             }
         }
@@ -764,10 +1025,10 @@ internal fun Loading() {
 @Composable
 internal fun Message(title: String, message: String?, icon: ImageVector? = null, action: Pair<String, () -> Unit>? = null) {
     Column(Modifier.appear(0).fillMaxWidth().padding(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        icon?.let { Icon(it, null, Modifier.size(40.dp).padding(bottom = 8.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp)) }
-        action?.let { (label, run) -> TextButton(onClick = run) { Text(label) } }
+        icon?.let { Icon(it, null, Modifier.size(44.dp).padding(bottom = 10.dp), tint = Ink.tertiary) }
+        Text(title, style = Type.title3, textAlign = TextAlign.Center)
+        message?.let { Text(it, style = Type.body, color = Ink.secondary, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp)) }
+        action?.let { (label, run) -> Box(Modifier.padding(top = 14.dp)) { PageButton(label, onClick = run) } }
     }
 }
 
@@ -777,4 +1038,25 @@ internal object Time {
         val s = (ms / 1000).coerceAtLeast(0)
         return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
     }
+}
+
+/** A linked album or playlist as a card: its name and cover asked of YouTube Music, as a card would carry them. */
+private suspend fun linkedCollection(browseId: String): ShelfItem {
+    val header = runCatching {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.opentune.data.innertube.InnertubeParser.parseBrowseHeader(com.opentune.data.innertube.Innertube.browse(browseId))
+        }
+    }.getOrNull()
+    return ShelfItem(header?.title.orEmpty(), header?.subtitle.orEmpty(), header?.thumbnailUrl, null, browseId)
+}
+
+/** A linked song, playing now with YouTube Music's up-next after it. */
+private suspend fun playLinkedSong(videoId: String) {
+    val queue = runCatching {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.opentune.data.innertube.InnertubeParser.parseWatchQueue(com.opentune.data.innertube.Innertube.next(videoId))
+        }
+    }.getOrDefault(emptyList())
+    val song = queue.firstOrNull { it.videoId == videoId } ?: Song(videoId, "Song", "", null)
+    Player.playAll(listOf(song) + queue.filter { it.videoId != videoId }, 0)
 }

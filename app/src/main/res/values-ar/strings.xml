@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">ما يُشغَّل الآن، مع التشغيل والتخطي والإعجاب</string>
     <string name="widget_nothing_playing">لا شيء قيد التشغيل</string>
-    <string name="widget_open">انقر لفتح OpenTune</string>
+    <string name="widget_open">انقر لفتح NepTune</string>
     <string name="widget_like">إعجاب</string>
     <string name="widget_unlike">إزالة من الإعجابات</string>
     <string name="widget_previous">السابق</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">بنقرة واحدة يستمع إلى الأغنية التي تُشغَّل بالقرب منك ويضيفها إلى مكتبتك</string>
     <string name="widget_album_art_label">غلاف الألبوم</string>
     <string name="widget_studio_label">عناصر تحكم الاستوديو</string>
+    <string name="widget_tv_label">تلفاز قديم</string>
+    <string name="widget_tv_description">غلاف الأغنية على تلفاز صغير، مع السابق والتشغيل والتالي</string>
+    <string name="widget_frost_label">صقيع</string>
+    <string name="widget_frost_description">زجاج مصنفر بألوان الغلاف، مع الوقت وأزرار التحكم</string>
+    <string name="widget_nightstand_label">بجانب السرير</string>
+    <string name="widget_nightstand_description">الغلاف كبيرًا فوق لوحة بلونه مع الوقت وأزرار التحكم</string>
+    <string name="widget_marquee_label">لافتة مضيئة</string>
+    <string name="widget_marquee_description">الأغنية على شاشة LED، وأسطوانة بغلافها، والوقت</string>
+    <string name="widget_cassette_label">كاسيت</string>
+    <string name="widget_cassette_description">الأغنية على ملصق شريط كاسيت، مع التالي</string>
+    <string name="widget_pocket_label">مشغل الجيب</string>
+    <string name="widget_pocket_description">مشغل صغير بشاشة ولوحة تحكم دائرية</string>
+    <string name="widget_hub_label">مركز الموسيقى</string>
+    <string name="widget_hub_description">ما شُغّل مؤخرًا ومكتبتك والراديو، مع الأغنية الحالية</string>
+    <string name="widget_hub_home">الرئيسية</string>
+    <string name="widget_hub_library">المكتبة</string>
+    <string name="widget_hub_radio">راديو</string>
+    <string name="widget_hub_recent">شُغّل مؤخرًا</string>
+    <string name="widget_hub_liked">الأغاني التي أعجبتك</string>
+    <string name="widget_hub_for_you">راديو لك</string>
+    <string name="widget_hub_shuffle_liked">تشغيل عشوائي للأغاني التي أعجبتك</string>
+    <string name="widget_hub_shuffle_liked_hint">كل الأغاني التي أعجبتك بترتيب عشوائي</string>
+    <string name="widget_hub_artist_radio">راديو %1$s</string>
+    <string name="widget_hub_radio_from">يبدأ بـ %1$s</string>
+    <string name="widget_hub_empty_home">ستظهر هنا الأغاني التي تشغّلها</string>
+    <string name="widget_hub_empty_library">ستظهر هنا الأغاني التي تعجبك</string>
 </resources>

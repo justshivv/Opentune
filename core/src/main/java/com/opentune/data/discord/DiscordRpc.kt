@@ -3,16 +3,9 @@ package com.opentune.data.discord
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.Http
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
+import com.opentune.data.KeystoreSealer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,7 +37,9 @@ import org.json.JSONObject
  *
  * The gateway client follows the web player's (web/extension/lib/discord.ts):
  * reconnect with a doubling back-off, a heartbeat watchdog, and the last card
- * replayed onto each new session. Paused or stopped, the card comes down.
+ * replayed onto each new session. Paused or loading, the card stays and
+ * waits frozen, without a clock; it comes down when nothing is loaded,
+ * and the session dies with the app either way.
  */
 object DiscordRpc {
     data class Account(val token: String, val id: String, val name: String, val username: String, val avatarUrl: String?)
@@ -60,14 +55,23 @@ object DiscordRpc {
         val positionMs: Long,
         val rate: Float,
         val playing: Boolean,
+        /** The stream's quality line ("Lossless · 16-bit · 44.1 kHz"), when known. */
+        val quality: String? = null,
     )
 
     enum class Status { Off, Connecting, Ready, Error }
 
     private const val GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json"
     private const val API = "https://discord.com/api/v10"
-    private const val PROJECT_URL = "https://github.com/justshivv/Opentune"
-    private const val APP_NAME = "OpenTune"
+    /** The "Get OpenTune" button's page: the repository link the dashboard last set. */
+    private val PROJECT_URL get() = com.opentune.data.config.RemoteConfig.current.github
+    private const val APP_NAME = "NepTune"
+    /**
+     * The app's mark for the card's badge: a hosted copy of the logo. Discord
+     * resolves https URLs in the image slots, while Rich Presence asset keys
+     * are not resolved for a gateway presence and render as a broken badge.
+     */
+    private const val LOGO_URL = "https://raw.githubusercontent.com/justshivv/Opentune/main/site/icon-512.png"
     private const val LABEL_MAX = 32
     private const val TEXT_MAX = 128
     private const val MIN_RETRY_MS = 1_000L
@@ -98,7 +102,7 @@ object DiscordRpc {
         _enabled.value = p.getBoolean("enabled", true)
         val sealed = p.getString("account", null) ?: return
         runCatching {
-            val json = JSONObject(open(sealed))
+            val json = JSONObject(sealer.open(sealed))
             _account.value = Account(
                 json.getString("token"), json.getString("id"), json.getString("name"),
                 json.getString("username"), json.optString("avatar").takeIf { it.isNotBlank() },
@@ -126,7 +130,7 @@ object DiscordRpc {
             )
             val json = JSONObject().put("token", account.token).put("id", account.id).put("name", account.name)
                 .put("username", account.username).put("avatar", account.avatarUrl.orEmpty())
-            prefs?.edit()?.putString("account", seal(json.toString()))?.apply()
+            prefs?.edit()?.putString("account", sealer.seal(json.toString()))?.apply()
             _account.value = account
             _problem.value = null
             gateway?.close()
@@ -143,7 +147,7 @@ object DiscordRpc {
         _status.value = Status.Off
         _problem.value = null
         prefs?.edit()?.remove("account")?.apply()
-        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(KEY_ALIAS) }
+        sealer.forget()
     }
 
     fun setEnabled(on: Boolean) {
@@ -155,6 +159,15 @@ object DiscordRpc {
             gateway = null
             _status.value = Status.Off
         } else last?.let { update(it) }
+    }
+    /** The app is going away: the card comes down and the session closes at once. */
+    fun closeSession() {
+        pending?.cancel()
+        idle?.cancel()
+        gateway?.clear()
+        gateway?.close()
+        gateway = null
+        _status.value = Status.Off
     }
 
     private var last: NowPlaying? = null
@@ -169,7 +182,10 @@ object DiscordRpc {
         if (!_enabled.value) return
         pending?.cancel()
         pending = scope.launch {
-            if (now == null || !now.playing) {
+            // Nothing loaded at all: the card comes down, and the session
+            // follows it after a while. A loaded song, playing or not, keeps
+            // its card — presence() leaves the clock off a paused one.
+            if (now == null) {
                 gateway?.clear()
                 idle?.cancel()
                 idle = scope.launch {
@@ -215,33 +231,61 @@ object DiscordRpc {
         return asset
     }
 
+    /** "Paused · 3:39 / 8:27": where a paused song stands, and its length when known. */
+    internal fun pausedState(now: NowPlaying): String {
+        val at = com.opentune.data.connect.lengthText(now.positionMs.coerceAtLeast(0))
+        return if (now.durationMs > 0) "Paused · $at / ${com.opentune.data.connect.lengthText(now.durationMs)}" else "Paused · $at"
+    }
+
     internal fun presence(token: String, now: NowPlaying): JSONObject {
         val wall = System.currentTimeMillis()
         val rate = if (now.rate > 0f) now.rate else 1f
         val watch = "https://music.youtube.com/watch?v=${now.videoId}"
         val art = now.artworkUrl?.takeIf { it.startsWith("http") }
         val image = art?.let { externalAsset(token, it) ?: it }
+        // Discord heads the card with the activity's name, so the name carries the
+        // song after the app's: "Listening to OpenTune · <title>", as LastWave's does.
+        val heading = if (now.title.isBlank()) APP_NAME else fit("$APP_NAME · ${now.title}", TEXT_MAX)
         val activity = JSONObject()
             // A type-2 (Listening) activity, the way BitChord shows it: Discord heads
             // the card "Listening to OpenTune", draws the song's progress as a bar
             // from the timestamps, and puts details over state under the artwork.
-            .put("name", APP_NAME)
+            .put("name", heading)
             .put("type", 2)
             .put("details", fit(if (rate != 1f) "${now.title} [${"%.2f".format(rate)}x]" else now.title, TEXT_MAX))
-            .put("state", fit(now.artist.ifBlank { "Unknown artist" }, TEXT_MAX))
+            // The artist, with the stream's quality after them when it's known —
+            // or, while the song stands still, that it is paused and where:
+            // "Paused · 3:39 / 8:27", the place it will go on from.
+            .put("state", fit(
+                if (now.playing) listOfNotNull(now.artist.ifBlank { "Unknown artist" }, now.quality?.takeIf { it.isNotBlank() })
+                    .joinToString(" · ")
+                else pausedState(now),
+                TEXT_MAX,
+            ))
+            // 0 names the activity itself: the status line reads the name,
+            // "OpenTune · <song>", so the compact line leads with the app
+            // first, the same order the card's head shows.
             .put("status_display_type", 0)
             .put("assets", JSONObject().apply {
-                if (image != null) put("large_image", image)
-                now.album?.takeIf { it.isNotBlank() }?.let { put("large_text", fit(it, TEXT_MAX)) }
+                if (image != null) {
+                    put("large_image", image)
+                    // The app's mark on the cover's bottom corner, where Discord badges a card.
+                    put("small_image", externalAsset(token, LOGO_URL) ?: LOGO_URL)
+                    put("small_text", APP_NAME)
+                }
+                if (now.playing) now.album?.takeIf { it.isNotBlank() }?.let { put("large_text", fit(it, TEXT_MAX)) }
             })
-        if (now.durationMs > 0) {
+        // The timestamps are the card's clock: Discord runs the bar and the
+        // counter from them. A song that is not playing — paused, or loading —
+        // gets none, so its card stands still at the song instead of ticking
+        // on without it or coming down.
+        if (now.playing && now.durationMs > 0) {
             activity.put("timestamps", JSONObject()
                 .put("start", wall - (now.positionMs / rate).toLong())
                 .put("end", wall + ((now.durationMs - now.positionMs).coerceAtLeast(0) / rate).toLong()))
         }
         if (com.opentune.data.isYouTubeId(now.videoId)) {
-            activity.put("details_url", watch)
-            activity.put("buttons", JSONArray().put(fit("Listen on YouTube Music", LABEL_MAX)).put(fit("Get OpenTune", LABEL_MAX)))
+            activity.put("buttons", JSONArray().put(fit("Listen on YouTube Music", LABEL_MAX)).put(fit("Get NepTune", LABEL_MAX)))
             activity.put("metadata", JSONObject().put("button_urls", JSONArray().put(watch).put(PROJECT_URL)))
         }
         applicationId.takeIf { it.isNotEmpty() }?.let { activity.put("application_id", it) }
@@ -431,30 +475,7 @@ object DiscordRpc {
 
     // ---- Keeping the token ---------------------------------------------------------------
 
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .build())
-        }.generateKey()
-    }
-
-    private fun seal(text: String): String {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
-        val out = cipher.iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(out, Base64.NO_WRAP)
-    }
-
-    private fun open(sealed: String): String {
-        val bytes = Base64.decode(sealed, Base64.NO_WRAP)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-            init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
-        }
-        return String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
-    }
+    private val sealer = KeystoreSealer(KEY_ALIAS)
 
     private const val TAG = "Discord"
 }

@@ -1,5 +1,7 @@
 package com.opentune.ui.account
 
+import com.opentune.ui.theme.AppShapes
+
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -75,7 +77,7 @@ fun QrScannerDialog(onDismiss: () -> Unit, onCode: (String) -> Unit) {
             // The square to aim at.
             Box(
                 Modifier.align(Alignment.Center).size(250.dp)
-                    .border(3.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(28.dp)),
+                    .border(3.dp, Color.White.copy(alpha = 0.9f), AppShapes.extraLarge),
             )
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().systemBarsPadding().padding(24.dp),
@@ -84,7 +86,7 @@ fun QrScannerDialog(onDismiss: () -> Unit, onCode: (String) -> Unit) {
             ) {
                 Text(
                     when {
-                        refused -> "OpenTune needs the camera to scan the code. Allow it in the phone's settings, or scan the code with the phone's own camera app."
+                        refused -> "NepTune needs the camera to scan the code. Allow it in the phone's settings, or scan the code with the phone's own camera app."
                         else -> "Point the camera at the code on the TV."
                     },
                     style = MaterialTheme.typography.bodyLarge,

@@ -1,7 +1,9 @@
 import { ArrowUpRight, ChevronsUpDown, LogIn, RotateCw } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { Menu, MenuHeader, MenuItem, MenuSeparator } from '@/components/Menu';
-import { useRefreshYtAuth, useSelectChannel, useSetConnected, useYtAuth } from '@/extension/useYtAuth';
+import { isDesktop } from '@/desktop/desktop';
+import { openPhoneSignIn } from '@/desktop/PhoneSignIn';
+import { useDesktopSignOut, useRefreshYtAuth, useSelectChannel, useSetConnected, useYtAuth } from '@/extension/useYtAuth';
 
 const SIGN_IN_URL = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https://music.youtube.com/';
 
@@ -58,6 +60,7 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
   const select = useSelectChannel();
   const connect = useSetConnected();
   const refresh = useRefreshYtAuth();
+  const signOut = useDesktopSignOut();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setAnchor(null), []);
 
@@ -86,6 +89,14 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
   if (status.state === 'error') return <RetryAccount compact={compact} why={status.message} refresh={refresh} />;
   const { auth } = status;
 
+  if (!auth.browserSignedIn && isDesktop) {
+    // The desktop app has no browser to be signed in: the phone hands over its session.
+    return (
+      <button className={compact ? roundPill : pill} onClick={openPhoneSignIn} aria-label={compact ? 'Sign In' : undefined} title={compact ? 'Sign In' : undefined}>
+        {compact ? <LogIn size={17} strokeWidth={2.2} /> : 'Sign In'}
+      </button>
+    );
+  }
   if (!auth.browserSignedIn) {
     return (
       <a className={compact ? roundPill : pill} href={SIGN_IN_URL} target="_blank" rel="noreferrer" aria-label={compact ? 'Sign In' : undefined} title={compact ? 'Sign In' : undefined}>
@@ -149,24 +160,48 @@ export function AccountButton({ compact = false }: { compact?: boolean }) {
             </div>
           ))}
           <MenuSeparator />
-          <MenuItem
-            onSelect={() => {
-              close();
-              window.open(SIGN_IN_URL.replace('ServiceLogin', 'AddSession'), '_blank', 'noreferrer');
-            }}
-            trailing={<ArrowUpRight size={13} />}
-          >
-            Add Account
-          </MenuItem>
-          <MenuItem
-            destructive
-            onSelect={() => {
-              close();
-              connect.mutate(false);
-            }}
-          >
-            Disconnect from NepTune
-          </MenuItem>
+          {isDesktop ? (
+            <>
+              <MenuItem
+                onSelect={() => {
+                  close();
+                  openPhoneSignIn();
+                }}
+              >
+                Sign In with Another Phone
+              </MenuItem>
+              <MenuItem
+                destructive
+                onSelect={() => {
+                  close();
+                  signOut.mutate();
+                }}
+              >
+                Sign Out on This Computer
+              </MenuItem>
+            </>
+          ) : (
+            <>
+              <MenuItem
+                onSelect={() => {
+                  close();
+                  window.open(SIGN_IN_URL.replace('ServiceLogin', 'AddSession'), '_blank', 'noreferrer');
+                }}
+                trailing={<ArrowUpRight size={13} />}
+              >
+                Add Account
+              </MenuItem>
+              <MenuItem
+                destructive
+                onSelect={() => {
+                  close();
+                  connect.mutate(false);
+                }}
+              >
+                Disconnect from NepTune
+              </MenuItem>
+            </>
+          )}
         </Menu>
       )}
     </>

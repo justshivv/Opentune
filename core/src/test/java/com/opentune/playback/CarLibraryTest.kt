@@ -5,9 +5,13 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
+import com.opentune.data.history.History
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.model.Song
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -61,6 +65,42 @@ class CarLibraryTest {
         assertEquals(1, queue.startIndex)
         // Plain queue items, as the app's own player builds them.
         assertEquals("opentune", queue.mediaItems[1].localConfiguration?.uri?.scheme)
+    }
+
+    @Test
+    fun aSongFromALooseRowPlaysAloneForItsRadio() {
+        // Home's rows (Quick picks, Listen again), Recent and search results: the tapped song alone,
+        // so its radio comes next rather than the row's other, unrelated songs.
+        for (parent in listOf("${CarLibrary.HOME_SHELF}0", "${CarLibrary.HOME_SHELF}11", CarLibrary.RECENT, CarLibrary.SEARCH)) {
+            val (queue, start) = car.queueFor(parent, songs, 1)
+            assertEquals(parent, listOf(songs[1]), queue)
+            assertEquals(parent, 0, start)
+        }
+    }
+
+    @Test
+    fun aSongFromAListPlaysOnThroughTheList() {
+        for (parent in listOf(CarLibrary.LIKED, CarLibrary.DOWNLOADS, CarLibrary.RADIO, "playlist:p1", "collection:MPREb_x", "artist:UCx", "server-album:7")) {
+            val (queue, start) = car.queueFor(parent, songs, 2)
+            assertEquals(parent, songs, queue)
+            assertEquals(parent, 2, start)
+        }
+    }
+
+    @Test
+    fun tappingARecentSongQueuesItAlone() = runBlocking {
+        History.init(context)
+        // The same songs as Liked, so the voice request's test finds the same ones either way.
+        History.importJson(JsonArray(songs.mapIndexed { i, s ->
+            buildJsonObject {
+                put("videoId", s.videoId); put("title", s.title); put("artist", s.artist)
+                put("playedAt", System.currentTimeMillis() - i * 60_000L); put("listenedMs", 200_000L)
+            }
+        }))
+        val tapped = car.children(CarLibrary.RECENT, null).first { it.mediaId.endsWith(songs[1].videoId) }
+        val queue = car.resolve(listOf(tapped), 0, 0L)
+        assertEquals(listOf(songs[1].videoId), queue.mediaItems.map { it.mediaId })
+        assertEquals(0, queue.startIndex)
     }
 
     @Test

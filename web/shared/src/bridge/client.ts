@@ -24,7 +24,8 @@ import {
  *   on our origin relays `window.postMessage` ↔ `runtime.sendMessage`.
  */
 export interface Bridge {
-  readonly transport: 'external' | 'relay';
+  /** `native`: the NepTune desktop app (Electron), whose own main process answers. */
+  readonly transport: 'external' | 'relay' | 'native';
   call<M extends BridgeMethod>(method: M, params: ParamsOf<M>, options?: CallOptions): Promise<ResultOf<M>>;
   /**
    * The extension's pushes (auth changes now, Discord status later). Returns
@@ -258,6 +259,64 @@ export function relayBridge(target: Window = window): Bridge {
   };
 }
 
+// ---- Desktop app: the preload's channel to the main process -------------------------
+
+/**
+ * What the NepTune desktop app's preload script puts on `window` (web/desktop/src/preload).
+ * The main process answers the same envelopes the extension does, so the page needs nothing
+ * else to tell the two apart.
+ */
+export interface NativeBridgeHost {
+  /** Sends one request; resolves with the main process's response envelope. */
+  request(request: BridgeRequest): Promise<unknown>;
+  /** The main process's pushes; returns the unsubscribe. */
+  subscribe(listener: (event: unknown) => void): () => void;
+}
+
+/** The global the desktop app's preload sets. */
+export const NATIVE_BRIDGE_GLOBAL = 'neptuneDesktop';
+
+export function nativeBridgeHost(): NativeBridgeHost | null {
+  const host = (globalThis as Record<string, unknown>)[NATIVE_BRIDGE_GLOBAL] as Partial<NativeBridgeHost> | undefined;
+  return typeof host?.request === 'function' && typeof host.subscribe === 'function' ? (host as NativeBridgeHost) : null;
+}
+
+export function nativeBridge(host: NativeBridgeHost | null = nativeBridgeHost()): Bridge | null {
+  if (!host) return null;
+  return {
+    transport: 'native',
+    call(method, params, options) {
+      const request = envelope(method, params);
+      return withDeadline(options, (settle) => {
+        let live = true;
+        host.request(request).then(
+          (response) => {
+            if (!live) return;
+            if (!isBridgeResponse(response) || response.id !== request.id) {
+              return settle({ error: new BridgeCallError('protocol', 'Malformed response from the desktop app') });
+            }
+            try {
+              settle({ value: unwrap(response as BridgeResponse<typeof method>) });
+            } catch (error) {
+              settle({ error });
+            }
+          },
+          (error: unknown) => live && settle({ error: new BridgeCallError('unavailable', error instanceof Error ? error.message : String(error)) }),
+        );
+        return () => {
+          live = false;
+        };
+      });
+    },
+    subscribe(listener) {
+      return host.subscribe((message) => {
+        const event = message as BridgeEvent | null;
+        if (event && typeof event === 'object' && typeof event.event === 'string') listener(event);
+      });
+    },
+  };
+}
+
 // ---- Detection ----------------------------------------------------------------
 
 export interface DetectedExtension {
@@ -279,6 +338,8 @@ export interface DetectOptions {
 export async function detectExtension(options: DetectOptions = {}): Promise<DetectedExtension | null> {
   const timeoutMs = options.timeoutMs ?? 1500;
   const candidates: Bridge[] = [];
+  const native = nativeBridge();
+  if (native) candidates.push(native);
   const external = options.chromiumExtensionId ? externalBridge(options.chromiumExtensionId) : null;
   if (external) candidates.push(external);
   if (typeof window !== 'undefined') candidates.push(relayBridge(window));

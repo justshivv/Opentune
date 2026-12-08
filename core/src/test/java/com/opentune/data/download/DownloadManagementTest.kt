@@ -26,6 +26,21 @@ class DownloadManagementTest {
         Downloads.init(context)
     }
 
+    // A queued download used to say only "Waiting", whatever held it back, so it looked stuck.
+    @Test fun aWaitingDownloadSaysWhatItWaitsFor() {
+        com.opentune.data.settings.AppSettings.init(context)
+        com.opentune.data.settings.AppSettings.updateLibrary { it.copy(downloadWifiOnly = false) }
+        val queued = entry(0, DownloadState.QUEUED)
+        assertNull(Downloads.waitReason(context, queued))
+        assertEquals(Downloads.WaitReason.RETRYING, Downloads.waitReason(context, queued.copy(error = "HTTP 403")))
+        // Android's low-storage line: 5% free, never more than 500 MB.
+        val gb = 1024L * 1024 * 1024
+        assertTrue(Downloads.storageLow(total = 128 * gb, usable = 400L * 1024 * 1024))
+        assertFalse(Downloads.storageLow(total = 128 * gb, usable = 600L * 1024 * 1024))
+        assertTrue(Downloads.storageLow(total = 4 * gb, usable = 150L * 1024 * 1024))
+        assertFalse(Downloads.storageLow(total = 4 * gb, usable = 300L * 1024 * 1024))
+    }
+
     @Test fun cancelPlaylistKeepsCompletedAndUnrelatedDownloadsAndRejectsLateCallbacks() {
         Downloads.put(songs[0].videoId) { entry(0, DownloadState.DONE) }
         Downloads.put(songs[1].videoId) { entry(1, DownloadState.DOWNLOADING) }

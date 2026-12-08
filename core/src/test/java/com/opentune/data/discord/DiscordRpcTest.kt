@@ -19,9 +19,10 @@ class DiscordRpcTest {
         val before = System.currentTimeMillis()
         val p = DiscordRpc.presence("token", now())
         val a = p.getJSONArray("activities").getJSONObject(0)
-        // A Listening activity: Discord heads the card "Listening to OpenTune" and draws the progress bar.
+        // A Listening activity: the card is headed "Listening to NepTune · Labon Ko" and draws the progress bar.
         assertEquals(2, a.getInt("type"))
-        assertEquals("OpenTune", a.getString("name"))
+        assertEquals("NepTune · Labon Ko", a.getString("name"))
+        // The compact status line reads the name, so it leads with the app: "NepTune · Labon Ko".
         assertEquals(0, a.getInt("status_display_type"))
         assertEquals("Labon Ko", a.getString("details"))
         assertEquals("Pritam", a.getString("state"))
@@ -30,6 +31,12 @@ class DiscordRpcTest {
         assertTrue(t.getLong("start") in before - 61_000..before - 58_000)
         assertEquals(240_000.0, (t.getLong("end") - t.getLong("start")).toDouble(), 50.0)
         assertEquals("https://music.youtube.com/watch?v=dQw4w9WgXcQ", a.getJSONObject("metadata").getJSONArray("button_urls").getString(0))
+    }
+
+    @Test fun artistCarriesTheQuality() {
+        val a = DiscordRpc.presence("token", now().copy(quality = "Lossless · 16-bit · 44.1 kHz"))
+            .getJSONArray("activities").getJSONObject(0)
+        assertEquals("Pritam · Lossless · 16-bit · 44.1 kHz", a.getString("state"))
     }
 
     @Test fun keepsWithinDiscordsLimits() {
@@ -44,5 +51,28 @@ class DiscordRpcTest {
         val t = a.getJSONObject("timestamps")
         assertEquals(120_000.0, (t.getLong("end") - t.getLong("start")).toDouble(), 50.0)
         assertTrue(a.getString("details").endsWith("[2.00x]"))
+    }
+    @Test fun aPausedSongKeepsItsCardWithoutAClock() {
+        val a = DiscordRpc.presence("token", now().copy(playing = false))
+            .getJSONArray("activities").getJSONObject(0)
+        assertEquals("Labon Ko", a.getString("details"))
+        assertTrue(a.isNull("timestamps"))
+        // Where it stopped, standing still: Discord's own counter can't be frozen, so the place is in the text.
+        assertEquals("Paused · 1:00 / 4:00", a.getString("state"))
+    }
+
+    @Test fun aPausedLongChapterShowsHoursAndAnUnknownLengthShowsThePlaceAlone() {
+        val long = DiscordRpc.presence("token", now(positionMs = 3_725_000).copy(durationMs = 4_334_000, playing = false))
+            .getJSONArray("activities").getJSONObject(0)
+        assertEquals("Paused · 1:02:05 / 1:12:14", long.getString("state"))
+        val unknown = DiscordRpc.presence("token", now(positionMs = 219_000).copy(durationMs = 0, playing = false))
+            .getJSONArray("activities").getJSONObject(0)
+        assertEquals("Paused · 3:39", unknown.getString("state"))
+    }
+
+    @Test fun resumingStartsTheClockFromWhereItStopped() {
+        val before = System.currentTimeMillis()
+        val t = DiscordRpc.presence("token", now(positionMs = 219_000)).getJSONArray("activities").getJSONObject(0).getJSONObject("timestamps")
+        assertTrue(t.getLong("start") in before - 220_000..before - 218_000)
     }
 }

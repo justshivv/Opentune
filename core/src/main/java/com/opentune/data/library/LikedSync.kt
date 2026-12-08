@@ -1,5 +1,6 @@
 package com.opentune.data.library
 
+import kotlinx.coroutines.flow.first
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.MusicRepository
 import com.opentune.data.account.AccountStore
@@ -31,9 +32,9 @@ import kotlinx.coroutines.flow.asStateFlow
  *  - unliked here since then: unrated there.
  *
  * A rate that fails is not agreed on, so it is tried again next time. A
- * read that fails changes nothing at all, and an empty read is only
- * believed when it comes twice: a cut-down answer must never read as
- * "every song was unliked". Songs that live on this phone (`local:` ids)
+ * read that fails changes nothing at all, and a read that would take
+ * songs away is only believed when it comes twice: a cut-down answer
+ * must never read as songs unliked on the account. Songs that live on this phone (`local:` ids)
  * and songs marked Dislike are never the sync's business.
  *
  * The first run merges both lists and uploads local likes missing from the
@@ -60,36 +61,48 @@ object LikedSync {
         ?.takeIf { AccountStore.signedIn.value }
 
     /** Watches for sign-in from the start; each one is a chance to sync. */
-    fun init() {
+    /** [startAfterMs]: how long after the app is first in use the first sync waits. */
+    fun init(startAfterMs: Long = 0) {
         scope.launch {
+            com.opentune.data.AppInUse.started.first { it }
+            if (startAfterMs > 0) kotlinx.coroutines.delay(startAfterMs)
             AccountStore.accounts.collect { if (owner() != null) sync() }
         }
     }
 
     /** Syncs now, when signed in — unless one is running or just ran. */
     fun sync() {
-        scope.launch {
-            running.lock()
+        scope.launch { awaitSync() }
+    }
+
+    /**
+     * Runs the sync and reports how it went, for a caller reporting a bigger
+     * check ([YtmSync]). When one is already running this waits for it; when
+     * one just ran, or nobody is signed in, it reports the standing status
+     * instead of starting another.
+     */
+    suspend fun awaitSync(): Status {
+        running.lock()
+        try {
+            val account = owner() ?: return _status.value
+            val now = System.currentTimeMillis()
+            if (lastOwner == account && now - lastRun < MIN_INTERVAL_MS) return _status.value
+            _status.value = Status(running = true)
             try {
-                val account = owner() ?: return@launch
-                val now = System.currentTimeMillis()
-                if (lastOwner == account && now - lastRun < MIN_INTERVAL_MS) return@launch
-                _status.value = Status(running = true)
-                try {
-                    val changed = reconcile(account)
-                    lastOwner = account
-                    lastRun = System.currentTimeMillis()
-                    _status.value = Status(changed = changed)
-                } catch (e: CancellationException) {
-                    _status.value = Status()
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Liked sync didn't finish; it can be retried", e)
-                    _status.value = Status(failed = true)
-                }
-            } finally {
-                running.unlock()
+                val changed = reconcile(account)
+                lastOwner = account
+                lastRun = System.currentTimeMillis()
+                _status.value = Status(changed = changed)
+            } catch (e: CancellationException) {
+                _status.value = Status()
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Liked sync didn't finish; it can be retried", e)
+                _status.value = Status(failed = true)
             }
+            return _status.value
+        } finally {
+            running.unlock()
         }
     }
 
@@ -106,9 +119,15 @@ object LikedSync {
             .filterNotTo(HashSet()) { it.startsWith("local:") }
 
         var remote = fetchLiked()
-        if (remote.isEmpty() && (localIds.isNotEmpty() || agreed.isNotEmpty())) {
-            // An empty answer is trusted only when it comes twice.
-            remote = fetchLiked()
+        // A read that takes songs away is trusted only when it comes
+        // twice, like an empty one: a cut-down answer must never read as
+        // songs unliked on the account. Of two reads, the fuller one is
+        // reconciled against; a real unlike shows up in both.
+        val firstIds = remote.mapTo(HashSet()) { it.videoId }
+        val takesAway = (agreed.takeIf { agreedOwner == accountId }.orEmpty() intersect localIds) - firstIds
+        if ((remote.isEmpty() && (localIds.isNotEmpty() || agreed.isNotEmpty())) || takesAway.isNotEmpty()) {
+            val again = fetchLiked()
+            if (again.size > remote.size) remote = again
         }
         checkAccount()
         val result = mergeLikedSongs(localAll, remote, agreed.takeIf { agreedOwner == accountId }, disliked) { id, status ->

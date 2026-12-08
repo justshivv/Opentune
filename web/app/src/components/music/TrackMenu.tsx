@@ -15,6 +15,8 @@ import {
   Star,
   User,
 } from 'lucide-react';
+import { isDesktop } from '@/desktop/desktop';
+import { openPhoneSignIn } from '@/desktop/PhoneSignIn';
 import { useCallback, useState, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { Menu, MenuHeader, MenuItem, MenuSeparator, type MenuPoint } from '@/components/Menu';
@@ -105,7 +107,8 @@ function PlaylistChoices({ videoId, onDone, onBack }: { videoId: string; onDone:
               trailing={<ArrowUpRight size={13} />}
               onSelect={() => {
                 onDone();
-                window.open(SIGN_IN_URL, '_blank', 'noreferrer');
+                if (isDesktop) openPhoneSignIn();
+                else window.open(SIGN_IN_URL, '_blank', 'noreferrer');
               }}
             >
               Sign In

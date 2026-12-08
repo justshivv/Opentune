@@ -1,5 +1,8 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
+
+import kotlinx.coroutines.async
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
@@ -28,31 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.CheckCircleOutline
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.BookmarkAdd
-import androidx.compose.material.icons.rounded.BookmarkRemove
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.PushPin
 import com.opentune.data.model.durationMillis
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.ThumbDownOffAlt
 import com.opentune.ui.theme.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -97,6 +76,8 @@ import com.opentune.data.model.Song
 import com.opentune.data.settings.AppSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /**
  * Where a long-pressed item sits on the screen, in px, kept up to date as it
@@ -236,15 +217,18 @@ fun ContextMenu(
                     // size the whole way: re-measured narrower frame by frame, a shelf's first
                     // card reflowed its cover as it lifted and landed.
                     val fullWidth = item.width > w - 2 * margin
-                    val baseX = item.left.roundToInt()
                     val baseW = item.width.roundToInt().coerceIn(1, w)
+                    // A narrower item keeps its size but is slid inside the side margins as it
+                    // lifts: a row starting at the screen's edge (Quick picks, where the next
+                    // column peeks in) would otherwise lift with its rounded side cut off.
+                    val baseX = item.left.roundToInt().coerceIn(margin, (w - margin - baseW).coerceAtLeast(margin))
                     val itemX = if (fullWidth) item.left.toInt().coerceAtLeast(margin) else baseX
                     val itemW = if (fullWidth) (minOf(item.right.toInt(), w - margin) - itemX).coerceIn(1, w) else baseW
                     val itemH = item.height.roundToInt().coerceIn(1, h)
                     // Drawn into the margins as it lifts and back out as it lands, so the
                     // last frame matches the row in the list exactly.
                     val k = shown.coerceIn(0f, 1f)
-                    val liftX = if (fullWidth) (item.left + (itemX - item.left) * k).roundToInt() else baseX
+                    val liftX = (item.left + (itemX - item.left) * k).roundToInt()
                     val liftW = if (fullWidth) (item.width + (itemW - item.width) * k).roundToInt().coerceIn(1, w) else baseW
                     val itemPlaceable = measurables[0].measure(Constraints.fixed(liftW, itemH))
                     val menuW = minOf((w * 0.7f).toInt().coerceAtLeast(260.dp.roundToPx()), w - margin * 2)
@@ -303,7 +287,7 @@ private const val CLOSE_MS = 190L
 @Composable
 private fun MenuCard(entries: List<MenuEntry>, onPick: (MenuEntry) -> Unit) {
     val c = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(26.dp)
+    val shape = AppShapes.large
     Column(
         Modifier
             .shadow(18.dp, shape)
@@ -355,54 +339,70 @@ fun SongContextMenu(
     preview: @Composable () -> Unit,
 ) {
     val actions = LocalSongMenu.current
+    val fromList = com.opentune.ui.library.LocalDownloadList.current
     val context = LocalContext.current
     val liked by LibraryStore.liked.collectAsState()
     val downloads by Downloads.entries.collectAsState()
     val isLiked = liked.any { it.videoId == song.videoId }
     val download = downloads[song.videoId]
     val local = !isYouTubeId(song.videoId)
+    val watches by com.opentune.data.connect.Connect.watches.collectAsState()
     // What follows the menu once it's gone: a playlist picker, or the full menu.
     var next by remember { mutableStateOf<String?>(null) }
     when (next) {
         "playlist" -> { AddToPlaylistDialog(song, onDone = { next = null; onDismiss() }, onDismiss = { next = null; onDismiss() }); return }
         "more" -> { SongMenuSheet(song, onDismiss = { next = null; onDismiss() }); return }
         "info" -> { com.opentune.ui.player.TrackDetailsDialog(song, song.durationMillis(), onDismiss = { next = null; onDismiss() }); return }
+        "credits" -> { com.opentune.ui.player.CreditsSheet(song, onDismiss = { next = null; onDismiss() }); return }
     }
     // Kept audio, separate from a download: the song cache that makes replays instant.
     val cached = remember(song.videoId) { !local && com.opentune.playback.AudioCache.holds(context, song.videoId) }
     val entries = buildList {
-        onSelect?.let { add(MenuEntry("Select", Icons.Rounded.CheckCircleOutline, 0) { it() }) }
-        add(MenuEntry(if (isLiked) "Remove from Liked Music" else "Like", if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, 0) { LibraryStore.setLiked(song, !isLiked) })
-        if (actions != null) add(MenuEntry("Dislike", Icons.Rounded.ThumbDownOffAlt, 0) { actions.dislike(song) })
-        add(MenuEntry("Add to playlist", Icons.AutoMirrored.Rounded.PlaylistAdd, 0) { next = "playlist" })
-        onRemoveFromPlaylist?.let { add(MenuEntry("Remove from this playlist", Icons.Rounded.RemoveCircleOutline, 0) { it() }) }
+        onSelect?.let { add(MenuEntry("Select", ImageVector.vectorResource(AppIcons.CheckCircleOutline), 0) { it() }) }
+        add(MenuEntry(if (isLiked) "Remove from Liked Music" else "Like", if (isLiked) ImageVector.vectorResource(AppIcons.Favorite) else ImageVector.vectorResource(AppIcons.FavoriteBorder), 0) { LibraryStore.setLiked(song, !isLiked) })
+        if (actions != null) add(MenuEntry("Dislike", ImageVector.vectorResource(AppIcons.ThumbDownOffAlt), 0) { actions.dislike(song) })
+        add(MenuEntry("Add to playlist", ImageVector.vectorResource(AppIcons.PlaylistAdd), 0) { next = "playlist" })
+        onRemoveFromPlaylist?.let { add(MenuEntry("Remove from this playlist", ImageVector.vectorResource(AppIcons.RemoveCircleOutline), 0) { it() }) }
         if (!local) add(
             when (download?.state) {
-                DownloadState.DONE -> MenuEntry("Remove download", Icons.Rounded.DeleteOutline) { Downloads.remove(context, song.videoId) }
-                DownloadState.QUEUED, DownloadState.DOWNLOADING -> MenuEntry("Cancel download", Icons.Rounded.DeleteOutline) { Downloads.remove(context, song.videoId) }
-                DownloadState.FAILED -> MenuEntry("Retry download", Icons.Rounded.Download) { Downloads.retry(context, song.videoId) }
-                null -> MenuEntry("Download", Icons.Rounded.Download) { Downloads.enqueue(context, song) }
+                DownloadState.DONE -> MenuEntry("Remove download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, song.videoId) }
+                DownloadState.QUEUED, DownloadState.DOWNLOADING -> MenuEntry("Cancel download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, song.videoId) }
+                DownloadState.FAILED -> MenuEntry("Retry download", ImageVector.vectorResource(AppIcons.Download)) { Downloads.retry(context, song.videoId) }
+                null -> MenuEntry("Download", ImageVector.vectorResource(AppIcons.Download)) { Downloads.enqueue(context, song); fromList?.keepPicked(listOf(song)) }
             },
         )
-        if (cached && download?.state != DownloadState.DONE) add(MenuEntry("Remove from cache", Icons.Rounded.DeleteSweep) {
+        if (!local) watches.forEach { w ->
+            add(MenuEntry(com.opentune.ui.connect.SendToWatch.label(w, watches), ImageVector.vectorResource(AppIcons.Watch)) {
+                com.opentune.ui.connect.SendToWatch.song(context, w, song)
+            })
+        }
+        if (cached && download?.state != DownloadState.DONE) add(MenuEntry("Remove from cache", ImageVector.vectorResource(AppIcons.DeleteSweep)) {
             com.opentune.playback.AudioCache.remove(context, song.videoId)
         })
         if (actions != null) {
-            if (!local) add(MenuEntry("Start radio", Icons.Rounded.Radio) { actions.startRadio(song) })
-            add(MenuEntry("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay) { actions.playNext(song) })
-            add(MenuEntry("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) { actions.addToQueue(song) })
-            song.albumId?.let { id -> add(MenuEntry("Open album", Icons.Rounded.Album) { actions.openAlbum(id) }) }
+            if (!local) add(MenuEntry("Start radio", ImageVector.vectorResource(AppIcons.Radio)) { actions.startRadio(song) })
+            add(MenuEntry("Play next", ImageVector.vectorResource(AppIcons.PlaylistPlay)) { actions.playNext(song) })
+            add(MenuEntry("Add to queue", ImageVector.vectorResource(AppIcons.QueueMusic)) { actions.addToQueue(song) })
+            song.albumId?.let { id -> add(MenuEntry("Open album", ImageVector.vectorResource(AppIcons.Album)) { actions.openAlbum(id) }) }
             when {
-                actions.viewArtist != null && !local -> add(MenuEntry("Open artist", Icons.Rounded.Person) { actions.viewArtist.invoke(song) })
-                song.artistId != null -> add(MenuEntry("Open artist", Icons.Rounded.Person) { actions.openArtist(song.artistId!!) })
+                actions.viewArtist != null && !local -> add(MenuEntry("Open artist", ImageVector.vectorResource(AppIcons.Person)) { actions.viewArtist.invoke(song) })
+                song.artistId != null -> add(MenuEntry("Open artist", ImageVector.vectorResource(AppIcons.Person)) { actions.openArtist(song.artistId!!) })
             }
         }
-        add(MenuEntry("Song info", Icons.Rounded.Info) { next = "info" })
-        if (!local) add(MenuEntry("Share", Icons.Rounded.Share) {
+        add(MenuEntry("Song info", ImageVector.vectorResource(AppIcons.Info)) { next = "info" })
+        if (!local) add(MenuEntry("View credits", ImageVector.vectorResource(AppIcons.People)) { next = "credits" })
+        if (!local) add(MenuEntry("Share", ImageVector.vectorResource(AppIcons.Share)) {
             val (at, length) = actions?.progressOf?.invoke(song) ?: (0L to 0L)
             com.opentune.ui.share.ShareCard.share(context, song, at, length)
         })
-        add(MenuEntry("More options", Icons.Rounded.MoreHoriz) { next = "more" })
+        // The song playing, some way in: its link can start right here.
+        if (!local) {
+            val (at, length) = actions?.progressOf?.invoke(song) ?: (0L to 0L)
+            if (at >= SHARE_FROM_MIN_MS) add(MenuEntry(com.opentune.i18n.Tr.f("Share from {0}", com.opentune.ui.formatTime(at)), ImageVector.vectorResource(AppIcons.Share)) {
+                com.opentune.ui.share.ShareCard.share(context, song, at, length, fromHere = true)
+            })
+        }
+        add(MenuEntry("More options", ImageVector.vectorResource(AppIcons.MoreHoriz)) { next = "more" })
     }
     ContextMenu(anchor, onDismiss = { if (next == null) onDismiss() }, entries = entries, liftCorner = liftCorner, preview = preview)
 }
@@ -434,22 +434,75 @@ fun CollectionContextMenu(
     val context = LocalContext.current
     val saved by LibraryStore.savedLists.collectAsState()
     val isSaved = saved.any { it.browseId == list.browseId }
+    val accountLists by com.opentune.data.library.LibraryCache.playlists.collectAsState()
+    val inAccount = accountLists.any { it.browseId?.removePrefix("VL") == list.browseId.removePrefix("VL") }
     val kind = if (list.type == BrowseType.ALBUM) "album" else "playlist"
+    val watches by com.opentune.data.connect.Connect.watches.collectAsState()
+    // Add to playlist: the picker takes over from the menu at once while the list's songs are
+    // read behind it (that can take seconds); a playlist picked meanwhile is filled when they're in.
+    var adding by remember { mutableStateOf(false) }
+    if (adding) {
+        val songs = remember(list.browseId) {
+            listScope.async {
+                try {
+                    com.opentune.data.MusicRepository.collection(list.browseId).songs
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+        }
+        var loaded by remember { mutableStateOf<List<com.opentune.data.model.Song>?>(null) }
+        LaunchedEffect(songs) {
+            val found = songs.await()
+            loaded = found
+            if (found.isEmpty()) {
+                com.opentune.data.Pills.error(com.opentune.i18n.Tr.f("Couldn't read the {0}'s songs", kind), context)
+                adding = false
+                onDismiss()
+            }
+        }
+        AddAllToPlaylistDialog(
+            songs = loaded,
+            stand = com.opentune.data.model.Song(list.browseId, list.title, list.subtitle, list.thumbnailUrl),
+            withSongs = { block -> listScope.launch { songs.await().takeIf { it.isNotEmpty() }?.let(block) } },
+            onDismiss = { adding = false; onDismiss() },
+            onDone = { adding = false; onDismiss() },
+        )
+        return
+    }
     val entries = buildList {
         if (actions != null) {
-            add(MenuEntry("Play", Icons.Rounded.PlayArrow) { actions.play(list.browseId, list.title, false) })
-            add(MenuEntry("Shuffle", Icons.Rounded.Shuffle) { actions.play(list.browseId, list.title, true) })
-            add(MenuEntry("Play next", Icons.AutoMirrored.Rounded.PlaylistPlay) { actions.playNext(list.browseId) })
-            add(MenuEntry("Add to queue", Icons.AutoMirrored.Rounded.QueueMusic) { actions.addToQueue(list.browseId) })
-            add(MenuEntry("Download all", Icons.Rounded.Download) { actions.downloadAll(list.browseId) })
-            add(MenuEntry(com.opentune.i18n.Tr.f("Open {0}", kind), Icons.AutoMirrored.Rounded.KeyboardArrowRight) { actions.open(list.browseId, list.type) })
+            add(MenuEntry("Play", ImageVector.vectorResource(AppIcons.PlayArrow)) { actions.play(list.browseId, list.title, false) })
+            add(MenuEntry("Shuffle", ImageVector.vectorResource(AppIcons.Shuffle)) { actions.play(list.browseId, list.title, true) })
+            add(MenuEntry("Play next", ImageVector.vectorResource(AppIcons.PlaylistPlay)) { actions.playNext(list.browseId) })
+            add(MenuEntry("Add to queue", ImageVector.vectorResource(AppIcons.QueueMusic)) { actions.addToQueue(list.browseId) })
+            add(MenuEntry("Add to playlist", ImageVector.vectorResource(AppIcons.PlaylistAdd)) { adding = true })
+            add(MenuEntry("Download all", ImageVector.vectorResource(AppIcons.Download)) { com.opentune.data.tips.Tips.done(com.opentune.data.tips.Tip.DOWNLOAD); actions.downloadAll(list.browseId) })
+            watches.forEach { w ->
+                add(MenuEntry(com.opentune.ui.connect.SendToWatch.label(w, watches), ImageVector.vectorResource(AppIcons.Watch)) {
+                    com.opentune.ui.connect.SendToWatch.collection(context, w, list.browseId, list.title, list.subtitle, list.thumbnailUrl)
+                })
+            }
+            add(MenuEntry(com.opentune.i18n.Tr.f("Open {0}", kind), ImageVector.vectorResource(AppIcons.KeyboardArrowRight)) { actions.open(list.browseId, list.type) })
         }
-        add(MenuEntry("Share", Icons.Rounded.Share) { com.opentune.ui.share.ListShare.shareList(context, list.title, list.browseId, listOf(list.thumbnailUrl), list.subtitle) })
-        add(
-            MenuEntry(if (isSaved) "Unpin" else "Pin", if (isSaved) Icons.Rounded.BookmarkRemove else Icons.Rounded.PushPin) {
+        add(MenuEntry("Share", ImageVector.vectorResource(AppIcons.Share)) { com.opentune.ui.share.ListShare.shareList(context, list.title, list.browseId, listOf(list.thumbnailUrl), list.subtitle) })
+        // Into the Library, or out again. A list already in the account's library (made there or
+        // saved there) is in the Library already, so there's nothing to add.
+        if (isSaved || !inAccount) add(
+            MenuEntry(
+                if (isSaved) "Remove from Library" else "Add to Library",
+                ImageVector.vectorResource(if (isSaved) AppIcons.BookmarkRemove else AppIcons.BookmarkAdd),
+                0,
+            ) {
                 LibraryStore.setSaved(com.opentune.data.library.SavedList(list.browseId, list.title, list.subtitle, list.thumbnailUrl), !isSaved)
+                com.opentune.data.Pills.done(if (isSaved) "Removed from Library" else "Added to Library", context)
             },
         )
     }
-    ContextMenu(anchor, onDismiss, entries, liftCorner, preview)
+    ContextMenu(anchor, onDismiss = { if (!adding) onDismiss() }, entries = entries, liftCorner = liftCorner, preview = preview)
 }
+
+/** Where a long-press menu's "Add to playlist" reads a list's songs: it outlives the menu, so a playlist picked before they're in still gets them. */
+private val listScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)

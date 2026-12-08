@@ -20,9 +20,13 @@ final class Library: ObservableObject {
     private var downloadTasks: [String: Task<Void, Never>] = [:]
     private var waiting: [Song] = []
 
+    /** Where the library and what the recommendations keep on the phone are stored. */
+    nonisolated static var folder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OpenTune")
+    }
+
     init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OpenTune")
-        store = LibraryStore(directory: dir)
+        store = LibraryStore(directory: Self.folder)
         refresh()
     }
 
@@ -45,12 +49,31 @@ final class Library: ObservableObject {
 
     var history: [PlayRecord] { store.history }
 
+    /** Every listen, skips included, newest first: what the recommendations learn from. */
+    var listens: [PlayRecord] { store.listens }
+
+    /**
+     * A listen that began at [startedAt] ended after [listenedMs]: kept with its
+     * history record, or as a skip. Nothing on screen changes, so no refresh.
+     */
+    func finishListen(_ song: Song, startedAt: Date, listenedMs: Int64) {
+        store.finishListen(song, startedAt: startedAt, listenedMs: listenedMs, skipUnderMs: ListeningSession.skipMs)
+    }
+
     // MARK: Playlists
 
     @discardableResult
     func createPlaylist(_ name: String, with song: Song? = nil) -> String {
         let id = store.createPlaylist(name)
         if let song { store.addToPlaylist(id, song) }
+        refresh()
+        return id
+    }
+
+    /** A new playlist holding [songs], saved in one write; its id is returned. */
+    func createPlaylist(_ name: String, songs: [Song]) -> String {
+        let id = store.createPlaylist(name)
+        store.addAllToPlaylist(id, songs)
         refresh()
         return id
     }
@@ -118,7 +141,7 @@ final class Library: ObservableObject {
             downloadTasks[id] = Task { [weak self] in
                 guard let self else { return }
                 do {
-                    let stream = try await Innertube.shared.stream(id)
+                    let stream = try await Innertube.shared.stream(id, filesOnly: true)
                     let ext = (stream.mimeType ?? "").contains("mp4") ? "m4a" : "audio"
                     let name = id + "." + ext
                     let bytes = try await SongDownloader.fetch(stream, to: self.store.downloadsFolder.appendingPathComponent(name)) { fraction in

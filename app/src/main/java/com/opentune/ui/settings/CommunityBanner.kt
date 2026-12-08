@@ -1,5 +1,7 @@
 package com.opentune.ui.settings
 
+import com.opentune.ui.theme.AppShapes
+
 import android.content.Intent
 import androidx.core.net.toUri
 import androidx.compose.foundation.background
@@ -11,8 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import com.opentune.ui.theme.Icon
 import androidx.compose.material3.MaterialTheme
 import com.opentune.ui.theme.Text
@@ -24,13 +24,17 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /**
  * Discord's channel invite. The whole row is the button: it fills its slot in
  * the settings card edge to edge in the brand's blurple, so the card's own
- * rounded corners shape it. Pass a clip in [modifier] where it stands alone.
+ * rounded corners shape it; in the Poster layout, with no card, it rounds itself. Pass a clip
+ * in [modifier] where it stands alone.
  */
 @Composable
 internal fun CommunityBanner(modifier: Modifier = Modifier) {
@@ -38,6 +42,12 @@ internal fun CommunityBanner(modifier: Modifier = Modifier) {
     Row(
         modifier
             .fillMaxWidth()
+            // The Poster layout's groups have no card to shape it, so it rounds itself.
+            .then(
+                if (com.opentune.ui.components.posterLayout()) Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                    .clip(AppShapes.large)
+                else Modifier,
+            )
             .background(DISCORD_BLURPLE)
             .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, com.opentune.ui.components.Support.DISCORD.toUri())) } }
             .padding(horizontal = 20.dp, vertical = 16.dp),
@@ -54,7 +64,7 @@ internal fun CommunityBanner(modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color.White, modifier = Modifier.padding(start = 12.dp))
+        Icon(ImageVector.vectorResource(AppIcons.KeyboardArrowRight), null, tint = Color.White, modifier = Modifier.padding(start = 12.dp))
     }
 }
 

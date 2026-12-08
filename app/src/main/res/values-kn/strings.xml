@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">ಈಗ ಪ್ಲೇ ಆಗುತ್ತಿರುವ ಹಾಡು, ಪ್ಲೇ, ಸ್ಕಿಪ್ ಮತ್ತು ಲೈಕ್ ಜೊತೆಗೆ</string>
     <string name="widget_nothing_playing">ಏನೂ ಪ್ಲೇ ಆಗುತ್ತಿಲ್ಲ</string>
-    <string name="widget_open">OpenTune ತೆರೆಯಲು ಟ್ಯಾಪ್ ಮಾಡಿ</string>
+    <string name="widget_open">NepTune ತೆರೆಯಲು ಟ್ಯಾಪ್ ಮಾಡಿ</string>
     <string name="widget_like">ಲೈಕ್</string>
     <string name="widget_unlike">ಲೈಕ್ ಮಾಡಿದವುಗಳಿಂದ ತೆಗೆದುಹಾಕಿ</string>
     <string name="widget_previous">ಹಿಂದಿನದು</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">ಒಂದೇ ಟ್ಯಾಪ್‌ನಲ್ಲಿ ಹತ್ತಿರ ಪ್ಲೇ ಆಗುತ್ತಿರುವ ಹಾಡನ್ನು ಆಲಿಸಿ ನಿಮ್ಮ ಲೈಬ್ರರಿಗೆ ಸೇರಿಸುತ್ತದೆ</string>
     <string name="widget_album_art_label">ಆಲ್ಬಮ್ ಕವರ್</string>
     <string name="widget_studio_label">ಸ್ಟುಡಿಯೋ ನಿಯಂತ್ರಣಗಳು</string>
+    <string name="widget_tv_label">ರೆಟ್ರೋ ಟಿವಿ</string>
+    <string name="widget_tv_description">ಪುಟ್ಟ ಟಿವಿಯಲ್ಲಿ ಹಾಡಿನ ಕವರ್, ಹಿಂದಿನ, ಪ್ಲೇ ಮತ್ತು ಮುಂದಿನ ಬಟನ್‌ಗಳೊಂದಿಗೆ</string>
+    <string name="widget_frost_label">ಫ್ರಾಸ್ಟ್</string>
+    <string name="widget_frost_description">ಕವರ್ ಬಣ್ಣಗಳಲ್ಲಿ ಮಸುಕು ಗಾಜು, ಸಮಯ ಮತ್ತು ನಿಯಂತ್ರಣಗಳೊಂದಿಗೆ</string>
+    <string name="widget_nightstand_label">ಹಾಸಿಗೆ ಬದಿ</string>
+    <string name="widget_nightstand_description">ದೊಡ್ಡ ಕವರ್, ಅದರ ಬಣ್ಣದ ಪ್ಯಾನೆಲ್‌ನಲ್ಲಿ ಸಮಯ ಮತ್ತು ನಿಯಂತ್ರಣಗಳೊಂದಿಗೆ</string>
+    <string name="widget_marquee_label">ಮಾರ್ಕೀ</string>
+    <string name="widget_marquee_description">LED ಫಲಕದಲ್ಲಿ ಹಾಡು, ಕವರ್ ಇರುವ ರೆಕಾರ್ಡ್ ಮತ್ತು ಸಮಯ</string>
+    <string name="widget_cassette_label">ಕ್ಯಾಸೆಟ್</string>
+    <string name="widget_cassette_description">ಕ್ಯಾಸೆಟ್ ಲೇಬಲ್ ಮೇಲೆ ಹಾಡು, ಮುಂದಿನ ಹಾಡುಗಳೊಂದಿಗೆ</string>
+    <string name="widget_pocket_label">ಪಾಕೆಟ್ ಪ್ಲೇಯರ್</string>
+    <string name="widget_pocket_description">ಪರದೆ ಮತ್ತು ದುಂಡಗಿನ ನಿಯಂತ್ರಣ ಪ್ಯಾಡ್ ಇರುವ ಚಿಕ್ಕ ಪ್ಲೇಯರ್</string>
+    <string name="widget_hub_label">ಸಂಗೀತ ಹಬ್</string>
+    <string name="widget_hub_description">ಇತ್ತೀಚೆಗೆ ಪ್ಲೇ ಮಾಡಿದವು, ಲೈಬ್ರರಿ ಮತ್ತು ರೇಡಿಯೋ, ಪ್ಲೇ ಆಗುತ್ತಿರುವ ಹಾಡಿನೊಂದಿಗೆ</string>
+    <string name="widget_hub_home">ಮುಖಪುಟ</string>
+    <string name="widget_hub_library">ಲೈಬ್ರರಿ</string>
+    <string name="widget_hub_radio">ರೇಡಿಯೋ</string>
+    <string name="widget_hub_recent">ಇತ್ತೀಚೆಗೆ ಪ್ಲೇ ಮಾಡಿದವು</string>
+    <string name="widget_hub_liked">ಇಷ್ಟಪಟ್ಟ ಹಾಡುಗಳು</string>
+    <string name="widget_hub_for_you">ನಿಮಗಾಗಿ ರೇಡಿಯೋ</string>
+    <string name="widget_hub_shuffle_liked">ಇಷ್ಟಪಟ್ಟ ಹಾಡುಗಳನ್ನು ಶಫಲ್ ಮಾಡಿ</string>
+    <string name="widget_hub_shuffle_liked_hint">ನೀವು ಇಷ್ಟಪಟ್ಟ ಎಲ್ಲಾ ಹಾಡುಗಳು, ಯಾದೃಚ್ಛಿಕ ಕ್ರಮದಲ್ಲಿ</string>
+    <string name="widget_hub_artist_radio">%1$s ರೇಡಿಯೋ</string>
+    <string name="widget_hub_radio_from">%1$s ನಿಂದ ಆರಂಭ</string>
+    <string name="widget_hub_empty_home">ನೀವು ಪ್ಲೇ ಮಾಡಿದ ಹಾಡುಗಳು ಇಲ್ಲಿ ಕಾಣಿಸುತ್ತವೆ</string>
+    <string name="widget_hub_empty_library">ನೀವು ಇಷ್ಟಪಟ್ಟ ಹಾಡುಗಳು ಇಲ್ಲಿ ಕಾಣಿಸುತ್ತವೆ</string>
 </resources>

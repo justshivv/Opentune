@@ -28,9 +28,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -85,13 +82,18 @@ private fun BoxScope.PageArrows(state: ScrollableState, hover: MutableInteractio
     val hovered by hover.collectIsHoveredAsState()
     val scope = rememberCoroutineScope()
     fun page(direction: Int) = scope.launch { state.animateScrollBy(direction * width() * 0.8f, tween(560, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))) }
-    Arrow(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Back", hovered && state.canScrollBackward, Modifier.align(Alignment.CenterStart).padding(start = 10.dp)) { page(-1) }
-    Arrow(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "More", hovered && state.canScrollForward, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)) { page(1) }
+    Arrow(Glyph.ChevronLeft, "Back", hovered && state.canScrollBackward, Modifier.align(Alignment.CenterStart).padding(start = 10.dp)) { page(-1) }
+    Arrow(Glyph.ChevronRight, "More", hovered && state.canScrollForward, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)) { page(1) }
 }
 
 @Composable
 private fun Arrow(icon: ImageVector, label: String, shown: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    AnimatedVisibility(shown, modifier, enter = fadeIn(tween(160)) + scaleIn(tween(200), 0.8f), exit = fadeOut(tween(120)) + scaleOut(tween(140), 0.8f)) {
+    // As the web's shelf arrows: a 200ms fade while the disc settles from 80% over 350ms.
+    AnimatedVisibility(
+        shown, modifier,
+        enter = fadeIn(tween(200)) + scaleIn(tween(350, easing = Motion.Settle), 0.8f),
+        exit = fadeOut(tween(200)) + scaleOut(tween(200, easing = Motion.Exit), 0.8f),
+    ) {
         val press = remember { MutableInteractionSource() }
         Box(
             Modifier.size(40.dp).hoverLift(press, 1.08f).shadow(10.dp, CircleShape)

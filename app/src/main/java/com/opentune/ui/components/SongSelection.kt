@@ -1,5 +1,7 @@
 package com.opentune.ui.components
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,16 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import com.opentune.ui.theme.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +55,8 @@ import com.opentune.data.download.Downloads
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.model.Song
 import com.opentune.data.isYouTubeId
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /**
  * Songs picked on a page, to act on together: like them, add them to a playlist or
@@ -101,11 +95,11 @@ fun rememberSongSelection(): SongSelection = remember { SongSelection() }
 internal fun SelectionTick(picked: Boolean) {
     val scheme = MaterialTheme.colorScheme
     Box(
-        Modifier.padding(horizontal = 12.dp).size(26.dp).clip(RoundedCornerShape(8.dp))
-            .then(if (picked) Modifier.background(scheme.primary) else Modifier.border(2.dp, scheme.onSurfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(8.dp))),
+        Modifier.padding(horizontal = 12.dp).size(26.dp).clip(AppShapes.extraSmall)
+            .then(if (picked) Modifier.background(scheme.primary) else Modifier.border(2.dp, scheme.onSurfaceVariant.copy(alpha = 0.5f), AppShapes.extraSmall)),
         Alignment.Center,
     ) {
-        if (picked) Icon(Icons.Rounded.Check, null, Modifier.size(18.dp), tint = scheme.onPrimary)
+        if (picked) Icon(ImageVector.vectorResource(AppIcons.Check), null, Modifier.size(18.dp), tint = scheme.onPrimary)
     }
 }
 
@@ -123,8 +117,11 @@ fun SongSelectionBar(
     modifier: Modifier = Modifier,
     onRemove: ((Set<String>) -> Unit)? = null,
     removeLabel: String = "Remove",
+    /** Off where every song is downloaded already. */
+    offerDownload: Boolean = true,
 ) {
     val context = LocalContext.current
+    val fromList = com.opentune.ui.library.LocalDownloadList.current
     var adding by remember { mutableStateOf<List<Song>?>(null) }
     adding?.let { songs -> AddAllToPlaylistDialog(songs, onDismiss = { adding = null }, onDone = { adding = null; selection.clear() }) }
     androidx.activity.compose.BackHandler(enabled = selection.active) { selection.clear() }
@@ -148,7 +145,7 @@ fun SongSelectionBar(
                 .padding(horizontal = 8.dp, vertical = 8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { selection.clear() }) { Icon(Icons.Rounded.Close, "Stop selecting") }
+                IconButton(onClick = { selection.clear() }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Stop selecting") }
                 Text(if (count == 1) "1 selected" else com.opentune.i18n.Tr.f("{0} selected", count), style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 4.dp))
                 val everything = count == rows.size && rows.isNotEmpty()
@@ -159,24 +156,25 @@ fun SongSelectionBar(
             // One height for every tile, the tallest label's.
             Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val enabled = count > 0
-                BarAction(if (allLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (allLiked) "Unlike" else "Like", enabled) {
+                BarAction(if (allLiked) ImageVector.vectorResource(AppIcons.Favorite) else ImageVector.vectorResource(AppIcons.FavoriteBorder), if (allLiked) "Unlike" else "Like", enabled) {
                     inOrder.forEach { LibraryStore.setLiked(it, !allLiked) }
                     com.opentune.data.Pills.done(if (allLiked) com.opentune.i18n.Tr.f("Removed {0} from Liked", inOrder.size) else com.opentune.i18n.Tr.f("Liked {0} {1}", inOrder.size, if (inOrder.size == 1) "song" else "songs"), context)
                     selection.clear()
                 }
-                BarAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", enabled) { adding = inOrder }
-                BarAction(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue", enabled) {
+                BarAction(ImageVector.vectorResource(AppIcons.PlaylistAdd), "Add to playlist", enabled) { adding = inOrder }
+                BarAction(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue", enabled) {
                     onAddToQueue(inOrder)
                     com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Added {0} to the queue", inOrder.size), context)
                     selection.clear()
                 }
-                if (onRemove != null) BarAction(Icons.Rounded.RemoveCircleOutline, removeLabel, enabled) {
+                if (onRemove != null) BarAction(ImageVector.vectorResource(AppIcons.RemoveCircleOutline), removeLabel, enabled) {
                     onRemove(selection.picked.keys.toSet())
                     selection.clear()
                 }
-                BarAction(Icons.Rounded.Download, "Download", enabled && inOrder.any { isYouTubeId(it.videoId) }) {
+                if (offerDownload) BarAction(ImageVector.vectorResource(AppIcons.Download), "Download", enabled && inOrder.any { isYouTubeId(it.videoId) }) {
                     val online = inOrder.filter { isYouTubeId(it.videoId) }
                     online.forEach { Downloads.enqueue(context, it) }
+                    fromList?.keepPicked(online)
                     com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Downloading {0} {1}", online.size, if (online.size == 1) "song" else "songs"), context)
                     selection.clear()
                 }
@@ -189,7 +187,7 @@ fun SongSelectionBar(
 private fun androidx.compose.foundation.layout.RowScope.BarAction(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(
-        Modifier.weight(1f).fillMaxHeight().heightIn(min = 64.dp).clip(RoundedCornerShape(18.dp))
+        Modifier.weight(1f).fillMaxHeight().heightIn(min = 64.dp).clip(AppShapes.medium)
             .background(scheme.onSurface.copy(alpha = 0.06f))
             .menuClickable(onClick = { if (enabled) onClick() }, onLongClick = null)
             .padding(vertical = 10.dp, horizontal = 2.dp),
@@ -204,7 +202,24 @@ private fun androidx.compose.foundation.layout.RowScope.BarAction(icon: ImageVec
 
 /** Picks one of your playlists (or a new one) and adds every song in [songs] to it, skipping those already there. */
 @Composable
-internal fun AddAllToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit, onDone: () -> Unit) {
+internal fun AddAllToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit, onDone: () -> Unit) =
+    AddAllToPlaylistDialog(songs, stand = null, withSongs = { it(songs) }, onDismiss, onDone)
+
+/**
+ * The same, opened before the songs are in: an album's or playlist's long-press menu fetches
+ * its songs, which can take seconds, and the picker shouldn't wait for that. Until [songs]
+ * arrive the picker shows [stand] (the list itself) as what's being added, and a playlist
+ * picked meanwhile is filled through [withSongs] once they're in, even if the picker has
+ * closed by then.
+ */
+@Composable
+internal fun AddAllToPlaylistDialog(
+    songs: List<Song>?,
+    stand: Song?,
+    withSongs: (block: (List<Song>) -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+    onDone: () -> Unit,
+) {
     val context = LocalContext.current.applicationContext
     val all by LibraryStore.playlists.collectAsState()
     val playlists = remember(all) { all.filter { it.spotifyId == null } }
@@ -213,31 +228,37 @@ internal fun AddAllToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit, on
     val signedIn by com.opentune.data.account.AccountStore.signedIn.collectAsState()
     val account by com.opentune.data.library.LibraryCache.playlists.collectAsState()
     val owned by com.opentune.data.library.LibraryCache.owned.collectAsState()
-    val online = signedIn && songs.any { isYouTubeId(it.videoId) }
+    // Still loading, the songs are taken to be YouTube Music's, as an album's or playlist's are.
+    val online = signedIn && (songs == null || songs.any { isYouTubeId(it.videoId) })
     val accountPlaylists = if (online) remember(account, owned, playlists) { com.opentune.data.library.PlaylistLinks.pickable(account, owned, playlists) } else emptyList()
-    val ids = remember(songs) { songs.mapTo(HashSet()) { it.videoId } }
-    fun addTo(id: String) {
+    val ids = remember(songs) { songs.orEmpty().mapTo(HashSet()) { it.videoId } }
+    fun addTo(id: String, these: List<Song>) {
         val have = LibraryStore.playlist(id)?.songs?.map { it.videoId }?.toHashSet().orEmpty()
-        val fresh = songs.filter { it.videoId !in have }
+        val fresh = these.filter { it.videoId !in have }
         if (fresh.isNotEmpty()) LibraryStore.addAllToPlaylist(id, fresh)
     }
     PlaylistPicker(
-        songs = songs,
+        songs = songs ?: listOfNotNull(stand),
         local = playlists.map { p ->
-            localTarget(p, p.songs.count { it.videoId in ids }, add = { addTo(p.id) }, remove = { LibraryStore.removeSongsFromPlaylist(p.id, ids) })
+            localTarget(p, p.songs.count { it.videoId in ids }, add = { withSongs { these -> addTo(p.id, these) } },
+                remove = { withSongs { these -> LibraryStore.removeSongsFromPlaylist(p.id, these.mapTo(HashSet()) { it.videoId }) } })
         },
         account = accountPlaylists.map { p ->
             accountTarget(p, null, add = {
-                com.opentune.data.library.PlaylistSync.addAllToAccountPlaylist(p.playlistId, songs) { ok ->
-                    if (!ok) com.opentune.data.Pills.error(com.opentune.i18n.Tr.f("Couldn't add them to {0}", p.title), context)
+                withSongs { these ->
+                    com.opentune.data.library.PlaylistSync.addAllToAccountPlaylist(p.playlistId, these) { ok ->
+                        if (!ok) com.opentune.data.Pills.error(com.opentune.i18n.Tr.f("Couldn't add them to {0}", p.title), context)
+                    }
                 }
             })
         },
         online = online,
         onCreate = { name, privacy ->
             val id = LibraryStore.createPlaylist(name, privacy = privacy)
-            addTo(id)
-            com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Added {0} to {1}", songs.size, name), context)
+            withSongs { these ->
+                addTo(id, these)
+                com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Added {0} to {1}", these.size, name), context)
+            }
             onDone()
         },
         onDone = onDone,

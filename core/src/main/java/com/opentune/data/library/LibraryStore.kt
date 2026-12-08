@@ -25,6 +25,103 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 
+
+/**
+ * The singers a name owns: "Daddy Yankee & Luis Fonsi" holds two, "Ariana
+ * Grande feat. Zedd" holds a guest, and a plain name holds one. Everything a
+ * name says besides its singers is kept in with them, so "Made famous by Black
+ * eyed peas" is one act of its own and not the peas.
+ */
+internal fun actParts(artist: String): List<String> {
+    val parts = ArrayList<String>()
+    val singer = StringBuilder()
+    actWords(artist).forEach { word ->
+        if (word in guests) {
+            if (singer.isNotEmpty()) parts += singer.toString()
+            singer.setLength(0)
+        } else {
+            singer.append(word)
+        }
+    }
+    if (singer.isNotEmpty()) parts += singer.toString()
+    return parts
+}
+
+/**
+ * True when Amazon's and YouTube Music's names for a song read as the same act,
+ * which they do only when what one names beyond the other is no more than an
+ * article or a further singer: "The Black Eyed Peas" and "Black Eyed Peas",
+ * "Daddy Yankee & Luis Fonsi" and "Luis Fonsi", "P!nk" and "Pink" are each one
+ * act. A name carrying any other word of its own is another act — "LMFAO" and
+ * "The True Star", or "Made famous by Black eyed peas" for the peas — which is
+ * how a cover or a karaoke take is kept from standing in for the song.
+ */
+internal fun sameArtist(one: String, other: String): Boolean {
+    // Names are the same act only when they run out of things to say: the words
+    // left over on the longer one may be an article or a second singer, never
+    // anything else the name adds on its own — "Made famous by Black eyed peas"
+    // says it is copying the peas, so it is some other act however it reads.
+    // The marks a letter wears are not part of the name it spells: "Beyoncé"
+    // and "Beyonce" are one act's name written twice, so the words are
+    // compared without them.
+    val mine = actParts(one).map(::unaccented)
+    val theirs = actParts(other).map(::unaccented)
+    if (mine.isEmpty() || theirs.isEmpty()) return false
+    return mine.any { it in theirs } || aLetterOrTwoLeftOut(mine, theirs)
+}
+
+/**
+ * True when one name is the other with a letter or two left out, as "pnk" is
+ * "pink" and "keha" is "kesha": a name written differently, not another act. A
+ * letter changed rather than left out is a different name — "REMONES" for
+ * "Ramones" is the karaoke act that stood in for two plays — so it never counts.
+ */
+private fun aLetterOrTwoLeftOut(one: List<String>, other: List<String>): Boolean {
+    val longest = maxOf(one.maxOf { it.length }, other.maxOf { it.length })
+    // Three letters or fewer are too few to lose one and still be the same name.
+    if (longest < 4) return false
+    val room = if (longest <= 8) 1 else 2
+    return one.any { mine -> other.any { theirs -> leftOut(mine, theirs, room) } }
+}
+
+/** True when one name is the other with no more than [room] of its letters left out. */
+private fun leftOut(one: String, other: String, room: Int): Boolean {
+    val fewer = if (one.length <= other.length) one else other
+    val more = if (one.length <= other.length) other else one
+    if (more.length - fewer.length > room) return false
+    var at = 0
+    for (letter in more) if (at < fewer.length && fewer[at] == letter) at++
+    return at == fewer.length
+}
+
+/**
+ * The songs already here, as an import looks them up: a song under the same
+ * title and by an act whose name reads the same is one it already has, however
+ * differently the two services name the video.
+ */
+internal class SongNames(songs: List<SongRef> = emptyList()) {
+    private val byTitle = HashMap<String, MutableList<String>>()
+
+    init {
+        songs.forEach { add(it) }
+    }
+
+    fun add(song: SongRef) {
+        byTitle.getOrPut(songTitle(song.title)) { mutableListOf() } += song.artist
+    }
+
+    fun add(song: Song) = add(SongRef.of(song))
+
+    /** True when [title] is here, sung by [artist] — or by anyone, when nobody is named. */
+    fun holds(title: String, artist: String): Boolean {
+        val singers = byTitle[songTitle(title)] ?: return false
+        return artist.isBlank() || singers.any { sameArtist(artist, it) }
+    }
+}
+
+/** The words that say a name holds a further singer: a featuring or a duet. */
+private val guests = setOf("feat", "ft", "featuring", "with", "and", "duet", "vs", "x")
+
 /** A track as stored on the device: enough to show it and play it again. */
 @Serializable
 data class SongRef(
@@ -43,8 +140,27 @@ data class SongRef(
      * slot in some other playlist.
      */
     val setVideoId: String? = null,
+    /**
+     * When the song was liked, in epoch milliseconds, for songs in Liked:
+     * the library is shown newest-first by it, so the order lives in the
+     * songs themselves and no sync or merge can scramble it. Zero for
+     * songs saved before it was kept, and everywhere outside Liked.
+     */
+    val likedAt: Long = 0,
+    /**
+     * When the song was added to a Spotify list, in epoch milliseconds, for
+     * songs in a playlist kept from Spotify: the list is shown newest-first
+     * by it, so the order lives in the songs themselves and no sync can
+     * scramble it. Zero when Spotify didn't say, and everywhere else.
+     */
+    val addedAt: Long = 0,
 ) {
-    fun toSong() = Song(videoId, title, artist, thumbnailUrl, durationText, albumName = albumName, isExplicit = explicit)
+    fun toSong(): Song {
+        // A song taken from storage shows the fullest credit the book
+        // knows for it, even before its stored credit itself is healed.
+        val fuller = com.opentune.data.model.fullerArtist(artist, LibraryStore.artistLine(videoId))
+        return Song(videoId, title, fuller ?: artist, thumbnailUrl, durationText, albumName = albumName, isExplicit = explicit)
+    }
 
     companion object {
         fun of(song: Song) = SongRef(song.videoId, song.title, song.artist, song.thumbnailUrl, song.durationText, song.albumName, song.isExplicit)
@@ -93,7 +209,7 @@ data class SavedList(
 )
 
 @Serializable
-private data class LibraryDocument(
+internal data class LibraryDocument(
     val liked: List<SongRef> = emptyList(),
     val playlists: List<LocalPlaylist> = emptyList(),
     /** Songs marked "Dislike": kept out of autoplay. */
@@ -106,6 +222,12 @@ private data class LibraryDocument(
     val hiddenArtists: List<HiddenArtist> = emptyList(),
     /** Lists that fill themselves from rules; see [SmartPlaylists]. */
     val smartPlaylists: List<SmartPlaylist> = emptyList(),
+    /**
+     * The fullest artist credit known for a song, by id. Every stored list
+     * widens it and is healed from it, so a fuller credit learned anywhere
+     * shows everywhere.
+     */
+    val artistLines: Map<String, String> = emptyMap(),
     /** The account the liked sync last ran for; null before the first run. */
     val likedSyncOwner: String? = null,
     /** The liked ids this phone and YouTube Music last agreed on. */
@@ -205,7 +327,8 @@ object LibraryStore {
     fun init(context: Context) {
         val f = com.opentune.data.SavedFile(File(context.filesDir, "library.json"), "LibraryStore").also { saved = it }
         // A library that won't read is kept aside, never saved over with an empty one.
-        publish(f.read(LibraryDocument()) { json.decodeFromString(LibraryDocument.serializer(), it) })
+        synchronized(credited) { credited.clear() }
+        publish(f.read(LibraryDocument()) { json.decodeFromString(LibraryDocument.serializer(), it) }.withoutSingleNameLines())
         _ready.value = true
         scope.launch {
             doc.drop(1).onEach { f.dirty = true }.debounce(800).collect { d ->
@@ -218,15 +341,53 @@ object LibraryStore {
     /** Saves at once a change still waiting for its save: the app is leaving the screen or closing. */
     fun flush() { saved?.flushIfDirty { json.encodeToString(LibraryDocument.serializer(), doc.value) } }
 
-    private fun publish(d: LibraryDocument) {
+    private var pushedLines: Map<String, String> = emptyMap()
+
+    private fun publish(raw: LibraryDocument) {
+        val d = healCredits(raw)
         doc.value = d
-        _liked.value = d.liked
+        // Newest like first, always: the order is read off the songs' own
+        // like times, never off where a write happened to leave them.
+        _liked.value = d.liked.sortedByDescending { it.likedAt }
         _playlists.value = d.playlists
         _savedLists.value = d.savedLists
         _hidden.value = HiddenList(d.hiddenSongs, d.hiddenArtists)
         _disliked.value = d.disliked
         _smart.value = d.smartPlaylists
         LibraryArtwork.keep(d.liked.map { it.thumbnailUrl } + d.playlists.flatMap { p -> p.songs.map { it.thumbnailUrl } })
+        // The other stores heal from the same book, whenever it grows.
+        if (d.artistLines != pushedLines) {
+            pushedLines = d.artistLines
+            com.opentune.data.history.History.applyArtistLines(d.artistLines)
+            com.opentune.data.download.Downloads.applyArtistLines(d.artistLines)
+        }
+    }
+
+    /**
+     * Heals every stored credit from the fullest known lines, learning the
+     * lines from the document itself first: a fuller credit stored anywhere
+     * — a sync, a fresh add — widens the same song in every other list.
+     */
+    private fun healCredits(d: LibraryDocument): LibraryDocument = synchronized(credited) { healCreditsSince(d, credited) }
+
+    /** Song credits already learned from, as "id\u0000artist", so each publish reads only what's new. */
+    private val credited = HashSet<String>()
+
+    /** The fullest artist credit known for [videoId], when any list has named one. */
+    fun artistLine(videoId: String): String? = doc.value.artistLines[videoId]
+
+    /** The fullest artist credits known, by song id. */
+    fun artistLines(): Map<String, String> = doc.value.artistLines
+
+    /**
+     * Learns fuller credits seen outside the library (a play, the account's
+     * history). Whatever they widen is healed across the library, the
+     * listening history and the downloads by the next publish.
+     */
+    fun learnArtistLines(lines: Map<String, String>) {
+        if (lines.isEmpty()) return
+        if (widestArtistLines(doc.value.artistLines, lines.toList()) == doc.value.artistLines) return
+        update { d -> d.copy(artistLines = widestArtistLines(d.artistLines, lines.toList())) }
     }
 
     // Locked: the playlist sync writes back from its own thread.
@@ -251,10 +412,43 @@ object LibraryStore {
         }
     }
 
+    /**
+     * Adds [songs] to Liked here in one go, newest first, without rating each
+     * one on YouTube Music: these are an import's songs, not hearts tapped one
+     * by one. The next liked sync carries them over to the account.
+     *
+     * A song already liked under its name stays as it is, even when the find
+     * landed on another video of it, so a repeat import adds nothing.
+     *
+     * @return how many of [songs] were new.
+     */
+    @Synchronized
+    fun addLiked(songs: List<Song>): Int {
+        if (songs.isEmpty()) return 0
+        var added = 0
+        update { d ->
+            val have = d.liked.mapTo(HashSet()) { it.videoId }
+            val named = SongNames(d.liked)
+            val fresh = songs.filter { song ->
+                if (song.videoId in have || named.holds(song.title, song.artist)) {
+                    false
+                } else {
+                    named.add(song)
+                    true
+                }
+            }
+            if (fresh.isEmpty()) return@update d
+            added = fresh.size
+            val ids = fresh.mapTo(HashSet()) { it.videoId }
+            d.copy(liked = fresh.asReversed().map(SongRef::of) + d.liked, disliked = d.disliked - ids)
+        }
+        return added
+    }
+
     fun setLiked(song: Song, liked: Boolean) {
         update { d ->
             val rest = d.liked.filterNot { it.videoId == song.videoId }
-            d.copy(liked = if (liked) listOf(SongRef.of(song)) + rest else rest, disliked = if (liked) d.disliked - song.videoId else d.disliked)
+            d.copy(liked = if (liked) listOf(SongRef.of(song).copy(likedAt = System.currentTimeMillis())) + rest else rest, disliked = if (liked) d.disliked - song.videoId else d.disliked)
         }
         if (AccountStore.signedIn.value && !song.videoId.startsWith("local:")) {
             scope.launch {
@@ -292,12 +486,18 @@ object LibraryStore {
         PlaylistSync.enqueue(PlaylistEdit(PlaylistEdit.Kind.CREATE, id))
     }
 
-    /** Adds [songs] in order, skipping any already there; one write for the lot. */
+    /**
+     * Adds [songs] in order, skipping any already there; one write for the lot.
+     *
+     * @return how many of [songs] the playlist took: none for a playlist kept in
+     * step with Spotify, which refuses them, so a caller counting what it brought
+     * over says what landed rather than what it offered.
+     */
     @Synchronized
-    fun addAllToPlaylist(id: String, songs: List<Song>) {
+    fun addAllToPlaylist(id: String, songs: List<Song>): Int {
         if (playlist(id)?.spotifyId != null) {
             com.opentune.data.Pills.info("Edit this playlist in Spotify")
-            return
+            return 0
         }
         var added = emptyList<SongRef>()
         editPlaylist(id) { p ->
@@ -306,6 +506,7 @@ object LibraryStore {
             p.copy(songs = p.songs + added)
         }
         mirror(id) { remote -> PlaylistEdit(PlaylistEdit.Kind.ADD, id, remote, videoIds = added.map { it.videoId }.filter(::isYouTubeId)) }
+        return added.size
     }
 
     fun addToPlaylist(id: String, song: Song) = addAllToPlaylist(id, listOf(song))
@@ -429,8 +630,12 @@ object LibraryStore {
      * The copy of Spotify playlist [spotifyId]: made at the end of the list the
      * first time, its name, cover and songs replaced after that.
      */
-    fun putSpotifyPlaylist(spotifyId: String, name: String, songs: List<Song>, revision: String?, coverUrl: String?) {
-        val refs = songs.distinctBy { it.videoId }.map(SongRef::of)
+    fun putSpotifyPlaylist(spotifyId: String, name: String, songs: List<Song>, revision: String?, coverUrl: String?) =
+        putSpotifyPlaylistRefs(spotifyId, name, songs.map(SongRef::of), revision, coverUrl)
+
+    /** As [putSpotifyPlaylist], with the songs already as refs, so what the refs carry (like when each song was added on Spotify) is kept. */
+    fun putSpotifyPlaylistRefs(spotifyId: String, name: String, songs: List<SongRef>, revision: String?, coverUrl: String?) {
+        val refs = songs.distinctBy { it.videoId }
         update { d ->
             val existing = d.playlists.firstOrNull { it.spotifyId == spotifyId }
             if (existing == null) {
@@ -527,5 +732,57 @@ object LibraryStore {
 
     fun exportJson(): JsonElement = json.encodeToJsonElement(LibraryDocument.serializer(), doc.value)
 
-    fun importJson(element: JsonElement) = publish(json.decodeFromJsonElement(LibraryDocument.serializer(), element))
+    fun importJson(element: JsonElement) {
+        synchronized(credited) { credited.clear() }
+        publish(json.decodeFromJsonElement(LibraryDocument.serializer(), element).withoutSingleNameLines())
+    }
+
+    /** Lines saved before only lines naming several artists were kept: a single name widens nothing. */
+    private fun LibraryDocument.withoutSingleNameLines(): LibraryDocument =
+        artistLines.filterValues { com.opentune.data.model.namesSeveral(it) }
+            .let { kept -> if (kept.size == artistLines.size) this else copy(artistLines = kept) }
+}
+
+/**
+ * The fullest credit per song id: [known] widened by every credit in
+ * [credits], under the one rule — a credit is only ever widened by one
+ * that names it and more, never narrowed, never rewritten.
+ */
+internal fun widestArtistLines(known: Map<String, String>, credits: List<Pair<String, String>>): Map<String, String> {
+    var out: MutableMap<String, String>? = null
+    for ((id, artist) in credits) {
+        val wider = com.opentune.data.model.fullerArtist((out ?: known)[id], artist)
+        // Only a line naming several artists can widen another; a song's single name is
+        // left out, so the book doesn't grow by every song ever played or listed.
+        if (wider != null && wider != (out ?: known)[id] && com.opentune.data.model.namesSeveral(wider)) {
+            if (out == null) out = LinkedHashMap(known)
+            out[id] = wider
+        }
+    }
+    return out ?: known
+}
+
+/**
+ * [d] with its credits healed, doing only the work this change needs: credits not seen
+ * before (the song just liked, a playlist just synced) are learned into the book, and only
+ * songs whose credit isn't their stored line are widened. Every change used to read and rewrite every song in the library on the
+ * main thread, which on a phone with a big library held a like back by most of a second.
+ * [credited] is the set of credits already learned, kept from one publish to the next.
+ */
+internal fun healCreditsSince(d: LibraryDocument, credited: MutableSet<String>): LibraryDocument {
+    val refs = d.liked.asSequence() + d.playlists.asSequence().flatMap { it.songs.asSequence() }
+    val fresh = refs.filter { credited.add(it.videoId + '\u0000' + it.artist) }.toList()
+    val lines = if (fresh.isEmpty()) d.artistLines else widestArtistLines(d.artistLines, fresh.map { it.videoId to it.artist })
+    // Only a song whose credit isn't its stored line can widen: a lookup for the rest, no parsing.
+    fun heal(r: SongRef) = lines[r.videoId]?.takeIf { it != r.artist }?.let { widenRef(r, lines) } ?: r
+    val liked = d.liked.map(::heal)
+    val playlists = d.playlists.map { p -> if (p.songs.none { s -> lines[s.videoId]?.let { it != s.artist } == true }) p else p.copy(songs = p.songs.map(::heal)) }
+    return if (lines == d.artistLines && liked == d.liked && playlists == d.playlists) d
+    else d.copy(liked = liked, playlists = playlists, artistLines = lines)
+}
+
+/** [ref] with its credit widened from [lines], when the book knows a fuller one. */
+internal fun widenRef(ref: SongRef, lines: Map<String, String>): SongRef {
+    val wider = com.opentune.data.model.fullerArtist(ref.artist, lines[ref.videoId])
+    return if (wider != null && wider != ref.artist) ref.copy(artist = wider) else ref
 }

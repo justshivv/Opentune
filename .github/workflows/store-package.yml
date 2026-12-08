@@ -10,11 +10,20 @@ on:
 permissions:
   contents: read
 jobs:
+  tdlib:
+    uses: ./.github/workflows/tdlib.yml
+
   package:
+    needs: tdlib
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # TDLib, built from pinned sources and cached (tdlib.yml); the phone APK won't build without it.
+      - uses: actions/download-artifact@v4
+        with:
+          name: tdlib-android
+          path: third_party/tdlib/out
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -41,9 +50,9 @@ jobs:
           OPENTUNE_KEY_PASSWORD: ${{ secrets.OPENTUNE_KEY_PASSWORD }}
         run: |
           case "$STORE_FORMAT" in
-            signed-apk) ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease; cp app/build/outputs/apk/release/*.apk dist/store/ ;;
-            play-bundle) ./gradlew --no-daemon testDebugUnitTest lintDebug bundleRelease; cp app/build/outputs/bundle/release/*.aab dist/store/ ;;
-            fdroid-unsigned) ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease -PunsignedRelease=true -PuniversalOnly=true; cp app/build/outputs/apk/release/*unsigned.apk dist/store/ ;;
+            signed-apk) ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true" testDebugUnitTest lintDebug assembleRelease; cp app/build/outputs/apk/release/*.apk dist/store/ ;;
+            play-bundle) ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true" testDebugUnitTest lintDebug bundleRelease; cp app/build/outputs/bundle/release/*.aab dist/store/ ;;
+            fdroid-unsigned) ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true" testDebugUnitTest lintDebug assembleRelease -PunsignedRelease=true -PuniversalOnly=true; cp app/build/outputs/apk/release/*unsigned.apk dist/store/ ;;
           esac
           cd dist/store
           find . -maxdepth 1 -type f \( -name '*.apk' -o -name '*.aab' \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt

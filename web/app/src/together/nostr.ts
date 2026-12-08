@@ -12,9 +12,8 @@ export interface NostrEvent {
 }
 
 /** Builds and signs an event; [privateKey] is this session's key. */
-export async function signedEvent(privateKey: Uint8Array, kind: number, tags: string[][], content: string): Promise<NostrEvent> {
+export async function signedEvent(privateKey: Uint8Array, kind: number, tags: string[][], content: string, created_at = Math.floor(Date.now() / 1000)): Promise<NostrEvent> {
   const pubkey = publicKeyOf(privateKey);
-  const created_at = Math.floor(Date.now() / 1000);
   // NIP-01's serialization is JSON's own escaping of [0, pubkey, created_at, kind, tags, content].
   const id = await sha256(JSON.stringify([0, pubkey, created_at, kind, tags, content]));
   return { id: toHex(id), pubkey, created_at, kind, tags, content, sig: signId(id, privateKey) };

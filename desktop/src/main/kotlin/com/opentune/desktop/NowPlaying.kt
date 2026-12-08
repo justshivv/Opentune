@@ -40,18 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -59,7 +48,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.opentune.ui.theme.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -95,6 +84,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.offset
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
@@ -143,75 +137,235 @@ internal fun Artwork(url: String?, modifier: Modifier, shape: Shape) {
     )
 }
 
+/** What the full player shows beside its cover (or, in a narrow window, in its place). */
+internal enum class PlayerPanel { QUEUE, LYRICS }
+
+/** The panel the full player showed last, so it opens again as it was left. */
+private var playerLastPanel: PlayerPanel? = PlayerPanel.QUEUE
+
 /**
- * The phone's player: its own dark scheme from the cover over the chosen
- * backdrop, "Playing from" at the top, the cover (smaller while paused), the
- * title with the heart and more buttons, the seek bar, the transport in the
- * chosen button design, and lyrics, volume and the sleep timer at the foot.
- * [docked] is the pane beside the pages in a wide window, where the close
- * button folds it into the strip. A full window wide enough puts the lyrics
- * beside the cover.
+ * The full player, as the reference lays it out: the cover blurred over the
+ * whole window behind; in a wide window the cover in the left half with the
+ * names, seek bar and transport under it and the control row at its foot
+ * (lyrics, a joined pill of toggles, the queue, and the output device under
+ * the pill), and the queue or the lyrics in the right half. A narrow window
+ * stacks it: the cover (or the queue or lyrics in its place) over the rest.
+ * [docked] is the narrow pane beside the pages. [onOpenTogether] opens the
+ * Listen together page; [startPanel] and [lyricsOverride] are for pictures.
  */
 @Composable
-internal fun NowPlaying(song: Song, docked: Boolean, onClose: () -> Unit) {
-    var showLyrics by remember { mutableStateOf(false) }
+internal fun NowPlaying(
+    song: Song,
+    docked: Boolean,
+    onClose: () -> Unit,
+    onOpenTogether: (() -> Unit)? = null,
+    startPanel: PlayerPanel? = playerLastPanel,
+    lyricsOverride: LyricsState? = null,
+) {
+    var panel by remember { mutableStateOf(startPanel) }
+    val show: (PlayerPanel?) -> Unit = { panel = it; playerLastPanel = it }
+    // L and Q switch the player's own panel while it's open.
+    LaunchedEffect(Unit) {
+        Shortcuts.commands.collect { c ->
+            when (c) {
+                Shortcuts.Command.LYRICS -> show(if (panel == PlayerPanel.LYRICS) null else PlayerPanel.LYRICS)
+                Shortcuts.Command.QUEUE -> show(if (panel == PlayerPanel.QUEUE) null else PlayerPanel.QUEUE)
+                else -> Unit
+            }
+        }
+    }
     val playing by Player.playing.collectAsState()
     val theme by AppSettings.theme.collectAsState()
+    val reveal = LocalPlayerReveal.current
     PlayerTheme(seed = rememberArtworkSeed(song.thumbnailUrl)) {
-        // Its own ink: the player is dark whatever the window around it is.
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        // Its own ink: white over the dark backdrop, whatever the window around it is, and greys
+        // that are a softer white rather than the cover's tint.
+        val base = MaterialTheme.colorScheme
+        val inks = remember(base) { base.copy(onSurface = Color.White, onSurfaceVariant = Color.White.copy(alpha = 0.68f)) }
+        MaterialTheme(colorScheme = inks, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
         Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) {}) {
             PlayerBackdrop(theme.playerBackground, song.thumbnailUrl, playing, Modifier.matchParentSize())
             // Over the sidebar's head too, so the window can still be moved with the player open.
             if (!docked) Box(Modifier.fillMaxWidth().height(36.dp).windowDrag())
-            BoxWithConstraints(Modifier.fillMaxSize().padding(top = if (docked) 8.dp else DesktopWindow.topInset)) {
-                val beside = !docked && maxWidth >= 900.dp && maxWidth > maxHeight
-                if (beside) {
-                    Row(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).fillMaxHeight().widthIn(max = 560.dp)) {
-                            PlayerHeader(song, docked, onClose)
-                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { BigCover(song, playing) }
-                            PlayerFoot(song, showLyrics = true, onLyrics = null)
-                        }
-                        Spacer(Modifier.width(48.dp))
-                        LyricsPane(song, Modifier.weight(1f).fillMaxHeight())
-                    }
-                } else {
-                    Column(
-                        Modifier.fillMaxSize().padding(horizontal = if (docked) 20.dp else 28.dp).padding(bottom = 16.dp)
-                            .then(if (docked) Modifier else Modifier.widthIn(max = 560.dp)).align(Alignment.TopCenter),
-                    ) {
-                        PlayerHeader(song, docked, onClose)
-                        AnimatedContent(
-                            showLyrics,
-                            transitionSpec = { (fadeIn(tween(260)) + scaleIn(tween(320, easing = FastOutSlowInEasing), 0.96f)) togetherWith fadeOut(tween(140)) },
-                            label = "lyrics or cover",
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) { lyrics ->
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                if (lyrics) LyricsPane(song, Modifier.fillMaxSize()) else BigCover(song, playing)
-                            }
-                        }
-                        PlayerFoot(song, showLyrics) { showLyrics = !showLyrics }
-                    }
-                }
+            BoxWithConstraints(
+                Modifier.fillMaxSize().graphicsLayer {
+                    // A beat behind the sheet as it rises: a little lower, and fading in.
+                    val r = reveal()
+                    alpha = ((r - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                    translationY = (1f - r) * 48.dp.toPx()
+                },
+            ) {
+                val wide = !docked && maxWidth >= 900.dp && maxWidth >= maxHeight * 0.9f
+                if (wide) PlayerWide(song, playing, panel, show, onOpenTogether, lyricsOverride, maxWidth)
+                else PlayerNarrow(song, playing, panel, show, onOpenTogether, lyricsOverride, docked)
+                // The full player closes by its grab bar (see PlayerOverlay); docked beside the
+                // page, it has no bar, so it keeps a button to hide it.
+                if (docked) HoverIcon(
+                    Glyph.ChevronRight, "Hide player",
+                    size = 40.dp, iconSize = 26.dp,
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = DesktopWindow.topInset + 10.dp),
+                    onClick = onClose,
+                )
             }
+        }
         }
         }
     }
 }
 
+/** The cover's half and the panel's half, the cover's sliding to the middle when no panel is chosen. */
+@Composable
+private fun PlayerWide(
+    song: Song,
+    playing: Boolean,
+    panel: PlayerPanel?,
+    onPanel: (PlayerPanel?) -> Unit,
+    onOpenTogether: (() -> Unit)?,
+    lyricsOverride: LyricsState?,
+    width: Dp,
+) {
+    val ui by AppSettings.ui.collectAsState()
+    val half = width / 2
+    val top = DesktopWindow.topInset + 48.dp
+    val bottom = 28.dp
+    val split by animateFloatAsState(
+        if (panel != null) 1f else 0f, if (ui.reduceAnimation) androidx.compose.animation.core.snap() else tween(420, easing = Motion.Emphasized), label = "player split",
+    )
+    Box(Modifier.width(half).fillMaxHeight().graphicsLayer { translationX = (1f - split) * (half / 2).toPx() }) {
+        PlayerCoverColumn(song, playing, panel, onPanel, onOpenTogether, Modifier.fillMaxSize().padding(top = top, bottom = bottom, start = 40.dp, end = 40.dp))
+    }
+    val edge = (width * 0.05f).coerceIn(32.dp, 96.dp)
+    Box(
+        Modifier.offset(x = half + 40.dp).width((half - 40.dp - edge).coerceIn(200.dp, 760.dp)).fillMaxHeight()
+            .padding(top = top - 12.dp, bottom = bottom - 8.dp),
+    ) { PlayerPanelSwap(song, panel, lyricsOverride, Modifier.fillMaxSize()) }
+}
+
+/** A narrow window: the cover, or the panel chosen in its place, over the names and controls. */
+@Composable
+private fun PlayerNarrow(
+    song: Song,
+    playing: Boolean,
+    panel: PlayerPanel?,
+    onPanel: (PlayerPanel?) -> Unit,
+    onOpenTogether: (() -> Unit)?,
+    lyricsOverride: LyricsState?,
+    docked: Boolean,
+) {
+    Column(
+        Modifier.fillMaxSize().padding(top = DesktopWindow.topInset + 52.dp, bottom = 16.dp).padding(horizontal = if (docked) 16.dp else 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            PlayerPanelSwap(song, panel, lyricsOverride, Modifier.fillMaxSize()) {
+                BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    PlayerCover(song, playing, minOf(maxWidth, maxHeight - 16.dp).coerceIn(120.dp, 560.dp))
+                }
+            }
+        }
+        Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+            // The queue names the song itself, so it gets the room the title would take.
+            if (panel != PlayerPanel.QUEUE) PlayerTitleRow(song) else Spacer(Modifier.height(8.dp))
+            PlayerSeekRow(song)
+            PlayerTransport(song)
+        }
+        Spacer(Modifier.height(10.dp))
+        PlayerControlRow(panel, onPanel, onOpenTogether)
+    }
+}
+
 /**
- * Behind the player, as the phone draws each backdrop: true black; the
- * cover's colour from the top, deepening by the middle; or, for the moving
- * styles, that gradient under a slow, softly lit blur of the cover itself.
+ * The queue or the lyrics, the one coming in fading in with a small rise
+ * over 220ms as the other fades away; [none] is what shows with neither.
+ */
+@Composable
+private fun PlayerPanelSwap(
+    song: Song,
+    panel: PlayerPanel?,
+    lyricsOverride: LyricsState?,
+    modifier: Modifier,
+    none: @Composable () -> Unit = {},
+) {
+    val ui by AppSettings.ui.collectAsState()
+    val queue by Player.queue.collectAsState()
+    val index by Player.index.collectAsState()
+    val lift = with(LocalDensity.current) { 16.dp.roundToPx() }
+    AnimatedContent(
+        panel,
+        transitionSpec = {
+            if (ui.reduceAnimation) fadeIn(tween(120)) togetherWith fadeOut(tween(90))
+            else (fadeIn(tween(220, easing = Motion.Panel)) + androidx.compose.animation.slideInVertically(tween(220, easing = Motion.Panel)) { lift }) togetherWith
+                (fadeOut(tween(150, easing = Motion.Exit)) + androidx.compose.animation.slideOutVertically(tween(150, easing = Motion.Exit)) { -lift / 2 })
+        },
+        label = "player panel",
+        modifier = modifier,
+    ) { p ->
+        when (p) {
+            PlayerPanel.QUEUE -> PlayerQueuePanel(queue, index, Modifier.fillMaxSize())
+            PlayerPanel.LYRICS -> PlayerLyricsPanel(song, Modifier.fillMaxSize(), lyricsOverride)
+            null -> Box(Modifier.fillMaxSize()) { none() }
+        }
+    }
+}
+
+/** The cover's half: the cover as large as the height allows, the names, seek bar and transport, and the control row at the foot. */
+@Composable
+private fun PlayerCoverColumn(
+    song: Song,
+    playing: Boolean,
+    panel: PlayerPanel?,
+    onPanel: (PlayerPanel?) -> Unit,
+    onOpenTogether: (() -> Unit)?,
+    modifier: Modifier,
+) {
+    BoxWithConstraints(modifier) {
+        // What the names, seek bar, transport and control row take under the cover.
+        val below = 300.dp
+        val side = minOf(maxWidth, maxHeight - below).coerceIn(160.dp, 640.dp)
+        val column = side.coerceIn(minOf(420.dp, maxWidth), maxWidth)
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.weight(1f))
+            PlayerCover(song, playing, side)
+            Column(Modifier.width(column)) {
+                PlayerTitleRow(song)
+                PlayerSeekRow(song)
+                PlayerTransport(song)
+            }
+            Spacer(Modifier.weight(0.6f))
+            Spacer(Modifier.height(8.dp))
+            PlayerControlRow(panel, onPanel, onOpenTogether)
+        }
+    }
+}
+
+/**
+ * Behind the player. Cover blur (the default), as the reference has it: the
+ * cover scaled to fill the window, heavily blurred and a little darkened,
+ * cross-fading to the next song's. The others as the phone draws them: true
+ * black; the cover's colour from the top, deepening by the middle; or that
+ * gradient under a slow, softly lit blur of the cover.
  */
 @Composable
 private fun PlayerBackdrop(style: PlayerBackground, cover: String?, playing: Boolean, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     if (style == PlayerBackground.AMOLED) {
         Box(modifier.background(Color.Black))
+        return
+    }
+    if (style == PlayerBackground.BLUR) {
+        val drift = rememberDrift(playing)
+        Box(modifier.background(lerp(Color.Black, scheme.primaryContainer, 0.35f))) {
+            AnimatedContent(cover, transitionSpec = { fadeIn(tween(700)) togetherWith fadeOut(tween(700)) }, label = "backdrop", modifier = Modifier.matchParentSize()) { url ->
+                SoftCover(url, strength = 1f, px = 64, radius = 2, zoom = 1.18f, drift = drift)
+            }
+            // Darkened enough for white text, a little more toward the foot where the controls are.
+            Box(
+                Modifier.matchParentSize().background(
+                    Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.34f), 0.6f to Color.Black.copy(alpha = 0.4f), 1f to Color.Black.copy(alpha = 0.52f)),
+                ),
+            )
+        }
         return
     }
     Box(modifier.background(scheme.surface)) {
@@ -249,30 +403,39 @@ private fun PlayerBackdrop(style: PlayerBackground, cover: String?, playing: Boo
  * real blur of a window-sized image every step made the player stutter.
  */
 @Composable
-internal fun SoftCover(url: String?, strength: Float = 0.6f, drift: () -> Float) {
+internal fun SoftCover(
+    url: String?,
+    strength: Float = 0.6f,
+    px: Int = SOFT_PX,
+    radius: Int = 5,
+    zoom: Float = 1.35f,
+    drift: () -> Float,
+) {
     val context = LocalPlatformContext.current
     val painter = coil3.compose.rememberAsyncImagePainter(
-        remember(url) { ImageRequest.Builder(context).data(Subsonic.resolveCover(url)).size(96).build() },
+        remember(url) { ImageRequest.Builder(context).data(Subsonic.resolveCover(url)).size(PLAYER_SOFT_REQUEST).build() },
     )
     val state by painter.state.collectAsState()
     val loaded = state is coil3.compose.AsyncImagePainter.State.Success
+    // Fades in once there, rather than popping in, if it wasn't in memory already.
+    val shown by animateFloatAsState(if (loaded) 1f else 0f, tween(420), label = "soft cover")
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer {
                 val t = drift()
-                val s = 1.35f + 0.08f * kotlin.math.sin(t * 0.21f)
+                val s = zoom + 0.06f * zoom * kotlin.math.sin(t * 0.21f)
                 scaleX = s; scaleY = s
                 translationX = size.width * 0.05f * kotlin.math.sin(t * 0.13f)
                 translationY = size.height * 0.05f * kotlin.math.cos(t * 0.11f)
-                alpha = strength
+                alpha = strength * shown
             }
             .drawWithCache {
-                val small = androidx.compose.ui.graphics.ImageBitmap(SOFT_PX, SOFT_PX)
+                val small = androidx.compose.ui.graphics.ImageBitmap(px, px)
                 if (loaded) {
                     androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(
-                        this, layoutDirection, androidx.compose.ui.graphics.Canvas(small), Size(SOFT_PX.toFloat(), SOFT_PX.toFloat()),
+                        this, layoutDirection, androidx.compose.ui.graphics.Canvas(small), Size(px.toFloat(), px.toFloat()),
                     ) { with(painter) { draw(size) } }
-                    soften(small)
+                    soften(small, radius = radius)
                 }
                 val side = maxOf(size.width, size.height)
                 onDrawBehind {
@@ -290,6 +453,9 @@ internal fun SoftCover(url: String?, strength: Float = 0.6f, drift: () -> Float)
 
 /** How many pixels across the cover is drawn before it's stretched over the player. */
 private const val SOFT_PX = 32
+
+/** The size the soft cover is asked for at, shared with the full player's preload. */
+internal const val PLAYER_SOFT_REQUEST = 96
 
 /**
  * A box blur, three passes along rows then columns (close to a Gaussian),
@@ -340,157 +506,377 @@ private fun rememberDrift(playing: Boolean): () -> Float {
     return { t }
 }
 
-/** The close button, and where the song is playing from, as the phone's player opens. */
+/**
+ * The cover at [side], rounded 8dp over a soft shadow. It eases to 95% while
+ * paused, and a new song's comes in with a fade from 94%.
+ */
 @Composable
-private fun PlayerHeader(song: Song, docked: Boolean, onClose: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(64.dp)) {
-        IconButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterStart)) {
-            Icon(if (docked) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.Rounded.ExpandMore, if (docked) "Hide player" else "Close", Modifier.size(30.dp))
-        }
-        Column(Modifier.align(Alignment.Center).padding(horizontal = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                "PLAYING FROM", style = MaterialTheme.typography.labelSmall, letterSpacing = MaterialTheme.typography.labelSmall.letterSpacing * 1.6f,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                song.albumName?.takeIf { it.isNotBlank() } ?: "Up next", style = MaterialTheme.typography.titleSmall,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            )
-        }
+private fun PlayerCover(song: Song, playing: Boolean, side: Dp) {
+    val ui by AppSettings.ui.collectAsState()
+    val scale by animateFloatAsState(
+        if (playing) 1f else 0.95f, if (ui.reduceAnimation) androidx.compose.animation.core.snap() else tween(450, easing = Motion.Settle), label = "coverScale",
+    )
+    AnimatedContent(
+        song.videoId,
+        transitionSpec = {
+            if (ui.reduceAnimation) fadeIn(tween(120)) togetherWith fadeOut(tween(90))
+            else (fadeIn(tween(450, easing = Motion.Emphasized)) + scaleIn(tween(450, easing = Motion.Emphasized), 0.94f)) togetherWith fadeOut(tween(200))
+        },
+        label = "cover",
+    ) { _ ->
+        val shape = RoundedCornerShape(8.dp)
+        Artwork(
+            song.thumbnailUrl,
+            Modifier.size(side).graphicsLayer { scaleX = scale; scaleY = scale }
+                .shadow(28.dp, shape, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.55f)),
+            shape,
+        )
     }
 }
 
-/** The cover, as large as fits, easing a little smaller while paused and crossfading between songs. */
+/** The title and artist under the cover, with the heart and More; a new song's come in with a short rise. */
 @Composable
-private fun BigCover(song: Song, playing: Boolean) {
-    val scale by animateFloatAsState(if (playing) 1f else 0.86f, spring(dampingRatio = 0.7f, stiffness = 300f), label = "coverScale")
-    BoxWithConstraints(Modifier.fillMaxSize().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-        val side = minOf(maxWidth, maxHeight)
+private fun PlayerTitleRow(song: Song) {
+    val error by Player.error.collectAsState()
+    val liked by LikedSongs.ids.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val isLiked = song.videoId in liked
+    val rise = with(LocalDensity.current) { 6.dp.toPx() }.toInt()
+    Row(Modifier.fillMaxWidth().padding(top = 26.dp), verticalAlignment = Alignment.CenterVertically) {
         AnimatedContent(
             song.videoId,
-            transitionSpec = { (fadeIn(tween(320)) + scaleIn(tween(420, easing = FastOutSlowInEasing), 0.94f)) togetherWith (fadeOut(tween(200)) + scaleOut(tween(300), 1.03f)) },
-            label = "cover",
+            transitionSpec = {
+                if (ui.reduceAnimation) fadeIn(tween(120)) togetherWith fadeOut(tween(90))
+                else (fadeIn(tween(280, easing = Motion.Emphasized)) + androidx.compose.animation.slideInVertically(tween(280, easing = Motion.Emphasized)) { rise }) togetherWith fadeOut(tween(120))
+            },
+            label = "title",
+            modifier = Modifier.weight(1f),
         ) { _ ->
-            val shape = RoundedCornerShape(24.dp)
-            Artwork(
-                song.thumbnailUrl,
-                Modifier.size(side).aspectRatio(1f).graphicsLayer { scaleX = scale; scaleY = scale }
-                    .shadow(28.dp, shape, ambientColor = Color.Black.copy(alpha = 0.5f), spotColor = Color.Black.copy(alpha = 0.6f)),
-                shape,
-            )
-        }
-    }
-}
-
-/** Everything under the cover: title row, seek bar, transport and the foot row. */
-@Composable
-private fun PlayerFoot(song: Song, showLyrics: Boolean, onLyrics: (() -> Unit)?) {
-    val playing by Player.playing.collectAsState()
-    val loading by Player.loading.collectAsState()
-    val error by Player.error.collectAsState()
-    val queue by Player.queue.collectAsState()
-    val index by Player.index.collectAsState()
-    val liked by Library.liked.collectAsState()
-    val quality by Player.quality.collectAsState()
-    val ui by AppSettings.ui.collectAsState()
-    val progress = rememberProgress(song)
-    val isLiked = liked.any { it.videoId == song.videoId }
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            AnimatedContent(
-                song.videoId,
-                transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(150)) },
-                label = "title",
-                modifier = Modifier.weight(1f),
-            ) { _ ->
-                Column {
-                    Text(song.title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        error ?: song.artist, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-            HeartButton(isLiked) { Library.setLiked(song, !isLiked) }
-            Spacer(Modifier.width(10.dp))
-            MoreButton(song)
-        }
-        SeekBar(progress, Modifier.padding(top = 14.dp))
-        Box(Modifier.fillMaxWidth()) {
-            Text(Time.format(progress.positionMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterStart))
-            QualityLabel(quality, Modifier.align(Alignment.Center))
-            Text(
-                "-" + Time.format((progress.durationMs - progress.positionMs).coerceAtLeast(0)), style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.CenterEnd),
-            )
-        }
-        PlayerControls(
-            isPlaying = playing,
-            isBuffering = loading,
-            hasNext = index < queue.lastIndex,
-            onTogglePlay = Player::toggle,
-            onNext = Player::next,
-            onPrevious = Player::previous,
-            modifier = Modifier.padding(top = 8.dp),
-            style = ui.controlStyle,
-            animate = !ui.reduceAnimation,
-            progress = progress::fraction,
-        )
-        FootRow(showLyrics, onLyrics)
-    }
-}
-
-/** Lyrics, the volume and the sleep timer, along the foot of the player. */
-@Composable
-private fun FootRow(showLyrics: Boolean, onLyrics: (() -> Unit)?) {
-    val volume by Player.volume.collectAsState()
-    val sleep by Player.sleep.collectAsState()
-    var timing by remember { mutableStateOf(false) }
-    val faint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onLyrics != null) {
-            IconButton(onClick = onLyrics) {
-                Icon(
-                    PlayerIcons.Lyrics, if (showLyrics) "Hide lyrics" else "Show lyrics",
-                    tint = if (showLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            Column {
+                Text(
+                    song.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = Type.custom(20f, 25f, 650, -0.01f),
+                )
+                val openArtist = rememberOpenArtist()
+                val artistHover = remember { MutableInteractionSource() }
+                val artistHovered by artistHover.collectIsHoveredAsState()
+                Text(
+                    error ?: song.artist,
+                    style = Type.custom(16f, 21f, 400), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (error != null) MaterialTheme.colorScheme.error else Color.White.copy(alpha = if (artistHovered) 0.9f else 0.62f),
+                    textDecoration = if (artistHovered && error == null) androidx.compose.ui.text.style.TextDecoration.Underline else null,
+                    // The artist's page, found first when the song doesn't say; it closes the player on the way.
+                    modifier = Modifier.padding(top = 2.dp).then(
+                        if (error == null && song.artist.isNotBlank()) Modifier.hoverable(artistHover)
+                            .then(Modifier.pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon.Hand))
+                            .clickable(interactionSource = artistHover, indication = null) { openArtist(song, null) }
+                        else Modifier,
+                    ),
                 )
             }
         }
-        Icon(Icons.AutoMirrored.Rounded.VolumeUp, "Volume", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp).size(20.dp))
-        var level by remember { mutableFloatStateOf(volume.toFloat()) }
-        LineBar(level, { level = it; Player.setVolume(it.toDouble()) }, MaterialTheme.colorScheme.onSurface, faint, Modifier.weight(1f).padding(horizontal = 10.dp))
+        Spacer(Modifier.width(10.dp))
+        HeartButton(isLiked) { Library.setLiked(song, !isLiked) }
+        Spacer(Modifier.width(8.dp))
+        MoreButton(song)
+    }
+}
+
+/** The seek bar, with where the song is, how it's playing and what's left under it. */
+@Composable
+private fun PlayerSeekRow(song: Song) {
+    val quality by Player.quality.collectAsState()
+    val progress = rememberProgress(song)
+    SeekBar(progress, Modifier.padding(top = 10.dp))
+    Box(Modifier.fillMaxWidth()) {
+        val times = Type.caption.copy(fontFeatureSettings = "tnum")
+        val grey = Color.White.copy(alpha = 0.6f)
+        Text(Time.format(progress.positionMs), style = times, color = grey, modifier = Modifier.align(Alignment.CenterStart))
+        QualityLabel(quality, Modifier.align(Alignment.Center))
+        Text(
+            "-" + Time.format((progress.durationMs - progress.positionMs).coerceAtLeast(0)), style = times,
+            color = grey, modifier = Modifier.align(Alignment.CenterEnd),
+        )
+    }
+}
+
+/** The sleep timer at the left, previous, play and next in the chosen design, and the volume at the right. */
+@Composable
+private fun PlayerTransport(song: Song) {
+    val playing by Player.playing.collectAsState()
+    val loading by Player.loading.collectAsState()
+    val queue by Player.queue.collectAsState()
+    val index by Player.index.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val progress = rememberProgress(song)
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { PlayerSleepButton() }
+        PlayerPlainControls(playing, loading, hasNext = index < queue.lastIndex, Modifier.width(220.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { PlayerVolume() }
+    }
+}
+
+/** The sleep timer: a moon, lit while it runs with the time left beside it, and its choices in a menu. */
+@Composable
+private fun PlayerSleepButton() {
+    val sleep by Player.sleep.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Box {
-            IconButton(onClick = { timing = true }) {
-                Icon(Icons.Rounded.Bedtime, "Sleep timer", tint = if (sleep != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-            }
-            DropdownMenu(timing, onDismissRequest = { timing = false }) {
+            HoverIcon(Glyph.Moon, "Sleep timer", lit = sleep != null, litColour = Color.White, size = 36.dp, iconSize = 18.dp) { open = true }
+            DropdownMenu(open, onDismissRequest = { open = false }) {
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 300.dp)) { SleepChips(sleep) }
             }
         }
+        val left = when (val s = sleep) {
+            is Player.Sleep.At -> {
+                var ms by remember { mutableLongStateOf(0L) }
+                LaunchedEffect(s) { while (true) { ms = s.epochMs - System.currentTimeMillis(); delay(1_000) } }
+                Time.format(ms.coerceAtLeast(0))
+            }
+            Player.Sleep.EndOfSong -> "End of song"
+            null -> null
+        }
+        if (left != null) Text(
+            left, color = Color.White.copy(alpha = 0.7f), maxLines = 1,
+            style = Type.subhead.copy(fontFeatureSettings = "tnum"), modifier = Modifier.padding(start = 4.dp),
+        )
     }
-    (sleep as? Player.Sleep.At)?.let { at ->
-        var left by remember { mutableLongStateOf(0L) }
-        LaunchedEffect(at) { while (true) { left = at.epochMs - System.currentTimeMillis(); delay(1_000) } }
-        Text("Stopping in ${Time.format(left)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-    }
-    if (sleep == Player.Sleep.EndOfSong) {
-        Text("Stopping after this song", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+}
+
+/** The volume: a speaker that mutes, and a short line to drag or scroll. */
+@Composable
+private fun PlayerVolume() {
+    val volume by Player.volume.collectAsState()
+    var level by remember { mutableFloatStateOf(volume.toFloat()) }
+    LaunchedEffect(volume) { level = volume.toFloat() }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.volumeWheel()) {
+        HoverIcon(
+            when {
+                level <= 0.001f -> Glyph.VolumeOff
+                level < 0.5f -> Glyph.VolumeLow
+                else -> Glyph.VolumeHigh
+            },
+            if (level <= 0.001f) "Unmute" else "Mute", size = 34.dp, iconSize = 18.dp,
+        ) { Player.toggleMute() }
+        LineBar(
+            level, { level = it; Player.setVolume(it.toDouble()) }, Color.White, Color.White.copy(alpha = 0.2f),
+            Modifier.width(84.dp).padding(start = 4.dp),
+        )
     }
 }
 
 /**
- * The phone's seek bar: a rounded track that thickens while it's dragged,
- * the played part in the accent (or white, or a gradient, as chosen), a dot
- * riding it, and a band of light running along it until the length is known.
+ * The row at the foot of the cover: lyrics in a 56dp circle, a pill of
+ * joined toggles (shuffle, repeat and AutoPlay with the queue; the output
+ * device and Listen together with the lyrics) with the device playing under
+ * it, and the queue in a circle. A circle is filled while its panel shows.
+ */
+@Composable
+private fun PlayerControlRow(panel: PlayerPanel?, onPanel: (PlayerPanel?) -> Unit, onOpenTogether: (() -> Unit)?) {
+    val device by AudioDevices.selected.collectAsState()
+    val lyrics = panel == PlayerPanel.LYRICS
+    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        PlayerRoundToggle(PlayerIcons.Lyrics, if (lyrics) "Hide lyrics" else "Show lyrics", on = lyrics) {
+            onPanel(if (lyrics) null else PlayerPanel.LYRICS)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            AnimatedContent(
+                lyrics,
+                transitionSpec = { (fadeIn(tween(220, easing = Motion.Panel)) togetherWith fadeOut(tween(120))).using(androidx.compose.animation.SizeTransform(clip = false)) },
+                contentAlignment = Alignment.Center,
+                label = "player pill",
+            ) { l ->
+                PlayerPill {
+                    if (l) {
+                        PlayerDevicesButton()
+                        PlayerPillDivider()
+                        PlayerTogetherButton(onOpenTogether)
+                    } else {
+                        val shuffled by Player.shuffled.collectAsState()
+                        val repeat by Player.repeat.collectAsState()
+                        val playback by AppSettings.playback.collectAsState()
+                        PlayerPillButton(Glyph.Shuffle, if (shuffled) "Shuffle on" else "Shuffle", shuffled, Player::toggleShuffle)
+                        PlayerPillDivider()
+                        PlayerPillButton(
+                            if (repeat == Player.Repeat.ONE) Glyph.RepeatOne else Glyph.Repeat,
+                            when (repeat) { Player.Repeat.OFF -> "Repeat off"; Player.Repeat.ALL -> "Repeat all"; Player.Repeat.ONE -> "Repeat this song" },
+                            repeat != Player.Repeat.OFF, Player::cycleRepeat,
+                        )
+                        PlayerPillDivider()
+                        PlayerPillButton(Glyph.Infinity, if (playback.autoplay) "AutoPlay on" else "AutoPlay", playback.autoplay) {
+                            AppSettings.setAutoplay(!playback.autoplay)
+                        }
+                    }
+                }
+            }
+            Text(
+                device.ifBlank { "System default" }, color = Color.White.copy(alpha = 0.5f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = Type.subhead,
+                modifier = Modifier.padding(top = 6.dp).widthIn(max = 240.dp),
+            )
+        }
+        val queue = panel == PlayerPanel.QUEUE
+        PlayerRoundToggle(Glyph.Queue, if (queue) "Hide queue" else "Show queue", on = queue) {
+            onPanel(if (queue) null else PlayerPanel.QUEUE)
+        }
+    }
+}
+
+/** A 44dp round button, filled a soft white while [on]. */
+@Composable
+private fun PlayerRoundToggle(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val fill by animateColorAsState(
+        Color.White.copy(alpha = when { on && hovered -> 0.2f; on -> 0.15f; hovered -> 0.08f; else -> 0f }), tween(180), label = "round toggle",
+    )
+    Box(
+        Modifier.size(44.dp).pressGive(hover).clip(CircleShape).background(fill).hoverable(hover)
+            .clickable(interactionSource = hover, indication = FocusRing(CircleShape), role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = Color.White.copy(alpha = if (on || hovered) 1f else 0.72f), modifier = Modifier.size(20.dp)) }
+}
+
+/** Two or three buttons joined in one 44dp pill on a soft white, thin lines between them. */
+@Composable
+private fun PlayerPill(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    Row(
+        Modifier.height(44.dp).clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = 0.1f)),
+        verticalAlignment = Alignment.CenterVertically, content = content,
+    )
+}
+
+@Composable
+private fun PlayerPillDivider() {
+    Box(Modifier.width(1.dp).height(18.dp).background(Color.White.copy(alpha = 0.14f)))
+}
+
+/**
+ * A button in the pill. When [active] its whole part of the pill lights up, a soft white from
+ * divider to divider (the pill's own rounding curves the end ones); grey when not.
+ */
+@Composable
+private fun PlayerPillButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val wash by animateColorAsState(Color.White.copy(alpha = if (hovered) 0.08f else 0f), tween(150), label = "pill hover")
+    val lit by animateFloatAsState(if (active) 1f else 0f, tween(Timing.CONTROL, easing = Timing.EaseOut), label = "pill on")
+    Box(
+        Modifier.size(54.dp, 44.dp).background(wash).hoverable(hover)
+            .clickable(interactionSource = hover, indication = FocusRing(RoundedCornerShape(22.dp)), role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = lit }.background(Color.White.copy(alpha = 0.22f)))
+        Icon(icon, label, tint = Color.White.copy(alpha = if (active) 1f else if (hovered) 0.88f else 0.62f), modifier = Modifier.size(18.dp))
+    }
+}
+
+/** Where the sound goes: headphones, with the system's default and this computer's outputs in a menu read afresh each time. */
+@Composable
+private fun PlayerDevicesButton() {
+    val selected by AudioDevices.selected.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    var devices by remember { mutableStateOf(emptyList<AudioDevices.Device>()) }
+    val scope = rememberCoroutineScope()
+    Box {
+        PlayerPillButton(Glyph.Headphones, "Output device", selected.isNotBlank()) { open = true; scope.launch { devices = AudioDevices.read() } }
+        DropdownMenu(open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(min = 240.dp, max = 360.dp)) {
+            Text(
+                "Play on", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            val choices = listOf(AudioDevices.Device("", "")) + devices.filter { it.name.isNotBlank() }
+            choices.forEach { d ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(d.name.ifBlank { "System default" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            d.description.takeIf { it.isNotBlank() && it != d.name }?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    },
+                    leadingIcon = { if (d.name == selected) Icon(Glyph.Check, null) else Spacer(Modifier.size(24.dp)) },
+                    onClick = { open = false; AudioDevices.select(d.name) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Listen together: a person, lit while in a room. Its menu starts a room or
+ * goes to the page to join one; in a room, it says how it's going, copies the
+ * invite and leaves.
+ */
+@Composable
+private fun PlayerTogetherButton(onOpenTogether: (() -> Unit)?) {
+    val room by com.opentune.data.together.Together.room.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    Box {
+        PlayerPillButton(if (room != null) Glyph.People else Glyph.PersonAdd, "Listen together", room != null) { open = true }
+        DropdownMenu(open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(min = 240.dp, max = 320.dp)) {
+            val r = room
+            val grey = MaterialTheme.colorScheme.onSurfaceVariant
+            Text("Listen together", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp))
+            if (r == null) {
+                Text(
+                    "Friends hear what you play, in step.", style = MaterialTheme.typography.bodySmall, color = grey,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
+                )
+                val name = com.opentune.data.together.Together.savedName.ifBlank { com.opentune.data.account.AccountStore.account.value?.name.orEmpty() }
+                if (name.isNotBlank()) DropdownMenuItem(
+                    text = { Text("Start a room") }, leadingIcon = { Icon(Glyph.PersonAdd, null) },
+                    onClick = { open = false; com.opentune.data.together.Together.create(name); Notice.show("Room started") },
+                )
+                if (onOpenTogether != null) DropdownMenuItem(
+                    text = { Text(if (name.isBlank()) "Start or join a room" else "Join a friend's room") }, leadingIcon = { Icon(Glyph.People, null) },
+                    onClick = { open = false; onOpenTogether() },
+                )
+            } else {
+                val people = if (r.members.size == 1) "1 person" else "${r.members.size} people"
+                Text(
+                    "${if (r.hosting) "Hosting" else "Listening with ${r.hostName ?: "the host"}"} · $people · ${r.code.pretty}",
+                    style = MaterialTheme.typography.bodySmall, color = grey,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
+                )
+                DropdownMenuItem(
+                    text = { Text("Copy invite link") }, leadingIcon = { Icon(Glyph.Copy, null) },
+                    onClick = { open = false; copyText(r.code.link); Notice.show("Invite link copied") },
+                )
+                if (onOpenTogether != null) DropdownMenuItem(
+                    text = { Text("Open the room") }, leadingIcon = { Icon(Glyph.People, null) },
+                    onClick = { open = false; onOpenTogether() },
+                )
+                DropdownMenuItem(
+                    text = { Text(if (r.hosting) "End the room" else "Leave") }, leadingIcon = { Icon(Glyph.Close, null) },
+                    onClick = { open = false; com.opentune.data.together.Together.leave() },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The seek bar: a thin rounded track (as thick as Settings has it) that thickens under the
+ * pointer and more while it's dragged, the played part in the accent (or white, or a gradient,
+ * as chosen), a dot riding it only under the pointer, and a band of light running along it
+ * until the length is known.
  */
 @Composable
 private fun SeekBar(progress: Progress, modifier: Modifier = Modifier) {
     val look by AppSettings.ui.collectAsState()
     var dragging by remember { mutableStateOf<Float?>(null) }
-    val base = look.seekbarThickness.dp.dp
-    val thickness by animateDpAsState(if (dragging != null) base * 2 else base, label = "track")
-    val thumb by animateDpAsState(if (dragging != null) maxOf(9.dp, base + 5.dp) else maxOf(7.dp, base * 0.9f + 3.dp), label = "thumb")
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val base = look.seekbarThickness.dp.dp * 0.75f
+    val thickness by animateDpAsState(
+        when { dragging != null -> base * 2.2f; hovered -> base * 1.7f; else -> base }, tween(Timing.CONTROL, easing = Timing.EaseOut), label = "track",
+    )
+    val thumb by animateDpAsState(
+        when { dragging != null -> maxOf(8.dp, base + 5.dp); hovered -> maxOf(6.dp, base + 3.dp); else -> 0.dp }, tween(Timing.CONTROL, easing = Timing.EaseOut), label = "thumb",
+    )
     val scheme = MaterialTheme.colorScheme
     val active = if (look.seekbarColor == SeekbarColor.PLAIN) scheme.onSurface else scheme.primary
     val end = if (look.seekbarColor == SeekbarColor.GRADIENT) scheme.tertiary else active
@@ -501,7 +887,7 @@ private fun SeekBar(progress: Progress, modifier: Modifier = Modifier) {
     val sheen = scheme.onSurface.copy(alpha = 0.55f)
     val shown by animateFloatAsState(progress.fraction(), tween(260, easing = LinearEasing), label = "seekAlong")
     Canvas(
-        modifier.fillMaxWidth().height(maxOf(36.dp, base * 6f))
+        modifier.fillMaxWidth().height(maxOf(28.dp, base * 6f)).hoverable(hover)
             .pointerInput(progress.durationMs) {
                 detectTapGestures { at -> if (progress.durationMs > 0) Player.seekTo(((at.x / size.width).coerceIn(0f, 1f) * progress.durationMs).toLong()) }
             }
@@ -530,7 +916,7 @@ private fun SeekBar(progress: Progress, modifier: Modifier = Modifier) {
         }
         val x = (size.width * f).coerceAtLeast(h / 2)
         drawLine(Brush.horizontalGradient(listOf(active, end), endX = size.width), Offset(h / 2, y), Offset(x, y), strokeWidth = h, cap = StrokeCap.Round)
-        drawCircle(lerp(active, end, f), thumb.toPx(), Offset(x, y))
+        if (thumb > 0.5.dp) drawCircle(lerp(active, end, f), thumb.toPx(), Offset(x, y))
     }
 }
 
@@ -538,7 +924,7 @@ private fun SeekBar(progress: Progress, modifier: Modifier = Modifier) {
 @Composable
 private fun LineBar(value: Float, onChange: (Float) -> Unit, active: Color, track: Color, modifier: Modifier = Modifier) {
     var held by remember { mutableStateOf(false) }
-    val thickness by animateDpAsState(if (held) 8.dp else 5.dp, label = "lineBar")
+    val thickness by animateDpAsState(if (held) 6.dp else 4.dp, tween(Timing.CONTROL), label = "lineBar")
     Canvas(
         modifier.height(32.dp)
             .pointerInput(Unit) { detectTapGestures { onChange((it.x / size.width).coerceIn(0f, 1f)) } }
@@ -573,10 +959,11 @@ private fun HeartButton(liked: Boolean, onClick: () -> Unit) {
         burst.animateTo(1f, tween(720, easing = LinearEasing))
     }
     val colors = listOf(Color(0xFFFF4D6D), Color(0xFFFF8FA3), Color(0xFFFFC2D1), MaterialTheme.colorScheme.primary)
-    Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(ROUND_BUTTON), contentAlignment = Alignment.Center) {
         Box(
-            Modifier.size(46.dp).graphicsLayer { scaleX = scale; scaleY = scale }
-                .clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            Modifier.size(ROUND_BUTTON).graphicsLayer { scaleX = scale; scaleY = scale }
+                .clip(CircleShape).background(roundFill(interactions))
+                .hoverable(interactions)
                 .clickable(interactionSource = interactions, indication = FocusRing(CircleShape)) {
                     if (!liked && !still) bursts++
                     onClick()
@@ -584,14 +971,24 @@ private fun HeartButton(liked: Boolean, onClick: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                if (liked) Glyph.HeartFilled else Glyph.Heart,
                 if (liked) "Remove from Liked" else "Like",
-                Modifier.size(24.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+                Modifier.size(20.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
                 tint = if (liked) Color(0xFFFF4D6D) else LocalContentColor.current,
             )
         }
         if (burst.value < 1f) LikeBurst(burst.value, bursts, colors, Modifier.requiredSize(150.dp))
     }
+}
+
+/** The heart's and More's size beside the title: the web's soft round buttons, a little larger for a pointer. */
+private val ROUND_BUTTON = 38.dp
+
+/** The web's on-dark fill for those buttons: a faint white, brighter under the pointer. */
+@Composable
+private fun roundFill(source: MutableInteractionSource): Color {
+    val hovered by source.collectIsHoveredAsState()
+    return animateColorAsState(Color.White.copy(alpha = if (hovered) 0.18f else 0.10f), tween(150), label = "round fill").value
 }
 
 /** Small hearts and sparks flying out from the middle at [t] (0 to 1), a little different each [seed]. */
@@ -616,18 +1013,56 @@ private fun LikeBurst(t: Float, seed: Int, colors: List<Color>, modifier: Modifi
 private fun MoreButton(song: Song) {
     var open by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
+    val press = remember { MutableInteractionSource() }
     Box {
         Box(
-            Modifier.size(46.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { open = true },
+            Modifier.size(ROUND_BUTTON).pressGive(press, to = 0.94f).clip(CircleShape).background(roundFill(press)).hoverable(press)
+                .clickable(interactionSource = press, indication = FocusRing(CircleShape)) { open = true },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.MoreHoriz, "More", Modifier.size(26.dp)) }
+        ) { Icon(Glyph.More, "More", Modifier.size(22.dp)) }
+        // The same actions as a song's right-click menu, as on the web player.
+        val actions = songActions(song) { adding = true }
         DropdownMenu(open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text("Add to playlist") },
-                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
-                onClick = { open = false; adding = true },
-            )
+            actions.forEach { a ->
+                DropdownMenuItem(text = { Text(a.label) }, leadingIcon = { Icon(a.icon, null) }, onClick = { open = false; a.run() })
+            }
         }
         AddToPlaylistMenu(song, adding) { adding = false }
+    }
+}
+
+/**
+ * Previous, play or pause, and next as clear white glyphs: no shape behind them and nothing
+ * that turns or morphs (the phone's "Player buttons" styles drew their moving shapes poorly
+ * here, with blocks cut out of them). A press gives a little, play and pause cross-fade, and
+ * a thin ring turns round play while the song loads.
+ */
+@Composable
+private fun PlayerPlainControls(playing: Boolean, loading: Boolean, hasNext: Boolean, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        PlayerPlainButton(Glyph.Rewind, "Previous", 34.dp, quiet = true, onClick = Player::previous)
+        Box(contentAlignment = Alignment.Center) {
+            PlayerPlainButton(if (playing) Glyph.Pause else Glyph.Play, if (playing) "Pause" else "Play", 50.dp, onClick = Player::toggle)
+            if (loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(62.dp), color = Color.White.copy(alpha = 0.6f), strokeWidth = 2.dp)
+        }
+        PlayerPlainButton(Glyph.FastForward, "Next", 34.dp, enabled = hasNext, quiet = true, onClick = Player::next)
+    }
+}
+
+@Composable
+private fun PlayerPlainButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, size: androidx.compose.ui.unit.Dp, enabled: Boolean = true, quiet: Boolean = false, onClick: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Box(
+        Modifier.size(size + 16.dp).pressGive(hover, enabled, to = 0.86f).hoverable(hover)
+            .clickable(interactionSource = hover, indication = FocusRing(CircleShape), enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.animation.Crossfade(icon, animationSpec = androidx.compose.animation.core.tween(160), label = "plain button") { shown ->
+            Icon(
+                shown, label, modifier = Modifier.size(size),
+                tint = Color.White.copy(alpha = when { !enabled -> 0.35f; hovered -> 1f; quiet -> 0.82f; else -> 0.96f }),
+            )
+        }
     }
 }

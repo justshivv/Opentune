@@ -1,5 +1,7 @@
 package com.opentune.ui.recognize
 
+import com.opentune.ui.theme.AppShapes
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -43,12 +45,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import com.opentune.ui.theme.Icon
@@ -82,10 +78,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.opentune.data.MusicRepository
-import com.opentune.data.model.SearchFilter
-import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
+import com.opentune.lyrics.FloatingLyrics
 import com.opentune.data.recognize.Recognized
 import com.opentune.data.recognize.Recognizer
 import com.opentune.ui.components.Artwork
@@ -98,6 +92,9 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 /**
  * Finding out what's playing nearby. A round button with the OpenTune mark
@@ -127,8 +124,21 @@ fun RecognizeScreen(contentPadding: PaddingValues, onPlay: (Song) -> Unit, onBac
         }
     }
     LaunchedEffect(state) { if (state is Recognizer.State.Found) haptics.pattern(Haptics.Pattern.DONE) }
-    // Opened from the widget or the Quick Settings tile: listening starts straight away.
-    LaunchedEffect(listenAtOnce) { if (listenAtOnce) listen() }
+    // Opened from the widget or the Quick Settings tile: listening starts straight away; from
+    // the card over other apps' Open, the song it found is already up.
+    LaunchedEffect(listenAtOnce) { if (listenAtOnce && !com.opentune.widget.RecognizeLaunch.takeShowFound()) listen() }
+    // The tile, widget and shortcut can listen without leaving the app on screen once NepTune
+    // may display over other apps; until then, a line offering it. Checked again on coming back
+    // from Android's settings, and the widget's tap follows.
+    val ui by com.opentune.data.settings.AppSettings.ui.collectAsState()
+    var overlayAllowed by remember { mutableStateOf(com.opentune.widget.RecognizeOverlay.allowed(context)) }
+    var hintGone by remember { mutableStateOf(com.opentune.widget.RecognizeOverlay.hintDismissed(context)) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        overlayAllowed = com.opentune.widget.RecognizeOverlay.allowed(context)
+        com.opentune.widget.RecognizeWidget.refresh(context)
+        onPauseOrDispose { }
+    }
+    val offerOverlay = ui.recognizeOverApps && !overlayAllowed && !hintGone
     DisposableEffect(Unit) { onDispose { Recognizer.cancel() } }
     // The song found, held while its card animates away after the next listen starts.
     var lastFound by remember { mutableStateOf<Recognized?>(null) }
@@ -138,8 +148,7 @@ fun RecognizeScreen(contentPadding: PaddingValues, onPlay: (Song) -> Unit, onBac
         if (finding != null) return
         finding = song.title
         scope.launch {
-            val found = runCatching { MusicRepository.search("${song.title} ${song.artist}", SearchFilter.SONGS) }.getOrNull()
-                ?.firstNotNullOfOrNull { (it as? SearchResult.Track)?.song ?: (it as? SearchResult.TopTrack)?.song }
+            val found = Recognizer.match(song)
             finding = null
             if (found != null) onPlay(found)
         }
@@ -148,8 +157,16 @@ fun RecognizeScreen(contentPadding: PaddingValues, onPlay: (Song) -> Unit, onBac
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding) {
         item(key = "top") {
             Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                IconButton(onClick = onBack) { Icon(ImageVector.vectorResource(AppIcons.ArrowBack), "Back") }
                 Text("What's this song?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (offerOverlay) {
+            item(key = "overlayHint") {
+                OverlayHint(
+                    onAllow = { runCatching { context.startActivity(FloatingLyrics.permissionIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } },
+                    onDismiss = { com.opentune.widget.RecognizeOverlay.dismissHint(context); hintGone = true },
+                )
             }
         }
         item(key = "stage") {
@@ -180,7 +197,7 @@ fun RecognizeScreen(contentPadding: PaddingValues, onPlay: (Song) -> Unit, onBac
                                     listening -> "Listening…"
                                     stage == Stage.MISSED -> "Couldn't name that one"
                                     stage == Stage.FAILED -> (state as? Recognizer.State.Failed)?.reason ?: "Something went wrong"
-                                    denied -> "OpenTune needs the microphone to listen"
+                                    denied -> "NepTune needs the microphone to listen"
                                     else -> "Tap to find the song playing near you"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
@@ -189,7 +206,7 @@ fun RecognizeScreen(contentPadding: PaddingValues, onPlay: (Song) -> Unit, onBac
                             )
                             if (stage == Stage.MISSED || stage == Stage.FAILED) {
                                 TextButton(onClick = { listen() }, modifier = Modifier.padding(top = 6.dp)) {
-                                    Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                                    Icon(ImageVector.vectorResource(AppIcons.Refresh), null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text("Try again")
                                 }
@@ -218,15 +235,44 @@ fun RecognizeScreen(contentPadding: PaddingValues, onPlay: (Song) -> Unit, onBac
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Artwork(song.coverUrl, Modifier.size(52.dp), RoundedCornerShape(12.dp))
+                    Artwork(song.coverUrl, Modifier.size(52.dp), AppShapes.small)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(song.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(song.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { Recognizer.forget(song) }) { Icon(Icons.Rounded.Close, "Remove", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    IconButton(onClick = { Recognizer.forget(song) }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Remove", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
+        }
+    }
+}
+
+/**
+ * One line offering "Display over other apps", so the tile, widget and shortcut can listen
+ * without leaving the app on screen (a video app there pauses when NepTune opens over it).
+ */
+@Composable
+private fun OverlayHint(onAllow: () -> Unit, onDismiss: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f), AppShapes.medium)
+            .padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(ImageVector.vectorResource(AppIcons.Mic), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "Allow “Display over other apps” to listen without leaving the app you're in",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onAllow) { Text("Allow") }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(36.dp)) {
+            Icon(ImageVector.vectorResource(AppIcons.Close), "Not now", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
         }
     }
 }
@@ -262,8 +308,8 @@ private fun FoundCard(song: Recognized, finding: Boolean, onPlay: () -> Unit, on
                     scaleY = s
                     rotationZ = -6f * (1f - rise.value)
                 }
-                .shadow(24.dp, RoundedCornerShape(28.dp)),
-            RoundedCornerShape(28.dp),
+                .shadow(24.dp, AppShapes.extraLarge),
+            AppShapes.extraLarge,
         )
     }
     Spacer(Modifier.height(20.dp))
@@ -278,12 +324,12 @@ private fun FoundCard(song: Recognized, finding: Boolean, onPlay: () -> Unit, on
     Spacer(Modifier.height(16.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(onClick = onPlay, enabled = !finding) {
-            Icon(Icons.Rounded.PlayArrow, null)
+            Icon(ImageVector.vectorResource(AppIcons.PlayArrow), null)
             Spacer(Modifier.width(6.dp))
             Text(if (finding) "Finding it…" else "Play")
         }
         FilledTonalButton(onClick = onAgain) {
-            Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+            Icon(ImageVector.vectorResource(AppIcons.Refresh), null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text("Listen again")
         }
@@ -292,7 +338,7 @@ private fun FoundCard(song: Recognized, finding: Boolean, onPlay: () -> Unit, on
         TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }) {
             Text("Open in Shazam")
             Spacer(Modifier.width(6.dp))
-            Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(16.dp))
+            Icon(ImageVector.vectorResource(AppIcons.OpenInNew), null, Modifier.size(16.dp))
         }
     }
 }
@@ -303,19 +349,29 @@ private fun FoundCard(song: Recognized, finding: Boolean, onPlay: () -> Unit, on
  * slowly; at rest it breathes.
  */
 @Composable
-private fun ListenOrb(listening: Boolean, level: () -> Float, modifier: Modifier, onClick: () -> Unit) {
+internal fun ListenOrb(listening: Boolean, level: () -> Float, modifier: Modifier, still: Boolean = false, onClick: () -> Unit) {
     val mark = remember { markPath() }
     val (a, b) = songAccents()
-    val clock = rememberInfiniteTransition(label = "orb")
-    val t by clock.animateFloat(0f, 1f, infiniteRepeatable(tween(12_000, easing = LinearEasing), RepeatMode.Restart), label = "turn")
-    val ring by clock.animateFloat(0f, 1f, infiniteRepeatable(tween(2_200, easing = LinearEasing), RepeatMode.Restart), label = "ring")
-    val breathe by clock.animateFloat(0f, 1f, infiniteRepeatable(tween(2_600), RepeatMode.Reverse), label = "breathe")
-    val on = remember { Animatable(0f) }
-    LaunchedEffect(listening) { on.animateTo(if (listening) 1f else 0f, spring(dampingRatio = 0.7f, stiffness = 120f)) }
+    // With motion reduced it holds still: no turning colours, spreading rings or breathing,
+    // and its edge doesn't ripple with the sound.
+    var t = 0f
+    var ring = 0f
+    var breathe = 0f
+    if (!still) {
+        val clock = rememberInfiniteTransition(label = "orb")
+        t = clock.animateFloat(0f, 1f, infiniteRepeatable(tween(12_000, easing = LinearEasing), RepeatMode.Restart), label = "turn").value
+        ring = clock.animateFloat(0f, 1f, infiniteRepeatable(tween(2_200, easing = LinearEasing), RepeatMode.Restart), label = "ring").value
+        breathe = clock.animateFloat(0f, 1f, infiniteRepeatable(tween(2_600), RepeatMode.Reverse), label = "breathe").value
+    }
+    val on = remember { Animatable(if (still && listening) 1f else 0f) }
+    LaunchedEffect(listening, still) {
+        val to = if (listening) 1f else 0f
+        if (still) on.snapTo(to) else on.animateTo(to, spring(dampingRatio = 0.7f, stiffness = 120f))
+    }
     // The level, eased so the edge moves smoothly rather than jumping each read.
     val loud = remember { Animatable(0f) }
-    LaunchedEffect(listening) {
-        while (listening) {
+    LaunchedEffect(listening, still) {
+        while (listening && !still) {
             loud.animateTo(level(), tween(120, easing = LinearEasing))
         }
         loud.animateTo(0f, tween(400))
@@ -335,7 +391,7 @@ private fun ListenOrb(listening: Boolean, level: () -> Float, modifier: Modifier
             c,
         )
         // Rings that spread out and fade, three at a time.
-        if (o > 0.01f) {
+        if (o > 0.01f && !still) {
             for (k in 0 until 3) {
                 val p = (ring + k / 3f) % 1f
                 val r = base * (1.05f + 0.85f * p) * (1f + 0.15f * l)
@@ -348,7 +404,7 @@ private fun ListenOrb(listening: Boolean, level: () -> Float, modifier: Modifier
         val angle0 = 2f * PI.toFloat() * t
         for (i in 0..points) {
             val th = 2f * PI.toFloat() * i / points
-            val wobble = o * (0.035f + 0.11f * l) * (
+            val wobble = if (still) 0f else o * (0.035f + 0.11f * l) * (
                 sin(5 * th + angle0 * 3) * 0.6f + sin(3 * th - angle0 * 2) * 0.4f + cos(7 * th + angle0 * 5) * 0.25f
             )
             val r = base * (1f + wobble)

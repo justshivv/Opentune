@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { config } from '@/config';
 import { useExtension } from './useExtension';
+import { isDesktop } from '@/desktop/desktop';
 
 /** Where a published zip is served: the site's downloads folder, its name escaped (it has spaces and brackets). */
 export function downloadUrl(name: string): string {
@@ -49,6 +50,8 @@ export function usePublishedExtension(): PublishedExtension | null {
     useQuery({
       queryKey: ['extension', 'published'],
       queryFn: fetchPublished,
+      // The desktop app has no extension to update.
+      enabled: !isDesktop,
       staleTime: 60_000,
       refetchInterval: 5 * 60_000,
       refetchOnWindowFocus: true,

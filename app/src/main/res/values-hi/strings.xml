@@ -1,7 +1,7 @@
 <resources>
     <string name="widget_description">चल रहे गाने को चलाएँ, छोड़ें या पसंद करें</string>
     <string name="widget_nothing_playing">कुछ नहीं चल रहा</string>
-    <string name="widget_open">OpenTune खोलने के लिए टैप करें</string>
+    <string name="widget_open">NepTune खोलने के लिए टैप करें</string>
     <string name="widget_like">पसंद करें</string>
     <string name="widget_unlike">पसंदीदा गानों से हटाएँ</string>
     <string name="widget_previous">पिछला</string>
@@ -12,4 +12,30 @@
     <string name="recognize_widget_description">एक टैप में आसपास बज रहे गाने को पहचानें और अपनी लाइब्रेरी में जोड़ें</string>
     <string name="widget_album_art_label">एल्बम कलाकृति</string>
     <string name="widget_studio_label">स्टूडियो कंट्रोल</string>
+    <string name="widget_tv_label">रेट्रो टीवी</string>
+    <string name="widget_tv_description">छोटे से टीवी पर गाने का कवर, पिछला, चलाएँ और अगला के साथ</string>
+    <string name="widget_frost_label">फ़्रॉस्ट</string>
+    <string name="widget_frost_description">कवर के रंगों में धुंधला कांच, समय और कंट्रोल के साथ</string>
+    <string name="widget_nightstand_label">सिरहाना</string>
+    <string name="widget_nightstand_description">बड़ा कवर, उसके रंग के पैनल पर समय और कंट्रोल के साथ</string>
+    <string name="widget_marquee_label">मार्की</string>
+    <string name="widget_marquee_description">LED बोर्ड पर गाना, कवर वाला रिकॉर्ड और समय</string>
+    <string name="widget_cassette_label">कैसेट</string>
+    <string name="widget_cassette_description">कैसेट के लेबल पर गाना, आगे आने वाले गानों के साथ</string>
+    <string name="widget_pocket_label">पॉकेट प्लेयर</string>
+    <string name="widget_pocket_description">स्क्रीन और गोल कंट्रोल पैड वाला छोटा प्लेयर</string>
+    <string name="widget_hub_label">म्यूज़िक हब</string>
+    <string name="widget_hub_description">हाल में चलाए गए, लाइब्रेरी और रेडियो, चल रहे गाने के साथ</string>
+    <string name="widget_hub_home">होम</string>
+    <string name="widget_hub_library">लाइब्रेरी</string>
+    <string name="widget_hub_radio">रेडियो</string>
+    <string name="widget_hub_recent">हाल में चलाए गए</string>
+    <string name="widget_hub_liked">पसंद किए गए गाने</string>
+    <string name="widget_hub_for_you">आपके लिए रेडियो</string>
+    <string name="widget_hub_shuffle_liked">पसंद किए गाने शफ़ल करें</string>
+    <string name="widget_hub_shuffle_liked_hint">आपके सभी पसंद किए गाने, किसी भी क्रम में</string>
+    <string name="widget_hub_artist_radio">%1$s रेडियो</string>
+    <string name="widget_hub_radio_from">%1$s से शुरू</string>
+    <string name="widget_hub_empty_home">आपके चलाए गाने यहाँ दिखेंगे</string>
+    <string name="widget_hub_empty_library">आपके पसंद किए गाने यहाँ दिखेंगे</string>
 </resources>

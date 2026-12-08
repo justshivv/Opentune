@@ -9,11 +9,15 @@ struct OpenTuneApp: App {
     init() {
         let library = Library()
         _library = StateObject(wrappedValue: library)
-        _player = StateObject(wrappedValue: Player(library: library))
+        let player = Player(library: library)
+        _player = StateObject(wrappedValue: player)
+        if ProcessInfo.processInfo.arguments.contains("-uiTestDemo") { player.showDemo() }
         Task {
             let lang = Locale.current.language.languageCode?.identifier ?? "en"
             let region = Locale.current.region?.identifier ?? "US"
             await Innertube.shared.setLocale(language: lang, region: region)
+            // Nothing is loaded until the first song: the player script and BotGuard are fetched then.
+            await Innertube.shared.setSolver(BrowserSolver())
         }
     }
 
@@ -23,7 +27,6 @@ struct OpenTuneApp: App {
                 .modifier(AppReadability())
                 .environmentObject(library)
                 .environmentObject(player)
-                .preferredColorScheme(.dark)
                 .tint(Theme.accent)
         }
     }

@@ -132,6 +132,7 @@ object Cast {
     /** Called when the device drops the connection on its own. */
     internal fun lost(receiver: Receiver) {
         if (_session.value?.receiver !== receiver) return
+        Log.w(TAG, "lost the connection to ${receiver.name}")
         _messages.tryEmit(com.opentune.i18n.Tr.f("Lost the connection to {0}", receiver.name))
         disconnect()
     }
@@ -172,6 +173,11 @@ object Cast {
         if (com.opentune.data.audiobooks.Audiobooks.isChapter(id)) {
             return@withContext media(com.opentune.data.audiobooks.Audiobooks.urlOf(id), "audio/mpeg")
         }
+        if (com.opentune.data.podcasts.PodcastFeeds.isFeedEpisode(id)) {
+            return@withContext media(com.opentune.data.podcasts.PodcastFeeds.urlOf(id), "audio/mpeg")
+        }
+        // Telegram songs stream through TDLib on the phone, which a cast device can't reach.
+        if (com.opentune.data.telegram.Telegram.isTelegram(id)) return@withContext null
         if (LocalMusic.isLocal(id)) {
             val uri = trackUri(id)
             val type = context.contentResolver.getType(uri) ?: "audio/mpeg"
@@ -202,7 +208,7 @@ object Cast {
     /** Looks up [item]'s stream ahead of time, when it's a YouTube song, so casting it starts at once. */
     suspend fun warm(item: MediaItem) = withContext(Dispatchers.IO) {
         val id = item.mediaId
-        if (Radio.isRadio(id) || LocalMusic.isLocal(id) || Subsonic.isSubsonic(id) || Downloads.fileFor(id) != null) return@withContext
+        if (Radio.isRadio(id) || LocalMusic.isLocal(id) || Subsonic.isSubsonic(id) || com.opentune.data.telegram.Telegram.isTelegram(id) || Downloads.fileFor(id) != null) return@withContext
         runCatching { youtube(id, fresh = false) }
         Unit
     }

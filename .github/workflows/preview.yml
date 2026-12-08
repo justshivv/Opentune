@@ -12,11 +12,20 @@ concurrency:
   group: preview-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  tdlib:
+    uses: ./.github/workflows/tdlib.yml
+
   apk:
+    needs: tdlib
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # TDLib, built from pinned sources and cached (tdlib.yml); the phone APK won't build without it.
+      - uses: actions/download-artifact@v4
+        with:
+          name: tdlib-android
+          path: third_party/tdlib/out
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -43,7 +52,7 @@ jobs:
           OPENTUNE_KEYSTORE_PASSWORD: ${{ secrets.OPENTUNE_KEYSTORE_PASSWORD }}
           OPENTUNE_KEY_ALIAS: ${{ secrets.OPENTUNE_KEY_ALIAS }}
           OPENTUNE_KEY_PASSWORD: ${{ secrets.OPENTUNE_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon assembleRelease
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true" assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: OpenTune-preview-signed

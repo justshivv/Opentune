@@ -25,6 +25,9 @@ jobs:
           package_json_file: web/package.json
       - run: pnpm install --frozen-lockfile
         working-directory: web
+        env:
+          # The desktop app's Electron binary isn't needed here.
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: pnpm typecheck && pnpm test
         working-directory: web
       - run: pnpm --filter @opentune/extension icons && pnpm build:site

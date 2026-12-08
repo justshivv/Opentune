@@ -1,5 +1,7 @@
 package com.opentune.ui.player
 
+import com.opentune.ui.theme.AppShapes
+
 import androidx.compose.animation.togetherWith
 
 import androidx.compose.foundation.layout.widthIn
@@ -10,14 +12,10 @@ import androidx.compose.ui.draw.shadow
 
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -60,13 +58,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.FormatQuote
-import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AssistChip
@@ -92,6 +83,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.opentune.data.lyrics.LyricGap
 import com.opentune.data.lyrics.LyricLine
 import com.opentune.data.lyrics.LyricWord
@@ -120,6 +112,15 @@ import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.LyricsAlign
 import kotlin.math.abs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.AppIcons
 
 @Composable
 fun LyricsView(
@@ -139,6 +140,12 @@ fun LyricsView(
     seeks: () -> Long = { 0L },
     /** Follow the player's existing focus timer and touch-to-reveal controls. */
     controlsVisible: Boolean = true,
+    /** For a lyric video: the Canvas or animated cover the player found, and the song's lyrics offset. */
+    shareCanvas: String? = null,
+    shareMotion: com.opentune.data.covers.AppleMotionArt.Motion? = null,
+    shareOffsetMs: Long = 0,
+    /** Told whether a swipe down on the lines is the player's, and where they are (see [LyricsReach]). */
+    reach: LyricsReach? = null,
 ) {
     // The song and its lines as they were when sharing began, so a song
     // change while the sheet is open can't mix one song's words with another's.
@@ -150,7 +157,14 @@ fun LyricsView(
     val selection = remember(syncedLines) { androidx.compose.runtime.mutableStateListOf<Int>() }
     // The picked lines handed to the card sheet, frozen when Share was pressed.
     var sharingPicked by remember { mutableStateOf<Pair<com.opentune.data.model.Song, List<String>>?>(null) }
-    Box(modifier) {
+    // The same lines with their timing, for a lyric video; null for plain lyrics.
+    var sharingTimed by remember { mutableStateOf<List<com.opentune.data.lyrics.LyricLine>?>(null) }
+    // The translate-and-romanize sheet, opened from the page's translate button.
+    var textSheet by remember { mutableStateOf(false) }
+    // Settings › Keep the screen on for lyrics is held by the player, which knows when the
+    // lyrics are the page in view: this view stays built, out of sight, behind the cover.
+    if (reach != null) DisposableEffect(reach) { onDispose { reach.bounds = null } }
+    Box(modifier.then(if (reach != null) Modifier.onGloballyPositioned { reach.bounds = it.boundsInRoot() } else Modifier)) {
         when (state) {
             is LyricsState.Loading -> Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 SettingUpBadge()
@@ -159,7 +173,7 @@ fun LyricsView(
                 }
             }
             is LyricsState.NotFound -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                MessageState(Icons.Rounded.Lyrics, "No lyrics for this one", message = "None of your lyrics sources has this track yet. You can change them in Settings › Lyrics sources.")
+                MessageState(ImageVector.vectorResource(AppIcons.Lyrics), "No lyrics for this one", message = "None of your lyrics sources has this track yet. You can change them in Settings › Lyrics sources.")
             }
             is LyricsState.Found -> when (val lyrics = state.lyrics) {
                 is Lyrics.Synced ->
@@ -168,14 +182,17 @@ fun LyricsView(
                         selection = selection.takeIf { shareSong != null },
                         onShareSelection = shareSong?.let { song ->
                             {
-                                val picked = selection.sorted().mapNotNull { lyrics.lines.getOrNull(it)?.text?.trim()?.takeIf(String::isNotEmpty) }
+                                val pickedLines = selection.sorted().mapNotNull { lyrics.lines.getOrNull(it)?.takeIf { l -> l.text.isNotBlank() } }
+                                val picked = pickedLines.map { it.text.trim() }
+                                sharingTimed = pickedLines
                                 if (picked.isNotEmpty()) sharingPicked = song to picked
                                 selection.clear()
                             }
                         },
+                        reach = reach,
                     )
-                    else PlainLyrics(lyrics.lines.joinToString("\n") { it.text }, lyrics.source, note = null)
-                is Lyrics.Plain -> PlainLyrics(lyrics.text, lyrics.source)
+                    else PlainLyrics(lyrics.lines.joinToString("\n") { it.text }, lyrics.source, note = null, reach = reach)
+                is Lyrics.Plain -> PlainLyrics(lyrics.text, lyrics.source, reach = reach)
             }
         }
         val found = (state as? LyricsState.Found)?.lyrics
@@ -190,13 +207,12 @@ fun LyricsView(
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // Turn romanized lines (Latin letters under another script) on or off from the page.
-                    if (found is Lyrics.Synced && Romanizer.available) {
-                        val romanizeOn = AppSettings.lyrics.collectAsState().value.romanize
-                        LyricActionButton(Icons.Rounded.Translate, if (romanizeOn) "Turn off romanization" else "Show romanized lyrics", active = romanizeOn) {
-                            haptics.tick()
-                            AppSettings.updateLyrics { it.copy(romanize = !it.romanize) }
-                        }
+                    // One sheet for the words themselves: romanized lines under another
+                    // script, and a translation under every line.
+                    val lyricsSettings = AppSettings.lyrics.collectAsState().value
+                    LyricActionButton(ImageVector.vectorResource(AppIcons.Translate), "Translate or romanize lyrics", active = lyricsSettings.romanize || lyricsSettings.translateTo.isNotBlank()) {
+                        haptics.tick()
+                        textSheet = true
                     }
                     if (shareSong != null) {
                         // Lines with words in them (synced lyrics carry empty ones for the gaps), with
@@ -208,7 +224,7 @@ fun LyricsView(
                             }
                         }
                         val lines = remember(timed) { timed.map { it.first } }
-                        LyricActionButton(Icons.Rounded.FormatQuote, "Share lyrics") {
+                        LyricActionButton(ImageVector.vectorResource(AppIcons.FormatQuote), "Share lyrics") {
                             haptics.tick()
                             val now = position()
                             if (found is Lyrics.Synced && synced) {
@@ -217,6 +233,7 @@ fun LyricsView(
                                 selection.add(found.lines.indexOfLast { it.startMs <= now }.coerceAtLeast(0))
                             } else {
                                 shareStartAt = if (found is Lyrics.Synced) timed.indexOfLast { it.second <= now } else -1
+                                sharingTimed = (found as? Lyrics.Synced)?.lines?.filter { it.text.isNotBlank() }?.takeIf { synced }
                                 sharing = shareSong to lines
                             }
                         }
@@ -225,9 +242,24 @@ fun LyricsView(
             }
         }
         // The action row may hide while the sheet is open; keep the sheet independent.
-        sharing?.let { (song, shared) -> com.opentune.ui.share.LyricCardSheet(song, shared, startAt = shareStartAt, onDismiss = { sharing = null }) }
+        sharing?.let { (song, shared) ->
+            com.opentune.ui.share.LyricCardSheet(
+                song, shared, startAt = shareStartAt, onDismiss = { sharing = null },
+                timed = sharingTimed, offsetMs = shareOffsetMs, canvasUrl = shareCanvas, motion = shareMotion,
+            )
+        }
         sharingPicked?.let { (song, picked) ->
-            com.opentune.ui.share.LyricCardSheet(song, picked, startAt = 0, onDismiss = { sharingPicked = null }, pickable = false)
+            com.opentune.ui.share.LyricCardSheet(
+                song, picked, startAt = 0, onDismiss = { sharingPicked = null }, pickable = false,
+                timed = sharingTimed, offsetMs = shareOffsetMs, canvasUrl = shareCanvas, motion = shareMotion,
+            )
+        }
+        if (textSheet && found != null) {
+            val sheetLines = when (found) {
+                is Lyrics.Synced -> found.lines.map { it.text }
+                is Lyrics.Plain -> found.text.lines()
+            }
+            LyricsTextSheet(sheetLines, synced = found is Lyrics.Synced, onDismiss = { textSheet = false })
         }
     }
 }
@@ -240,7 +272,7 @@ fun LyricsView(
 @Composable
 internal fun SelectionBar(count: Int, onCancel: () -> Unit, onShare: () -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val pill = RoundedCornerShape(32.dp)
+    val pill = AppShapes.extraLarge
     val ready = count > 0
     val shareFill by androidx.compose.animation.animateColorAsState(
         if (ready) scheme.primary else Color.White.copy(alpha = 0.12f), tween(220), label = "shareFill",
@@ -263,7 +295,7 @@ internal fun SelectionBar(count: Int, onCancel: () -> Unit, onShare: () -> Unit,
         Box(
             Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f)).clickable(onClick = onCancel),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.Close, com.opentune.ui.theme.tr("Cancel"), tint = Color.White, modifier = Modifier.size(22.dp)) }
+        ) { Icon(ImageVector.vectorResource(AppIcons.Close), com.opentune.ui.theme.tr("Cancel"), tint = Color.White, modifier = Modifier.size(22.dp)) }
         androidx.compose.animation.AnimatedContent(
             targetState = count,
             transitionSpec = {
@@ -287,12 +319,12 @@ internal fun SelectionBar(count: Int, onCancel: () -> Unit, onShare: () -> Unit,
             }
         }
         Row(
-            Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(shareFill)
+            Modifier.height(48.dp).clip(CircleShape).background(shareFill)
                 .clickable(enabled = ready, onClick = onShare).padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Rounded.IosShare, null, tint = shareInk, modifier = Modifier.size(20.dp))
+            Icon(ImageVector.vectorResource(AppIcons.IosShare), null, tint = shareInk, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             Text(com.opentune.ui.theme.tr("Share"), color = shareInk, style = MaterialTheme.typography.titleSmall,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
@@ -314,8 +346,15 @@ private fun LyricActionButton(icon: ImageVector, description: String, active: Bo
 }
 
 @Composable
-private fun PlainLyrics(text: String, source: String, note: String? = "These lyrics aren't synced to the music.") {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 24.dp)) {
+private fun PlainLyrics(text: String, source: String, note: String? = "These lyrics aren't synced to the music.", reach: LyricsReach? = null) {
+    val scroll = rememberScrollState()
+    // Nothing to follow here: a swipe down is the player's once the words are back at their top.
+    if (reach != null) DisposableEffect(reach, scroll) {
+        reach.swipeDownIsPlayers = { !scroll.canScrollBackward }
+        reach.atTop = { !scroll.canScrollBackward }
+        onDispose { reach.reset() }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(vertical = 24.dp)) {
         if (note != null) {
             Text(
                 note,
@@ -335,9 +374,14 @@ private fun PlainLyrics(text: String, source: String, note: String? = "These lyr
                 com.opentune.data.lyrics.JapaneseReadings.lines(texts)?.let { read -> value = read.mapIndexed { i, r -> r ?: value.getOrNull(i) } }
             }
         }
+        val translateTo = AppSettings.lyrics.collectAsState().value.translateTo
+        val translated by androidx.compose.runtime.produceState<List<String?>>(emptyList(), text, translateTo) {
+            if (translateTo.isBlank()) { value = emptyList(); return@produceState }
+            value = com.opentune.data.lyrics.LyricsTranslator.translate(text.lines(), translateTo).getOrDefault(emptyList())
+        }
         val dimmed = MaterialTheme.colorScheme.onSurfaceVariant
-        val shown = remember(text, romanized, dimmed) {
-            if (romanized.none { it != null }) AnnotatedString(text) else buildAnnotatedString {
+        val shown = remember(text, romanized, translated, dimmed) {
+            if (romanized.none { it != null } && translated.none { it != null }) AnnotatedString(text) else buildAnnotatedString {
                 text.lines().forEachIndexed { i, line ->
                     if (i > 0) append("\n")
                     append(line)
@@ -345,20 +389,32 @@ private fun PlainLyrics(text: String, source: String, note: String? = "These lyr
                         append("\n")
                         withStyle(SpanStyle(color = dimmed, fontSize = style.fontSize * 0.5f)) { append(r) }
                     }
+                    translated.getOrNull(i)?.let { t ->
+                        append("\n")
+                        val spacing = if (tightTrackingFits(t)) style.letterSpacing * 0.55f else 0.sp
+                        withStyle(SpanStyle(color = dimmed, fontSize = style.fontSize * 0.55f, letterSpacing = spacing)) { append(t) }
+                    }
                 }
             }
         }
-        Text(shown, Modifier.fillMaxWidth(), style = style.copy(fontSize = style.fontSize * 0.8f, lineHeight = style.lineHeight * 0.85f))
+        Text(
+            shown,
+            Modifier.fillMaxWidth(),
+            style = style.copy(fontSize = style.fontSize * 0.8f, lineHeight = style.lineHeight * 0.85f)
+                .let { if (tightTrackingFits(text)) it else it.copy(letterSpacing = 0.sp) },
+        )
         Credit(source)
     }
 }
 
 /**
- * Line-by-line lyrics that follow the music. The current line is bright and
- * full size and its words light up as they're sung; the rest are dimmed,
- * slightly smaller and (on Android 12+) softly blurred by distance. The list
- * glides to keep the current line about a third of the way down. Scrolling by
- * hand pauses that for a few seconds; tapping a line jumps the song there.
+ * Line-by-line lyrics that follow the music. The current line brightens and
+ * grows as it's reached and its words fill with a soft-edged light as they're
+ * sung; the rest are dimmed, slightly smaller and (on Android 12+) softly
+ * blurred by distance. The list follows on a spring that holds the current line
+ * at the same place near the top, the lines below trailing it in a soft wave.
+ * Scrolling by hand pauses that for a few seconds; tapping a line jumps the
+ * song there.
  */
 @Composable
 private fun SyncedLyrics(
@@ -373,6 +429,7 @@ private fun SyncedLyrics(
     /** Lines picked for a lyric card, by index; null where there's no song to share. */
     selection: androidx.compose.runtime.snapshots.SnapshotStateList<Int>? = null,
     onShareSelection: (() -> Unit)? = null,
+    reach: LyricsReach? = null,
 ) {
     val ui by AppSettings.ui.collectAsState()
     val reduced = ui.reduceAnimation || !android.animation.ValueAnimator.areAnimatorsEnabled()
@@ -391,48 +448,38 @@ private fun SyncedLyrics(
             com.opentune.data.lyrics.JapaneseReadings.lines(texts)?.let { read -> value = read.mapIndexed { i, r -> r ?: value.getOrNull(i) } }
         }
     }
+    // A translation under every line, fetched once and kept by the translator.
+    val translateTo = AppSettings.lyrics.collectAsState().value.translateTo
+    val translated by androidx.compose.runtime.produceState<List<String?>>(emptyList(), lines, translateTo) {
+        if (translateTo.isBlank()) { value = emptyList(); return@produceState }
+        value = com.opentune.data.lyrics.LyricsTranslator.translate(lines.map { it.text }, translateTo).getOrDefault(emptyList())
+    }
     // Two singers trade lines: the second voice's sit on the other side.
     val duet = remember(lines) { lines.any { it.voice == VOICE_SECOND } }
-    // A clock steered by the player's readings: it never moves the words back
-    // without an announced seek, so a word just sung can't count as unsung and
-    // play its motion twice, and it coasts through a buffer stall rather than
-    // snapping back. Restarts for each new set of lines (a new song).
+    // The playhead, advanced on every frame and steered by the player's readings: it never
+    // moves the words back without an announced seek, coasts through a buffer stall, and
+    // restarts for each new set of lines (a new song). Only drawing and a few derived
+    // states read it, so the list itself doesn't recompose as it runs.
     val clock = rememberLyricsClock(position, playing, seeks, trackKey = lines)
-    val pos by rememberUpdatedState(clock)
     // The lines with instrumental breaks folded in: a long stretch with no
     // singing becomes a row of breathing dots, so the last sung line doesn't
     // sit lit through a passage with no vocals.
     val rows = remember(lines) { buildLyricRows(lines) }
+    val starts = remember(rows) { LongArray(rows.size) { rows[it].startMs } }
     // A line lights a moment before its timestamp, so it's there as the singer
     // starts it; a gap's dots take over the moment the singing stops.
-    val activeRow by remember(rows) {
-        derivedStateOf {
-            val p = pos() + LINE_LEAD_MS
-            var found = -1
-            rows.forEachIndexed { i, row -> if (row.startMs <= p) found = i }
-            found
-        }
-    }
+    val activeRow by remember(starts) { derivedStateOf { lastStartedBy(starts, clock() + LINE_LEAD_MS) } }
     // The line the view is centred on, whether a line or the gap after it is lit.
     val activeLine by remember(rows) { derivedStateOf { (rows.getOrNull(activeRow) as? LyricRow.Line)?.index ?: (rows.getOrNull(activeRow) as? LyricRow.Gap)?.gap?.afterIndex ?: -1 } }
-    // Where the list is heading: the next row, from a moment before it's due. The glide
-    // takes that moment, so a line arrives in place as it's sung rather than chasing it.
-    val leadRow by remember(rows) {
-        derivedStateOf {
-            val current = activeRow
-            val next = rows.getOrNull(current + 1)
-            if (next == null) current
-            else if (pos() + LINE_LEAD_MS + glideMs(rows, current) >= next.startMs) current + 1
-            else current
-        }
-    }
+    // Where the list is heading: the row about to light, from a moment before it does, so
+    // the move is mostly made as the line lights. Read by the follow loop only, never here.
+    val leadRow = remember(starts) { derivedStateOf { lastStartedBy(starts, clock() + LINE_LEAD_MS + SCROLL_LEAD_MS) } }
     var following by remember { mutableStateOf(true) }
-    var glideRun by remember(rows) { mutableStateOf<GlideRun?>(null) }
-    val elapsed = remember(rows) { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val trail = remember(rows) { ScrollTrail() }
 
     // A drag means the listener wants to look around. Watching drags rather
-    // than any scrolling tells theirs from the glide below, even when a drag
-    // cuts into a glide that's under way.
+    // than any scrolling tells theirs from the follow below, even when a drag
+    // cuts into a move that's under way.
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) following = false }
     }
@@ -444,32 +491,25 @@ private fun SyncedLyrics(
             following = true
         }
     }
+    // A swipe down is the player's (it closes) while the lines follow the song; once someone
+    // has dragged them away to look through, it takes them back until they follow again or
+    // are at their top. Never while lines are being picked: the list holds them.
+    if (reach != null) DisposableEffect(reach, listState, selection) {
+        reach.swipeDownIsPlayers = { selection?.isNotEmpty() != true && (following || !listState.canScrollBackward) }
+        reach.atTop = { selection?.isNotEmpty() != true && !listState.canScrollBackward }
+        onDispose { reach.reset() }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // The current line sits near the top, leaving room for just the line before it.
         val anchor = maxHeight * LINE_ANCHOR
-        LaunchedEffect(leadRow, following, reduced) {
-            if (!following) {
-                // A hand on the list stops the glide where it is; its trail goes with it.
-                glideRun = null
-                return@LaunchedEffect
-            }
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val approach by rememberUpdatedState(with(density) { (maxHeight * APPROACH_SHARE).toPx() })
+        val pitch = with(density) { TRAIL_PITCH.toPx() }
+        val isFollowing by rememberUpdatedState(following)
+        LaunchedEffect(listState, trail, reduced) {
             // +1 for the intro item ahead of the first line.
-            val index = (leadRow + 1).coerceAtLeast(0)
-            val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-            if (reduced || item == null) {
-                // Off screen (a seek, a long scroll away) or motion off: straight there.
-                glideRun = null
-                listState.scrollToItem(index)
-                return@LaunchedEffect
-            }
-            if (abs(item.offset) < 1) return@LaunchedEffect
-            // A run cut short by this one hands over the trail it had, which this one closes.
-            val previous = glideRun?.takeIf { elapsed.floatValue < it.spanMs }?.trimmed(2)
-            val next = GlideRun(item.offset.toFloat(), glideMs(rows, leadRow - 1).toFloat(), index, previous, elapsed.floatValue)
-            elapsed.floatValue = 0f
-            glideRun = next
-            glide(listState, next, elapsed)
+            followLyrics(listState, trail, target = { (leadRow.value + 1).coerceAtLeast(0) }, following = { isFollowing }, reduced = reduced, approachPx = { approach })
         }
 
         LazyColumn(
@@ -493,60 +533,63 @@ private fun SyncedLyrics(
         ) {
             item(key = "intro") {
                 val firstStart = lines.firstOrNull()?.startMs ?: 0L
-                val waiting by remember(firstStart) { derivedStateOf { firstStart > 2_500 && pos() < firstStart - 300 } }
-                IntroDots(visible = waiting)
+                val waiting by remember(firstStart) { derivedStateOf { firstStart > 2_500 && clock() < firstStart - 300 } }
+                IntroDots(visible = waiting, still = reduced)
             }
             itemsIndexed(rows, key = { _, row -> row.key }) { r, row ->
                 Box(
                     Modifier.graphicsLayer {
-                        // The rows after the one the list is heading for set off a little after
-                        // one another, so the gaps open as it leaves and close as it lands.
-                        translationY = glideRun?.let { trailOf(it, r + 1, elapsed.floatValue) } ?: 0f
+                        // The rows below the one at the anchor follow the list a little late, each
+                        // later than the one above, so the lines move as a soft wave: the gaps open
+                        // as the list sets off and close as it lands. Read while drawing only.
+                        translationY = if (reduced) 0f else trail.offsetOf(listState, r + 1, pitch)
                     },
                 ) {
-                when (row) {
-                    is LyricRow.Line -> {
-                        val i = row.index
-                        val line = row.line
-                        val picked = selection?.contains(i)
-                        LyricLineView(
-                            line = line,
-                            distance = i - activeLine,
-                            isActive = r == activeRow && !selecting,
-                            animation = animation,
-                            blurEnabled = blur && following,
-                            position = clock,
-                            romanized = romanized.getOrNull(i),
-                            duet = duet,
-                            selected = if (selecting) picked == true else null,
-                            onClick = {
-                                if (selecting && selection != null) {
-                                    // Tap to add or drop a line, up to the card's limit.
-                                    when {
-                                        i in selection -> selection.remove(i)
-                                        selection.size < com.opentune.ui.share.LyricCard.MAX_LINES -> selection.add(i)
-                                        else -> { haptics.pattern(com.opentune.ui.components.Haptics.Pattern.OFF); return@LyricLineView }
+                    when (row) {
+                        is LyricRow.Line -> {
+                            val i = row.index
+                            val line = row.line
+                            val picked = selection?.contains(i)
+                            LyricLineView(
+                                line = line,
+                                distance = i - activeLine,
+                                isActive = r == activeRow && !selecting,
+                                animation = animation,
+                                blurEnabled = blur && following && !ui.liteMode,
+                                position = clock,
+                                romanized = romanized.getOrNull(i),
+                                translated = translated.getOrNull(i),
+                                duet = duet,
+                                selected = if (selecting) picked == true else null,
+                                onClick = {
+                                    if (selecting && selection != null) {
+                                        // Tap to add or drop a line, up to the card's limit.
+                                        when {
+                                            i in selection -> selection.remove(i)
+                                            selection.size < com.opentune.ui.share.LyricCard.MAX_LINES -> selection.add(i)
+                                            else -> { haptics.pattern(com.opentune.ui.components.Haptics.Pattern.OFF); return@LyricLineView }
+                                        }
+                                        haptics.tick()
+                                    } else {
+                                        onSeek(line.startMs)
+                                        following = true
                                     }
-                                    haptics.tick()
-                                } else {
-                                    onSeek(line.startMs)
-                                    following = true
-                                }
-                            },
-                            // A long press starts picking lines to share; without a song to
-                            // share, it lines the lyrics up with this line as before.
-                            onLongClick = when {
-                                selection != null -> { { if (!selecting) { haptics.press(); selection.add(i) } } }
-                                onSyncLine != null -> { { onSyncLine(line.startMs); following = true } }
-                                else -> null
-                            },
+                                },
+                                // A long press starts picking lines to share; without a song to
+                                // share, it lines the lyrics up with this line as before.
+                                onLongClick = when {
+                                    selection != null -> { { if (!selecting) { haptics.press(); selection.add(i) } } }
+                                    onSyncLine != null -> { { onSyncLine(line.startMs); following = true } }
+                                    else -> null
+                                },
+                            )
+                        }
+                        is LyricRow.Gap -> GapDots(
+                            visible = r == activeRow,
+                            still = reduced,
+                            progress = { ((clock() - row.gap.startMs).toFloat() / (row.gap.endMs - row.gap.startMs)).coerceIn(0f, 1f) },
                         )
                     }
-                    is LyricRow.Gap -> GapDots(
-                        visible = r == activeRow,
-                        progress = { ((clock() - row.gap.startMs).toFloat() / (row.gap.endMs - row.gap.startMs)).coerceIn(0f, 1f) },
-                    )
-                }
                 }
             }
             item(key = "credit") { Credit(source) }
@@ -561,7 +604,7 @@ private fun SyncedLyrics(
             AssistChip(
                 onClick = { following = true },
                 label = { Text("Back to the music") },
-                leadingIcon = { Icon(Icons.Rounded.Sync, null, Modifier.size(18.dp)) },
+                leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Sync), null, Modifier.size(18.dp)) },
                 colors = AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
             )
         }
@@ -580,7 +623,13 @@ private fun SyncedLyrics(
     }
 }
 
-/** How fast the list was gliding, kept from one line to the next. */
+/** The last of [starts] at or before [ms], or -1 before the first. A plain loop: it runs on every frame and allocates nothing. */
+internal fun lastStartedBy(starts: LongArray, ms: Long): Int {
+    var found = -1
+    for (i in starts.indices) if (starts[i] <= ms) found = i
+    return found
+}
+
 /**
  * Lines thin out toward the list's top and bottom edges instead of being cut
  * off along a hard line there: the list is drawn into its own layer and
@@ -607,95 +656,210 @@ private val SIDE_BLEED = 24.dp
 private val EDGE_FADE_TOP = 18.dp
 private val EDGE_FADE_BOTTOM = 96.dp
 
+/** Where [index] sits from the anchor in px (positive below it), or NaN when it isn't laid out. */
+private fun distanceTo(state: LazyListState, index: Int): Float {
+    val items = state.layoutInfo.visibleItemsInfo
+    if (items.isEmpty()) return Float.NaN
+    val k = index - items[0].index
+    val item = items.getOrNull(k)?.takeIf { it.index == index } ?: items.firstOrNull { it.index == index } ?: return Float.NaN
+    return item.offset.toFloat()
+}
+
 /**
- * One move of the list to the next line: how far ([delta] px, positive when the
- * words move up), over how long, to which item, and the move it cut short (with
- * how far into that one it was), whose trail this one closes.
+ * Keeps the row [target] gives at the anchor while [following] holds, on a critically
+ * damped spring ([followSpring]): it sets off softly, lands without overshoot, and when
+ * the target moves on mid-flight (fast lines) it carries its speed into the new move
+ * instead of stopping and starting again. Each frame aims at where the row actually is,
+ * so a row changing height mid-move (a break folding away, a translation arriving)
+ * can't leave it short. A target off screen (a seek, a long scroll away) is brought
+ * within reach at once and glided the rest of the way; with motion reduced, it's
+ * straight there. Every px it scrolls goes into [trail], for the rows' wave.
  */
-private class GlideRun(
-    val delta: Float,
-    val durationMs: Float,
-    val target: Int,
-    val previous: GlideRun?,
-    val handOffMs: Float,
+private suspend fun followLyrics(
+    state: LazyListState,
+    trail: ScrollTrail,
+    target: () -> Int,
+    following: () -> Boolean,
+    reduced: Boolean,
+    approachPx: () -> Float,
 ) {
-    /** The last trailing row lands this long after the list sets off. */
-    val spanMs get() = durationMs * (1f + TRAIL_STEP * TRAIL_ROWS)
-
-    /** This run with at most [depth] cut-short runs behind it: lines coming fast can't pile them up. */
-    fun trimmed(depth: Int): GlideRun = GlideRun(delta, durationMs, target, if (depth <= 0) null else previous?.trimmed(depth - 1), handOffMs)
-}
-
-/**
- * How far behind the list item [index] runs, [elapsedMs] into [run]. Each row
- * after the target sets off [TRAIL_STEP] of the move later than the one before,
- * on the same curve as the list, so it trails by the difference between the
- * two and is exactly back in place when its own curve ends. A cut-short run's
- * trail fades out over this one on the same curve.
- */
-private fun trailOf(run: GlideRun, index: Int, elapsedMs: Float): Float {
-    val behind = (if (run.delta >= 0f) index - run.target else run.target - index).coerceIn(0, TRAIL_ROWS)
-    val own = if (behind == 0) 0f else {
-        val late = behind * TRAIL_STEP * run.durationMs
-        run.delta * (GLIDE_EASING.transform((elapsedMs / run.durationMs).coerceIn(0f, 1f)) -
-            GLIDE_EASING.transform(((elapsedMs - late) / run.durationMs).coerceIn(0f, 1f)))
-    }
-    val handed = run.previous?.let { trailOf(it, index, run.handOffMs) } ?: 0f
-    return own + handed * (1f - GLIDE_EASING.transform((elapsedMs / run.durationMs).coerceIn(0f, 1f)))
-}
-
-/**
- * How long the move after row [current] takes: the quiet between its end and the
- * next row's start, kept between [GLIDE_MIN_MS] and [GLIDE_MAX_MS]. A held breath
- * gets a quick move, a long pause an unhurried one, and neither snaps nor drifts.
- */
-private fun glideMs(rows: List<LyricRow>, current: Int): Long {
-    val row = rows.getOrNull(current) ?: return GLIDE_MIN_MS
-    val next = rows.getOrNull(current + 1) ?: return GLIDE_MIN_MS
-    val end = if (row.endMs > row.startMs) row.endMs else next.startMs
-    return (next.startMs - end).coerceIn(GLIDE_MIN_MS, GLIDE_MAX_MS)
-}
-
-/**
- * Moves the list along [run] on [GLIDE_EASING], publishing how far into it it is
- * for the rows' trail. Each frame aims at where the target item actually is, so
- * a row changing height mid-move (a break folding away) can't leave it short;
- * the curve's shape is kept and it lands exactly as the time runs out.
- */
-private suspend fun glide(state: LazyListState, run: GlideRun, elapsed: androidx.compose.runtime.MutableFloatState) {
-    val start = withFrameNanos { it }
-    var done = 0f
-    state.scroll {
-        while (true) {
-            val t = (withFrameNanos { it } - start) / 1e6f
-            elapsed.floatValue = t
-            val item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == run.target } ?: break
-            val progress = GLIDE_EASING.transform((t / run.durationMs).coerceIn(0f, 1f))
-            // The share of what's left that the curve covers this frame.
-            val share = if (done >= 1f) 1f else ((progress - done) / (1f - done)).coerceIn(0f, 1f)
-            done = progress
-            val step = item.offset * share
-            // Short of the step: the list is at its end.
-            if (abs(scrollBy(step)) + 0.5f < abs(step) || t >= run.durationMs) break
+    var velocity = 0f
+    val step = FloatArray(2)
+    // A target the list can't bring to the anchor (it ran out of list, or has no room to
+    // show it) isn't chased again until the target or the following changes.
+    var blocked = -1
+    var blockedIn = androidx.compose.ui.unit.IntSize.Zero
+    // The page opening part way through a song is put on its line at once.
+    snapshotFlow { state.layoutInfo.totalItemsCount > 0 }.first { it }
+    // Moves are made at the start of a frame: woken by a layout change, this can be
+    // resumed in the middle of a measure pass, where the list can't be moved.
+    withFrameNanos { }
+    if (distanceTo(state, target()).isNaN()) state.scrollToItem(target())
+    while (true) {
+        snapshotFlow {
+            if (!following() || state.layoutInfo.viewportSize != blockedIn) blocked = -1
+            val index = target()
+            // Offsets are whole pixels: a pixel's difference is already in place.
+            following() && index != blocked && distanceTo(state, index).let { it.isNaN() || abs(it) > 1f }
+        }.first { it }
+        withFrameNanos { }
+        val index = target()
+        try {
+            if (reduced) {
+                state.scrollToItem(index)
+                if (distanceTo(state, index).let { it.isNaN() || abs(it) > 1f }) { blocked = index; blockedIn = state.layoutInfo.viewportSize }
+                continue
+            }
+            if (distanceTo(state, index).isNaN()) {
+                val below = index > (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1)
+                state.scrollToItem(index)
+                state.scrollBy(if (below) -approachPx() else approachPx())
+                velocity = 0f
+                trail.clear()
+            }
+            state.scroll {
+                var last = withFrameNanos { it }
+                while (following()) {
+                    val now = withFrameNanos { it }
+                    val dt = ((now - last) / 1e9f).coerceIn(0f, MAX_STEP_S)
+                    last = now
+                    val goal = target()
+                    val error = distanceTo(state, goal)
+                    // Still not laid out right after being scrolled to: the list has no room
+                    // to show it (folded away, no height). Wait for something to change.
+                    if (error.isNaN()) { blocked = goal; blockedIn = state.layoutInfo.viewportSize; break }
+                    followSpring(error, velocity, dt, FOLLOW_OMEGA, step)
+                    val want = error - step[0]
+                    val got = scrollBy(want)
+                    trail.record(now, got)
+                    if (abs(got - want) > 0.5f) { velocity = 0f; blocked = goal; blockedIn = state.layoutInfo.viewportSize; break }
+                    velocity = step[1]
+                    if (abs(step[0]) < 0.5f && abs(velocity) < 6f) {
+                        scrollBy(step[0])
+                        velocity = 0f
+                        break
+                    }
+                }
+            }
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            // A drag took the list over; this coroutine itself carries on unless it was cancelled.
+            kotlin.coroutines.coroutineContext.ensureActive()
+            velocity = 0f
+            // Let the drag that took over be seen before looking again.
+            withFrameNanos { }
         }
+        // The rows behind catch up.
+        while (!trail.settled()) trail.tick(withFrameNanos { it })
     }
-    // The trailing rows finish their own curves.
-    while (elapsed.floatValue < run.spanMs) elapsed.floatValue = (withFrameNanos { it } - start) / 1e6f
 }
 
-/** How long a line takes to brighten, dim or change size as the list moves to the next. */
-private const val LINE_SETTLE_MS = 420
+/**
+ * One frame of a critically damped spring pulling [error] (px from the anchor) to 0:
+ * writes the new error and its rate of change ([velocity], px/s) into [out]. Solved
+ * exactly rather than stepped, so a long frame can't make it overshoot or jitter.
+ */
+internal fun followSpring(error: Float, velocity: Float, dtS: Float, omega: Float, out: FloatArray) {
+    val decay = kotlin.math.exp(-omega * dtS)
+    val c = velocity + omega * error
+    out[0] = (error + c * dtS) * decay
+    out[1] = (velocity - omega * c * dtS) * decay
+}
 
-/** A quick start and a long, soft landing: the list leaves briskly and settles without a bump. */
-private val GLIDE_EASING = androidx.compose.animation.core.CubicBezierEasing(0.33f, 0f, 0.1f, 1f)
-/** A move never takes less than this, however close the next line… */
-private const val GLIDE_MIN_MS = 320L
-/** …or more than this, however long the pause before it. */
-private const val GLIDE_MAX_MS = 520L
-/** Each trailing row sets off this share of the move after the one above it… */
-private const val TRAIL_STEP = 0.07f
+/**
+ * How far the list has moved by itself lately, frame by frame, so a row can be drawn
+ * where the list had it a few milliseconds ago: [offsetOf] is the soft wave the rows
+ * follow in. Only the follow's own moves are recorded, never the listener's scrolling.
+ * A fixed ring of frames; nothing is allocated as it runs.
+ */
+internal class ScrollTrail(private val capacity: Int = 128) {
+    private val at = LongArray(capacity)
+    private val moved = FloatArray(capacity)
+    private var newest = -1
+    private var size = 0
+    private var total = 0f
+    private var lastMoveNs = 0L
+    private var hasMoved = false
+
+    /** The latest frame recorded; each row's layer reads it, so it's redrawn as the wave moves. */
+    val frame = androidx.compose.runtime.mutableLongStateOf(0L)
+
+    /** The list moved [deltaPx] (positive: the words went up) in the frame at [nowNs]. */
+    fun record(nowNs: Long, deltaPx: Float) {
+        total += deltaPx
+        if (deltaPx != 0f) { lastMoveNs = nowNs; hasMoved = true }
+        push(nowNs)
+    }
+
+    /** A frame in which the list didn't move. */
+    fun tick(nowNs: Long) = push(nowNs)
+
+    /** Forget the wave at once (the list jumped). */
+    fun clear() {
+        size = 0
+        newest = -1
+        hasMoved = false
+        frame.longValue = frame.longValue + 1
+    }
+
+    /** Whether every row has caught up: nothing has moved for longer than the latest row lags. */
+    fun settled(): Boolean = !hasMoved || size == 0 || at[newest] - lastMoveNs > (TRAIL_STEP_MS * TRAIL_ROWS * 1e6f).toLong() + 16_000_000L
+
+    /** How far behind the list a row [delayMs] late is drawn now, in px (positive: below). */
+    fun lag(delayMs: Float): Float {
+        if (size == 0 || delayMs <= 0f) return 0f
+        return total - movedAt(at[newest] - (delayMs * 1e6f).toLong())
+    }
+
+    /**
+     * The wave's offset for item [index] of [state]: rows at or above the anchor move with
+     * the list, each row's pitch below it lags [TRAIL_STEP_MS] more, up to [TRAIL_ROWS].
+     * Only ever downward, so lines never close up on one another.
+     */
+    fun offsetOf(state: LazyListState, index: Int, pitchPx: Float): Float {
+        frame.longValue
+        if (size == 0) return 0f
+        val y = distanceTo(state, index)
+        if (y.isNaN() || y <= 0f) return 0f
+        return lag((y / pitchPx).coerceAtMost(TRAIL_ROWS.toFloat()) * TRAIL_STEP_MS).coerceAtLeast(0f)
+    }
+
+    private fun push(nowNs: Long) {
+        newest = (newest + 1) % capacity
+        at[newest] = nowNs
+        moved[newest] = total
+        if (size < capacity) size++
+        frame.longValue = nowNs
+    }
+
+    private fun movedAt(t: Long): Float {
+        var i = newest
+        for (n in 1 until size) {
+            val older = (i - 1 + capacity) % capacity
+            if (at[older] <= t) {
+                val span = (at[i] - at[older]).toFloat()
+                if (span <= 0f) return moved[i]
+                return moved[older] + (moved[i] - moved[older]) * ((t - at[older]) / span)
+            }
+            i = older
+        }
+        return moved[i]
+    }
+}
+
+/** How quickly the list follows (rad/s): about 0.3 s to cover nine tenths of a move, settled by half a second. */
+private const val FOLLOW_OMEGA = 13f
+/** The list sets off for the next line this long before it lights… */
+private const val SCROLL_LEAD_MS = 220L
+/** A frame longer than this (a hitch) is taken as this long, so the list doesn't leap. */
+private const val MAX_STEP_S = 0.05f
+/** A target off screen is put this share of the height from the anchor, and glided the rest. */
+private const val APPROACH_SHARE = 0.32f
+/** Each row's pitch below the anchor lags this much more… */
+private const val TRAIL_STEP_MS = 26f
 /** …for this many rows; the rest move with the last of them. */
 private const val TRAIL_ROWS = 4
+/** The height counted as one row for the wave. */
+private val TRAIL_PITCH = 64.dp
 
 /** One row of the synced list: a sung line, or the instrumental break after one. */
 private sealed interface LyricRow {
@@ -729,20 +893,26 @@ private fun buildLyricRows(lines: List<LyricLine>): List<LyricRow> {
 
 /**
  * Three dots for an instrumental break. They fill in one after another as the
- * break runs out, so you can see the next line coming, and breathe while they wait.
+ * break runs out, each easing in over its share of the break with a little
+ * overlap, so the light runs along them evenly and you can see the next line
+ * coming; meanwhile they breathe slowly (not with motion reduced).
  *
  * The row keeps its height whether the dots show or not, and they only fade:
  * a row growing and shrinking moved the lines under the scroll's own glide,
  * and the line after a break shook and settled instead of arriving smoothly.
  */
 @Composable
-private fun GapDots(visible: Boolean, progress: () -> Float) {
+private fun GapDots(visible: Boolean, still: Boolean, progress: () -> Float) {
     val shown = animateFloatAsState(if (visible) 1f else 0f, tween(if (visible) 420 else 260), label = "gapShown")
     // The breathing runs only while the dots can be seen: every break's row in the list kept a
     // frame loop going for dots at zero opacity, and kept the screen redrawing while paused.
-    val breathing by remember { derivedStateOf { shown.value > 0f } }
+    val breathing by remember(still) { derivedStateOf { !still && shown.value > 0f } }
     val breath = if (breathing) {
-        rememberInfiniteTransition(label = "gap").animateFloat(0.92f, 1.08f, infiniteRepeatable(tween(1_200), RepeatMode.Reverse), label = "breath")
+        rememberInfiniteTransition(label = "gap").animateFloat(
+            0.94f, 1.06f,
+            infiniteRepeatable(tween(1_400, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "breath",
+        )
     } else remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
     val ink = MaterialTheme.colorScheme.onSurface
     Row(
@@ -757,20 +927,28 @@ private fun GapDots(visible: Boolean, progress: () -> Float) {
                 Modifier
                     .size(14.dp)
                     .drawWithContent {
-                        // Each dot takes a third of the break to light, from dim to full.
-                        val lit = (progress() * 3f - i).coerceIn(0f, 1f)
-                        drawCircle(ink.copy(alpha = 0.3f + 0.7f * lit))
+                        val lit = gapDotLit(progress(), i)
+                        // A lit dot is a touch larger as well as brighter.
+                        drawCircle(ink.copy(alpha = 0.28f + 0.72f * lit), radius = size.minDimension / 2 * (0.82f + 0.18f * lit))
                     },
             )
         }
     }
 }
 
+/**
+ * How lit dot [i] of three is, [progress] (0 to 1) through a break: each eases in over
+ * 40% of the break, overlapping the next, and the last is full just before the break ends.
+ */
+internal fun gapDotLit(progress: Float, i: Int): Float {
+    val from = i * (0.98f - DOT_SPAN) / 2
+    val x = ((progress - from) / DOT_SPAN).coerceIn(0f, 1f)
+    return x * x * (3f - 2f * x)
+}
+
+private const val DOT_SPAN = 0.4f
 
 /** How one [LyricsAnimation] treats lines: sizes, blur per line away, and glow. */
-/** How far, as a share of a row's height, a letter can reach past its row's box. */
-private const val GLYPH_OVERHANG = 0.35f
-
 /** Empty room round a blurred line inside its blur's buffer, so the blur fades out before the buffer's edge. */
 private val BLUR_BLEED = 28.dp
 
@@ -802,36 +980,45 @@ internal fun LyricLineView(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     romanized: String? = null,
+    translated: String? = null,
     duet: Boolean = false,
     /** While lines are being picked to share: whether this one is. Null otherwise. */
     selected: Boolean? = null,
 ) {
     val motion = motionOf(animation)
     val bright = MaterialTheme.colorScheme.onSurface
-    val dim = bright.copy(alpha = 0.45f)
     val picking = selected != null
-    val scale by animateFloatAsState(
-        if (isActive || picking) motion.activeScale else motion.inactiveScale,
-        // On the glide's own curve and time, so the size, the fade and the move are one motion.
-        tween(LINE_SETTLE_MS, easing = GLIDE_EASING),
-        label = "lineScale",
-    )
+    val minimal = animation == LyricsAnimation.MINIMAL
+    // Springs rather than timed curves: a line change that comes before the last has
+    // settled carries on from where, and how fast, everything was going.
+    val settle: androidx.compose.animation.core.AnimationSpec<Float> =
+        if (minimal) tween(200) else spring(dampingRatio = 1f, stiffness = LINE_STIFFNESS)
+    // How far this line is into being the sung one, 0 to 1. Its brightness, its sub-lines,
+    // its glow and its sweep all follow it, so none of them switches in one frame.
+    val activation = animateFloatAsState(if (isActive && !picking) 1f else 0f, settle, label = "lineLit")
+    val scale by animateFloatAsState(if (isActive || picking) motion.activeScale else motion.inactiveScale, settle, label = "lineScale")
+    // The words are always drawn in the bright colour and dimmed here, so becoming the
+    // sung line is one continuous fade rather than a colour swapped in one frame.
     val alpha by animateFloatAsState(
         when {
-            picking -> if (selected == true) 1f else 0.6f
+            picking -> (if (selected == true) 1f else 0.6f) * DIM
             isActive -> 1f
-            else -> (motion.inactiveAlpha - 0.06f * (minOf(abs(distance), 5) - 1) - if (distance < 0) 0.1f else 0f).coerceAtLeast(0.18f)
+            else -> (motion.inactiveAlpha - 0.06f * (minOf(abs(distance), 5) - 1) - if (distance < 0) 0.1f else 0f).coerceAtLeast(0.18f) * DIM
         },
-        tween(if (animation == LyricsAnimation.MINIMAL) 200 else LINE_SETTLE_MS, easing = GLIDE_EASING),
+        settle,
         label = "lineAlpha",
     )
-    // Set, not animated, and read only while drawing (below): an animated blur was worked
-    // out again on every frame for every visible line each time the song moved to the next
-    // one, which is what made the page stutter. Now each line's blur is redrawn once per
-    // line change, while its fade and size still animate, which are cheap.
-    val blur = androidx.compose.runtime.rememberUpdatedState(
-        if (!blurEnabled || isActive || picking) 0.dp else (minOf(abs(distance), 6) * motion.blurPerLine).dp,
+    // Read only while drawing (below), and in whole pixels. Only the lines either side of
+    // the change (the one lighting and the one leaving) ease theirs; the rest step once
+    // per line change. Easing every line's blur re-blurred each of them on every frame of
+    // every change, which is what made the page stutter before.
+    val blurTarget = if (!blurEnabled || isActive || picking) 0f else minOf(abs(distance), 6) * motion.blurPerLine
+    val blur = animateFloatAsState(
+        blurTarget,
+        if (abs(distance) <= 1 && !minimal) spring(dampingRatio = 1f, stiffness = LINE_STIFFNESS) else androidx.compose.animation.core.snap(),
+        label = "lineBlur",
     )
+    val blurCache = remember { BlurCache() }
     // Picking lines, each sits on its own card, the picked ones a shade lighter.
     val card by androidx.compose.animation.animateColorAsState(
         when (selected) {
@@ -855,16 +1042,13 @@ internal fun LyricLineView(
     val rtl = remember(line) { com.opentune.data.lyrics.readsRightToLeft(line) }
     val origin = when (align) { TextAlign.Center -> 0.5f; TextAlign.End -> if (rtl) 0f else 1f; else -> if (rtl) 1f else 0f }
     val base = lyricsStyle().copy(textAlign = align, textDirection = if (rtl) TextDirection.Rtl else TextDirection.Ltr)
-    val style = if ((motion.glow || ui.lyricsGlow) && isActive) base.copy(shadow = Shadow(bright.copy(alpha = 0.55f), blurRadius = 24f)) else base
+        .let { if (tightTrackingFits(line.text)) it else it.copy(letterSpacing = 0.sp) }
+    val glow = motion.glow || ui.lyricsGlow
     val text = remember(line) { if (line.words.isEmpty()) line.text else line.words.joinToString("") { it.text } }
-    val layout = remember(text) { mutableStateOf<TextLayoutResult?>(null) }
-    // Where each word sits, worked out once per layout rather than every frame.
-    // A word's trailing space is left out, and a word that still runs across a
-    // wrap gets one box per row: a single box for the word that ends the first
-    // row would span both rows edge to edge and dim the whole line until sung.
-    // Words light one by one only where the source timed them. A line timed as a
-    // whole lights all at once, on time, rather than sweeping on guessed word times.
-    val sweep = isActive && line.wordSynced && line.words.isNotEmpty()
+    // Words light one by one only where the source timed them. A line timed as a whole
+    // isn't swept on guessed word times: a soft wash crosses it once as it lights.
+    val wash = !minimal
+    val swept = (line.wordSynced && line.words.isNotEmpty()) || wash
     val cardPad by animateDpAsState(if (picking) 14.dp else 0.dp, tween(220), label = "cardPad")
     Column(
         Modifier
@@ -876,11 +1060,11 @@ internal fun LyricLineView(
             .combinedClickable(remember { MutableInteractionSource() }, indication = com.opentune.ui.components.FocusRing(MaterialTheme.shapes.medium), onLongClick = onLongClick, onClick = onClick)
             .padding(vertical = 10.dp, horizontal = cardPad)
             // The fade and the size sit outside the blur. Inside it, each frame of a line
-            // change's 420 ms fade changed the blurred layer's content, so every visible
-            // line was blurred again on every frame of every line change: the stutter as
-            // the song moved on. Outside, the blurred picture is kept and only scaled and
-            // faded, which costs next to nothing. The fade is still applied to what's
-            // drawn (ModulateAlpha), with no buffer of its own to clip the blur's edge.
+            // change's fade changed the blurred layer's content, so every visible line was
+            // blurred again on every frame of every line change. Outside, the blurred
+            // picture is kept and only scaled and faded, which costs next to nothing. The
+            // fade is still applied to what's drawn (ModulateAlpha), with no buffer of its
+            // own to clip the blur's edge.
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -893,8 +1077,7 @@ internal fun LyricLineView(
             // blurred layer is made BLUR_BLEED larger on every side, with that
             // much empty space round the words, and laid out as if it weren't:
             // the line takes the same room and wraps the same, and its blur fades
-            // to nothing inside the buffer. Inside, the line's fade is applied to
-            // each glyph drawn (ModulateAlpha), with no buffer of its own to clip.
+            // to nothing inside the buffer.
             .then(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurEnabled) {
                     Modifier
@@ -910,139 +1093,211 @@ internal fun LyricLineView(
                             layout((p.width - bleed * 2).coerceAtLeast(0), (p.height - bleed * 2).coerceAtLeast(0)) { p.place(-bleed, -bleed) }
                         }
                         .graphicsLayer {
-                            // Whole pixels only: a radius that changes by a fraction each frame
-                            // makes the blur redraw for nothing a viewer could see.
-                            val radius = kotlin.math.round(blur.value.toPx())
-                            renderEffect = if (radius >= 1f) androidx.compose.ui.graphics.BlurEffect(radius, radius, androidx.compose.ui.graphics.TileMode.Decal) else null
+                            // Whole pixels, and the same effect object while the radius holds:
+                            // a new one each frame would re-blur for nothing a viewer could see.
+                            renderEffect = blurCache.effect(kotlin.math.round(blur.value.dp.toPx()))
                             clip = false
                         }
                         .padding(BLUR_BLEED)
                 } else Modifier,
             ),
     ) {
-        // Keep one text node and one shaping/layout result through activation. Replacing
-        // the node made the first active frame draw without its word mask, then flash dim.
-        Text(
-            text = text,
-            style = style,
-            color = if (isActive) bright else dim,
-            onTextLayout = { layout.value = it },
-            modifier = Modifier.fillMaxWidth()
-                // The sung line's glow spreads past its words, and the offscreen buffer the word
-                // sweep is drawn in is only as big as the text: the glow stopped at its edge in a
-                // dark line. The buffer is GLOW_BLEED larger on every side, laid out as if it weren't.
-                .layout { measurable, constraints ->
-                    val bleed = GLOW_BLEED.roundToPx()
-                    val p = measurable.measure(constraints.copy(
-                        minWidth = constraints.minWidth + bleed * 2,
-                        maxWidth = if (constraints.hasBoundedWidth) constraints.maxWidth + bleed * 2 else constraints.maxWidth,
-                        minHeight = constraints.minHeight + bleed * 2,
-                        maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + bleed * 2 else constraints.maxHeight,
-                    ))
-                    layout((p.width - bleed * 2).coerceAtLeast(0), (p.height - bleed * 2).coerceAtLeast(0)) { p.place(-bleed, -bleed) }
-                }
-                // Only the line being swept needs a buffer of its own, for the sweep to dim
-                // its words and nothing behind them; every other line drew through one for
-                // nothing, a dozen extra buffers composited on every frame.
-                .graphicsLayer { compositingStrategy = if (sweep) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
-                .padding(GLOW_BLEED)
-                .drawWithCache {
-                    val boxes = wordBoxesOf(layout.value, line, text)
-                    onDrawWithContent {
-                        drawContent()
-                        if (sweep) sweepDim(line, boxes, position(), 0.4f, rtl)
-                    }
-                }
-                // The words (and the sung line's glow) recorded once in a layer of their own:
-                // the sweep above redraws every frame, and without this the text and its
-                // blurred glow were laid down again with it each time.
-                .graphicsLayer(),
-        )
-        // Backing vocals, smaller and softer, under the line they're sung with.
+        LineText(text, line, base, bright, rtl, swept, wash, glow, activation, position)
+        // Backing vocals, smaller and softer, under the line they're sung with. They
+        // brighten and dim with it, on the same curve.
         line.background?.let {
             Text(
                 it,
                 style = base.copy(fontSize = base.fontSize * 0.62f, lineHeight = base.lineHeight * 0.62f),
-                color = (if (isActive) bright else dim).copy(alpha = if (isActive) 0.6f else 0.25f),
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                color = bright,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp).graphicsLayer { this.alpha = lerp(0.25f, 0.6f, activation.value) },
             )
         }
         romanized?.let {
             Text(
                 it,
                 style = base.copy(fontSize = base.fontSize * 0.5f, lineHeight = base.lineHeight * 0.55f, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-                color = (if (isActive) bright else dim).copy(alpha = if (isActive) 0.75f else 0.3f),
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                color = bright,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp).graphicsLayer { this.alpha = lerp(0.3f, 0.75f, activation.value) },
             )
         }
+        translated?.let {
+            Text(
+                it,
+                // The translation reads in its own direction (an Urdu one under an English line
+                // runs right to left) but keeps to the line's side, and only Latin, Greek and
+                // Cyrillic keep the lyrics' tight tracking, scaled with the smaller size.
+                style = base.copy(
+                    fontSize = base.fontSize * 0.55f,
+                    lineHeight = base.lineHeight * 0.6f,
+                    letterSpacing = if (tightTrackingFits(it)) LyricsTextStyle.letterSpacing * 0.55f else 0.sp,
+                    textDirection = TextDirection.Content,
+                    textAlign = when (align) {
+                        TextAlign.Center -> TextAlign.Center
+                        TextAlign.End -> if (rtl) TextAlign.Left else TextAlign.Right
+                        else -> if (rtl) TextAlign.Right else TextAlign.Left
+                    },
+                ),
+                color = bright,
+                modifier = Modifier.fillMaxWidth().padding(top = 3.dp).graphicsLayer { this.alpha = lerp(0.4f, 0.85f, activation.value) },
+            )
+        }
+    }
+}
+
+private fun lerp(from: Float, to: Float, t: Float) = from + (to - from) * t
+
+/** One line's blur effect, made again only when its whole-pixel radius changes. */
+private class BlurCache {
+    private var radius = 0f
+    private var effect: androidx.compose.ui.graphics.RenderEffect? = null
+
+    fun effect(px: Float): androidx.compose.ui.graphics.RenderEffect? {
+        if (px < 1f) return null
+        if (px != radius || effect == null) {
+            radius = px
+            effect = androidx.compose.ui.graphics.BlurEffect(px, px, androidx.compose.ui.graphics.TileMode.Decal)
+        }
+        return effect
+    }
+}
+
+/**
+ * A line's own words, with the sweep drawn over them while it's lit. One text node and
+ * one layout through activation (replacing the node made the first lit frame draw
+ * without its sweep, then flash). The glow is the only thing here that changes with
+ * [activation] in composition, and only where it's on, in a few steps.
+ */
+@Composable
+private fun LineText(
+    text: String,
+    line: LyricLine,
+    base: androidx.compose.ui.text.TextStyle,
+    bright: Color,
+    rtl: Boolean,
+    swept: Boolean,
+    wash: Boolean,
+    glow: Boolean,
+    activation: androidx.compose.runtime.State<Float>,
+    position: () -> Long,
+) {
+    val layout = remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    val style = if (glow) {
+        val level by remember { derivedStateOf { kotlin.math.round(activation.value * GLOW_STEPS) / GLOW_STEPS } }
+        if (level > 0f) base.copy(shadow = Shadow(bright.copy(alpha = 0.55f * level), blurRadius = 24f)) else base
+    } else base
+    Text(
+        text = text,
+        style = style,
+        color = bright,
+        onTextLayout = { layout.value = it },
+        modifier = Modifier.fillMaxWidth()
+            // The sung line's glow spreads past its words, and the buffer the sweep is drawn in
+            // is only as big as the text: the glow stopped at its edge in a dark line. The
+            // buffer is GLOW_BLEED larger on every side, laid out as if it weren't.
+            .layout { measurable, constraints ->
+                val bleed = GLOW_BLEED.roundToPx()
+                val p = measurable.measure(constraints.copy(
+                    minWidth = constraints.minWidth + bleed * 2,
+                    maxWidth = if (constraints.hasBoundedWidth) constraints.maxWidth + bleed * 2 else constraints.maxWidth,
+                    minHeight = constraints.minHeight + bleed * 2,
+                    maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + bleed * 2 else constraints.maxHeight,
+                ))
+                layout((p.width - bleed * 2).coerceAtLeast(0), (p.height - bleed * 2).coerceAtLeast(0)) { p.place(-bleed, -bleed) }
+            }
+            // Only a line being swept needs a buffer of its own, for the sweep to dim its
+            // words and nothing behind them; every other line draws straight through.
+            .graphicsLayer { compositingStrategy = if (swept && activation.value > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
+            .padding(GLOW_BLEED)
+            .drawWithCache {
+                // Worked out once per layout: where the rows and words sit, the front's path
+                // through the line, and a brush per row. Per frame, only drawing.
+                val sweep = layout.value?.takeIf { swept }?.let { lineSweep(it, line, text, rtl, base.fontSize.toPx(), wash, GLOW_BLEED.toPx()) }
+                onDrawWithContent {
+                    drawContent()
+                    if (sweep == null) return@onDrawWithContent
+                    // The clock is read only while the line is lit, so no other line redraws as it runs.
+                    val strength = activation.value * SWEEP_DIM
+                    if (strength > 0.001f) sweep.painter.draw(this, sweep.timeline.frontAt(position().toDouble()), strength)
+                }
+            }
+            // The words (and the glow) recorded once in a layer of their own: the sweep above
+            // redraws every frame, and without this the text and its blurred glow were laid
+            // down again with it each time.
+            .graphicsLayer(),
+    )
+}
+
+/** A line's sweep: where its rows and words sit, the front's path through them, and the brushes to draw it. */
+private class LineSweep(val painter: SweepPainter, val timeline: SweepTimeline, val strip: SweepLayout)
+
+/**
+ * The sweep for [line] as [layout] lays it out: word by word where the source timed
+ * the words, a wash where it timed only the line (if [wash]), none otherwise.
+ */
+private fun lineSweep(layout: TextLayoutResult, line: LyricLine, text: String, rtl: Boolean, fontPx: Float, wash: Boolean, pad: Float): LineSweep? {
+    val strip = SweepLayout.of(layout, line, text, rtl)
+    if (strip.rows == 0) return null
+    return if (line.wordSynced && line.words.isNotEmpty()) {
+        val feather = fontPx * WORD_FEATHER_EM
+        LineSweep(SweepPainter(strip, feather, pad, pad), SweepTimeline.words(line, strip, feather), strip)
+    } else if (wash) {
+        val feather = maxOf(fontPx * WASH_FEATHER_EM, strip.total * 0.3f)
+        LineSweep(SweepPainter(strip, feather, pad, pad), SweepTimeline.wash(line.startMs - LINE_LEAD_MS, strip, feather), strip)
+    } else null
+}
+
+/** How much the part of the sung line not reached yet is held back: it shows at 60%. */
+private const val SWEEP_DIM = 0.4f
+/** The wash over a line-timed line is this many em wide, or a third of the line if that's more. */
+private const val WASH_FEATHER_EM = 3f
+/** Lines that aren't the sung one are drawn at this share of the colour, before their own fade by distance. */
+private const val DIM = 0.45f
+/** The glow comes and goes in this many steps, each a recomposition of the line's text only. */
+private const val GLOW_STEPS = 12f
+/** How briskly a line brightens, dims, grows and shrinks: critically damped, about 0.45 s. */
+private const val LINE_STIFFNESS = 150f
+
+/**
+ * Whether [text] can take the lyrics' tight tracking: only when its letters are Latin, Greek
+ * or Cyrillic. Arabic and Urdu letters join each other and have narrow spaces, so negative
+ * letter spacing pulls the joins apart and closes the gaps between words; Indic vowel signs
+ * and other scripts suffer the same. Those are drawn with the font's own spacing.
+ */
+internal fun tightTrackingFits(text: String): Boolean = text.all { c ->
+    !c.isLetter() || when (Character.UnicodeScript.of(c.code)) {
+        Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK, Character.UnicodeScript.CYRILLIC, Character.UnicodeScript.COMMON -> true
+        else -> false
     }
 }
 
 /** Room round a line's words for its glow to fade out in (the glow's blur is 24 px). */
 private val GLOW_BLEED = 16.dp
 
-/** Where each of [line]'s words sits in [layout] of [text]: one box per row a word covers, trailing space left out. */
-internal fun wordBoxesOf(layout: TextLayoutResult?, line: LyricLine, text: String): List<List<Rect>> {
-    val l = layout ?: return emptyList()
-    var start = 0
-    // Where the word before ended on each row: a word's box reaches back to it, so the gap
-    // between them (where a j's hook or a slanted letter's foot reaches) is lit with the
-    // word that follows, not left lit from the start.
-    val previousEdge = HashMap<Int, Float>()
-    val rtl = com.opentune.data.lyrics.readsRightToLeft(line)
-    return line.words.map { w ->
-        val end = (start + w.text.length).coerceAtMost(text.length)
-        var visibleEnd = end
-        while (visibleEnd > start && text[visibleEnd - 1].isWhitespace()) visibleEnd--
-        // Past the last row shown (an ellipsized preview), there's nothing to light.
-        val shown = if (l.lineCount > 0) l.getLineEnd(l.lineCount - 1, visibleEnd = true) else 0
-        visibleEnd = minOf(visibleEnd, shown)
-        val boxes = if (visibleEnd <= start) emptyList() else {
-            val first = l.getLineForOffset(start)
-            val last = l.getLineForOffset(visibleEnd - 1)
-            (first..last).mapNotNull { row ->
-                val from = maxOf(start, l.getLineStart(row))
-                val to = minOf(visibleEnd, l.getLineEnd(row, visibleEnd = true))
-                if (to <= from) return@mapNotNull null
-                val box = l.getPathForRange(from, to).getBounds()
-                // Glyphs reach past their row: the dots of i and j above the first
-                // row (the line height is set tight), tails below the last, and a
-                // j's hook left of a row's first word. The box takes them in where
-                // no other word can be, so no part of a letter stays lit early.
-                val pad = box.height * GLYPH_OVERHANG
-                val before = previousEdge[row]
-                previousEdge[row] = if (rtl) box.left else box.right
-                Rect(
-                    left = if (rtl) {
-                        if (to == l.getLineEnd(row, visibleEnd = true)) box.left - pad else box.left
-                    } else if (from == l.getLineStart(row)) box.left - pad else minOf(box.left, before ?: box.left),
-                    top = if (row == 0) box.top - pad else box.top,
-                    right = if (rtl) {
-                        if (from == l.getLineStart(row)) box.right + pad else maxOf(box.right, before ?: box.right)
-                    } else if (to == l.getLineEnd(row, visibleEnd = true)) box.right + pad else box.right,
-                    bottom = if (row == l.lineCount - 1) box.bottom + pad else box.bottom,
-                )
-            }
-        }
-        start = end
-        boxes
-    }
+/**
+ * Where the sweep has got to, for a caller that follows it: the front's x in
+ * the text's own coordinates. Written from the draw, so reading it costs
+ * nothing and needs no state.
+ */
+internal class SungLineProbe {
+    var headX = 0f
 }
 
 /**
- * One line lit as it's sung, for the player's one-line preview: word by word
- * where the source timed the words, the whole line at once where it only timed
- * lines, and dimmed through an instrumental break after it.
+ * One line lit as it's sung, for the player's one-line preview: swept word by word
+ * with the same feathered edge as the lyrics page where the source timed the words,
+ * lit whole where it only timed lines.
  */
 @Composable
-internal fun SungLine(line: LyricLine, position: () -> Long, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier) {
+internal fun SungLine(line: LyricLine, position: () -> Long, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier, probe: SungLineProbe? = null) {
     val bright = MaterialTheme.colorScheme.onSurface
     val text = remember(line) { if (line.words.isEmpty()) line.text else line.words.joinToString("") { it.text } }
     val layout = remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     val rtl = remember(line) { com.opentune.data.lyrics.readsRightToLeft(line) }
     Text(
         text,
-        style = style,
+        style = style.copy(textDirection = if (rtl) TextDirection.Rtl else TextDirection.Ltr)
+            .let { if (tightTrackingFits(line.text)) it else it.copy(letterSpacing = 0.sp) },
         color = bright,
         maxLines = 1,
         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -1050,60 +1305,21 @@ internal fun SungLine(line: LyricLine, position: () -> Long, style: androidx.com
         modifier = modifier
             .graphicsLayer { compositingStrategy = if (line.wordSynced) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
             .drawWithCache {
-                val boxes = wordBoxesOf(layout.value, line, text)
+                val sweep = layout.value?.takeIf { line.wordSynced }?.let { lineSweep(it, line, text, rtl, style.fontSize.toPx(), wash = false, pad = 0f) }
                 onDrawWithContent {
                     drawContent()
-                    if (line.wordSynced) sweepDim(line, boxes, position(), 0.55f, rtl)
+                    if (sweep != null) {
+                        val front = sweep.timeline.frontAt(position().toDouble())
+                        // The preview is a single row, so the front's place on
+                        // the strip is its x in the text.
+                        if (probe != null) probe.headX = sweep.strip.xOn(0, front)
+                        sweep.painter.draw(this, front, 0.55f)
+                    }
                 }
             }
             // The words in a layer of their own, so the sweep's per-frame redraw doesn't lay them down again.
             .graphicsLayer(),
     )
-}
-
-/**
- * Sweeps word by word along the line as it's sung, cutting the alpha of the
- * part not reached yet by [removal] (a fraction of 0..1, fully removed at 1),
- * so the whole active line stays readable and lifts a little as each word
- * lands. A word split over two rows fills its first piece, then its second.
- * Done at draw time, so the line isn't measured again every frame.
- */
-private fun DrawScope.sweepDim(line: LyricLine, boxes: List<List<Rect>>, positionMs: Long, removal: Float, rtl: Boolean = false) {
-    // A wide soft edge, as BitChord's: the light eases across each word rather than wiping it.
-    val feather = 26.dp.toPx()
-    line.words.forEachIndexed { i, word ->
-        val pieces = boxes.getOrNull(i) ?: return@forEachIndexed
-        if (pieces.isEmpty()) return@forEachIndexed
-        val span = (word.endMs - word.startMs).coerceAtLeast(1)
-        // Even through the word: an eased fill rushed the start and lagged the end, off the singing.
-        val t = ((positionMs - word.startMs).toFloat() / span).coerceIn(0f, 1f)
-        if (t >= 1f) return@forEachIndexed
-        val total = pieces.sumOf { it.width.toDouble() }.toFloat().coerceAtLeast(1f)
-        var before = 0f
-        pieces.forEach { box ->
-            val pieceT = ((t * total - before) / box.width.coerceAtLeast(1f)).coerceIn(0f, 1f)
-            before += box.width
-            if (pieceT >= 1f || box.isEmpty) return@forEach
-            val travel = (box.width + feather) * pieceT
-            val litX = if (rtl) box.right - travel else box.left + travel
-            drawRect(
-                brush = if (rtl) Brush.horizontalGradient(
-                    0f to Color.Black.copy(alpha = removal),
-                    1f to Color.Transparent,
-                    startX = litX,
-                    endX = litX + feather,
-                ) else Brush.horizontalGradient(
-                    0f to Color.Transparent,
-                    1f to Color.Black.copy(alpha = removal),
-                    startX = litX - feather,
-                    endX = litX,
-                ),
-                topLeft = Offset(box.left, box.top),
-                size = Size(box.width, box.height),
-                blendMode = BlendMode.DstOut,
-            )
-        }
-    }
 }
 
 /** While the sources are asked: a small pill saying the lyrics are on their way, with a turning mark. */
@@ -1127,10 +1343,10 @@ internal fun SettingUpBadge(modifier: Modifier = Modifier) {
 
 /** Three dots breathing in sequence while an intro plays; like [GapDots], they fade but keep their room. */
 @Composable
-private fun IntroDots(visible: Boolean) {
+private fun IntroDots(visible: Boolean, still: Boolean) {
     val shown = animateFloatAsState(if (visible) 1f else 0f, tween(if (visible) 420 else 260), label = "introShown")
     // Pulsing only while they can be seen; the intro row stays in the list after the singing starts.
-    val pulsing by remember { derivedStateOf { shown.value > 0f } }
+    val pulsing by remember(still) { derivedStateOf { !still && shown.value > 0f } }
     Row(Modifier.padding(vertical = 18.dp).graphicsLayer { alpha = shown.value }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val transition = if (pulsing) rememberInfiniteTransition(label = "intro") else null
         repeat(3) { i ->
