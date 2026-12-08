@@ -3,7 +3,7 @@ import type { LikeStatus } from '@/data/music/api';
 import type { Track } from '@/data/music/types';
 import { queryClient } from '@/lib/queryClient';
 import type { QueueEntry } from '@/playback/queue/timeline';
-import { LikedSongs } from '@/reco/listenLog';
+import { LikedSongs, ListenLog, type PlayRecord } from '@/reco/listenLog';
 import { learnFromListen } from '@/reco/signals';
 import { songOfEntry, type RecoSong } from '@/reco/song';
 import { inParty, steerAfterSkip, usePlayer } from '@/state/player';
@@ -65,8 +65,14 @@ export class ListenClock {
 
   /** Ends the listen under way, if any, without starting another. */
   finish(now = Date.now()): FinishedListen | null {
-    const l = this.listen;
+    const done = this.peek(now);
     this.listen = null;
+    return done;
+  }
+
+  /** The listen under way as it would end now, left going; null before it first plays. */
+  peek(now = Date.now()): FinishedListen | null {
+    const l = this.listen;
     if (!l || l.startedAt == null) return null;
     const heardMs = l.heardMs + (l.since != null ? now - l.since : 0);
     return {
@@ -74,6 +80,19 @@ export class ListenClock {
       albumName: l.albumName, thumbnail: l.thumbnail,
     };
   }
+}
+
+/** A listen as the history keeps it (the same fields learnFromListen writes). */
+export const recordOf = (l: FinishedListen): PlayRecord => ({
+  videoId: l.song.videoId, artist: l.song.artist, durationSec: l.song.durationSec, playedAt: l.startedAt, listenedMs: l.heardMs,
+  title: l.song.title, albumName: l.albumName, thumbnail: l.thumbnail,
+});
+
+let running: ListenClock | null = null;
+
+/** The song playing now, as heard so far, so Replay counts it before it ends; null when none has played or in a room. */
+export function listenUnderWay(now = Date.now()): FinishedListen | null {
+  return inParty() ? null : (running?.peek(now) ?? null);
 }
 
 /** Where a song ended goes to the engine; a skip then turns AutoPlay's songs still to come. */
@@ -108,11 +127,13 @@ function noteLikes(queryKey: readonly unknown[], data: unknown): void {
  * Runs for the app's lifetime (AppShell): every song this browser plays is
  * timed, and how it ended (let play, skipped under 30 s, stopped part way)
  * feeds the engine (reco/signals.ts). Songs played in someone else's room
- * aren't this listener's choices and teach nothing. A tab closed mid-song
- * isn't counted either: leaving says nothing about the song.
+ * aren't this listener's choices and teach nothing. A tab or app closed
+ * mid-song teaches nothing either (leaving says nothing about the song), but
+ * the time heard still goes into the history Replay counts.
  */
 export function startListenLearning(): () => void {
   const clock = new ListenClock();
+  running = clock;
   const observe = () => {
     const { queue, index, status, nowPlaying } = usePlayer.getState();
     const entry = queue[index];
@@ -121,6 +142,17 @@ export function startListenLearning(): () => void {
     // Out of the store's update: learning may reorder the queue.
     if (finished && !inParty()) setTimeout(() => learn(finished), 0);
   };
+  const leave = () => {
+    const heard = clock.finish();
+    if (heard && heard.heardMs >= 1_000 && !inParty()) ListenLog.add(recordOf(heard));
+    ListenLog.flush();
+  };
+  // Back from the browser's page cache: the song playing is timed again from here.
+  const back = (e: PageTransitionEvent) => {
+    if (e.persisted) observe();
+  };
+  window.addEventListener('pagehide', leave);
+  window.addEventListener('pageshow', back);
   observe();
   const offPlayer = usePlayer.subscribe((state, before) => {
     if (state.queue !== before.queue || state.index !== before.index || state.status !== before.status || state.nowPlaying !== before.nowPlaying) observe();
@@ -131,5 +163,8 @@ export function startListenLearning(): () => void {
   return () => {
     offPlayer();
     offLikes();
+    window.removeEventListener('pagehide', leave);
+    window.removeEventListener('pageshow', back);
+    if (running === clock) running = null;
   };
 }

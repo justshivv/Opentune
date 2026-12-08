@@ -182,3 +182,21 @@ it('times a listen by the time it actually plays', async () => {
   // Never played: nothing to learn.
   expect(clock.observe(a, false, null, 90_000)).toBeNull();
 });
+
+it('counts the song playing before it ends, and keeps it when the app closes', async () => {
+  const { usePlayer, reco, stop } = await setup();
+  const { listenUnderWay } = await import('@/playback/listens');
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+  usePlayer.setState({ queue: [reco.asEntry(track('a'), 'context', null)], index: 0, status: 'playing' });
+  clock.mockReturnValue(1_045_000);
+  // Replay counts it while it plays; the history has it only once it ends.
+  expect(listenUnderWay()).toMatchObject({ heardMs: 45_000, startedAt: 1_000_000 });
+  expect(reco.ListenLog.records()).toHaveLength(0);
+  window.dispatchEvent(new Event('pagehide'));
+  expect(reco.ListenLog.records()[0]).toMatchObject({ videoId: 'a', listenedMs: 45_000, playedAt: 1_000_000 });
+  // Written at once: the app may be gone before a delayed save.
+  expect(JSON.parse(localStorage.getItem('opentune:reco:listens')!)).toHaveLength(1);
+  expect(listenUnderWay()).toBeNull();
+  clock.mockRestore();
+  stop();
+});
