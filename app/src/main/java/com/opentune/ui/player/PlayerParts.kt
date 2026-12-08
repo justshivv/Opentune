@@ -1167,7 +1167,13 @@ fun SeekBar(
     // How hard the music is hitting right now, smoothed from the same levels
     // the cover glow breathes with: it drives the waves' flow and height, so
     // they move with the beat instead of rolling on their own.
-    val waveLevel = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    // Each layer's own dance, smoothed in the loop below: the back wave
+    // rides the lows, the middle the mids, the front the highs — so a clap
+    // moves the middle layer while the bass is quiet, and a soft hat
+    // shimmers the front one.
+    val waveLow = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val waveMid = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val waveHigh = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     androidx.compose.runtime.DisposableEffect(visualizer) {
         if (visualizer) com.opentune.playback.AudioLevels.hold()
         onDispose { if (visualizer) com.opentune.playback.AudioLevels.release() }
@@ -1175,22 +1181,34 @@ fun SeekBar(
     val wavesActive = visualizer && playing && dragFraction == null
     LaunchedEffect(wavesActive) {
         if (!wavesActive) return@LaunchedEffect
-        var shown = 0f
+        var paceS = 0f
+        var lowS = 0f
+        var midS = 0f
+        var highS = 0f
         var last = 0L
         while (true) {
             androidx.compose.runtime.withFrameNanos { now ->
                 val lvl = com.opentune.playback.AudioLevels.atSmooth(position())
-                // The dance arrives already smooth — an envelope timed in
-                // the levels themselves, gliding between slices — and a
-                // whisper of time-based smoothing irons out the rest, at the
-                // same speed on any screen.
-                val target = lvl?.dance ?: 0f
+                // The dances arrive already smooth — spring envelopes
+                // timed in the levels themselves, gliding between slices —
+                // so the frame loop adds almost nothing of its own (a 10 ms
+                // whisper against frame jitter) and the tracking stays
+                // tight to the sound. The flow's speed follows the song's
+                // pace (how busy its hits are, averaged over seconds in
+                // the levels): a calm song drifts, a fast one rolls, and
+                // the speed itself never lurches.
                 val dtF = if (last != 0L) ((now - last) / 1_000_000_000f).coerceIn(0f, 0.1f) else 0f
-                shown += (target - shown) * (1f - kotlin.math.exp(-dtF / 0.035f))
-                waveLevel.floatValue = shown
+                paceS += ((lvl?.pace ?: 0f) - paceS) * (1f - kotlin.math.exp(-dtF / 0.4f))
+                val ease = 1f - kotlin.math.exp(-dtF / 0.010f)
+                lowS += ((lvl?.low ?: 0f) - lowS) * ease
+                midS += ((lvl?.mid ?: 0f) - midS) * ease
+                highS += ((lvl?.high ?: 0f) - highS) * ease
+                waveLow.floatValue = lowS
+                waveMid.floatValue = midS
+                waveHigh.floatValue = highS
                 if (last != 0L) {
                     val dt = (now - last) / 1_000_000_000f
-                    waveClock.floatValue = (waveClock.floatValue + dt * (0.35f + shown * 2.2f)) % 93.6f
+                    waveClock.floatValue = (waveClock.floatValue + dt * (0.3f + paceS * 1.3f)) % 93.6f
                 }
                 last = now
             }
@@ -1318,8 +1336,8 @@ fun SeekBar(
                         val c = t.coerceIn(0f, 1f)
                         return c * c * c * (c * (c * 6f - 15f) + 10f)
                     }
-                    fun wave(path: Path, wavelengthDp: Float, amplitudeDp: Float, phase: Float, edge: Float) {
-                        val amp = amplitudeDp.dp.toPx() * (0.45f + waveLevel.floatValue * 0.85f)
+                    fun wave(path: Path, wavelengthDp: Float, amplitudeDp: Float, phase: Float, edge: Float, level: Float) {
+                        val amp = amplitudeDp.dp.toPx() * (0.32f + level * 0.95f)
                         val k = (2 * PI / wavelengthDp.dp.toPx()).toFloat()
                         // The line's baseline IS the bar's own outline: it starts
                         // at the bar's tip centre, hugs the rounded corner up to
@@ -1359,9 +1377,9 @@ fun SeekBar(
                         path.close()
                     }
                     val t = waveClock.floatValue
-                    wave(flowPathA, 160f, waveAmp1, wavePhase(t, 2.4f) + 2.2f, 1.8f)
-                    wave(flowPathB, 125f, waveAmp2, wavePhase(t, 1.8f) + 1.2f, 1.8f)
-                    wave(flowPathC, 95f, waveAmp3, wavePhase(t, 1.3f), 1f)
+                    wave(flowPathA, 160f, waveAmp1, wavePhase(t, 2.4f) + 2.2f, 1.8f, waveLow.floatValue)
+                    wave(flowPathB, 125f, waveAmp2, wavePhase(t, 1.8f) + 1.2f, 1.8f, waveMid.floatValue)
+                    wave(flowPathC, 95f, waveAmp3, wavePhase(t, 1.3f), 1f, waveHigh.floatValue)
                     // A layer's brush over one stretch of the bar, dissolving at
                     // the bar's tips (fadeIn/fadeOut) so no hard edge ever shows.
                     // The dissolve is a fixed width in dp at whichever tip the
@@ -1382,13 +1400,13 @@ fun SeekBar(
                     }
                     // One brush for the layer's whole width: its colours run
                     // uninterrupted from tip to tip, and only the ALPHA melts —
-                    // bright on the played side, easing down across a short
-                    // window centred on the thumb, dimmed from there to the far
-                    // tip. A single fill, so nothing lies over anything else and
-                    // no seam can show; the window stays short, so the thumb
-                    // still marks exactly where the song has reached.
+                    // bright on the played side, easing down across a window
+                    // centred on the thumb, the thumb at its exact middle:
+                    // half the melt on the played side, half on the unplayed
+                    // side, dimmed from there to the far tip. A single fill,
+                    // so nothing lies over anything else and no seam can show.
                     fun junctionBrush(colors: List<Color>, dimmed: List<Color>): Brush {
-                        val melt = 20.dp.toPx()
+                        val melt = 56.dp.toPx()
                         val tip = 40.dp.toPx()
                         // The tip fades give way when the thumb comes near them:
                         // the fade-in must finish before the melt starts, and
