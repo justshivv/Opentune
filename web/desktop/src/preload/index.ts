@@ -31,4 +31,8 @@ contextBridge.exposeInMainWorld('neptuneDesktop', {
   /** The tray's commands: 'play-pause', 'next', 'previous'. */
   onCommand: (listener: (command: unknown) => void) => listen('desktop:command', listener),
   platform: process.platform,
+  /** The title bar's buttons: 'close' (to the tray while it can play), 'minimize' or 'zoom'. */
+  windowControl: (action: 'close' | 'minimize' | 'zoom') => ipcRenderer.send('window:control', action),
+  /** Whether the window is the front one, fills the screen, or is full screen. */
+  onWindowState: (listener: (state: unknown) => void) => listen('window:state', listener),
 });

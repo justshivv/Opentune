@@ -179,6 +179,13 @@ if (!app.requestSingleInstanceLock()) {
       backgroundColor: '#000000',
       icon: ICON,
       autoHideMenuBar: true,
+      // No system title bar: the page runs to the top edge, as a Mac window's does. macOS keeps
+      // its own close, minimise and zoom lights, set in the page's top strip; on Windows and
+      // Linux the page draws the same three (web/app/src/shell/TitleBar.tsx). Windows keeps
+      // its resize edges, Snap and shadow with a hidden title bar; Linux goes frameless.
+      ...(process.platform === 'linux'
+        ? { frame: false }
+        : { titleBarStyle: 'hidden' as const, ...(process.platform === 'darwin' && { trafficLightPosition: { x: 16, y: 13 } }) }),
       webPreferences: {
         session,
         preload: PRELOAD,
@@ -229,6 +236,32 @@ if (!app.requestSingleInstanceLock()) {
       openOutside(url);
     });
     contents.on('will-attach-webview', (event) => event.preventDefault());
+
+    // The title bar the page draws: its buttons, and the state they show (dimmed while the
+    // window isn't the front one, zoom's look while it fills the screen).
+    const sendState = () => {
+      if (!win.isDestroyed()) contents.send('window:state', { focused: win.isFocused(), maximized: win.isMaximized(), fullScreen: win.isFullScreen() });
+    };
+    win.on('focus', sendState);
+    win.on('blur', sendState);
+    win.on('maximize', sendState);
+    win.on('unmaximize', sendState);
+    win.on('enter-full-screen', sendState);
+    win.on('leave-full-screen', sendState);
+    contents.on('did-finish-load', sendState);
+    ipcMain.on('window:control', (event, action: unknown) => {
+      // Only this window's own page, in its main frame.
+      const frame = event.senderFrame;
+      if (event.sender !== contents || !frame || frame !== contents.mainFrame || !isAppUrl(frame.url)) return;
+      if (action === 'close') win.close();
+      else if (action === 'minimize') win.minimize();
+      else if (action === 'zoom') {
+        if (win.isFullScreen()) win.setFullScreen(false);
+        else if (win.isMaximized()) win.unmaximize();
+        else win.maximize();
+      }
+    });
+
     void win.loadURL(`${APP_ORIGIN}/index.html`);
     return win;
   }
