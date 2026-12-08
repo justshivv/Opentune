@@ -3803,5 +3803,7 @@
 "Picked folder": "Folder pilihan",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune tidak bisa mempertahankan akses ke folder itu. Coba pilih lagi, atau pilih folder lain.",
 "Reading your songs… {0} of {1}": "Membaca lagu-lagumu… {0} dari {1}",
-"Switch to {0}": "Beralih ke {0}"
+"Switch to {0}": "Beralih ke {0}",
+"Share plays between my devices": "Bagikan putaran antar perangkat saya",
+"Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "Replay dan Wrapped juga menghitung yang Anda putar di komputer. Putaran dienkripsi dengan kunci perangkat Anda sebelum sampai ke relay."
 }

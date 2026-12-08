@@ -3803,5 +3803,7 @@
 "Picked folder": "選択したフォルダ",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune はそのフォルダへのアクセスを保持できませんでした。もう一度選ぶか、別のフォルダを選んでください。",
 "Reading your songs… {0} of {1}": "曲を読み込み中… {0} / {1}",
-"Switch to {0}": "{0} に切り替える"
+"Switch to {0}": "{0} に切り替える",
+"Share plays between my devices": "デバイス間で再生履歴を共有",
+"Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "パソコンで再生した曲も Replay と Wrapped に含まれます。再生履歴はリレーに届く前にデバイスの鍵で暗号化されます。"
 }

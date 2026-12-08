@@ -3732,5 +3732,7 @@
 "Picked folder": "โฟลเดอร์ที่เลือก",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune ไม่สามารถเก็บสิทธิ์เข้าถึงโฟลเดอร์นั้นไว้ได้ ลองเลือกอีกครั้ง หรือเลือกโฟลเดอร์อื่น",
 "Reading your songs… {0} of {1}": "กำลังอ่านเพลงของคุณ… {0} จาก {1}",
-"Switch to {0}": "สลับไปที่ {0}"
+"Switch to {0}": "สลับไปที่ {0}",
+"Share plays between my devices": "แชร์การเล่นระหว่างอุปกรณ์ของฉัน",
+"Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "Replay และ Wrapped นับเพลงที่คุณเล่นบนคอมพิวเตอร์ด้วย การเล่นจะถูกเข้ารหัสด้วยคีย์ของอุปกรณ์คุณก่อนถึงรีเลย์"
 }

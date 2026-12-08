@@ -40,6 +40,8 @@ data class PlayRecord(
     val artistId: String? = null,
     /** A listen made elsewhere on the account (YouTube Music, another app), brought in from its history. */
     val fromAccount: Boolean = false,
+    /** The Connect device it was played on, for plays shared from another of the person's devices; null for this one. */
+    val device: String? = null,
 ) {
     fun toSong(): Song {
         // Same rule as the library's refs: the fullest credit the book
@@ -243,6 +245,31 @@ object History {
             kept
         }
         return result
+    }
+
+    /**
+     * Plays shared by another of the person's devices (see [com.opentune.data.connect.PlayMail]).
+     * A play is the song and the moment, exactly as the device sent it, so one heard twice is
+     * taken once. That device reported its plays to the account too, and the account's history
+     * (brought in by [mergeAccount], with guessed times) has them again: a song brought in from
+     * the account on the day it was shared is dropped for the shared play, which knows when.
+     *
+     * @return how many plays were new.
+     */
+    fun mergeShared(shared: List<PlayRecord>): Int {
+        if (shared.isEmpty()) return 0
+        var added = 0
+        _records.update { current ->
+            val seen = current.mapTo(HashSet()) { it.videoId to it.playedAt }
+            val fresh = shared.filter { seen.add(it.videoId to it.playedAt) }
+            added = fresh.size
+            if (fresh.isEmpty()) return@update current
+            val day = 86_400_000L
+            val echoes = fresh.groupBy { it.videoId }
+            val kept = current.filterNot { r -> r.fromAccount && echoes[r.videoId]?.any { kotlin.math.abs(it.playedAt - r.playedAt) < day } == true }
+            (kept + fresh).sortedByDescending { it.playedAt }.take(MAX_RECORDS)
+        }
+        return added
     }
 
     fun clear() {

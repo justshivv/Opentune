@@ -8,6 +8,10 @@ export interface PlayRecord {
   playedAt: number;
   /** How long it was heard; 0 when not known. */
   listenedMs: number;
+  /** What Replay shows of it; missing on listens kept before these were. */
+  title?: string;
+  albumName?: string | null;
+  thumbnail?: string | null;
 }
 
 /**
@@ -21,8 +25,10 @@ const LOG_KEY = 'listens';
 const LIKED_KEY = 'liked';
 const MAX_LIKED = 5_000;
 
-/** A saved row: [videoId, artist, durationSec, playedAt, listenedMs]. */
-type Row = [string, string, number | null, number, number];
+/** A saved row: [videoId, artist, durationSec, playedAt, listenedMs, title?, albumName?, thumbnail?]. */
+type Row = [string, string, number | null, number, number, string?, (string | null)?, (string | null)?];
+
+const textOr = (x: unknown): string | null => (typeof x === 'string' && x ? x : null);
 
 export function decodeRecords(saved: unknown): PlayRecord[] {
   if (!Array.isArray(saved)) return [];
@@ -31,13 +37,22 @@ export function decodeRecords(saved: unknown): PlayRecord[] {
     if (!Array.isArray(row) || typeof row[0] !== 'string' || typeof row[1] !== 'string') continue;
     const playedAt = numberOr(row[3], null);
     if (playedAt == null) continue;
-    out.push({ videoId: row[0], artist: row[1], durationSec: numberOr(row[2], null), playedAt, listenedMs: Math.max(0, numberOr(row[4], 0)) });
+    const record: PlayRecord = { videoId: row[0], artist: row[1], durationSec: numberOr(row[2], null), playedAt, listenedMs: Math.max(0, numberOr(row[4], 0)) };
+    const title = textOr(row[5]);
+    if (title) Object.assign(record, { title, albumName: textOr(row[6]), thumbnail: textOr(row[7]) });
+    out.push(record);
   }
   return out.sort((a, b) => b.playedAt - a.playedAt).slice(0, MAX_RECORDS);
 }
 
 export const encodeRecords = (records: readonly PlayRecord[]): Row[] =>
-  records.map((r) => [r.videoId, r.artist, r.durationSec, r.playedAt, Math.round(r.listenedMs)]);
+  records.map((r) => {
+    const row: Row = [r.videoId, r.artist, r.durationSec, r.playedAt, Math.round(r.listenedMs)];
+    if (r.title) row.push(r.title, r.albumName ?? null, r.thumbnail ?? null);
+    return row;
+  });
+
+const added = new Set<(record: PlayRecord) => void>();
 
 let records: PlayRecord[] | null = null;
 const saveRecords = debounced(() => writeStored(LOG_KEY, encodeRecords(ListenLog.records())), 1_000);
@@ -54,6 +69,13 @@ export const ListenLog = {
     // A liked song's artist may be known now.
     likedView = null;
     saveRecords();
+    for (const listener of added) listener(record);
+  },
+
+  /** Hears each listen added; returns how to stop. */
+  onAdd(listener: (record: PlayRecord) => void): () => void {
+    added.add(listener);
+    return () => added.delete(listener);
   },
 
   clear(): void {

@@ -3732,5 +3732,7 @@
 "Picked folder": "Seçilen klasör",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune bu klasöre erişimi koruyamadı. Yeniden seçmeyi dene ya da başka bir klasör seç.",
 "Reading your songs… {0} of {1}": "Şarkıların okunuyor… {0} / {1}",
-"Switch to {0}": "{0} hesabına geç"
+"Switch to {0}": "{0} hesabına geç",
+"Share plays between my devices": "Dinlemeleri cihazlarım arasında paylaş",
+"Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "Replay ve Wrapped bilgisayarda dinlediklerini de sayar. Dinlemeler, aktarıcılara ulaşmadan önce cihazlarının anahtarıyla şifrelenir."
 }

@@ -13,6 +13,7 @@ import {
   MadeForYouIcon,
   NewIcon,
   RecentlyAddedIcon,
+  ReplayIcon,
   SearchIcon,
   SongsIcon,
   type NavIconProps,
@@ -38,6 +39,8 @@ const PRIMARY: NavItem[] = [
   { to: '/search', label: 'Search', Icon: SearchIcon },
   { to: '/home', label: 'Home', Icon: HomeIcon },
   { to: '/new', label: 'New', Icon: NewIcon },
+  // From this browser's own plays and the other devices', so it needs no account.
+  { to: '/replay', label: 'Replay', Icon: ReplayIcon },
 ];
 
 const LIBRARY_ICONS: Record<Exclude<LibrarySection, 'playlists'>, NavItem['Icon']> = {

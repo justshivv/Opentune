@@ -109,6 +109,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
     val waiting by Connect.waiting.collectAsState()
     val accountSync by Connect.accountSync.collectAsState()
     val sendPicks by Connect.sendPicks.collectAsState()
+    val syncPlays by Connect.syncPlays.collectAsState()
     val keepInBackground by Connect.keepInBackground.collectAsState()
     var editingName by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
@@ -211,6 +212,15 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                 { Connect.setSendPicks(it) },
                 summary = "While this phone controls another device, the songs, albums and playlists you start here play there.",
                 icon = ImageVector.vectorResource(AppIcons.Cast),
+            )
+        }
+        item {
+            ToggleRow(
+                "Share plays between my devices",
+                syncPlays,
+                { Connect.setSyncPlays(it) },
+                summary = "Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.",
+                icon = ImageVector.vectorResource(AppIcons.History),
             )
         }
         item {

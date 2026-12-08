@@ -3803,5 +3803,7 @@
 "Picked folder": "선택한 폴더",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune이 그 폴더에 대한 접근 권한을 유지하지 못했어요. 다시 선택하거나 다른 폴더를 선택하세요.",
 "Reading your songs… {0} of {1}": "노래를 읽는 중… {1}개 중 {0}개",
-"Switch to {0}": "{0}(으)로 전환"
+"Switch to {0}": "{0}(으)로 전환",
+"Share plays between my devices": "내 기기 간 재생 기록 공유",
+"Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "컴퓨터에서 재생한 곡도 Replay와 Wrapped에 포함됩니다. 재생 기록은 릴레이에 닿기 전에 기기 키로 암호화됩니다."
 }

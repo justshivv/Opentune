@@ -7,6 +7,8 @@ import { qualityLabel } from '@/shell/quality';
 import { ConnectGroup } from './group';
 import type { CTrack } from './messages';
 import { ConnectSession, controllingOf, meant, positionAt, type ConnectPlayer, type ConnectView, type Device, type Snapshot } from './session';
+import { PlayMail } from './playMail';
+import { PlaysSync } from './playsSync';
 
 /**
  * Connect on the web: this browser is one of the person's devices, sees what
@@ -27,6 +29,8 @@ interface Saved {
   accountSync: boolean | null;
   /** Groups this browser was in before, listened to for their devices that missed a merge. */
   former: string[];
+  /** Share plays with the other devices, for Replay (see playMail.ts). On unless turned off. */
+  syncPlays: boolean;
 }
 
 function defaultName(): string {
@@ -51,6 +55,7 @@ function load(): Saved {
     // Asked for, never assumed (`accountSync` was a default-on switch before).
     accountSync: saved.consent ?? null,
     former: saved.former ?? [],
+    syncPlays: saved.syncPlays ?? true,
   };
 }
 
@@ -220,6 +225,7 @@ export const webPlayer: ConnectPlayer = {
 // ---- Running -------------------------------------------------------------------------------
 
 let session: ConnectSession | null = null;
+let playsSync: PlaysSync | null = null;
 let unsubscribe: (() => void) | null = null;
 let settle: ReturnType<typeof setTimeout> | null = null;
 /** The audio element whose stalls are being listened to; the player swaps between two for crossfades. */
@@ -249,6 +255,8 @@ const notice = (template: string, name: string) => useConnect.setState({ notice:
 let took = 0;
 
 function stop(): void {
+  playsSync?.stop();
+  playsSync = null;
   if (session) took = session.tookAt;
   session?.stop();
   session = null;
@@ -275,6 +283,13 @@ function restart(): void {
     }, notice, undefined, undefined, undefined, (secret) => joinGroup(secret, false), former, took);
     session = s;
     s.start();
+    if (saved.syncPlays) {
+      const mail = await PlayMail.of(group.secret);
+      if (session === s) {
+        playsSync = new PlaysSync(mail, saved.id);
+        playsSync.start();
+      }
+    }
     // The player changing (a song, play/pause, the queue) goes out a moment after it settles.
     hearAudio();
     unsubscribe = usePlayer.subscribe((now, before) => {
@@ -387,6 +402,11 @@ export function initConnect(): void {
   });
   restart();
   void syncAccount();
+}
+
+export function setSyncPlays(on: boolean): void {
+  update({ syncPlays: on });
+  restart();
 }
 
 export function setEnabled(on: boolean): void {

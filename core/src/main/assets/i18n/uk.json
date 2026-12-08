@@ -3744,5 +3744,7 @@
 "Picked folder": "Вибрана папка",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune не вдалося зберегти доступ до цієї папки. Спробуйте вибрати її знову або виберіть іншу.",
 "Reading your songs… {0} of {1}": "Читання ваших пісень… {0} з {1}",
-"Switch to {0}": "Перемкнутися на {0}"
+"Switch to {0}": "Перемкнутися на {0}",
+"Share plays between my devices": "Ділитися прослуховуваннями між моїми пристроями",
+"Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "Replay і Wrapped враховують і те, що ви слухаєте на комп'ютері. Прослуховування шифруються ключем ваших пристроїв, перш ніж потрапити на ретранслятори."
 }

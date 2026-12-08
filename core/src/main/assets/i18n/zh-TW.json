@@ -3780,5 +3780,7 @@
 "Picked folder": "已選資料夾",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune 無法保留該資料夾的存取權。請重新選擇，或選擇其他資料夾。",
 "Reading your songs… {0} of {1}": "正在讀取你的歌曲… {0} / {1}",
-"Switch to {0}": "切換至 {0}"
+"Switch to {0}": "切換至 {0}",
+"Share plays between my devices": "在我的裝置之間分享播放紀錄",
+"Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "Replay 和 Wrapped 也會計入你在電腦上播放的歌曲。播放紀錄在送達中繼前會以你裝置的金鑰加密。"
 }

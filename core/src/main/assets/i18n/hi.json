@@ -3803,5 +3803,7 @@
 "Picked folder": "चुना हुआ फ़ोल्डर",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune उस फ़ोल्डर की पहुँच बनाए नहीं रख सका। उसे फिर से चुनकर देखें, या कोई दूसरा चुनें।",
 "Reading your songs… {0} of {1}": "आपके गाने पढ़े जा रहे हैं… {1} में से {0}",
-"Switch to {0}": "{0} पर बदलें"
+"Switch to {0}": "{0} पर बदलें",
+"Share plays between my devices": "मेरे डिवाइसों के बीच प्ले शेयर करें",
+"Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "कंप्यूटर पर जो चलाते हैं, Replay और Wrapped उसे भी गिनते हैं। रिले तक पहुँचने से पहले प्ले आपके डिवाइसों की कुंजी से एन्क्रिप्ट होते हैं।"
 }

@@ -35,7 +35,15 @@ export function profileNow(now = Date.now()): ListenerProfile {
  * habits from AutoPlay's, the session and the playlists played from take every
  * song in, and the listen kept for the long view. Null when nothing was heard.
  */
-export function learnFromListen(song: RecoSong, heardMs: number, lengthMs: number | null, startedAt: number, now = Date.now()): Outcome | null {
+export function learnFromListen(
+  song: RecoSong,
+  heardMs: number,
+  lengthMs: number | null,
+  startedAt: number,
+  now = Date.now(),
+  /** What Replay shows of the listen: the album's name and the cover. */
+  shown: { albumName: string | null; thumbnail: string | null } | null = null,
+): Outcome | null {
   if (!(heardMs > 0)) return null;
   const outcome = outcomeOf(heardMs, lengthMs);
   const records = ListenLog.records();
@@ -52,7 +60,10 @@ export function learnFromListen(song: RecoSong, heardMs: number, lengthMs: numbe
   // Read for a while only: played again, its reading is kept longer (see TRAITS_KEEP_MS).
   if (outcome !== 'skipped') SongTraitStore.touch(song.videoId, now);
   if (heardMs >= 1_000) {
-    ListenLog.add({ videoId: song.videoId, artist: song.artist, durationSec: song.durationSec, playedAt: startedAt, listenedMs: heardMs });
+    ListenLog.add({
+      videoId: song.videoId, artist: song.artist, durationSec: song.durationSec, playedAt: startedAt, listenedMs: heardMs,
+      title: song.title, albumName: shown?.albumName ?? null, thumbnail: shown?.thumbnail ?? null,
+    });
   }
   return outcome;
 }

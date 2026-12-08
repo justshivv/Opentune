@@ -3732,5 +3732,7 @@
 "Picked folder": "Vybraná složka",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune si nemohl ponechat přístup k této složce. Zkus ji vybrat znovu, nebo vyber jinou.",
 "Reading your songs… {0} of {1}": "Načítání skladeb… {0} z {1}",
-"Switch to {0}": "Přepnout na {0}"
+"Switch to {0}": "Přepnout na {0}",
+"Share plays between my devices": "Sdílet přehrání mezi mými zařízeními",
+"Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "Replay a Wrapped započítají i to, co přehrajete na počítači. Přehrání se před odesláním na relaye zašifrují klíčem vašich zařízení."
 }

@@ -78,6 +78,13 @@ object Connect {
      */
     val sendPicks: StateFlow<Boolean> = _sendPicks.asStateFlow()
 
+    private val _syncPlays = MutableStateFlow(true)
+    /**
+     * The person's devices share their plays (see [PlayMail]), sealed with the group's key, so
+     * Replay and Wrapped count the listening on each of them. On unless turned off in Your devices.
+     */
+    val syncPlays: StateFlow<Boolean> = _syncPlays.asStateFlow()
+
     private val _keepInBackground = MutableStateFlow(false)
     /**
      * While music plays here with the app closed, Connect keeps going, so the person's other
@@ -126,6 +133,7 @@ object Connect {
         _name.value = p.getString("name", null) ?: defaultName(context)
         _sendPicks.value = p.getBoolean("send_picks", false)
         _keepInBackground.value = p.getBoolean("keep_in_background", false)
+        _syncPlays.value = p.getBoolean("sync_plays", true)
         rememberWatches()
     }
 
@@ -204,6 +212,13 @@ object Connect {
     fun setEnabled(on: Boolean) {
         _enabled.value = on
         prefs?.edit { putBoolean("enabled", on) }
+        restart()
+    }
+
+    fun setSyncPlays(on: Boolean) {
+        if (_syncPlays.value == on) return
+        _syncPlays.value = on
+        prefs?.edit { putBoolean("sync_plays", on) }
         restart()
     }
 
@@ -443,10 +458,15 @@ object Connect {
         starting = main.launch {
             // The keys are made off the main thread: the first one builds an elliptic-curve table,
             // seconds on a watch, and the app stood still meanwhile (the menu froze as it opened).
+            // A watch keeps no history of its own to count.
+            val sharing = _syncPlays.value && form != "watch"
             val (mail, pool, made) = withContext(Dispatchers.Default) {
-                // The watches' mailbox rides on the same relay connections, under a filter of its own.
+                // The watches' mailbox rides on the same relay connections, under a filter of its own,
+                // as do the plays the devices share.
                 val mail = WatchMail(group.secret)
-                val pool = RelayPool(Together.RELAYS, listOf(filter, mail.filter()))
+                val plays = if (sharing) PlayMail(group.secret) else null
+                playMail = plays
+                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter()))
                 val made = ConnectSession(
                     group, myId, name, form, ConnectionConnectPlayer { connection ?: player }, pool, view,
                     { template, name -> _notices.tryEmit(Tr.f(template, name)) }, main,
@@ -459,6 +479,9 @@ object Connect {
             val box = WatchMailbox(mail, myId, isWatch = form == "watch", pool, mailStore(), mailScope(), takeRequests)
             mailbox = box
             box.start()
+            playMail?.let { plays ->
+                playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), mailJobs ?: mailScope()).also { it.start() }
+            }
             main.launch { box.waiting.collect { _waiting.value = it } }.also { waitingJob = it }
             session = made.also { it.start() }
         }
@@ -475,6 +498,8 @@ object Connect {
     // ---- Send to watch ---------------------------------------------------------------------
 
     private var mailbox: WatchMailbox? = null
+    @Volatile private var playMail: PlayMail? = null
+    private var playsSync: PlaysSync? = null
     private var waitingJob: Job? = null
     private var mailJobs: CoroutineScope? = null
     private fun mailScope(): CoroutineScope {
@@ -544,6 +569,9 @@ object Connect {
         session?.let { took = it.tookAt }
         mailbox?.stop()
         mailbox = null
+        playsSync?.stop()
+        playsSync = null
+        playMail = null
         waitingJob?.cancel()
         waitingJob = null
         session?.stop()

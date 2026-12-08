@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { renderSVG } from 'uqr';
 import { PageHeader } from '@/components/PageHeader';
-import { disconnectAll, ensureGroup, joinGroup, setAccountSync, setDeviceName, setEnabled, transferTo, useConnect } from '@/connect/connect';
+import { disconnectAll, ensureGroup, joinGroup, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
 import { DeviceIcon, doing } from '@/connect/parts';
 import { Toggle } from './IntegrationSettings';
 import { settingsUi } from './settingsStyles';
@@ -115,6 +115,12 @@ export default function ConnectSettingsPage() {
             detail="Devices signed in to the same account join by themselves. Keeps a private, empty playlist named OpenTune Connect in your library."
             checked={saved.accountSync === true}
             onChange={setAccountSync}
+          />
+          <Toggle
+            label="Share plays between my devices"
+            detail="Replay counts what you play on your phone too, and your phone counts what you play here. Plays are encrypted with your devices' key before they reach the relays."
+            checked={saved.syncPlays}
+            onChange={setSyncPlays}
           />
         </section>
 

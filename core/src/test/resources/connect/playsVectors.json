@@ -1,0 +1,43 @@
+{
+ "secret": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+ "author": "982d45a15abe2ba7f4df0011e114d9f1c0c4d6303fdfeb0483f50598668ff8eb",
+ "tag": "1cf126e6958234518b88e2a202aa55f9",
+ "event": {
+  "id": "195ea36ef6e45a8a2ec129bc2712ceb75247b7b6c5a631c97d1e7ab921f86108",
+  "pubkey": "982d45a15abe2ba7f4df0011e114d9f1c0c4d6303fdfeb0483f50598668ff8eb",
+  "created_at": 1765190400,
+  "kind": 30078,
+  "tags": [
+   [
+    "d",
+    "1cf126e6958234518b88e2a202aa55f9"
+   ]
+  ],
+  "content": "Igv7Le+ZkLiHIUSNV8rd01ykzOyVPU3mLaPfAZryxoVrEYk3N4EznsNG2dY/FCLXQiEEf7jTAqEF/AQdF6/L870Zhuml0G7H7st3XA/aviEu/IVjvL3cnC9xiC/uH11YgWntbPqX2lGNRoJMpn40hVc4D6mcCuUabxIjWQg0bzE3EoVesqSxubDMKKI6hT+8p2m4WKGUkrXUZGuvnZY5lRDvbJSqCu9kltsu3Y5cS+mDH+P2VKGfGRmdpSZvtY47joDRsPWONcHd6wTFK2jUNCx+wNg719EglFWLGgpvhPSU9Hmy+JNN6CxH4hW5PLmtixTS9Hvkxzpok6x1tr4Xp27Pj3pIOeTsl67IXxzPsFaICozERB5ZobfxDfzI7wsUjTMG1K/O82OoJRV0v9Kgr4X9f4TABr6hhuhZhxDA/GI4UhUeSpaLX/YX+q/9AwO9OgIlD6rbH+6SpVUb91Ip/K7WqKJYtxauVmSncqzH/PMpkH1H7DCTBvohhu/zU4Z0gKADO+yoUBznGk5aNg==",
+  "sig": "26564a56ccdd8baf8ac8e6dc216576c46597a5ca43a8bd0b29199d91c1083fd5c78ceb4ed0e7e0a1b149473255c15179f887e7b18b2b7a5fdb32c2e6dd61cd70"
+ },
+ "box": {
+  "device": "phone0000001",
+  "day": "2026-12-08",
+  "part": 0,
+  "plays": [
+   {
+    "videoId": "dQw4w9WgXcQ",
+    "title": "Afterlight",
+    "artist": "Sela",
+    "albumName": "Glasshouse",
+    "durationText": "3:41",
+    "thumbnailUrl": "https://img.test/a.jpg",
+    "playedAt": 1765190000000,
+    "listenedMs": 221000
+   },
+   {
+    "videoId": "abcdefghijk",
+    "title": "Slow Tide",
+    "artist": "Mira Vale",
+    "playedAt": 1765190300000,
+    "listenedMs": 31000
+   }
+  ]
+ }
+}

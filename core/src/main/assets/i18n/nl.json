@@ -3803,5 +3803,7 @@
 "Picked folder": "Gekozen map",
 "NepTune couldn't keep access to that folder. Try picking it again, or pick another one.": "NepTune kon de toegang tot die map niet behouden. Kies hem opnieuw, of kies een andere.",
 "Reading your songs… {0} of {1}": "Je nummers worden gelezen… {0} van {1}",
-"Switch to {0}": "Overschakelen naar {0}"
+"Switch to {0}": "Overschakelen naar {0}",
+"Share plays between my devices": "Afspelen delen tussen mijn apparaten",
+"Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "Replay en Wrapped tellen ook wat je op je computer afspeelt. Afspeelgegevens worden met de sleutel van je apparaten versleuteld voordat ze de relays bereiken."
 }

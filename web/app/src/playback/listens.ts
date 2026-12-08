@@ -15,11 +15,15 @@ export interface FinishedListen {
   heardMs: number;
   lengthMs: number | null;
   startedAt: number;
+  albumName: string | null;
+  thumbnail: string | null;
 }
 
 interface Listen {
   entryId: string;
   song: RecoSong;
+  albumName: string | null;
+  thumbnail: string | null;
   lengthSec: number | null;
   /** When it first played; null until then. */
   startedAt: number | null;
@@ -40,7 +44,10 @@ export class ListenClock {
   observe(entry: QueueEntry | undefined, playing: boolean, durationSec: number | null, now = Date.now()): FinishedListen | null {
     const finished = this.listen && this.listen.entryId !== entry?.entryId ? this.finish(now) : null;
     if (!this.listen && entry) {
-      this.listen = { entryId: entry.entryId, song: songOfEntry(entry), lengthSec: entry.track.durationSec, startedAt: null, heardMs: 0, since: null };
+      this.listen = {
+        entryId: entry.entryId, song: songOfEntry(entry), albumName: entry.track.album?.name || null, thumbnail: entry.track.thumbnail,
+        lengthSec: entry.track.durationSec, startedAt: null, heardMs: 0, since: null,
+      };
     }
     const l = this.listen;
     if (l) {
@@ -62,14 +69,17 @@ export class ListenClock {
     this.listen = null;
     if (!l || l.startedAt == null) return null;
     const heardMs = l.heardMs + (l.since != null ? now - l.since : 0);
-    return { song: l.song, heardMs, lengthMs: l.lengthSec != null && l.lengthSec > 0 ? l.lengthSec * 1000 : null, startedAt: l.startedAt };
+    return {
+      song: l.song, heardMs, lengthMs: l.lengthSec != null && l.lengthSec > 0 ? l.lengthSec * 1000 : null, startedAt: l.startedAt,
+      albumName: l.albumName, thumbnail: l.thumbnail,
+    };
   }
 }
 
 /** Where a song ended goes to the engine; a skip then turns AutoPlay's songs still to come. */
 function learn(listen: FinishedListen): void {
   try {
-    const outcome = learnFromListen(listen.song, listen.heardMs, listen.lengthMs, listen.startedAt);
+    const outcome = learnFromListen(listen.song, listen.heardMs, listen.lengthMs, listen.startedAt, Date.now(), { albumName: listen.albumName, thumbnail: listen.thumbnail });
     if (outcome === 'skipped') steerAfterSkip();
   } catch (error) {
     // What the engine learns is never worth stopping the music for.
