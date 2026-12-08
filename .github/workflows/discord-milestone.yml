@@ -1,8 +1,15 @@
 # Ships the next version when the Discord server reaches its member goal.
 #
 # Every hour it reads the server's member count from the public invite (no
-# token needed). Once the count reaches GOAL it bumps app/build.gradle.kts on
-# main to VERSION, starts the Release workflow, and turns itself off.
+# token needed). Once the count reaches GOAL it:
+#   1. bumps app/build.gradle.kts to VERSION on top of main, and pushes that
+#      commit as the tag v<VERSION> and the branch release-<VERSION>. Main
+#      only takes pull requests, and this workflow's token can't skip that
+#      rule, so main itself is left for you to bump by merging that branch.
+#   2. runs the Release workflow on the tag, and waits for it,
+#   3. then runs Desktop release and the website deploy, which don't start
+#      on their own for a release built from a tag,
+#   4. and turns itself off.
 #
 # Release notes are picked up the usual way if they are on main by then:
 # docs/releases/<VERSION>.md for the GitHub release, and the fastlane
@@ -30,7 +37,7 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 150
     steps:
       - name: Member count
         id: count
@@ -74,7 +81,7 @@ jobs:
             running=$((running + n))
           done
           if [ "$running" -gt 0 ]; then
-            echo "A Release run started here is still going."
+            echo "A Release run started by hand is still going; trying again next hour."
             echo "go=false" >> "$GITHUB_OUTPUT"
           else
             echo "go=true" >> "$GITHUB_OUTPUT"
@@ -85,36 +92,62 @@ jobs:
         with:
           ref: main
 
-      - name: Bump to ${{ env.VERSION }}
+      - name: Tag v${{ env.VERSION }}
         if: steps.state.outputs.go == 'true'
         run: |
           set -euo pipefail
-          file=app/build.gradle.kts
-          current="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' "$file" | head -n 1)"
-          if [ "$current" = "$VERSION" ]; then
-            echo "main is already at $VERSION."
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            echo "The tag v$VERSION is already there; releasing it as it is."
             exit 0
           fi
-          code="$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' "$file" | head -n 1)"
-          sed -i "s/versionCode = $code/versionCode = $((code + 1))/; s/versionName = \"$current\"/versionName = \"$VERSION\"/" "$file"
-          git diff --stat
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "Release OpenTune $VERSION: the Discord server reached $GOAL members"
-          git push origin HEAD:main
+          file=app/build.gradle.kts
+          current="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' "$file" | head -n 1)"
+          if [ "$current" != "$VERSION" ]; then
+            code="$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' "$file" | head -n 1)"
+            sed -i "s/versionCode = $code/versionCode = $((code + 1))/; s/versionName = \"$current\"/versionName = \"$VERSION\"/" "$file"
+            git diff --stat
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "Release OpenTune $VERSION: the Discord server reached $GOAL members"
+          fi
+          git push origin "HEAD:refs/tags/v$VERSION"
+          git push origin "HEAD:refs/heads/release-$VERSION" || echo "::warning::Could not push the branch release-$VERSION."
 
-      # A push made with this workflow's token starts no other workflow, so
-      # the release is started directly, on the bump commit.
-      - name: Start the release
+      - name: Release
         if: steps.state.outputs.go == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh workflow run release.yml --ref main
-          echo "Release of v$VERSION started." >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          gh workflow run release.yml --ref "v$VERSION"
+          id=""
+          for _ in $(seq 1 30); do
+            sleep 10
+            id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=20" \
+              --jq "[.workflow_runs[] | select(.head_branch == \"v$VERSION\")][0].id // empty")"
+            [ -n "$id" ] && break
+          done
+          if [ -z "$id" ]; then
+            echo "::error::The Release run for v$VERSION did not show up."
+            exit 1
+          fi
+          echo "Release run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$id" --exit-status --interval 60 > /dev/null
 
+      - name: Desktop downloads and website
+        if: steps.state.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh workflow run desktop-release.yml --ref main -f tag="v$VERSION"
+          gh workflow run pages.yml --ref main
+          echo "v$VERSION is out. Merge release-$VERSION into main so main says $VERSION too." >> "$GITHUB_STEP_SUMMARY"
+
+      # Off once it has fired, also when the release failed: a failed release
+      # is fixed by hand, not by building it again every hour.
       - name: Turn this check off
-        if: steps.state.outputs.go == 'true' || steps.state.outputs.released == 'true'
+        if: always() && (steps.state.outputs.go == 'true' || steps.state.outputs.released == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow disable discord-milestone.yml
