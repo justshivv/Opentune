@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import com.opentune.ui.theme.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -871,6 +872,14 @@ private fun ConnectRows() {
         linkError?.let { NoteRow(it, colour = MaterialTheme.colorScheme.error, inset = ICON_INSET) }
     } else {
         val g = group!!
+        val name by DesktopConnect.name.collectAsState()
+        var draft by remember(name) { mutableStateOf(name) }
+        // Saved once typing stops, so the other devices aren't sent every letter.
+        LaunchedEffect(draft) {
+            kotlinx.coroutines.delay(800)
+            if (draft.isNotBlank() && draft.trim() != name) DesktopConnect.setDeviceName(draft)
+        }
+        FieldRow("This computer's name", draft, { draft = it.take(40) }, detail = "What your other devices call it.", inset = ICON_INSET)
         Row(
             Modifier.fillMaxWidth().padding(start = ICON_INSET, end = TEXT_INSET, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

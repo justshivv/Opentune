@@ -53,6 +53,11 @@ internal object DesktopConnect {
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefs by lazy { appContext.getSharedPreferences(PREFS_NAME, 0) }
     private val secretFile by lazy { File(appContext.getFilesDir().parentFile, "connect.json") }
+    /** Groups this computer was in before, newest first, sealed like the group itself. */
+    private val formerFile by lazy { File(appContext.getFilesDir().parentFile, "connect-former.json") }
+    private const val MAX_FORMER = 3
+    /** How long a notice ("Your phone took the music") stays in Settings. */
+    private const val NOTICE_MS = 8_000L
 
     private val _enabled = MutableStateFlow(true)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
@@ -65,13 +70,25 @@ internal object DesktopConnect {
 
     private val _lastNotice = MutableStateFlow<String?>(null)
     val lastNotice: StateFlow<String?> = _lastNotice.asStateFlow()
+    private var noticeJob: Job? = null
+
+    private val _name = MutableStateFlow("Desktop")
+    /** What the other devices call this computer. */
+    val name: StateFlow<String> = _name.asStateFlow()
 
     /** A Connect group opened via an `opentune://connect/#…` link, awaiting user confirmation. */
     private val _pendingLink = MutableStateFlow<ConnectGroup?>(null)
     val pendingLink: StateFlow<ConnectGroup?> = _pendingLink.asStateFlow()
 
     private var myId: String = ""
-    private var myName: String = "Desktop"
+    private var myName: String
+        get() = _name.value
+        set(v) { _name.value = v }
+    /**
+     * When this computer last took the music, kept from one session to the next: Connect
+     * starting over (a group joined, the switch flipped) isn't taking it.
+     */
+    private var took = 0L
     private var session: ConnectSession? = null
     private var starting: Job? = null
     private var viewJob: Job? = null
@@ -94,7 +111,8 @@ internal object DesktopConnect {
                 val host = withContext(Dispatchers.IO) {
                     runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf { it.isNotBlank() }
                 }
-                if (host != null && host != myName) {
+                // Unless the person named it meanwhile.
+                if (host != null && host != myName && prefs.getString(KEY_NAME, null) == null) {
                     myName = host
                     prefs.edit().putString(KEY_NAME, host).apply()
                     session?.rename(host)
@@ -170,6 +188,9 @@ internal object DesktopConnect {
             val prev = _group.value
             if (prev == next && session != null) return@launch
             stopSessionOnMain(next = if (bring && prev != null && prev != next) next.encoded else null)
+            // The old group is listened to for a while longer, for its devices that were off just now.
+            val former = (listOfNotNull(prev?.encoded) + formerSecrets()).filter { it != next.encoded }.distinct().take(MAX_FORMER)
+            SecretVault.write(formerFile, former.joinToString(",").ifEmpty { null })
             SecretVault.write(secretFile, next.encoded)
             _group.value = next
             _enabled.value = true
@@ -182,8 +203,31 @@ internal object DesktopConnect {
         mainScope.launch {
             stopSessionOnMain()
             SecretVault.write(secretFile, null)
+            SecretVault.write(formerFile, null)
             _group.value = null
             _lastNotice.value = null
+        }
+    }
+
+    /** Names this computer for the other devices; kept for the next start. */
+    fun setDeviceName(name: String) {
+        val clean = name.trim().take(40).ifBlank { return }
+        mainScope.launch {
+            myName = clean
+            prefs.edit().putString(KEY_NAME, clean).apply()
+            session?.rename(clean)
+        }
+    }
+
+    private fun formerSecrets(): List<String> =
+        SecretVault.read(formerFile)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+
+    private fun notice(text: String) {
+        _lastNotice.value = text
+        noticeJob?.cancel()
+        noticeJob = mainScope.launch {
+            kotlinx.coroutines.delay(NOTICE_MS)
+            if (_lastNotice.value == text) _lastNotice.value = null
         }
     }
 
@@ -196,13 +240,15 @@ internal object DesktopConnect {
     private fun startSessionOnMain() {
         val g = _group.value ?: return
         stopSessionOnMain()
+        val former = formerSecrets().mapNotNull(ConnectGroup::parse).filter { it != g }
         val filter = buildJsonObject {
             put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
-            put("#t", JsonArray(listOf(JsonPrimitive(g.tag))))
+            put("#t", JsonArray((listOf(g) + former).map { JsonPrimitive(it.tag) }))
             put("since", System.currentTimeMillis() / 1000 - 10)
         }
         val stateFlow = MutableStateFlow(ConnectView(myId, myName))
         val nameAtStart = myName
+        val carried = took
         viewJob = mainScope.launch { stateFlow.collect { _view.value = it } }
         starting = mainScope.launch {
             // Key generation runs off the main thread; the session itself runs on mainScope (Dispatchers.Main).
@@ -216,9 +262,11 @@ internal object DesktopConnect {
                     player = DesktopConnectPlayer,
                     transport = pool,
                     view = stateFlow,
-                    notice = { template, deviceName -> _lastNotice.value = Tr.f(template, deviceName) },
+                    notice = { template, deviceName -> notice(Tr.f(template, deviceName)) },
                     scope = mainScope,
                     moved = { secret -> ConnectGroup.parse(secret)?.let { join(it, bring = false) } },
+                    former = former,
+                    took = carried,
                 )
             }
             session = made
@@ -247,6 +295,7 @@ internal object DesktopConnect {
         starting?.cancel(); starting = null
         watchJob?.cancel(); watchJob = null
         viewJob?.cancel(); viewJob = null
+        session?.let { took = it.tookAt }
         session?.stop(next)
         session = null
         _view.value = null
@@ -301,8 +350,9 @@ private object DesktopConnectPlayer : ConnectPlayer {
 
     override fun play() = Player.play()
     override fun pause() = Player.pause()
-    override fun next() = Player.skipNext()
-    override fun previous() = Player.skipPrevious()
+    // As the buttons here: a guest in a Listen Together room asks the room's host instead.
+    override fun next() = Player.next()
+    override fun previous() = Player.previous()
     override fun seekTo(ms: Long) = Player.seekTo(ms, byHand = false)
     override fun setVolume(v: Float) = Player.setVolume(v.toDouble())
 
@@ -371,8 +421,9 @@ private object DesktopConnectPlayer : ConnectPlayer {
         val songs = queue.filter { isYouTubeId(it.id) }.map(CTrack::toSong)
         if (songs.isEmpty()) return false
         val start = index.coerceIn(songs.indices)
-        Player.playAll(songs, start, atMs = pos.coerceAtLeast(0L))
-        if (!playing) Player.pause()
+        // Opened paused, not paused after: on the bit-perfect path the engine waits for the device,
+        // and a pause before it exists would start the song over from 0:00.
+        Player.playAll(songs, start, atMs = pos.coerceAtLeast(0L), paused = !playing)
         return true
     }
 
