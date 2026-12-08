@@ -298,7 +298,10 @@ internal object MiniWindow {
     /** Changes the state; saved unless [save] is false (while a drag is still going). */
     fun update(save: Boolean = true, change: (MiniState) -> MiniState) {
         _state.value = change(_state.value)
-        if (save) prefs.save(_state.value)
+        if (save) {
+            val toSave = preSearchY?.let { _state.value.copy(y = it) } ?: _state.value
+            prefs.save(toSave)
+        }
     }
 
     /** The screens' work areas (the screen less the taskbar or Dock), the main screen first. */

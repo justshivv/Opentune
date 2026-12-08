@@ -58,7 +58,7 @@ import kotlinx.coroutines.CompletableDeferred
 
 /** A device's icon by its form. */
 internal fun formIcon(form: String): ImageVector = when (form) {
-    "web" -> Icons.Rounded.Laptop
+    "web", "desktop" -> Icons.Rounded.Laptop
     "watch" -> Icons.Rounded.Watch
     else -> Icons.Rounded.Smartphone
 }

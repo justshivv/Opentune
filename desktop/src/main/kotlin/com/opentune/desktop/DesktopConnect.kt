@@ -96,6 +96,7 @@ internal object DesktopConnect {
                 }
                 if (host != null && host != myName) {
                     myName = host
+                    prefs.edit().putString(KEY_NAME, host).apply()
                     session?.rename(host)
                 }
             }
@@ -120,9 +121,9 @@ internal object DesktopConnect {
                 stopped.countDown()
             }
         }
-        runCatching { stopped.await(300, TimeUnit.MILLISECONDS) }
+        val completed = runCatching { stopped.await(300, TimeUnit.MILLISECONDS) }.getOrDefault(false)
         // ConnectSession.stop() sends the leave message and closes sockets 600 ms later.
-        if (hadSession) runCatching { Thread.sleep(700) }
+        if (hadSession && completed) runCatching { Thread.sleep(700) }
     }
 
     fun setEnabled(on: Boolean) {
@@ -147,9 +148,9 @@ internal object DesktopConnect {
         return true
     }
 
-    /** Stages a group opened via an OS deep link for explicit user confirmation. */
+    /** Stages a group opened via an OS deep link for explicit user confirmation; ignores new links while one is pending. */
     fun requestJoinFromLink(group: ConnectGroup) {
-        if (_group.value == group) return
+        if (_pendingLink.value != null || _group.value == group) return
         _pendingLink.value = group
     }
 
@@ -358,10 +359,10 @@ private object DesktopConnectPlayer : ConnectPlayer {
         val q = Player.queue.value
         val cur = Player.index.value
         if (cur !in q.indices) return false
+        val ytIndices = upcomingYouTubeIndices(q, cur)
+        if (ytIndices.isEmpty()) return false
         val fromIdx = resolveUpcomingIndex(from, id) ?: return false
-        val minUpcoming = cur + 1
-        if (minUpcoming > q.lastIndex) return false
-        val toIdx = (minUpcoming + to).coerceIn(minUpcoming, q.lastIndex)
+        val toIdx = ytIndices[to.coerceIn(ytIndices.indices)]
         Player.move(fromIdx, toIdx)
         return true
     }
@@ -375,15 +376,16 @@ private object DesktopConnectPlayer : ConnectPlayer {
         return true
     }
 
+    private fun upcomingYouTubeIndices(q: List<com.opentune.data.model.Song>, cur: Int): List<Int> =
+        ((cur + 1) until q.size).filter { isYouTubeId(q[it].videoId) }
+
     private fun resolveUpcomingIndex(at: Int, id: String): Int? {
         val q = Player.queue.value
         val cur = Player.index.value
         if (cur !in q.indices) return null
-        val direct = cur + 1 + at
-        if (direct in q.indices && q[direct].videoId == id) return direct
-        for (i in (cur + 1) until q.size) {
-            if (q[i].videoId == id) return i
-        }
-        return null
+        val ytIndices = upcomingYouTubeIndices(q, cur)
+        val direct = ytIndices.getOrNull(at)
+        if (direct != null && q[direct].videoId == id) return direct
+        return ytIndices.firstOrNull { q[it].videoId == id }
     }
 }
