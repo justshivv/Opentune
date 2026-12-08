@@ -1,6 +1,6 @@
 {
-  "name": "OpenTune",
-  "short_name": "OpenTune",
+  "name": "NepTune",
+  "short_name": "NepTune",
   "description": "A free, open-source music player for Android.",
   "start_url": "./",
   "scope": "./",

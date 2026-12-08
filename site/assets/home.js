@@ -11,14 +11,16 @@
     const np = $("np"), hero = $("hero");
     if (!np || !hero) return;
     const SONGS = [
-      { id: "weeknd", t: "Blinding Lights", a: "The Weeknd", alt: "The cover of After Hours by The Weeknd", c: ["#b3122a", "#d08a2e", "#5a1a2a"], at: 64 },
-      { id: "aujla", t: "Softly", a: "Karan Aujla", alt: "The cover of Making Memories by Karan Aujla", c: ["#7d5bd1", "#c8876a", "#2f2466"], at: 47 },
-      { id: "rockstar", t: "Kun Faya Kun", a: "A.R. Rahman", alt: "The cover of the Rockstar soundtrack", c: ["#e2532f", "#f0a03a", "#8a1c22"], at: 92 },
-      { id: "sza", t: "Kill Bill", a: "SZA", alt: "The cover of SOS by SZA", c: ["#1f6fb5", "#3fb0c8", "#0b3f86"], at: 31 },
-      { id: "dualipa", t: "Future Nostalgia", a: "Dua Lipa", alt: "The cover of Future Nostalgia by Dua Lipa", c: ["#d99a3a", "#c2453a", "#1f6a5c"], at: 75 },
+      { id: "weeknd", t: "Blinding Lights", a: "The Weeknd", alt: "The cover of After Hours by The Weeknd", c: ["#b3122a", "#d08a2e", "#5a1a2a"], at: 64, q: "Hi-Res Lossless · 24-bit/48 kHz", hr: 1 },
+      { id: "aerluc", t: "Tell Me Something I Don't Know", a: "aerluc", alt: "The cover of Tell Me Something I Don't Know by aerluc", c: ["#a9ba3d", "#cfd38b", "#23261c"], at: 58, q: "Lossless · 16-bit/44.1 kHz" },
+      { id: "aujla", t: "Softly", a: "Karan Aujla", alt: "The cover of Making Memories by Karan Aujla", c: ["#7d5bd1", "#c8876a", "#2f2466"], at: 47, q: "Lossless · 16-bit/44.1 kHz" },
+      { id: "rockstar", t: "Kun Faya Kun", a: "A.R. Rahman", alt: "The cover of the Rockstar soundtrack", c: ["#e2532f", "#f0a03a", "#8a1c22"], at: 92, q: "Hi-Res Lossless · 24-bit/48 kHz", hr: 1 },
+      { id: "sza", t: "Kill Bill", a: "SZA", alt: "The cover of SOS by SZA", c: ["#1f6fb5", "#3fb0c8", "#0b3f86"], at: 31, q: "Lossless · 16-bit/44.1 kHz" },
+      { id: "dualipa", t: "Future Nostalgia", a: "Dua Lipa", alt: "The cover of Future Nostalgia by Dua Lipa", c: ["#d99a3a", "#c2453a", "#1f6a5c"], at: 75, q: "Hi-Res Lossless · 24-bit/48 kHz", hr: 1 },
     ];
     const LENGTH = 200, EVERY = 4800;
     const art = $("np-art"), title = $("np-title"), artist = $("np-artist"), fill = $("np-fill"), now = $("np-now"), left = $("np-left"), play = $("np-play");
+    
     const covers = [art.querySelector("img")];
     const clock = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -50,9 +52,16 @@
       if (img.complete) light(); else img.addEventListener("load", light, { once: true });
       np.classList.add("swap");
       clearTimeout(swap);
-      swap = setTimeout(() => { title.textContent = song.t; artist.textContent = song.a; np.classList.remove("swap"); }, 160);
+      swap = setTimeout(() => { title.textContent = song.t; artist.textContent = song.a; np.querySelectorAll(".np-q-text").forEach((el) => { el.textContent = song.q; }); np.classList.toggle("hires", !!song.hr); np.classList.remove("swap");
+        // The shine starts over with the song: a fresh copy
+        // of its window restarts its pass from rest, so the
+        // sweep never lands mid-word on a change.
+        const sh = np.querySelector(".np-q-shine");
+        if (sh) sh.replaceWith(sh.cloneNode(true));
+      }, 160);
       pos = song.at;
       paint();
+    cover(1);
       cover(at + 1 < SONGS.length ? at + 1 : 0);
     }
     const schedule = () => {
