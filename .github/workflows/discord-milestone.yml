@@ -6,10 +6,11 @@
 #      commit as the tag v<VERSION> and the branch release-<VERSION>. Main
 #      only takes pull requests, and this workflow's token can't skip that
 #      rule, so main itself is left for you to bump by merging that branch.
-#   2. runs the Release workflow on the tag, and waits for it,
-#   3. then runs Desktop release and the website deploy, which don't start
-#      on their own for a release built from a tag,
-#   4. and turns itself off.
+#   2. runs the Release workflow on the tag (phone, TV and watch APKs), and
+#      waits for it,
+#   3. then builds the Compose desktop app, the Electron desktop app and the
+#      iPhone app from the tag and attaches them to the release,
+#   4. updates the website, and turns itself off.
 #
 # Release notes are picked up the usual way if they are on main by then:
 # docs/releases/<VERSION>.md for the GitHub release, and the fastlane
@@ -37,7 +38,7 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 300
     steps:
       - name: Member count
         id: count
@@ -113,36 +114,53 @@ jobs:
           git push origin "HEAD:refs/tags/v$VERSION"
           git push origin "HEAD:refs/heads/release-$VERSION" || echo "::warning::Could not push the branch release-$VERSION."
 
-      - name: Release
+      - name: Release, then every other build
         if: steps.state.outputs.go == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          gh workflow run release.yml --ref "v$VERSION"
-          id=""
-          for _ in $(seq 1 30); do
-            sleep 10
-            id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=20" \
-              --jq "[.workflow_runs[] | select(.head_branch == \"v$VERSION\")][0].id // empty")"
-            [ -n "$id" ] && break
-          done
-          if [ -z "$id" ]; then
-            echo "::error::The Release run for v$VERSION did not show up."
+          set -uo pipefail
+          tag="v$VERSION"
+          # Starts a workflow and prints the id of the run it made.
+          start() {
+            local wf="$1" ref="$2" since id=""
+            shift 2
+            since="$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)"
+            gh workflow run "$wf" --ref "$ref" "$@" || return 1
+            for _ in $(seq 1 30); do
+              sleep 10
+              id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?event=workflow_dispatch&created=%3E%3D$since" --jq '.workflow_runs[0].id // empty')"
+              [ -n "$id" ] && break
+            done
+            [ -n "$id" ] || { echo "::error::$wf did not start." >&2; return 1; }
+            echo "- $wf: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" >> "$GITHUB_STEP_SUMMARY"
+            echo "$id"
+          }
+
+          # Android phone, TV and watch APKs; this also creates the release.
+          id="$(start release.yml "$tag")" || exit 1
+          if ! gh run watch "$id" --exit-status --interval 60 > /dev/null; then
+            echo "::error::Release failed, so nothing else was built."
             exit 1
           fi
-          echo "Release run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" >> "$GITHUB_STEP_SUMMARY"
-          gh run watch "$id" --exit-status --interval 60 > /dev/null
 
-      - name: Desktop downloads and website
-        if: steps.state.outputs.go == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh workflow run desktop-release.yml --ref main -f tag="v$VERSION"
-          gh workflow run pages.yml --ref main
-          echo "v$VERSION is out. Merge release-$VERSION into main so main says $VERSION too." >> "$GITHUB_STEP_SUMMARY"
+          # Both desktop apps and the iPhone app, side by side, onto the new release.
+          failed=0
+          ids=()
+          for wf in desktop-release.yml electron-desktop.yml ios.yml; do
+            if one="$(start "$wf" main -f tag="$tag")"; then ids+=("$wf:$one"); else failed=1; fi
+          done
+          for pair in "${ids[@]}"; do
+            if ! gh run watch "${pair#*:}" --exit-status --interval 60 > /dev/null; then
+              echo "::error::${pair%%:*} failed."
+              failed=1
+            fi
+          done
+
+          # The website's download buttons and SideStore source, from what's attached now.
+          start pages.yml main > /dev/null || failed=1
+          echo "$tag is out. Merge release-$VERSION into main so main says $VERSION too." >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
 
       # Off once it has fired, also when the release failed: a failed release
       # is fixed by hand, not by building it again every hour.

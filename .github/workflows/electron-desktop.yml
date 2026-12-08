@@ -1,6 +1,7 @@
 # Builds NepTune for desktop (web/desktop: the web player in an Electron window) for Windows,
-# macOS and Linux, and keeps the installers as workflow artifacts. Nothing is published: the
-# Compose app's own release workflow (desktop-release.yml) is unchanged.
+# macOS and Linux, and keeps the installers as workflow artifacts. Run by hand with a tag, it
+# builds that tag as the app's version (versionName in app/build.gradle.kts) and attaches the
+# installers to its GitHub release, beside the Compose app's (desktop-release.yml).
 name: Electron desktop
 
 on:
@@ -10,12 +11,16 @@ on:
   pull_request:
     paths: ['web/desktop/**', 'web/shared/**', 'web/extension/lib/**', '.github/workflows/electron-desktop.yml']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to attach the installers to, e.g. v1.2.0 (empty builds without publishing)
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: electron-desktop-${{ github.ref }}
+  group: electron-desktop-${{ github.ref }}-${{ inputs.tag }}
   cancel-in-progress: true
 
 jobs:
@@ -34,6 +39,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      # The installers carry the app's version, whatever package.json says.
+      - name: Version
+        shell: bash
+        run: |
+          v="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          node -e "const f='web/desktop/package.json',p=JSON.parse(require('fs').readFileSync(f,'utf8'));p.version=process.argv[1];require('fs').writeFileSync(f,JSON.stringify(p,null,2)+'\n')" "$v"
+          echo "Building NepTune $v"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -61,3 +75,27 @@ jobs:
             web/desktop/release/*.AppImage
             web/desktop/release/*.deb
           if-no-files-found: error
+
+  publish:
+    needs: build
+    if: inputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: neptune-desktop-*
+          path: installers
+          merge-multiple: true
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          cd installers
+          ls -la
+          sha256sum * > "NepTune-desktop-$TAG-SHA256SUMS.txt"
+          gh release upload "$TAG" * --clobber --repo "$GITHUB_REPOSITORY"
