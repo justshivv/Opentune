@@ -13,10 +13,14 @@ import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.opentune.R
 import com.opentune.data.library.LibraryStore
+import com.opentune.data.lyrics.LyricLine
+import com.opentune.data.lyrics.LyricWord
+import com.opentune.lyrics.LyricsNow
 import com.opentune.data.settings.AppSettings
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,6 +78,23 @@ class StyledWidgetsScreenshotTest {
         songOn(warm = true)
         for (case in cases) save("widget-${case.name}-warm", place(case), case.widthDp, case.heightDp)
     }
+
+    @Test fun pocketShowsLyrics() {
+        // Off by default, and the Pocket player shows lyrics all the same.
+        AppSettings.updateLyrics { it.copy(onWidgets = false) }
+        songOn(warm = false)
+        val pocket = cases.single { it.provider == PocketWidget::class.java }
+        NowPlayingWidget.showLyrics(context, LyricsNow("aaaaaaaaaa1", line("We hung the lanterns on the line"), line("And waited for the light to go")))
+        val view = place(pocket)
+        assertTrue(WidgetLyrics.wanted(context, playing = true))
+        assertEquals(View.VISIBLE, view.findViewById<View>(R.id.widget_lyric_now).visibility)
+        assertEquals("We hung the lanterns on the line", view.findViewById<TextView>(R.id.widget_lyric_now).text.toString())
+        assertEquals("And waited for the light to go", view.findViewById<TextView>(R.id.widget_lyric_next).text.toString())
+        save("widget-pocket-lyrics", view, pocket.widthDp, pocket.heightDp)
+        NowPlayingWidget.showLyrics(context, null)
+    }
+
+    private fun line(text: String) = LyricLine(0, 1_000, text, listOf(LyricWord(text, 0, 1_000)), wordSynced = true)
 
     private fun place(case: Case): View {
         val manager = AppWidgetManager.getInstance(context)

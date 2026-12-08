@@ -10,7 +10,8 @@
     <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:padding="4dp" android:background="@drawable/widget_pocket_bezel">
         <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="8dp" android:background="@drawable/widget_pocket_screen">
             <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
-                <ImageView android:id="@+id/widget_cover" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="0.9" android:scaleType="fitCenter"
+                <ImageView android:id="@+id/widget_cover" android:layout_width="wrap_content" android:layout_height="match_parent" android:adjustViewBounds="true"
+                    android:maxWidth="64dp" android:scaleType="fitStart"
                     android:importantForAccessibility="no" android:src="@drawable/ic_widget_cover" />
                 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="8dp" android:orientation="vertical">
                     <TextView android:id="@+id/widget_title" style="@style/WidgetTitle" android:textSize="14sp" android:maxLines="3" android:fontFamily="sans-serif-black"
@@ -19,6 +20,10 @@
                         android:text="@string/widget_open" tools:text="The Lanterns" />
                 </LinearLayout>
             </LinearLayout>
+            <TextView android:id="@+id/widget_lyric_now" style="@style/WidgetLyricNow" android:textSize="14sp" android:maxLines="2" android:layout_marginTop="6dp"
+                android:textColor="#FFFFFFFF" android:lineSpacingMultiplier="1.05" tools:text="Under paper moons we said goodbye" />
+            <TextView android:id="@+id/widget_lyric_next" style="@style/WidgetLyricNext" android:textSize="12sp" android:maxLines="1"
+                tools:text="And the lanterns went out one by one" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="horizontal" android:gravity="center_vertical">
                 <Chronometer android:id="@+id/widget_elapsed" android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:textColor="#E6FFFFFF" android:textSize="10sp" android:fontFamily="monospace" />

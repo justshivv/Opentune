@@ -62,7 +62,8 @@ import kotlinx.coroutines.withContext
  *
  * With Lyrics on widgets, the larger ones (Album artwork, Studio, and Now
  * playing two rows tall) show the sung line and the next under the title,
- * from the lyrics the player already has; see [WidgetLyrics].
+ * from the lyrics the player already has; see [WidgetLyrics]. The Pocket
+ * player shows them on its screen whatever that setting says.
  */
 @OptIn(UnstableApi::class)
 open class NowPlayingWidget : AppWidgetProvider() {
@@ -380,11 +381,12 @@ open class NowPlayingWidget : AppWidgetProvider() {
         /**
          * The sung line and the next under the title, or neither: with the setting off, no synced
          * lyrics, or lines from another song than [state]'s. The title keeps to one line while
-         * they show, so they fit; [titleLines] is what it takes otherwise.
+         * they show, so they fit; [titleLines] is what it takes otherwise. [always] shows them
+         * whatever the setting says, for the Pocket player, whose screen is made for them.
          */
-        private fun applyLyrics(views: RemoteViews, state: State, titleLines: Int) {
+        internal fun applyLyrics(views: RemoteViews, state: State, titleLines: Int, always: Boolean = false) {
             val shown = lyrics?.takeIf {
-                AppSettings.lyrics.value.onWidgets && state.videoId != null && it.videoId == state.videoId &&
+                (always || AppSettings.lyrics.value.onWidgets) && state.videoId != null && it.videoId == state.videoId &&
                     (it.current != null || it.next != null)
             }
             val now = shown?.current
@@ -405,6 +407,12 @@ open class NowPlayingWidget : AppWidgetProvider() {
             return maxOf(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0), options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)) >= TALL_DP
         }
 
+        /** Whether a Pocket player is placed; it shows lyrics with or without Lyrics on widgets. */
+        internal fun pocketPlaced(context: Context): Boolean {
+            val manager = AppWidgetManager.getInstance(context) ?: return false
+            return manager.getAppWidgetIds(ComponentName(context, PocketWidget::class.java)).isNotEmpty()
+        }
+
         /** Whether any placed widget has room for lyrics: Album artwork, Studio, or Now playing two rows tall. */
         internal fun hasLyricRoom(context: Context): Boolean {
             val manager = AppWidgetManager.getInstance(context) ?: return false
@@ -423,6 +431,11 @@ open class NowPlayingWidget : AppWidgetProvider() {
             lyrics = now
             val state = last ?: load(context)
             val manager = AppWidgetManager.getInstance(context) ?: return
+            manager.getAppWidgetIds(ComponentName(context, PocketWidget::class.java)).takeIf { it.isNotEmpty() }?.let { ids ->
+                val views = RemoteViews(context.packageName, R.layout.widget_pocket)
+                applyLyrics(views, state, titleLines = StyledWidgets.POCKET_TITLE_LINES, always = true)
+                manager.partiallyUpdateAppWidget(ids, views)
+            }
             for ((provider, layout) in listOf(AlbumArtWidget::class.java to R.layout.widget_album_art, StudioWidget::class.java to R.layout.widget_studio)) {
                 val ids = manager.getAppWidgetIds(ComponentName(context, provider))
                 if (ids.isEmpty()) continue
@@ -508,7 +521,7 @@ internal object WidgetLyrics : LyricsOutlet {
     override val minIntervalMs = 1_000L
 
     override fun wanted(context: Context, playing: Boolean): Boolean =
-        AppSettings.lyrics.value.onWidgets && NowPlayingWidget.hasLyricRoom(context)
+        (AppSettings.lyrics.value.onWidgets && NowPlayingWidget.hasLyricRoom(context)) || NowPlayingWidget.pocketPlaced(context)
 
     override fun show(context: Context, now: LyricsNow?) = NowPlayingWidget.showLyrics(context, now)
 }

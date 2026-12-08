@@ -110,6 +110,7 @@ internal object StyledWidgets {
             }
             PocketWidget::class.java -> {
                 cover(views, cover, px(80), px(6))
+                NowPlayingWidget.applyLyrics(views, state, titleLines = POCKET_TITLE_LINES, always = true)
                 // A shell in a pale shade of the cover's colour, as players came in colours.
                 views.setInt(R.id.widget_body, "setColorFilter", WidgetArt.tone(color, 90.0, 16.0))
                 clock(views, state, now, remaining = false)
@@ -213,6 +214,8 @@ internal object StyledWidgets {
         return WidgetArt.accentOf(cover).also { accent = cover to it }
     }
 
+    /** The Pocket player's title takes up to this many lines when no lyrics show under it. */
+    const val POCKET_TITLE_LINES = 3
     private const val BAR_MAX = 1000
     private const val TICK_MS = 5_000L
     /** Pictures are drawn no finer than this many pixels a dp, to keep a widget's update small. */
