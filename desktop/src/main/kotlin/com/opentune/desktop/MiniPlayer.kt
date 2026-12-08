@@ -187,6 +187,8 @@ internal fun MiniPlayer(
     val extras by animateFloatAsState(if (active) 1f else 0f, tween(if (still) 0 else 180, easing = Motion.Emphasized), label = "mini extras")
     val edge = if (mode == MiniMode.ARTWORK) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.12f else 0.10f)
     var searchQuery by remember { mutableStateOf("") }
+    // A closed search forgets its words, so opening it again starts empty instead of searching at once.
+    LaunchedEffect(searchOpen) { if (!searchOpen) searchQuery = "" }
     Box(
         modifier.fillMaxSize()
             .then(if (seeThrough) Modifier.shadow(8.dp, shape, ambientColor = Color.Black.copy(alpha = 0.32f), spotColor = Color.Black.copy(alpha = 0.42f)) else Modifier)
@@ -357,16 +359,20 @@ private fun MiniArtwork(
             info, active, Modifier.align(Alignment.BottomStart).fillMaxWidth(),
             track = white.copy(alpha = if (active) 0.22f else 0.28f), played = white.copy(alpha = 0.85f), playedActive = white,
         )
-        // The bottom-right corner resizes the square.
-        Box(Modifier.align(Alignment.BottomEnd).size(16.dp).then(actions.resize(Cursor.SE_RESIZE_CURSOR)))
         if (searchOpen) {
-            MiniSearchPanel(
-                query = searchQuery,
-                onQueryChange = onSearchQueryChange,
-                onClose = onCloseSearch,
-                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
-            )
+            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
+                // A strip above the field still moves the window while the search covers the cover.
+                Box(Modifier.fillMaxWidth().height(10.dp).then(actions.drag))
+                MiniSearchPanel(
+                    query = searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    onClose = onCloseSearch,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+            }
         }
+        // The bottom-right corner resizes the square, over the search too.
+        Box(Modifier.align(Alignment.BottomEnd).size(16.dp).then(actions.resize(Cursor.SE_RESIZE_CURSOR)))
     }
 }
 
@@ -764,11 +770,10 @@ private fun MiniSearchPanel(
             }
             if (searching) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = keyColour())
-            } else if (query.isNotEmpty()) {
-                MiniButton(Glyph.Close, "Clear search", { onQueryChange("") }, soft, wash, small = true)
-            } else {
-                MiniButton(Glyph.Close, "Close search", onClose, soft, wash, small = true)
+                Spacer(Modifier.width(4.dp))
             }
+            // Always closes, as Escape does: in the artwork shape it is the one close in sight.
+            MiniButton(Glyph.Close, "Close search", onClose, soft, wash, small = true)
         }
 
         Spacer(Modifier.height(6.dp))
