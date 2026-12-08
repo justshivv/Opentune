@@ -1229,7 +1229,7 @@ private fun LineText(
 }
 
 /** A line's sweep: where its rows and words sit, the front's path through them, and the brushes to draw it. */
-private class LineSweep(val painter: SweepPainter, val timeline: SweepTimeline)
+private class LineSweep(val painter: SweepPainter, val timeline: SweepTimeline, val strip: SweepLayout)
 
 /**
  * The sweep for [line] as [layout] lays it out: word by word where the source timed
@@ -1240,10 +1240,10 @@ private fun lineSweep(layout: TextLayoutResult, line: LyricLine, text: String, r
     if (strip.rows == 0) return null
     return if (line.wordSynced && line.words.isNotEmpty()) {
         val feather = fontPx * WORD_FEATHER_EM
-        LineSweep(SweepPainter(strip, feather, pad, pad), SweepTimeline.words(line, strip, feather))
+        LineSweep(SweepPainter(strip, feather, pad, pad), SweepTimeline.words(line, strip, feather), strip)
     } else if (wash) {
         val feather = maxOf(fontPx * WASH_FEATHER_EM, strip.total * 0.3f)
-        LineSweep(SweepPainter(strip, feather, pad, pad), SweepTimeline.wash(line.startMs - LINE_LEAD_MS, strip, feather))
+        LineSweep(SweepPainter(strip, feather, pad, pad), SweepTimeline.wash(line.startMs - LINE_LEAD_MS, strip, feather), strip)
     } else null
 }
 
@@ -1275,12 +1275,21 @@ internal fun tightTrackingFits(text: String): Boolean = text.all { c ->
 private val GLOW_BLEED = 16.dp
 
 /**
+ * Where the sweep has got to, for a caller that follows it: the front's x in
+ * the text's own coordinates. Written from the draw, so reading it costs
+ * nothing and needs no state.
+ */
+internal class SungLineProbe {
+    var headX = 0f
+}
+
+/**
  * One line lit as it's sung, for the player's one-line preview: swept word by word
  * with the same feathered edge as the lyrics page where the source timed the words,
  * lit whole where it only timed lines.
  */
 @Composable
-internal fun SungLine(line: LyricLine, position: () -> Long, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier) {
+internal fun SungLine(line: LyricLine, position: () -> Long, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier, probe: SungLineProbe? = null) {
     val bright = MaterialTheme.colorScheme.onSurface
     val text = remember(line) { if (line.words.isEmpty()) line.text else line.words.joinToString("") { it.text } }
     val layout = remember(text) { mutableStateOf<TextLayoutResult?>(null) }
@@ -1299,7 +1308,13 @@ internal fun SungLine(line: LyricLine, position: () -> Long, style: androidx.com
                 val sweep = layout.value?.takeIf { line.wordSynced }?.let { lineSweep(it, line, text, rtl, style.fontSize.toPx(), wash = false, pad = 0f) }
                 onDrawWithContent {
                     drawContent()
-                    sweep?.painter?.draw(this, sweep.timeline.frontAt(position().toDouble()), 0.55f)
+                    if (sweep != null) {
+                        val front = sweep.timeline.frontAt(position().toDouble())
+                        // The preview is a single row, so the front's place on
+                        // the strip is its x in the text.
+                        if (probe != null) probe.headX = sweep.strip.xOn(0, front)
+                        sweep.painter.draw(this, front, 0.55f)
+                    }
                 }
             }
             // The words in a layer of their own, so the sweep's per-frame redraw doesn't lay them down again.

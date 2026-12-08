@@ -168,139 +168,142 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                 }
                 val cardShape = AppShapes.large
                 addons.forEachIndexed { index, addon ->
-                  key(addon.key) {
-                    val top = addons.take(index).sumOf { rowHeights[it.key] ?: 100 }.toFloat()
-                    val dragging = draggingKey == addon.key
-                    val visualTop by animateFloatAsState(
-                        targetValue = if (dragging) draggedTop else top,
-                        animationSpec = if (dragging || ui.reduceAnimation) snap() else spring(dampingRatio = 1f, stiffness = 450f),
-                        label = "Source position",
-                    )
-                    val lift by animateFloatAsState(
-                        if (dragging) 1f else 0f,
-                        animationSpec = if (ui.reduceAnimation) snap() else spring(dampingRatio = 1f),
-                        label = "Source lift",
-                    )
-                    val blocked = addon.manifest.outputRequired && !AddonStore.outputAllowed()
-                    val paused = com.opentune.data.addons.AddonResolver.paused(addon.key)
-                    val checked = checks[addon.key]
-                    val status = when {
-                        addon.ownerOff -> "Turned off by the admin for now"
-                        availability[addon.key] == false -> "Service unavailable"
-                        checked != null -> checked
-                        paused -> "Paused by its owner for now"
-                        blocked -> "Needs a supported wired, USB or HDMI output"
-                        !addon.enabled -> "Off"
-                        else -> com.opentune.i18n.Tr.f("Lossless · {0}", if (addon.manifest.downloads) "Streaming & downloads" else "Streaming only")
-                    }
-                    val tone = when {
-                        addon.ownerOff || availability[addon.key] == false -> Tone.Bad
-                        checked != null -> if (checked.startsWith("Available")) Tone.Good else if (checked.startsWith("Checking")) Tone.Off else Tone.Bad
-                        paused || blocked -> Tone.Waiting
-                        !addon.enabled -> Tone.Off
-                        else -> Tone.Good
-                    }
-                    val on = addon.enabled && !addon.ownerOff
-                    Column(Modifier.fillMaxWidth()
-                        .onSizeChanged { rowHeights[addon.key] = it.height }
-                        .zIndex(if (dragging) 1f else 0f)
-                        .offset { IntOffset(0, ((if (dragging) draggedTop else visualTop) - top).roundToInt()) }
-                        .graphicsLayer {
-                            shadowElevation = 10.dp.toPx() * lift
-                            shape = cardShape
-                            clip = false
+                    key(addon.key) {
+                        val top = addons.take(index).sumOf { rowHeights[it.key] ?: 100 }.toFloat()
+                        val dragging = draggingKey == addon.key
+                        val visualTop by animateFloatAsState(
+                            targetValue = if (dragging) draggedTop else top,
+                            animationSpec = if (dragging || ui.reduceAnimation) snap() else spring(dampingRatio = 1f, stiffness = 450f),
+                            label = "Source position",
+                        )
+                        val lift by animateFloatAsState(
+                            if (dragging) 1f else 0f,
+                            animationSpec = if (ui.reduceAnimation) snap() else spring(dampingRatio = 1f),
+                            label = "Source lift",
+                        )
+                        val blocked = addon.manifest.outputRequired && !AddonStore.outputAllowed()
+                        val paused = com.opentune.data.addons.AddonResolver.paused(addon.key)
+                        val checked = checks[addon.key]
+                        val status = when {
+                            addon.ownerOff -> "Turned off by the admin for now"
+                            availability[addon.key] == false -> "Service unavailable"
+                            checked != null -> checked
+                            paused -> "Paused by its owner for now"
+                            blocked -> "Needs a supported wired, USB or HDMI output"
+                            !addon.enabled -> "Off"
+                            else -> com.opentune.i18n.Tr.f("Lossless · {0}", if (addon.manifest.downloads) "Streaming & downloads" else "Streaming only")
                         }
-                        .background(
-                            // Only a row being dragged has a card of its own, lifted off the list. At rest
-                            // the rows sit on the group's card (on the page itself in the Poster layout),
-                            // so no row shows its own rounded corners against the next.
-                            if (dragging || lift > 0f) c.surfaceContainerHighest.copy(alpha = lift.coerceIn(0f, 1f)) else Color.Transparent,
-                            AppShapes.large,
-                        )) {
-                        if (index > 0) com.opentune.ui.components.RowDivider()
-                        Row(
-                            Modifier.fillMaxWidth().clickable { expanded = if (expanded == addon.key) null else addon.key }.padding(start = 20.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            // Its place in the order, filled while it's in use.
-                            Box(
-                                Modifier.size(32.dp).clip(CircleShape).background(if (on && tone != Tone.Bad) c.onSurface else c.surfaceContainerHighest),
-                                contentAlignment = Alignment.Center,
+                        val tone = when {
+                            addon.ownerOff || availability[addon.key] == false -> Tone.Bad
+                            checked != null -> if (checked.startsWith("Available")) Tone.Good else if (checked.startsWith("Checking")) Tone.Off else Tone.Bad
+                            paused || blocked -> Tone.Waiting
+                            !addon.enabled -> Tone.Off
+                            else -> Tone.Good
+                        }
+                        val on = addon.enabled && !addon.ownerOff
+                        Column(Modifier.fillMaxWidth()
+                            .onSizeChanged { rowHeights[addon.key] = it.height }
+                            .zIndex(if (dragging) 1f else 0f)
+                            .offset { IntOffset(0, ((if (dragging) draggedTop else visualTop) - top).roundToInt()) }
+                            .graphicsLayer {
+                                shadowElevation = 10.dp.toPx() * lift
+                                shape = cardShape
+                                clip = false
+                            }
+                            .background(
+                                // Only a row being dragged has a card of its own, lifted off the list. At rest
+                                // the rows sit on the group's card (on the page itself in the Poster layout),
+                                // so no row shows its own rounded corners against the next.
+                                if (dragging || lift > 0f) c.surfaceContainerHighest.copy(alpha = lift.coerceIn(0f, 1f)) else Color.Transparent,
+                                AppShapes.large,
+                            )) {
+                            if (index > 0) com.opentune.ui.components.RowDivider()
+                            Row(
+                                Modifier.fillMaxWidth().clickable { expanded = if (expanded == addon.key) null else addon.key }.padding(start = 20.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                androidx.compose.material3.Text("${index + 1}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
-                                    color = if (on && tone != Tone.Bad) c.surface else c.onSurfaceVariant)
-                            }
-                            Spacer(Modifier.width(16.dp))
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(addon.manifest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                    if (addon.admin) {
-                                        Text("Admin", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = c.tertiary,
-                                            modifier = Modifier.padding(start = 8.dp).background(c.tertiary.copy(alpha = 0.16f), AppShapes.extraSmall).padding(horizontal = 6.dp, vertical = 1.dp))
+                                // Its place in the order, filled while it's in use.
+                                Box(
+                                    Modifier.size(32.dp).clip(CircleShape).background(if (on && tone != Tone.Bad) c.onSurface else c.surfaceContainerHighest),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    androidx.compose.material3.Text("${index + 1}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                                        color = if (on && tone != Tone.Bad) c.surface else c.onSurfaceVariant)
+                                }
+                                Spacer(Modifier.width(16.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(addon.manifest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                        if (addon.admin) {
+                                            Text("Admin", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = c.tertiary,
+                                                modifier = Modifier.padding(start = 8.dp).background(c.tertiary.copy(alpha = 0.16f), AppShapes.extraSmall).padding(horizontal = 6.dp, vertical = 1.dp))
+                                        }
+                                        if (FirstPartyAddonAuth.isAerTune(addon.base)) {
+                                            com.opentune.ui.components.OfficialBadge(Modifier.padding(start = 8.dp))
+                                        }
+                                    }
+                                    Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.Top) {
+                                        Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(when (tone) {
+                                            Tone.Good -> Color(0xFF2FA35B)
+                                            Tone.Waiting -> Color(0xFFE0A030)
+                                            Tone.Off -> c.outline
+                                            Tone.Bad -> c.error
+                                        }))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(status, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
                                     }
                                 }
-                                Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.Top) {
-                                    Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(when (tone) {
-                                        Tone.Good -> Color(0xFF2FA35B)
-                                        Tone.Waiting -> Color(0xFFE0A030)
-                                        Tone.Off -> c.outline
-                                        Tone.Bad -> c.error
-                                    }))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(status, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
-                                }
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            com.opentune.ui.components.AppSwitch(on, { AddonStore.enable(addon.key, it) }, enabled = !addon.ownerOff)
-                            Icon(ImageVector.vectorResource(AppIcons.DragHandle), null, Modifier.size(48.dp)
-                                .semantics {
-                                    contentDescription = com.opentune.i18n.Tr.f("Reorder {0}", addon.manifest.name)
-                                    customActions = listOf(
-                                        CustomAccessibilityAction("Move up") { AddonStore.move(addon.key, -1); true },
-                                        CustomAccessibilityAction("Move down") { AddonStore.move(addon.key, 1); true },
-                                    )
-                                }
-                                .pointerInput(addon.key) {
-                                    detectVerticalDragGestures(
-                                        onDragStart = {
+                                Spacer(Modifier.width(8.dp))
+                                com.opentune.ui.components.AppSwitch(on, { AddonStore.enable(addon.key, it) }, enabled = !addon.ownerOff)
+                                Icon(ImageVector.vectorResource(AppIcons.DragHandle), null, Modifier.size(48.dp)
+                                    .semantics {
+                                        contentDescription = com.opentune.i18n.Tr.f("Reorder {0}", addon.manifest.name)
+                                        customActions = listOf(
+                                            CustomAccessibilityAction("Move up") { AddonStore.move(addon.key, -1); true },
+                                            CustomAccessibilityAction("Move down") { AddonStore.move(addon.key, 1); true },
+                                        )
+                                    }
+                                    .pointerInput(addon.key) {
+                                        detectVerticalDragGestures(
+                                            onDragStart = {
+                                                val current = AddonStore.addons.value
+                                                draggedTop = current.takeWhile { it.key != addon.key }.sumOf { rowHeights[it.key] ?: 100 }.toFloat()
+                                                draggingKey = addon.key
+                                                haptics.press()
+                                            },
+                                            onDragEnd = { draggingKey = null },
+                                            onDragCancel = { draggingKey = null },
+                                        ) { change, distance ->
+                                            change.consume()
                                             val current = AddonStore.addons.value
-                                            draggedTop = current.takeWhile { it.key != addon.key }.sumOf { rowHeights[it.key] ?: 100 }.toFloat()
-                                            draggingKey = addon.key
-                                            haptics.press()
-                                        },
-                                        onDragEnd = { draggingKey = null },
-                                        onDragCancel = { draggingKey = null },
-                                    ) { change, distance ->
-                                        change.consume()
-                                        val current = AddonStore.addons.value
-                                        val from = current.indexOfFirst { it.key == addon.key }
-                                        if (from < 0) return@detectVerticalDragGestures
-                                        val height = rowHeights[addon.key] ?: 100
-                                        val total = current.sumOf { rowHeights[it.key] ?: 100 }
-                                        draggedTop = (draggedTop + distance).coerceIn(0f, (total - height).coerceAtLeast(0).toFloat())
-                                        val target = sourceDropIndex(current.map { rowHeights[it.key] ?: 100 }, from, draggedTop)
-                                        if (target != from) { AddonStore.move(addon.key, target - from); haptics.tick() }
-                                    }
-                                }.padding(12.dp), tint = c.onSurfaceVariant)
-                        }
-                        if (expanded == addon.key) Column(Modifier.padding(start = 68.dp, end = 20.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(if (addon.admin) "Added by the admin" else AddonProtocol.url(addon.base).host, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SmallPill("Check now") { scope.launch {
-                                    if (!AddonStore.usable(addon)) { checks = checks + (addon.key to "Off, or waiting for a supported output"); return@launch }
-                                    checks = checks + (addon.key to "Checking…")
-                                    try { AddonStore.refreshed(addon.key, AddonClient.forBase(addon.base).manifest()); checks = checks + (addon.key to "Available · recording support varies") }
-                                    catch (e: CancellationException) { throw e }
-                                    catch (e: AddonHttp.Failure) { checks = checks + (addon.key to com.opentune.i18n.Tr.f("HTTP {0}", e.status)) }
-                                    catch (_: Exception) { checks = checks + (addon.key to "Service unavailable") }
-                                } }
-                                if (index > 0) SmallPill("Move up") { AddonStore.move(addon.key, -1) }
-                                if (index < addons.lastIndex) SmallPill("Move down") { AddonStore.move(addon.key, 1) }
-                                if (!addon.admin) SmallPill("Remove", danger = true) { AddonStore.remove(addon.key); expanded = null }
+                                            val from = current.indexOfFirst { it.key == addon.key }
+                                            if (from < 0) return@detectVerticalDragGestures
+                                            val height = rowHeights[addon.key] ?: 100
+                                            val total = current.sumOf { rowHeights[it.key] ?: 100 }
+                                            draggedTop = (draggedTop + distance).coerceIn(0f, (total - height).coerceAtLeast(0).toFloat())
+                                            val target = sourceDropIndex(current.map { rowHeights[it.key] ?: 100 }, from, draggedTop)
+                                            if (target != from) { AddonStore.move(addon.key, target - from); haptics.tick() }
+                                        }
+                                    }.padding(12.dp), tint = c.onSurfaceVariant)
+                            }
+                            if (expanded == addon.key) Column(Modifier.padding(start = 68.dp, end = 20.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(if (addon.admin) "Added by the admin" else AddonProtocol.url(addon.base).host, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SmallPill("Check now") { scope.launch {
+                                        if (!AddonStore.usable(addon)) { checks = checks + (addon.key to "Off, or waiting for a supported output"); return@launch }
+                                        checks = checks + (addon.key to "Checking…")
+                                        try { AddonStore.refreshed(addon.key, AddonClient.forBase(addon.base).manifest()); checks = checks + (addon.key to "Available · recording support varies") }
+                                        catch (e: CancellationException) { throw e }
+                                        catch (e: AddonHttp.Failure) { checks = checks + (addon.key to com.opentune.i18n.Tr.f("HTTP {0}", e.status)) }
+                                        catch (_: Exception) { checks = checks + (addon.key to "Service unavailable") }
+                                    } }
+                                    if (index > 0) SmallPill("Move up") { AddonStore.move(addon.key, -1) }
+                                    if (index < addons.lastIndex) SmallPill("Move down") { AddonStore.move(addon.key, 1) }
+                                    if (!addon.admin) SmallPill("Remove", danger = true) { AddonStore.remove(addon.key); expanded = null }
+                                }
                             }
                         }
                     }
-                  }
                 }
             }
             Text(
