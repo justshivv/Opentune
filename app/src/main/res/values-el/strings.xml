@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Το εξώφυλλο του τραγουδιού σε μια μικρή τηλεόραση, με προηγούμενο, αναπαραγωγή και επόμενο</string>
     <string name="widget_frost_label">Πάχνη</string>
     <string name="widget_frost_description">Θαμπό γυαλί στα χρώματα του εξωφύλλου, με τον χρόνο και τα κουμπιά</string>
+    <string name="widget_glass_label">Γυαλί</string>
+    <string name="widget_glass_description">Γυαλί πάνω από την ταπετσαρία, με τον χρόνο και τα κουμπιά</string>
     <string name="widget_nightstand_label">Κομοδίνο</string>
     <string name="widget_nightstand_description">Το εξώφυλλο μεγάλο, πάνω από ένα πάνελ στο χρώμα του με τον χρόνο και τα κουμπιά</string>
     <string name="widget_marquee_label">Φωτεινή επιγραφή</string>

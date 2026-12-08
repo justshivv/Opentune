@@ -16,6 +16,8 @@
     <string name="widget_tv_description">ഒരു ചെറിയ ടിവിയിൽ പാട്ടിന്റെ കവർ, മുമ്പത്തേത്, പ്ലേ, അടുത്തത് എന്നിവയോടൊപ്പം</string>
     <string name="widget_frost_label">ഫ്രോസ്റ്റ്</string>
     <string name="widget_frost_description">കവറിന്റെ നിറങ്ങളിൽ മങ്ങിയ ഗ്ലാസ്, സമയവും നിയന്ത്രണങ്ങളും സഹിതം</string>
+    <string name="widget_glass_label">ഗ്ലാസ്</string>
+    <string name="widget_glass_description">വാൾപേപ്പറിന് മുകളിൽ ഗ്ലാസ്, സമയവും നിയന്ത്രണങ്ങളും സഹിതം</string>
     <string name="widget_nightstand_label">കട്ടിലരികെ</string>
     <string name="widget_nightstand_description">വലിയ കവർ, അതിന്റെ നിറത്തിലുള്ള പാനലിൽ സമയവും നിയന്ത്രണങ്ങളും</string>
     <string name="widget_marquee_label">മാർക്കീ</string>

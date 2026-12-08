@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Sampul lagu di TV kecil, dengan sebelumnya, putar, dan berikutnya</string>
     <string name="widget_frost_label">Embun beku</string>
     <string name="widget_frost_description">Kaca buram dalam warna sampul, dengan waktu dan kontrol</string>
+    <string name="widget_glass_label">Kaca</string>
+    <string name="widget_glass_description">Kaca di atas wallpaper, dengan waktu dan kontrol</string>
     <string name="widget_nightstand_label">Meja samping</string>
     <string name="widget_nightstand_description">Sampul besar, di atas panel warnanya dengan waktu dan kontrol</string>
     <string name="widget_marquee_label">Papan LED</string>

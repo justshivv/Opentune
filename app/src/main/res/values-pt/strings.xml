@@ -16,6 +16,8 @@
     <string name="widget_tv_description">A capa da música numa pequena TV, com anterior, reproduzir e próxima</string>
     <string name="widget_frost_label">Geada</string>
     <string name="widget_frost_description">Vidro fosco nas cores da capa, com o tempo e os controles</string>
+    <string name="widget_glass_label">Vidro</string>
+    <string name="widget_glass_description">Vidro sobre o papel de parede, com o tempo e os controles</string>
     <string name="widget_nightstand_label">Mesa de cabeceira</string>
     <string name="widget_nightstand_description">A capa em destaque, sobre um painel da sua cor com o tempo e os controles</string>
     <string name="widget_marquee_label">Letreiro</string>

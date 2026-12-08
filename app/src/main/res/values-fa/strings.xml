@@ -16,6 +16,8 @@
     <string name="widget_tv_description">کاور آهنگ روی یک تلویزیون کوچک، با قبلی، پخش و بعدی</string>
     <string name="widget_frost_label">یخ‌زده</string>
     <string name="widget_frost_description">شیشه مات به رنگ‌های جلد، با زمان و کنترل‌ها</string>
+    <string name="widget_glass_label">شیشه</string>
+    <string name="widget_glass_description">شیشه روی والپیپر، با زمان و کنترل‌ها</string>
     <string name="widget_nightstand_label">کنار تخت</string>
     <string name="widget_nightstand_description">جلد بزرگ، روی صفحه‌ای به رنگ آن با زمان و کنترل‌ها</string>
     <string name="widget_marquee_label">تابلوی نوری</string>

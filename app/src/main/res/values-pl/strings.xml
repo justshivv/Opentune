@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Okładka utworu na małym telewizorze, z przyciskami poprzedni, odtwórz i następny</string>
     <string name="widget_frost_label">Szron</string>
     <string name="widget_frost_description">Matowe szkło w kolorach okładki, z czasem i przyciskami</string>
+    <string name="widget_glass_label">Szkło</string>
+    <string name="widget_glass_description">Szkło na tapecie, z czasem i przyciskami</string>
     <string name="widget_nightstand_label">Szafka nocna</string>
     <string name="widget_nightstand_description">Duża okładka nad panelem w jej kolorze z czasem i przyciskami</string>
     <string name="widget_marquee_label">Szyld</string>

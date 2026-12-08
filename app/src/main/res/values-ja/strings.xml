@@ -16,6 +16,8 @@
     <string name="widget_tv_description">小さなテレビに曲のジャケット。前へ、再生、次へのボタン付き</string>
     <string name="widget_frost_label">フロスト</string>
     <string name="widget_frost_description">ジャケットの色のすりガラスに、時間と操作ボタン</string>
+    <string name="widget_glass_label">ガラス</string>
+    <string name="widget_glass_description">壁紙に重ねたガラスに、時間と操作ボタン</string>
     <string name="widget_nightstand_label">ナイトスタンド</string>
     <string name="widget_nightstand_description">大きなジャケットと、その色のパネルに時間と操作ボタン</string>
     <string name="widget_marquee_label">電光掲示板</string>

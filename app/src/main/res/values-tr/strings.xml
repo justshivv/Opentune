@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Şarkının kapağı küçük bir televizyonda; önceki, oynat ve sonraki tuşlarıyla</string>
     <string name="widget_frost_label">Buzlu cam</string>
     <string name="widget_frost_description">Kapağın renklerinde buzlu cam, süre ve kontrollerle</string>
+    <string name="widget_glass_label">Cam</string>
+    <string name="widget_glass_description">Duvar kâğıdının üstünde cam, süre ve kontrollerle</string>
     <string name="widget_nightstand_label">Komodin</string>
     <string name="widget_nightstand_description">Büyük kapak, altında kendi renginde süre ve kontrollerin olduğu bir panel</string>
     <string name="widget_marquee_label">Kayan yazı</string>

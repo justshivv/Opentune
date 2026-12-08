@@ -16,6 +16,8 @@
     <string name="widget_tv_description">ปกเพลงบนทีวีเครื่องเล็ก พร้อมปุ่มก่อนหน้า เล่น และถัดไป</string>
     <string name="widget_frost_label">ฟรอสต์</string>
     <string name="widget_frost_description">กระจกฝ้าในสีของปก พร้อมเวลาและปุ่มควบคุม</string>
+    <string name="widget_glass_label">กระจก</string>
+    <string name="widget_glass_description">กระจกบนวอลเปเปอร์ พร้อมเวลาและปุ่มควบคุม</string>
     <string name="widget_nightstand_label">ข้างเตียง</string>
     <string name="widget_nightstand_description">ปกขนาดใหญ่ เหนือแผงสีเดียวกันพร้อมเวลาและปุ่มควบคุม</string>
     <string name="widget_marquee_label">ป้ายไฟ</string>

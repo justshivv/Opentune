@@ -17,6 +17,8 @@
     <string name="widget_tv_description">The song\'s cover on a little TV, with previous, play and next</string>
     <string name="widget_frost_label">Frost</string>
     <string name="widget_frost_description">Frosted glass in the colours of the cover, with the time and controls</string>
+    <string name="widget_glass_label">Glass</string>
+    <string name="widget_glass_description">Glass over your wallpaper, with the time and controls</string>
     <string name="widget_nightstand_label">Nightstand</string>
     <string name="widget_nightstand_description">The cover large, over a panel in its colour with the time and controls</string>
     <string name="widget_marquee_label">Marquee</string>

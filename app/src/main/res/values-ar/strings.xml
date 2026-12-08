@@ -16,6 +16,8 @@
     <string name="widget_tv_description">غلاف الأغنية على تلفاز صغير، مع السابق والتشغيل والتالي</string>
     <string name="widget_frost_label">صقيع</string>
     <string name="widget_frost_description">زجاج مصنفر بألوان الغلاف، مع الوقت وأزرار التحكم</string>
+    <string name="widget_glass_label">زجاج</string>
+    <string name="widget_glass_description">زجاج فوق خلفية الشاشة، مع الوقت وأزرار التحكم</string>
     <string name="widget_nightstand_label">بجانب السرير</string>
     <string name="widget_nightstand_description">الغلاف كبيرًا فوق لوحة بلونه مع الوقت وأزرار التحكم</string>
     <string name="widget_marquee_label">لافتة مضيئة</string>

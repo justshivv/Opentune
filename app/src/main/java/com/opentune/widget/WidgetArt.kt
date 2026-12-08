@@ -53,8 +53,8 @@ internal object WidgetArt {
     }
 
     /**
-     * A pane of frosted glass [w]×[h]: the cover blurred behind it and darkened a little so white
-     * text holds on a light one, a sheen across the top, and a bright edge where light catches it.
+     * A pane of frosted glass [w]×[h]: the cover blurred smoothly behind it and darkened a little
+     * so white text holds on a light one, with the thick edge of glass over it ([liquidEdge]).
      */
     fun frost(cover: Bitmap?, accent: Int, w: Int, h: Int, radius: Float, density: Float): Bitmap {
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -62,9 +62,7 @@ internal object WidgetArt {
         val box = RectF(0f, 0f, w.toFloat(), h.toFloat())
         val fill = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         if (cover != null) {
-            // Shrunk to a few pixels and drawn back up with filtering: a soft blur for nothing.
-            val tiny = Bitmap.createScaledBitmap(cover, 6, 6, true)
-            fill.shader = cropShader(tiny, w, h)
+            fill.shader = cropShader(blurred(cover), w, h)
         } else {
             fill.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), tone(accent, 55.0, 40.0), tone(accent, 30.0, 40.0), Shader.TileMode.CLAMP)
         }
@@ -73,16 +71,122 @@ internal object WidgetArt {
         c.drawRoundRect(box, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(0f, 0f, 0f, h.toFloat(), 0x33000000, 0x73000000, Shader.TileMode.CLAMP)
         })
-        // The sheen: light falling across the upper left.
+        liquidEdge(c, w.toFloat(), h.toFloat(), radius, density)
+        return out
+    }
+
+    /**
+     * A pane of glass [w]×[h] for the Glass widget, over the home screen's own wallpaper: a
+     * widget can't blur what's behind it, so the wallpaper shows through a light haze, with a
+     * faint wash of [accent] and, on a [light] wallpaper, enough dimming for white text to read.
+     * The glass itself is in its edge ([liquidEdge]).
+     */
+    fun glass(accent: Int, w: Int, h: Int, radius: Float, density: Float, light: Boolean): Bitmap {
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val fw = w.toFloat()
+        val fh = h.toFloat()
+        val box = RectF(0f, 0f, fw, fh)
+        c.drawRoundRect(box, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (light) 0x4D0B0D12 else 0x140B0D12 })
+        // The haze that makes it glass rather than air.
+        c.drawRoundRect(box, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x1FFFFFFF })
+        // The cover's colour, caught in the glass toward the upper left.
         c.drawRoundRect(box, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(0f, 0f, w * 0.7f, h.toFloat(), intArrayOf(0x40FFFFFF, 0x10FFFFFF, 0x00FFFFFF), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+            shader = RadialGradient(fw * 0.15f, 0f, max(fw, fh), alpha(tone(accent, 70.0, 48.0), 0x33), alpha(accent, 0), Shader.TileMode.CLAMP)
         })
-        // The edge: bright at the top, fading round the sides.
-        val edge = 1.2f * density
-        c.drawRoundRect(RectF(edge / 2, edge / 2, w - edge / 2, h - edge / 2), radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        liquidEdge(c, fw, fh, radius, density)
+        return out
+    }
+
+    /**
+     * What makes a pane read as thick glass, drawn over whatever fills it: the light caught in
+     * its thickness, a band round the edge fading inward, bright where the light falls (upper
+     * left) and catching it again on the far corner; a faint shade where the band meets the flat;
+     * the fine bright rim; a glint in the corner; and a little more light in the upper half.
+     */
+    private fun liquidEdge(c: Canvas, fw: Float, fh: Float, radius: Float, density: Float) {
+        val box = RectF(0f, 0f, fw, fh)
+        c.drawRoundRect(box, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, 0f, fh * 0.5f, 0x1AFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+        })
+        val band = 12f * density
+        val steps = 10
+        val lit = LinearGradient(0f, 0f, fw, fh, intArrayOf(0xFFFFFFFF.toInt(), 0x66FFFFFF, 0x14FFFFFF, 0x8CFFFFFF.toInt()), floatArrayOf(0f, 0.3f, 0.62f, 1f), Shader.TileMode.CLAMP)
+        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = band / steps + 0.5f; shader = lit }
+        for (i in 0 until steps) {
+            val inset = band * i / steps + ring.strokeWidth / 2
+            val fall = 1f - i.toFloat() / steps
+            ring.alpha = (fall * fall * 0x5C).roundToInt()
+            c.drawRoundRect(RectF(inset, inset, fw - inset, fh - inset), max(radius - inset, 0f), max(radius - inset, 0f), ring)
+        }
+        c.drawRoundRect(RectF(band, band, fw - band, fh - band), max(radius - band, 0f), max(radius - band, 0f), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.2f * density
+            color = 0x1A000000
+            maskFilter = BlurMaskFilter(1.5f * density, BlurMaskFilter.Blur.NORMAL)
+        })
+        val edge = 1.1f * density
+        c.drawRoundRect(RectF(edge / 2, edge / 2, fw - edge / 2, fh - edge / 2), radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = edge
-            shader = LinearGradient(0f, 0f, 0f, h.toFloat(), intArrayOf(0xB3FFFFFF.toInt(), 0x33FFFFFF, 0x59FFFFFF), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+            shader = LinearGradient(0f, 0f, fw, fh, intArrayOf(0xF2FFFFFF.toInt(), 0x40FFFFFF, 0x1AFFFFFF, 0xB3FFFFFF.toInt()), floatArrayOf(0f, 0.35f, 0.6f, 1f), Shader.TileMode.CLAMP)
+        })
+        c.drawOval(RectF(radius * 0.55f, edge * 0.6f, radius * 0.55f + fw * 0.22f, edge * 0.6f + 2.4f * density), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(radius * 0.55f, 0f, radius * 0.55f + fw * 0.22f, 0f, 0xB3FFFFFF.toInt(), 0x00FFFFFF, Shader.TileMode.CLAMP)
+            maskFilter = BlurMaskFilter(1.2f * density, BlurMaskFilter.Blur.NORMAL)
+        })
+    }
+
+    /** [argb] with its alpha set to [a]. */
+    private fun alpha(argb: Int, a: Int): Int = (argb and 0x00FFFFFF) or (a shl 24)
+
+    /**
+     * [cover] blurred smoothly, small: drawn down to [size] pixels and run through three box
+     * blurs (close to a Gaussian), so scaling it back up shows a soft wash with no blocks.
+     */
+    fun blurred(cover: Bitmap, size: Int = 32, radius: Int = 3): Bitmap {
+        val small = Bitmap.createScaledBitmap(cover, size, size, true)
+        val px = IntArray(size * size)
+        small.getPixels(px, 0, size, 0, 0, size, size)
+        val tmp = IntArray(px.size)
+        repeat(3) {
+            boxBlur(px, tmp, size, size, radius, horizontal = true)
+            boxBlur(tmp, px, size, size, radius, horizontal = false)
+        }
+        return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun boxBlur(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int, horizontal: Boolean) {
+        val lines = if (horizontal) h else w
+        val len = if (horizontal) w else h
+        for (line in 0 until lines) {
+            for (i in 0 until len) {
+                var a = 0; var red = 0; var g = 0; var b = 0
+                for (k in -r..r) {
+                    val j = (i + k).coerceIn(0, len - 1)
+                    val p = if (horizontal) src[line * w + j] else src[j * w + line]
+                    a += p ushr 24; red += (p shr 16) and 0xFF; g += (p shr 8) and 0xFF; b += p and 0xFF
+                }
+                val n = 2 * r + 1
+                val out = ((a / n) shl 24) or ((red / n) shl 16) or ((g / n) shl 8) or (b / n)
+                if (horizontal) dst[line * w + i] = out else dst[i * w + line] = out
+            }
+        }
+    }
+
+    /** [cover] as a small lens of glass: rounded, a sheen across its top, and a bright rim. */
+    fun glassTile(cover: Bitmap, side: Int, radius: Float, density: Float): Bitmap {
+        val out = rounded(cover, side, side, radius)
+        val c = Canvas(out)
+        val s = side.toFloat()
+        c.drawRoundRect(RectF(0f, 0f, s, s), radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, s * 0.6f, s, intArrayOf(0x4DFFFFFF, 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+        })
+        val edge = 1f * density
+        c.drawRoundRect(RectF(edge / 2, edge / 2, s - edge / 2, s - edge / 2), radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = edge
+            shader = LinearGradient(0f, 0f, s, s, intArrayOf(0xE6FFFFFF.toInt(), 0x33FFFFFF, 0x99FFFFFF.toInt()), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
         })
         return out
     }

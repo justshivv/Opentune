@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Das Cover des Songs auf einem kleinen Fernseher, mit Zurück, Wiedergabe und Weiter</string>
     <string name="widget_frost_label">Frost</string>
     <string name="widget_frost_description">Milchglas in den Farben des Covers, mit Zeit und Steuerung</string>
+    <string name="widget_glass_label">Glas</string>
+    <string name="widget_glass_description">Glas über dem Hintergrundbild, mit Zeit und Steuerung</string>
     <string name="widget_nightstand_label">Nachttisch</string>
     <string name="widget_nightstand_description">Das Cover groß, über einer Leiste in seiner Farbe mit Zeit und Steuerung</string>
     <string name="widget_marquee_label">Laufschrift</string>

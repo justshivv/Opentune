@@ -16,6 +16,8 @@
     <string name="widget_tv_description">Обложка трека на маленьком телевизоре с кнопками «назад», «играть» и «вперёд»</string>
     <string name="widget_frost_label">Иней</string>
     <string name="widget_frost_description">Матовое стекло в цветах обложки, со временем и кнопками</string>
+    <string name="widget_glass_label">Стекло</string>
+    <string name="widget_glass_description">Стекло поверх обоев, со временем и кнопками</string>
     <string name="widget_nightstand_label">Тумбочка</string>
     <string name="widget_nightstand_description">Большая обложка над панелью её цвета со временем и кнопками</string>
     <string name="widget_marquee_label">Бегущая строка</string>

@@ -374,6 +374,10 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_frost_info" />
         </receiver>
+        <receiver android:name=".widget.GlassWidget" android:exported="false" android:label="@string/widget_glass_label">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_glass_info" />
+        </receiver>
         <receiver android:name=".widget.NightstandWidget" android:exported="false" android:label="@string/widget_nightstand_label">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_nightstand_info" />
