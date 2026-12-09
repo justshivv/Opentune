@@ -468,6 +468,19 @@ object ExternalStreams {
         }
     }
 
+    /**
+     * A new link to the add-on file [key] that was playing [videoId] when it broke partway: the
+     * add-on is asked again, as [refreshLink] does when a link won't open. Null when it isn't an
+     * add-on file, the add-on has no new link, or it was asked too often already. Blocks.
+     */
+    fun renewPlaying(videoId: String, key: String): String? {
+        val rendition = get(videoId, key)?.takeIf { it.addonId != null } ?: return null
+        // The player's loader may have asked moments ago, as the link failed to open: waited
+        // out, so this asks again rather than giving up on the gap between asks.
+        links[key]?.let { held -> (LINK_ASK_GAP_MS - (now() - held.askedAt)).takeIf { it > 0 }?.let(Thread::sleep) }
+        return refreshLink(videoId, key, urlOf(rendition))
+    }
+
     /** Verification/renewal should take effect immediately, including after a cached miss. */
     fun retryLookups() {
         losslessMissUntil.clear()

@@ -3909,6 +3909,10 @@ class PlaybackService : MediaLibraryService() {
     /** The song whose stream last lost its connection, and how many times in a row. */
     private var networkTries: Pair<String, Int> = "" to 0
 
+    /** The add-on file last renewed after breaking partway, and how many times; see [recover]. */
+    private var addonRetries: Pair<String, Int> = "" to 0
+    private var addonRetry: Job? = null
+
     private fun recover(error: PlaybackException) {
         val player = mediaSession?.player as? ExoPlayer ?: return
         val item = player.currentMediaItem ?: return
@@ -4023,6 +4027,36 @@ class PlaybackService : MediaLibraryService() {
             player.prepare()
             return
         }
+        // An add-on's file that broke partway (its link expired, the server dropped it): the add-on is
+        // asked for a new link to the same file and the song carries on from where it stopped, before
+        // it's given up for JioSaavn or YouTube's Opus. A couple of times a file; a link the add-on
+        // can't renew, or one that breaks again after that, falls back as before.
+        val addonKey = uri?.let(::externalStreamKeyOf)
+        val addonFile = addonKey?.let { ExternalStreams.get(mediaId, it) }?.takeIf { it.addonId != null }
+        if (addonKey != null && addonFile != null && error.errorCode in IO_ERRORS &&
+            addonRetries.let { (key, n) -> key != addonKey || n < ADDON_RETRIES }) {
+            addonRetries = addonKey to (if (addonRetries.first == addonKey) addonRetries.second + 1 else 1)
+            val raw = item.localConfiguration?.uri
+            val index = player.currentMediaItemIndex
+            val position = player.currentPosition
+            Log.w(TAG, "Add-on stream for $mediaId failed (${error.errorCodeName}) at ${position}ms; asking ${addonFile.provider} again")
+            addonRetry?.cancel()
+            addonRetry = scope.launch {
+                val fresh = withContext(Dispatchers.IO) { runCatching { ExternalStreams.renewPlaying(mediaId, addonKey) }.getOrNull() }
+                // Skipped, swapped or already playing again meanwhile: nothing to do.
+                if (player.currentMediaItem?.mediaId != mediaId || player.currentMediaItem?.localConfiguration?.uri != raw || player.playerError == null) return@launch
+                if (fresh != null) {
+                    Log.i(TAG, "${addonFile.provider} gave $mediaId a new link; carrying on at ${position}ms")
+                    player.seekTo(index, position)
+                    player.prepare()
+                } else {
+                    // No new link to be had: on to the fallback below.
+                    addonRetries = addonKey to ADDON_RETRIES
+                    recover(error)
+                }
+            }
+            return
+        }
         if (uri != null && (isUpgradedUri(uri) || externalStreamKeyOf(uri) != null)) {
             Log.w(TAG, "Upgraded stream for $mediaId failed (${error.errorCodeName}); back to the one before it")
             StreamResolver.dropUpgrade(mediaId)
@@ -4125,6 +4159,8 @@ class PlaybackService : MediaLibraryService() {
         const val FALLBACK_RETRY_MS = 3_000L
         /** Fallbacks a song may have before it stays on the stream that works. */
         const val AGAIN_SOON_TRIES = 3
+        /** New links asked of an add-on for a file that broke partway, before it falls back. */
+        const val ADDON_RETRIES = 2
         /** Paused this long, the player is stopped until Play (see [releaseWhenIdle]). */
         const val IDLE_RELEASE_MS = 10 * 60_000L
         /** Songs ahead looked up at once; the nearest go first. */
