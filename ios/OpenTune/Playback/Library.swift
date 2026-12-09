@@ -15,6 +15,8 @@ final class Library: ObservableObject {
     @Published private(set) var downloading: [String: Double] = [:]
     /** The last download that failed, for a message. */
     @Published var downloadError: String?
+    /** "OK to All": no more failure alerts until the downloads under way are done. */
+    var muteDownloadErrors = false
 
     private let store: LibraryStore
     private var downloadTasks: [String: Task<Void, Never>] = [:]
@@ -135,6 +137,7 @@ final class Library: ObservableObject {
     }
 
     private func startDownloads() {
+        if downloadTasks.isEmpty, waiting.isEmpty { muteDownloadErrors = false }
         while downloadTasks.count < 2, !waiting.isEmpty {
             let song = waiting.removeFirst()
             let id = song.videoId
@@ -152,7 +155,7 @@ final class Library: ObservableObject {
                     self.store.addDownload(DownloadedSong(song: song, fileName: name, bytes: bytes, loudnessDb: stream.loudnessDb))
                 } catch is CancellationError {
                 } catch {
-                    if !Task.isCancelled { self.downloadError = "Couldn't save “\(song.title)”. \(error)" }
+                    if !Task.isCancelled, !self.muteDownloadErrors { self.downloadError = "Couldn't save “\(song.title)”. \(error)" }
                 }
                 self.downloadTasks[id] = nil
                 self.downloading[id] = nil

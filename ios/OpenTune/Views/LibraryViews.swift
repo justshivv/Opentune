@@ -187,6 +187,8 @@ struct LibrarySectionView: View {
             empty("No Liked Songs Yet", "Tap the heart in the player to keep a song here.")
         } else {
             playShuffle(library.liked, source: "liked")
+            Button { library.downloadAll(library.liked) } label: { actionRow("Download All", "arrow.down.circle") }
+                .buttonStyle(RowButtonStyle())
             ForEach(Array(library.liked.enumerated()), id: \.element.videoId) { i, song in
                 SongRow(song: song) { player.play(library.liked, from: i, source: "liked") }
             }

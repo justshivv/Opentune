@@ -16,6 +16,7 @@ struct RootView: View {
             // Downloads run from any screen, so their failures are told from here.
             .alert("Download failed", isPresented: Binding(get: { library.downloadError != nil }, set: { if !$0 { library.downloadError = nil } })) {
                 Button("OK", role: .cancel) {}
+                if !library.downloading.isEmpty { Button("OK to All") { library.muteDownloadErrors = true } }
             } message: { Text(library.downloadError ?? "") }
     }
 
