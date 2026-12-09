@@ -79,11 +79,12 @@ export function isNewer(latest: string, current: string): boolean {
 
 /**
  * This system's installer among the release's files, as electron-builder names them
- * (`NepTune-<version>-<os>-<arch>.<ext>`), and what to do with it. Null when there is none
- * this app can install itself.
+ * (`NepTune-<version>-<os>-<arch>.<ext>`), and what to do with it. The Kotlin app's files
+ * (`NepTune-Classic-…`) and the checksum list are skipped. Null when there is none this app
+ * can install itself.
  */
 export function pickAsset(assets: ReleaseAsset[], host: Host): { asset: ReleaseAsset; kind: InstallKind } | null {
-  const find = (suffix: string) => assets.find((a) => a.name.startsWith('NepTune-') && !a.name.startsWith('NepTune-desktop-') && a.name.endsWith(suffix));
+  const find = (suffix: string) => assets.find((a) => a.name.startsWith('NepTune-') && !/^NepTune-(desktop|Classic)-/.test(a.name) && a.name.endsWith(suffix));
   const pick = (suffix: string, kind: InstallKind) => {
     const asset = find(suffix);
     return asset ? { asset, kind } : null;

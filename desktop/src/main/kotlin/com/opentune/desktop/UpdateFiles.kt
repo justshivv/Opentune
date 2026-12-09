@@ -41,24 +41,24 @@ internal object UpdateFiles {
     fun fileFor(tag: String, machine: Machine): Pair<String, Kind>? {
         val os = machine.os.lowercase()
         return when {
-            os.startsWith("windows") -> "OpenTune-$tag-windows-x64-setup.exe" to Kind.WINDOWS_SETUP
+            os.startsWith("windows") -> "NepTune-Classic-$tag-windows-x64-setup.exe" to Kind.WINDOWS_SETUP
             os.startsWith("mac") -> {
                 val arch = if (machine.arch == "aarch64" || machine.arch == "arm64") "arm64" else "x64"
-                "OpenTune-$tag-macos-$arch.dmg" to Kind.MAC_DMG
+                "NepTune-Classic-$tag-macos-$arch.dmg" to Kind.MAC_DMG
             }
             os.startsWith("linux") -> when {
                 // Releases carry Linux builds for x86_64 only.
                 machine.arch != "amd64" && machine.arch != "x86_64" -> null
-                machine.appImage != null -> "OpenTune-$tag-linux-x86_64.AppImage" to Kind.APPIMAGE
-                machine.hasDpkg -> "OpenTune-$tag-linux-amd64.deb" to Kind.DEB
-                else -> "OpenTune-$tag-linux-x86_64.rpm" to Kind.RPM
+                machine.appImage != null -> "NepTune-Classic-$tag-linux-x86_64.AppImage" to Kind.APPIMAGE
+                machine.hasDpkg -> "NepTune-Classic-$tag-linux-amd64.deb" to Kind.DEB
+                else -> "NepTune-Classic-$tag-linux-x86_64.rpm" to Kind.RPM
             }
             else -> null
         }
     }
 
     /** The checksum list's name, and its signature's. */
-    fun sumsName(tag: String) = "OpenTune-$tag-desktop-SHA256SUMS.txt"
+    fun sumsName(tag: String) = "NepTune-Classic-$tag-desktop-SHA256SUMS.txt"
     fun sigName(tag: String) = sumsName(tag) + ".sig"
 
     /** What an update for [machine] takes from a release's [assets]: the file, the list and its signature. */
@@ -77,12 +77,12 @@ internal object UpdateFiles {
      */
     fun expectedAssets(tag: String): List<Asset> {
         val names = listOf(
-            "OpenTune-$tag-windows-x64-setup.exe",
-            "OpenTune-$tag-macos-arm64.dmg",
-            "OpenTune-$tag-macos-x64.dmg",
-            "OpenTune-$tag-linux-x86_64.AppImage",
-            "OpenTune-$tag-linux-amd64.deb",
-            "OpenTune-$tag-linux-x86_64.rpm",
+            "NepTune-Classic-$tag-windows-x64-setup.exe",
+            "NepTune-Classic-$tag-macos-arm64.dmg",
+            "NepTune-Classic-$tag-macos-x64.dmg",
+            "NepTune-Classic-$tag-linux-x86_64.AppImage",
+            "NepTune-Classic-$tag-linux-amd64.deb",
+            "NepTune-Classic-$tag-linux-x86_64.rpm",
             sumsName(tag),
             sigName(tag),
         )

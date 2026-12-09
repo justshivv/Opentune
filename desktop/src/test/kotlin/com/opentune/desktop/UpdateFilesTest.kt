@@ -37,7 +37,7 @@ class UpdateFilesTest {
             {"tag_name": "v1.2.0", "html_url": "https://github.com/justshivv/Opentune/releases/tag/v1.2.0",
              "body": "## What's new\n\n- **Faster** start-up\n- More",
              "assets": [
-               {"name": "OpenTune-v1.2.0-windows-x64-setup.exe", "browser_download_url": "https://github.com/x/setup.exe", "size": 123},
+               {"name": "NepTune-Classic-v1.2.0-windows-x64-setup.exe", "browser_download_url": "https://github.com/x/setup.exe", "size": 123},
                {"name": "no-address"},
                {"name": "http.exe", "browser_download_url": "http://example.com/http.exe"}
              ]}
@@ -47,19 +47,19 @@ class UpdateFilesTest {
         assertEquals("1.2.0", found.version)
         assertEquals("v1.2.0", found.tag)
         assertEquals("What's new", found.notes)
-        assertEquals(listOf(UpdateFiles.Asset("OpenTune-v1.2.0-windows-x64-setup.exe", "https://github.com/x/setup.exe", 123)), found.assets)
+        assertEquals(listOf(UpdateFiles.Asset("NepTune-Classic-v1.2.0-windows-x64-setup.exe", "https://github.com/x/setup.exe", 123)), found.assets)
         assertNull(Updates.parseRelease(JSONObject("{}")))
     }
 
     @Test
     fun eachSystemGetsItsOwnFile() {
-        assertEquals("OpenTune-v1.2.0-windows-x64-setup.exe" to UpdateFiles.Kind.WINDOWS_SETUP, UpdateFiles.fileFor(tag, windows))
-        assertEquals("OpenTune-v1.2.0-macos-arm64.dmg" to UpdateFiles.Kind.MAC_DMG, UpdateFiles.fileFor(tag, macArm))
-        assertEquals("OpenTune-v1.2.0-macos-x64.dmg" to UpdateFiles.Kind.MAC_DMG, UpdateFiles.fileFor(tag, macIntel))
+        assertEquals("NepTune-Classic-v1.2.0-windows-x64-setup.exe" to UpdateFiles.Kind.WINDOWS_SETUP, UpdateFiles.fileFor(tag, windows))
+        assertEquals("NepTune-Classic-v1.2.0-macos-arm64.dmg" to UpdateFiles.Kind.MAC_DMG, UpdateFiles.fileFor(tag, macArm))
+        assertEquals("NepTune-Classic-v1.2.0-macos-x64.dmg" to UpdateFiles.Kind.MAC_DMG, UpdateFiles.fileFor(tag, macIntel))
         // Running as an AppImage wins over the package manager.
-        assertEquals("OpenTune-v1.2.0-linux-x86_64.AppImage" to UpdateFiles.Kind.APPIMAGE, UpdateFiles.fileFor(tag, appImage))
-        assertEquals("OpenTune-v1.2.0-linux-amd64.deb" to UpdateFiles.Kind.DEB, UpdateFiles.fileFor(tag, debian))
-        assertEquals("OpenTune-v1.2.0-linux-x86_64.rpm" to UpdateFiles.Kind.RPM, UpdateFiles.fileFor(tag, fedora))
+        assertEquals("NepTune-Classic-v1.2.0-linux-x86_64.AppImage" to UpdateFiles.Kind.APPIMAGE, UpdateFiles.fileFor(tag, appImage))
+        assertEquals("NepTune-Classic-v1.2.0-linux-amd64.deb" to UpdateFiles.Kind.DEB, UpdateFiles.fileFor(tag, debian))
+        assertEquals("NepTune-Classic-v1.2.0-linux-x86_64.rpm" to UpdateFiles.Kind.RPM, UpdateFiles.fileFor(tag, fedora))
         assertNull(UpdateFiles.fileFor(tag, linuxArm))
         assertNull(UpdateFiles.fileFor(tag, UpdateFiles.Machine("FreeBSD", "amd64", null, false)))
     }
@@ -68,10 +68,10 @@ class UpdateFilesTest {
     fun aReleaseWithoutThisSystemsFileHasNothingToPick() {
         val all = UpdateFiles.expectedAssets(tag)
         val pick = UpdateFiles.pick(tag, all, debian)!!
-        assertEquals("OpenTune-v1.2.0-linux-amd64.deb", pick.file.name)
-        assertEquals("https://github.com/justshivv/Opentune/releases/download/v1.2.0/OpenTune-v1.2.0-linux-amd64.deb", pick.file.url)
-        assertEquals("OpenTune-v1.2.0-desktop-SHA256SUMS.txt", pick.sums?.name)
-        assertEquals("OpenTune-v1.2.0-desktop-SHA256SUMS.txt.sig", pick.sig?.name)
+        assertEquals("NepTune-Classic-v1.2.0-linux-amd64.deb", pick.file.name)
+        assertEquals("https://github.com/justshivv/Opentune/releases/download/v1.2.0/NepTune-Classic-v1.2.0-linux-amd64.deb", pick.file.url)
+        assertEquals("NepTune-Classic-v1.2.0-desktop-SHA256SUMS.txt", pick.sums?.name)
+        assertEquals("NepTune-Classic-v1.2.0-desktop-SHA256SUMS.txt.sig", pick.sig?.name)
 
         val windowsOnly = all.filter { it.name.contains("windows") }
         assertNull(UpdateFiles.pick(tag, windowsOnly, debian))
@@ -84,9 +84,9 @@ class UpdateFilesTest {
     fun theChecksumListIsReadLineByLine() {
         val a = "a".repeat(64)
         val b = "B".repeat(64)
-        val text = "$a  OpenTune-v1.2.0-linux-amd64.deb\r\n$b *OpenTune-v1.2.0-windows-x64-setup.exe\nnot a line\n${"c".repeat(63)}  short.txt\n"
+        val text = "$a  NepTune-Classic-v1.2.0-linux-amd64.deb\r\n$b *NepTune-Classic-v1.2.0-windows-x64-setup.exe\nnot a line\n${"c".repeat(63)}  short.txt\n"
         assertEquals(
-            mapOf("OpenTune-v1.2.0-linux-amd64.deb" to a, "OpenTune-v1.2.0-windows-x64-setup.exe" to "b".repeat(64)),
+            mapOf("NepTune-Classic-v1.2.0-linux-amd64.deb" to a, "NepTune-Classic-v1.2.0-windows-x64-setup.exe" to "b".repeat(64)),
             UpdateFiles.parseSums(text),
         )
     }
@@ -96,7 +96,7 @@ class UpdateFilesTest {
         val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
         val other = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
         val hash = "0123456789abcdef".repeat(4)
-        val name = "OpenTune-v1.2.0-linux-amd64.deb"
+        val name = "NepTune-Classic-v1.2.0-linux-amd64.deb"
         val sums = "$hash  $name\n".toByteArray()
         val sig = Base64.getEncoder().encodeToString(
             Signature.getInstance("Ed25519").run { initSign(pair.private); update(sums); sign() },
@@ -108,7 +108,7 @@ class UpdateFilesTest {
 
         assertTrue(UpdateFiles.verify(sums, sig, key))
         assertEquals(hash, UpdateFiles.expectedHash(sums, sig, key, name))
-        assertNull("no entry for another name", UpdateFiles.expectedHash(sums, sig, key, "OpenTune-v1.2.0-linux-x86_64.rpm"))
+        assertNull("no entry for another name", UpdateFiles.expectedHash(sums, sig, key, "NepTune-Classic-v1.2.0-linux-x86_64.rpm"))
 
         val tampered = "${"f".repeat(64)}  $name\n".toByteArray()
         assertFalse(UpdateFiles.verify(tampered, sig, key))
@@ -129,13 +129,13 @@ class UpdateFilesTest {
         val key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair().public
         assertEquals(
             "This build can't check update signatures, so it opens the release page.",
-            UpdateInstaller.blocker(key = null, machine = windows, appPath = "C:\\Program Files\\OpenTune\\OpenTune.exe"),
+            UpdateInstaller.blocker(key = null, machine = windows, appPath = "C:\\Program Files\\NepTune Classic\\NepTune Classic.exe"),
         )
-        assertNull(UpdateInstaller.blocker(key = key, machine = windows, appPath = "C:\\Program Files\\OpenTune\\OpenTune.exe"))
+        assertNull(UpdateInstaller.blocker(key = key, machine = windows, appPath = "C:\\Program Files\\NepTune Classic\\NepTune Classic.exe"))
         assertNull(UpdateInstaller.blocker(key = key, machine = appImage, appPath = null))
         // Run from the source, not an installed release.
         assertNotNull(UpdateInstaller.blocker(key = key, machine = debian, appPath = null))
-        assertNotNull(UpdateInstaller.blocker(key = key, machine = linuxArm, appPath = "/opt/opentune/bin/OpenTune"))
+        assertNotNull(UpdateInstaller.blocker(key = key, machine = linuxArm, appPath = "/opt/opentune/bin/NepTune Classic"))
         // This test build has no key built in (keys/ isn't committed yet), or the right one if it is.
         val built = UpdateFiles.builtInKey
         if (!File("../keys/desktop-update-ed25519.pem").exists()) assertNull(built)

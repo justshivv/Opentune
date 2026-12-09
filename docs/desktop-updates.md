@@ -1,7 +1,7 @@
 # Desktop updates
 
-Both desktop apps (OpenTune, the Kotlin app in `desktop/`, and NepTune, the Electron app in
-`web/desktop/`) look for a newer GitHub release and can download and start its installer
+Both desktop apps (NepTune Classic, the Kotlin app in `desktop/`, and NepTune, the Electron app
+in `web/desktop/`) look for a newer GitHub release and can download and start its installer
 from inside the app. Nothing downloaded runs unless it passes two checks.
 
 ## How an update is checked
@@ -9,7 +9,7 @@ from inside the app. Nothing downloaded runs unless it passes two checks.
 1. The app reads the newest release from the GitHub API and compares its tag (`v1.2.0`) with
    its own version.
 2. It downloads the release's checksum list and the list's signature:
-   - OpenTune: `OpenTune-<tag>-desktop-SHA256SUMS.txt` and `…-desktop-SHA256SUMS.txt.sig`
+   - NepTune Classic: `NepTune-Classic-<tag>-desktop-SHA256SUMS.txt` and `…-desktop-SHA256SUMS.txt.sig`
    - NepTune: `NepTune-desktop-<tag>-SHA256SUMS.txt` and `…-SHA256SUMS.txt.sig`
 3. The signature is an Ed25519 signature over the list's exact bytes, base64 on one line. The
    app checks it with the public key built into it, `keys/desktop-update-ed25519.pem`.
@@ -37,7 +37,7 @@ Apps built with the old key then stop installing updates and point to the releas
 
 ## What "install" does on each system
 
-| | OpenTune | NepTune |
+| | NepTune Classic | NepTune |
 |---|---|---|
 | Windows | runs `…-windows-x64-setup.exe`, then quits | runs `NepTune-<v>-win-<arch>.exe`, then quits |
 | macOS | opens the `.dmg` for the person to drag in | opens the `.dmg` |
@@ -45,16 +45,24 @@ Apps built with the old key then stop installing updates and point to the releas
 | Linux .deb / .rpm | opens the `.deb` (or `.rpm` without dpkg) with the system's installer | opens the `.deb` (installed under `/opt` only) |
 
 If the AppImage's folder can't be written to, the app shows the checked file in its folder
-instead. A copy that wasn't installed from a release (OpenTune run from the source, NepTune run from an
+instead. A copy that wasn't installed from a release (NepTune Classic run from the source, NepTune run from an
 unpacked folder) only offers the release page. Linux builds are x86_64 only, so other Linux
 machines get the release page too.
 
 ## When it looks
 
-OpenTune looks when it starts, at most every six hours, and from Settings → About. If
+NepTune Classic looks when it starts, at most every six hours, and from Settings → About. If
 GitHub's API refuses (it allows 60 requests an hour from one address), it reads the version
 from the release page's redirect and builds the file addresses from the names every release
 uses. NepTune looks 15 seconds after it starts and then every six hours, unless "Check for
 updates automatically" is off in Settings → About. A development run (`pnpm start`) never
 looks by itself. Each look is one request to the GitHub API for the newest release. The
 checksum list and its signature are fetched only when that release is newer.
+
+## Names before 1.2.0
+
+The Kotlin app was called OpenTune before 1.2.0, and its files were `OpenTune-<tag>-…`. From
+1.2.0 they are `NepTune-Classic-<tag>-…`. Its installers keep OpenTune's ids (the Windows
+upgrade code, the macOS bundle id, the `opentune` deb and rpm package), so installing 1.2.0
+over an OpenTune install upgrades it and keeps its settings. On macOS the new app is
+`NepTune Classic.app`; the old `OpenTune.app` stays in Applications until it's deleted.

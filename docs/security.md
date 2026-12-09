@@ -1,6 +1,6 @@
 # Security
 
-What OpenTune does to protect the people who use it, and the rules new code follows. This covers the desktop app in detail; the Android apps follow the same rules where they apply.
+What NepTune does to protect the people who use it, and the rules new code follows. This covers the Kotlin desktop app, NepTune Classic, in detail; the Android apps follow the same rules where they apply.
 
 ## Rules for new code
 
@@ -40,7 +40,7 @@ If the keyring doesn't answer within 60 seconds at start-up (none installed, or 
 - **Store unencrypted**: the files are kept in plain text, readable by the user only. This is the same as versions before the vault.
 - **Keep until I quit**: sign-ins are held in memory, and the files are deleted. The listener signs in again after each start.
 
-On macOS an unsigned build looks like a new app to the Keychain after each update, so it may ask once whether OpenTune can use its key.
+On macOS an unsigned build looks like a new app to the Keychain after each update, so it may ask once whether NepTune can use its key.
 
 The answer is kept in `~/.opentune/vault-choice` and can be changed in Settings → About → Saved sign-ins. Until it's given, sign-ins are held in memory.
 
@@ -50,7 +50,7 @@ What this protects against: other users on the computer, backups and copies of t
 
 - **Update check** (Settings → About → Check for updates, on by default): a `HEAD` request to `https://github.com/justshivv/Opentune/releases/latest` at most twice a day, to read the version from the redirect. Nothing is downloaded or installed; a banner links to the release page.
 - **Install count** (Settings → About → Count this install, off by default): once a day, a random UUID made on the computer, the version with `-desktop` added, and a play count of zero, to the `apiBase` from `https://justshivv.github.io/Opentune/usage-config.json`. That address must be HTTPS or nothing is sent. Turning it off stops reports. The ID is kept, so turning it back on doesn't count a second install.
-- **Discord**: the local IPC socket of the Discord app, with OpenTune's own application id. No token.
+- **Discord**: the local IPC socket of the Discord app, with NepTune's own application id. No token.
 - **Local servers**: the stream relay (`Relay.kt`) listens on the loopback address only.
 
 ## One instance and links
@@ -66,19 +66,19 @@ YouTube's player script is run to work out stream addresses (`desktop/src/shim/j
 
 ## Releases
 
-Every desktop file attached to a release has a `.sha256` beside it, and the release carries `OpenTune-<tag>-desktop-SHA256SUMS.txt` with them all. To check a download:
+Every desktop file attached to a release has a `.sha256` beside it, and the release carries `NepTune-Classic-<tag>-desktop-SHA256SUMS.txt` with them all. To check a download:
 
 ```sh
-sha256sum -c OpenTune-v1.2.0-linux-x86_64.AppImage.sha256      # Linux
-shasum -a 256 -c OpenTune-v1.2.0-macos-arm64.dmg.sha256          # macOS
-Get-FileHash .\OpenTune-v1.2.0-windows-x64-setup.exe -Algorithm SHA256   # Windows, compare by eye
+sha256sum -c NepTune-Classic-v1.2.0-linux-x86_64.AppImage.sha256      # Linux
+shasum -a 256 -c NepTune-Classic-v1.2.0-macos-arm64.dmg.sha256          # macOS
+Get-FileHash .\NepTune-Classic-v1.2.0-windows-x64-setup.exe -Algorithm SHA256   # Windows, compare by eye
 ```
 
 Signing runs in `.github/workflows/desktop-release.yml` when its repository secrets are set, and is skipped otherwise:
 
 | System | Secrets | What's signed |
 |---|---|---|
-| Windows | `WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PASSWORD` | `OpenTune.exe` in the portable zip, the MSI and the setup EXE, with signtool, SHA-256 and a DigiCert timestamp. The launcher inside the MSI is not yet signed, because jpackage builds the MSI before the signing step. |
+| Windows | `WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PASSWORD` | `NepTune Classic.exe` in the portable zip, the MSI and the setup EXE, with signtool, SHA-256 and a DigiCert timestamp. The launcher inside the MSI is not yet signed, because jpackage builds the MSI before the signing step. |
 | macOS | `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, and for notarization `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID` | The app and DMG, by Compose's signing with the Developer ID certificate. Notarized with `notarytool` and stapled when the Apple account secrets are set. |
 | Linux | `GPG_PRIVATE_KEY`, `GPG_PASSPHRASE` | A detached ASCII signature (`.asc`) beside each DEB, RPM and AppImage. |
 

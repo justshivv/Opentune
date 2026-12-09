@@ -51,7 +51,7 @@ jobs:
       - name: Browser player and companion extensions
         working-directory: web
         env:
-          # OpenTune's own Discord application (a repository variable); see web/extension/lib/discord.ts.
+          # The app's own Discord application (a repository variable); see web/extension/lib/discord.ts.
           DISCORD_APP_ID: ${{ vars.DISCORD_APP_ID || secrets.DISCORD_APP_ID }}
           # The desktop app's Electron binary isn't needed for the site.
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -92,10 +92,10 @@ jobs:
           fi
           base="https://justshivv.github.io/Opentune"
           jq --arg base "$base" '
-            (.assets | map(select(.name == "OpenTune-iOS.ipa")) | first) as $ipa
+            (.assets | map(select(.name == "NepTune-iOS.ipa")) + map(select(.name == "OpenTune-iOS.ipa")) | first) as $ipa
             | if $ipa == null then empty else
             {
-              name: "OpenTune",
+              name: "NepTune",
               identifier: "io.github.justshivv.opentune",
               subtitle: "A free music player",
               sourceURL: ($base + "/ios/source.json"),
@@ -103,7 +103,7 @@ jobs:
               iconURL: ($base + "/ios/icon.png"),
               tintColor: "FF8A65",
               apps: [{
-                name: "OpenTune",
+                name: "NepTune",
                 bundleIdentifier: "com.opentune.ios",
                 developerName: "justshivv",
                 subtitle: "Every song. No ads. No account.",

@@ -170,4 +170,4 @@ internal class SchemeRoutingDataSource(
 }
 
 /** The agent direct streams are fetched with: the app's name, as podcast and radio hosts expect. */
-internal const val DIRECT_AGENT = "OpenTune/1.0 (Android; podcast and radio player)"
+internal const val DIRECT_AGENT = "NepTune/1.0 (Android; podcast and radio player)"

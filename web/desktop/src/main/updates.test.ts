@@ -30,6 +30,9 @@ test('versions compare by number, and a non-version is never newer', () => {
 
 test('picks this system’s installer, and nothing it can’t install itself', () => {
   const assets = [
+    // The Kotlin app's files share some endings with this app's; they're never picked.
+    'NepTune-Classic-v1.2.0-linux-x86_64.AppImage',
+    'NepTune-Classic-v1.2.0-linux-amd64.deb',
     'NepTune-1.2.0-win-x64.exe',
     'NepTune-1.2.0-win-arm64.exe',
     'NepTune-1.2.0-mac-arm64.dmg',
@@ -37,14 +40,14 @@ test('picks this system’s installer, and nothing it can’t install itself', (
     'NepTune-1.2.0-linux-x86_64.AppImage',
     'NepTune-1.2.0-linux-amd64.deb',
     'NepTune-desktop-v1.2.0-SHA256SUMS.txt',
-    'OpenTune-v1.2.0-windows-x64-setup.exe',
+    'NepTune-Classic-v1.2.0-windows-x64-setup.exe',
   ].map(asset);
   const at = (host: Partial<Host>) => pickAsset(assets, { platform: 'linux', arch: 'x64', execPath: '/usr/bin/x', ...host });
   assert.deepEqual(at({ platform: 'win32', arch: 'arm64' })?.asset.name, 'NepTune-1.2.0-win-arm64.exe');
   assert.equal(at({ platform: 'win32' })?.kind, 'run');
-  assert.deepEqual(at({ platform: 'darwin', arch: 'arm64' }), { asset: assets[2], kind: 'open' });
-  assert.deepEqual(at({ appImage: '/home/me/NepTune.AppImage' }), { asset: assets[4], kind: 'replace-appimage' });
-  assert.deepEqual(at({ execPath: '/opt/NepTune/neptune' }), { asset: assets[5], kind: 'open' });
+  assert.deepEqual(at({ platform: 'darwin', arch: 'arm64' }), { asset: assets[4], kind: 'open' });
+  assert.deepEqual(at({ appImage: '/home/me/NepTune.AppImage' }), { asset: assets[6], kind: 'replace-appimage' });
+  assert.deepEqual(at({ execPath: '/opt/NepTune/neptune' }), { asset: assets[7], kind: 'open' });
   // Run from an unpacked folder: no installer fits.
   assert.equal(at({}), null);
   assert.equal(at({ platform: 'freebsd' }), null);

@@ -39,7 +39,7 @@ targets:
     info:
       path: OpenTune/Info.plist
       properties:
-        CFBundleDisplayName: OpenTune
+        CFBundleDisplayName: NepTune
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}

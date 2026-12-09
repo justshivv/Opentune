@@ -105,4 +105,4 @@ Everything is under `~/.opentune/`:
 
 `compose.desktop.application.nativeDistributions` in `desktop/build.gradle.kts` makes the MSI, EXE, DMG, DEB and RPM with jpackage. CI wraps the app image into an AppImage (`desktop/packaging/appimage.sh`) and a Windows portable zip.
 
-`.github/workflows/desktop-release.yml` builds them for a release, names them for its tag, signs them where the signing secrets are set, writes a `.sha256` beside each file, and attaches them all to the release. A last job collects the checksums into `OpenTune-<tag>-desktop-SHA256SUMS.txt`. The signing secrets are listed in [security.md](security.md).
+`.github/workflows/desktop-release.yml` builds them for a release, names them for its tag, signs them where the signing secrets are set, writes a `.sha256` beside each file, and attaches them all to the release. A last job collects the checksums into `NepTune-Classic-<tag>-desktop-SHA256SUMS.txt`. The signing secrets are listed in [security.md](security.md).

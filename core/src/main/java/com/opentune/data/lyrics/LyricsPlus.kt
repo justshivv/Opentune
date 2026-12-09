@@ -38,7 +38,7 @@ object LyricsPlus {
         "https://lyricsplus.binimum.org",
         "https://lyricsplus.prjktla.my.id",
     )
-    private const val USER_AGENT = "OpenTune (+https://github.com/justshivv/Opentune)"
+    private const val USER_AGENT = "NepTune (+https://github.com/justshivv/Opentune)"
     /** How long the last good server has before the rest are asked too. */
     private const val HEAD_START_MS = 2_500L
     private const val BUDGET_MS = 9_000L

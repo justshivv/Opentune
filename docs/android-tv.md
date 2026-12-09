@@ -1,11 +1,11 @@
-# OpenTune for Android TV and Google TV
+# NepTune for Android TV and Google TV
 
 The TV app, named NepTune on the TV, is an app of its own (`tv/` in the repository), built for a remote
 and a screen across the room. It is not the phone app: the phone APK no longer
 shows up in a TV's apps row. Both run on the same shared code (`core/`), so
 YouTube Music, lyrics, the library, history and the player service behave the same.
 
-Install `OpenTune-TV-<version>.apk` from the
+Install `NepTune-TV-<version>.apk` from the
 [releases](https://github.com/justshivv/Opentune/releases) page, then open
 NepTune from the TV's apps row. The package is `com.opentune.tv`, so it installs
 beside the phone app on the same device without replacing it.

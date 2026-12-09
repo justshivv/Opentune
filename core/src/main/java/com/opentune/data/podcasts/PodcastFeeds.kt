@@ -214,7 +214,7 @@ object PodcastFeeds {
 
     private suspend fun get(url: String, max: Long): String? = runInterruptible(Dispatchers.IO) {
         runCatching {
-            Http.client.newCall(Request.Builder().url(url).header("User-Agent", "OpenTune/1.0 (Android; podcast and radio player)").build()).execute().use { r ->
+            Http.client.newCall(Request.Builder().url(url).header("User-Agent", "NepTune/1.0 (Android; podcast and radio player)").build()).execute().use { r ->
                 if (!r.isSuccessful) return@use null
                 val source = r.body?.source() ?: return@use null
                 source.request(max + 1)

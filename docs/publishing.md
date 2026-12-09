@@ -1,4 +1,4 @@
-# Publishing OpenTune
+# Publishing NepTune
 
 The store-package workflow **prepares artifacts only**. It never creates a release, uploads to a store, or publishes the website. Keep the current work on the draft branch until the owner approves publication.
 

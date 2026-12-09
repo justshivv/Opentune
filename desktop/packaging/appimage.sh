@@ -13,23 +13,23 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-appdir="$work/OpenTune.AppDir"
+appdir="$work/NepTune-Classic.AppDir"
 mkdir -p "$appdir"
 cp -a "$app" "$appdir/opentune"
 
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")
-exec "$here/opentune/bin/OpenTune" "$@"
+exec "$here/opentune/bin/NepTune Classic" "$@"
 EOF
 chmod +x "$appdir/AppRun"
 
 cat > "$appdir/opentune.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=OpenTune
+Name=NepTune Classic
 Comment=A music player for YouTube Music
-Exec=OpenTune
+Exec=AppRun
 Icon=opentune
 Categories=AudioVideo;Audio;Player;
 Terminal=false

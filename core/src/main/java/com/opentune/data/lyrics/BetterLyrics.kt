@@ -25,7 +25,7 @@ internal object BetterLyrics {
     /** Better Lyrics' Portato: QQ Music's karaoke timings, by the same query. */
     private const val PORTATO = "https://lyrics-api.boidu.dev/qq/getLyrics"
     const val PORTATO_SOURCE = "Better Lyrics Portato"
-    private const val USER_AGENT = "OpenTune (+https://github.com/justshivv/Opentune)"
+    private const val USER_AGENT = "NepTune (+https://github.com/justshivv/Opentune)"
     /** A recording more than this much longer or shorter than the track is another version. */
     private const val TOLERANCE_MS = 4_000L
     private val json = Json { ignoreUnknownKeys = true }

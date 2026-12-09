@@ -335,7 +335,7 @@ internal object MiniWindow {
         if (!WindowsFrame.isWindows11 || seeThrough || handle == 0L) return
         runCatching {
             WindowsFrame.api?.dwm?.DwmSetWindowAttribute(Pointer(handle), DWMWA_WINDOW_CORNER_PREFERENCE, intArrayOf(DWMWCP_ROUND), 4)
-        }.onFailure { System.err.println("OpenTune: mini player corners not rounded: $it") }
+        }.onFailure { System.err.println("NepTune: mini player corners not rounded: $it") }
     }
 
     /**

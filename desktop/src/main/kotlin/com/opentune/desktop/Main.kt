@@ -251,7 +251,7 @@ internal object CrashLog {
         System.setOut(Tee(System.out, file))
         System.setErr(Tee(System.err, file))
         val rt = Runtime.getRuntime()
-        note("OpenTune ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}, ${rt.availableProcessors()} cores, up to ${rt.maxMemory() / 1_048_576} MB")
+        note("NepTune Classic ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}, ${rt.availableProcessors()} cores, up to ${rt.maxMemory() / 1_048_576} MB")
         Thread({
             var tick = 0
             var stuckSince = 0L
@@ -317,7 +317,7 @@ internal object CrashLog {
         val rt = Runtime.getRuntime()
         val text = buildString {
             appendLine("---- ${java.time.ZonedDateTime.now()} ----")
-            appendLine("OpenTune ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}")
+            appendLine("NepTune Classic ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}")
             appendLine("Memory: ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576} MB used of ${rt.maxMemory() / 1_048_576} MB")
             appendLine("Thread: ${thread.name}")
             appendLine(error.stackTraceToString())

@@ -52,7 +52,7 @@ object AddonStore {
     }
     @Synchronized fun add(base: String, manifest: AddonManifest) {
         val normalized = AddonProtocol.normalize(base)
-        require(!RetiredSources.matches(AudioAddon("", normalized, manifest))) { "OpenTune no longer offers this source." }
+        require(!RetiredSources.matches(AudioAddon("", normalized, manifest))) { "NepTune no longer offers this source." }
         // A source is its manifest id, not its address: a fresh personal link for a source
         // that is already installed updates that entry's address instead of adding a
         // second copy of the same source.
