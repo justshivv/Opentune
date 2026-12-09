@@ -5,12 +5,14 @@ import SwiftUI
 struct OpenTuneApp: App {
     @StateObject private var library: Library
     @StateObject private var player: Player
+    @StateObject private var connect: ConnectController
 
     init() {
         let library = Library()
         _library = StateObject(wrappedValue: library)
         let player = Player(library: library)
         _player = StateObject(wrappedValue: player)
+        _connect = StateObject(wrappedValue: ConnectController(player: player, library: library))
         if ProcessInfo.processInfo.arguments.contains("-uiTestDemo") { player.showDemo() }
         Task {
             let lang = Locale.current.language.languageCode?.identifier ?? "en"
@@ -27,6 +29,7 @@ struct OpenTuneApp: App {
                 .modifier(AppReadability())
                 .environmentObject(library)
                 .environmentObject(player)
+                .environmentObject(connect)
                 .tint(Theme.accent)
         }
     }

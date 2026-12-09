@@ -11,6 +11,9 @@ struct AppearanceView: View {
     var body: some View {
         Form {
             Section {
+                NavigationLink { DevicesView() } label: { Label("Devices", systemImage: "laptopcomputer.and.iphone") }
+            }
+            Section {
                 Picker("Appearance", selection: $scheme) {
                     Text("Automatic").tag("system")
                     Text("Light").tag("light")

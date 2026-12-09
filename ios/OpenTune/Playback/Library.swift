@@ -16,7 +16,7 @@ final class Library: ObservableObject {
     /** The last download that failed, for a message. */
     @Published var downloadError: String?
 
-    private let store: LibraryStore
+    let store: LibraryStore
     private var downloadTasks: [String: Task<Void, Never>] = [:]
     private var waiting: [Song] = []
 
@@ -80,6 +80,11 @@ final class Library: ObservableObject {
 
     func renamePlaylist(_ id: String, to name: String) {
         store.renamePlaylist(id, to: name)
+        refresh()
+    }
+
+    func movePlaylist(_ id: String, toFolder name: String?) {
+        store.movePlaylist(id, toFolder: name)
         refresh()
     }
 
@@ -199,7 +204,7 @@ final class Library: ObservableObject {
         refresh()
     }
 
-    private func refresh() {
+    func refresh() {
         liked = store.liked
         recent = store.recentSongs(limit: 20)
         historyCount = store.history.count

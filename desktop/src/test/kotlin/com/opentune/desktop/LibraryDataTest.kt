@@ -69,6 +69,18 @@ class LibraryDataTest {
         assertEquals(AccountPlaylistKey("PLroad"), list[1].key)
     }
 
+    @Test fun playlistsKeepTheirFolderAndDates() {
+        Library.useFile(java.nio.file.Files.createTempDirectory("librarydata").resolve("desktop.json").toFile())
+        val id = Library.createPlaylist("Gym")
+        Library.movePlaylist(id, " Artists ")
+        val p = Library.playlists.value.single()
+        assertEquals("Artists", p.folder)
+        assertTrue(p.createdAt > 0)
+        assertTrue(comparePlaylists(p.copy(name = "a"), p.copy(name = "B"), "name") < 0)
+        Library.movePlaylist(id, "")
+        assertEquals(null, Library.playlists.value.single().folder)
+    }
+
     @Test fun likedSongsFollowTheAccountAndThisComputer() {
         Library.useFile(java.nio.file.Files.createTempDirectory("librarydata").resolve("desktop.json").toFile())
         val here = song("here")

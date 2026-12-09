@@ -132,6 +132,18 @@ sealed interface ConnectMsg {
     @Serializable @SerialName("pong")
     data class Pong(override val from: String, override val seq: Long, override val at: Long, val to: String, val c: Long, val h: Long) : ConnectMsg
 
+    /** Library sync with device [to]: [have] says what the sender holds ([reply] asks for the same back); [part] is some of it. */
+    @Serializable @SerialName("library")
+    data class Library(
+        override val from: String,
+        override val seq: Long,
+        override val at: Long,
+        val to: String,
+        val reply: Boolean = false,
+        val have: SyncIndex? = null,
+        val part: SyncPart? = null,
+    ) : ConnectMsg
+
     companion object {
         const val MAX_QUEUE = 100
         const val MAX_SEALED = 48_000

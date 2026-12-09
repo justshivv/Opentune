@@ -213,6 +213,7 @@ internal object DesktopConnect {
                     myName = nameAtStart,
                     form = "desktop",
                     player = DesktopConnectPlayer,
+                    library = com.opentune.desktop.Library,
                     transport = pool,
                     view = stateFlow,
                     notice = { template, deviceName -> _lastNotice.value = Tr.f(template, deviceName) },
