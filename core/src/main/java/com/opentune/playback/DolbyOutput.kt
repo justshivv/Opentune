@@ -2,8 +2,10 @@ package com.opentune.playback
 
 import android.content.Context
 import android.media.MediaCodecList
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import com.opentune.data.addons.DolbyAudio
 import com.opentune.data.settings.AppSettings
@@ -27,6 +29,7 @@ object DolbyOutput {
     @Volatile private var checked = false
 
     /** Looks again at the decoders and the output; cheap enough for when the route changes. */
+    @OptIn(UnstableApi::class)
     fun refresh(context: Context) {
         decoded = runCatching { decoders() }.getOrDefault(emptySet())
         passedThrough = runCatching {

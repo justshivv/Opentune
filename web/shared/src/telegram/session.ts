@@ -381,6 +381,9 @@ export class TelegramSession {
     const p = problemOf(error);
     // Only the kind: a message could quote what was typed.
     console.warn(`[telegram] sign-in step failed: ${p.kind}${p.kind === 'flood-wait' ? ` (${p.seconds} s)` : ''}`);
+    // Keys Telegram refuses before anyone signed in with them: forgotten, TDLib closed, and back
+    // to the keys with the reason, so they can be typed again (Telegram checks them only now).
+    if (p.kind === 'bad-keys' && this.client && !this.signedInOnce && this.leaving === 'none') this.signOut(true);
     this.setProblem(p);
   }
 

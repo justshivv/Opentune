@@ -153,6 +153,22 @@ class TelegramSessionTest {
         eventually("the flood problem") { s.problem.value == TelegramProblem.FloodWait(120) }
     }
 
+    @Test fun keysTelegramRefusesAreForgottenAndAskedForAgain() {
+        val s = session()
+        s.connect("12345678", hash)
+        eventually("the phone step") { s.state.value == TelegramState.EnterPhone }
+        val client = clients.single()
+        client.refuseKeys = true
+        s.submitPhone("+99 555 0100 123")
+        eventually("back at the keys") { s.state.value == TelegramState.NeedsKeys }
+        eventually("idle") { !s.busy.value }
+        assertEquals(TelegramProblem.BadKeys, s.problem.value)
+        assertTrue("logOut" in client.calls)
+        assertFalse("the refused keys are deleted", keys.stored())
+        assertFalse("TDLib's data is deleted", root.exists())
+        assertNull(s.client)
+    }
+
     @Test fun errorsAreNamedPlainly() {
         assertEquals(TelegramProblem.FloodWait(75), TelegramAuth.problemOf(TgError(420, "FLOOD_WAIT_75")))
         assertEquals(TelegramProblem.FloodWait(30), TelegramAuth.problemOf(TgError(429, "Too Many Requests: retry after 30")))
