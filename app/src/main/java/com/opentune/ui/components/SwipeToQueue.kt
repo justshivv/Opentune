@@ -83,6 +83,15 @@ internal object SwipeQueue {
     const val FLING_MIN_TRAVEL = 0.12f
     /** ...and was moving at least this fast, in dp a second. */
     const val FLING_DP_PER_S = 900f
+    /**
+     * How much more sideways than up or down a finger's first move has to be for the row to
+     * take it: twice, within about 27 degrees of level. Anything steeper is the list's, so a
+     * scroll that starts on a thumb's arc scrolls instead of sliding the row (issue 178).
+     */
+    const val SIDEWAYS = 2f
+
+    /** Whether a first move of [dx], [dy] past the touch slop is a swipe of the row rather than a scroll. */
+    fun claims(dx: Float, dy: Float): Boolean = abs(dx) > abs(dy) * SIDEWAYS
 
     /**
      * Toward the end of the line (right in English) is Play next, toward its
@@ -270,6 +279,8 @@ private fun SwipeRow(
     /** 0 to 1 as a removed row pops out of the list like a bubble: a small swell, then gone. */
     val vanish = remember { Animatable(0f) }
     var settling by remember { mutableStateOf<Job?>(null) }
+    /** A finger has the row: it, not the tip's demonstration, says where the row is. */
+    var held by remember { mutableStateOf(false) }
 
     // The tip's demonstration: a short way toward the end of the line and back, then toward its start.
     // Without motion, the tip's words alone. A finger on the row takes it over (settling is cancelled).
@@ -278,9 +289,15 @@ private fun SwipeRow(
         kotlinx.coroutines.delay(PEEK_DELAY_MS)
         settling = launch {
             val reach = width * PEEK_SHARE * (if (rtl) -1f else 1f)
-            for (to in listOf(reach, 0f, -reach, 0f)) {
-                animate(offset, to, animationSpec = tween(PEEK_LEG_MS)) { v, _ -> offset = v }
-                if (to == 0f) kotlinx.coroutines.delay(PEEK_PAUSE_MS)
+            try {
+                for (to in listOf(reach, 0f, -reach, 0f)) {
+                    animate(offset, to, animationSpec = tween(PEEK_LEG_MS)) { v, _ -> offset = v }
+                    if (to == 0f) kotlinx.coroutines.delay(PEEK_PAUSE_MS)
+                }
+            } finally {
+                // Cut short (the tip closed, as a scroll closes it): the row goes back where it
+                // belongs, instead of staying slid part way out.
+                if (!held) offset = 0f
             }
         }
     }
@@ -305,12 +322,13 @@ private fun SwipeRow(
                     // which takes it and so cancels this gesture.
                     val start = awaitTouchSlopOrCancellation(down.id) { change, over ->
                         val moved = change.position - down.position
-                        if (abs(moved.x) > abs(moved.y) * 1.5f) {
+                        if (SwipeQueue.claims(moved.x, moved.y)) {
                             change.consume()
                             drag = over.x
                         }
                     } ?: return@awaitEachGesture
                     // A finger landing on a row still springing back takes hold of it where it is.
+                    held = true
                     settling?.cancel()
                     drag += if (offset == 0f) 0f else offset / SwipeQueue.FOLLOW
                     val canNext = playNext != null
@@ -332,11 +350,15 @@ private fun SwipeRow(
                         armed = now
                     }
                     follow()
-                    val lifted = horizontalDrag(start.id) { change ->
-                        drag += change.positionChange().x
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        change.consume()
-                        follow()
+                    val lifted = try {
+                        horizontalDrag(start.id) { change ->
+                            drag += change.positionChange().x
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            change.consume()
+                            follow()
+                        }
+                    } finally {
+                        held = false
                     }
                     val velocity = tracker.calculateVelocity().x
                     // Only a finger lifted acts; a gesture taken away (the page closing) just springs back.
