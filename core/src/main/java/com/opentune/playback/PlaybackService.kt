@@ -848,6 +848,20 @@ class PlaybackService : MediaLibraryService() {
             AppSettings.playback.map { Triple(it.bitPerfectUsb, it.bitPerfectOutput, it.floatOutput) }.distinctUntilChanged().collect { applyBitPerfect(reopen = true) }
         }
         scope.launch {
+            // The direct driver's DAC became usable (Android said yes to it, or it was plugged in):
+            // the song playing moves onto it now, instead of staying on Android's mixer until the next.
+            var before: com.opentune.playback.nativeout.UsbDirect.Status? = null
+            com.opentune.playback.nativeout.UsbDirect.status.collect { now ->
+                val waited = before is com.opentune.playback.nativeout.UsbDirect.Status.NeedsPermission ||
+                    before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac
+                before = now
+                if (waited && now is com.opentune.playback.nativeout.UsbDirect.Status.Ready &&
+                    com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) {
+                    (mediaSession?.player as? ExoPlayer)?.let(::reopenOutput)
+                }
+            }
+        }
+        scope.launch {
             // Speed or pitch moved off normal (or back), skip silence turned on or off, a room joined
             // or left: the output is set up again, so the song changes over at once rather than at the next.
             combine(AppSettings.sound, AppSettings.playback, com.opentune.data.together.Together.room) { _, _, _ -> stretching() }
@@ -3400,7 +3414,8 @@ class PlaybackService : MediaLibraryService() {
             // An HDMI or optical output may take Dolby as it is.
             DolbyOutput.refresh(this@PlaybackService)
             // A DAC plugged in mid-song: the song moves onto it exclusively at once.
-            if (devicesListed && BitPerfectUsb.wanted && addedDevices.orEmpty().any { it.type in USB_OUTPUTS }) {
+            if (devicesListed && (BitPerfectUsb.wanted || com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) &&
+                addedDevices.orEmpty().any { it.type in USB_OUTPUTS }) {
                 (mediaSession?.player as? ExoPlayer)?.let(::reopenOutput)
             }
             // The callback reports every device already there as it's

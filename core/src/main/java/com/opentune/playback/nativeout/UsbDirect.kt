@@ -62,7 +62,13 @@ object UsbDirect {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
                 when (intent.action) {
-                    UsbManager.ACTION_USB_DEVICE_DETACHED -> { close(); refresh() }
+                    UsbManager.ACTION_USB_DEVICE_DETACHED -> { askedFor = null; close(); refresh() }
+                    UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+                        refresh()
+                        // A DAC plugged in while the direct driver is chosen: Android is asked for it
+                        // straight away, not only from Settings, so the song can move onto it.
+                        if (_status.value is Status.NeedsPermission) askOnce()
+                    }
                     else -> refresh()
                 }
             }
@@ -94,6 +100,16 @@ object UsbDirect {
         }
     }
 
+    /** The DAC Android has been asked about since it was plugged in, so it's asked once and not at every song. */
+    @Volatile private var askedFor: Int? = null
+
+    private fun askOnce() {
+        val d = findDac() ?: return
+        if (askedFor == d.deviceId) return
+        askedFor = d.deviceId
+        requestPermission()
+    }
+
     /** Asks Android for the DAC; the answer comes back through [refresh]. */
     fun requestPermission() {
         val c = app ?: return
@@ -114,10 +130,16 @@ object UsbDirect {
      */
     @Synchronized
     fun open(rate: Int, channels: Int, bits: Int): Session? {
-        if (!wanted || !NativeAudio.loaded) return null
+        if (!wanted) return null
         val manager = usb ?: return null
         val d = findDac() ?: run { _status.value = Status.NoDac; return null }
-        if (!manager.hasPermission(d)) { _status.value = Status.NeedsPermission(name(d)); return null }
+        if (!NativeAudio.loaded) { _status.value = Status.Failed(name(d), "NepTune's USB driver didn't load on this phone"); return null }
+        if (!manager.hasPermission(d)) {
+            _status.value = Status.NeedsPermission(name(d))
+            // Asked for here too, for a DAC that was already plugged in when the app started.
+            askOnce()
+            return null
+        }
         try {
             if (device?.deviceId != d.deviceId || connection == null) {
                 close()

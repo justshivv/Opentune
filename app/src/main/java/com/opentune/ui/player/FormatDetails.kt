@@ -43,6 +43,7 @@ import com.opentune.data.NerdStats
 import com.opentune.data.local.LocalMusic
 import com.opentune.data.model.Song
 import com.opentune.data.settings.AppSettings
+import com.opentune.data.settings.bitPerfectMode
 import com.opentune.playback.AudioFormatInfo
 import com.opentune.playback.BitPerfectUsb
 import com.opentune.ui.components.FloatingCard
@@ -70,6 +71,7 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
     val pipe by NerdStats.pipeline.collectAsState()
     val pb by AppSettings.playback.collectAsState()
     val bitPerfect by BitPerfectUsb.status.collectAsState()
+    val direct by com.opentune.playback.nativeout.UsbDirect.status.collectAsState()
     val device = rememberOutputDeviceName()
     val route = rememberOutputRoute()
     val mixerRate = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
@@ -154,7 +156,19 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
                     is BitPerfectUsb.Status.NoMatch -> com.opentune.i18n.Tr.f("On · DAC has no bit-perfect {0}", kiloHertz(bp.sampleRate))
                     BitPerfectUsb.Status.NoDac -> "On · waiting for a USB DAC"
                     BitPerfectUsb.Status.Unsupported -> "Needs Android 14"
-                    BitPerfectUsb.Status.Off -> if (BitPerfectUsb.supported && route == OutputRoute.USB) "Supported on device · off" else "Off"
+                    // Off here can still mean a bit-perfect path is chosen and this track fell back to
+                    // Android's mixer: said why, not "off", so it isn't mistaken for the setting.
+                    BitPerfectUsb.Status.Off -> when (pb.bitPerfectMode) {
+                        com.opentune.data.settings.BitPerfectOutput.OFF ->
+                            if (BitPerfectUsb.supported && route == OutputRoute.USB) "Supported on device · off" else "Off"
+                        com.opentune.data.settings.BitPerfectOutput.USB_DIRECT -> when (val d = direct) {
+                            com.opentune.playback.nativeout.UsbDirect.Status.NoDac -> "On · waiting for a USB DAC"
+                            is com.opentune.playback.nativeout.UsbDirect.Status.NeedsPermission -> "On · allow NepTune to use the DAC"
+                            is com.opentune.playback.nativeout.UsbDirect.Status.Failed -> com.opentune.i18n.Tr.f("On · not in use: {0}", d.why)
+                            else -> "On · this track went through Android"
+                        }
+                        else -> "On · this track went through Android"
+                    }
                 })
                 DetailRow(ImageVector.vectorResource(AppIcons.Info), "Signal Path", when {
                     bitPerfect is BitPerfectUsb.Status.Active -> com.opentune.i18n.Tr.f("Direct bit-perfect ({0})", kiloHertz((bitPerfect as BitPerfectUsb.Status.Active).sampleRate))
