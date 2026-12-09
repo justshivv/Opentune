@@ -144,7 +144,8 @@ jobs:
             local wf="$1" ref="$2" since id=""
             shift 2
             since="$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)"
-            gh workflow run "$wf" --ref "$ref" "$@" || return 1
+            # Newer gh prints the new run's address here; it would end up in the id this prints.
+            gh workflow run "$wf" --ref "$ref" "$@" > /dev/null || return 1
             for _ in $(seq 1 30); do
               sleep 10
               id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?event=workflow_dispatch&created=%3E%3D$since" --jq '.workflow_runs[0].id // empty')"
