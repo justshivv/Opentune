@@ -20,6 +20,12 @@ public struct LocalPlaylist: Codable, Hashable, Identifiable, Sendable {
     public var name: String
     public var songs: [Song]
     public var createdAt: Date
+    /** The folder it's kept in. A folder exists while a playlist is in it. */
+    public var folder: String?
+    /** When its name or songs last changed; nil if they haven't since it was made. */
+    public var modifiedAt: Date?
+    /** When the name or folder was last chosen, so the later choice wins between devices. */
+    public var placedAt: Date?
 
     /** Up to four different covers, for the playlist's tile. */
     public var covers: [String] {
@@ -80,6 +86,8 @@ public final class LibraryStore: @unchecked Sendable {
         var downloads: [DownloadedSong] = []
         var searches: [String] = []
         var skips: [PlayRecord] = []
+        /** What was removed, so sync takes it off the other devices too (see LibrarySync). */
+        var marks: [String: Int64]? = nil
 
         init() {}
 
@@ -93,6 +101,7 @@ public final class LibraryStore: @unchecked Sendable {
             downloads = try c.decodeIfPresent([DownloadedSong].self, forKey: .downloads) ?? []
             searches = try c.decodeIfPresent([String].self, forKey: .searches) ?? []
             skips = try c.decodeIfPresent([PlayRecord].self, forKey: .skips) ?? []
+            marks = try c.decodeIfPresent([String: Int64].self, forKey: .marks)
         }
     }
 
@@ -137,10 +146,12 @@ public final class LibraryStore: @unchecked Sendable {
         queue.sync {
             if let i = doc.liked.firstIndex(where: { $0.videoId == song.videoId }) {
                 doc.liked.remove(at: i)
+                mark(LibrarySync.like(song.videoId), gone: true)
                 save()
                 return false
             }
             doc.liked.insert(song, at: 0)
+            mark(LibrarySync.like(song.videoId), gone: false)
             save()
             return true
         }
@@ -218,12 +229,19 @@ public final class LibraryStore: @unchecked Sendable {
     public func renamePlaylist(_ id: String, to name: String) {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        editPlaylist(id) { $0.name = clean }
+        editPlaylist(id) { $0.name = clean; $0.placedAt = Date() }
+    }
+
+    /** Puts the playlist in the folder [name]; nil or a blank name takes it out. */
+    public func movePlaylist(_ id: String, toFolder name: String?) {
+        let clean = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        editPlaylist(id) { $0.folder = clean?.isEmpty == false ? clean : nil; $0.placedAt = Date() }
     }
 
     public func deletePlaylist(_ id: String) {
         queue.sync {
             doc.playlists.removeAll { $0.id == id }
+            mark(LibrarySync.list(id), gone: true)
             save()
         }
     }
@@ -235,6 +253,7 @@ public final class LibraryStore: @unchecked Sendable {
         editPlaylist(id) { p in
             guard !p.songs.contains(where: { $0.videoId == song.videoId }) else { return }
             p.songs.append(song)
+            mark(LibrarySync.entry(id, song.videoId), gone: false)
             added = true
         }
         return added
@@ -244,12 +263,17 @@ public final class LibraryStore: @unchecked Sendable {
     public func addAllToPlaylist(_ id: String, _ songs: [Song]) {
         editPlaylist(id) { p in
             var seen = Set(p.songs.map(\.videoId))
-            p.songs += songs.filter { seen.insert($0.videoId).inserted }
+            let new = songs.filter { seen.insert($0.videoId).inserted }
+            new.forEach { mark(LibrarySync.entry(id, $0.videoId), gone: false) }
+            p.songs += new
         }
     }
 
     public func removeFromPlaylist(_ id: String, videoId: String) {
-        editPlaylist(id) { $0.songs.removeAll { $0.videoId == videoId } }
+        editPlaylist(id) {
+            $0.songs.removeAll { $0.videoId == videoId }
+            mark(LibrarySync.entry(id, videoId), gone: true)
+        }
     }
 
     /** The playlist's songs in a new order, as the list's drag left them. */
@@ -261,10 +285,134 @@ public final class LibraryStore: @unchecked Sendable {
         }
     }
 
+    // MARK: Sync between devices (see LibrarySync)
+
+    /** A removal is always noted; an addition only over an earlier removal. Called inside [queue]. */
+    private func mark(_ key: String, gone: Bool) {
+        guard gone || doc.marks?[key] != nil else { return }
+        let now = LibrarySync.ms(Date())
+        doc.marks = (doc.marks ?? [:]).merging([key: gone ? -now : now]) { $1 }
+    }
+
+    private func isGone(_ key: String) -> Bool { (doc.marks?[key] ?? 0) < 0 }
+
+    /** The other device's removals (and later re-additions): the later word on each wins. */
+    private func take(_ theirs: [String: Int64]) {
+        var marks = doc.marks ?? [:]
+        let newer = theirs.filter { abs($0.value) > abs(marks[$0.key] ?? 0) }
+        guard !newer.isEmpty else { return }
+        marks.merge(newer) { $1 }
+        doc.marks = marks
+        // A copy to ask: the lists below can't read doc while they're being changed.
+        let gone = Set(marks.filter { $0.value < 0 }.keys)
+        doc.liked.removeAll { gone.contains(LibrarySync.like($0.videoId)) }
+        doc.playlists.removeAll { gone.contains(LibrarySync.list($0.id)) }
+        for i in doc.playlists.indices {
+            let id = doc.playlists[i].id
+            doc.playlists[i].songs.removeAll { gone.contains(LibrarySync.entry(id, $0.videoId)) }
+        }
+        save()
+    }
+
+    public func syncIndex() -> SyncIndex {
+        queue.sync {
+            SyncIndex(likes: LibrarySync.likeHashes(doc.liked),
+                      lists: doc.playlists.map { SyncEntry(id: $0.id, name: $0.name, hash: LibrarySync.hash($0)) },
+                      marks: LibrarySync.hash(doc.marks ?? [:]))
+        }
+    }
+
+    public func syncAnswer(_ theirs: SyncIndex) -> [SyncPart] {
+        queue.sync {
+            var parts: [SyncPart] = []
+            // Removals go first, so what follows isn't added back over one.
+            if let marks = doc.marks, LibrarySync.hash(marks) != theirs.marks {
+                let sorted = marks.sorted { $0.key < $1.key }
+                parts = stride(from: 0, to: sorted.count, by: 300).map {
+                    SyncPart(marks: Dictionary(uniqueKeysWithValues: sorted[$0 ..< min($0 + 300, sorted.count)].map { ($0.key, $0.value) }))
+                }
+            }
+            let lists = theirs.lists ?? []
+            let mine = Set(doc.playlists.map(\.id))
+            var adopted = false
+            for i in doc.playlists.indices {
+                var p = doc.playlists[i]
+                var match = lists.first { $0.id == p.id }
+                if match == nil {
+                    match = lists.first { !mine.contains($0.id) && LibrarySync.key($0.name) == LibrarySync.key(p.name) }
+                    // The same playlist made on each: both settle on one id, so a rename follows.
+                    if let m = match, m.id < p.id, !doc.playlists.contains(where: { $0.id == m.id }) {
+                        p.id = m.id
+                        doc.playlists[i].id = m.id
+                        adopted = true
+                    }
+                }
+                if match?.hash == LibrarySync.hash(p) { continue }
+                let chunks = LibrarySync.chunks(p.songs)
+                for songs in chunks.isEmpty ? [[]] : chunks {
+                    parts.append(SyncPart(id: p.id, name: p.name, folder: p.folder, placedAt: p.placedAt.map(LibrarySync.ms),
+                                          createdAt: LibrarySync.ms(p.createdAt), modifiedAt: p.modifiedAt.map(LibrarySync.ms), songs: songs))
+                }
+            }
+            let hashes = LibrarySync.likeHashes(doc.liked)
+            let missing = doc.liked.filter { let b = LibrarySync.bucket($0.videoId); return hashes[b] != theirs.likes?[b] }
+            parts += LibrarySync.chunks(missing).map { SyncPart(songs: $0) }
+            if adopted { save() }
+            return parts
+        }
+    }
+
+    public func syncMerge(_ part: SyncPart) {
+        queue.sync {
+            if let marks = part.marks { return take(marks) }
+            if let id = part.id, isGone(LibrarySync.list(id)) { return }
+            let songs = (part.songs ?? []).filter {
+                LibrarySync.isShared($0.id) && !isGone((part.id == nil ? LibrarySync.like($0.id) : LibrarySync.entry(part.id!, $0.id)))
+            }.map(LibrarySync.song)
+            guard let id = part.id else {
+                var seen = Set(doc.liked.map(\.videoId))
+                let new = songs.filter { seen.insert($0.videoId).inserted }
+                guard !new.isEmpty else { return }
+                doc.liked.insert(contentsOf: new, at: 0)
+                return save()
+            }
+            guard let name = part.name, !name.isEmpty else { return }
+            let placed = part.placedAt ?? 0
+            let created = part.createdAt.flatMap { $0 > 0 ? LibrarySync.date($0) : nil }
+            let modified = part.modifiedAt.flatMap { $0 > 0 ? LibrarySync.date($0) : nil }
+            if let i = doc.playlists.firstIndex(where: { $0.id == id }) ?? doc.playlists.firstIndex(where: { LibrarySync.key($0.name) == LibrarySync.key(name) }) {
+                var p = doc.playlists[i]
+                var seen = Set(p.songs.map(\.videoId))
+                p.songs += songs.filter { seen.insert($0.videoId).inserted && !isGone(LibrarySync.entry(p.id, $0.videoId)) }
+                // The later choice of name and folder; a tie goes the same way on both devices.
+                if (placed, part.folder ?? "", name) > (p.placedAt.map(LibrarySync.ms) ?? 0, p.folder ?? "", p.name) {
+                    p.name = name
+                    p.folder = part.folder
+                    p.placedAt = placed > 0 ? LibrarySync.date(placed) : nil
+                }
+                if let modified, modified > (p.modifiedAt ?? p.createdAt) { p.modifiedAt = modified }
+                guard p != doc.playlists[i] else { return }
+                doc.playlists[i] = p
+            } else {
+                var seen = Set<String>()
+                doc.playlists.append(LocalPlaylist(id: id, name: name, songs: songs.filter { seen.insert($0.videoId).inserted },
+                                                   createdAt: created ?? Date(), folder: part.folder, modifiedAt: modified,
+                                                   placedAt: placed > 0 ? LibrarySync.date(placed) : nil))
+            }
+            save()
+        }
+    }
+
     private func editPlaylist(_ id: String, _ change: (inout LocalPlaylist) -> Void) {
         queue.sync {
             guard let i = doc.playlists.firstIndex(where: { $0.id == id }) else { return }
-            change(&doc.playlists[i])
+            let before = doc.playlists[i]
+            // Changed as a copy: [change] may note a removal, which writes to doc too.
+            var edited = before
+            change(&edited)
+            doc.playlists[i] = edited
+            // Moving it between folders isn't changing the playlist.
+            if doc.playlists[i].name != before.name || doc.playlists[i].songs != before.songs { doc.playlists[i].modifiedAt = Date() }
             save()
         }
     }

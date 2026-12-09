@@ -144,6 +144,20 @@ final class Player: ObservableObject {
         shuffled = true
     }
 
+    /** A queue handed over from another device, from where it had got to. */
+    func take(_ songs: [Song], from start: Int, at seconds: Double, playing: Bool) {
+        guard songs.indices.contains(start) else { return }
+        radioTask?.cancel()
+        radioTask = nil
+        radioRun += 1
+        queue = songs
+        index = start
+        unshuffled = nil
+        shuffled = false
+        origins = [:]
+        load(autoplay: playing, at: seconds > 0 ? seconds : nil)
+    }
+
     func playNext(_ song: Song) {
         guard current != nil else { return play([song]) }
         queue.removeAll { $0.videoId == song.videoId && $0.videoId != current?.videoId }
@@ -262,7 +276,7 @@ final class Player: ObservableObject {
 
     // MARK: Loading
 
-    private func load(autoplay play: Bool = true, sameListen: Bool = false) {
+    private func load(autoplay play: Bool = true, sameListen: Bool = false, at: Double? = nil) {
         guard let song = current else { return }
         // The song before ends here (skipped, or played to its end) and this one's listen begins.
         if !sameListen || listenSong?.videoId != song.videoId {
@@ -272,7 +286,7 @@ final class Player: ObservableObject {
         loadTask?.cancel()
         error = nil
         countedPlay = false
-        position = 0
+        position = at ?? 0
         duration = Double(song.durationMs) / 1000
         isBuffering = true
         player.pause()
@@ -283,11 +297,11 @@ final class Player: ObservableObject {
         if let offline = library.offline(song.videoId) {
             let item = AVPlayerItem(url: offline.url)
             setLoudness(offline.loudnessDb)
-            start(item, playing: play)
+            start(item, playing: play, at: at)
             return
         }
         triedSources = []
-        resolve(song, playing: play, resumeAt: nil)
+        resolve(song, playing: play, resumeAt: at)
     }
 
     /**

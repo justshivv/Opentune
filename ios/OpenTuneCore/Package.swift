@@ -10,8 +10,12 @@ let package = Package(
     products: [
         .library(name: "OpenTuneCore", targets: ["OpenTuneCore"]),
     ],
+    dependencies: [
+        // Schnorr signatures, which Connect's relays require and CryptoKit lacks.
+        .package(url: "https://github.com/21-DOT-DEV/swift-secp256k1", exact: "0.23.2"),
+    ],
     targets: [
-        .target(name: "OpenTuneCore"),
+        .target(name: "OpenTuneCore", dependencies: [.product(name: "libsecp256k1", package: "swift-secp256k1")]),
         .testTarget(
             name: "OpenTuneCoreTests",
             dependencies: ["OpenTuneCore"],

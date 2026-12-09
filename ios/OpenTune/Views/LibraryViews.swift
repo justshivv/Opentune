@@ -134,6 +134,10 @@ struct LibrarySectionView: View {
     @State private var naming = false
     @State private var newName = ""
     @State private var importing = false
+    /** The playlist waiting for a new folder's name. */
+    @State private var foldering: String?
+    @State private var folderName = ""
+    @AppStorage("library.playlistSort") private var sort = "added"
 
     var body: some View {
         List {
@@ -159,6 +163,14 @@ struct LibrarySectionView: View {
             }
             Button("Cancel", role: .cancel) { newName = "" }
         }
+        .alert("New Folder", isPresented: Binding(get: { foldering != nil }, set: { if !$0 { foldering = nil } })) {
+            TextField("Name", text: $folderName)
+            Button("Create") {
+                if let id = foldering { library.movePlaylist(id, toFolder: folderName) }
+                folderName = ""
+            }
+            Button("Cancel", role: .cancel) { folderName = "" }
+        }
         // A finished import is cleared once the sheet is gone, however it was closed.
         .sheet(isPresented: $importing, onDismiss: { PlaylistImporter.shared.dismiss() }) {
             ImportView(library: library) { openRoute?(.playlist(id: $0)) }
@@ -170,15 +182,56 @@ struct LibrarySectionView: View {
             .buttonStyle(RowButtonStyle())
         Button { importing = true } label: { actionRow("Import from Spotify", "square.and.arrow.down") }
             .buttonStyle(RowButtonStyle())
-        ForEach(library.playlists) { p in
-            Button { openRoute?(.playlist(id: p.id)) } label: {
-                coverRow(title: p.name, subtitle: songCount(p.songs.count)) { PlaylistCover(playlist: p, corner: 6) }
-            }
-            .buttonStyle(RowButtonStyle())
-            .swipeActions { Button(role: .destructive) { library.deletePlaylist(p.id) } label: { Label("Delete", systemImage: "trash") } }
+        Picker("Sort by", selection: $sort) {
+            Text("Name").tag("name")
+            Text("Date Added").tag("added")
+            Text("Date Modified").tag("modified")
         }
+        .pickerStyle(.menu)
+        ForEach(folders, id: \.self) { folder in
+            DisclosureGroup {
+                ForEach(sorted.filter { $0.folder == folder }) { playlistRow($0) }
+            } label: {
+                Label(folder, systemImage: "folder")
+            }
+        }
+        ForEach(sorted.filter { $0.folder == nil }) { playlistRow($0) }
         if library.playlists.isEmpty {
             empty("No Playlists Yet", "Make one here, or add a song to one from its menu.")
+        }
+    }
+
+    /** Names A to Z; dates newest first. */
+    private var sorted: [LocalPlaylist] {
+        library.playlists.sorted { a, b in
+            switch sort {
+            case "name": return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            case "modified": return a.modifiedAt ?? a.createdAt > b.modifiedAt ?? b.createdAt
+            default: return a.createdAt > b.createdAt
+            }
+        }
+    }
+
+    private var folders: [String] {
+        Set(library.playlists.compactMap(\.folder)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    private func playlistRow(_ p: LocalPlaylist) -> some View {
+        Button { openRoute?(.playlist(id: p.id)) } label: {
+            coverRow(title: p.name, subtitle: songCount(p.songs.count)) { PlaylistCover(playlist: p, corner: 6) }
+        }
+        .buttonStyle(RowButtonStyle())
+        .swipeActions { Button(role: .destructive) { library.deletePlaylist(p.id) } label: { Label("Delete", systemImage: "trash") } }
+        .contextMenu {
+            Menu {
+                ForEach(folders.filter { $0 != p.folder }, id: \.self) { folder in
+                    Button(folder) { library.movePlaylist(p.id, toFolder: folder) }
+                }
+                Button { foldering = p.id } label: { Label("New Folder…", systemImage: "folder.badge.plus") }
+            } label: { Label("Move to Folder", systemImage: "folder") }
+            if p.folder != nil {
+                Button { library.movePlaylist(p.id, toFolder: nil) } label: { Label("Remove from Folder", systemImage: "folder.badge.minus") }
+            }
         }
     }
 
