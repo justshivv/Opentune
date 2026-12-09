@@ -1687,6 +1687,9 @@ class PlaybackService : MediaLibraryService() {
                 if (mediaItem.mediaId == healingVideoTo) healingVideoTo = null
                 return
             }
+            // A station reached with next or previous is played as much as one tapped;
+            // not one only put back in place when the app starts.
+            if (mediaSession?.player?.playWhenReady == true) mediaItem?.mediaId?.takeIf(Radio::isRadio)?.let(Radio::station)?.let(Radio::played)
             finishListen()
             startListen(mediaItem?.toSong(), mediaSession?.player?.isPlaying == true, mediaItem?.let(::analysisUri))
             // Only time starts meant to sound now, not a skip made while paused.

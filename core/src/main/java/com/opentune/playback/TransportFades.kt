@@ -216,10 +216,13 @@ internal class FadingSessionPlayer(
 
     override fun seekToPrevious() {
         // Like the player's own: back a song only in a song's first seconds, else to its start.
-        val back = exo.hasPreviousMediaItem() && exo.currentPosition <= exo.maxSeekToPreviousPosition
+        // A station has no start to go back to, so previous is always the station before.
+        val back = exo.hasPreviousMediaItem() && (exo.currentPosition <= exo.maxSeekToPreviousPosition || onStation())
         val target = exo.previousMediaItemIndex.takeIf { back }
         skip(target) { if (target != null) to(target, androidx.media3.common.C.TIME_UNSET) else exo.seekTo(0L) }
     }
+
+    private fun onStation() = exo.isCurrentMediaItemLive || exo.currentMediaItem?.mediaId?.let(com.opentune.data.radio.Radio::isRadio) == true
 
     override fun seekToPreviousMediaItem() {
         val target = exo.previousMediaItemIndex.takeIf { exo.hasPreviousMediaItem() } ?: return direct { fades.cancel(); exo.seekToPreviousMediaItem() }

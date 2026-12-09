@@ -1014,7 +1014,9 @@ class PlayerConnection(private val context: Context) {
     fun skipPrevious() {
         val controller = controller ?: return
         mixingIndex(controller)?.let { controller.seekTo(it, 0); return }
-        controller.seekToPrevious()
+        // A station has no start to go back to: previous is the station before it.
+        val station = controller.currentMediaItem?.mediaId?.let(com.opentune.data.radio.Radio::isRadio) == true
+        if (station && controller.hasPreviousMediaItem()) controller.seekToPreviousMediaItem() else controller.seekToPrevious()
     }
 
     /**
