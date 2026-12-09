@@ -8,6 +8,7 @@ import com.opentune.data.connect.ConnectMsg.Leave
 import com.opentune.data.connect.ConnectMsg.Ping
 import com.opentune.data.connect.ConnectMsg.Pong
 import com.opentune.data.connect.ConnectMsg.Presence
+import com.opentune.data.connect.ConnectMsg.Settings
 import com.opentune.data.connect.ConnectMsg.State
 import com.opentune.data.connect.ConnectMsg.Transfer
 import com.opentune.data.together.NostrEvent
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 
 /** What Connect needs from this device's player. */
 internal interface ConnectPlayer {
@@ -133,6 +135,8 @@ internal data class Timings(
     // Long enough for a watch reached through its phone's Bluetooth, whose answers can take seconds.
     val commandMs: Long = 10_000,
     val transferMs: Long = 15_000,
+    /** Settings offered wait on a person deciding there, so much longer. */
+    val settingsMs: Long = 60_000,
     val tickMs: Long = 1_000,
 )
 
@@ -175,6 +179,12 @@ internal class ConnectSession(
      * device: true when it was taken. Only a TV takes them; elsewhere they're refused.
      */
     private val remoteInput: (action: String, word: String) -> Boolean = { _, _ -> false },
+    /**
+     * Another device's settings offered to this one, with the name to show for it (empty when it
+     * has none), for the person here to take or leave; answered later with [answer]. Null on a
+     * device that takes none: each is answered "unsupported" at once.
+     */
+    private val settingsOffered: ((offer: Settings, name: String) -> Unit)? = null,
 ) {
     private val key = Schnorr.newPrivateKey()
     private val myPub = Schnorr.publicKey(key).toHex()
@@ -196,6 +206,7 @@ internal class ConnectSession(
     private val lastState = HashMap<String, Long>()
     private val lastPresence = HashMap<String, Long>()
     private val lastControl = HashMap<String, Long>()
+    private val lastSettings = HashMap<String, Long>()
     /** The seq of each device's goodbye: anything it said before that is over. */
     private val leftAt = HashMap<String, Long>()
 
@@ -634,6 +645,15 @@ internal class ConnectSession(
                 send(Ack(myId, ++seq, now, to = msg.from, id = msg.id, ok = ok, reason = if (ok) null else "unplayable"))
                 if (ok) { mine = null; mineAt = clock(); localChanged() }
             }
+            is Settings -> {
+                touch(msg.from, now)
+                // A copy, or one older than an offer already taken from that device, isn't offered again.
+                if (msg.to != myId || !newer(lastSettings, msg)) return
+                val offered = settingsOffered
+                if (offered == null || msg.settings !is JsonObject) return answer(msg.from, msg.id, ok = false, reason = UNSUPPORTED)
+                val named = msg.name?.trim()?.take(40).orEmpty()
+                offered(msg, named.ifEmpty { devices[msg.from]?.name.orEmpty() })
+            }
             is Ack -> {
                 touch(msg.from, now)
                 if (msg.to != myId) return
@@ -745,6 +765,22 @@ internal class ConnectSession(
 
     // ---- Out -------------------------------------------------------------------------------
 
+    /** Answers [id] from [to] (settings offered here): taken, or [reason] it wasn't. */
+    fun answer(to: String, id: String, ok: Boolean, reason: String? = null) {
+        send(Ack(myId, ++seq, clock(), to = to, id = id, ok = ok, reason = if (ok) null else reason))
+    }
+
+    /**
+     * Offers [settings] (see [SharedSettings.document]) to device [to]. [onAnswer] gets its
+     * answer, or one with reason [TIMEOUT] when none came: a person there may not have decided,
+     * or a newer offer took this one's place. Nothing is said about that here; the caller says it.
+     */
+    fun sendSettings(to: String, settings: JsonObject, onAnswer: (Ack) -> Unit) {
+        val id = newId()
+        send(Settings(myId, ++seq, clock(), to = to, id = id, name = myName, settings = settings))
+        expect(id, to, timings.settingsMs, quiet = true, onAck = onAnswer)
+    }
+
     private fun command(
         to: String,
         action: String,
@@ -764,15 +800,15 @@ internal class ConnectSession(
 
     /**
      * Waits for the answer to [id]; says so if none comes in [ms], unless
-     * [answered] says the device did it all the same (its answer lost).
+     * [answered] says the device did it all the same (its answer lost), or [quiet].
      */
-    private fun expect(id: String, to: String, ms: Long, answered: () -> Boolean = { false }, onAck: (Ack) -> Unit) {
+    private fun expect(id: String, to: String, ms: Long, answered: () -> Boolean = { false }, quiet: Boolean = false, onAck: (Ack) -> Unit) {
         val job = scope.launch {
             delay(ms)
             if (pending.remove(id) != null) {
                 refresh()
                 if (answered()) return@launch onAck(Ack(to, 0, clock(), to = myId, id = id, ok = true))
-                notice(NOT_ANSWERING, nameOf(to))
+                if (!quiet) notice(NOT_ANSWERING, nameOf(to))
                 onAck(Ack(to, 0, clock(), to = myId, id = id, ok = false, reason = TIMEOUT))
             }
         }
@@ -882,6 +918,9 @@ internal class ConnectSession(
         const val SETTLE_MS = 150L
         const val KIND = 21421
         internal const val TIMEOUT = "timeout"
+        /** Settings offered were turned down there, or this device can't use them. */
+        const val DECLINED = "declined"
+        const val UNSUPPORTED = "unsupported"
         private const val TIMING = "ConnectTiming"
         /** How long a play or pause pressed here outlasts reports from before it landed. */
         private const val GUESS_MS = 1_500L

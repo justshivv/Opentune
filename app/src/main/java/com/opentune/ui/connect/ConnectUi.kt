@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
@@ -51,6 +52,7 @@ import com.opentune.data.connect.ConnectGroup
 import com.opentune.data.connect.Device
 import com.opentune.i18n.Tr
 import com.opentune.ui.components.FloatingCard
+import com.opentune.ui.components.MenuRow
 import com.opentune.ui.components.PageHeader
 import com.opentune.ui.components.SettingRow
 import com.opentune.ui.components.SheetButton
@@ -114,6 +116,9 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
     var editingName by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
+    val sendingSettings by Connect.sendingSettings.collectAsState()
+    var settingsFor by remember { mutableStateOf<Device?>(null) }
+    settingsFor?.let { d -> DeviceSheet(d, onDismiss = { settingsFor = null }) }
 
     fun join(g: ConnectGroup) {
         val already = Connect.group.value == g
@@ -245,7 +250,21 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
             items(devices.size) { i ->
                 val d = devices[i]
                 val sent = waiting[d.id]?.let { Tr.f("{0} sent to download, on the way", it) }
-                SettingRow(d.name.ifBlank { Tr.t("Another device") }, summary = listOfNotNull(doing(d), sent).joinToString(" · ").ifBlank { null }, icon = formIcon(d.form))
+                val asking = d.id in sendingSettings
+                val shown = listOfNotNull(if (asking) Tr.t("Settings sent, waiting for an answer") else null, doing(d), sent)
+                SettingRow(
+                    d.name.ifBlank { Tr.t("Another device") },
+                    summary = shown.joinToString(" · ").ifBlank { null },
+                    icon = formIcon(d.form),
+                    // A computer or the web player can take this phone's settings: a tap offers them.
+                    // While it's being asked, the row shows that instead.
+                    onClick = if (takesSettings(d) && !asking) ({ settingsFor = d }) else null,
+                    trailing = when {
+                        asking -> ({ CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) })
+                        takesSettings(d) -> ({ Icon(ImageVector.vectorResource(AppIcons.ChevronRight), null, tint = MaterialTheme.colorScheme.onSurfaceVariant) })
+                        else -> null
+                    },
+                )
             }
             // Watches that aren't here now: what's waiting for them to come online.
             val away = watches.filter { w -> devices.none { it.id == w.id } }
@@ -267,6 +286,41 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/** Whether [d] can be sent this phone's settings: a computer or the web player. */
+internal fun takesSettings(d: Device) = d.form == "desktop" || d.form == "web"
+
+/**
+ * One of the person's devices, opened from Your devices: what can be done with it from here.
+ * "Send my settings" offers this phone's settings to it; the person there is asked, and the
+ * answer comes back as a pill (no answer within a minute is said as that, not as a failure).
+ */
+@Composable
+private fun DeviceSheet(d: Device, onDismiss: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val name = d.name.ifBlank { Tr.t("the other device") }
+    FloatingCard(onDismiss = onDismiss, title = d.name.ifBlank { Tr.t("Another device") }, icon = formIcon(d.form), subtitle = doing(d)) {
+        Column(Modifier.padding(bottom = 10.dp)) {
+            MenuRow(
+                ImageVector.vectorResource(AppIcons.Send),
+                "Send my settings",
+                summary = Tr.f("Theme, sound, playback and lyrics. {0} asks before using them.", name),
+            ) {
+                onDismiss()
+                val sent = Connect.sendSettings(d.id) { answer ->
+                    when (answer) {
+                        Connect.SettingsAnswer.APPLIED -> Pills.done(Tr.f("Sent to {0}. Applied.", name), context)
+                        Connect.SettingsAnswer.DECLINED -> Pills.info(Tr.f("{0} said not now.", name), context)
+                        Connect.SettingsAnswer.UNSUPPORTED -> Pills.error(Tr.f("{0} can't use these settings.", name), context)
+                        Connect.SettingsAnswer.NO_ANSWER -> Pills.info(Tr.f("No answer from {0} yet.", name), context)
+                    }
+                }
+                // Sent: its row in Your devices shows it waiting until the answer comes.
+                if (!sent && d.id !in Connect.sendingSettings.value) Pills.error(Tr.f("Couldn't send to {0}", name), context)
+            }
+        }
     }
 }
 

@@ -482,6 +482,46 @@ object Connect {
     /** Moves playback to [deviceId]; this device's own id brings it here. */
     fun transferTo(deviceId: String) = session?.transferTo(deviceId)
 
+    // ---- Send my settings ------------------------------------------------------------------
+
+    /** How a device answered settings sent to it. */
+    enum class SettingsAnswer { APPLIED, DECLINED, UNSUPPORTED, NO_ANSWER }
+
+    private val _sendingSettings = MutableStateFlow<Set<String>>(emptySet())
+    /** The devices settings were sent to that haven't answered yet. */
+    val sendingSettings: StateFlow<Set<String>> = _sendingSettings.asStateFlow()
+    private val settingsWaits = HashMap<String, (SettingsAnswer) -> Unit>()
+
+    /**
+     * Sends this phone's settings (see [SharedSettings]) to [deviceId], a computer or the web
+     * player, whose person is asked there. [onAnswer] is called once, on the main thread, with
+     * its answer; [SettingsAnswer.NO_ANSWER] after a minute without one, which is no error: they
+     * may not have decided yet. False when Connect isn't running, or it was sent there already
+     * and is still waiting.
+     */
+    fun sendSettings(deviceId: String, onAnswer: (SettingsAnswer) -> Unit): Boolean {
+        val s = session ?: return false
+        if (deviceId in settingsWaits) return false
+        settingsWaits[deviceId] = onAnswer
+        _sendingSettings.value = _sendingSettings.value + deviceId
+        val doc = SharedSettings.document(com.opentune.data.settings.AppSettings.state.value)
+        s.sendSettings(deviceId, doc) { ack ->
+            settingsAnswered(deviceId, when {
+                ack.ok -> SettingsAnswer.APPLIED
+                ack.reason == ConnectSession.DECLINED -> SettingsAnswer.DECLINED
+                ack.reason == ConnectSession.TIMEOUT -> SettingsAnswer.NO_ANSWER
+                else -> SettingsAnswer.UNSUPPORTED
+            })
+        }
+        return true
+    }
+
+    private fun settingsAnswered(deviceId: String, answer: SettingsAnswer) {
+        val onAnswer = settingsWaits.remove(deviceId) ?: return
+        _sendingSettings.value = _sendingSettings.value - deviceId
+        onAnswer(answer)
+    }
+
     // ---- Running ---------------------------------------------------------------------------
 
     private fun restart() {
@@ -611,6 +651,8 @@ object Connect {
     private fun stopSession() {
         starting?.cancel()
         starting = null
+        // The session's waits go with it: nobody answered.
+        settingsWaits.keys.toList().forEach { settingsAnswered(it, SettingsAnswer.NO_ANSWER) }
         session?.let { took = it.tookAt }
         mailbox?.stop()
         mailbox = null
