@@ -121,6 +121,7 @@ class TelegramSessionTest {
 
         s.submitPhone("+99 555 0100 123")
         eventually("the code step") { s.state.value is TelegramState.EnterCode }
+        eventually("idle") { !s.busy.value }
         assertEquals(5, (s.state.value as TelegramState.EnterCode).length)
 
         s.submitCode("13579")
@@ -130,6 +131,7 @@ class TelegramSessionTest {
 
         s.submitCode("24 680")
         eventually("the password step") { s.state.value == TelegramState.EnterPassword("the usual") }
+        eventually("idle") { !s.busy.value }
         assertNull(s.problem.value)
 
         s.submitPassword("wrong")
