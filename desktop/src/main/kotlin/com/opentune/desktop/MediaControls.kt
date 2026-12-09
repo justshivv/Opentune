@@ -14,6 +14,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The system's own media controls, kept in step with the player: the media flyout and lock
@@ -44,12 +48,42 @@ internal object MediaControls {
     @Volatile private var backend: Backend? = null
 
     /** Which controls are in use, for the log and Settings; null before [start] or where there are none. */
-    val inUse: String? get() = backend?.name
+    val inUse: String? get() = if (windowsActive) "Windows SMTC (JNA)" else backend?.name
+
+    @Volatile private var windowsJob: Job? = null
+    @Volatile private var windowsActive = false
 
     fun start() {
+        if (Platform.isWindows()) {
+            if (windowsJob != null) return
+            windowsJob = scope.launch {
+                try {
+                    var hwnd = 0L
+                    while (hwnd == 0L) {
+                        hwnd = DesktopWindow.window?.takeIf { it.isDisplayable }
+                            ?.let { runCatching { Native.getWindowPointer(it) }.getOrNull() }
+                            ?.let { Pointer.nativeValue(it) } ?: 0L
+                        if (hwnd == 0L) delay(100)
+                    }
+                    WindowsMediaControls.run(hwnd) {
+                        windowsActive = true
+                        System.err.println("[media] Windows SMTC (JNA)")
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    System.err.println("[media] Windows SMTC: $e")
+                } catch (e: LinkageError) {
+                    System.err.println("[media] Windows SMTC: $e")
+                } finally {
+                    windowsActive = false
+                }
+            }
+            return
+        }
         scope.launch {
             val b = when {
-                Platform.isWindows() || Platform.isMac() -> NativeMedia
+                Platform.isMac() -> NativeMedia
                 Platform.isLinux() -> Mpris
                 else -> null
             } ?: return@launch
@@ -115,6 +149,12 @@ internal object MediaControls {
     }
 
     fun stop() {
+        if (Platform.isWindows()) {
+            val job = windowsJob ?: return
+            runBlocking { withTimeoutOrNull(2_000L) { job.cancelAndJoin() } }
+            windowsJob = null
+            return
+        }
         val b = backend ?: return
         backend = null
         runCatching { thread.submit { b.stop() }.get(2, java.util.concurrent.TimeUnit.SECONDS) }

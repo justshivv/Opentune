@@ -113,6 +113,17 @@ object Player {
 
     fun cycleRepeat() { _repeat.value = _repeat.value.next() }
 
+    fun setRepeat(mode: Repeat) { _repeat.value = mode }
+
+    fun setShuffle(enabled: Boolean) {
+        synchronized(edits) {
+            if (_shuffled.value != enabled) toggleShuffle()
+        }
+    }
+
+    private val _seekRevision = MutableStateFlow(0L)
+    val seekRevision = _seekRevision.asStateFlow()
+
     /**
      * Shuffles what's after the song playing, or puts the queue back in its order. The shuffle
      * spreads each artist's songs through the list and sends songs just heard or usually skipped
@@ -463,6 +474,7 @@ object Player {
         // A chain or a fade set for the old place in the song is set again from the new one on the next tick.
         synchronized(gate) { if (prepared?.linked == true) dropPrepared() }
         synchronized(gate) { engine }?.seek(ms)
+        _seekRevision.update { it + 1L }
         if (byHand) _seeks.tryEmit(Unit)
     }
 
