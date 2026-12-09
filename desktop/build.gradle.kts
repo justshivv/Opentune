@@ -74,6 +74,8 @@ val sharedFromCore = listOf(
     "com/opentune/data/subsonic/Subsonic.kt",
     // The add-on wire protocol, as the phone reads it.
     "com/opentune/data/addons/AddonModels.kt",
+    // What an add-on's Dolby audio is, which the models above read.
+    "com/opentune/data/addons/DolbyAudio.kt",
     // The owner's signed app configuration from the VPS, which carries the published add-ons.
     "com/opentune/data/config/RemoteConfig.kt",
     // Banners and featured playlists from the dashboard that the listener closed.
