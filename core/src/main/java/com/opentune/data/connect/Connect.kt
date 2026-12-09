@@ -313,6 +313,8 @@ object Connect {
     }
 
     private const val MAX_FORMER = 3
+    /** How often a held remote key repeats through Connect. */
+    private const val HELD_EVERY_MS = 150L
 
     private fun formerSecrets(): List<String> = prefs?.getString("former", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
 
@@ -435,6 +437,48 @@ object Connect {
     /** How the music sounds here, in the player's words ("Lossless · 16-bit/44.1 kHz"); set by the app. */
     @Volatile var qualityLabel: () -> String? = { null }
 
+    // ---- Remote control through Connect ------------------------------------------------------
+
+    /**
+     * On a TV, where remote-control keys and text sent through Connect go (its own remote's
+     * input). Called on the main thread. Null elsewhere, and those are then refused.
+     */
+    @Volatile var remoteInput: ((com.opentune.data.remote.RemoteMessage) -> Unit)? = null
+
+    private fun takeRemote(action: String, word: String): Boolean {
+        val input = remoteInput ?: return false
+        val message = when (action) {
+            ConnectSession.REMOTE_KEY -> {
+                val key = runCatching { com.opentune.data.remote.RemoteKey.valueOf(word.removeSuffix(":r")) }.getOrNull() ?: return false
+                com.opentune.data.remote.RemoteMessage.Key(key, repeat = word.endsWith(":r"))
+            }
+            ConnectSession.REMOTE_TEXT -> com.opentune.data.remote.RemoteMessage.Text(word.take(ConnectSession.REMOTE_TEXT_MAX))
+            else -> return false
+        }
+        input(message)
+        return true
+    }
+
+    private var lastHeld = 0L
+
+    /**
+     * A remote-control key for the TV [deviceId], through Connect: from anywhere, a moment slower
+     * than the remote on the same Wi-Fi. A held key's repeats go a few times a second at most,
+     * which relays take without dropping any.
+     */
+    fun sendRemoteKey(deviceId: String, key: com.opentune.data.remote.RemoteKey, repeat: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (repeat && now - lastHeld < HELD_EVERY_MS) return
+        if (repeat) lastHeld = now
+        session?.remoteTo(deviceId, ConnectSession.REMOTE_KEY, key.name + if (repeat) ":r" else "")
+    }
+
+    /** Text typed on this phone for the TV [deviceId]'s search box, through Connect. */
+    fun sendRemoteText(deviceId: String, text: String) {
+        val t = text.take(ConnectSession.REMOTE_TEXT_MAX).ifEmpty { return }
+        session?.remoteTo(deviceId, ConnectSession.REMOTE_TEXT, t)
+    }
+
     /** Moves playback to [deviceId]; this device's own id brings it here. */
     fun transferTo(deviceId: String) = session?.transferTo(deviceId)
 
@@ -473,6 +517,7 @@ object Connect {
                     moved = { secret -> ConnectGroup.parse(secret)?.let { main.launch { join(it, bring = false) } } },
                     former = former,
                     took = carried,
+                    remoteInput = ::takeRemote,
                 )
                 Triple(mail, pool, made)
             }

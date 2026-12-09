@@ -77,6 +77,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.opentune.data.Pills
+import com.opentune.data.connect.Connect
+import com.opentune.data.connect.Device
+import com.opentune.i18n.Tr
 import com.opentune.data.remote.PairedTv
 import com.opentune.data.remote.RemoteClient
 import com.opentune.data.remote.RemoteKey
@@ -93,45 +96,90 @@ import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
 
 /**
- * The phone as the TV's remote. Pick a TV that has been paired (or pair one by scanning the
- * code it shows), and the phone becomes a trackpad that moves a cursor on the TV's screen, or,
- * switched over, a pad of buttons: arrows, OK, Back, Home, media and volume.
+ * The phone as the TV's remote. A TV among your devices takes the buttons and typing through
+ * Connect from anywhere; on the same Wi-Fi the phone also reaches it directly, and then it's a
+ * trackpad that moves a cursor on the TV's screen too. [deviceId] is the Connect device to open on.
  */
 @Composable
 fun TvRemoteScreen(
     contentPadding: PaddingValues,
     onBack: () -> Unit,
+    deviceId: String? = null,
     vm: TvRemoteViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsState()
     val paired by vm.paired.collectAsState()
+    val view by Connect.view.collectAsState()
+    val tvs = view?.devices.orEmpty().filter { it.form == "tv" }
+    var viaConnect by rememberSaveable { mutableStateOf(deviceId ?: tvs.singleOrNull()?.id) }
     var triedAuto by rememberSaveable { mutableStateOf(false) }
+    val connectTv = tvs.firstOrNull { it.id == viaConnect }
 
     LaunchedEffect(Unit) { vm.look() }
     DisposableEffect(Unit) { onDispose { vm.stopLooking(); vm.send(RemoteMessage.Cursor(false)); vm.disconnect() } }
-    // With a TV already paired, open straight onto it.
+    // With a TV already paired, try reaching it directly too: the same one as chosen, by name.
     LaunchedEffect(paired.size) {
-        if (!triedAuto && paired.isNotEmpty() && state is RemoteClient.State.Idle) { triedAuto = true; vm.connect(paired.first()) }
+        if (triedAuto || paired.isEmpty() || state !is RemoteClient.State.Idle) return@LaunchedEffect
+        triedAuto = true
+        val pick = if (viaConnect == null) paired.first()
+        else paired.firstOrNull { it.name == connectTv?.name } ?: paired.singleOrNull()?.takeIf { tvs.size <= 1 }
+        pick?.let(vm::connect)
     }
 
+    val mode = when {
+        state is RemoteClient.State.Connected -> RemoteMode.DIRECT
+        connectTv != null -> RemoteMode.CONNECT
+        else -> RemoteMode.PICK
+    }
     AnimatedContent(
-        targetState = state is RemoteClient.State.Connected,
+        targetState = mode,
         transitionSpec = { fadeIn() togetherWith fadeOut() },
         label = "remoteState",
-    ) { connected ->
-        if (connected) {
-            val tvName = (state as? RemoteClient.State.Connected)?.tv ?: ""
-            val now by vm.now.collectAsState()
-            RemotePad(tvName, now, vm::send, contentPadding, onLeave = { vm.disconnect() }, keyboard = vm.keyboard)
+    ) { shown ->
+        when (shown) {
+            RemoteMode.DIRECT -> {
+                val tvName = (state as? RemoteClient.State.Connected)?.tv ?: ""
+                val now by vm.now.collectAsState()
+                RemotePad(tvName, now, vm::send, contentPadding, onLeave = { vm.disconnect(); viaConnect = null }, keyboard = vm.keyboard)
+            }
+            RemoteMode.CONNECT -> connectTv?.let { tv ->
+                val now = remember(tv.state, tv.receivedAt) { nowOf(tv) }
+                RemotePad(tv.name, now, { m -> sendThroughConnect(tv.id, m) }, contentPadding, directHere = false, onLeave = { viaConnect = null })
+            }
+            RemoteMode.PICK -> TvPicker(vm, tvs, contentPadding, onBack, onConnectTv = { viaConnect = it })
         }
-        else TvPicker(vm, contentPadding, onBack)
     }
+}
+
+private enum class RemoteMode { DIRECT, CONNECT, PICK }
+
+/** Buttons and typing go through Connect; the trackpad's moves and the cursor only work directly. */
+private fun sendThroughConnect(deviceId: String, m: RemoteMessage) {
+    when (m) {
+        is RemoteMessage.Key -> Connect.sendRemoteKey(deviceId, m.key, m.repeat)
+        is RemoteMessage.Text -> Connect.sendRemoteText(deviceId, m.text)
+        else -> Unit
+    }
+}
+
+/** What the TV plays, from what it tells your devices. */
+private fun nowOf(d: Device): RemoteMessage.Now? {
+    val s = d.state ?: return null
+    val track = s.track ?: return null
+    return RemoteMessage.Now(track.title, track.artist, track.thumb, s.playing, d.positionAt(System.currentTimeMillis()), lengthMs(track.length))
+}
+
+/** "3:45" or "1:02:03" in ms; 0 when it can't be read. */
+internal fun lengthMs(text: String?): Long {
+    val parts = text?.split(':')?.map { it.trim().toLongOrNull() ?: return 0 } ?: return 0
+    if (parts.isEmpty() || parts.size > 3) return 0
+    return parts.fold(0L) { acc, p -> acc * 60 + p } * 1000
 }
 
 // ---- Choosing a TV ----
 
 @Composable
-private fun TvPicker(vm: TvRemoteViewModel, contentPadding: PaddingValues, onBack: () -> Unit) {
+private fun TvPicker(vm: TvRemoteViewModel, tvs: List<Device>, contentPadding: PaddingValues, onBack: () -> Unit, onConnectTv: (String) -> Unit) {
     val context = LocalContext.current
     val state by vm.state.collectAsState()
     val paired by vm.paired.collectAsState()
@@ -151,7 +199,10 @@ private fun TvPicker(vm: TvRemoteViewModel, contentPadding: PaddingValues, onBac
                 com.opentune.ui.account.PairingLinks.receive(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(text.trim())))
                 Pills.info("That was the TV's sign-in code, so it's signing the TV in. To use this phone as a remote, scan the code under the TV's Settings, Pair a phone.", context)
             }
-            else -> if (!vm.pair(text)) Pills.error("That isn't a code from NepTune on a TV. On the TV, open Settings, then Pair a phone, and scan the code it shows.", context)
+            // The TV's own code adds it to your devices as well; an older remote-only code still pairs.
+            else -> if (com.opentune.data.connect.WatchCode.parse(text)?.kind == com.opentune.data.connect.WatchCode.TV) {
+                com.opentune.ui.account.PairingLinks.watch.value = com.opentune.data.connect.WatchCode.parse(text)
+            } else if (!vm.pair(text)) Pills.error("That isn't a code from NepTune on a TV. On the TV, open Settings, then Pair a phone, and scan the code it shows.", context)
         }
     }
     forgetting?.let { tv ->
@@ -168,7 +219,7 @@ private fun TvPicker(vm: TvRemoteViewModel, contentPadding: PaddingValues, onBac
         item { PageHeader("Control the TV", onBack = onBack) }
         item {
             Text(
-                "Use this phone as a trackpad and remote for NepTune on your TV. Both need to be on the same Wi-Fi, with NepTune open on the TV.",
+                "Use this phone as the remote for NepTune on your TV, from anywhere. On the same Wi-Fi it's a trackpad too.",
                 style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
             )
@@ -182,24 +233,41 @@ private fun TvPicker(vm: TvRemoteViewModel, contentPadding: PaddingValues, onBac
         if (pairing is TvRemoteViewModel.Pairing.Working) item { Notice("Pairing with the TV…", working = true) }
         if (state is RemoteClient.State.Connecting) item { Notice(com.opentune.i18n.Tr.f("Connecting to {0}…", (state as RemoteClient.State.Connecting).tv), working = true) }
 
-        if (paired.isEmpty()) {
+        // One row a TV: one of your devices, paired directly on this Wi-Fi, or both.
+        val rows = tvs.map { d -> d.name to (d.id to paired.firstOrNull { it.name == d.name }) } +
+            paired.filter { p -> tvs.none { it.name == p.name } }.map { p -> p.name to (null to p) }
+        if (rows.isEmpty()) {
             item {
                 Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Pair your TV once", style = MaterialTheme.typography.titleMedium)
-                    Text("1. On the TV, open NepTune, then Settings, then Pair a phone.", style = MaterialTheme.typography.bodyMedium)
+                    Text("1. On the TV, open NepTune's Settings and choose Pair with your phone.", style = MaterialTheme.typography.bodyMedium)
                     Text("2. Scan the code it shows.", style = MaterialTheme.typography.bodyMedium)
-                    Text("After that this phone finds the TV by itself.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("After that the TV is one of your devices, and this phone its remote.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         } else {
-            items(paired, key = { it.tvId }) { tv ->
-                val online = found.any { it.tvId == tv.tvId }
-                TvRow(tv, online, onClick = { vm.connect(tv) }, onForget = { forgetting = tv })
+            items(rows, key = { (name, ids) -> ids.first ?: ids.second?.tvId ?: name }) { (name, ids) ->
+                val (connectId, tv) = ids
+                val direct = tv != null && found.any { it.tvId == tv.tvId }
+                TvRow(
+                    name,
+                    when {
+                        direct -> Tr.t("On this Wi-Fi · trackpad and buttons")
+                        connectId != null -> Tr.t("Online · buttons and typing from anywhere")
+                        else -> Tr.t("Not seen now. Open NepTune on the TV")
+                    },
+                    online = direct || connectId != null,
+                    onClick = {
+                        if (direct || connectId == null) tv?.let(vm::connect)
+                        connectId?.let(onConnectTv)
+                    },
+                    onForget = tv?.let { { forgetting = it } },
+                )
             }
         }
         item {
             Row(Modifier.padding(20.dp)) {
-                BigButton(if (paired.isEmpty()) "Scan the code on the TV" else "Pair another TV", ImageVector.vectorResource(AppIcons.QrCodeScanner), onClick = { scanning = true })
+                BigButton(if (rows.isEmpty()) "Scan the code on the TV" else "Pair another TV", ImageVector.vectorResource(AppIcons.QrCodeScanner), onClick = { scanning = true })
             }
         }
     }
@@ -222,20 +290,17 @@ private fun Notice(text: String, isError: Boolean = false, working: Boolean = fa
 }
 
 @Composable
-private fun TvRow(tv: PairedTv, online: Boolean, onClick: () -> Unit, onForget: () -> Unit) {
+private fun TvRow(name: String, status: String, online: Boolean, onClick: () -> Unit, onForget: (() -> Unit)?) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(ImageVector.vectorResource(AppIcons.Tv), null, Modifier.size(28.dp), tint = if (online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.padding(start = 16.dp).weight(1f)) {
-            Text(tv.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                if (online) "On this network" else "Not seen yet. Open NepTune on the TV",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        TextButton(onClick = onForget) { Text("Forget") }
+        if (onForget != null) TextButton(onClick = onForget) { Text("Forget") }
     }
 }
 
@@ -260,12 +325,16 @@ internal fun RemotePad(
     send: (RemoteMessage) -> Unit,
     contentPadding: PaddingValues,
     onLeave: () -> Unit,
+    /** False through Connect: no trackpad, only the buttons and typing. */
+    directHere: Boolean = true,
     /** The keyboard for the TV's focused text field; a TV that never says has none open. */
     keyboard: RemoteKeyboard? = null,
 ) {
     val ui by AppSettings.ui.collectAsState()
     val haptics = rememberHaptics()
-    var trackpad by rememberSaveable { mutableStateOf(ui.remoteStartOnTrackpad) }
+    var chosenTrackpad by rememberSaveable { mutableStateOf(ui.remoteStartOnTrackpad) }
+    // The trackpad needs the TV directly, on the same Wi-Fi; through Connect it's the buttons.
+    val trackpad = chosenTrackpad && directHere
     var typing by remember { mutableStateOf(false) }
     val field by (keyboard?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(RemoteKeyboard.State()) }).collectAsState()
     var options by remember { mutableStateOf(false) }
@@ -274,7 +343,7 @@ internal fun RemotePad(
     val volumeKeys by rememberUpdatedState(ui.remoteVolumeKeys)
 
     // The cursor is there for the trackpad, and out of the way for the buttons.
-    LaunchedEffect(trackpad) { send(RemoteMessage.Cursor(trackpad)); AppSettings.updateUi { it.copy(remoteStartOnTrackpad = trackpad) } }
+    LaunchedEffect(trackpad) { send(RemoteMessage.Cursor(trackpad)); if (directHere) AppSettings.updateUi { it.copy(remoteStartOnTrackpad = trackpad) } }
     // On the pad, for the volume keys; back there once the TV's keyboard closes.
     LaunchedEffect(field.open) { if (!field.open) runCatching { focus.requestFocus() } }
 
@@ -304,7 +373,12 @@ internal fun RemotePad(
         NowStrip(now)
         // The TV's search field has the focus: its text, here, with the keyboard up.
         if (keyboard != null && field.open) LiveTyping(field, onType = keyboard::type, onSubmit = keyboard::submit, onDismiss = keyboard::dismiss)
-        ModeSwitch(trackpad, onChange = { trackpad = it; haptics.tick() })
+        if (directHere) ModeSwitch(trackpad, onChange = { chosenTrackpad = it; haptics.tick() })
+        else Text(
+            "The trackpad works when this phone is on the same Wi-Fi as the TV.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        )
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
             if (trackpad) {
                 val config = TrackpadConfig(ui.remotePointerSpeed, ui.remoteNaturalScroll, ui.remoteTapToClick)

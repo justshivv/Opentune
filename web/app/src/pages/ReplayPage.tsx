@@ -6,8 +6,9 @@ import { playList } from '@/components/music/play';
 import { EmptyState } from '@/components/music/States';
 import { useTrackContextMenu } from '@/components/music/TrackMenu';
 import { shelfHeader, shelfSection } from '@/components/shelf';
-import { countedPlays, SharedPlays } from '@/connect/playsSync';
+import { countedPlays, counts, SharedPlays, type CountedPlay } from '@/connect/playsSync';
 import type { Track } from '@/data/music/types';
+import { listenUnderWay, recordOf } from '@/playback/listens';
 import type { QueueSource } from '@/playback/queue/timeline';
 import { ListenLog } from '@/reco/listenLog';
 import { periodStart, replaySummary, type ReplayPeriod, type TopEntry } from '@/reco/replay';
@@ -29,20 +30,38 @@ const minutes = (ms: number) => Math.round(ms / 60_000);
 const plural = (n: number, one: string, many: string) => `${count(n)} ${n === 1 ? one : many}`;
 const hourName = (h: number) => new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' });
 
-/** Every play counted, again whenever this browser records one or another device's arrive. */
+/** How often the song playing now is counted again while Replay is open. */
+const LIVE_EVERY_MS = 15_000;
+
+/** The plays kept, and the song playing now once it has played long enough to count. */
+function withListenUnderWay(plays: CountedPlay[]): CountedPlay[] {
+  const live = listenUnderWay();
+  if (!live) return plays;
+  const r = recordOf(live);
+  if (!counts(r)) return plays;
+  const play: CountedPlay = {
+    videoId: r.videoId, title: r.title ?? '', artist: r.artist, albumName: r.albumName ?? null,
+    thumbnail: r.thumbnail ?? null, playedAt: r.playedAt, listenedMs: r.listenedMs, device: null,
+  };
+  return [play, ...plays];
+}
+
+/** Every play counted, again whenever this browser records one or another device's arrive, and as the song playing goes on. */
 function useCountedPlays() {
   const [version, setVersion] = useState(0);
   useEffect(() => {
     const bump = () => setVersion((v) => v + 1);
     const offShared = SharedPlays.subscribe(bump);
     const offLocal = ListenLog.onAdd(bump);
+    const ticking = setInterval(bump, LIVE_EVERY_MS);
     return () => {
       offShared();
       offLocal();
+      clearInterval(ticking);
     };
   }, []);
   // [version] is what changes when the plays do.
-  return useMemo(() => countedPlays(), [version]);
+  return useMemo(() => withListenUnderWay(countedPlays()), [version]);
 }
 
 const trackOf = (e: TopEntry): Track => ({

@@ -125,6 +125,9 @@ object AudioLevels {
     private val lows = FloatArray(SLOTS)
     private val mids = FloatArray(SLOTS)
     private val highs = FloatArray(SLOTS)
+    private val tLows = FloatArray(SLOTS)
+    private val tMids = FloatArray(SLOTS)
+    private val tHighs = FloatArray(SLOTS)
     private val paces = FloatArray(SLOTS)
     private val epochs = IntArray(SLOTS)
     private var head = -1
@@ -166,6 +169,10 @@ object AudioLevels {
     private val macroOut = FloatArray(3)
     private val springX = FloatArray(3)
     private val springV = FloatArray(3)
+    /** Each group's target, gliding: it rises toward a hit's height at
+     * τ ≈ 20 ms and falls toward the raw target at τ ≈ 60 ms instead of
+     * jumping and dropping with it — see the spring loop in [push]. */
+    private val targetSm = FloatArray(3)
     /** CAVA-style global safety gain on the macro dances; rarely moves, since each band is already normalized. */
     private var sens = 1f
     /** How busy the song's hits are, averaged over ~2.5 s: the raw material of [Level.pace]. */
@@ -188,6 +195,16 @@ object AudioLevels {
         val mid: Float = 0f,
         val high: Float = 0f,
         val pace: Float = 0f,
+        /** The gliding target each dance is chasing, per group — stored
+         * alongside the dances so a reader running at frame rate (the
+         * seek bar's waves) can step its own ballistics toward the
+         * target instead of re-sampling the slice-rate spring's output:
+         * a spring stepped every 23 ms reaches the screen as a
+         * staircase, and on dense beats the steps land inside single
+         * frames and read as cuts. */
+        val tLow: Float = 0f,
+        val tMid: Float = 0f,
+        val tHigh: Float = 0f,
     )
 
     /**
@@ -364,16 +381,38 @@ object AudioLevels {
                 if (onsetEnv[b] > omx) omx = onsetEnv[b]
             }
             val target = (0.88f * omx + 0.09f * (0.75f * mx + 0.25f * vsum / wsum)).coerceIn(0f, 1f)
+            // The spring chases a gliding copy of the target, not the
+            // target itself: the copy rises toward a hit's height at
+            // τ ≈ 20 ms — nearly full in three slices, landing with
+            // the hit but never teleporting to it — and falls toward
+            // the raw target at τ ≈ 60 ms. Real music re-fires small
+            // onsets almost every slice (a band's level wobbling over
+            // its own scrolling peak), and chasing the raw target
+            // dragged every one into the dance as a visible tremble,
+            // up and down alike; a re-fire under the gliding copy now
+            // moves nothing, and only a hit that clears it — a real
+            // one — lifts it again. (The glide's first shape attacked
+            // instantly under a spring topped at ω = 55: on a real
+            // phone that read as a lunge, the dance slamming to full
+            // height in a single slice. The soft attack and the lower
+            // cap below are the answer to that verdict.)
+            if (target > targetSm[g]) targetSm[g] += (target - targetSm[g]) * (1f - exp(-dt / 0.02f))
+            else targetSm[g] += (target - targetSm[g]) * (1f - exp(-dt / 0.06f))
+            val goal = targetSm[g]
             // The spring, stepped in closed form so it is exact at any
-            // slice length: stiff (ω = 55) while the target is above it,
-            // so the rise is as fast as it ever was; softer (ω = 18)
-            // while it falls. Its velocity never jumps, so the fall
-            // brakes smoothly into the next rise — no corners, no snap.
-            val omega = if (target > springX[g]) 55f else 18f
-            val a = springX[g] - target
+            // slice length. Its stiffness grades with the gap instead
+            // of switching: ω = 42 at the top, when the goal is
+            // decisively above it (a real hit), easing down through
+            // the crossing to ω = 16 as the goal settles at or below
+            // it. A hard switch flipped the stiffness slice by slice
+            // whenever the target hovered at the dance's own height,
+            // kinking the velocity at every flip — the other half of
+            // the tremble.
+            val omega = 16f + 26f * ((goal - springX[g]) / 0.12f).coerceIn(0f, 1f)
+            val a = springX[g] - goal
             val b = springV[g] + omega * a
             val e = exp(-omega * dt)
-            springX[g] = target + (a + b * dt) * e
+            springX[g] = goal + (a + b * dt) * e
             springV[g] = (b - omega * (a + b * dt)) * e
             out[g] = springX[g].coerceIn(0f, 1f)
         }
@@ -394,6 +433,9 @@ object AudioLevels {
         lows[head] = low
         mids[head] = mid
         highs[head] = high
+        tLows[head] = targetSm[0]
+        tMids[head] = targetSm[1]
+        tHighs[head] = targetSm[2]
         paces[head] = pace
         epochs[head] = epoch
     }
@@ -415,6 +457,7 @@ object AudioLevels {
         onsetEnv.fill(0f)
         springX.fill(0f)
         springV.fill(0f)
+        targetSm.fill(0f)
         sens = 1f
         paceSm = 0f
     }
@@ -463,7 +506,7 @@ object AudioLevels {
             i = (i - 1 + SLOTS) % SLOTS
         }
         return if (best >= 0 && bestDist <= READ_WINDOW_US) {
-            Level(levels[best], basses[best], hits[best], dances[best], lows[best], mids[best], highs[best], paces[best])
+            Level(levels[best], basses[best], hits[best], dances[best], lows[best], mids[best], highs[best], paces[best], tLows[best], tMids[best], tHighs[best])
         } else null
     }
 
@@ -485,12 +528,12 @@ object AudioLevels {
         }
         if (found < 0) return at(positionMs)
         val next = (found + 1) % SLOTS
-        if (epochs[next] != epoch) return Level(levels[found], basses[found], hits[found], dances[found], lows[found], mids[found], highs[found], paces[found])
+        if (epochs[next] != epoch) return Level(levels[found], basses[found], hits[found], dances[found], lows[found], mids[found], highs[found], paces[found], tLows[found], tMids[found], tHighs[found])
         val span = starts[next] - starts[found]
-        if (span <= 0L || span > 100_000L) return Level(levels[found], basses[found], hits[found], dances[found], lows[found], mids[found], highs[found], paces[found])
+        if (span <= 0L || span > 100_000L) return Level(levels[found], basses[found], hits[found], dances[found], lows[found], mids[found], highs[found], paces[found], tLows[found], tMids[found], tHighs[found])
         val t = ((positionUs - starts[found]).toFloat() / span).coerceIn(0f, 1f)
         fun glide(a: FloatArray) = a[found] + (a[next] - a[found]) * t
-        return Level(glide(levels), glide(basses), glide(hits), glide(dances), glide(lows), glide(mids), glide(highs), glide(paces))
+        return Level(glide(levels), glide(basses), glide(hits), glide(dances), glide(lows), glide(mids), glide(highs), glide(paces), glide(tLows), glide(tMids), glide(tHighs))
     }
 }
 

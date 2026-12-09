@@ -122,6 +122,39 @@ class WatchPairingTest {
         assertNull(WatchCode.parse(null))
     }
 
+    @Test fun aTvsCodeSaysItsATvAndCarriesItsRemoteInvite() {
+        val code = WatchPairingKey.generate().code
+        val tv = code.onTv("opentune://remote/#abc_DEF-123")
+        assertTrue(tv.link.startsWith("opentune://tv/?remote=abc_DEF-123#"))
+        val read = WatchCode.parse(tv.link)
+        assertEquals(WatchCode.TV, read?.kind)
+        assertEquals("opentune://remote/#abc_DEF-123", read?.remoteInvite)
+        // The same key, so the same pairing: only how the phone words it differs.
+        assertEquals(code, read)
+        assertEquals(code.tag, read?.tag)
+        assertEquals(WatchCode.TV_LINK + tv.link.substringAfter('#'), code.onTv(null).link)
+        assertEquals(WatchCode.WATCH, WatchCode.parse(code.link)?.kind)
+    }
+
+    @Test fun onlyATvsCodeCarriesARemoteInviteAndOnlyASafeOne() {
+        val key = WatchPairingKey.generate().code.link.substringAfter('#')
+        assertNull(WatchCode.parse("opentune://watch/?remote=abc#$key")?.remoteInvite)
+        assertNull(WatchCode.parse("opentune://tv/?remote=a b#$key")?.remoteInvite)
+        assertNull(WatchCode.parse("opentune://tv/#short"))
+        assertNull(WatchCode.parse("opentune://phone/#$key"))
+    }
+
+    @Test fun aTvGetsTheGroupTheSameWay() = runBlocking {
+        val hub = Hub()
+        val key = WatchPairingKey.generate()
+        val tvCode = key.code.onTv("opentune://remote/#xyz")
+        val tv = async { WatchPairing.receive(key, "Living room TV", {}, hub.transport(), 5_000) { true } }
+        // The phone scanned the TV's link: parsed back, it seals for the same key.
+        val name = WatchPairing.send(WatchCode.parse(tvCode.link)!!, WatchOffer(group.encoded, null, "Pixel 9"), hub.transport(), 5_000)
+        assertEquals("Living room TV", name)
+        assertEquals(group.encoded, tv.await()?.group)
+    }
+
     @Test fun itsTagIsNeverTheGroups() {
         assertTrue(WatchPairingKey.generate().code.tag != group.tag)
     }

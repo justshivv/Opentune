@@ -521,8 +521,11 @@ fun LyricPreview(
 /** How far into the room the sweep is kept while a long line slides: past the middle, so a little of what's coming stays in view. */
 private const val SWEEP_KEEP_FRACTION = 0.62f
 
-/** The sideways slide's follow time: a critically damped chase, so it trails the singing a little and never jumps. */
+/** The sideways slide's follow time on a long line: a critically damped chase, so it trails the singing a little and never jumps. */
 private const val SLIDE_FOLLOW_SEC = 0.32f
+
+/** The follow time's budget as a share of the line's own span: a short line quickens the chase to the same share of itself, so the settle time fits inside the line however fast it is sung. */
+private const val SLIDE_FOLLOW_SPAN_SHARE = 0.16f
 
 /** A smoothstep of [x] clamped to 0..1: how a line-timed line's slide eases in and out. */
 private fun smoothstep01(x: Float): Float {
@@ -540,6 +543,10 @@ private fun smoothstep01(x: Float): Float {
  * jumping, and the driver rests once it has settled instead of waking every
  * frame. While the line overflows, its ends dissolve, each following how
  * much of the line is hidden past it, so they ease in and out with the slide.
+ * The chase aims where the singing will be one lag from now rather than
+ * where it is: a damped follow trails a moving front by twice its follow
+ * time, and on a fast line that trail used to swallow the line's tail
+ * before it ever reached the room.
  */
 @Composable
 private fun TrackingLine(
@@ -556,6 +563,12 @@ private fun TrackingLine(
     val start = line.startMs
     val end = line.sungUntilMs()
     val karaoke = line.wordSynced && line.words.isNotEmpty()
+    // This line's chase: the follow time budgeted as a share of the line's
+    // own span, and the aim point one lag (twice the follow time) ahead of
+    // the singing, which cancels the trail a damped chase keeps behind a
+    // moving front.
+    val followSec = minOf(SLIDE_FOLLOW_SEC, (end - start).coerceAtLeast(0L) / 1000f * SLIDE_FOLLOW_SPAN_SHARE).coerceAtLeast(0.08f)
+    val leadMs = (2f * followSec * 1000f).toLong()
 
     // The slide's driver: one frame loop per line, chasing the target below.
     // It sleeps once it has settled — and while the song is paused, which
@@ -583,13 +596,13 @@ private fun TrackingLine(
                     overflow <= 0f || room <= 0f -> 0f
                     // The front's own place in the text, held at the keep
                     // fraction of the room from the end it's read from.
-                    karaoke -> (probe.headX - (if (rtl) 1f - SWEEP_KEEP_FRACTION else SWEEP_KEEP_FRACTION) * room).coerceIn(0f, overflow)
+                    karaoke -> (probe.headAheadX - (if (rtl) 1f - SWEEP_KEEP_FRACTION else SWEEP_KEEP_FRACTION) * room).coerceIn(0f, overflow)
                     else -> {
                         val span = (end - start).toFloat()
                         val through = if (span <= 0f) {
                             if (pos >= start) 1f else 0f
                         } else {
-                            (pos - start) / span
+                            (pos + leadMs - start) / span
                         }
                         // Nothing for the line's first tenth, the whole slide
                         // by eighty-five hundredths, eased at both ends.
@@ -606,7 +619,7 @@ private fun TrackingLine(
                     settled = true
                 } else {
                     // The exact step of a critically damped spring over dt.
-                    val omega = 1f / SLIDE_FOLLOW_SEC
+                    val omega = 1f / followSec
                     val y = value - target
                     val e = kotlin.math.exp(-omega * dt)
                     val tmp = (velocity + omega * y) * dt
@@ -678,6 +691,7 @@ private fun TrackingLine(
                 .onSizeChanged { full = it.width.toFloat() }
                 .graphicsLayer { translationX = -scroll.floatValue },
             probe = probe,
+            probeLeadMs = leadMs,
         )
     }
 }

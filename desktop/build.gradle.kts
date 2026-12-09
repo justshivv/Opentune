@@ -241,6 +241,12 @@ tasks.named<ProcessResources>("processResources") {
     from(rootProject.file("core/src/main/assets")) {
         include("i18n/*.json")
     }
+    // The public key update checksum lists are signed with (docs/desktop-updates.md), when the
+    // repository has it. Without it the app builds the same and only points to the release page.
+    from(rootProject.file("keys")) {
+        include("desktop-update-ed25519.pem")
+        into("update")
+    }
 }
 
 kotlin {
@@ -376,11 +382,14 @@ compose.desktop {
             // What each system's own installer tools make; the AppImage and the portable zip are wrapped
             // around createDistributable's app image by CI (see packaging/appimage.sh).
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Dmg, TargetFormat.Deb, TargetFormat.Rpm)
-            packageName = "OpenTune"
+            // The name people see: Start menu, Applications, the Linux menu. Called NepTune Classic so it
+            // doesn't clash with the Electron app (web/desktop), which is plain NepTune. The ids below stay
+            // OpenTune's, so installs over an OpenTune one upgrade it and keep its settings.
+            packageName = "NepTune Classic"
             // Installers need MAJOR.MINOR.BUILD with MAJOR above 0; the app's own version shows inside.
             packageVersion = "1.0.$appVersionCode"
             description = "A music player for YouTube Music"
-            vendor = "OpenTune"
+            vendor = "NepTune"
             // What jlink's scan suggests, plus scripting for Rhino, java.sql for the library, EC ciphers for HTTPS,
             // and jdk.security.auth, which D-Bus's sign-in (MPRIS on Linux) reads the user's id with.
             modules("java.instrument", "java.management", "java.net.http", "java.scripting", "java.sql", "jdk.crypto.ec", "jdk.dynalink", "jdk.httpserver", "jdk.jfr", "jdk.security.auth", "jdk.unsupported")
@@ -404,11 +413,13 @@ compose.desktop {
             }
             windows {
                 iconFile.set(project.file("packaging/icons/AppIcon.ico"))
-                menuGroup = "OpenTune"
+                menuGroup = "NepTune"
                 upgradeUuid = "6c1f6c2e-5a3b-4d34-9a51-0e9c1d8f2a71"
             }
             linux {
                 iconFile.set(project.file("packaging/icons/AppIcon.png"))
+                // The deb and rpm keep the old package name, so they upgrade an OpenTune install in place.
+                packageName = "opentune"
                 debMaintainer = "78946189+justshivv@users.noreply.github.com"
                 rpmLicenseType = "GPL-3.0"
             }

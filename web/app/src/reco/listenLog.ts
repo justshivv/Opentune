@@ -72,6 +72,11 @@ export const ListenLog = {
     for (const listener of added) listener(record);
   },
 
+  /** Writes the log now rather than a moment later: the app is closing. */
+  flush(): void {
+    if (records) writeStored(LOG_KEY, encodeRecords(records));
+  },
+
   /** Hears each listen added; returns how to stop. */
   onAdd(listener: (record: PlayRecord) => void): () => void {
     added.add(listener);

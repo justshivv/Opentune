@@ -187,6 +187,8 @@ internal fun MiniPlayer(
     val extras by animateFloatAsState(if (active) 1f else 0f, tween(if (still) 0 else 180, easing = Motion.Emphasized), label = "mini extras")
     val edge = if (mode == MiniMode.ARTWORK) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.12f else 0.10f)
     var searchQuery by remember { mutableStateOf("") }
+    // A closed search forgets its words, so opening it again starts empty instead of searching at once.
+    LaunchedEffect(searchOpen) { if (!searchOpen) searchQuery = "" }
     Box(
         modifier.fillMaxSize()
             .then(if (seeThrough) Modifier.shadow(8.dp, shape, ambientColor = Color.Black.copy(alpha = 0.32f), spotColor = Color.Black.copy(alpha = 0.42f)) else Modifier)
@@ -251,12 +253,12 @@ private fun MiniCompact(
                         ) {
                             val idle = ChromeInk.idle()
                             val wash = ink.copy(alpha = 0.09f)
-                            MiniLike(info, idle, wash, small = true)
-                            MiniVolume(info.volume, idle, wash, small = true)
-                            MiniButton(Glyph.Search, if (searchOpen) "Close search" else "Search songs", actions.toggleSearch, if (searchOpen) keyColour() else idle, wash, small = true)
-                            MiniPin(pinned, actions.togglePin, idle, wash, small = true)
-                            MiniButton(Glyph.External, "Back to NepTune", actions.backToApp, idle, wash, small = true)
-                            MiniButton(Glyph.Close, "Close the mini player", actions.close, idle, wash, small = true)
+                            MiniLike(info, idle, wash, small = true, size = 22.dp, iconSize = 14.5.dp)
+                            MiniVolume(info.volume, idle, wash, small = true, size = 22.dp, iconSize = 14.5.dp)
+                            MiniButton(Glyph.Search, if (searchOpen) "Close search" else "Search songs", actions.toggleSearch, if (searchOpen) keyColour() else idle, wash, small = true, size = 22.dp, iconSize = 14.5.dp)
+                            MiniPin(pinned, actions.togglePin, idle, wash, small = true, size = 22.dp, iconSize = 14.5.dp)
+                            MiniButton(Glyph.External, "Back to NepTune", actions.backToApp, idle, wash, small = true, size = 22.dp, iconSize = 14.5.dp)
+                            MiniButton(Glyph.Close, "Close the mini player", actions.close, idle, wash, small = true, size = 22.dp, iconSize = 14.5.dp)
                         }
                     }
                 }
@@ -357,16 +359,20 @@ private fun MiniArtwork(
             info, active, Modifier.align(Alignment.BottomStart).fillMaxWidth(),
             track = white.copy(alpha = if (active) 0.22f else 0.28f), played = white.copy(alpha = 0.85f), playedActive = white,
         )
-        // The bottom-right corner resizes the square.
-        Box(Modifier.align(Alignment.BottomEnd).size(16.dp).then(actions.resize(Cursor.SE_RESIZE_CURSOR)))
         if (searchOpen) {
-            MiniSearchPanel(
-                query = searchQuery,
-                onQueryChange = onSearchQueryChange,
-                onClose = onCloseSearch,
-                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer),
-            )
+            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
+                // A strip above the field still moves the window while the search covers the cover.
+                Box(Modifier.fillMaxWidth().height(10.dp).then(actions.drag))
+                MiniSearchPanel(
+                    query = searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    onClose = onCloseSearch,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
+            }
         }
+        // The bottom-right corner resizes the square, over the search too.
+        Box(Modifier.align(Alignment.BottomEnd).size(16.dp).then(actions.resize(Cursor.SE_RESIZE_CURSOR)))
     }
 }
 
@@ -435,8 +441,8 @@ private fun MiniButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     small: Boolean = false,
-    size: Dp = if (small) 22.dp else 32.dp,
-    iconSize: Dp = if (small) 14.5.dp else 20.dp,
+    size: Dp = if (small) 26.dp else 32.dp,
+    iconSize: Dp = if (small) 16.dp else 20.dp,
 ) {
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
@@ -482,19 +488,34 @@ private fun MiniPlay(info: MiniInfo, fill: Color, glyph: Color, size: Dp) {
 }
 
 @Composable
-private fun MiniLike(info: MiniInfo, tint: Color, wash: Color, small: Boolean, lit: Color = keyColour()) {
+private fun MiniLike(
+    info: MiniInfo,
+    tint: Color,
+    wash: Color,
+    small: Boolean,
+    lit: Color = keyColour(),
+    size: Dp = if (small) 26.dp else 32.dp,
+    iconSize: Dp = if (small) 16.dp else 20.dp,
+) {
     val song = info.song
     MiniButton(
         if (info.liked) Glyph.HeartFilled else Glyph.Heart,
         if (info.liked) "Remove from liked songs" else "Like",
         { if (song != null) Library.setLiked(song, !info.liked) },
-        if (info.liked) lit else tint, wash, enabled = song != null, small = small,
+        if (info.liked) lit else tint, wash, enabled = song != null, small = small, size = size, iconSize = iconSize,
     )
 }
 
 /** The speaker: a click mutes and unmutes, the wheel over it turns the music up or down. */
 @Composable
-private fun MiniVolume(volume: Double, tint: Color, wash: Color, small: Boolean) {
+private fun MiniVolume(
+    volume: Double,
+    tint: Color,
+    wash: Color,
+    small: Boolean,
+    size: Dp = if (small) 26.dp else 32.dp,
+    iconSize: Dp = if (small) 16.dp else 20.dp,
+) {
     var before by remember { mutableStateOf(0.8) }
     val icon = when {
         volume <= 0.0 -> Glyph.VolumeOff
@@ -506,16 +527,25 @@ private fun MiniVolume(volume: Double, tint: Color, wash: Color, small: Boolean)
     MiniButton(
         icon, if (volume <= 0.0) "Unmute" else "Volume $percent%: click to mute, scroll to change",
         { if (volume > 0.0) { before = volume; Player.setVolume(0.0) } else Player.setVolume(before.takeIf { it > 0 } ?: 0.8) },
-        tint, wash, Modifier.volumeWheel(), small = small,
+        tint, wash, Modifier.volumeWheel(), small = small, size = size, iconSize = iconSize,
     )
 }
 
 @Composable
-private fun MiniPin(pinned: Boolean, onClick: () -> Unit, tint: Color, wash: Color, small: Boolean, lit: Color = keyColour()) =
+private fun MiniPin(
+    pinned: Boolean,
+    onClick: () -> Unit,
+    tint: Color,
+    wash: Color,
+    small: Boolean,
+    lit: Color = keyColour(),
+    size: Dp = if (small) 26.dp else 32.dp,
+    iconSize: Dp = if (small) 16.dp else 20.dp,
+) =
     MiniButton(
         if (pinned) Glyph.PinFilled else Glyph.Pin,
         if (pinned) "Kept on top: click to let other windows cover it" else "Keep on top of other windows",
-        onClick, if (pinned) lit else tint, wash, small = small,
+        onClick, if (pinned) lit else tint, wash, small = small, size = size, iconSize = iconSize,
     )
 
 /**
@@ -640,9 +670,9 @@ private fun MiniSearchPanel(
             searching = false
             return@LaunchedEffect
         }
-        searching = true
         error = null
         delay(300)
+        searching = true
         try {
             val found = withContext(Dispatchers.IO) { Pages.search(q).take(8) }
             results = found
@@ -740,11 +770,10 @@ private fun MiniSearchPanel(
             }
             if (searching) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = keyColour())
-            } else if (query.isNotEmpty()) {
-                MiniButton(Glyph.Close, "Clear search", { onQueryChange("") }, soft, wash, small = true)
-            } else {
-                MiniButton(Glyph.Close, "Close search", onClose, soft, wash, small = true)
+                Spacer(Modifier.width(4.dp))
             }
+            // Always closes, as Escape does: in the artwork shape it is the one close in sight.
+            MiniButton(Glyph.Close, "Close search", onClose, soft, wash, small = true)
         }
 
         Spacer(Modifier.height(6.dp))

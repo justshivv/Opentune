@@ -27,7 +27,10 @@ fun main(args: Array<String>) {
     val instance = SingleInstance(File(System.getProperty("user.home"), ".opentune")) { passed ->
         if (passed.map(DeepLinks::open).none { it }) DesktopWindow.bringToFront()
     }
-    if (!instance.claim()) {
+    var claimed = instance.claim()
+    // Started by an update that replaced the app (UpdateInstaller): the old one is quitting, so wait for it rather than hand over to it.
+    if (UpdateInstaller.AFTER_UPDATE in args) repeat(40) { if (!claimed) { Thread.sleep(250); claimed = instance.claim() } }
+    if (!claimed) {
         // The first may be a moment from listening, if it's only just started.
         repeat(10) { if (instance.handOff(args.toList())) kotlin.system.exitProcess(0); Thread.sleep(300) }
         System.err.println("NepTune is already running and didn't answer.")
@@ -248,7 +251,7 @@ internal object CrashLog {
         System.setOut(Tee(System.out, file))
         System.setErr(Tee(System.err, file))
         val rt = Runtime.getRuntime()
-        note("OpenTune ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}, ${rt.availableProcessors()} cores, up to ${rt.maxMemory() / 1_048_576} MB")
+        note("NepTune Classic ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}, ${rt.availableProcessors()} cores, up to ${rt.maxMemory() / 1_048_576} MB")
         Thread({
             var tick = 0
             var stuckSince = 0L
@@ -314,7 +317,7 @@ internal object CrashLog {
         val rt = Runtime.getRuntime()
         val text = buildString {
             appendLine("---- ${java.time.ZonedDateTime.now()} ----")
-            appendLine("OpenTune ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}")
+            appendLine("NepTune Classic ${System.getProperty("jpackage.app-version") ?: "dev"} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} (${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")}")
             appendLine("Memory: ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576} MB used of ${rt.maxMemory() / 1_048_576} MB")
             appendLine("Thread: ${thread.name}")
             appendLine(error.stackTraceToString())

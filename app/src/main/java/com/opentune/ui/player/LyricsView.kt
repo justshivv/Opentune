@@ -1281,6 +1281,9 @@ private val GLOW_BLEED = 16.dp
  */
 internal class SungLineProbe {
     var headX = 0f
+
+    /** Where the front will be one lead from now, in the same coordinates: a follower that aims here keeps no trail behind a moving front. */
+    var headAheadX = 0f
 }
 
 /**
@@ -1289,7 +1292,7 @@ internal class SungLineProbe {
  * lit whole where it only timed lines.
  */
 @Composable
-internal fun SungLine(line: LyricLine, position: () -> Long, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier, probe: SungLineProbe? = null) {
+internal fun SungLine(line: LyricLine, position: () -> Long, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier, probe: SungLineProbe? = null, probeLeadMs: Long = 0L) {
     val bright = MaterialTheme.colorScheme.onSurface
     val text = remember(line) { if (line.words.isEmpty()) line.text else line.words.joinToString("") { it.text } }
     val layout = remember(text) { mutableStateOf<TextLayoutResult?>(null) }
@@ -1309,10 +1312,18 @@ internal fun SungLine(line: LyricLine, position: () -> Long, style: androidx.com
                 onDrawWithContent {
                     drawContent()
                     if (sweep != null) {
-                        val front = sweep.timeline.frontAt(position().toDouble())
+                        val now = position()
+                        val front = sweep.timeline.frontAt(now.toDouble())
                         // The preview is a single row, so the front's place on
                         // the strip is its x in the text.
-                        if (probe != null) probe.headX = sweep.strip.xOn(0, front)
+                        if (probe != null) {
+                            probe.headX = sweep.strip.xOn(0, front)
+                            probe.headAheadX = if (probeLeadMs > 0L) {
+                                sweep.strip.xOn(0, sweep.timeline.frontAt((now + probeLeadMs).toDouble()))
+                            } else {
+                                probe.headX
+                            }
+                        }
                         sweep.painter.draw(this, front, 0.55f)
                     }
                 }

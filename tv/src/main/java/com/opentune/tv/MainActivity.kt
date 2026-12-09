@@ -7,14 +7,17 @@ import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.opentune.data.connect.Connect
 import com.opentune.data.remote.PairedPhones
 import com.opentune.data.remote.PrefsStorage
+import com.opentune.data.remote.RemoteMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     /** What was asked of the TV's voice search ("play … on NepTune"), until Search picks it up. */
     private val voice = MutableStateFlow<String?>(null)
     private lateinit var remote: TvRemote
+    private var remoteHook: ((RemoteMessage) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         com.opentune.data.AppInUse.started.value = true
@@ -23,6 +26,10 @@ class MainActivity : ComponentActivity() {
         // Paired phones find this TV and control it for as long as OpenTune is open here.
         remote = TvRemote(this, PairedPhones(PrefsStorage(this, "remote_phones")))
         remote.start()
+        // Keys and text a phone sends through Connect, when it isn't on this TV's Wi-Fi.
+        val hook: (RemoteMessage) -> Unit = { message -> remote.deliver(message) }
+        remoteHook = hook
+        Connect.remoteInput = hook
         setContent { TvTheme { TvRoot(viewModel(), voice, remote) } }
     }
 
@@ -35,6 +42,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (Connect.remoteInput === remoteHook) Connect.remoteInput = null
         remote.stop()
         super.onDestroy()
     }

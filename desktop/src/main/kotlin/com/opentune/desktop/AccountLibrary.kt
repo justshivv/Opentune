@@ -293,18 +293,21 @@ internal object AccountLibrary {
     fun playlistId(browseId: String?): String = browseId.orEmpty().removePrefix("VL")
 
     /**
-     * Whether an account playlist is one OpenTune never lists: Liked Music (the Library's own
+     * Whether an account playlist is one the app never lists: Liked Music (the Library's own
      * Liked songs is it), and the private one Connect keeps its secret in.
      */
     fun isHidden(item: ShelfItem): Boolean =
-        playlistId(item.browseId) == "LM" || item.title == CONNECT_PLAYLIST
+        playlistId(item.browseId) == "LM" || item.title in CONNECT_PLAYLISTS
 
     /** The account's playlists as listed: the hidden ones left out, each once. */
     fun shownPlaylists(items: List<ShelfItem>): List<ShelfItem> =
         items.filterNot(::isHidden).filter { it.browseId != null }.distinctBy { playlistId(it.browseId) }
 
-    /** The title of the playlist Connect keeps (ConnectAccountSync.TITLE on the phone and the web). */
-    const val CONNECT_PLAYLIST = "OpenTune Connect"
+    /**
+     * The titles of the playlist Connect keeps: ConnectAccountSync.TITLE on the phone, and the
+     * name from before the rename, which the web player and older phone apps still use.
+     */
+    val CONNECT_PLAYLISTS = setOf("NepTune Connect", "OpenTune Connect")
 
     /** [list] with [song] liked (first) or unliked. */
     fun applyLike(list: List<Song>, song: Song, liked: Boolean): List<Song> {

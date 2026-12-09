@@ -1,6 +1,6 @@
 # Ships the next version when the Discord server reaches its member goal.
 #
-# Every hour it reads the server's member count from the public invite (no
+# Every hour, and on every push to main or DEV_BRANCH, it reads the server's member count from the public invite (no
 # token needed). Once the count reaches GOAL it:
 #   1. merges the development branch (DEV_BRANCH) into main, so every
 #      addition goes out, bumps app/build.gradle.kts to VERSION, and pushes that
@@ -21,6 +21,10 @@ name: Discord milestone release
 on:
   schedule:
     - cron: "17 * * * *"
+  # GitHub's scheduler can skip hours, so every push to main or the development branch
+  # looks too. Below the goal that's one request and a few seconds.
+  push:
+    branches: [main, fix/crossfade-automix]
   workflow_dispatch:
 
 permissions:
@@ -123,7 +127,7 @@ jobs:
             code="$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' "$file" | head -n 1)"
             sed -i "s/versionCode = $code/versionCode = $((code + 1))/; s/versionName = \"$current\"/versionName = \"$VERSION\"/" "$file"
             git diff --stat
-            git commit -am "Release OpenTune $VERSION: the Discord server reached $GOAL members"
+            git commit -am "Release NepTune $VERSION: the Discord server reached $GOAL members"
           fi
           git push origin "HEAD:refs/tags/v$VERSION"
           git push origin "HEAD:refs/heads/release-$VERSION" || echo "::warning::Could not push the branch release-$VERSION."

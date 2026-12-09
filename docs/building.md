@@ -1,4 +1,4 @@
-# Building OpenTune
+# Building NepTune
 
 Back to the [README](../README.md).
 

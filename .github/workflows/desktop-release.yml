@@ -4,8 +4,8 @@
 # by hand for a release that's already out: Actions > Desktop release > Run workflow, with its tag.
 #
 # Each file is named for the release and the system it's for, e.g.
-#   OpenTune-v1.0.4-windows-x64-setup.exe   OpenTune-v1.0.4-macos-arm64.dmg
-#   OpenTune-v1.0.4-linux-x86_64.AppImage   OpenTune-v1.0.4-linux-amd64.deb
+#   NepTune-Classic-v1.2.0-windows-x64-setup.exe   NepTune-Classic-v1.2.0-macos-arm64.dmg
+#   NepTune-Classic-v1.2.0-linux-x86_64.AppImage   NepTune-Classic-v1.2.0-linux-amd64.deb
 # Running again for the same tag replaces them.
 name: Desktop release
 
@@ -167,7 +167,7 @@ jobs:
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe | Where-Object { $_.FullName -match "\\x64\\" } | Sort-Object FullName -Descending | Select-Object -First 1
           "SIGNTOOL=$($signtool.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "SIGN_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          & $signtool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $pfx /p $env:WINDOWS_CERT_PASSWORD "desktop/build/compose/binaries/main/app/OpenTune/OpenTune.exe"
+          & $signtool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $pfx /p $env:WINDOWS_CERT_PASSWORD "desktop/build/compose/binaries/main/app/NepTune Classic/NepTune Classic.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # The packaged app on its own trimmed runtime: FFmpeg, GraalJS and SQLite must load there too.
       - name: Packaged app self-check
@@ -175,10 +175,10 @@ jobs:
         shell: bash
         run: |
           app=desktop/build/compose/binaries/main/app
-          if [ -d "$app/OpenTune.app" ]; then "$app/OpenTune.app/Contents/MacOS/OpenTune" --self-check
+          if [ -d "$app/NepTune Classic.app" ]; then "$app/NepTune Classic.app/Contents/MacOS/NepTune Classic" --self-check
           # On Linux inside a session bus, so MPRIS connects for real.
-          elif command -v dbus-run-session > /dev/null; then dbus-run-session -- "$app/OpenTune/bin/OpenTune" --self-check
-          else "$app/OpenTune/bin/OpenTune" --self-check; fi
+          elif command -v dbus-run-session > /dev/null; then dbus-run-session -- "$app/NepTune Classic/bin/NepTune Classic" --self-check
+          else "$app/NepTune Classic/bin/NepTune Classic" --self-check; fi
       - name: Name the files for the release
         shell: bash
         run: |
@@ -187,17 +187,17 @@ jobs:
           bin=desktop/build/compose/binaries/main
           case "$RUNNER_OS" in
             Linux)
-              cp "$bin"/deb/*.deb "$out/OpenTune-$TAG-linux-amd64.deb"
-              cp "$bin"/rpm/*.rpm "$out/OpenTune-$TAG-linux-x86_64.rpm"
-              desktop/packaging/appimage.sh "$bin/app/OpenTune" "$out/OpenTune-$TAG-linux-x86_64.AppImage"
+              cp "$bin"/deb/*.deb "$out/NepTune-Classic-$TAG-linux-amd64.deb"
+              cp "$bin"/rpm/*.rpm "$out/NepTune-Classic-$TAG-linux-x86_64.rpm"
+              desktop/packaging/appimage.sh "$bin/app/NepTune Classic" "$out/NepTune-Classic-$TAG-linux-x86_64.AppImage"
               ;;
             Windows)
-              cp "$bin"/msi/*.msi "$out/OpenTune-$TAG-windows-x64.msi"
-              cp "$bin"/exe/*.exe "$out/OpenTune-$TAG-windows-x64-setup.exe"
-              pwsh -NoProfile -Command "Compress-Archive -Path '$bin/app/OpenTune' -DestinationPath '$out/OpenTune-$TAG-windows-x64-portable.zip'"
+              cp "$bin"/msi/*.msi "$out/NepTune-Classic-$TAG-windows-x64.msi"
+              cp "$bin"/exe/*.exe "$out/NepTune-Classic-$TAG-windows-x64-setup.exe"
+              pwsh -NoProfile -Command "Compress-Archive -Path '$bin/app/NepTune Classic' -DestinationPath '$out/NepTune-Classic-$TAG-windows-x64-portable.zip'"
               ;;
             macOS)
-              cp "$bin"/dmg/*.dmg "$out/OpenTune-$TAG-macos-$(uname -m | sed 's/x86_64/x64/').dmg"
+              cp "$bin"/dmg/*.dmg "$out/NepTune-Classic-$TAG-macos-$(uname -m | sed 's/x86_64/x64/').dmg"
               ;;
           esac
           ls -la "$out"
@@ -228,7 +228,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/desktop"
-          for f in OpenTune-*; do
+          for f in NepTune-Classic-*; do
             case "$f" in *.sha256|*.asc) continue ;; esac
             if command -v sha256sum > /dev/null; then sha256sum "$f" > "$f.sha256"; else shasum -a 256 "$f" > "$f.sha256"; fi
           done
@@ -248,11 +248,25 @@ jobs:
       TAG: ${{ needs.release.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # For the signing script and the public key the apps carry.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.ref }}
+          path: repo
       - name: SHA256SUMS for the desktop files
         run: |
           set -euo pipefail
           mkdir sums && cd sums
-          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "OpenTune-$TAG-*.sha256"
-          cat ./*.sha256 | sort -k2 > "OpenTune-$TAG-desktop-SHA256SUMS.txt"
-          cat "OpenTune-$TAG-desktop-SHA256SUMS.txt"
-          gh release upload "$TAG" "OpenTune-$TAG-desktop-SHA256SUMS.txt" --clobber --repo "${{ github.repository }}"
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "NepTune-Classic-$TAG-*.sha256"
+          cat ./*.sha256 | sort -k2 > "NepTune-Classic-$TAG-desktop-SHA256SUMS.txt"
+          cat "NepTune-Classic-$TAG-desktop-SHA256SUMS.txt"
+      # The signature the app checks before it runs an update (docs/desktop-updates.md).
+      - name: Sign the list for in-app updates
+        env:
+          DESKTOP_UPDATE_SIGNING_KEY: ${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}
+        run: repo/scripts/release/sign-update-sums.sh "sums/NepTune-Classic-$TAG-desktop-SHA256SUMS.txt" repo
+      - name: Attach the list
+        run: |
+          set -euo pipefail
+          cd sums
+          gh release upload "$TAG" NepTune-Classic-$TAG-desktop-SHA256SUMS.txt* --clobber --repo "${{ github.repository }}"

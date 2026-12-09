@@ -328,13 +328,13 @@ export function FullScreenPlayer({ closing = false, onClosed }: { closing?: bool
         </div>
       )}
 
-      <button ref={close} data-morph-fade className={`${corner} top-4 left-5`} aria-label="Close" onClick={() => setFullScreen(false)}>
+      <button ref={close} data-morph-fade className={`${corner} top-[calc(16px+var(--title-bar-height))] left-5`} aria-label="Close" onClick={() => setFullScreen(false)}>
         <X size={20} />
       </button>
       {document.fullscreenEnabled && (
         <button
           data-morph-fade
-          className={`${corner} top-4 right-5`}
+          className={`${corner} top-[calc(16px+var(--title-bar-height))] right-5`}
           aria-label={browserFullScreen ? 'Exit full screen' : 'Enter full screen'}
           onClick={toggleBrowserFullScreen}
         >

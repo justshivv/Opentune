@@ -41,10 +41,16 @@ class AudioLevelsTest {
         assertTrue("seam ${seam.level} between ${quiet.level} and ${loud.level}", seam.level > quiet.level && seam.level < loud.level)
         // The loud section's attack is a hit and dances; the same loudness
         // held steady settles — the dance answers hits, not loudness.
-        val attack = AudioLevels.at(1_010L)!!
-        assertTrue("attack dance ${attack.dance}", attack.dance > 0.3f)
-        assertTrue("settled dance ${loud.dance}", loud.dance < attack.dance)
+        // The dance rises over a few slices rather than in one (no lunge), so the attack is
+        // its peak over the hit's first 100 ms.
+        val attack = peak(1_000L) { it.dance }
+        assertTrue("attack dance $attack", attack > 0.3f)
+        assertTrue("settled dance ${loud.dance}", loud.dance < attack)
     }
+
+    /** The highest [of] reads over the first 100 ms from [startMs], 10 ms apart. */
+    private fun peak(startMs: Long, of: (AudioLevels.Level) -> Float): Float =
+        (10L..100L step 10L).maxOf { of(AudioLevels.at(startMs + it)!!) }
 
     @Test fun highNotesCarryLittleBass() {
         tone(0L, 4_000.0, 0.8f, 1.0)
@@ -105,7 +111,8 @@ class AudioLevelsTest {
         tone(3_000L, 55.0, 0.9f, 0.1)
         val kick = AudioLevels.at(3_010L)!!
         assertTrue("hit ${kick.hit}", kick.hit > 0.35f)
-        assertTrue("kick low ${kick.low}", kick.low > 0.35f)
+        val low = peak(3_000L) { it.low }
+        assertTrue("kick low $low", low > 0.35f)
     }
 
     @Test fun steadyLoudnessIsNotAHit() {

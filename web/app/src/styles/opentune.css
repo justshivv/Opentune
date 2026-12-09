@@ -397,7 +397,7 @@
 
 /* Album and playlist pages: Back at the top left, and a frosted strip with the cover, title and
    Play once the title has scrolled under it (DetailHeader's DetailBar). */
-.ot-detail-bar { position: sticky; top: 0; z-index: calc(var(--z-default) + 5); display: flex; align-items: center; gap: 12px; height: 56px; margin-bottom: -56px; padding-inline: var(--body-gutter); }
+.ot-detail-bar { position: sticky; top: var(--title-bar-height); z-index: calc(var(--z-default) + 5); display: flex; align-items: center; gap: 12px; height: 56px; margin-bottom: -56px; padding-inline: var(--body-gutter); }
 .ot-detail-bar::before { content: ''; position: absolute; inset: 0; z-index: -1; opacity: 0; background: color-mix(in srgb, var(--page-tint, var(--pageBG)) 80%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.6); backdrop-filter: blur(24px) saturate(1.6); box-shadow: inset 0 -.5px 0 var(--labelDivider); transition: opacity .25s ease; }
 .ot-detail-bar[data-stuck]::before { opacity: 1; }
 .ot-detail-back { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border-radius: 999px; color: var(--systemPrimary); background: var(--systemQuinary); border: .75px solid var(--systemQuaternary); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); transition: background-color .2s ease, scale .2s var(--ot-ease-emph); }
@@ -446,7 +446,7 @@
 
 /* Frosted glass along the top of the page once it has scrolled: what slides under the edge blurs
    away instead of being cut off. The phone keeps its own glass top bar. */
-.ot-scroll-edge { position: absolute; top: 0; left: var(--web-navigation-width); right: 0; height: 64px; z-index: calc(var(--z-web-chrome) - 3); pointer-events: none; opacity: 0; transition: opacity .35s ease; -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); -webkit-mask-image: linear-gradient(#000 30%, transparent); mask-image: linear-gradient(#000 30%, transparent); }
+.ot-scroll-edge { position: absolute; top: 0; left: var(--web-navigation-width); right: 0; height: calc(64px + var(--title-bar-height)); z-index: calc(var(--z-web-chrome) - 3); pointer-events: none; opacity: 0; transition: opacity .35s ease; -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); -webkit-mask-image: linear-gradient(#000 30%, transparent); mask-image: linear-gradient(#000 30%, transparent); }
 .ot-scroll-edge[data-shown='true'] { opacity: 1; }
 @media (max-width: 483.98px) { .ot-scroll-edge { display: none; } }
 
@@ -552,3 +552,65 @@
 @keyframes ot-glow-in { from { opacity: 0; } to { opacity: 1; } }
 :root[data-motion='false'] .ot-home-glow i { animation: none !important; }
 @media (prefers-reduced-motion: reduce) { .ot-home-glow i { animation: none !important; } }
+
+/* ---- The desktop app's title strip (shell/TitleBar.tsx) ----------------------------------
+   Unlayered, so it wins over the utilities it adjusts. Nothing here applies in a browser. */
+html[data-title-bar] { --title-bar-height: 38px; }
+html[data-title-bar][data-full-screen] { --title-bar-height: 0px; }
+/* The sidebar's glass runs up under the lights; its content starts below them. */
+html[data-title-bar] .ot-side { padding-top: var(--title-bar-height); }
+
+.ot-titlebar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: var(--title-bar-height);
+  /* Above the full-screen player, under menus and dialogs. */
+  z-index: calc(var(--z-contextual-menus) - 1);
+  -webkit-app-region: drag;
+  app-region: drag;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* What opens over the strip takes its own clicks. */
+html[data-title-bar] :is([role='menu'], [role='dialog'], [role='alertdialog'], [role='listbox'], dialog, [data-radix-popper-content-wrapper]) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.ot-lights {
+  position: absolute;
+  top: 50%;
+  left: 16px;
+  display: flex;
+  gap: 8px;
+  translate: 0 -50%;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.ot-light {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--light);
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.22);
+  color: rgb(0 0 0 / 0.58);
+  cursor: default;
+}
+.ot-light-close { --light: #ff5f57; }
+.ot-light-minimize { --light: #febc2e; }
+.ot-light-zoom { --light: #28c840; }
+.ot-light svg { width: 12px; height: 12px; opacity: 0; fill: none; stroke: currentColor; stroke-width: 1.1; stroke-linecap: round; }
+.ot-light svg .ot-light-fill { fill: currentColor; stroke: none; }
+/* Their marks show under the pointer, on all three together, as on a Mac. */
+.ot-lights:hover .ot-light svg, .ot-light:focus-visible svg { opacity: 1; }
+.ot-light:active { filter: brightness(0.82); }
+.ot-light:focus-visible { outline: 2px solid var(--systemPrimary); outline-offset: 2px; }
+/* Another window in front: grey, until the pointer comes back. */
+.ot-titlebar[data-focused='false'] .ot-lights:not(:hover) .ot-light {
+  background: color-mix(in srgb, var(--systemPrimary) 20%, transparent);
+  box-shadow: none;
+}

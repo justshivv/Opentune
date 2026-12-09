@@ -70,7 +70,9 @@ export function AppleMusicToggles() {
  */
 const LYRIC_ONLY_ORIGINS = LYRIC_EXTENSION_ORIGINS.filter((o) => !APPLE_ORIGINS.includes(o));
 export function LyricSourcesAccess() {
-  return <HostAccessValue {...useHostAccess(LYRIC_ONLY_ORIGINS)} />;
+  const access = useHostAccess(LYRIC_ONLY_ORIGINS);
+  // The desktop app reaches every lyric provider it offers without asking.
+  return <HostAccessValue {...(isDesktop ? { access: 'granted' as const, request: () => undefined } : access)} />;
 }
 
 /** The Spotify row's words and button (SpotifyLibraryScreen's states). */

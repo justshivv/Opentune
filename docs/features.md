@@ -1,6 +1,6 @@
 # Features
 
-Everything OpenTune does, in detail. The short version is in the [README](../README.md).
+Everything NepTune does, in detail. The short version is in the [README](../README.md).
 
 ## Listening
 
@@ -18,7 +18,7 @@ Everything OpenTune does, in detail. The short version is in the [README](../REA
 
 - **Two stream engines that switch on their own.**
   InnerTubeX leads and
-  OpenTune's own client walk backs it up; after a failure the walk leads
+  NepTune's own client walk backs it up; after a failure the walk leads
   for ten minutes, then InnerTubeX gets its turn back. NewPipeExtractor is
   the last resort. Every stream URL is
   test-fetched before playback, so a dead link fails fast instead of
@@ -26,7 +26,7 @@ Everything OpenTune does, in detail. The short version is in the [README](../REA
 - **Best audio by default.** Streams are ranked by how they sound, not by
   raw bitrate, so Opus wins over AAC at a similar rate, on Wi-Fi and mobile
   data alike, with a lower ceiling available per network.
-- **Quality upgrade.** A few seconds into a song, OpenTune looks for a
+- **Quality upgrade.** A few seconds into a song, NepTune looks for a
   clearly better copy (your Premium account's 256 kbps streams, or Opus
   when the song started on AAC) and switches to it without stopping. The
   player's "…" menu has "Upgrade quality" to ask on demand.
@@ -41,7 +41,7 @@ Everything OpenTune does, in detail. The short version is in the [README](../REA
   ones lifted; headphones and Bluetooth are fully levelled.
 - **Your phone's own sound effects.** The audio session is opened to the
   system, so Dolby Atmos, Samsung SoundAlive, the system equalizer and
-  similar effects apply to OpenTune the way they do to the stock players.
+  similar effects apply to NepTune the way they do to the stock players.
 - **A clean signal path.** With the equalizer and effects off, decoded
   audio goes to the output untouched. When they're on, the app's own DSP
   adds headroom so boosts don't clip. The player's Signal path dialog
@@ -107,7 +107,7 @@ Everything OpenTune does, in detail. The short version is in the [README](../REA
 - **Cast to a TV or speaker.** The Play on button in the player finds
   Chromecasts (and TVs and speakers with Chromecast built in) and DLNA
   renderers (most smart TVs, many network speakers, Kodi, VLC) on the same
-  Wi-Fi. No Google libraries are involved: OpenTune speaks the Cast
+  Wi-Fi. No Google libraries are involved: NepTune speaks the Cast
   protocol and DLNA itself. The phone serves each song to the device from
   a small web server of its own, so downloads, songs on the phone and
   streams all cast. The queue, autoplay, the notification and every button
@@ -168,7 +168,7 @@ Everything OpenTune does, in detail. The short version is in the [README](../REA
   app.
 - **Android Auto.** Browse Home, Recent and Library (Liked, Downloads,
   playlists, radio stations) on the car screen, search by typing or voice ("play … on
-  OpenTune"), and tap a song to play its list from there. Sideloaded
+  NepTune"), and tap a song to play its list from there. Sideloaded
   builds show up in Android Auto once "Unknown sources" is turned on in
   Android Auto's developer settings.
 - **Android TV.** A separate TV app (`tv/`) with Home, Explore, Library
@@ -208,7 +208,7 @@ Everything OpenTune does, in detail. The short version is in the [README](../REA
   from your own server and JioSaavn still play through JavaFX, which needs
   the system's FFmpeg libraries (libavcodec).
 - **Opens YouTube links.** music.youtube.com, youtube.com and youtu.be
-  links, or links shared to the app, open in OpenTune.
+  links, or links shared to the app, open in NepTune.
 
 ## Library and account
 
@@ -288,12 +288,12 @@ Everything OpenTune does, in detail. The short version is in the [README](../REA
   - a **YouTube Music or YouTube playlist link**, read in full however long
     it is, and saved as a playlist on the phone (or played straight away);
   - a **Spotify playlist, album or song link**, pasted or shared to
-    OpenTune from the Spotify app, with no sign-in. Each song is looked up
+    NepTune from the Spotify app, with no sign-in. Each song is looked up
     on YouTube Music and the closest catalogue match kept, with misses
     listed. A song link plays straight away. Without signing in, Spotify
     only shows a playlist's first 100 songs;
   - **Export from Spotify**, for every song of any playlist or your Liked
-    Songs: [Exportify](https://exportify.app) opens inside OpenTune, you
+    Songs: [Exportify](https://exportify.app) opens inside NepTune, you
     sign in with Spotify there and tap Export (or Export All), and the
     playlist comes straight back ready to import, with no file to find.
     A CSV from Exportify, TuneMyMusic, Soundiiz and others can also be
@@ -313,9 +313,9 @@ Everything OpenTune does, in detail. The short version is in the [README](../REA
   the catalogue doesn't label still show.
 - **Set as ringtone.** A downloaded song or a file on the phone can be the
   ringtone, notification sound or alarm. A downloaded song is copied to
-  Ringtones/OpenTune first, since the system can't read app storage.
+  Ringtones/NepTune first, since the system can't read app storage.
 - **Export and import** of settings, history, likes and playlists as JSON.
-- **Updates in the app.** OpenTune checks this repository's GitHub releases
+- **Updates in the app.** NepTune checks this repository's GitHub releases
   every few hours: whenever the app comes to the front, hourly while it's
   open, and twice a day in the background, with a notification when a new
   version is out (or whenever you ask). When GitHub's API is over its
@@ -345,7 +345,7 @@ Everything OpenTune does, in detail. The short version is in the [README](../REA
   full-screen cover too. It's made from the cover itself, so it works for
   every song. Off in Settings, or with reduced motion.
 - **Pull to refresh with the logo.** On Home and Podcasts, pulling down
-  brings in the OpenTune mark and fills it with the playing song's colours
+  brings in the NepTune mark and fills it with the playing song's colours
   from left to right while the page follows your finger with some give; past the line
   it ticks and pops, while it loads the mark sways like a sound wave with
   light running across it, and when it's done it shrinks away.
@@ -501,7 +501,7 @@ remains lossy. Source availability varies, and a FLAC header does not prove
 that the upstream master was never transcoded. See the
 [source review](audio-source-review.md) for current limitations.
 
-OpenTune does not decrypt Deezer streams. Animated covers use the token
+NepTune does not decrypt Deezer streams. Animated covers use the token
 Apple Music's web player ships in its own page, and Spotify Canvas uses the
 web player's token for your own Spotify sign-in, as do the Spotify
 playlists in Library and the personal Spotify suggestions; Spotify's

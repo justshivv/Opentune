@@ -133,6 +133,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="opentune" android:host="watch" />
+                <!-- A TV's pairing code: opentune://tv/…#<one-use key>. -->
+                <data android:scheme="opentune" android:host="tv" />
             </intent-filter>
             <!-- A TV's code for pairing this phone as its remote, scanned with the camera app. -->
             <intent-filter>

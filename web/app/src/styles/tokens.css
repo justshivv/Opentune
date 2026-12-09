@@ -36,6 +36,8 @@
 
   /* ---- Layout ------------------------------------------------------------ */
   --web-navigation-width: 260px;
+  /* The desktop app's title strip (shell/TitleBar.tsx); none in a browser. */
+  --title-bar-height: 0px;
   --body-gutter: 25px;
   --player-pill-height: 56px;
   --player-bottom-offset: 20px;

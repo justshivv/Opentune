@@ -32,7 +32,9 @@ export type Capability =
   /** Discord presence through the Discord app on this computer, with no account token. */
   | 'discord.local'
   /** The desktop app: Last.fm scrobbling (`lastfm.*`). */
-  | 'lastfm';
+  | 'lastfm'
+  /** The desktop app: finds, checks and installs its own updates (`desktop.update*`). */
+  | 'desktop.update';
 
 export type BrowserFamily = 'chromium' | 'firefox';
 
@@ -224,6 +226,33 @@ export interface LastFmTrack {
   durationS: number | null;
 }
 
+/**
+ * The desktop app's own updates (docs/desktop-updates.md). `installable` is true only once the
+ * release's checksum list has passed the signature check with the key built into the app and
+ * lists a file for this system; otherwise the app offers the release page.
+ */
+export interface DesktopUpdateState {
+  /** The app's own version. */
+  current: string;
+  /** Looks for a new version when the app starts and every few hours. */
+  auto: boolean;
+  step: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'opened' | 'failed';
+  /** The newest release's version, once known. */
+  latest?: string;
+  /** Its release page. */
+  page?: string;
+  installable?: boolean;
+  /** The file it would download, and its size in bytes. */
+  file?: string;
+  size?: number;
+  /** While downloading. */
+  received?: number;
+  /** Why it can't install by itself, what went wrong, or (step 'opened') what's left to do. */
+  note?: string;
+  /** When it last looked, in ms since the epoch. */
+  checkedAt?: number;
+}
+
 /** Pushed by the extension over the event channel (`Bridge.subscribe`). */
 export type BridgeEvent =
   | { event: 'yt.authState'; data: YtAuthState }
@@ -231,7 +260,8 @@ export type BridgeEvent =
   | { event: 'discord.state'; data: DiscordState }
   | { event: 'desktop.phoneSignIn'; data: PhoneSignInState }
   | { event: 'desktop.vault'; data: VaultInfo }
-  | { event: 'lastfm.state'; data: LastFmState };
+  | { event: 'lastfm.state'; data: LastFmState }
+  | { event: 'desktop.update'; data: DesktopUpdateState };
 
 /** A signed-in request is the same exchange with `auth` set; the extension adds the session. */
 export interface YtFetchParams extends HttpRequest {
@@ -334,6 +364,12 @@ export interface BridgeMethods {
   'lastfm.nowPlaying': { params: { track: LastFmTrack }; result: Record<string, never> };
   /** A song was listened to (half of it, or four minutes); [timestamp] is when it started, in Unix seconds. */
   'lastfm.scrobble': { params: { track: LastFmTrack; timestamp: number }; result: Record<string, never> };
+  /** Desktop app: where its own update stands; progress follows as `desktop.update` events. */
+  'desktop.update': { params: Record<string, never>; result: DesktopUpdateState };
+  'desktop.checkUpdate': { params: Record<string, never>; result: DesktopUpdateState };
+  /** Downloads the update, checks it against the signed list, and runs or opens its installer. */
+  'desktop.installUpdate': { params: Record<string, never>; result: DesktopUpdateState };
+  'desktop.setAutoUpdate': { params: { enabled: boolean }; result: DesktopUpdateState };
 }
 
 export type BridgeMethod = keyof BridgeMethods;

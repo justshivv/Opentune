@@ -84,11 +84,30 @@ jobs:
     permissions:
       contents: write
     steps:
+      # For the signing script and the public key the app carries.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          path: repo
       - uses: actions/download-artifact@v4
         with:
           pattern: neptune-desktop-*
           path: installers
           merge-multiple: true
+      - name: Checksums
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          cd installers
+          ls -la
+          sha256sum * > "NepTune-desktop-$TAG-SHA256SUMS.txt"
+      # The signature the app checks before it runs an update (docs/desktop-updates.md).
+      - name: Sign the list for in-app updates
+        env:
+          TAG: ${{ inputs.tag }}
+          DESKTOP_UPDATE_SIGNING_KEY: ${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}
+        run: repo/scripts/release/sign-update-sums.sh "installers/NepTune-desktop-$TAG-SHA256SUMS.txt" repo
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,6 +115,4 @@ jobs:
         run: |
           set -euo pipefail
           cd installers
-          ls -la
-          sha256sum * > "NepTune-desktop-$TAG-SHA256SUMS.txt"
           gh release upload "$TAG" * --clobber --repo "$GITHUB_REPOSITORY"

@@ -22,7 +22,9 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Info
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -51,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import com.opentune.data.account.AccountStore
 import com.opentune.data.account.PairingFailed
 import com.opentune.data.account.PairingReceiver
+import com.opentune.data.connect.Connect
 import com.opentune.data.model.Account
 import com.opentune.data.remote.LanNetworks
 import com.opentune.data.remote.RemoteInvite
@@ -63,8 +67,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 
-/** What Settings shows over its list: nothing, the sign-in code, or the pair-a-phone code. */
-private enum class Panel { None, SignIn, PairPhone }
+/** What Settings shows over its list: nothing, the sign-in code, the pair-a-phone code, or the devices code. */
+private enum class Panel { None, SignIn, PairPhone, PairDevices }
 
 /**
  * Settings, one list under its title: Account, Playback, the phone remote and About. OK on a row
@@ -80,23 +84,35 @@ fun SettingsScreen(nav: TvNav) {
     val remote = nav.remote
     val paired by (remote?.phones?.phones ?: remember { MutableStateFlow(emptyList()) }).collectAsState()
     val connected by (remote?.controllers ?: remember { MutableStateFlow(emptyList()) }).collectAsState()
+    val group by Connect.group.collectAsState()
+    val connectOn by Connect.enabled.collectAsState()
+    val view by Connect.view.collectAsState()
+    val accountSync by Connect.accountSync.collectAsState()
 
     var panel by rememberSaveable { mutableStateOf(Panel.None) }
     var closed by remember { mutableStateOf<Panel?>(null) }
     val accountRow = remember { FocusRequester() }
     val pairRow = remember { FocusRequester() }
+    val devicesRow = remember { FocusRequester() }
     val list = rememberLazyListState()
     fun close() { closed = panel; panel = Panel.None }
 
     when {
         panel == Panel.SignIn -> { SignInPanel(onClose = ::close); return }
         panel == Panel.PairPhone && remote != null -> { PairPhonePanel(remote, onClose = ::close); return }
+        panel == Panel.PairDevices -> { PairWithPhonePanel(remote, onClose = ::close); return }
     }
     // Back from a code: the focus goes to the row that opened it.
     LaunchedEffect(closed) {
         val from = closed ?: return@LaunchedEffect
         withFrameNanos { }
-        runCatching { (if (from == Panel.PairPhone) pairRow else accountRow).requestFocus() }
+        runCatching {
+            when (from) {
+                Panel.PairPhone -> pairRow
+                Panel.PairDevices -> devicesRow
+                else -> accountRow
+            }.requestFocus()
+        }
         closed = null
     }
 
@@ -110,6 +126,43 @@ fun SettingsScreen(nav: TvNav) {
                 icon = Icons.AutoMirrored.Rounded.Login, value = "Sign in",
                 focusKey = "account", focusRequester = accountRow,
             )
+        }
+        item(key = "devices:title") { TvSectionTitle("Your devices") }
+        item(key = "devices:pair") {
+            TvRowButton(
+                "Pair with your phone", { panel = Panel.PairDevices }, Modifier.safeSides(),
+                subtitle = "One code adds this TV to your devices, can sign it in, and makes your phone its remote",
+                icon = Icons.Rounded.Devices, value = "Pair", focusKey = "devices:pair", focusRequester = devicesRow,
+            )
+        }
+        if (group != null) {
+            item(key = "devices:connect") {
+                TvToggleRow(
+                    "Connect to your devices", connectOn, { Connect.setEnabled(it) }, Modifier.safeSides(),
+                    subtitle = "Your phone sees what plays on this TV, controls it, and moves music between them",
+                    icon = Icons.Rounded.Cast, focusKey = "devices:connect",
+                )
+            }
+            if (connectOn) {
+                val devices = view?.devices.orEmpty()
+                if (devices.isEmpty()) item(key = "devices:none") { TvNote("None of your other devices is open right now.") }
+                itemsIndexed(devices, key = { _, d -> "device:${d.id}" }) { _, d ->
+                    // Only the one playing can be moved here: that's what Connect hands over.
+                    val bring = canBringHere(d) && view?.activeId == d.id
+                    TvRowButton(
+                        d.name.ifBlank { Tr.t("Another device") }, { if (bring) Connect.transferTo(Connect.myId) }, Modifier.safeSides(),
+                        subtitle = doing(d), icon = formIcon(d.form), value = if (bring) "Play it here" else null,
+                        focusKey = "device:${d.id}",
+                    )
+                }
+                if (signedIn) item(key = "devices:sync") {
+                    TvToggleRow(
+                        "Sync through my YouTube account", accountSync == true, { Connect.setAccountSync(it) }, Modifier.safeSides(),
+                        subtitle = "Devices signed in to the same account join by themselves. Keeps a private, empty playlist named NepTune Connect in your library.",
+                        icon = Icons.Rounded.Sync, focusKey = "devices:sync",
+                    )
+                }
+            }
         }
         item(key = "playback:title") { TvSectionTitle("Playback") }
         item(key = "quality") {
