@@ -2,7 +2,7 @@ import { newPrivateKey, publicKeyOf } from '@/together/crypto';
 import { RelayPool, signedEvent, type NostrEvent } from '@/together/nostr';
 import { RELAYS, type Transport, type TransportFactory } from '@/together/session';
 import type { ConnectGroup } from './group';
-import { decode, fit, MAX_QUEUE, type Ack, type Command, type ConnectMsg, type CTrack, type StateMsg } from './messages';
+import { decode, fit, MAX_QUEUE, type Ack, type Command, type ConnectMsg, type CTrack, type SettingsMsg, type StateMsg } from './messages';
 
 export const KIND = 21421;
 export const NOT_ANSWERING = "{0} isn't answering";
@@ -186,6 +186,7 @@ export class ConnectSession {
   private readonly lastState = new Map<string, number>();
   private readonly lastPresence = new Map<string, number>();
   private readonly lastControl = new Map<string, number>();
+  private readonly lastSettings = new Map<string, number>();
   /** The seq of each device's goodbye: anything it said before that is over. */
   private readonly leftAt = new Map<string, number>();
   /** Each other device's clock against this one's (theirs minus mine), from the quickest round trip over the relays. */
@@ -205,6 +206,11 @@ export class ConnectSession {
   /** When each device left behind in a former group was last told to follow. */
   private readonly forwarded = new Map<string, number>();
   view: ConnectView;
+  /**
+   * Another device's settings offered to this one, with the name to show for
+   * it (empty if it has none); answered later with [answer]. Unset, each is answered "unsupported".
+   */
+  onSettings: ((msg: SettingsMsg, name: string) => void) | null = null;
 
   constructor(
     readonly group: ConnectGroup,
@@ -639,6 +645,16 @@ export class ConnectSession {
         }
         return;
       }
+      case 'settings': {
+        this.touch(msg.from, now);
+        if (msg.to !== this.myId || typeof msg.id !== 'string' || !this.newer(this.lastSettings, msg)) return;
+        const doc = msg.settings as unknown;
+        if (!this.onSettings || !doc || typeof doc !== 'object' || Array.isArray(doc)) return this.answer(msg.from, msg.id, false, 'unsupported');
+        const named = typeof msg.name === 'string' ? msg.name.trim().slice(0, 40) : '';
+        // Empty when neither it nor its presence names it.
+        this.onSettings(msg, named || this.devices.get(msg.from)?.name || '');
+        return;
+      }
       case 'ack': {
         this.touch(msg.from, now);
         if (msg.to !== this.myId) return;
@@ -850,6 +866,11 @@ export class ConnectSession {
     if (now - (this.forwarded.get(key) ?? 0) < FORWARD_MS) return;
     this.forwarded.set(key, now);
     this.send({ type: 'leave', from: this.myId, seq: ++this.seq, at: now, next: this.group.encoded }, old);
+  }
+
+  /** Answers [id] from [to] (settings offered here): taken, or why not. */
+  answer(to: string, id: string, ok: boolean, reason?: string): void {
+    this.send({ type: 'ack', from: this.myId, seq: ++this.seq, at: this.clock(), to, id, ok, ...(ok || !reason ? {} : { reason }) });
   }
 
   private send(m: ConnectMsg, to: ConnectGroup = this.group): void {

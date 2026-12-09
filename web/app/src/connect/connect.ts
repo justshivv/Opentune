@@ -4,11 +4,14 @@ import type { Track } from '@/data/music/types';
 import { getAudio, loadingTrack, partyPlayer, refreshMediaSession, setConnectHooks, usePlayer, type RemoteMedia } from '@/state/player';
 import { toRoomTrack } from '@/together/room';
 import { qualityLabel } from '@/shell/quality';
+import { useAppearance } from '@/state/appearance';
+import { useLyricsSettings } from '@/lyrics/settings';
 import { ConnectGroup } from './group';
 import type { CTrack } from './messages';
 import { ConnectSession, controllingOf, meant, positionAt, type ConnectPlayer, type ConnectView, type Device, type Snapshot } from './session';
 import { PlayMail } from './playMail';
 import { PlaysSync } from './playsSync';
+import { fromPhone, isEmpty, withSources, type PhoneSettings, type WebSettings } from './sharedSettings';
 
 /**
  * Connect on the web: this browser is one of the person's devices, sees what
@@ -73,13 +76,23 @@ export interface ConnectNotice {
   at: number;
 }
 
+/** Another device's settings, waiting for the person here to take them or not. */
+export interface SettingsOffer {
+  from: string;
+  id: string;
+  /** The device's name; empty when it gave none. */
+  name: string;
+  settings: PhoneSettings;
+}
+
 export const useConnect = create<{
   saved: Saved;
   /** The group's link, for showing and sharing; null with no group yet. */
   link: { app: string; web: string } | null;
   view: ConnectView | null;
   notice: ConnectNotice | null;
-}>(() => ({ saved: load(), link: null, view: null, notice: null }));
+  offer: SettingsOffer | null;
+}>(() => ({ saved: load(), link: null, view: null, notice: null, offer: null }));
 
 
 /** The other device this browser shows and controls, if any. */
@@ -281,6 +294,7 @@ function restart(): void {
     const s = new ConnectSession(group, saved.id, saved.name, 'web', webPlayer, (view) => {
       if (session === s) useConnect.setState({ view });
     }, notice, undefined, undefined, undefined, (secret) => joinGroup(secret, false), former, took);
+    s.onSettings = (msg, name) => offerSettings(msg.from, msg.id, name, msg.settings);
     session = s;
     s.start();
     if (saved.syncPlays) {
@@ -303,6 +317,55 @@ function restart(): void {
       settle = setTimeout(() => session?.localChanged(), 300);
     });
   });
+}
+
+// ---- Settings sent from another device -----------------------------------------------------
+
+function webSettings(): WebSettings {
+  const { autoplay, crossfadeSec, normalize } = usePlayer.getState();
+  const { order, disabled, preferSyllables } = useLyricsSettings.getState();
+  return { appearance: useAppearance.getState(), player: { autoplay, crossfadeSec, normalize }, lyrics: { order, disabled, preferSyllables } };
+}
+
+/**
+ * Another device's settings for this one: asked about when anything would
+ * change, answered at once otherwise. A newer offer replaces one still asked.
+ */
+function offerSettings(from: string, id: string, name: string, doc: unknown): void {
+  const settings = fromPhone(doc, webSettings());
+  if (isEmpty(settings)) return session?.answer(from, id, false, 'unsupported');
+  if (!settings.labels.length) {
+    session?.answer(from, id, true);
+    return notice('Your settings already match {0}’s', name || 'the other device');
+  }
+  useConnect.setState({ offer: { from, id, name, settings } });
+}
+
+/** Takes the settings offered, and says so to the device that sent them. */
+export function acceptSettings(): void {
+  const offer = useConnect.getState().offer;
+  if (!offer) return;
+  useConnect.setState({ offer: null });
+  const { appearance, player, lyrics } = offer.settings;
+  if (Object.keys(appearance).length) useAppearance.getState().update(appearance);
+  const p = usePlayer.getState();
+  if (player.autoplay !== undefined && player.autoplay !== p.autoplay) p.setAutoplay(player.autoplay);
+  if (player.crossfadeSec !== undefined && player.crossfadeSec !== p.crossfadeSec) p.setCrossfade(player.crossfadeSec);
+  if (player.normalize !== undefined && player.normalize !== p.normalize) p.setNormalize(player.normalize);
+  const l = useLyricsSettings.getState();
+  if (lyrics.preferSyllables !== undefined && lyrics.preferSyllables !== l.preferSyllables) l.setPreferSyllables(lyrics.preferSyllables);
+  if (lyrics.sources) {
+    const next = withSources(l.order, l.disabled, lyrics.sources);
+    l.setSources(next.order, next.disabled);
+  }
+  session?.answer(offer.from, offer.id, true);
+}
+
+export function declineSettings(): void {
+  const offer = useConnect.getState().offer;
+  if (!offer) return;
+  useConnect.setState({ offer: null });
+  session?.answer(offer.from, offer.id, false, 'declined');
 }
 
 function update(part: Partial<Saved>): void {
