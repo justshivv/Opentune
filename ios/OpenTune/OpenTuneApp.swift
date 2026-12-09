@@ -27,6 +27,7 @@ struct OpenTuneApp: App {
                 .modifier(AppReadability())
                 .environmentObject(library)
                 .environmentObject(player)
+                .environmentObject(player.clock)
                 .tint(Theme.accent)
         }
     }
