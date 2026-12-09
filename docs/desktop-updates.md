@@ -1,5 +1,7 @@
 # Desktop updates
 
+> **Retired.** NepTune Classic, the Compose app in `desktop/`, is no longer built, released or given new features. The desktop app is the Electron one in `web/desktop`. The code stays here for reference.
+
 Both desktop apps (NepTune Classic, the Kotlin app in `desktop/`, and NepTune, the Electron app
 in `web/desktop/`) look for a newer GitHub release and can download and start its installer
 from inside the app. Nothing downloaded runs unless it passes two checks.

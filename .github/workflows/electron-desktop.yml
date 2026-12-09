@@ -1,10 +1,15 @@
 # Builds NepTune for desktop (web/desktop: the web player in an Electron window) for Windows,
-# macOS and Linux, and keeps the installers as workflow artifacts. Run by hand with a tag, it
-# builds that tag as the app's version (versionName in app/build.gradle.kts) and attaches the
-# installers to its GitHub release, beside the Compose app's (desktop-release.yml).
+# macOS and Linux, and keeps the installers as workflow artifacts. After each successful Release
+# on main, or run by hand with a tag, it builds that release's commit as the app's version
+# (versionName in app/build.gradle.kts) and attaches the installers to the GitHub release.
+# It's the only desktop app: the Compose app in desktop/ (NepTune Classic) is retired and no
+# longer built.
 name: Electron desktop
 
 on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
   push:
     branches: [main]
     paths: ['web/**', '.github/workflows/electron-desktop.yml']
@@ -20,11 +25,51 @@ permissions:
   contents: read
 
 concurrency:
-  group: electron-desktop-${{ github.ref }}-${{ inputs.tag }}
-  cancel-in-progress: true
+  group: electron-desktop-${{ github.ref }}-${{ inputs.tag || github.event.workflow_run.head_sha }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_run' }}
 
 jobs:
+  # Which release to attach the installers to, if any, and the commit it was built from.
+  release:
+    if: >-
+      ${{ github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') }}
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+      ref: ${{ steps.find.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_run' || inputs.tag != ''
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.tag }}
+          fetch-depth: 0
+      - id: find
+        if: github.event_name == 'workflow_run' || inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-v$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -n 1)}"
+          if ! gh release view "$tag" > /dev/null 2>&1; then
+            echo "::notice::No release $tag to attach the desktop installers to."
+            exit 0
+          fi
+          # Release also runs on later pushes to main, skipping a version already out: those don't
+          # rebuild a release's installers. Running this by hand does, and replaces them.
+          if [ -z "$INPUT_TAG" ] && gh release view "$tag" --json assets -q '.assets[].name' | grep -q -- "^NepTune-desktop-$tag-SHA256SUMS\.txt$"; then
+            echo "::notice::$tag already has its desktop installers."
+            exit 0
+          fi
+          git fetch --tags --force --quiet
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=$(git rev-list -n 1 "$tag")" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: release
+    # A Release run with nothing to attach to builds nothing; pushes and pull requests always build.
+    if: github.event_name != 'workflow_run' || needs.release.outputs.tag != ''
     strategy:
       fail-fast: false
       matrix:
@@ -40,7 +85,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.release.outputs.ref || inputs.tag || github.ref }}
       # The installers carry the app's version, whatever package.json says.
       - name: Version
         shell: bash
@@ -77,8 +122,8 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: build
-    if: inputs.tag != ''
+    needs: [release, build]
+    if: needs.release.outputs.tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -87,7 +132,7 @@ jobs:
       # For the signing script and the public key the app carries.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ needs.release.outputs.ref }}
           path: repo
       - uses: actions/download-artifact@v4
         with:
@@ -96,7 +141,7 @@ jobs:
           merge-multiple: true
       - name: Checksums
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.release.outputs.tag }}
         run: |
           set -euo pipefail
           cd installers
@@ -105,13 +150,13 @@ jobs:
       # The signature the app checks before it runs an update (docs/desktop-updates.md).
       - name: Sign the list for in-app updates
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.release.outputs.tag }}
           DESKTOP_UPDATE_SIGNING_KEY: ${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}
         run: repo/scripts/release/sign-update-sums.sh "installers/NepTune-desktop-$TAG-SHA256SUMS.txt" repo
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ needs.release.outputs.tag }}
         run: |
           set -euo pipefail
           cd installers

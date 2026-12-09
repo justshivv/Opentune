@@ -1,5 +1,7 @@
 # Desktop architecture
 
+> **Retired.** NepTune Classic, the Compose app in `desktop/`, is no longer built, released or given new features. The desktop app is the Electron one in `web/desktop`. The code stays here for reference.
+
 How the desktop app (`:desktop`) is put together and how it shares code with the phone, TV and watch apps. The upgrade plan is in [desktop-upgrade-plan.md](desktop-upgrade-plan.md); security is in [security.md](security.md).
 
 ## Modules
