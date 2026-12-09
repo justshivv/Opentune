@@ -309,6 +309,8 @@ class PlaybackService : MediaLibraryService() {
         com.opentune.data.AppInUse.started.value = true
         super.onCreate()
         val context: Context = this
+        // What Dolby this device can decode or pass on, before any add-on is asked for it.
+        DolbyOutput.refresh(context)
         PlaybackHooks.notificationProvider?.invoke(context)?.let { setMediaNotificationProvider(it) }
         // The app died last time while the phone's DAC or jack was being opened exclusively
         // (a crash in AAudio can't be caught): that output goes back to Android's own, so the
@@ -592,7 +594,7 @@ class PlaybackService : MediaLibraryService() {
         }
         scope.launch { trackListening(player) }
         scope.launch {
-            AppSettings.playback.map { listOf(it.losslessStreaming, it.losslessWifiOnly, it.losslessOffSpeaker, it.losslessHiRes, it.jioSaavnQuality, it.qobuzRelayUrl, it.wifiQuality, it.mobileQuality) }
+            AppSettings.playback.map { listOf(it.losslessStreaming, it.losslessWifiOnly, it.losslessOffSpeaker, it.losslessHiRes, it.dolbyAtmos, it.jioSaavnQuality, it.qobuzRelayUrl, it.wifiQuality, it.mobileQuality) }
                 .distinctUntilChanged().collect { recheckExternal(player) }
         }
         scope.launch {
@@ -824,8 +826,8 @@ class PlaybackService : MediaLibraryService() {
                 if (isVideoUri(playing) || isVideoOnlyUri(playing)) return@collect
                 val existing = externalStreamKeyOf(selectedUri(playing))?.let { ExternalStreams.get(id, it) }
                 if (existing?.key == better.key) return@collect
-                if (existing?.lossless == true && com.opentune.data.addons.AddonResolver.qualityScore(better.bits, better.sampleRate) <=
-                    com.opentune.data.addons.AddonResolver.qualityScore(existing.bits, existing.sampleRate)) return@collect
+                if (existing?.lossless == true && com.opentune.data.addons.AddonResolver.qualityScore(better.bits, better.sampleRate, better.codec) <=
+                    com.opentune.data.addons.AddonResolver.qualityScore(existing.bits, existing.sampleRate, existing.codec)) return@collect
                 if (player.duration > 0 && player.duration - player.currentPosition < UPGRADE_MIN_REMAINING_MS) return@collect
                 // Not asked for from the menu: "upgrading" goes once it's done, not left up from the last ask.
                 upgradeAsked = false
@@ -2295,8 +2297,8 @@ class PlaybackService : MediaLibraryService() {
             updateExternalStats()
             if (lossless != null && ExternalStreams.allowed(lossless.lossless)) {
                 val existing = externalStreamKeyOf(selectedUri(playing))?.let { ExternalStreams.get(id, it) }
-                if (existing?.lossless == true && com.opentune.data.addons.AddonResolver.qualityScore(lossless.bits, lossless.sampleRate) <=
-                    com.opentune.data.addons.AddonResolver.qualityScore(existing.bits, existing.sampleRate)) { tell("Already playing the best quality there is for this song"); return@launch }
+                if (existing?.lossless == true && com.opentune.data.addons.AddonResolver.qualityScore(lossless.bits, lossless.sampleRate, lossless.codec) <=
+                    com.opentune.data.addons.AddonResolver.qualityScore(existing.bits, existing.sampleRate, existing.codec)) { tell("Already playing the best quality there is for this song"); return@launch }
                 // The FLAC bridge prepares its own buffer while the current stream
                 // plays. Do not wait up to six seconds for the lossy buffer first.
                 if (player.currentMediaItem?.mediaId != id) return@launch
@@ -2400,7 +2402,7 @@ class PlaybackService : MediaLibraryService() {
             if (tries >= GUARD_TRIES) continue
             val uri = selectedUri(raw)
             val playing = externalStreamKeyOf(uri)?.let { ExternalStreams.get(id, it) }
-            fun score(r: ExternalStreams.Rendition) = com.opentune.data.addons.AddonResolver.qualityScore(r.bits, r.sampleRate)
+            fun score(r: ExternalStreams.Rendition) = com.opentune.data.addons.AddonResolver.qualityScore(r.bits, r.sampleRate, r.codec)
             val better = ExternalStreams.alternatives(id).filter { playing?.lossless != true || score(it) > score(playing) }
             val known = better.isNotEmpty()
             // A verified stream needs a handoff, not another catalog search or its retry backoff.
@@ -2718,7 +2720,7 @@ class PlaybackService : MediaLibraryService() {
         current: ExternalStreams.Rendition?,
         quiet: Boolean,
     ): Boolean = kotlinx.coroutines.coroutineScope {
-        fun score(r: ExternalStreams.Rendition) = com.opentune.data.addons.AddonResolver.qualityScore(r.bits, r.sampleRate)
+        fun score(r: ExternalStreams.Rendition) = com.opentune.data.addons.AddonResolver.qualityScore(r.bits, r.sampleRate, r.codec)
         var playing = if (current?.lossless == true) score(current) else -1L
         val upgrades = candidates.filter { score(it) > playing || current?.lossless != true }
         if (upgrades.isEmpty()) return@coroutineScope false
@@ -3395,6 +3397,8 @@ class PlaybackService : MediaLibraryService() {
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
             applyPreferredDevice()
+            // An HDMI or optical output may take Dolby as it is.
+            DolbyOutput.refresh(this@PlaybackService)
             // A DAC plugged in mid-song: the song moves onto it exclusively at once.
             if (devicesListed && BitPerfectUsb.wanted && addedDevices.orEmpty().any { it.type in USB_OUTPUTS }) {
                 (mediaSession?.player as? ExoPlayer)?.let(::reopenOutput)
@@ -3411,6 +3415,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
             applyPreferredDevice()
+            DolbyOutput.refresh(this@PlaybackService)
             if (removedDevices.orEmpty().any { it.type in USB_OUTPUTS }) BitPerfectUsb.devicesChanged()
             outputsChanged(removedDevices)
         }

@@ -28,8 +28,8 @@ object ExternalStreams {
     }
     fun downloadPreference(videoId: String): Rendition? =
         playing?.takeIf { it.first == videoId }?.let { get(videoId, it.second) }
-            ?.takeIf { it.lossless && addonAllowed(it) }
-            ?: cached(videoId)?.takeIf { it.lossless }
+            ?.takeIf { it.lossless && !com.opentune.data.addons.DolbyAudio.isDolby(it.codec) && addonAllowed(it) }
+            ?: cached(videoId)?.takeIf { it.lossless && !com.opentune.data.addons.DolbyAudio.isDolby(it.codec) }
 
     private val renditions = ConcurrentHashMap<String, Rendition>()
     private val pinned = ConcurrentHashMap<String, Pair<String, Rendition>>()
@@ -279,7 +279,7 @@ object ExternalStreams {
             heard[videoId] = Heard(revision, heardAt, settledNow.toSet(), erredNow.toSet(), addonLines(detail))
         }
         fun losslessRendition(track: SourceHit) = Rendition(keyFor(videoId, track.addonId, track.trackId, track.tier), track.url,
-            "${track.provider} · lossless requested", true, now(), provider = track.provider, bits = track.bits, sampleRate = track.sampleRate,
+            addonLabel(track.provider, track.codec), true, now(), provider = track.provider, bits = track.bits, sampleRate = track.sampleRate,
             maximumSearch = beforePlayback, sessionRevision = com.opentune.data.addons.AddonStore.revision.value, addonId = track.addonId, mimeType = track.mimeType,
             trackId = track.trackId, tier = track.tier, codec = track.codec)
         val tracks = if (allowed(true) && !losslessMissed) AddonStreamSource.findAll(song, duration,
@@ -301,7 +301,7 @@ object ExternalStreams {
                     losslessMissUntil.remove(videoId)
                     transientMiss.remove(videoId)
                     val chosen = renditions[videoId]?.takeIf { it.lossless }
-                    fun score(x: Rendition) = com.opentune.data.addons.AddonResolver.qualityScore(x.bits, x.sampleRate)
+                    fun score(x: Rendition) = com.opentune.data.addons.AddonResolver.qualityScore(x.bits, x.sampleRate, x.codec)
                     if (chosen == null || score(r) > score(chosen)) {
                         remember(videoId, r)
                         report(videoId, (reports[videoId]?.let { "$it\n" } ?: "") + com.opentune.i18n.Tr.f("{0}: answered later with higher quality", later.provider))
@@ -309,14 +309,14 @@ object ExternalStreams {
                     }
                 }
             }) else emptyList()
-        fun score(x: Rendition) = com.opentune.data.addons.AddonResolver.qualityScore(x.bits, x.sampleRate)
+        fun score(x: Rendition) = com.opentune.data.addons.AddonResolver.qualityScore(x.bits, x.sampleRate, x.codec)
         // Files verified earlier in this song's search, from the add-ons not asked this time; or,
         // when everyone was asked again, the verified file already held for it, which an add-on
         // erring or rate limiting this time says nothing against.
         val held = renditions[videoId]?.takeIf { it.lossless && now() - it.at < TTL && allowed(true) && addonAllowed(it) }
         val known = (if (prior != null) alternatives(videoId) else emptyList()).ifEmpty { listOfNotNull(held) }
         val fresh = tracks.firstOrNull()
-        val earlier = known.firstOrNull()?.takeIf { e -> fresh == null || score(e) >= com.opentune.data.addons.AddonResolver.qualityScore(fresh.bits, fresh.sampleRate) }
+        val earlier = known.firstOrNull()?.takeIf { e -> fresh == null || score(e) >= com.opentune.data.addons.AddonResolver.qualityScore(fresh.bits, fresh.sampleRate, fresh.codec) }
         val track = fresh.takeIf { earlier == null }
         if (allowed(true) && !losslessMissed) {
             if (losslessSearched.size > 512) losslessSearched.clear()
@@ -344,7 +344,7 @@ object ExternalStreams {
         if (track == null && saavn == null) return null
         // Even two FLACs of the same recording can have different byte offsets.
         val rendition = Rendition(keyFor(videoId, track?.addonId, track?.trackId, track?.tier), track?.url ?: saavn!!.url,
-            track?.let { "${it.provider} · lossless requested" } ?: "${saavn!!.provider} · 320 kbps (lossy)", track != null, now(),
+            track?.let { addonLabel(it.provider, it.codec) } ?: "${saavn!!.provider} · 320 kbps (lossy)", track != null, now(),
             provider = track?.provider ?: saavn!!.provider, bits = track?.bits, sampleRate = track?.sampleRate,
             kbps = if (track == null) saavn!!.kbps else null, maximumSearch = beforePlayback, sessionRevision = com.opentune.data.addons.AddonStore.revision.value, addonId = track?.addonId, mimeType = track?.mimeType,
             trackId = track?.trackId?.ifEmpty { null }, tier = track?.tier?.ifEmpty { null }, codec = track?.codec)
@@ -365,7 +365,7 @@ object ExternalStreams {
         if (alternatives.size > 256) alternatives.clear()
         pinned[rendition.key] = videoId to rendition
         alternatives.compute(videoId) { _, list ->
-            (list.orEmpty() + rendition).sortedByDescending { com.opentune.data.addons.AddonResolver.qualityScore(it.bits, it.sampleRate) }
+            (list.orEmpty() + rendition).sortedByDescending { com.opentune.data.addons.AddonResolver.qualityScore(it.bits, it.sampleRate, it.codec) }
         }
     }
 
@@ -390,7 +390,8 @@ object ExternalStreams {
      */
     fun offer(videoId: String, stream: com.opentune.data.addons.AddonStream): Rendition {
         val rendition = Rendition(keyFor(videoId, stream.addonId, stream.trackId, stream.tier), stream.url,
-            "${stream.provider} · ${if (stream.lossless) "lossless requested" else stream.codec}", stream.lossless, now(),
+            if (stream.lossless || stream.dolby) addonLabel(stream.provider, stream.codec) else "${stream.provider} · ${stream.codec}",
+            stream.lossless || stream.dolby, now(),
             provider = stream.provider, bits = stream.bits, sampleRate = stream.sampleRate, kbps = stream.kbps,
             maximumSearch = true, sessionRevision = com.opentune.data.addons.AddonStore.revision.value,
             addonId = stream.addonId, mimeType = stream.mimeType, picked = true,
@@ -519,8 +520,20 @@ object ExternalStreams {
         pinned.values.firstOrNull { (id, r) -> id == videoId && r.addonId == null && !r.lossless && r.provider == JioSaavnStreamSource.provider && now() - r.at < TTL }?.second
 
     private fun addonAllowed(rendition: Rendition): Boolean = rendition.addonId?.let { key ->
-        com.opentune.data.addons.AddonStore.addons.value.firstOrNull { it.key == key }?.let(com.opentune.data.addons.AddonStore::usable) == true
+        com.opentune.data.addons.AddonStore.addons.value.firstOrNull { it.key == key }?.let(com.opentune.data.addons.AddonStore::usable) == true &&
+            // A Dolby file goes once Dolby is turned off (or the output can't take it any more).
+            (!com.opentune.data.addons.DolbyAudio.isDolby(rendition.codec) || com.opentune.playback.DolbyOutput.wanted(rendition.codec))
     } ?: true
+
+    /**
+     * What an add-on's file is called in the pipeline: lossless asked for, or the Dolby format it is.
+     * A Dolby file rides the lossless path (it is an add-on upgrade over YouTube's stream, kept with
+     * the verified files and fallen back from like them), so [Rendition.lossless] is true for it too;
+     * its codec is what tells them apart.
+     */
+    private fun addonLabel(provider: String, codec: String?): String =
+        if (com.opentune.data.addons.DolbyAudio.isDolby(codec)) "$provider · ${com.opentune.data.addons.DolbyAudio.name(codec)}"
+        else "$provider · lossless requested"
 
     private fun now(): Long = System.nanoTime() / 1_000_000
 
