@@ -112,7 +112,9 @@ struct PlayerView: View {
                     DragGesture(minimumDistance: 12)
                         .onChanged { v in if abs(v.translation.width) > abs(v.translation.height) { coverDrag = v.translation.width * 0.7 } }
                         .onEnded { v in
-                            if v.translation.width < -90 { player.next() } else if v.translation.width > 90 { player.previous() }
+                            // This gesture takes the drags the system would close the player with, so a swipe down closes it here.
+                            if v.translation.height > 80, v.translation.height > abs(v.translation.width) { dismiss() }
+                            else if v.translation.width < -90 { player.next() } else if v.translation.width > 90 { player.previous() }
                             withAnimation(.spring(response: 0.4, dampingFraction: 0.78)) { coverDrag = 0 }
                         }
                 )
