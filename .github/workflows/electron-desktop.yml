@@ -104,7 +104,8 @@ jobs:
       # developer's install still fetches just their own).
       - name: Both Mac CPUs' native packages
         if: runner.os == 'macOS'
-        run: printf '\nsupportedArchitectures:\n  os: [current]\n  cpu: [arm64, x64]\n' >> pnpm-workspace.yaml
+        run: |
+          printf '\nsupportedArchitectures:\n  os: [current]\n  cpu: [arm64, x64]\n' >> pnpm-workspace.yaml
         working-directory: web
       - run: pnpm install --frozen-lockfile
         working-directory: web
