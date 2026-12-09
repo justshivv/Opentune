@@ -2,7 +2,7 @@ import { ArrowUpRight, ListMusic, PanelLeftClose, PanelLeftOpen, Settings } from
 import { useCollectionContextMenu } from '@/components/music/CollectionMenu';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { MdOutlineExtension } from 'react-icons/md';
-import { SiSpotify } from 'react-icons/si';
+import { SiSpotify, SiTelegram } from 'react-icons/si';
 import { PrefetchLink, PrefetchNavLink } from '@/components/PrefetchLink';
 import { LogoMark } from '@/components/icons/LogoMark';
 import {
@@ -27,6 +27,7 @@ import { useExtensionUpdate } from '@/extension/useExtensionUpdate';
 import { useSpotifySignedIn } from '@/extension/useSpotifyAuth';
 import { useUi } from '@/state/ui';
 import { isDesktop } from '@/desktop/desktop';
+import { useTelegram } from '@/desktop/telegram';
 import { AccountButton } from './AccountButton';
 
 interface NavItem {
@@ -157,6 +158,25 @@ function SpotifyNav({ onNavigate }: { onNavigate: () => void }) {
   );
 }
 
+/** Songs from the listener's Telegram chats, in the desktop app once signed in to Telegram. */
+function TelegramNav({ onNavigate }: { onNavigate: () => void }) {
+  return (
+    <>
+      <h2 className={sectionHeader}>Telegram</h2>
+      <ul className={list}>
+        <li>
+          <PrefetchNavLink to="/telegram" className={item} onClick={onNavigate} title={tip('Telegram Music')}>
+            <span className={icon}>
+              <SiTelegram size={19} />
+            </span>
+            <span className={navLabel}>Telegram Music</span>
+          </PrefetchNavLink>
+        </li>
+      </ul>
+    </>
+  );
+}
+
 /** The left glass sidebar (report §1). */
 export function Sidebar() {
   const drawerOpen = useUi((s) => s.drawerOpen);
@@ -164,6 +184,7 @@ export function Sidebar() {
   const update = useExtensionUpdate();
   const signedIn = useSignedIn();
   const spotifySignedIn = useSpotifySignedIn();
+  const telegram = useTelegram();
   const folded = useUi((s) => s.sidebarCollapsed);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const close = () => setDrawerOpen(false);
@@ -221,6 +242,7 @@ export function Sidebar() {
           <NavList items={PRIMARY} onNavigate={close} />
           {signedIn && <LibraryNav onNavigate={close} />}
           {spotifySignedIn && <SpotifyNav onNavigate={close} />}
+          {isDesktop && telegram?.state.step === 'ready' && <TelegramNav onNavigate={close} />}
         </div>
         <div className="ot-side-bottom flex flex-col gap-2 pt-3 pr-3 pb-5 pl-5">
           {/* The desktop app is its own extension. */}

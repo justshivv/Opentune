@@ -38,15 +38,16 @@ const TYPES: Record<string, string> = {
  * What the page may load. Scripts only from the app itself; `unsafe-eval` because the player
  * runs YouTube's own player script to read stream URLs (app/src/playback/youtube/innertube.ts),
  * as the web player does in a browser tab. Connections and media go wherever the player's
- * sources are (YouTube, lyric hosts, add-ons, relays), as on the web.
+ * sources are (YouTube, lyric hosts, add-ons, relays), as on the web, and to the app's own
+ * neptune-tg: scheme for Telegram songs and covers (telegram/stream.ts).
  */
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "img-src 'self' data: blob: https:",
-  "media-src 'self' data: blob: https:",
+  "img-src 'self' data: blob: https: neptune-tg:",
+  "media-src 'self' data: blob: https: neptune-tg:",
   "connect-src 'self' data: blob: https: wss:",
   "worker-src 'self' blob:",
   "frame-src 'none'",

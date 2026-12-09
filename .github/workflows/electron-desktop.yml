@@ -99,6 +99,13 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: web/package.json
+      # The Mac build makes an Apple Silicon and an Intel DMG on one machine; each needs its own
+      # TDLib for Telegram, so both CPUs' native packages are installed there (CI only, so a
+      # developer's install still fetches just their own).
+      - name: Both Mac CPUs' native packages
+        if: runner.os == 'macOS'
+        run: printf '\nsupportedArchitectures:\n  os: [current]\n  cpu: [arm64, x64]\n' >> pnpm-workspace.yaml
+        working-directory: web
       - run: pnpm install --frozen-lockfile
         working-directory: web
       - run: pnpm --filter @opentune/desktop typecheck && pnpm --filter @opentune/desktop test

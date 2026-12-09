@@ -7,6 +7,7 @@ import { Toaster } from '@/components/Toast';
 import '@/together/room';
 import { useDiscordPresence } from '@/playback/discordPresence';
 import { useLastFmScrobbler } from '@/desktop/lastfm';
+import { useTelegramQueueReporter } from '@/desktop/telegram';
 import { useUpdateAnnouncer } from '@/desktop/updates';
 import { startHistoryReporting } from '@/playback/historyReporting';
 import { startListenLearning } from '@/playback/listens';
@@ -130,6 +131,7 @@ export function AppShell() {
   useNowPlayingTitle();
   useDiscordPresence();
   useLastFmScrobbler();
+  useTelegramQueueReporter();
   useUpdateAnnouncer();
   usePageScroll();
   const edge = useScrollEdge();

@@ -20,6 +20,7 @@ import {
   type QueueEntry,
   type QueueSource,
 } from '@/playback/queue/timeline';
+import { isTelegramSong } from '@/desktop/telegramMedia';
 import { trackLog } from '@/playback/trackLog';
 import type { LoadedTrack, YouTubeEngine } from '@/playback/youtube/engine';
 import { ARTIST_GAP, seeds, shuffle as engineShuffle, steer, upNext } from '@/reco/queueEngine';
@@ -776,7 +777,8 @@ function refillAutoplay(force = false): Promise<void> {
   if (MAX_QUEUED_AUTOPLAY - queuedAutoplay(queue, index) <= 0) return Promise.resolve();
   // Seeded from the playing track (loadAutoplayForCurrentTrack), not the queue's tail.
   const seed = queue[index]?.track;
-  if (!seed || exhaustedSeeds.has(seed.videoId)) return Promise.resolve();
+  // A song from the listener's Telegram chats has no YouTube radio to start.
+  if (!seed || exhaustedSeeds.has(seed.videoId) || isTelegramSong(seed.videoId)) return Promise.resolve();
   if (refilling?.seed === seed.videoId) return refilling.done;
   if (!force && autoplaySeed === seed.videoId) return Promise.resolve();
   autoplaySeed = seed.videoId;
@@ -784,7 +786,7 @@ function refillAutoplay(force = false): Promise<void> {
   // AutoPlay's songs skipped in a row, the radio comes from the last song they played
   // through instead (reco/queueEngine.ts seeds).
   const leader = seeds(queue.slice(0, index + 1).map(songOfEntry), ListeningSession.snapshot(), () => true)[0];
-  const radioSeed = leader && !exhaustedSeeds.has(leader.videoId) ? { videoId: leader.videoId, title: leader.title } : seed;
+  const radioSeed = leader && !exhaustedSeeds.has(leader.videoId) && !isTelegramSong(leader.videoId) ? { videoId: leader.videoId, title: leader.title } : seed;
   // A radio still loading for an earlier track doesn't hold this one up: its answer is
   // dropped when it comes (the track moved on), and this track asks for its own now.
   const run = { seed: seed.videoId, done: Promise.resolve() };
