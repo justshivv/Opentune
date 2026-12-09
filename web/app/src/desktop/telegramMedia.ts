@@ -1,9 +1,13 @@
 import type { TelegramSong } from '@opentune/shared/bridge';
+import { browserTelegramMedia } from '@/telegram/host';
+import { isDesktop } from './desktop';
 
 /**
- * Songs from the listener's Telegram chats, in the desktop app only. The main process serves each
- * file over its own neptune-tg: scheme (web/desktop/src/main/telegram/stream.ts), answering Range
- * requests while the file downloads, so the player loads it like any other single audio file.
+ * Songs from the listener's Telegram chats. In the desktop app the main process serves each file
+ * over its own neptune-tg: scheme (web/desktop/src/main/telegram/stream.ts), answering Range
+ * requests while the file downloads. In the browser the web player's own Telegram fetches the
+ * whole file (web/app/src/telegram), then hands it over as an object URL, so seeking works on a
+ * file the browser has whole. Either way the player loads it like any other single audio file.
  * No React here: the player engine reads it.
  */
 
@@ -18,13 +22,16 @@ export function rememberTelegramSongs(songs: readonly TelegramSong[]): void {
   for (const song of songs) known.set(song.id, { mime: song.mimeType, format: song.format });
 }
 
-/** Where the player loads [videoId] from, and as what. A song not seen yet plays as MP3: Chromium reads the real type from the file. */
-export function telegramMedia(videoId: string): { url: string; mime: string; format: string } {
+/**
+ * Where the player loads [videoId] from, and as what. A song not seen yet plays as MP3: the
+ * browser reads the real type from the file. In the browser this waits for the download
+ * (its progress is in useTelegramFetch, @/telegram/host).
+ */
+export async function telegramMedia(videoId: string, signal?: AbortSignal): Promise<{ url: string; mime: string; format: string }> {
   const unique = videoId.slice(TELEGRAM_PREFIX.length);
   const info = known.get(videoId);
-  return {
-    url: `neptune-tg://media/${encodeURIComponent(unique)}`,
-    mime: info?.mime ?? 'audio/mpeg',
-    format: info?.format ?? 'Audio',
-  };
+  const format = info?.format ?? 'Audio';
+  if (isDesktop) return { url: `neptune-tg://media/${encodeURIComponent(unique)}`, mime: info?.mime ?? 'audio/mpeg', format };
+  const media = await browserTelegramMedia(videoId, unique, signal);
+  return { url: media.url, mime: info?.mime ?? (media.mime || 'audio/mpeg'), format };
 }

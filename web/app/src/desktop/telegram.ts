@@ -1,63 +1,156 @@
 import type { TelegramCacheSettings, TelegramChat, TelegramInfo, TelegramLibrary, TelegramProblem, TelegramSong } from '@opentune/shared/bridge';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { Track } from '@/data/music/types';
-import { getBridge } from '@/extension/bridge';
 import { useExtension } from '@/extension/useExtension';
 import { queryClient } from '@/lib/queryClient';
 import { usePlayer } from '@/state/player';
+import { browserTelegramCall, hasBrowserSetup, hasBrowserTdlib, resumeBrowserTelegram, subscribeBrowserTelegram } from '@/telegram/host';
+import { isDesktop } from './desktop';
 import { isTelegramSong, rememberTelegramSongs } from './telegramMedia';
 
 /**
- * Telegram in the desktop app (web/desktop/src/main/telegram): the sign-in, the chats music is
- * read from, the library built from them, and the cache. TDLib runs in the main process; this
- * only shows its state and asks it to act. Never offered in the plain web player: there is no
- * bridge with the 'telegram' capability there.
+ * Telegram's pages and Settings, over whichever Telegram this player has: the desktop app's
+ * (web/desktop/src/main/telegram, TDLib in its main process, asked over the bridge), or, in a
+ * plain browser, the web player's own (web/app/src/telegram, TDLib as WebAssembly in the page,
+ * loaded only once Telegram is used). Both answer the same `telegram.*` requests, so the pages
+ * are the same; this only shows the state and asks for changes.
  */
 
-const telegramQueryKey = ['desktop', 'telegram'] as const;
-const libraryQueryKey = ['desktop', 'telegram', 'library'] as const;
+const telegramQueryKey = ['telegram'] as const;
+const libraryQueryKey = ['telegram', 'library'] as const;
+const setupQueryKey = ['telegram', 'browser-setup'] as const;
+const manifestQueryKey = ['telegram', 'browser-manifest'] as const;
 
-function useTelegramBridge() {
+/** One Telegram, as the pages ask it. */
+interface TelegramHost {
+  readonly kind: 'desktop' | 'browser';
+  call(method: string, params: Record<string, unknown>): Promise<unknown>;
+  subscribe(listener: (info: TelegramInfo) => void): () => void;
+}
+
+const browserHost: TelegramHost = {
+  kind: 'browser',
+  call: (method, params) => browserTelegramCall(method, params),
+  subscribe: (listener) => subscribeBrowserTelegram(listener),
+};
+
+/** The desktop app's Telegram, when its main process has one; the browser's elsewhere. */
+function useTelegramHost(): TelegramHost | null {
   const extension = useExtension();
-  return extension.state === 'present' && extension.extension.info.capabilities.includes('telegram') ? extension.extension.bridge : null;
+  const bridge = isDesktop && extension.state === 'present' && extension.extension.info.capabilities.includes('telegram') ? extension.extension.bridge : null;
+  return useMemo((): TelegramHost | null => {
+    if (!isDesktop) return browserHost;
+    if (!bridge) return null;
+    return {
+      kind: 'desktop',
+      call: (method, params) => bridge.call(method as never, params as never) as Promise<unknown>,
+      subscribe: (listener) =>
+        bridge.subscribe((event) => {
+          if (event.event === 'telegram.state') listener(event.data);
+        }),
+    };
+  }, [bridge]);
 }
 
-/** Whether this app has Telegram at all (the desktop app, with TDLib for this system). */
-export function useHasTelegram(): boolean {
-  return useTelegramBridge() !== null;
+/** Whether the browser has a TDLib build to load (served beside the player); asked only where Telegram is offered. */
+function useBrowserTdlib(enabled: boolean): boolean | undefined {
+  const query = useQuery({
+    queryKey: manifestQueryKey,
+    queryFn: hasBrowserTdlib,
+    enabled: enabled && !isDesktop,
+    staleTime: Infinity,
+  });
+  return query.data;
 }
 
-export function useTelegram(): TelegramInfo | null {
-  const bridge = useTelegramBridge();
+/**
+ * Whether this app has Telegram at all: the desktop app with TDLib for this system, or a web
+ * player deployed with its TDLib build; null while the browser is still finding out.
+ */
+export function useHasTelegram(): boolean | null {
+  const host = useTelegramHost();
+  const browser = useBrowserTdlib(true);
+  return isDesktop ? host !== null : (browser ?? null);
+}
+
+/**
+ * Telegram's state, kept current. [start]: a Telegram page is open, so in the browser Telegram
+ * starts if it was set up here (elsewhere, the state is read without loading anything).
+ */
+export function useTelegram(options: { start?: boolean } = {}): TelegramInfo | null {
+  const host = useTelegramHost();
+  const browserReady = useBrowserTdlib(!!options.start);
   const query = useQuery({
     queryKey: telegramQueryKey,
-    queryFn: () => bridge!.call('telegram.state', {}),
-    enabled: !!bridge,
+    queryFn: () => host!.call('telegram.state', {}) as Promise<TelegramInfo>,
+    enabled: !!host,
     staleTime: Infinity,
   });
   useEffect(() => {
-    if (!bridge) return;
-    return bridge.subscribe((event) => {
-      if (event.event === 'telegram.state') queryClient.setQueryData(telegramQueryKey, event.data);
+    if (!host) return;
+    return host.subscribe((info) => {
+      const before = queryClient.getQueryData<TelegramInfo>(telegramQueryKey);
+      queryClient.setQueryData(telegramQueryKey, info);
+      // Signed in or out here: whether the browser has Telegram set up may have changed.
+      if (host.kind === 'browser' && before?.state.step !== info.state.step) void queryClient.invalidateQueries({ queryKey: setupQueryKey });
     });
-  }, [bridge]);
+  }, [host]);
+  useEffect(() => {
+    if (options.start && host?.kind === 'browser' && browserReady) void resumeBrowserTelegram();
+  }, [options.start, host, browserReady]);
   return query.data ?? null;
 }
 
-/** The library, fetched again whenever the main process says it changed. */
+/**
+ * Whether Library › Telegram is shown: in the desktop app once signed in; in the browser once
+ * Telegram was set up here (read from IndexedDB, without loading Telegram), until it's signed out.
+ */
+export function useTelegramInLibrary(): boolean {
+  const host = useTelegramHost();
+  const setUp = useQuery({
+    queryKey: setupQueryKey,
+    queryFn: hasBrowserSetup,
+    enabled: host?.kind === 'browser',
+    staleTime: Infinity,
+  });
+  // Only a browser that set Telegram up asks whether the TDLib build is still served.
+  const served = useBrowserTdlib(host?.kind === 'browser' && setUp.data === true);
+  const info = useTelegramInfoOnly(host?.kind === 'desktop' || setUp.data === true);
+  if (!host) return false;
+  if (host.kind === 'desktop') return info?.state.step === 'ready';
+  return setUp.data === true && served === true && info?.state.step !== 'keys' && info?.state.step !== 'unavailable';
+}
+
+/** The state without starting anything, once [enabled]. */
+function useTelegramInfoOnly(enabled: boolean): TelegramInfo | null {
+  const host = useTelegramHost();
+  const query = useQuery({
+    queryKey: telegramQueryKey,
+    queryFn: () => host!.call('telegram.state', {}) as Promise<TelegramInfo>,
+    enabled: !!host && enabled,
+    staleTime: Infinity,
+  });
+  useEffect(() => {
+    if (!host || !enabled) return;
+    return host.subscribe((info) => queryClient.setQueryData(telegramQueryKey, info));
+  }, [host, enabled]);
+  return query.data ?? null;
+}
+
+/** The library, fetched again whenever Telegram says it changed. */
 export function useTelegramLibrary() {
-  const bridge = useTelegramBridge();
+  const host = useTelegramHost();
   const info = useTelegram();
   const ready = info?.state.step === 'ready';
   return useQuery({
     queryKey: [...libraryQueryKey, info?.revision ?? 0],
     queryFn: async (): Promise<TelegramLibrary> => {
-      const library = await bridge!.call('telegram.library', {});
+      const library = (await host!.call('telegram.library', {})) as TelegramLibrary;
       rememberTelegramSongs(library.songs);
       return library;
     },
-    enabled: !!bridge && ready,
+    enabled: !!host && ready,
     staleTime: Infinity,
     placeholderData: (previous) => previous,
   });
@@ -65,21 +158,21 @@ export function useTelegramLibrary() {
 
 /** The chats the account can pick from, asked for when the picker opens. */
 export function useTelegramChats(open: boolean) {
-  const bridge = useTelegramBridge();
+  const host = useTelegramHost();
   return useQuery({
     queryKey: [...telegramQueryKey, 'chats'],
-    queryFn: (): Promise<TelegramChat[]> => bridge!.call('telegram.chats', {}),
-    enabled: !!bridge && open,
+    queryFn: () => host!.call('telegram.chats', {}) as Promise<TelegramChat[]>,
+    enabled: !!host && open,
     staleTime: 60_000,
   });
 }
 
 export function useTelegramCacheSize(enabled: boolean) {
-  const bridge = useTelegramBridge();
+  const host = useTelegramHost();
   return useQuery({
     queryKey: [...telegramQueryKey, 'cache'],
-    queryFn: () => bridge!.call('telegram.cacheSize', {}),
-    enabled: !!bridge && enabled,
+    queryFn: () => host!.call('telegram.cacheSize', {}) as Promise<{ bytes: number | null }>,
+    enabled: !!host && enabled,
     staleTime: 10_000,
   });
 }
@@ -95,28 +188,12 @@ export type TelegramCall =
   | ({ method: 'telegram.setCache' } & TelegramCacheSettings);
 
 export function useTelegramAction() {
+  const host = useTelegramHost();
   return useMutation({
     mutationFn: async (call: TelegramCall): Promise<unknown> => {
-      const bridge = getBridge();
-      if (!bridge) throw new Error('The desktop app is not answering');
-      switch (call.method) {
-        case 'telegram.connect':
-          return bridge.call(call.method, { apiId: call.apiId, apiHash: call.apiHash });
-        case 'telegram.submitPhone':
-          return bridge.call(call.method, { phone: call.phone });
-        case 'telegram.submitCode':
-          return bridge.call(call.method, { code: call.code });
-        case 'telegram.submitPassword':
-          return bridge.call(call.method, { password: call.password });
-        case 'telegram.setSources':
-          return bridge.call(call.method, { chatIds: call.chatIds });
-        case 'telegram.sync':
-          return bridge.call(call.method, { full: call.full });
-        case 'telegram.setCache':
-          return bridge.call(call.method, { limitMb: call.limitMb, clearAfterDays: call.clearAfterDays });
-        default:
-          return bridge.call(call.method, {});
-      }
+      if (!host) throw new Error('Telegram isn’t available here');
+      const { method, ...params } = call;
+      return host.call(method, params);
     },
     onSuccess: (result, call) => {
       if (result && typeof result === 'object' && 'state' in result && 'revision' in result) {
@@ -128,11 +205,11 @@ export function useTelegramAction() {
 }
 
 export function useClearTelegramCache() {
+  const host = useTelegramHost();
   return useMutation({
     mutationFn: async () => {
-      const bridge = getBridge();
-      if (!bridge) throw new Error('The desktop app is not answering');
-      return bridge.call('telegram.clearCache', {});
+      if (!host) throw new Error('Telegram isn’t available here');
+      return host.call('telegram.clearCache', {}) as Promise<{ bytes: number | null }>;
     },
     onSuccess: (size) => queryClient.setQueryData([...telegramQueryKey, 'cache'], size),
   });
@@ -144,7 +221,7 @@ export function telegramText(info: TelegramInfo | null): string {
   const state = info.state;
   switch (state.step) {
     case 'unavailable':
-      return 'Not available on this computer';
+      return isDesktop ? 'Not available on this computer' : 'Not available in this window';
     case 'keys':
       return 'Not set up';
     case 'ready':
@@ -152,7 +229,8 @@ export function telegramText(info: TelegramInfo | null): string {
     case 'signing-out':
       return 'Signing out…';
     case 'starting':
-      return 'Starting…';
+      // The browser, before Telegram is loaded in this page: it starts when Telegram is opened.
+      return info.download?.loading ? 'Downloading…' : info.download ? 'Set up' : 'Starting…';
     default:
       return 'Signing in…';
   }
@@ -208,11 +286,13 @@ const MAX_REPORTED = 2000;
  * cache keeps them, and which plays next, so its start is fetched ahead.
  */
 export function useTelegramQueueReporter(): void {
-  const bridge = useTelegramBridge();
-  const info = useTelegram();
-  const ready = info?.state.step === 'ready';
+  const host = useTelegramHost();
+  const info = useTelegramInfoOnly(host?.kind === 'desktop');
+  // In the browser, only once Telegram runs (it isn't started for this).
+  const browserInfo = useBrowserRunningInfo(host?.kind === 'browser');
+  const ready = (info ?? browserInfo)?.state.step === 'ready';
   useEffect(() => {
-    if (!bridge || !ready) return;
+    if (!host || !ready) return;
     let last = '';
     let timer: ReturnType<typeof setTimeout> | null = null;
     const report = () => {
@@ -227,7 +307,7 @@ export function useTelegramQueueReporter(): void {
       const key = JSON.stringify(message);
       if (key === last) return;
       last = key;
-      void bridge.call('telegram.queue', message).catch(() => undefined);
+      void host.call('telegram.queue', message).catch(() => undefined);
     };
     report();
     const unsubscribe = usePlayer.subscribe((state, previous) => {
@@ -238,5 +318,15 @@ export function useTelegramQueueReporter(): void {
       unsubscribe();
       if (timer) clearTimeout(timer);
     };
-  }, [bridge, ready]);
+  }, [host, ready]);
+}
+
+/** The browser Telegram's state as it pushes it, without asking (so without loading anything). */
+function useBrowserRunningInfo(enabled: boolean): TelegramInfo | null {
+  const query = useQuery({ queryKey: telegramQueryKey, queryFn: () => null as TelegramInfo | null, enabled: false, staleTime: Infinity });
+  useEffect(() => {
+    if (!enabled) return;
+    return subscribeBrowserTelegram((info) => queryClient.setQueryData(telegramQueryKey, info));
+  }, [enabled]);
+  return enabled ? (query.data ?? null) : null;
 }

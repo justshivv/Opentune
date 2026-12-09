@@ -1,4 +1,4 @@
-import type { TelegramAlbum, TelegramArtist, TelegramLibrary, TelegramSong } from '@opentune/shared/bridge';
+import type { TelegramAlbum, TelegramArtist, TelegramLibrary, TelegramSong } from '../bridge/protocol.ts';
 import { contentTypeOf, extensionOf } from './formats.ts';
 import { UNKNOWN_ARTIST } from './metadata.ts';
 import { infoOf, SONG_PREFIX, type TgTrack } from './store.ts';
@@ -9,10 +9,13 @@ import { infoOf, SONG_PREFIX, type TgTrack } from './store.ts';
  * track order; an artist is everyone credited as album artist or artist.
  */
 
-/** The cover a song is shown with, served by the app's own neptune-tg: scheme (stream.ts). */
-export const artUrlOf = (t: TgTrack): string | null => (t.thumbArt ? `neptune-tg://art/${encodeURIComponent(t.uniqueId)}` : null);
+/** Where a song's saved cover is shown from; null when it has none. */
+export type ArtUrl = (t: TgTrack) => string | null;
 
-export function songOf(t: TgTrack): TelegramSong {
+/** The desktop app's: covers served by its own neptune-tg: scheme (web/desktop/src/main/telegram/stream.ts). */
+export const artUrlOf: ArtUrl = (t) => (t.thumbArt ? `neptune-tg://art/${encodeURIComponent(t.uniqueId)}` : null);
+
+export function songOf(t: TgTrack, artUrl: ArtUrl = artUrlOf): TelegramSong {
   const info = infoOf(t);
   return {
     id: SONG_PREFIX + t.uniqueId,
@@ -20,7 +23,7 @@ export function songOf(t: TgTrack): TelegramSong {
     artist: info.artist ?? UNKNOWN_ARTIST,
     album: info.album ?? null,
     durationSec: info.durationMs > 0 ? Math.round(info.durationMs / 1000) : null,
-    artworkUrl: artUrlOf(t),
+    artworkUrl: artUrl(t),
     addedAt: t.addedAt,
     trackNumber: info.trackNumber ?? null,
     mimeType: contentTypeOf(t.fileName, t.mimeType),
@@ -38,11 +41,11 @@ const albumKey = (t: TgTrack) => `${artistKey(albumArtistOf(t))}\u0001${lower(in
 const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
 
 /** Every song, newest posted first. */
-export function songs(tracks: readonly TgTrack[]): TelegramSong[] {
-  return [...tracks].sort((a, b) => b.addedAt - a.addedAt).map(songOf);
+export function songs(tracks: readonly TgTrack[], artUrl: ArtUrl = artUrlOf): TelegramSong[] {
+  return [...tracks].sort((a, b) => b.addedAt - a.addedAt).map((t) => songOf(t, artUrl));
 }
 
-export function albums(tracks: readonly TgTrack[]): TelegramAlbum[] {
+export function albums(tracks: readonly TgTrack[], artUrl: ArtUrl = artUrlOf): TelegramAlbum[] {
   const groups = new Map<string, TgTrack[]>();
   for (const t of tracks) {
     if (!infoOf(t).album?.trim()) continue;
@@ -62,14 +65,14 @@ export function albums(tracks: readonly TgTrack[]): TelegramAlbum[] {
         title: infoOf(first).album ?? '',
         artist: albumArtistOf(first),
         year: sorted.map((t) => infoOf(t).year).find((y) => y != null) ?? null,
-        artworkUrl: sorted.map(artUrlOf).find((u) => u !== null) ?? null,
+        artworkUrl: sorted.map(artUrl).find((u) => u !== null) ?? null,
         songIds: sorted.map((t) => SONG_PREFIX + t.uniqueId),
       };
     })
     .sort((a, b) => byText(a.title, b.title));
 }
 
-export function artists(tracks: readonly TgTrack[], albumList: readonly TelegramAlbum[] = albums(tracks)): TelegramArtist[] {
+export function artists(tracks: readonly TgTrack[], albumList: readonly TelegramAlbum[] = albums(tracks), artUrl: ArtUrl = artUrlOf): TelegramArtist[] {
   const groups = new Map<string, TgTrack[]>();
   for (const t of tracks) {
     const key = artistKey(albumArtistOf(t));
@@ -85,7 +88,7 @@ export function artists(tracks: readonly TgTrack[], albumList: readonly Telegram
       return {
         id: key,
         name,
-        artworkUrl: theirs.map((a) => a.artworkUrl).find((u) => u !== null) ?? list.map(artUrlOf).find((u) => u !== null) ?? null,
+        artworkUrl: theirs.map((a) => a.artworkUrl).find((u) => u !== null) ?? list.map(artUrl).find((u) => u !== null) ?? null,
         albumIds: theirs.map((a) => a.id),
         songIds: [...list].sort((a, b) => byText(infoOf(a).title ?? '', infoOf(b).title ?? '')).map((t) => SONG_PREFIX + t.uniqueId),
       };
@@ -93,7 +96,7 @@ export function artists(tracks: readonly TgTrack[], albumList: readonly Telegram
     .sort((a, b) => byText(a.name, b.name));
 }
 
-export function libraryOf(tracks: readonly TgTrack[], revision: number): TelegramLibrary {
-  const albumList = albums(tracks);
-  return { songs: songs(tracks), albums: albumList, artists: artists(tracks, albumList), revision };
+export function libraryOf(tracks: readonly TgTrack[], revision: number, artUrl: ArtUrl = artUrlOf): TelegramLibrary {
+  const albumList = albums(tracks, artUrl);
+  return { songs: songs(tracks, artUrl), albums: albumList, artists: artists(tracks, albumList, artUrl), revision };
 }

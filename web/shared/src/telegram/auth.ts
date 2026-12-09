@@ -1,4 +1,4 @@
-import type { TelegramProblem, TelegramStep } from '@opentune/shared/bridge';
+import type { TelegramProblem, TelegramStep } from '../bridge/protocol.ts';
 import { TgError, type TgAuth } from './types.ts';
 
 /**

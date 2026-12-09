@@ -87,6 +87,8 @@ export class YouTubeEngine {
   private addonTrack: LoadedTrack | null = null;
   /** The playing song from the listener's Telegram chats, when it is one (desktop only). */
   private telegramTrack: LoadedTrack | null = null;
+  /** The browser's download of the Telegram song being loaded; aborted when another load replaces it. */
+  private telegramFetch: AbortController | null = null;
 
   /** Raised when a track can't be played at all, after every fallback. */
   onFatal: (videoId: string, message: string, permanent: boolean) => void = () => {};
@@ -163,6 +165,8 @@ export class YouTubeEngine {
     this.loading = true;
     this.addonTrack = null;
     this.telegramTrack = null;
+    this.telegramFetch?.abort();
+    this.telegramFetch = null;
     const started = performance.now();
     trackLog.i(`loading at ${startSec.toFixed(1)}s`, videoId);
     try {
@@ -219,9 +223,11 @@ export class YouTubeEngine {
   }
 
   /**
-   * A song from the listener's Telegram chats (the desktop app): one file the main process serves
-   * over neptune-tg:, Range requests and all, while TDLib downloads it. Played as a single file,
-   * the way an add-on's FLAC is, so seeking, the queue and Now Playing work as for any song.
+   * A song from the listener's Telegram chats: in the desktop app, one file the main process
+   * serves over neptune-tg:, Range requests and all, while TDLib downloads it; in the browser,
+   * the whole file once the page's own TDLib has fetched it (its progress shows meanwhile), as
+   * an object URL. Played as a single file, the way an add-on's FLAC is, so seeking, the queue
+   * and Now Playing work as for any song.
    */
   private async loadTelegram(
     player: shaka.Player,
@@ -232,9 +238,20 @@ export class YouTubeEngine {
     hint: { title: string; artist: string; album?: string | null } | undefined,
     started: number,
   ): Promise<LoadedTrack> {
-    const media = telegramMedia(videoId);
+    // What played before stops now, not once a browser download finishes.
     await player.unload(); this.checkCurrent(generation);
     this.adapter?.dispose(); this.adapter = null; this.direct = null; this.current = null;
+    const fetching = (this.telegramFetch = new AbortController());
+    let media: Awaited<ReturnType<typeof telegramMedia>>;
+    try {
+      media = await telegramMedia(videoId, fetching.signal);
+    } catch (error) {
+      this.checkCurrent(generation);
+      throw error;
+    } finally {
+      if (this.telegramFetch === fetching) this.telegramFetch = null;
+    }
+    this.checkCurrent(generation);
     this.audio.crossOrigin = 'anonymous';
     await player.load(media.url, startSec, media.mime); this.checkCurrent(generation);
     if (autoplay) {
@@ -614,6 +631,8 @@ export class YouTubeEngine {
 
   async stop(): Promise<void> {
     this.generation++;
+    this.telegramFetch?.abort();
+    this.telegramFetch = null;
     this.addonTrack = null;
     this.telegramTrack = null;
     this.current = null;

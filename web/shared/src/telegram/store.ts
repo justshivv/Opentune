@@ -1,6 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
-import type { TelegramCacheSettings } from '@opentune/shared/bridge';
+import type { TelegramCacheSettings } from '../bridge/protocol.ts';
 import { fromTelegram, merge, type TrackInfo } from './metadata.ts';
 import { fileLength, type TgChat, type TgChatKind, type TgMessage } from './types.ts';
 
@@ -101,28 +99,41 @@ export function parseLibrary(text: string): LibraryDoc {
 }
 
 /**
+ * Where the library is kept between runs: one JSON document. The desktop app writes it as a
+ * file in its data folder (web/desktop/src/main/telegram/telegram.ts), the web player as a record
+ * in IndexedDB (web/app/src/telegram/browser/storage.ts). [write] may throw; it's tried again
+ * with the next change.
+ */
+export interface LibraryStorage {
+  /** The document as last written, or null when there's none yet. */
+  read(): string | null;
+  write(text: string): void;
+}
+
+/**
  * The Telegram library on this computer: the chats picked and the songs found in them, kept as
- * one JSON file in the app's data folder (nothing in it signs in to anything: no keys, no
- * tokens). Duplicate files are one song; a song goes when its last copy does.
+ * one JSON document (nothing in it signs in to anything: no keys, no tokens). Duplicate files
+ * are one song; a song goes when its last copy does.
  */
 export class TelegramStore {
   private doc: LibraryDoc = EMPTY;
   private byId = new Map<string, TgTrack>();
   private byMessage = new Map<string, string>();
-  private readonly file: string | null;
+  private readonly storage: LibraryStorage | null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private dirty = false;
   private readonly listeners = new Set<() => void>();
   /** Goes up with every change, so the page knows to read the library again. */
   revision = 0;
 
-  constructor(file: string | null) {
-    this.file = file;
-    if (file) {
+  constructor(storage: LibraryStorage | null) {
+    this.storage = storage;
+    if (storage) {
       try {
-        this.publish(parseLibrary(readFileSync(file, 'utf8')));
+        const text = storage.read();
+        if (text) this.publish(parseLibrary(text));
       } catch {
-        /* none yet, or unreadable: an empty library */
+        /* unreadable: an empty library */
       }
     }
   }
@@ -274,24 +285,21 @@ export class TelegramStore {
   }
 
   private scheduleSave(): void {
-    if (!this.file || this.saveTimer) return;
+    if (!this.storage || this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
       this.flush();
     }, 1500);
   }
 
-  /** Writes a change still waiting for its save, whole, through a temporary file. */
+  /** Writes a change still waiting for its save, whole. */
   flush(): void {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
-    if (!this.file || !this.dirty) return;
+    if (!this.storage || !this.dirty) return;
     this.dirty = false;
     try {
-      mkdirSync(dirname(this.file), { recursive: true });
-      const temp = `${this.file}.tmp`;
-      writeFileSync(temp, JSON.stringify(this.doc), { mode: 0o600 });
-      renameSync(temp, this.file);
+      this.storage.write(JSON.stringify(this.doc));
     } catch {
       // Kept in memory; tried again with the next change.
       this.dirty = true;

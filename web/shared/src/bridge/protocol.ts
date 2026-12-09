@@ -255,12 +255,13 @@ export interface DesktopUpdateState {
   checkedAt?: number;
 }
 
-// ---- Telegram (desktop app) -------------------------------------------------------------
+// ---- Telegram (desktop app, and the web player) ----------------------------------------
 //
 // The desktop app signs in to Telegram with the listener's own API ID and hash and reads the
 // music in the chats they pick (web/desktop/src/main/telegram). Read-only: it never sends,
 // marks read or joins anything. Names and progress only cross the bridge: the keys, the
-// database key and TDLib itself stay in the main process.
+// database key and TDLib itself stay in the main process. The web player answers the same
+// `telegram.*` calls in the page itself, with TDLib built to WebAssembly (web/app/src/telegram).
 
 /** Where signing in to Telegram is. */
 export type TelegramStep =
@@ -357,6 +358,12 @@ export interface TelegramInfo {
   cache: TelegramCacheSettings;
   /** Goes up whenever the library changes, so the page knows to read it again. */
   revision: number;
+  /**
+   * The web player only (web/app/src/telegram): Telegram's library (TDLib as WebAssembly) isn't
+   * loaded in this browser yet, and continuing downloads [bytes] once (0 when unknown);
+   * [loading] while it downloads.
+   */
+  download?: { bytes: number; loading: boolean } | null;
 }
 
 /** A Telegram song as the page plays it: [id] is `tg:` and the file's unique id. */

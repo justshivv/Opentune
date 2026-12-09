@@ -27,7 +27,7 @@ import { buildKeys, LastFm, NO_LASTFM, type LastFmFile } from './lastfm.ts';
 import { chromeAgent, useSystemProxy } from './proxy.ts';
 import { SpotifySession } from './spotify.ts';
 import { JsonStore } from './store.ts';
-import { TdlTelegramClient } from './telegram/client.ts';
+import { TdlTelegramClient } from '@opentune/shared/telegram/client';
 import { tdlibHost, tdlibProblem } from './telegram/native.ts';
 import { STREAM_SCHEME } from './telegram/stream.ts';
 import { Telegram } from './telegram/telegram.ts';

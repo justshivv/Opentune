@@ -1,11 +1,13 @@
-import { randomBytes } from 'node:crypto';
-import { existsSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
-import type { TelegramInfo, TelegramProblem, TelegramStep } from '@opentune/shared/bridge';
+import type { TelegramInfo, TelegramProblem, TelegramStep } from '../bridge/protocol.ts';
 import { normalizeCode, normalizePhone, problemOf, stepOf, validHash, validId } from './auth.ts';
+import { fromBase64, randomBytes, toBase64 } from './bytes.ts';
 import type { TelegramClient, TgAuth, TgConnection } from './types.ts';
 
-/** Where the keys are kept: the app's vault (vault.ts), sealed by the system's keyring. */
+/**
+ * Where the keys are kept: the desktop app's vault (vault.ts), sealed by the system's keyring;
+ * in the web player, IndexedDB under a WebCrypto key the browser won't hand out
+ * (web/app/src/telegram/browser/secrets.ts). [get] answers from what's already unsealed.
+ */
 export interface KeySafe {
   get(name: string): string | null;
   set(name: string, value: string | null): Promise<void>;
@@ -27,6 +29,19 @@ const SIGN_OUT_WAIT_MS = 20_000;
 export interface ClientHandle {
   client: TelegramClient;
   closed: Promise<void>;
+  /**
+   * True when TDLib closed because another copy of NepTune took its database over (the web
+   * player in a second tab): nothing is deleted then, and this one stops.
+   */
+  closedElsewhere?(): boolean;
+}
+
+/** Where TDLib keeps its database and files, and how they're deleted (signing out). */
+export interface TdlibData {
+  databaseDirectory: string;
+  filesDirectory: string;
+  /** Deletes TDLib's database and files; called with no client open. */
+  wipe(): void | Promise<void>;
 }
 
 export interface Device {
@@ -48,11 +63,12 @@ export interface Device {
 export class TelegramSession {
   private readonly safe: KeySafe;
   private readonly create: (() => ClientHandle) | null;
-  private readonly root: string;
+  private readonly data: TdlibData;
   private readonly device: Device;
   private readonly onReady: (client: TelegramClient) => void;
   private readonly onSignedOut: () => void;
   private readonly changed: () => void;
+  private readonly onClosedElsewhere: () => void;
 
   state: TelegramStep;
   problem: TelegramProblem | null = null;
@@ -61,6 +77,7 @@ export class TelegramSession {
   client: TelegramClient | null = null;
 
   private current: Keys | null = null;
+  private handle: ClientHandle | null = null;
   private unsubscribe: (() => void) | null = null;
   /** What closing the client means: the listener signing out, forgetting the keys, or starting sign-in over. */
   private leaving: 'none' | 'sign-out' | 'forget' | 'restart' = 'none';
@@ -75,19 +92,22 @@ export class TelegramSession {
     /** Null where TDLib can't run: the state stays unavailable. */
     create: (() => ClientHandle) | null;
     unavailableReason?: string;
-    root: string;
+    data: TdlibData;
     device: Device;
     onReady(client: TelegramClient): void;
     onSignedOut(): void;
     changed(): void;
+    /** TDLib was taken over elsewhere (closedElsewhere); this copy stops. */
+    onClosedElsewhere?(): void;
   }) {
     this.safe = options.safe;
     this.create = options.create;
-    this.root = options.root;
+    this.data = options.data;
     this.device = options.device;
     this.onReady = options.onReady;
     this.onSignedOut = options.onSignedOut;
     this.changed = options.changed;
+    this.onClosedElsewhere = options.onClosedElsewhere ?? (() => undefined);
     this.state = options.create ? { step: 'keys' } : { step: 'unavailable', reason: options.unavailableReason ?? 'Telegram isn’t available here.' };
   }
 
@@ -108,7 +128,7 @@ export class TelegramSession {
     if (!text) return null;
     try {
       const o = JSON.parse(text) as { apiId?: unknown; apiHash?: unknown; databaseKey?: unknown };
-      const key = typeof o.databaseKey === 'string' ? new Uint8Array(Buffer.from(o.databaseKey, 'base64')) : null;
+      const key = typeof o.databaseKey === 'string' ? fromBase64(o.databaseKey) : null;
       if (typeof o.apiId !== 'number' || typeof o.apiHash !== 'string' || !key || key.length !== DATABASE_KEY_BYTES) throw new Error('malformed');
       return { apiId: o.apiId, apiHash: o.apiHash, databaseKey: key };
     } catch {
@@ -120,8 +140,8 @@ export class TelegramSession {
 
   /** Stores the keys with the database key already stored or a new random one; null, with nothing kept, when the vault didn't keep them. */
   private async saveKeys(apiId: number, apiHash: string): Promise<Keys | null> {
-    const databaseKey = this.loadKeys()?.databaseKey ?? new Uint8Array(randomBytes(DATABASE_KEY_BYTES));
-    const text = JSON.stringify({ apiId, apiHash, databaseKey: Buffer.from(databaseKey).toString('base64') });
+    const databaseKey = this.loadKeys()?.databaseKey ?? randomBytes(DATABASE_KEY_BYTES);
+    const text = JSON.stringify({ apiId, apiHash, databaseKey: toBase64(databaseKey) });
     try {
       await this.safe.set(KEYS_ENTRY, text);
       if (this.safe.get(KEYS_ENTRY) !== text) throw new Error('didn’t read back');
@@ -178,6 +198,7 @@ export class TelegramSession {
     const c = handle.client;
     this.current = keys;
     this.client = c;
+    this.handle = handle;
     this.leaving = 'none';
     this.signedInOnce = false;
     this.lastAuth = '';
@@ -213,8 +234,8 @@ export class TelegramSession {
           await c.setParameters({
             apiId: k.apiId,
             apiHash: k.apiHash,
-            databaseDirectory: join(this.root, 'db'),
-            filesDirectory: join(this.root, 'files'),
+            databaseDirectory: this.data.databaseDirectory,
+            filesDirectory: this.data.filesDirectory,
             databaseKey: k.databaseKey,
             systemLanguage: this.device.language,
             deviceModel: this.device.model,
@@ -252,10 +273,20 @@ export class TelegramSession {
   /** TDLib closed: after a sign-out everything goes; after the account ended this session elsewhere, sign in again. */
   private closed(c: TelegramClient): void {
     if (c !== this.client) return;
+    const elsewhere = this.handle?.closedElsewhere?.() === true;
     this.client = null;
+    this.handle = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.connection = null;
+    if (elsewhere) {
+      // Another copy of NepTune has the database now: everything stays as it is, for it.
+      console.info('[telegram] taken over by another NepTune window; stopped here');
+      this.leaving = 'none';
+      this.onClosedElsewhere();
+      this.set({ step: 'unavailable', reason: 'Telegram is open in another NepTune tab or window. Close it, then reload this page to use Telegram here.' });
+      return;
+    }
     const leaving = this.leaving;
     this.leaving = 'none';
     const signedIn = this.signedInOnce;
@@ -285,10 +316,12 @@ export class TelegramSession {
   }
 
   private wipeData(): void {
+    const failed = () => console.warn('[telegram] some of Telegram’s local files couldn’t be deleted');
     try {
-      if (existsSync(this.root)) rmSync(this.root, { recursive: true, force: true });
+      const done = this.data.wipe();
+      if (done) void done.catch(failed);
     } catch {
-      console.warn('[telegram] some of Telegram’s local files couldn’t be deleted');
+      failed();
     }
   }
 
@@ -374,12 +407,13 @@ export class TelegramSession {
     void c.logOut().catch(() => c.close().catch(() => undefined));
     // TDLib closes once it has logged out. Without a connection that can wait: after a while
     // it's closed here, and everything on this computer is deleted all the same.
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       if (this.client !== c) return;
       console.warn('[telegram] sign-out didn’t finish in time; closing and deleting local data anyway');
       void c.close().catch(() => undefined);
       this.closed(c);
-    }, SIGN_OUT_WAIT_MS).unref?.();
+    }, SIGN_OUT_WAIT_MS);
+    (timer as { unref?: () => void }).unref?.();
   }
 
   /** Closes TDLib as the app quits, keeping the sign-in. */
@@ -388,6 +422,7 @@ export class TelegramSession {
     if (!c) return;
     this.leaving = 'restart';
     this.client = null;
+    this.handle = null;
     await Promise.race([c.close().catch(() => undefined), new Promise((r) => setTimeout(r, 2000))]);
   }
 }

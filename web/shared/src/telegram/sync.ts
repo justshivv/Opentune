@@ -1,4 +1,4 @@
-import type { TelegramSyncOutcome, TelegramSyncProgress } from '@opentune/shared/bridge';
+import type { TelegramSyncOutcome, TelegramSyncProgress } from '../bridge/protocol.ts';
 import { extensionOf, judgeMedia } from './formats.ts';
 import { NO_MARK, isScanned, type ScanMark, type TelegramStore, type TgSource, type TgTrack } from './store.ts';
 import type { TelegramClient, TgFilter, TgMessage, TgUpdate } from './types.ts';

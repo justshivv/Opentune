@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BadTelegramRequest, isTelegramMethod, TELEGRAM_METHODS, validateTelegramParams } from './validate.ts';
+import { BadTelegramRequest, isTelegramMethod, TELEGRAM_METHODS, validateTelegramParams } from '@opentune/shared/telegram/validate';
 
 const ok = (method: string, params: unknown) => assert.doesNotThrow(() => validateTelegramParams(method, params), `${method} ${JSON.stringify(params)}`);
 const bad = (method: string, params: unknown) => assert.throws(() => validateTelegramParams(method, params), BadTelegramRequest, `${method} ${JSON.stringify(params)}`);

@@ -12,6 +12,7 @@ import {
   type TgStorageRequest,
   type TgUpdate,
 } from './types.ts';
+import { fromBase64, toBase64 } from './bytes.ts';
 
 /**
  * TDLib's JSON interface, as far as the read-only Telegram client goes (the phone app's
@@ -21,12 +22,13 @@ import {
  *
  * TDLib writes 64-bit integers as strings and 53-bit ones as numbers, and bytes as base64.
  * tdl (the Node binding) renames "@type" to "_" in what it hands back; both are read here.
+ * Shared by the desktop app (TDLib through tdl) and the web player (TDLib as WebAssembly, tdweb).
  */
 
 export type TdObject = Record<string, unknown>;
 
 /**
- * Every TDLib method the desktop app may call: signing in, reading chats and messages,
+ * Every TDLib method NepTune may call, in the desktop app and the web player alike: signing in, reading chats and messages,
  * fetching and deleting the files it fetched, and keeping the listener offline. Nothing
  * that sends, edits, forwards, views, reads, joins, leaves or reacts is here, and the
  * transport refuses any request whose method isn't (assertReadOnly).
@@ -93,7 +95,7 @@ export const request = (type: string, fields: TdObject = {}): TdObject => ({ '@t
 const typed = (type: string): TdObject => ({ '@type': type });
 
 /** Bytes as TDLib's JSON takes them. */
-export const base64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64');
+export const base64 = (bytes: Uint8Array): string => toBase64(bytes);
 
 export const td = {
   setParameters: (p: TgParameters) =>
@@ -186,7 +188,7 @@ export function errorOf(o: TdObject): TgError | null {
 }
 
 export function bytesOf(o: TdObject): Uint8Array {
-  return new Uint8Array(Buffer.from(str(o, 'data'), 'base64'));
+  return fromBase64(str(o, 'data'));
 }
 
 export function auth(o: TdObject): TgAuth {

@@ -60,7 +60,10 @@ function Glyph({ Icon, color, ink }: { Icon: ComponentType<{ size?: number }>; c
   );
 }
 
-/** Telegram, in the desktop app with TDLib for this system: music from the listener's own chats. */
+/**
+ * Telegram: music from the listener's own chats, in the desktop app with TDLib for this system or
+ * in a web player deployed with its TDLib build. Showing the row loads nothing but the state.
+ */
 function TelegramRow() {
   const has = useHasTelegram();
   const info = useTelegram();
@@ -344,7 +347,7 @@ export default function SettingsPage() {
               </div>
               {/* The desktop app has no extension. */}
               <LinkRow to="/settings/discord" icon={<Glyph Icon={SiDiscord} color="#5865f2" />} title="Discord" value={discordText} />
-              {isDesktop && <TelegramRow />}
+              <TelegramRow />
               {!isDesktop && (
                 <LinkRow
                   to="/extension"

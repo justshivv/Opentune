@@ -1,6 +1,5 @@
 import type { TelegramChat, TelegramChatKind, TelegramInfo, TelegramSource } from '@opentune/shared/bridge';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { Navigate } from 'react-router';
 import { renderSVG } from 'uqr';
 import { PageHeader } from '@/components/PageHeader';
 import { PrefetchLink } from '@/components/PrefetchLink';
@@ -19,12 +18,13 @@ import { PlainSkeleton } from '@/skeletons/PageSkeletons';
 import { settingsUi } from './settingsStyles';
 
 /**
- * Telegram in the desktop app's Settings (TelegramScreen on the phone): the listener's own API ID
- * and hash, signing in with a QR code or by phone, the chats music is read from, and the cache.
- * NepTune only reads: it never sends, marks anything read, or shows you online.
+ * Telegram in Settings (TelegramScreen on the phone), in the desktop app and in the browser: the
+ * listener's own API ID and hash, signing in with a QR code or by phone, the chats music is read
+ * from, and the cache. NepTune only reads: it never sends, marks anything read, or shows you
+ * online. In the browser, Telegram's library (TDLib) is downloaded only once the keys are in.
  */
 
-/** As the main process checks them (web/desktop/src/main/telegram/auth.ts validId, validHash). */
+/** As the service checks them (@opentune/shared/telegram/auth validId, validHash). */
 const validId = (text: string) => /^\d{1,10}$/.test(text.trim()) && Number(text.trim()) > 0 && Number(text.trim()) <= 2_147_483_647;
 const validHash = (text: string) => /^[0-9a-f]{32}$/i.test(text.trim());
 
@@ -40,15 +40,19 @@ const KIND: Record<TelegramChatKind, string> = { saved: 'Saved Messages', privat
 
 const button = settingsUi.inlineButton;
 const quietText = 'type-callout text-secondary';
+/** Where things are kept, in this app's words. */
+const HERE = isDesktop ? 'this computer' : 'this browser';
 
 export default function TelegramSettingsPage() {
   const has = useHasTelegram();
-  const info = useTelegram();
-  if (!isDesktop) return <Navigate to="/settings" replace />;
+  // Opening Telegram's settings starts it in the browser, if it was set up here.
+  const info = useTelegram({ start: true });
   return (
     <div className={settingsUi.centered}>
       <PageHeader title="Telegram" back={{ to: '/settings', label: 'Settings' }} />
-      <div className={settingsUi.body}>{!has ? <p className={settingsUi.footer}>This version of NepTune doesn’t include Telegram.</p> : !info ? <PlainSkeleton /> : <Body info={info} />}</div>
+      <div className={settingsUi.body}>
+        {has === null ? <PlainSkeleton /> : !has ? <p className={settingsUi.footer}>This version of NepTune doesn’t include Telegram.</p> : !info ? <PlainSkeleton /> : <Body info={info} />}
+      </div>
     </div>
   );
 }
@@ -87,13 +91,19 @@ function SignIn({ info }: { info: TelegramInfo }) {
         </section>
       );
     case 'keys':
-      return <KeysForm busy={busy} />;
+      return <KeysForm busy={busy} download={info.download ?? null} />;
     case 'starting':
     case 'signing-out':
       return (
         <section className={settingsUi.group}>
           <div className={settingsUi.row}>
-            <span>{state.step === 'starting' ? 'Connecting to Telegram…' : 'Signing out…'}</span>
+            <span>
+              {state.step === 'signing-out'
+                ? 'Signing out…'
+                : info.download?.loading
+                  ? `Downloading Telegram’s library${info.download.bytes ? ` (${sizeText(info.download.bytes)})` : ''}…`
+                  : 'Connecting to Telegram…'}
+            </span>
           </div>
         </section>
       );
@@ -182,7 +192,7 @@ function SignIn({ info }: { info: TelegramInfo }) {
   }
 }
 
-function KeysForm({ busy }: { busy: boolean }) {
+function KeysForm({ busy, download }: { busy: boolean; download: TelegramInfo['download'] }) {
   const act = useTelegramAction();
   const [apiId, setApiId] = useState('');
   const [apiHash, setApiHash] = useState('');
@@ -233,8 +243,8 @@ function KeysForm({ busy }: { busy: boolean }) {
           <a className={settingsUi.inlineLink} href="https://my.telegram.org/apps" target="_blank" rel="noreferrer">
             Open my.telegram.org
           </a>
-          <button type="submit" className={button} disabled={!valid || busy}>
-            Continue
+          <button type="submit" className={button} disabled={!valid || busy || act.isPending}>
+            {download?.loading ? 'Downloading…' : 'Continue'}
           </button>
         </div>
       </form>
@@ -243,9 +253,17 @@ function KeysForm({ busy }: { busy: boolean }) {
         <li>Open API development tools and create an app. Any name works.</li>
         <li>Copy its api_id and api_hash here.</li>
       </ol>
+      {download && (
+        <p className={settingsUi.footer}>
+          Telegram runs right here in your browser, with Telegram’s own library (TDLib). Continuing downloads it once
+          {download.bytes ? `, about ${sizeText(download.bytes)}` : ''}; your browser keeps it for next time.
+        </p>
+      )}
       <p className={settingsUi.footer}>
-        The keys are yours and stay on this computer, sealed by its keyring. NepTune only reads your chats: it never sends anything, never marks
-        anything read, and never shows you online.
+        {isDesktop
+          ? 'The keys are yours and stay on this computer, sealed by its keyring.'
+          : 'The keys are yours and stay in this browser, encrypted with a key your browser keeps and won’t let out.'}{' '}
+        NepTune only reads your chats: it never sends anything, never marks anything read, and never shows you online.
       </p>
     </>
   );
@@ -560,7 +578,7 @@ function CacheSection({ info }: { info: TelegramInfo }) {
         <div className={settingsUi.row}>
           <span className={settingsUi.rowText}>
             <span>Clear cache now</span>
-            <span className={settingsUi.rowDetail}>{size.data?.bytes != null ? `${sizeText(size.data.bytes)} on this computer` : 'Checking…'}</span>
+            <span className={settingsUi.rowDetail}>{size.data?.bytes != null ? `${sizeText(size.data.bytes)} in ${HERE}` : 'Checking…'}</span>
           </span>
           <button className={button} onClick={() => clear.mutate()} disabled={clear.isPending}>
             Clear
@@ -621,7 +639,7 @@ function KeysSection({ info }: { info: TelegramInfo }) {
           <span className={settingsUi.rowText}>
             <span>Forget keys</span>
             <span className={settingsUi.rowDetail}>
-              {signedIn ? 'Signs out, then removes your api_id, api_hash, songs and downloads from this computer.' : 'Removes your api_id, api_hash, songs and downloads from this computer.'}
+              {signedIn ? `Signs out, then removes your api_id, api_hash, songs and downloads from ${HERE}.` : `Removes your api_id, api_hash, songs and downloads from ${HERE}.`}
             </span>
           </span>
           {sure ? (

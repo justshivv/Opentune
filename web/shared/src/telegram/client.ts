@@ -17,8 +17,9 @@ import {
 } from './types.ts';
 
 /**
- * One TDLib client as the desktop app reaches it: tdl's client in the app (native.ts), a fake
- * in tests. Requests go with "@type"; answers may come back with tdl's "_" in its place.
+ * One TDLib client: tdl's in the desktop app (web/desktop/src/main/telegram/native.ts), tdweb's
+ * WebAssembly build in the web player (web/app/src/telegram/browser/tdweb.ts), a fake in tests.
+ * Requests go with "@type"; answers may come back with tdl's "_" in its place.
  */
 export interface TdTransport {
   /** Sends [request] and answers TDLib's reply; an error reply rejects (tdl's TDLibError, or a TgError). */
@@ -53,7 +54,8 @@ export class TdlTelegramClient implements TelegramClient {
     });
   }
 
-  private async call(request: TdObject): Promise<TdObject> {
+  /** Every request goes through here: refused unless read-only, an error answer thrown as a TgError. */
+  protected async call(request: TdObject): Promise<TdObject> {
     assertReadOnly(request);
     let answer: TdObject;
     try {

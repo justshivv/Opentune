@@ -1,4 +1,4 @@
-import type { TdObject } from './tdjson.ts';
+import type { TdObject } from '@opentune/shared/telegram/tdjson';
 
 /**
  * TDLib objects as tdl hands them back ("_" for "@type", int64s as strings), for the tests.

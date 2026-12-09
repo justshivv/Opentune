@@ -25,7 +25,7 @@ import type { SpotifySession } from './spotify.ts';
 import type { Updater } from './updates.ts';
 import type { JsonStore } from './store.ts';
 import type { Telegram } from './telegram/telegram.ts';
-import { isTelegramMethod, validateTelegramParams } from './telegram/validate.ts';
+import { isTelegramMethod, validateTelegramParams } from '@opentune/shared/telegram/validate';
 import type { Vault } from './vault.ts';
 import type { YouTubeSession } from './youtube.ts';
 
@@ -234,63 +234,7 @@ export class DesktopBridge {
   private async telegram(method: string, params: Record<string, unknown>): Promise<unknown> {
     const tg = this.deps.telegram;
     if (!tg) throw coded('unsupported', 'Telegram isn’t available in this build.');
-    const session = tg.session;
-    switch (method) {
-      case 'telegram.state':
-        return tg.info();
-      case 'telegram.connect':
-        await session.connect(params.apiId as string, params.apiHash as string);
-        return tg.info();
-      case 'telegram.submitPhone':
-        session.submitPhone(params.phone as string);
-        return tg.info();
-      case 'telegram.submitCode':
-        session.submitCode(params.code as string);
-        return tg.info();
-      case 'telegram.submitPassword':
-        session.submitPassword(params.password as string);
-        return tg.info();
-      case 'telegram.resendCode':
-        session.resendCode();
-        return tg.info();
-      case 'telegram.useQr':
-        session.useQr();
-        return tg.info();
-      case 'telegram.usePhone':
-        session.usePhone();
-        return tg.info();
-      case 'telegram.dismissProblem':
-        session.dismissProblem();
-        return tg.info();
-      case 'telegram.signOut':
-        session.signOut(false);
-        return tg.info();
-      case 'telegram.forgetKeys':
-        session.signOut(true);
-        return tg.info();
-      case 'telegram.chats':
-        return tg.chats();
-      case 'telegram.setSources':
-        tg.setSources(params.chatIds as number[]);
-        return tg.info();
-      case 'telegram.sync':
-        void tg.syncNow(params.full === true);
-        return tg.info();
-      case 'telegram.library':
-        return tg.library();
-      case 'telegram.setCache':
-        tg.setCache({ limitMb: params.limitMb as number, clearAfterDays: params.clearAfterDays as number });
-        return tg.info();
-      case 'telegram.cacheSize':
-        return { bytes: await tg.cacheSize() };
-      case 'telegram.clearCache':
-        return { bytes: await tg.clearCache() };
-      case 'telegram.queue':
-        tg.onQueue(params.ids as string[], params.playing as string | null, params.next as string | null);
-        return {};
-      default:
-        throw coded('unsupported', `${method} isn't available in the desktop app.`);
-    }
+    return tg.call(method, params);
   }
 
   private setPhone(state: PhoneSignInState): PhoneSignInState {

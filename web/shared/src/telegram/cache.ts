@@ -1,4 +1,4 @@
-import type { TelegramCacheSettings } from '@opentune/shared/bridge';
+import type { TelegramCacheSettings } from '../bridge/protocol.ts';
 import type { TelegramStore } from './store.ts';
 import type { TelegramClient, TgStorageRequest } from './types.ts';
 
@@ -57,13 +57,27 @@ export function storageRequest(settings: TelegramCacheSettings, excludeChats: It
 }
 
 /**
+ * What keeps fetched files within the listener's limits: TelegramCache below (TDLib's own
+ * optimizeStorage, in the desktop app), or the web player's, over tdweb's IndexedDB file store
+ * (web/app/src/telegram/browser/fileCache.ts), where TDLib can't see its files.
+ */
+export interface TelegramCacheLike {
+  size(): Promise<number>;
+  overLimit(settings?: TelegramCacheSettings): Promise<boolean>;
+  /** One run within the limits set; answers the size kept, or null when there are no limits or it couldn't run. */
+  enforce(settings?: TelegramCacheSettings): Promise<number | null>;
+  /** Deletes every fetched file not in use; answers the size kept. */
+  clearNow(): Promise<number>;
+}
+
+/**
  * Keeps what TDLib fetched for streaming within the listener's limits, with TDLib's own storage
  * management (optimizeStorage), as the phone does: songs not played for the days chosen go,
  * then the least recently used until the total fits the size chosen. It runs at sign-in, every
  * few hours, and when the queue changes while the total is over the limit. Chats holding a
  * song open or queued are left out of a run; files newer than an hour are left too.
  */
-export class TelegramCache {
+export class TelegramCache implements TelegramCacheLike {
   private readonly client: TelegramClient;
   private readonly store: TelegramStore;
   private readonly inUse: InUse;

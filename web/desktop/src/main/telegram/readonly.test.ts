@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { TdlTelegramClient, type TdTransport } from './client.ts';
+import { TdlTelegramClient, type TdTransport } from '@opentune/shared/telegram/client';
 import { tdFile } from './fixtures.test-util.ts';
-import { assertReadOnly, EXECUTE_METHODS, ForbiddenTdlibCall, READ_ONLY_METHODS, td, typeOf, type TdObject } from './tdjson.ts';
+import { assertReadOnly, EXECUTE_METHODS, ForbiddenTdlibCall, READ_ONLY_METHODS, td, typeOf, type TdObject } from '@opentune/shared/telegram/tdjson';
 
 /**
  * The Telegram client is read-only, as on the phone: it never sends, edits, forwards or deletes
@@ -191,12 +191,31 @@ test('telegram read-only: a request outside the list never reaches TDLib', async
   assert.equal(transport.sent.length, 0);
 });
 
+/** Every Telegram source: the desktop app's, the shared modules, and the web player's (TDLib in the browser). */
+function telegramSources(): string[] {
+  const web = join(import.meta.dirname, '..', '..', '..', '..');
+  const dirs = [import.meta.dirname, join(web, 'shared', 'src', 'telegram'), join(web, 'app', 'src', 'telegram')];
+  const files: string[] = [];
+  for (const dir of dirs) {
+    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !/\.tsx?$/.test(entry.name) || entry.name.includes('.test')) continue;
+      files.push(join(entry.parentPath, entry.name));
+    }
+  }
+  return files;
+}
+
+test('telegram read-only: the scan below reaches the shared modules and the web player', () => {
+  const files = telegramSources().map((f) => f.replaceAll('\\', '/'));
+  assert.ok(files.some((f) => f.endsWith('/shared/src/telegram/tdjson.ts')));
+  assert.ok(files.some((f) => f.endsWith('/shared/src/telegram/client.ts')));
+  assert.ok(files.some((f) => f.includes('/app/src/telegram/browser/')));
+});
+
 test('telegram read-only: no TDLib method outside the list is named anywhere in the Telegram code', () => {
-  const dir = import.meta.dirname;
   const named = new Set<string>();
-  for (const name of readdirSync(dir)) {
-    if (!name.endsWith('.ts') || name.includes('.test')) continue;
-    const source = readFileSync(join(dir, name), 'utf8');
+  for (const file of telegramSources()) {
+    const source = readFileSync(file, 'utf8');
     // request('method', …) and { '@type': 'method' } / { _: 'method' } with a lower-case (method) name.
     for (const m of source.matchAll(/request\('([a-zA-Z]+)'/g)) named.add(m[1]!);
     for (const m of source.matchAll(/(?:'@type'|\b_):\s*'([a-z][a-zA-Z]+)'/g)) named.add(m[1]!);
