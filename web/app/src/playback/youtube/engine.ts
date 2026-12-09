@@ -4,6 +4,7 @@ import { SabrStreamingAdapter } from 'googlevideo/sabr-streaming-adapter';
 import { buildSabrFormat } from 'googlevideo/utils';
 import shaka from 'shaka-player/dist/shaka-player.compiled';
 import { Constants, Utils, YT, type Innertube } from 'youtubei.js/web';
+import { isTelegramSong, telegramMedia } from '@/desktop/telegramMedia';
 import { timed, trackLog } from '../trackLog';
 import { botguard } from './botguard';
 import { ytAuthSnapshot } from '@/extension/useYtAuth';
@@ -32,7 +33,7 @@ export interface LoadedTrack {
   durationSec: number;
   /** Largest first. */
   thumbnails: { url: string; width: number; height: number }[];
-  client: PlayerClientName | 'ADDON' | 'JIOSAAVN';
+  client: PlayerClientName | 'ADDON' | 'JIOSAAVN' | 'TELEGRAM';
   /** The audio format actually selected, e.g. "251 opus 140kbps". */
   format: string;
   loudnessDb: number | null;
@@ -84,6 +85,8 @@ export class YouTubeEngine {
   private direct: ResolvedPlayer | null = null;
   private preferredCodecs: string[];
   private addonTrack: LoadedTrack | null = null;
+  /** The playing song from the listener's Telegram chats, when it is one (desktop only). */
+  private telegramTrack: LoadedTrack | null = null;
 
   /** Raised when a track can't be played at all, after every fallback. */
   onFatal: (videoId: string, message: string, permanent: boolean) => void = () => {};
@@ -159,10 +162,12 @@ export class YouTubeEngine {
     const generation = ++this.generation;
     this.loading = true;
     this.addonTrack = null;
+    this.telegramTrack = null;
     const started = performance.now();
     trackLog.i(`loading at ${startSec.toFixed(1)}s`, videoId);
     try {
       const player = await this.ensurePlayer();
+      if (isTelegramSong(videoId)) return await this.loadTelegram(player, videoId, startSec, autoplay, generation, hint, started);
       this.yt ??= await timed('InnerTube session', videoId, getInnertube);
       void botguard.init().catch((error: unknown) => trackLog.w(`BotGuard init failed: ${String(error)}`, videoId));
 
@@ -211,6 +216,48 @@ export class YouTubeEngine {
     } finally {
       if (generation === this.generation) this.loading = false;
     }
+  }
+
+  /**
+   * A song from the listener's Telegram chats (the desktop app): one file the main process serves
+   * over neptune-tg:, Range requests and all, while TDLib downloads it. Played as a single file,
+   * the way an add-on's FLAC is, so seeking, the queue and Now Playing work as for any song.
+   */
+  private async loadTelegram(
+    player: shaka.Player,
+    videoId: string,
+    startSec: number,
+    autoplay: boolean,
+    generation: number,
+    hint: { title: string; artist: string; album?: string | null } | undefined,
+    started: number,
+  ): Promise<LoadedTrack> {
+    const media = telegramMedia(videoId);
+    await player.unload(); this.checkCurrent(generation);
+    this.adapter?.dispose(); this.adapter = null; this.direct = null; this.current = null;
+    this.audio.crossOrigin = 'anonymous';
+    await player.load(media.url, startSec, media.mime); this.checkCurrent(generation);
+    if (autoplay) {
+      await this.audio.play().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'NotAllowedError') trackLog.w('autoplay was blocked by the browser; waiting for a tap', videoId);
+        else throw error;
+      });
+    }
+    await this.firstAudio(generation); this.checkCurrent(generation);
+    const track: LoadedTrack = {
+      videoId,
+      title: hint?.title ?? '',
+      author: hint?.artist ?? '',
+      durationSec: Number.isFinite(this.audio.duration) ? Math.round(this.audio.duration) : 0,
+      thumbnails: [],
+      client: 'TELEGRAM',
+      format: media.format,
+      // Played as it was posted, as on the phone.
+      loudnessDb: null,
+    };
+    this.telegramTrack = track;
+    trackLog.i(`playing from Telegram, ${media.format}, first audio after ${Math.round(performance.now() - started)}ms`, videoId);
+    return track;
   }
 
   /**
@@ -529,6 +576,14 @@ export class YouTubeEngine {
    * server's pacing or a transient failure, which the failure callback retries.
    */
   private onShakaError(error: shaka.util.Error) {
+    // A Telegram file has nowhere else to come from: say so and stop.
+    if (this.telegramTrack && !this.loading && error.severity === shaka.util.Error.Severity.CRITICAL) {
+      const track = this.telegramTrack; this.telegramTrack = null;
+      trackLog.w(`Telegram file failed: ${describe(error)}`, track.videoId);
+      void this.stop();
+      this.onFatal(track.videoId, 'This file from Telegram couldn’t be played', false);
+      return;
+    }
     if (this.addonTrack && !this.loading && error.severity === shaka.util.Error.Severity.CRITICAL) {
       const track = this.addonTrack; this.addonTrack = null;
       void this.load(track.videoId, { startSec: this.audio.currentTime, autoplay: !this.audio.paused, tryAddons: false })
@@ -560,6 +615,7 @@ export class YouTubeEngine {
   async stop(): Promise<void> {
     this.generation++;
     this.addonTrack = null;
+    this.telegramTrack = null;
     this.current = null;
     this.direct = null;
     await this.player?.unload();

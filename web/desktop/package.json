@@ -18,6 +18,10 @@
     "dist": "node scripts/build.mjs && electron-builder --publish never",
     "dist:dir": "node scripts/build.mjs && electron-builder --dir --publish never"
   },
+  "dependencies": {
+    "prebuilt-tdlib": "0.1008070.0",
+    "tdl": "8.1.0"
+  },
   "devDependencies": {
     "@opentune/shared": "workspace:*",
     "@types/node": "^22.0.0",
@@ -41,6 +45,11 @@
       "!**/*.map"
     ],
     "asar": true,
+    "asarUnpack": [
+      "node_modules/tdl/prebuilds/**",
+      "node_modules/@prebuilt-tdlib/*/*.{so,dylib,dll}"
+    ],
+    "npmRebuild": false,
     "electronLanguages": [
       "en-US"
     ],

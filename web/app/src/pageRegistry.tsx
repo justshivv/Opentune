@@ -41,6 +41,11 @@ export const pages: PageRoute[] = [
   { path: '/settings/discord', load: () => import('@/pages/DiscordSettingsPage'), skeleton: <PlainSkeleton /> },
   { path: '/settings/listen-together', load: () => import('@/pages/ListenTogetherPage'), skeleton: <PlainSkeleton /> },
   { path: '/settings/devices', load: () => import('@/pages/ConnectSettingsPage'), skeleton: <PlainSkeleton /> },
+  // The desktop app only: each page sends the plain web player elsewhere.
+  { path: '/settings/telegram', load: () => import('@/pages/TelegramSettingsPage'), skeleton: <PlainSkeleton /> },
+  { path: '/telegram', load: () => import('@/pages/TelegramPage'), skeleton: <PlainSkeleton /> },
+  { path: '/telegram/:section', load: () => import('@/pages/TelegramPage'), skeleton: <PlainSkeleton /> },
+  { path: '/telegram/:section/:id', load: () => import('@/pages/TelegramPage'), skeleton: <PlainSkeleton /> },
   { path: '/invite/:code', load: () => import('@/pages/ListenTogetherPage'), skeleton: <PlainSkeleton /> },
   { path: '/extension', load: () => import('@/pages/ExtensionPage'), skeleton: <PlainSkeleton /> },
   { path: '/debug', load: () => import('@/pages/DebugPage'), skeleton: <PlainSkeleton /> },

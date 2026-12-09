@@ -14,6 +14,8 @@ import { JsonStore } from './store.ts';
  * Discord heads the card with the registered name of the application whose id the handshake
  * gives, so it has to be NepTune's own: the build's (DISCORD_APP_ID) or one pasted in
  * Settings. With neither, nothing is shown rather than a card carrying another app's name.
+ * The card also names itself NepTune (or the name chosen in Settings), which a Discord that
+ * takes an activity's own name shows instead of the registered one.
  */
 
 declare const __DISCORD_APP_ID__: string;
@@ -24,6 +26,9 @@ const OP_FRAME = 1;
 const OP_CLOSE = 2;
 const RETRY_MS = 15_000;
 const SITE = 'https://justshivv.github.io/Opentune/';
+const APP_NAME = 'NepTune';
+/** The app's mark, as the phone's card carries it. */
+export const LOGO_URL = 'https://raw.githubusercontent.com/justshivv/Opentune/main/site/icon-512.png';
 
 export const BUILD_APP_ID: string = typeof __DISCORD_APP_ID__ === 'string' && APP_ID.test(__DISCORD_APP_ID__) ? __DISCORD_APP_ID__ : '';
 
@@ -58,8 +63,7 @@ const label = (text: string, fallback: string) => line(!text.trim() || isLink(te
 
 /**
  * The activity for [track] with the page's [options], as the extension builds it (lib/discord.ts,
- * buildPresence), less what the local connection can't carry: the card's name is the Discord
- * application's own.
+ * buildPresence). The name goes with the type: a Discord old enough to refuse one refuses both.
  */
 export function activityOf(track: DiscordNowPlaying, options: DiscordPresenceOptions, withType: boolean, now = Date.now()): Record<string, unknown> {
   const rate = track.playbackRate > 0 ? track.playbackRate : 1;
@@ -76,12 +80,18 @@ export function activityOf(track: DiscordNowPlaying, options: DiscordPresenceOpt
     buttons.push({ label: label(resolve(text, track), 'Visit NepTune'), url: isLink(text) && text.length <= 512 ? text : SITE });
   }
   const image = cover(track.artworkUrl);
+  const name = line(options.activityName.trim() || APP_NAME);
   return {
-    ...(withType && { type: TYPES[options.activityType] ?? 2, status_display_type: options.useDetails ? 2 : 0 }),
+    ...(withType && { name, type: TYPES[options.activityType] ?? 2, status_display_type: options.useDetails ? 2 : 0 }),
     details: line(rate !== 1 ? `${track.title} [${rate.toFixed(2)}x]` : track.title),
     state: line(track.artist || 'Unknown artist'),
     timestamps,
-    assets: { ...(image && { large_image: image }), large_text: line(track.album ?? track.title) },
+    // The cover, with the app's mark on its corner; with no cover, the mark alone.
+    assets: {
+      large_image: image ?? LOGO_URL,
+      large_text: line(track.album ?? track.title),
+      ...(image && { small_image: LOGO_URL, small_text: name }),
+    },
     ...(buttons.length && { buttons }),
   };
 }

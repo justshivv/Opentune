@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { chmod, copyFile, rename, rm } from 'node:fs/promises';
+import { release, type as osType } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   app,
@@ -26,6 +27,10 @@ import { buildKeys, LastFm, NO_LASTFM, type LastFmFile } from './lastfm.ts';
 import { chromeAgent, useSystemProxy } from './proxy.ts';
 import { SpotifySession } from './spotify.ts';
 import { JsonStore } from './store.ts';
+import { TdlTelegramClient } from './telegram/client.ts';
+import { tdlibHost, tdlibProblem } from './telegram/native.ts';
+import { STREAM_SCHEME } from './telegram/stream.ts';
+import { Telegram } from './telegram/telegram.ts';
 import { builtInKey, Updater, type InstallKind } from './updates.ts';
 import { Vault } from './vault.ts';
 import { YouTubeSession } from './youtube.ts';
@@ -39,6 +44,8 @@ import { YouTubeSession } from './youtube.ts';
 
 protocol.registerSchemesAsPrivileged([
   { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, codeCache: true } },
+  // Telegram songs and covers (telegram/stream.ts): streamed, so seeking sends Range requests.
+  { scheme: STREAM_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 
 app.setName('NepTune');
@@ -114,6 +121,31 @@ if (!app.requestSingleInstanceLock()) {
     void lastfm.flush();
     const spotify = new SpotifySession(vault, join(data, 'spotify.json'), session.getUserAgent(), (data) => broadcast({ event: 'spotify.authState', data }));
 
+    // Telegram: TDLib's database and files, the library and the covers under userData/telegram;
+    // the API keys and the database key in the vault, sealed by the system's keyring.
+    const tdlibMissing = tdlibProblem();
+    const telegram = new Telegram({
+      root: join(data, 'telegram'),
+      safe: { get: (name) => vault.get(name), set: (name, value) => vault.set(name, value), mode: () => vault.state.mode },
+      create: tdlibMissing
+        ? null
+        : () => {
+            const transport = tdlibHost.create();
+            return { client: new TdlTelegramClient(transport), closed: transport.closed };
+          },
+      unavailableReason: tdlibMissing ?? undefined,
+      device: {
+        model: process.platform === 'darwin' ? 'Mac' : process.platform === 'win32' ? 'Windows PC' : 'Linux PC',
+        system: `${osType()} ${release()}`,
+        appVersion: `NepTune ${app.getVersion()}`,
+        language: app.getLocale().split('-')[0] || 'en',
+      },
+      origin: APP_ORIGIN,
+      broadcast: (data) => broadcast({ event: 'telegram.state', data }),
+    });
+    session.protocol.handle(STREAM_SCHEME, (request) => telegram.handle(request));
+    telegram.start();
+
     const updater = new Updater({
       version: app.getVersion(),
       host: { platform: process.platform, arch: process.arch, appImage: process.env.APPIMAGE, execPath: process.execPath },
@@ -137,6 +169,7 @@ if (!app.requestSingleInstanceLock()) {
       spotify,
       lastfm,
       updater,
+      telegram,
       spotifySignIn: () => spotify.signIn(window),
       broadcast,
       async askHosts(origins) {
@@ -172,6 +205,7 @@ if (!app.requestSingleInstanceLock()) {
       quitting = true;
       updater.stop();
       void discord.shutdown();
+      void telegram.shutdown();
     });
   }
 

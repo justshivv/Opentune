@@ -23,7 +23,10 @@ const withApp = !process.argv.includes('--no-app');
 const updateKeyFile = resolve(web, '..', 'keys', 'desktop-update-ed25519.pem');
 const updateKey = existsSync(updateKeyFile) ? readFileSync(updateKeyFile, 'utf8').trim() : '';
 
-const external = ['electron', ...builtinModules, ...builtinModules.map((m) => `node:${m}`)];
+// Telegram's native client stays out of the bundle: tdl loads its addon and prebuilt-tdlib
+// finds libtdjson relative to their own folders in node_modules (shipped unpacked, see
+// package.json build.asarUnpack).
+const external = ['electron', 'tdl', 'prebuilt-tdlib', ...builtinModules, ...builtinModules.map((m) => `node:${m}`)];
 
 async function bundle(entry, outDir) {
   rmSync(resolve(root, outDir), { recursive: true, force: true });

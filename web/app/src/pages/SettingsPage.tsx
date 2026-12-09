@@ -3,7 +3,7 @@ import { socialLinks } from '@/config/protocol';
 import { Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { lazyRecovering } from '@/lib/staleBuild';
 import { MdOutlineExtension } from 'react-icons/md';
-import { SiApplemusic, SiDiscord, SiGithub, SiLastdotfm, SiSpotify, SiYoutubemusic } from 'react-icons/si';
+import { SiApplemusic, SiDiscord, SiGithub, SiLastdotfm, SiSpotify, SiTelegram, SiYoutubemusic } from 'react-icons/si';
 import { PageHeader } from '@/components/PageHeader';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { LogoMark } from '@/components/icons/LogoMark';
@@ -13,6 +13,7 @@ import { DesktopCard } from '@/desktop/DesktopCard';
 import { isDesktop } from '@/desktop/desktop';
 import { useLastFm } from '@/desktop/lastfm';
 import { LastFmDetails, lastFmFooter, LastFmIntegration } from '@/desktop/LastFmSettings';
+import { telegramText, useHasTelegram, useTelegram } from '@/desktop/telegram';
 import { DesktopUpdateSection } from '@/desktop/UpdateSettings';
 import { useRemoteConfig } from '@/config/remote';
 import { useAddons } from '@/addons/client';
@@ -57,6 +58,14 @@ function Glyph({ Icon, color, ink }: { Icon: ComponentType<{ size?: number }>; c
       <Icon size={15} />
     </span>
   );
+}
+
+/** Telegram, in the desktop app with TDLib for this system: music from the listener's own chats. */
+function TelegramRow() {
+  const has = useHasTelegram();
+  const info = useTelegram();
+  if (!has) return null;
+  return <LinkRow to="/settings/telegram" icon={<Glyph Icon={SiTelegram} color="#2aabee" />} title="Telegram" value={telegramText(info)} />;
 }
 
 /** A row that opens a page of its own. */
@@ -335,6 +344,7 @@ export default function SettingsPage() {
               </div>
               {/* The desktop app has no extension. */}
               <LinkRow to="/settings/discord" icon={<Glyph Icon={SiDiscord} color="#5865f2" />} title="Discord" value={discordText} />
+              {isDesktop && <TelegramRow />}
               {!isDesktop && (
                 <LinkRow
                   to="/extension"

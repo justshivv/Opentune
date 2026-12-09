@@ -40,6 +40,19 @@ describe('messages, as the phone writes them', () => {
     expect(encode({ type: 'ack', from: 'a', seq: 1, at: 2, to: 'b', id: 'c' })).toBe('{"type":"ack","from":"a","seq":1,"at":2,"to":"b","id":"c"}');
   });
 
+  it('reads settings offered to a device', async () => {
+    const text = '{"type":"settings","from":"a","seq":1,"at":2,"to":"b","id":"c","name":"Pixel 8","settings":{"theme":{"mode":"DARK"}}}';
+    expect(decode(text)).toEqual({ type: 'settings', from: 'a', seq: 1, at: 2, to: 'b', id: 'c', name: 'Pixel 8', settings: { theme: { mode: 'DARK' } } });
+    expect(decode('{"type":"settings","from":"a","to":"b","id":"c","settings":{}}')).toBeNull();
+    // A whole settings document goes sealed as it is, well under a relay's limit.
+    const group = await ConnectGroup.generate();
+    const settings = { theme: { mode: 'DARK', seedColor: -1754827 }, playback: Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`switch${i}`, true])) };
+    const msg: ConnectMsg = { type: 'settings', from: 'a', seq: 1, at: 2, to: 'b', id: 'c', name: 'Pixel 8', settings };
+    const sealed = await fit(msg, group);
+    expect(sealed.length).toBeLessThan(MAX_SEALED);
+    expect(decode((await group.open(sealed))!)).toEqual(msg);
+  });
+
   it('cuts a long queue to fit', async () => {
     const group = await ConnectGroup.generate();
     const long: CTrack = { id: 'dQw4w9WgXcQ', title: 'x'.repeat(300), artist: 'y'.repeat(300) };
@@ -415,6 +428,39 @@ describe('sessions', () => {
     await eventually('a paused', () => !a!.s.playing);
     await eventually('both show b', () => a!.view?.activeId === 'b' && b!.view?.activeId === 'b');
     a!.session.stop(); b!.session.stop();
+  });
+
+  it('passes on settings offered to it, once, and answers them', async () => {
+    const group = await ConnectGroup.generate();
+    const transport = bus();
+    const heard: ConnectMsg[] = [];
+    const listener = transport({ kinds: [], '#t': [], since: 0 }, (e) => void group.open(e.content).then((p) => p && heard.push(decode(p)!)), () => {});
+    listener.start();
+    const { player } = fakePlayer();
+    let view: ConnectView | null = null;
+    const b = new ConnectSession(group, 'b', 'Chrome', 'web', player, (v) => { view = v; }, () => {}, fast, transport);
+    b.start();
+    await eventually('connected', () => (view?.relays ?? 0) > 0);
+    const offers: [string, string][] = [];
+    const offer = (seq: number, to = 'b', settings: object = { theme: {} }, name?: string): ConnectMsg => ({ type: 'settings', from: 'a', seq, at: 0, to, id: `s${seq}`, settings, ...(name ? { name } : {}) });
+    // No one here to ask: answered at once.
+    b.handle(offer(1, 'b', { theme: {} }, 'Pixel 8'));
+    b.handle(offer(1, 'b', { theme: {} }, 'Pixel 8'));
+    b.handle(offer(2, 'c'));
+    b.onSettings = (m, name) => offers.push([m.id, name]);
+    b.handle(offer(3, 'b', { theme: {} }, '  Pixel 8  '));
+    b.handle(offer(3, 'b', { theme: {} }, 'Pixel 8'));
+    b.handle(offer(4));
+    // Not a settings document.
+    b.handle(offer(5, 'b', [] as unknown as object));
+    expect(offers).toEqual([['s3', 'Pixel 8'], ['s4', '']]);
+    b.answer('a', 's3', true);
+    b.answer('a', 's4', false, 'declined');
+    const acks = () => heard.flatMap((m) => (m.type === 'ack' ? [[m.to, m.id, m.ok, m.reason]] : []));
+    await eventually('answered', () => acks().length === 4);
+    expect(acks()).toEqual(expect.arrayContaining([['a', 's1', false, 'unsupported'], ['a', 's5', false, 'unsupported'], ['a', 's3', true, undefined], ['a', 's4', false, 'declined']]));
+    b.stop();
+    listener.close();
   });
 
   it('ignores old and own messages', async () => {

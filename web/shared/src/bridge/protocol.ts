@@ -34,7 +34,9 @@ export type Capability =
   /** The desktop app: Last.fm scrobbling (`lastfm.*`). */
   | 'lastfm'
   /** The desktop app: finds, checks and installs its own updates (`desktop.update*`). */
-  | 'desktop.update';
+  | 'desktop.update'
+  /** The desktop app: music from the listener's Telegram chats, read-only (`telegram.*`). */
+  | 'telegram';
 
 export type BrowserFamily = 'chromium' | 'firefox';
 
@@ -253,6 +255,154 @@ export interface DesktopUpdateState {
   checkedAt?: number;
 }
 
+// ---- Telegram (desktop app) -------------------------------------------------------------
+//
+// The desktop app signs in to Telegram with the listener's own API ID and hash and reads the
+// music in the chats they pick (web/desktop/src/main/telegram). Read-only: it never sends,
+// marks read or joins anything. Names and progress only cross the bridge: the keys, the
+// database key and TDLib itself stay in the main process.
+
+/** Where signing in to Telegram is. */
+export type TelegramStep =
+  /** This system has no TDLib build (Windows on Arm), or it didn't load. */
+  | { step: 'unavailable'; reason: string }
+  /** No API ID and hash yet. */
+  | { step: 'keys' }
+  /** TDLib is opening its database or reaching Telegram. */
+  | { step: 'starting' }
+  | { step: 'phone' }
+  /** A code was sent; [viaTelegram] when it went to the listener's other Telegram apps. */
+  | { step: 'code'; viaTelegram: boolean; length: number; nextInSeconds: number; canResend: boolean }
+  | { step: 'password'; hint: string }
+  /** Scan [link] (tg://login?token=…) as a QR code in Telegram on a phone that's signed in. */
+  | { step: 'qr'; link: string }
+  /** The number has no Telegram account; NepTune doesn't make one. */
+  | { step: 'no-account' }
+  /** Telegram wants a step only its own apps can take (an email address, a purchase). */
+  | { step: 'finish-in-telegram' }
+  | { step: 'ready'; name: string }
+  | { step: 'signing-out' };
+
+/** What went wrong with the last step, for the page to say plainly. */
+export type TelegramProblem =
+  | { kind: 'wrong-code' }
+  | { kind: 'code-expired' }
+  | { kind: 'wrong-password' }
+  | { kind: 'bad-phone' }
+  | { kind: 'bad-keys' }
+  | { kind: 'flood-wait'; seconds: number }
+  | { kind: 'network' }
+  /** The keyring didn't keep the keys, so they weren't kept at all. */
+  | { kind: 'cant-store-keys' }
+  /** No keyring on this computer, and the listener hasn't chosen where sign-ins go (`desktop.chooseVault`). */
+  | { kind: 'choose-storage' }
+  | { kind: 'other'; message: string };
+
+export type TelegramChatKind = 'saved' | 'private' | 'group' | 'channel';
+
+export interface TelegramChat {
+  /** TDLib's chat id (a whole number within 2^53). */
+  id: number;
+  title: string;
+  kind: TelegramChatKind;
+  /** A music source now. */
+  picked: boolean;
+}
+
+/** A chat picked as a source, and how far it's been read. */
+export interface TelegramSource {
+  chatId: number;
+  title: string;
+  kind: TelegramChatKind;
+  /** Read to the end at least once. */
+  scanned: boolean;
+  /** When it was last read to the end, ms since the epoch; 0 before that. */
+  syncedAt: number;
+  /** Audio files the player can't play, by extension. */
+  skipped: Record<string, number>;
+}
+
+export interface TelegramSyncProgress {
+  chat: string;
+  chatsDone: number;
+  chats: number;
+  newSongs: number;
+  read: number;
+}
+
+export interface TelegramSyncOutcome {
+  newSongs: number;
+  copies: number;
+  skipped: number;
+  removed: number;
+  failed: number;
+}
+
+/** The cache's limits: [limitMb] 0 is no limit; [clearAfterDays] 0 is never. */
+export interface TelegramCacheSettings {
+  limitMb: number;
+  clearAfterDays: number;
+}
+
+export interface TelegramInfo {
+  state: TelegramStep;
+  problem: TelegramProblem | null;
+  /** A sign-in step is under way. */
+  busy: boolean;
+  connection: 'waiting-for-network' | 'connecting' | 'updating' | 'ready' | null;
+  sources: TelegramSource[];
+  songs: number;
+  syncing: TelegramSyncProgress | null;
+  lastSync: TelegramSyncOutcome | null;
+  cache: TelegramCacheSettings;
+  /** Goes up whenever the library changes, so the page knows to read it again. */
+  revision: number;
+}
+
+/** A Telegram song as the page plays it: [id] is `tg:` and the file's unique id. */
+export interface TelegramSong {
+  id: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  durationSec: number | null;
+  /** neptune-tg://art/… when Telegram has a cover for it. */
+  artworkUrl: string | null;
+  /** When the first copy was posted, in Unix seconds. */
+  addedAt: number;
+  trackNumber: number | null;
+  /** The file's type, e.g. audio/flac: how the player loads it. */
+  mimeType: string;
+  /** For Now Playing's stream line, e.g. "FLAC". */
+  format: string;
+}
+
+export interface TelegramAlbum {
+  id: string;
+  title: string;
+  artist: string;
+  year: number | null;
+  artworkUrl: string | null;
+  /** In disc and track order. */
+  songIds: string[];
+}
+
+export interface TelegramArtist {
+  id: string;
+  name: string;
+  artworkUrl: string | null;
+  albumIds: string[];
+  songIds: string[];
+}
+
+export interface TelegramLibrary {
+  /** Newest posted first. */
+  songs: TelegramSong[];
+  albums: TelegramAlbum[];
+  artists: TelegramArtist[];
+  revision: number;
+}
+
 /** Pushed by the extension over the event channel (`Bridge.subscribe`). */
 export type BridgeEvent =
   | { event: 'yt.authState'; data: YtAuthState }
@@ -261,7 +411,8 @@ export type BridgeEvent =
   | { event: 'desktop.phoneSignIn'; data: PhoneSignInState }
   | { event: 'desktop.vault'; data: VaultInfo }
   | { event: 'lastfm.state'; data: LastFmState }
-  | { event: 'desktop.update'; data: DesktopUpdateState };
+  | { event: 'desktop.update'; data: DesktopUpdateState }
+  | { event: 'telegram.state'; data: TelegramInfo };
 
 /** A signed-in request is the same exchange with `auth` set; the extension adds the session. */
 export interface YtFetchParams extends HttpRequest {
@@ -370,6 +521,37 @@ export interface BridgeMethods {
   /** Downloads the update, checks it against the signed list, and runs or opens its installer. */
   'desktop.installUpdate': { params: Record<string, never>; result: DesktopUpdateState };
   'desktop.setAutoUpdate': { params: { enabled: boolean }; result: DesktopUpdateState };
+  /** Desktop app: Telegram. Each sign-in step answers at once; its outcome follows as `telegram.state` events. */
+  'telegram.state': { params: Record<string, never>; result: TelegramInfo };
+  /** The listener's own API ID and hash from my.telegram.org. */
+  'telegram.connect': { params: { apiId: string; apiHash: string }; result: TelegramInfo };
+  'telegram.submitPhone': { params: { phone: string }; result: TelegramInfo };
+  'telegram.submitCode': { params: { code: string }; result: TelegramInfo };
+  'telegram.submitPassword': { params: { password: string }; result: TelegramInfo };
+  'telegram.resendCode': { params: Record<string, never>; result: TelegramInfo };
+  /** Sign in by scanning a QR code with Telegram on a phone, instead of a code. */
+  'telegram.useQr': { params: Record<string, never>; result: TelegramInfo };
+  /** Leaves the QR code for the phone number steps. */
+  'telegram.usePhone': { params: Record<string, never>; result: TelegramInfo };
+  'telegram.dismissProblem': { params: Record<string, never>; result: TelegramInfo };
+  /** Logs this computer out of Telegram and deletes its Telegram data and library; the API keys stay. */
+  'telegram.signOut': { params: Record<string, never>; result: TelegramInfo };
+  /** Signs out as above, and forgets the API ID and hash too. */
+  'telegram.forgetKeys': { params: Record<string, never>; result: TelegramInfo };
+  /** The listener's chats, for picking sources: Saved Messages first. */
+  'telegram.chats': { params: Record<string, never>; result: TelegramChat[] };
+  /** Makes these chats (ids from `telegram.chats`) the sources, and reads the new ones. */
+  'telegram.setSources': { params: { chatIds: number[] }; result: TelegramInfo };
+  /** Reads what's new in the sources; [full] reads every chat to the end again. */
+  'telegram.sync': { params: { full: boolean }; result: TelegramInfo };
+  'telegram.library': { params: Record<string, never>; result: TelegramLibrary };
+  'telegram.setCache': { params: TelegramCacheSettings; result: TelegramInfo };
+  /** Bytes of Telegram files kept on this computer; null when Telegram isn't signed in. */
+  'telegram.cacheSize': { params: Record<string, never>; result: { bytes: number | null } };
+  /** Deletes every fetched file not playing or queued; answers the size kept. */
+  'telegram.clearCache': { params: Record<string, never>; result: { bytes: number | null } };
+  /** The queue's Telegram songs (`tg:` ids), kept out of cache clearing; [next]'s start is fetched ahead. */
+  'telegram.queue': { params: { ids: string[]; playing: string | null; next: string | null }; result: Record<string, never> };
 }
 
 export type BridgeMethod = keyof BridgeMethods;

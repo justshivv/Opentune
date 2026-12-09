@@ -7,6 +7,7 @@ import { Toaster } from '@/components/Toast';
 import '@/together/room';
 import { useDiscordPresence } from '@/playback/discordPresence';
 import { useLastFmScrobbler } from '@/desktop/lastfm';
+import { useTelegramQueueReporter } from '@/desktop/telegram';
 import { useUpdateAnnouncer } from '@/desktop/updates';
 import { startHistoryReporting } from '@/playback/historyReporting';
 import { startListenLearning } from '@/playback/listens';
@@ -30,6 +31,7 @@ import { Appearance } from './Appearance';
 import { MobileDock } from './MobileDock';
 import { RoomNotice } from './RoomNotice';
 import { AccountSyncAsk } from './AccountSyncAsk';
+import { SettingsOfferAsk } from './SettingsOfferAsk';
 import { initConnect } from '@/connect/connect';
 import { ShortcutsHelp } from './ShortcutsHelp';
 import { Sidebar } from './Sidebar';
@@ -129,6 +131,7 @@ export function AppShell() {
   useNowPlayingTitle();
   useDiscordPresence();
   useLastFmScrobbler();
+  useTelegramQueueReporter();
   useUpdateAnnouncer();
   usePageScroll();
   const edge = useScrollEdge();
@@ -271,7 +274,12 @@ export function AppShell() {
           <FullScreenPlayer closing={!fullScreen} onClosed={() => setPlayerUp(false)} />
         </Suspense>
       )}
-      {gate ?? <AccountSyncAsk />}
+      {gate ?? (
+        <>
+          <AccountSyncAsk />
+          <SettingsOfferAsk />
+        </>
+      )}
       {isDesktop && <PhoneSignInDialog />}
     </div>
   );

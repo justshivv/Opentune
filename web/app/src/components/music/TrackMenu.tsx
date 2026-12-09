@@ -27,6 +27,7 @@ import { useYtAuth, type YtAuthStatus } from '@/extension/useYtAuth';
 import { usePlayer } from '@/state/player';
 import { albumHref, artistHref } from './links';
 import { toTrack } from './play';
+import { isTelegramSong } from '@/desktop/telegramMedia';
 
 const SIGN_IN_URL = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https://music.youtube.com/';
 
@@ -212,6 +213,8 @@ function TrackMenuItems({ track, onClose }: { track: Track; onClose: () => void 
     return <PlaylistChoices videoId={track.videoId} onDone={onClose} onBack={() => setView('main')} />;
   }
   const player = usePlayer.getState();
+  // A song from the listener's Telegram chats (desktop) is theirs alone: no radio, link or YouTube playlist.
+  const local = isTelegramSong(track.videoId);
   const artist = track.artists.find((a) => a.id) ?? null;
   const album = track.album?.id ? track.album : null;
   const go = (href: string | null) => {
@@ -240,7 +243,7 @@ function TrackMenuItems({ track, onClose }: { track: Track; onClose: () => void 
       >
         Add to Queue
       </MenuItem>
-      <MenuItem
+      {!local && <MenuItem
         icon={<Radio size={15} />}
         onSelect={() => {
           onClose();
@@ -250,7 +253,7 @@ function TrackMenuItems({ track, onClose }: { track: Track; onClose: () => void 
         }}
       >
         Start Radio
-      </MenuItem>
+      </MenuItem>}
       {(artist || album) && <MenuSeparator />}
       {artist && (
         <MenuItem icon={<User size={15} />} onSelect={() => go(artistHref(artist.id))}>
@@ -262,17 +265,21 @@ function TrackMenuItems({ track, onClose }: { track: Track; onClose: () => void 
           Go to Album
         </MenuItem>
       )}
-      <MenuSeparator />
-      <MenuItem
-        icon={<Link2 size={15} />}
-        onSelect={() => {
-          onClose();
-          void copyLink(track);
-        }}
-      >
-        Copy Link
-      </MenuItem>
-      <AccountItems track={track} onClose={onClose} onPlaylists={() => setView('playlists')} />
+      {!local && (
+        <>
+          <MenuSeparator />
+          <MenuItem
+            icon={<Link2 size={15} />}
+            onSelect={() => {
+              onClose();
+              void copyLink(track);
+            }}
+          >
+            Copy Link
+          </MenuItem>
+          <AccountItems track={track} onClose={onClose} onPlaylists={() => setView('playlists')} />
+        </>
+      )}
     </>
   );
 }
