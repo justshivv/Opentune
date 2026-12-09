@@ -6,11 +6,12 @@ on:
   push:
     branches: [main]
     paths: ["web/**", "site/**", "usage-api/dashboard/**", ".github/workflows/pages.yml", "scripts/prepare-usage-assets.py", "scripts/check-published-usage.py"]
-  # After every release, and after its desktop downloads are attached, so the download
+  # After every release, and after its desktop downloads are attached (an Electron desktop run that
+  # Release started; its runs for plain pushes attach nothing), so the download
   # buttons name the new build without the page being edited. A release made by the Release workflow's own token doesn't
   # send a release event, hence workflow_run as well.
   workflow_run:
-    workflows: ["Release", "iOS", "Desktop release"]
+    workflows: ["Release", "iOS", "Electron desktop"]
     types: [completed]
   release:
     types: [published]
@@ -33,6 +34,7 @@ jobs:
       (github.event_name != 'workflow_run' ||
         (github.event.workflow_run.head_branch == 'main' &&
          github.event.workflow_run.conclusion == 'success' &&
+         (github.event.workflow_run.name != 'Electron desktop' || github.event.workflow_run.event == 'workflow_run') &&
          !contains(github.event.workflow_run.head_commit.message, '[skip deploy]'))) }}
     runs-on: ubuntu-latest
     environment:
