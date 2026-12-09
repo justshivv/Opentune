@@ -5,6 +5,11 @@ import { renderSVG } from 'uqr';
 import { PageHeader } from '@/components/PageHeader';
 import { disconnectAll, ensureGroup, joinGroup, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
 import { DeviceIcon, doing } from '@/connect/parts';
+import { deviceForm } from '@/connect/deviceName';
+import { isDesktop } from '@/desktop/desktop';
+
+/** This device, as the page names it: the desktop app is a computer, not a browser. */
+const THIS = isDesktop ? 'this computer' : 'this browser';
 import { Toggle } from './IntegrationSettings';
 import { settingsUi } from './settingsStyles';
 
@@ -72,10 +77,10 @@ export default function ConnectSettingsPage() {
         <section className={settingsUi.group}>
           <Toggle label="Connect to your devices" checked={saved.enabled} onChange={setEnabled} />
           <div className={`${settingsUi.controlRow} gap-3`}>
-            <span className={settingsUi.rowText}>This browser’s name</span>
+            <span className={settingsUi.rowText}>{isDesktop ? 'This computer’s name' : 'This browser’s name'}</span>
             <input
               className={`${field} max-w-60`}
-              aria-label="This browser’s name"
+              aria-label={isDesktop ? 'This computer’s name' : 'This browser’s name'}
               value={name}
               maxLength={40}
               onChange={(e) => setName(e.currentTarget.value)}
@@ -127,7 +132,7 @@ export default function ConnectSettingsPage() {
         <h3 className={settingsUi.sectionHeader}>Here now</h3>
         {view ? (
           <section className={settingsUi.group}>
-            {[{ id: view.myId, name: `${saved.name || 'This browser'} (this browser)`, form: 'web' as const, line: null }, ...view.devices.map((d) => ({ id: d.id, name: d.name || 'Another device', form: d.form, line: doing(d) }))].map((d) => {
+            {[{ id: view.myId, name: `${saved.name || (isDesktop ? 'This computer' : 'This browser')} (${THIS})`, form: deviceForm(), line: null }, ...view.devices.map((d) => ({ id: d.id, name: d.name || 'Another device', form: d.form, line: doing(d) }))].map((d) => {
               const active = view.activeId === d.id;
               return (
                 <button key={d.id} className={deviceRow} onClick={() => transferTo(d.id)} title={active ? 'Playing here' : 'Play here'}>

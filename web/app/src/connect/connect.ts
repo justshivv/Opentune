@@ -12,6 +12,7 @@ import { ConnectSession, controllingOf, meant, positionAt, type ConnectPlayer, t
 import { PlayMail } from './playMail';
 import { PlaysSync } from './playsSync';
 import { fromPhone, isEmpty, withSources, type PhoneSettings, type WebSettings } from './sharedSettings';
+import { deviceForm, savedName } from './deviceName';
 
 /**
  * Connect on the web: this browser is one of the person's devices, sees what
@@ -36,13 +37,6 @@ interface Saved {
   syncPlays: boolean;
 }
 
-function defaultName(): string {
-  const ua = navigator.userAgent;
-  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
-  const os = /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Android/.test(ua) ? 'Android' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : '';
-  return os ? `${browser} on ${os}` : browser;
-}
-
 function load(): Saved {
   let saved: Partial<Saved> & { consent?: boolean | null } = {};
   try {
@@ -53,7 +47,7 @@ function load(): Saved {
   return {
     secret: saved.secret ?? null,
     id: saved.id ?? crypto.randomUUID().replace(/-/g, '').slice(0, 12),
-    name: saved.name ?? defaultName(),
+    name: savedName(saved.name),
     enabled: saved.enabled ?? true,
     // Asked for, never assumed (`accountSync` was a default-on switch before).
     accountSync: saved.consent ?? null,
@@ -291,7 +285,7 @@ function restart(): void {
     const former = (await Promise.all(saved.former.map((f) => ConnectGroup.fromText(f)))).filter((g): g is ConnectGroup => !!g && g.encoded !== group.encoded);
     useConnect.setState({ link: { app: group.appLink, web: group.webLink } });
     if (!saved.enabled) return;
-    const s = new ConnectSession(group, saved.id, saved.name, 'web', webPlayer, (view) => {
+    const s = new ConnectSession(group, saved.id, saved.name, deviceForm(), webPlayer, (view) => {
       if (session === s) useConnect.setState({ view });
     }, notice, undefined, undefined, undefined, (secret) => joinGroup(secret, false), former, took);
     s.onSettings = (msg, name) => offerSettings(msg.from, msg.id, name, msg.settings);
