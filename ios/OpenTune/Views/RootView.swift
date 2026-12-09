@@ -137,6 +137,7 @@ struct MiniPlayerPlacement: ViewModifier {
  * sideways for the next or previous song, the bar following the finger.
  */
 struct MiniPlayer: View {
+    @EnvironmentObject private var clock: PlaybackClock
     @EnvironmentObject private var player: Player
     let zoom: Namespace.ID
     var inTabBar = false
@@ -228,8 +229,8 @@ struct MiniPlayer: View {
     private var progressLine: some View {
         GeometryReader { geo in
             Capsule().fill(Color.primary.opacity(0.35))
-                .frame(width: geo.size.width * (player.duration > 0 ? min(1, player.position / player.duration) : 0), height: 1.5)
-                .animation(.linear(duration: 0.25), value: player.position)
+                .frame(width: geo.size.width * (player.duration > 0 ? min(1, clock.position / player.duration) : 0), height: 1.5)
+                .animation(.linear(duration: 0.25), value: clock.position)
         }
         .frame(height: 1.5)
     }
