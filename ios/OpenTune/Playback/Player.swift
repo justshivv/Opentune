@@ -11,6 +11,10 @@ enum RepeatMode: String {
     var next: RepeatMode { self == .off ? .all : self == .all ? .one : .off }
 }
 
+@MainActor final class PlaybackClock: ObservableObject {
+    @Published var position: Double = 0
+}
+
 /**
  * What's playing and what's next. One AVPlayer, fed a stream URL per song as
  * its turn comes (URLs go stale, so nothing is resolved ahead of time except
@@ -25,7 +29,12 @@ final class Player: ObservableObject {
     @Published private(set) var index: Int = 0
     @Published private(set) var isPlaying = false
     @Published private(set) var isBuffering = false
-    @Published private(set) var position: Double = 0
+    /** Apart from the rest: it changes four times a second, and only the progress bar and lyrics should redraw that often. */
+    let clock = PlaybackClock()
+    private(set) var position: Double {
+        get { clock.position }
+        set { clock.position = newValue }
+    }
     @Published private(set) var duration: Double = 0
     @Published private(set) var error: String?
     @Published private(set) var lyrics: Lyrics?

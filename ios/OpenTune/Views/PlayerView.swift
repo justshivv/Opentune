@@ -11,6 +11,7 @@ import SwiftUI
  * into the corner beside the title.
  */
 struct PlayerView: View {
+    @EnvironmentObject private var clock: PlaybackClock
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: Library
     @Environment(\.dismiss) private var dismiss
@@ -43,7 +44,7 @@ struct PlayerView: View {
                         .frame(maxHeight: .infinity)
                         .transition(.opacity)
                     }
-                    SeekBar(position: player.position, duration: player.duration) { player.seek(to: $0) }
+                    SeekBar(position: clock.position, duration: player.duration) { player.seek(to: $0) }
                         .padding(.top, 16)
                     transport
                     VolumeRow()
@@ -202,7 +203,7 @@ struct PlayerView: View {
     /** The line being sung, under the title; a tap opens the lyrics. */
     @ViewBuilder private var lyricLine: some View {
         if lyricsPreview, case let .synced(lines, _)? = player.lyrics {
-            let at = lines.activeIndex(Int64(player.position * 1000))
+            let at = lines.activeIndex(Int64(clock.position * 1000))
             if lines.indices.contains(at), !lines[at].text.isEmpty {
                 Button { show(.lyrics) } label: {
                     Text(lines[at].text).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.75))
@@ -474,6 +475,7 @@ final class VolumeSliderView: UIView {
 
 /** Synced lyrics that follow the song, large and bold, the line being sung bright; tap a line to go there. */
 struct LyricsPane: View {
+    @EnvironmentObject private var clock: PlaybackClock
     @EnvironmentObject private var player: Player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -481,7 +483,7 @@ struct LyricsPane: View {
         Group {
             switch player.lyrics {
             case let .synced(lines, source)?:
-                let active = lines.activeIndex(Int64(player.position * 1000))
+                let active = lines.activeIndex(Int64(clock.position * 1000))
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 24) {
