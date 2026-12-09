@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
@@ -76,7 +77,9 @@ fun AccountButton(
     if (menuOpen && menu != null) AccountMenu(menu, anchor = anchor, onDismiss = { menuOpen = false })
     @Suppress("NAME_SHADOWING")
     val onClick: () -> Unit = if (menu != null) ({ menuOpen = true }) else onClick
-    val photoSize = if (plain) 40.dp else 44.dp
+    // In the pill the photo keeps a ring of the pill's glass around it: at 40dp it ran into the
+    // pill's rounded end, which cut its edge (and the update dot on its corner) off.
+    val photoSize = if (plain) 36.dp else 44.dp
     val swipe = rememberAccountSwipe(photoSize)
     val face: @Composable () -> Unit = {
         if (swipe.enabled) swipe.Photos()
@@ -87,7 +90,8 @@ fun AccountButton(
         }
     }
     if (plain) {
-        WithUpdateDot {
+        val update = updatePending()
+        Box(Modifier.size(44.dp)) {
             // Named for a screen reader whether it shows the account's photo or the cog.
             val said = com.opentune.i18n.Tr.t("Settings")
             val actions = swipe.accessibilityActions()
@@ -101,6 +105,13 @@ fun AccountButton(
                     },
                 contentAlignment = Alignment.Center,
             ) { face() }
+            // The update dot sits on the photo's rim, up and to the right, where the pill's
+            // rounded end can't cut it: not on the button's square corner.
+            androidx.compose.animation.AnimatedVisibility(update,
+                Modifier.align(Alignment.TopStart).offset(x = 29.dp, y = 5.dp),
+                enter = androidx.compose.animation.scaleIn(), exit = androidx.compose.animation.scaleOut()) {
+                UpdateDot(size = 10.dp)
+            }
         }
         return
     }
