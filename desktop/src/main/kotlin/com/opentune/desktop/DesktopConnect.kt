@@ -2,11 +2,9 @@ package com.opentune.desktop
 
 import com.opentune.data.connect.CTrack
 import com.opentune.data.connect.ConnectGroup
-import com.opentune.data.connect.ConnectMsg
 import com.opentune.data.connect.ConnectPlayer
 import com.opentune.data.connect.ConnectSession
 import com.opentune.data.connect.ConnectView
-import com.opentune.data.connect.SharedSettings
 import com.opentune.data.connect.Snapshot
 import com.opentune.data.isYouTubeId
 import com.opentune.data.settings.AppSettings
@@ -32,7 +30,6 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -82,16 +79,6 @@ internal object DesktopConnect {
     /** A Connect group opened via an `opentune://connect/#…` link, awaiting user confirmation. */
     private val _pendingLink = MutableStateFlow<ConnectGroup?>(null)
     val pendingLink: StateFlow<ConnectGroup?> = _pendingLink.asStateFlow()
-
-    /** Another device's settings, waiting for the person here to take them or not. */
-    data class SettingsOffer(val from: String, val id: String, val name: String, val settings: JsonObject)
-
-    private val _settingsOffer = MutableStateFlow<SettingsOffer?>(null)
-    /** Settings offered by another device ("Send my settings" on the phone), asked about in a dialog. */
-    val settingsOffer: StateFlow<SettingsOffer?> = _settingsOffer.asStateFlow()
-    /** Offers seen, by sender and id: each is asked about and answered once. */
-    private val offersSeen = LinkedHashSet<String>()
-    private const val MAX_OFFERS_SEEN = 64
 
     private var myId: String = ""
     private var myName: String
@@ -244,47 +231,6 @@ internal object DesktopConnect {
         }
     }
 
-    /**
-     * Settings another device offered this computer: answered at once when they can't be used
-     * ("unsupported") or already match, asked about otherwise. A newer offer takes the place of
-     * one still asked, which then goes unanswered (the phone says it had no answer). On the main thread.
-     */
-    private fun offerSettings(offer: ConnectMsg.Settings, name: String) {
-        if (!offersSeen.add("${offer.from}/${offer.id}")) return
-        if (offersSeen.size > MAX_OFFERS_SEEN) offersSeen.remove(offersSeen.first())
-        val s = session ?: return
-        val now = AppSettings.state.value
-        val doc = offer.settings as? JsonObject
-        val merged = doc?.let { SharedSettings.read(it, now) }
-        if (doc == null || merged == null) return s.answer(offer.from, offer.id, ok = false, reason = ConnectSession.UNSUPPORTED)
-        if (merged == now) {
-            s.answer(offer.from, offer.id, ok = true)
-            notice(Tr.f("Your settings already match {0}'s", name.ifBlank { Tr.t("the other device") }))
-            return
-        }
-        _settingsOffer.value = SettingsOffer(offer.from, offer.id, name, doc)
-    }
-
-    /** "Apply": the offered settings over this computer's, keeping what belongs to it (see [SharedSettings.merge]). */
-    fun applySettingsOffer() {
-        mainScope.launch {
-            val offer = _settingsOffer.value ?: return@launch
-            _settingsOffer.value = null
-            var taken = false
-            AppSettings.updateAll { now -> SharedSettings.read(offer.settings, now)?.also { taken = true } ?: now }
-            session?.answer(offer.from, offer.id, ok = taken, reason = ConnectSession.UNSUPPORTED)
-        }
-    }
-
-    /** "Not now". */
-    fun declineSettingsOffer() {
-        mainScope.launch {
-            val offer = _settingsOffer.value ?: return@launch
-            _settingsOffer.value = null
-            session?.answer(offer.from, offer.id, ok = false, reason = ConnectSession.DECLINED)
-        }
-    }
-
     /** Transfers this computer's current playback and queue to [deviceId]. */
     fun transferTo(deviceId: String) {
         mainScope.launch { session?.transferTo(deviceId) }
@@ -321,7 +267,6 @@ internal object DesktopConnect {
                     moved = { secret -> ConnectGroup.parse(secret)?.let { join(it, bring = false) } },
                     former = former,
                     took = carried,
-                    settingsOffered = { offer, deviceName -> offerSettings(offer, deviceName) },
                 )
             }
             session = made

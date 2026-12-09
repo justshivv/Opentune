@@ -66,7 +66,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import com.opentune.i18n.Tr
 import com.opentune.ui.theme.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -292,27 +291,6 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                             TextButton(onClick = DesktopConnect::dismissPendingLink) { Text("Cancel") }
                         },
                     )
-                }
-                // Another device's settings ("Send my settings" on the phone). Escape, or a click outside, is Not now.
-                val settingsOffer by DesktopConnect.settingsOffer.collectAsState()
-                settingsOffer?.let { offer ->
-                    // A newer offer is a new question, its dialog come up afresh.
-                    androidx.compose.runtime.key(offer.from, offer.id) {
-                        PageDialog(
-                            Tr.f("Use {0}'s settings?", offer.name.ifBlank { Tr.t("your other device") }),
-                            onDismiss = DesktopConnect::declineSettingsOffer,
-                            buttons = {
-                                PageButton(Tr.t("Not now"), onClick = DesktopConnect::declineSettingsOffer)
-                                PageButton(Tr.t("Apply"), primary = true, onClick = DesktopConnect::applySettingsOffer)
-                            },
-                        ) {
-                            Text(
-                                Tr.t("Theme, sound, playback and lyrics settings will change to match. Things that belong to this computer stay as they are."),
-                                style = PageType.cardLine,
-                                color = PageInk.grey,
-                            )
-                        }
-                    }
                 }
                 // Behind the whole window, so the see-through sidebar and side column take its colour
                 // as well as the page; a source for the top bar's blur under the page's own.
