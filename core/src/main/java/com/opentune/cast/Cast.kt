@@ -293,15 +293,18 @@ object Cast {
                 socket.reuseAddress = true
                 socket.bind(InetSocketAddress(0))
                 socket.soTimeout = 500
-                val search = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n" +
-                    "ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n").toByteArray()
+                // Sonos speakers (IKEA's Symfonisk too) answer for their own kind of device, a
+                // ZonePlayer, with the renderer inside it; everything else answers as a MediaRenderer.
+                val searches = listOf("urn:schemas-upnp-org:device:MediaRenderer:1", "urn:schemas-upnp-org:device:ZonePlayer:1").map { st ->
+                    ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: $st\r\n\r\n").toByteArray()
+                }
                 val group = InetAddress.getByName("239.255.255.250")
                 val buffer = ByteArray(4096)
                 val end = System.currentTimeMillis() + SCAN_MS
                 var sent = 0
                 while (System.currentTimeMillis() < end) {
                     if (sent < 3) {
-                        runCatching { socket.send(DatagramPacket(search, search.size, group, 1900)) }
+                        searches.forEach { search -> runCatching { socket.send(DatagramPacket(search, search.size, group, 1900)) } }
                         sent++
                     }
                     val packet = DatagramPacket(buffer, buffer.size)

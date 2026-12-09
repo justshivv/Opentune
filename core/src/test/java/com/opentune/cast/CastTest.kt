@@ -82,6 +82,35 @@ class CastTest {
         assertNull(DlnaDescription.parse("<root><device><friendlyName>Printer</friendlyName></device></root>", "http://x/"))
     }
 
+    @Test fun findsTheRendererInsideASonos() {
+        val xml = """
+            <root xmlns="urn:schemas-upnp-org:device-1-0"><URLBase>http://192.168.1.31:1400/</URLBase><device>
+              <deviceType>urn:schemas-upnp-org:device:ZonePlayer:1</deviceType>
+              <friendlyName>192.168.1.31 - SYMFONISK Bookshelf - RINCON_000E58000001400</friendlyName>
+              <roomName>Kitchen</roomName><UDN>uuid:RINCON_000E58000001400</UDN>
+              <serviceList>
+                <service><serviceType>urn:schemas-upnp-org:service:AlarmClock:1</serviceType><controlURL>/AlarmClock/Control</controlURL></service>
+              </serviceList>
+              <deviceList>
+                <device><deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
+                  <serviceList><service><serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType><controlURL>/MediaServer/ContentDirectory/Control</controlURL></service></serviceList>
+                </device>
+                <device><deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+                  <serviceList>
+                    <service><serviceType>urn:schemas-sonos-com:service:GroupRenderingControl:1</serviceType><controlURL>/MediaRenderer/GroupRenderingControl/Control</controlURL></service>
+                    <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>/MediaRenderer/RenderingControl/Control</controlURL></service>
+                    <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/MediaRenderer/AVTransport/Control</controlURL></service>
+                  </serviceList>
+                </device>
+              </deviceList>
+            </device></root>
+        """.trimIndent()
+        val device = DlnaDescription.parse(xml, "http://192.168.1.31:1400/xml/device_description.xml")!!
+        assertEquals("Kitchen", device.name)
+        assertEquals("http://192.168.1.31:1400/MediaRenderer/AVTransport/Control", device.transportUrl)
+        assertEquals("http://192.168.1.31:1400/MediaRenderer/RenderingControl/Control", device.renderingUrl)
+    }
+
     @Test fun servesFilesWithRanges() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         CastServer.start(context)

@@ -207,7 +207,8 @@ internal object DlnaDescription {
 
     /** Reads a renderer's device description, fetched from [location]. Null if it has no AVTransport. */
     fun parse(xml: String, location: String): DlnaDevice? {
-        val name = Dlna.tag(xml, "friendlyName")?.let(::unescape) ?: return null
+        // A Sonos names itself "192.168.1.20 - Sonos One - RINCON_…"; its room is the name people know.
+        val name = (Dlna.tag(xml, "roomName") ?: Dlna.tag(xml, "friendlyName"))?.let(::unescape)?.takeIf { it.isNotBlank() } ?: return null
         val base = Dlna.tag(xml, "URLBase")?.takeIf { it.isNotBlank() } ?: location
         var transport: String? = null
         var rendering: String? = null
@@ -217,8 +218,9 @@ internal object DlnaDescription {
             val control = Dlna.tag(service, "controlURL") ?: return@forEach
             val url = runCatching { URI(base).resolve(control.trim()).toString() }.getOrNull() ?: return@forEach
             when {
-                "AVTransport" in type && transport == null -> transport = url
-                "RenderingControl" in type && rendering == null -> rendering = url
+                // Exactly these: a Sonos also has a GroupRenderingControl for the whole group.
+                ":AVTransport:" in type && transport == null -> transport = url
+                ":RenderingControl:" in type && rendering == null -> rendering = url
             }
         }
         val id = Dlna.tag(xml, "UDN") ?: location
