@@ -314,10 +314,13 @@ final class Player: ObservableObject {
                 guard !Task.isCancelled, let self, self.current?.videoId == song.videoId else { return }
                 self.isBuffering = false
                 self.error = Self.describe(error)
-                // A refusal (403) is YouTube's mood, not the song: stay on it for a retry. A stream
-                // already tried and failed counts, since running out of others reads as "no stream".
-                if !self.triedSources.isEmpty { return }
-                if case Innertube.Failure.refused = error { return }
+                // A refusal (403) is YouTube's mood, not the song: with the app on screen, stay on it so
+                // Retry or Play picks up where it stopped. A stream already tried and failed counts, since
+                // running out of others reads as "no stream". In the background or on the lock screen
+                // nobody is there to tap Retry, so the music moves on to the next song instead.
+                var refused = !self.triedSources.isEmpty
+                if case Innertube.Failure.refused = error { refused = true }
+                if refused, UIApplication.shared.applicationState == .active { return }
                 // Skip what can't be played rather than stopping the music.
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 if self.current?.videoId == song.videoId, self.index + 1 < self.queue.count { self.next() }
