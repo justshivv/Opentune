@@ -24,15 +24,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * "Listening to OpenTune" on the listener's Discord profile, through the
+ * "Listening to NepTune" on the listener's Discord profile, through the
  * Discord app running on the same computer (its local RPC socket), the way
  * Discord means apps to do it. No account token is involved, and it works only
  * while the Discord app is open. Paused or stopped, the card comes down.
  *
  * Discord heads the card with the registered name of the application whose id
- * the handshake gives, so it has to be OpenTune's own: the build's
+ * the handshake gives, so it has to be NepTune's own: the build's
  * (DISCORD_APP_ID) or one pasted in Settings. With neither, nothing is shown
- * rather than the card carrying another app's name.
+ * rather than the card carrying another app's name. The card also names itself
+ * NepTune, which a Discord that takes an activity's own name shows instead of
+ * the registered one (and one that doesn't, ignores).
  */
 object DiscordPresence {
     /** A Discord application id: a snowflake, 17 to 20 digits. */
@@ -41,6 +43,9 @@ object DiscordPresence {
     private const val OP_FRAME = 1
     private const val OP_CLOSE = 2
     private const val RETRY_MS = 15_000L
+    private const val APP_NAME = "NepTune"
+    /** The app's mark, as the phone's card carries it. */
+    internal const val LOGO_URL = "https://raw.githubusercontent.com/justshivv/Opentune/main/site/icon-512.png"
 
     enum class Status { Off, NoApp, NotRunning, Connected }
 
@@ -54,7 +59,7 @@ object DiscordPresence {
     /** An application id pasted in Settings, for a build without one of its own. */
     private val _ownAppId = MutableStateFlow(saved().optString("appId"))
     val ownAppId: StateFlow<String> = _ownAppId.asStateFlow()
-    /** Whether this build carries OpenTune's Discord application. */
+    /** Whether this build carries NepTune's Discord application. */
     val buildHasApp: Boolean get() = com.opentune.core.BuildConfig.DISCORD_APP_ID.matches(APP_ID)
 
     /** The application the card goes out under, or null when there's none to use. */
@@ -74,7 +79,7 @@ object DiscordPresence {
 
     /**
      * How the card reads, as the web player sets it: the status line led by the song (or by
-     * OpenTune), and its two buttons, each with the words the listener chose.
+     * NepTune), and its two buttons, each with the words the listener chose.
      */
     data class Card(
         val leadWithSong: Boolean = true,
@@ -201,6 +206,7 @@ object DiscordPresence {
         return JSONObject().apply {
             val card = _card.value
             if (withType) {
+                put("name", APP_NAME)
                 put("type", 2) // Listening
                 // The status line reads "Listening to <song>" (2), or the application's name (0).
                 put("status_display_type", if (card.leadWithSong) 2 else 0)
@@ -209,8 +215,14 @@ object DiscordPresence {
             put("state", line(song.artist.ifBlank { "Unknown artist" }))
             put("timestamps", JSONObject().put("start", started).apply { if (durationMs > 0) put("end", started + durationMs) })
             put("assets", JSONObject().apply {
-                cover(song.thumbnailUrl)?.let { put("large_image", it) }
+                val art = cover(song.thumbnailUrl)
+                // The cover, with the app's mark on its corner; with no cover, the mark alone.
+                put("large_image", art ?: LOGO_URL)
                 put("large_text", line(song.albumName ?: song.title))
+                if (art != null) {
+                    put("small_image", LOGO_URL)
+                    put("small_text", APP_NAME)
+                }
             })
             // Discord takes up to two buttons, each label 1 to 32 characters.
             val buttons = JSONArray()
