@@ -462,7 +462,7 @@ class PlaybackService : MediaLibraryService() {
                 // Float is always allowed through; the precision sink decides, song by song, whether to use it.
                 DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(true)
-                    .setAudioProcessorChain(DefaultAudioSink.DefaultAudioProcessorChain())
+                    .setAudioProcessorChain(DefaultAudioSink.DefaultAudioProcessorChain(emptyArray(), quietSilenceSkipper(), androidx.media3.common.audio.SonicAudioProcessor()))
                     .apply {
                         // Only the main player takes the DAC exclusively: the bridge opening its
                         // own output would switch the DAC under the song that's playing.
@@ -2142,8 +2142,13 @@ class PlaybackService : MediaLibraryService() {
         runCatching {
             if (on) {
                 val gainMb = (loudnessGainDb(db!!, pb.volumeLevel, speakerHold) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
-                enhancer.setTargetGain(gainMb)
-                enhancer.enabled = true
+                // Set again only when it changed: on some phones setting the gain resets the
+                // effect's compressor, a click heard each time a stream swap or a guard check
+                // re-applied the same level mid-song.
+                if (gainMb != appliedLoudnessMb || !enhancer.enabled) {
+                    enhancer.setTargetGain(gainMb)
+                    enhancer.enabled = true
+                }
                 appliedLoudnessMb = gainMb
                 NerdStats.onLoudnessGain(gainMb / 100f)
             } else {
@@ -3088,6 +3093,8 @@ class PlaybackService : MediaLibraryService() {
         try {
             if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) bridge.setAudioSessionId(player.audioSessionId)
             bridge.playbackParameters = player.playbackParameters
+            // Skipping silence as the main player does, or at the hand-back the two copies are apart.
+            bridge.skipSilenceEnabled = player.skipSilenceEnabled
             bridge.setMediaItem(next)
             val from = player.currentPosition + AUDITION_LEAD_MS
             bridge.seekTo(from)
@@ -4257,6 +4264,19 @@ class PlaybackService : MediaLibraryService() {
         const val RADIO_REQUEST_MS = 12_000L
         /** How long after a skip AutoPlay's songs to come are put back in order. */
         const val STEER_AFTER_MS = 400L
+
+        /**
+         * Skip silence as the setting says: gaps of a second or more, below about -54 dBFS.
+         * Media3's own default took anything under -30 dBFS for 0.1 s as silence, so quiet
+         * intros, fade-ins and soft passages were cut and ducked and songs stuttered.
+         */
+        fun quietSilenceSkipper() = androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor(
+            /* minimumSilenceDurationUs= */ 1_000_000L,
+            /* silenceRetentionRatio= */ 0.2f,
+            /* maxSilenceToKeepDurationUs= */ 2_000_000L,
+            /* minVolumeToKeepPercentageWhenMuting= */ 0,
+            /* silenceThresholdLevel= */ 64,
+        )
         /** AutoPlay's songs are replaced at most this often, so the queue doesn't churn. */
         const val RESTYLE_GAP_MS = 2 * 60_000L
         /** How much a song the listener chose themselves teaches the taste model, against one the queue chose. */

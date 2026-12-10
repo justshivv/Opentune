@@ -1357,7 +1357,7 @@ private fun settingsSections(
                     )
                 } else null,
                 Entry("Skip silence", "gaps") {
-                    ToggleRow("Skip silence", pb.skipSilence, { v -> AppSettings.updatePlayback { it.copy(skipSilence = v) } }, summary = "Trim gaps longer than a second", icon = ImageVector.vectorResource(AppIcons.SpaceBar))
+                    ToggleRow("Skip silence", pb.skipSilence, { v -> AppSettings.updatePlayback { it.copy(skipSilence = v) } }, summary = "Trims silent gaps of a second or more", icon = ImageVector.vectorResource(AppIcons.SpaceBar))
                 },
                 Entry("Clarity", "studio master clarity presence air bass clear enhance") {
                     ToggleRow("Clarity", pb.clarity, { v -> AppSettings.updatePlayback { it.copy(clarity = v) } }, summary = "Firmer bass and clearer sound at the same loudness", icon = ImageVector.vectorResource(AppIcons.AutoAwesome), beta = true)
