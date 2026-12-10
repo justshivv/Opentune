@@ -98,8 +98,9 @@ struct PlayerView: View {
             Artwork(url: player.current?.thumbnailUrl, size: Art.player, corner: 10)
                 .id(player.current?.videoId)
                 .transition(.opacity)
-                .frame(width: side, height: side)
+                // Before the frame, or the size stays fixed and the cover only slides to the corner.
                 .matchedGeometryEffect(id: "cover", in: space)
+                .frame(width: side, height: side)
                 .scaleEffect(player.isPlaying ? 1 : 0.8)
                 .shadow(color: .black.opacity(player.isPlaying ? 0.4 : 0.22), radius: player.isPlaying ? 28 : 14, y: player.isPlaying ? 16 : 8)
                 .offset(x: coverDrag)
@@ -150,8 +151,8 @@ struct PlayerView: View {
             HStack(spacing: 12) {
                 Button { show(.cover) } label: {
                     Artwork(url: song.thumbnailUrl, size: Art.player, corner: 6)
-                        .frame(width: 64, height: 64)
                         .matchedGeometryEffect(id: "cover", in: space)
+                        .frame(width: 64, height: 64)
                         .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
                 }
                 .buttonStyle(.pressable(0.94))
