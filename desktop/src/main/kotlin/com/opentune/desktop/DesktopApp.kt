@@ -167,7 +167,10 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
     var query by remember { mutableStateOf(startSearch.orEmpty()) }
     var searches by remember { mutableStateOf(if (startSearched) 1 else 0) }
     var playerOpen by remember { mutableStateOf(false) }
-    var panel by remember { mutableStateOf(startPanel) }
+    // The column on the right opens as it was left (a [startPanel] is for pictures, and isn't kept).
+    val panelPrefs = remember { java.util.prefs.Preferences.userRoot().node("com/opentune/desktop") }
+    var panel by remember { mutableStateOf(startPanel ?: SidePanel.entries.firstOrNull { it.name == panelPrefs.get("sidePanel", "") }) }
+    LaunchedEffect(panel) { if (startPanel == null) panelPrefs.put("sidePanel", panel?.name.orEmpty()) }
     // The sidebar folded or opened by hand; until then it follows the window's width.
     var foldPick by remember { mutableStateOf<Boolean?>(null) }
     val queue by Player.queue.collectAsState()
