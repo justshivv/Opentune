@@ -24,6 +24,13 @@ class SettingsDefaultsTest {
         assertFalse(json.decodeFromString<SettingsState>(json.encodeToString(off)).ui.lyricsPreview)
     }
 
+    @Test fun preloadMoreSongsDefaultsOffAtTen() {
+        val pb = json.decodeFromString<SettingsState>("{}").playback
+        assertFalse(pb.preloadMore)
+        org.junit.Assert.assertEquals(10, pb.preloadMoreCount)
+        org.junit.Assert.assertTrue(pb.preloadMoreCount in com.opentune.data.settings.PRELOAD_MORE_COUNTS)
+    }
+
     @Test fun preloadBoostOnWifiDefaultsOffAndSurvivesSerialization() {
         assertFalse(json.decodeFromString<SettingsState>("{}").playback.preloadBoostOnWifi)
         val off = json.decodeFromString<SettingsState>("""{"playback":{"preloadBoostOnWifi":false}}""")

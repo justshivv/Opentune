@@ -607,7 +607,8 @@ class PlaybackService : MediaLibraryService() {
             AppSettings.playback.map { Triple(it.loudnessNormalization, it.normalizeOnSpeaker, it.volumeLevel) }.distinctUntilChanged().collect { applyLoudness() }
         }
         scope.launch {
-            AppSettings.playback.map { Triple(it.preloadUpcoming, it.preloadBoostOnWifi, it.losslessPreload) }.distinctUntilChanged().collect { (preload, _, _) ->
+            AppSettings.playback.map { listOf(it.preloadUpcoming, it.preloadBoostOnWifi, it.losslessPreload, it.preloadMore, it.preloadMoreCount) }.distinctUntilChanged().collect { (preload) ->
+                preload as Boolean
                 updatePreload(player)
                 // Off, nothing more is looked up or fetched for songs ahead; on again, they're readied now.
                 if (preload) prefetchAhead() else stopReadyingAhead()
@@ -2527,9 +2528,10 @@ class PlaybackService : MediaLibraryService() {
     /**
      * Readies the songs coming up while this one plays, with Preload upcoming songs on, so each
      * starts on the best found instead of on YouTube and switching mid-song: JioSaavn for the
-     * next [PREFETCH_AHEAD], and for the nearest [PREFETCH_LOSSLESS_AHEAD] their FLAC as well,
+     * next three (or as many as Preload more songs asks, with the first seconds of their audio;
+     * see [PreloadSteps.reach]), and for the nearest [PREFETCH_LOSSLESS_AHEAD] their FLAC as well,
      * found ahead and started on when the song is reached (ExoPlayer opens the next song early,
-     * so its file may begin downloading before it plays; nothing further ahead is). With the
+     * so its file may begin downloading before it plays). With the
      * setting off, nothing is looked up or fetched for a song before it plays: the playing song
      * still moves onto its FLAC once it's sounding (see [scheduleUpgrade]). Local, server and
      * downloaded songs are left alone.
@@ -2551,13 +2553,20 @@ class PlaybackService : MediaLibraryService() {
         losslessAhead = wanted.filter { it.lossless }.mapTo(HashSet()) { it.id }
         aheadLookups.update(wanted, keep = player.currentMediaItem?.mediaId)
         if (preload) PreloadPlanner.queueLyrics(songs.filterIndexed { i, s -> i in plan.lyrics && isYouTubeId(s.videoId) })
+        // Preload more songs: the first seconds of the songs after the next (see PreloadPlanner.queueAudio).
+        PreloadPlanner.queueAudio(if (!preload) emptyList() else upcoming.filterIndexed { i, item ->
+            i in plan.audio && isYouTubeId(item.mediaId) && !Podcasts.isEpisode(item.mediaId) && item.localConfiguration?.uri?.scheme != "file"
+        }.map { it.toSong() })
         PreloadPlanner.poke()
     }
 
     /** The songs after the one playing, as far as the queue's preload reaches; none with Preload upcoming songs off. */
-    private fun upcomingItems(player: ExoPlayer): List<MediaItem> =
-        if (!AppSettings.playback.value.preloadUpcoming) emptyList()
-        else player.upcomingPlayOrder().drop(1).take(maxOf(PREFETCH_AHEAD, PREFETCH_LOSSLESS_AHEAD)).map { player.getMediaItemAt(it) }
+    private fun upcomingItems(player: ExoPlayer): List<MediaItem> {
+        val pb = AppSettings.playback.value
+        if (!pb.preloadUpcoming) return emptyList()
+        val reach = maxOf(PreloadSteps.reach(pb.preloadMore, pb.preloadMoreCount), PREFETCH_LOSSLESS_AHEAD)
+        return player.upcomingPlayOrder().drop(1).take(reach).map { player.getMediaItemAt(it) }
+    }
 
     /** What's readied for the songs ahead now (see [planQueue]). */
     @Volatile private var queuePlan = QueuePlan.NONE
@@ -2576,10 +2585,11 @@ class PlaybackService : MediaLibraryService() {
                 val song = item.toSong()
                 PlayChance.inQueue(i, item.queueTier, history.of(song.videoId, song.artist))
             }
-            PreloadSteps.forQueue(chances, unmetered = unmeteredAndFree(), boost = pb.preloadBoostOnWifi).also { plan ->
+            val more = if (pb.preloadMore) PreloadSteps.reach(true, pb.preloadMoreCount) else 0
+            PreloadSteps.forQueue(chances, unmetered = unmeteredAndFree(), boost = pb.preloadBoostOnWifi, more = more).also { plan ->
                 if (plan != queuePlan) com.opentune.data.DebugLog.d("Preload", "Queue ahead: chances " +
                         chances.joinToString(" ") { "%.2f".format(it) } + "; " + plan.sources.entries.joinToString(", ") { (tier, at) -> "$tier at ${at.sorted()}" } + ", " +
-                        "addresses at ${plan.warm.sorted()}, lyrics at ${plan.lyrics.sorted()}, next song's buffer ${plan.nextBufferUs / 1_000_000} s")
+                        "addresses at ${plan.warm.sorted()}, lyrics at ${plan.lyrics.sorted()}, audio at ${plan.audio.sorted()}, next song's buffer ${plan.nextBufferUs / 1_000_000} s")
             }
         }
         val bufferChanged = plan.nextBufferUs != queuePlan.nextBufferUs
@@ -4216,8 +4226,6 @@ class PlaybackService : MediaLibraryService() {
         const val UPGRADE_BUFFERED_MS = 2_000L
         /** ...or for this long at most, when it's paused or slow to start. */
         const val UPGRADE_START_WAIT_MS = 6_000L
-        /** How many songs ahead JioSaavn is looked up, with Preload upcoming songs on (see prefetchAhead). */
-        const val PREFETCH_AHEAD = 5
         /**
          * How many of those also have their FLAC found ahead, to start on it: each search asks every
          * add-on and reads the start of each file it verifies, and five songs' worth at once had the

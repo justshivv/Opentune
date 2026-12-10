@@ -66,6 +66,9 @@ object PreloadPlanner {
     /** About five seconds: YouTube's Opus at ~160 kbps, JioSaavn at 320. */
     private const val START_BYTES_YOUTUBE = 100_000L
     private const val START_BYTES_SAAVN = 200_000L
+    /** About twenty seconds, for the queue's songs with Preload more songs: a skip plays on from the phone. */
+    private const val QUEUE_BYTES_YOUTUBE = 400_000L
+    private const val QUEUE_BYTES_SAAVN = 800_000L
     /** A song started this long after its press still counts the press's readying. */
     private const val PRESS_COUNTS_MS = 10_000L
 
@@ -115,6 +118,42 @@ object PreloadPlanner {
     fun offScreen(key: String) {
         visitStarted.remove(key)
         if (screens.remove(key) != null) poke()
+    }
+
+    private var audioJob: Job? = null
+    /** Queue songs whose first seconds were fetched, so a queue change doesn't fetch them again. */
+    private val queueAudioDone = ReadiedSongs(now = SystemClock::elapsedRealtime)
+
+    /**
+     * Fetches the first seconds of [songs] (the queue's songs ahead that Preload more songs
+     * reaches, after the next one, which the player buffers itself) into the song cache, one at
+     * a time and only while the song playing doesn't need the connection. Not while saving data.
+     */
+    internal fun queueAudio(songs: List<Song>) {
+        val h = host ?: return
+        synchronized(this) {
+            audioJob?.cancel()
+            if (songs.isEmpty() || com.opentune.data.DataPolicy.saving()) return
+            audioJob = scope.launch {
+                delay(SETTLE_MS)
+                for (song in songs) {
+                    val id = song.videoId
+                    if (!queueAudioDone.due(id) || h.keptWhole(id) || Downloads.fileFor(id) != null) continue
+                    awaitGate(h)
+                    val bytes = if (ExternalStreams.cached(id)?.let { !it.lossless && it.mimeType == null } == true) QUEUE_BYTES_SAAVN else QUEUE_BYTES_YOUTUBE
+                    try {
+                        val got = fetchWhileFree(h, song, bytes)
+                        if (got > 0) { queueAudioDone.readied(id); audioAhead += id }
+                        DebugLog.d(TAG, "$id: ${got / 1024} kB of audio fetched ahead in the queue")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        queueAudioDone.failed(id)
+                        DebugLog.w(TAG, "$id: audio ahead in the queue: ${e.message}")
+                    }
+                }
+            }
+        }
     }
 
     private var lyricsJob: Job? = null

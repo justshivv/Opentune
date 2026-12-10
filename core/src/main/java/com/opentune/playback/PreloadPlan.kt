@@ -128,6 +128,8 @@ internal data class QueuePlan(
     val lyrics: Set<Int>,
     /** How much of the next song ExoPlayer loads ahead. */
     val nextBufferUs: Long,
+    /** Songs after the next whose first seconds of audio are fetched (Preload more songs only). */
+    val audio: Set<Int> = emptySet(),
 ) {
     companion object {
         val NONE = QueuePlan(emptyMap(), emptySet(), emptySet(), 0L)
@@ -138,31 +140,40 @@ internal data class QueuePlan(
 internal data class OffQueueWant(val song: com.opentune.data.model.Song, val chance: Double, val audio: Boolean)
 
 internal object PreloadSteps {
-    const val HIGH_BITRATE_REACH = 5
-    const val WARM_REACH = 3
-    /** On an [unmetered][forQueue] network addresses are found further ahead: they cost a request each, no audio. */
-    const val WARM_REACH_UNMETERED = 5
+    /** How many songs ahead are readied at most, unless the listener asked for more (see [reach]). */
+    const val REACH = 3
+    const val HIGH_BITRATE_REACH = REACH
+    const val WARM_REACH = REACH
     const val BUFFER_US = 10_000_000L
     const val BUFFER_LIKELY_US = 20_000_000L
     /** Songs off the queue readied at once, and of them, how many get the start of their audio. */
     const val OFF_QUEUE_MAX = 3
     const val OFF_QUEUE_AUDIO_MAX = 3
 
+    /** How many songs ahead are readied: [REACH], or the count chosen with Preload more songs. */
+    fun reach(more: Boolean, count: Int): Int = if (more) count.coerceIn(REACH, MORE_MAX) else REACH
+    const val MORE_MAX = 20
+
     /**
      * From [chances] (the queue's songs after the one playing, in play order), what's readied:
-     * the next song always, the rest as their chance earns it. [unmetered] and [boost] (Deepen on
-     * Wi-Fi) give the next song its longer buffer; [unmetered] also finds addresses further ahead.
+     * the next song always, the rest of the next [REACH] as their chance earns it. [unmetered]
+     * and [boost] (Deepen on Wi-Fi) give the next song its longer buffer. [more] (Preload more
+     * songs, the count chosen) readies that many whatever their chance, with the first seconds
+     * of their audio.
      */
-    fun forQueue(chances: List<Double>, unmetered: Boolean, boost: Boolean): QueuePlan {
+    fun forQueue(chances: List<Double>, unmetered: Boolean, boost: Boolean, more: Int = 0): QueuePlan {
         if (chances.isEmpty()) return QueuePlan(emptyMap(), emptySet(), emptySet(), BUFFER_US)
-        val high = chances.indices.filter { it == 0 || (it < HIGH_BITRATE_REACH && chances[it] >= PlayChance.WORTH) }.toSet()
         val lossless = chances.indices.filter { it == 0 || (it == 1 && chances[it] >= PlayChance.LIKELY) }.toSet()
-        val reach = if (unmetered) WARM_REACH_UNMETERED else WARM_REACH
-        val warm = chances.indices.filter { it == 0 || (it < reach && chances[it] >= PlayChance.WORTH) }.toSet()
-        val lyrics = chances.indices.filter { it == 0 || (it == 1 && chances[it] >= PlayChance.LIKELY) }.toSet()
         val longer = unmetered && (boost || chances[0] >= PlayChance.LIKELY)
-        return QueuePlan(mapOf(SourceTier.HIGH_BITRATE to high, SourceTier.LOSSLESS to lossless), warm, lyrics,
-            if (longer) BUFFER_LIKELY_US else BUFFER_US)
+        val buffer = if (longer) BUFFER_LIKELY_US else BUFFER_US
+        if (more > 0) {
+            val all = chances.indices.filter { it < more }.toSet()
+            return QueuePlan(mapOf(SourceTier.HIGH_BITRATE to all, SourceTier.LOSSLESS to lossless), all, all, buffer, all - 0)
+        }
+        val high = chances.indices.filter { it == 0 || (it < HIGH_BITRATE_REACH && chances[it] >= PlayChance.WORTH) }.toSet()
+        val warm = chances.indices.filter { it == 0 || (it < WARM_REACH && chances[it] >= PlayChance.WORTH) }.toSet()
+        val lyrics = chances.indices.filter { it == 0 || (it == 1 && chances[it] >= PlayChance.LIKELY) }.toSet()
+        return QueuePlan(mapOf(SourceTier.HIGH_BITRATE to high, SourceTier.LOSSLESS to lossless), warm, lyrics, buffer)
     }
 
     /**

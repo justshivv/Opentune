@@ -1187,8 +1187,33 @@ private fun settingsSections(
                     )
                 },
                 Entry("Preload upcoming songs", "latency fast skip instant buffer lossless flac data") {
-                    ToggleRow("Preload upcoming songs", pb.preloadUpcoming, { v -> AppSettings.updatePlayback { it.copy(preloadUpcoming = v) } }, summary = "Readies the next two songs so they start instantly", icon = ImageVector.vectorResource(AppIcons.Speed))
+                    ToggleRow("Preload upcoming songs", pb.preloadUpcoming, { v -> AppSettings.updatePlayback { it.copy(preloadUpcoming = v) } }, summary = "Readies the next three songs so they start instantly", icon = ImageVector.vectorResource(AppIcons.Speed))
                 },
+                if (pb.preloadUpcoming) Entry("Preload more songs", "preload more songs ahead queue data usage buffer skip") {
+                    ToggleRow(
+                        "Preload more songs",
+                        pb.preloadMore,
+                        { v -> AppSettings.updatePlayback { it.copy(preloadMore = v) } },
+                        summary = "Readies more songs ahead and fetches the first 20 seconds of each. High data usage: about 0.5 to 1 MB a song",
+                        icon = ImageVector.vectorResource(AppIcons.Speed),
+                        enabled = pb.dataSaver != com.opentune.data.settings.DataSaver.ALWAYS,
+                        disabledReason = "Off while Data saver is set to Always",
+                    )
+                } else null,
+                if (pb.preloadUpcoming && pb.preloadMore) Entry("Songs to preload", "preload more songs count how many ahead data") {
+                    SettingRow(
+                        "Songs to preload",
+                        summary = com.opentune.i18n.Tr.f("The next {0} songs, up to about {1} MB of data as the queue fills. With Data saver on mobile data, the audio is only fetched on Wi-Fi", pb.preloadMoreCount, pb.preloadMoreCount),
+                        icon = ImageVector.vectorResource(AppIcons.NetworkCell),
+                        below = {
+                            PillSegmented(
+                                com.opentune.data.settings.PRELOAD_MORE_COUNTS, pb.preloadMoreCount,
+                                { it.toString() },
+                                { v -> AppSettings.updatePlayback { it.copy(preloadMoreCount = v) } },
+                            )
+                        },
+                    )
+                } else null,
                 if (pb.preloadUpcoming) Entry("Preload whole lossless songs", "preload lossless flac data wifi unmetered buffer") {
                     SettingRow("Preload whole lossless songs", summary = pb.losslessPreload.summary, icon = ImageVector.vectorResource(AppIcons.HighQuality), below = {
                         PillSegmented(com.opentune.data.settings.LosslessPreload.entries, pb.losslessPreload, { it.label }, { v -> AppSettings.updatePlayback { it.copy(losslessPreload = v) } })

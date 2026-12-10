@@ -47,13 +47,14 @@ class PreloadPlanTest {
     }
 
     @Test
-    fun theSecondSongGetsItsFlacAndLyricsOnlyWhenLikelyAndNothingPastTheFifthIsLookedUp() {
+    fun theSecondSongGetsItsFlacAndLyricsOnlyWhenLikelyAndNothingPastTheThirdIsLookedUp() {
         val likely = PreloadSteps.forQueue(listOf(0.9, 0.7, 0.6, 0.5, 0.4, 0.35), unmetered = false, boost = false)
         assertEquals(setOf(0, 1), likely.sources[SourceTier.LOSSLESS])
         assertEquals(setOf(0, 1), likely.lyrics)
-        assertEquals(setOf(0, 1, 2, 3, 4), likely.sources[SourceTier.HIGH_BITRATE])
+        assertEquals(setOf(0, 1, 2), likely.sources[SourceTier.HIGH_BITRATE])
         assertEquals(setOf(0, 1, 2), likely.warm)
-        assertEquals(setOf(0, 1, 2, 3, 4), PreloadSteps.forQueue(listOf(0.9, 0.7, 0.6, 0.5, 0.4, 0.35), unmetered = true, boost = false).warm)
+        assertEquals(setOf(0, 1, 2), PreloadSteps.forQueue(listOf(0.9, 0.7, 0.6, 0.5, 0.4, 0.35), unmetered = true, boost = true).warm)
+        assertEquals(emptySet<Int>(), likely.audio)
         val unlikely = PreloadSteps.forQueue(listOf(0.9, 0.4, 0.2), unmetered = false, boost = false)
         assertEquals(setOf(0), unlikely.sources[SourceTier.LOSSLESS])
         assertEquals(setOf(0, 1), unlikely.sources[SourceTier.HIGH_BITRATE])
@@ -179,5 +180,26 @@ class PreloadPlanTest {
         assertTrue(stats.counts().getValue("search").first <= OriginStats.FADE_AT / 2 + 1)
         val again = OriginStats().apply { load(stats.counts()) }
         assertEquals(stats.factor("search"), again.factor("search"), 1e-9)
+    }
+
+    @Test
+    fun preloadMoreSongsReadiesTheCountChosenWithTheStartOfTheirAudio() {
+        val chances = List(12) { 0.1 }
+        val plan = PreloadSteps.forQueue(chances, unmetered = false, boost = false, more = PreloadSteps.reach(true, 10))
+        assertEquals((0 until 10).toSet(), plan.warm)
+        assertEquals((0 until 10).toSet(), plan.sources[SourceTier.HIGH_BITRATE])
+        assertEquals((0 until 10).toSet(), plan.lyrics)
+        // The next song is buffered by the player itself.
+        assertEquals((1 until 10).toSet(), plan.audio)
+        // FLAC stays at the nearest two: more at once had the file servers refusing.
+        assertEquals(setOf(0), plan.sources[SourceTier.LOSSLESS])
+    }
+
+    @Test
+    fun theReachIsThreeUnlessMoreIsAskedForAndNeverPastTwenty() {
+        assertEquals(3, PreloadSteps.reach(false, 20))
+        assertEquals(15, PreloadSteps.reach(true, 15))
+        assertEquals(20, PreloadSteps.reach(true, 50))
+        assertEquals(3, PreloadSteps.reach(true, 1))
     }
 }

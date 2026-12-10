@@ -104,6 +104,9 @@ enum class TempoMatch(val label: String, val summary: String, val maxStretch: Do
 /** Fixed Automix lengths offered beside Auto (0), in seconds. */
 val AUTOMIX_LENGTHS = listOf(0, 4, 6, 8, 12)
 
+/** The choices for how many songs ahead Preload more songs readies. */
+val PRELOAD_MORE_COUNTS = listOf(5, 10, 15, 20)
+
 /** The pause, play and skip fade's shortest and longest length, in ms. */
 const val TRANSPORT_FADE_MIN_MS = 300
 const val TRANSPORT_FADE_MAX_MS = 3_000
@@ -501,6 +504,13 @@ data class PlaybackSettings(
     val preloadUpcoming: Boolean = true,
     /** Deepen preloading (20s buffer, 3 neighbours resolved) when on Wi-Fi or unmetered networks. */
     val preloadBoostOnWifi: Boolean = false,
+    /**
+     * With [preloadUpcoming], ready [preloadMoreCount] songs ahead instead of three, and fetch the
+     * first seconds of each one's audio. Uses a lot more data, so off by default.
+     */
+    val preloadMore: Boolean = false,
+    /** How many songs ahead [preloadMore] readies: one of [PRELOAD_MORE_COUNTS]. */
+    val preloadMoreCount: Int = 10,
     /**
      * With [preloadUpcoming], how much of a song ahead that starts on its FLAC is fetched before
      * it plays: its first seconds only, or as much as of a YouTube song.
