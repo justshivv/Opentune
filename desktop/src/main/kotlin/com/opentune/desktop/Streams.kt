@@ -41,6 +41,8 @@ object Streams {
     suspend fun resolve(videoId: String, fresh: Boolean = false, kind: Kind = Kind.AAC): Stream {
         if (!fresh) found[key(videoId, kind)]?.let { (at, s) -> if (System.currentTimeMillis() - at < KEEP_MS) return s }
         return gate.withLock {
+            // Found by whoever held the lock (a look ahead): not looked for twice.
+            if (!fresh) found[key(videoId, kind)]?.let { (at, s) -> if (System.currentTimeMillis() - at < KEEP_MS) return@withLock s }
             withContext(Dispatchers.IO) {
                 init
                 val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
