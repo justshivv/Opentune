@@ -158,4 +158,13 @@ class QueueEngineTest {
         val gaps = out.indices.filter { out[it].smartShuffle }.zipWithNext { a, b -> b - a - 1 }
         assertTrue(gaps.all { it >= SmartShuffle.MIN_BETWEEN })
     }
+
+    @Test fun aSongInAnotherLanguageOrStyleScoresLower() {
+        val target = com.opentune.data.reco.SongStyle.target(listOf(Song("h1", "तुम ही हो", "", null), Song("h2", "केसरिया", "", null)))
+        val hindi = Song("h3", "चन्ना मेरेया", "", null)
+        val english = Song("e1", "Perfect", "", null)
+        assertEquals(0.5, QueueEngine.styled(english, 0.5, null), 1e-9)
+        assertEquals(0.5, QueueEngine.styled(hindi, 0.5, target), 1e-9)
+        assertTrue(QueueEngine.styled(english, 0.5, target) < 0.4)
+    }
 }

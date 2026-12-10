@@ -11,10 +11,48 @@ object Autoplay {
 
     /**
      * How close to the end of the queue playback gets before more radio is
-     * fetched. Three tracks of slack give slow catalogues time to answer
-     * before the queue runs dry, including when the listener skips a song.
+     * fetched. Ten songs of runway: the songs to come are lined up (and the
+     * next ones loading) well before they're needed, a slow catalogue has
+     * time to answer, and a run of skips doesn't reach the end.
      */
-    const val TRACKS_BEFORE_END = 3
+    const val TRACKS_BEFORE_END = 10
+
+    /** At most this many songs lined up after the playing one once radio has been added. */
+    const val MAX_AHEAD = 20
+
+    /** Fewest songs a round of radio adds, however full the queue already is. */
+    private const val MIN_BATCH = 5
+
+    /** How many of a round's songs to add when [remaining] are still to play. */
+    fun batchSize(remaining: Int): Int = (MAX_AHEAD - remaining).coerceAtLeast(MIN_BATCH)
+
+    /** Songs heard this long ago or less aren't queued again in another version (see SongIdentity). */
+    const val RECENT_MS = 3 * 60 * 60_000L
+    /** At most this many of them are compared against. */
+    const val RECENT_SONGS = 150
+
+    /** AutoPlay skips in a row after which the songs it lined up are replaced, not only reordered. */
+    const val SKIPS_TO_RESTYLE = 3
+
+    /** Fewest AutoPlay songs lined up for replacing them to be worth it. */
+    const val MIN_RESTYLE = 4
+
+    /**
+     * Whether AutoPlay's songs lined up ([ahead]) should make way for new ones: after
+     * [SKIPS_TO_RESTYLE] of its songs skipped in a row, or when the listener has moved to music
+     * they don't share. [recent] is what was played through, the latest first; its latest two
+     * agreeing on a script (so a language) or a style word ("lofi", "remix", ...) that fewer than
+     * half of [ahead] have is a move. One song isn't: it may be a detour.
+     */
+    fun shouldRestyle(recent: List<Song>, ahead: List<Song>, skipStreak: Int): Boolean {
+        if (ahead.size < MIN_RESTYLE) return false
+        if (skipStreak >= SKIPS_TO_RESTYLE) return true
+        if (recent.size < 2) return false
+        val (a, b) = recent.take(2).map(com.opentune.data.reco.SongStyle::of)
+        val styles = ahead.map(com.opentune.data.reco.SongStyle::of)
+        if (a.script != null && a.script == b.script && styles.count { it.script == a.script } * 2 < styles.size) return true
+        return (a.tags intersect b.tags).any { tag -> styles.count { tag in it.tags } * 2 < styles.size }
+    }
 
     /** Rounds of asking for radio at their quick pace, before it slows to once a minute. */
     const val EAGER_ROUNDS = 4

@@ -53,6 +53,7 @@ class PreloadPlanTest {
         assertEquals(setOf(0, 1), likely.lyrics)
         assertEquals(setOf(0, 1, 2, 3, 4), likely.sources[SourceTier.HIGH_BITRATE])
         assertEquals(setOf(0, 1, 2), likely.warm)
+        assertEquals(setOf(0, 1, 2, 3, 4), PreloadSteps.forQueue(listOf(0.9, 0.7, 0.6, 0.5, 0.4, 0.35), unmetered = true, boost = false).warm)
         val unlikely = PreloadSteps.forQueue(listOf(0.9, 0.4, 0.2), unmetered = false, boost = false)
         assertEquals(setOf(0), unlikely.sources[SourceTier.LOSSLESS])
         assertEquals(setOf(0, 1), unlikely.sources[SourceTier.HIGH_BITRATE])

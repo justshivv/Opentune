@@ -128,6 +128,12 @@ class PlaybackService : MediaLibraryService() {
     /** Every track queued since the service started, for "don't repeat songs". */
     private val sessionIds = mutableSetOf<String>()
 
+    /** AutoPlay's songs taken out of the queue when the music moved on (see [adaptQueue]); not queued again this session. */
+    private val droppedAutoplay = mutableSetOf<String>()
+    /** The song the next radio leads with after AutoPlay's songs were replaced; then cleared. */
+    private var restyleLead: Song? = null
+    private var lastRestyleAt = 0L
+
     /** The item a failed load was last retried for. See [recover]. */
     private var retriedMediaId: String? = null
 
@@ -1906,18 +1912,31 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }
-        if (outcome == com.opentune.data.reco.ListeningSession.Outcome.SKIPPED) steerAfterSkip()
+        if (outcome != com.opentune.data.reco.ListeningSession.Outcome.PARTIAL) adaptQueue(skipped = outcome == com.opentune.data.reco.ListeningSession.Outcome.SKIPPED)
+    }
+
+    /**
+     * What the songs being listened to share (see [SongStyle.target]): the one playing, then
+     * the latest played through this session.
+     */
+    private fun styleTarget(player: Player): com.opentune.data.reco.SongStyle.Target? {
+        val playing = player.currentMediaItem?.toSong()?.takeUnless { Podcasts.isEpisode(it.videoId) }
+        val through = com.opentune.data.reco.ListeningSession.snapshot().playedThrough
+        return com.opentune.data.reco.SongStyle.target((listOfNotNull(playing) + through).distinctBy { it.videoId })
     }
 
     private var steerJob: Job? = null
 
     /**
-     * After a skip, AutoPlay's songs still to come put back in order with it taken in (see
-     * [QueueEngine.steer]). The next song stays: it may be loading or mixing in already. Not
-     * under the player's own shuffle or repeat one, and the queue must still be as it was when
-     * the order was worked out.
+     * After a song is skipped or played through, AutoPlay's songs still to come follow it. When
+     * the music has moved (to another language or style the songs lined up don't share, or a
+     * run of skips; see [Autoplay.shouldRestyle]), they make way for new radio led by what was
+     * played through. After any other skip they're put back in order with it taken in (see
+     * [QueueEngine.steer]). The next song stays either way: it may be loading or mixing in
+     * already. Not under the player's own shuffle or repeat one, and the queue must still be as
+     * it was when the change was worked out.
      */
-    private fun steerAfterSkip() {
+    private fun adaptQueue(skipped: Boolean) {
         val player = mediaSession?.player ?: return
         if (player.shuffleModeEnabled || player.repeatMode == Player.REPEAT_MODE_ONE) return
         val from = player.currentMediaItemIndex + 2
@@ -1929,14 +1948,37 @@ class PlaybackService : MediaLibraryService() {
         val liked = LibraryStore.liked.value
         steerJob?.cancel()
         steerJob = scope.launch {
-            // A moment for the skip to join the session (see learnFromListen).
+            // A moment for the listen to join the session (see learnFromListen).
             delay(STEER_AFTER_MS)
-            val order = withContext(Dispatchers.Default) {
-                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP))
-            } ?: return@launch
             val ids = tail.map { it.videoId }
-            if (player.mediaItemCount != from + ids.size || (from until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId } != ids) return@launch
-            if (player.currentMediaItemIndex + 2 != from) return@launch
+            fun unchanged() = player.mediaItemCount == from + ids.size && player.currentMediaItemIndex + 2 == from &&
+                (from until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId } == ids
+            val session = com.opentune.data.reco.ListeningSession.snapshot()
+            val ahead = tail.filter { it.queueTier == QueueTier.AUTOPLAY && !it.smartShuffle }
+            val now = SystemClock.elapsedRealtime()
+            if (radioWanted(player) && player.repeatMode == Player.REPEAT_MODE_OFF && now - lastRestyleAt >= RESTYLE_GAP_MS &&
+                Autoplay.shouldRestyle(session.playedThrough, ahead, session.autoplaySkipStreak)
+            ) {
+                if (!unchanged()) return@launch
+                lastRestyleAt = now
+                droppedAutoplay += ahead.map { it.videoId }
+                restyleLead = session.playedThrough.firstOrNull()
+                Log.i(TAG, "The music moved on; replacing ${ahead.size} AutoPlay songs")
+                // Last first, so the places of the ones still to go don't move.
+                for (i in player.mediaItemCount - 1 downTo from) {
+                    val item = player.getMediaItemAt(i)
+                    if (item.queueTier == QueueTier.AUTOPLAY && item.mediaId in droppedAutoplay) player.removeMediaItem(i)
+                }
+                radioJob?.cancel()
+                radioSeed = null
+                extendQueueIfNeeded()
+                return@launch
+            }
+            if (!skipped) return@launch
+            val order = withContext(Dispatchers.Default) {
+                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), styleTarget(player))
+            } ?: return@launch
+            if (!unchanged()) return@launch
             // Moved into place one at a time, so each song keeps its item (and what's loaded of it).
             order.forEachIndexed { k, song ->
                 val at = (from + k until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == song.videoId } ?: return@forEachIndexed
@@ -3692,10 +3734,13 @@ class PlaybackService : MediaLibraryService() {
             val picked = if (Subsonic.isSubsonic(seed)) emptyList() else QueueEngine.seeds(queue, com.opentune.data.reco.ListeningSession.snapshot()) { s ->
                 isYouTubeId(s.videoId) && !Podcasts.isEpisode(s.videoId)
             }
-            val seeds = (if (picked.any { it.videoId == seed }) picked else listOf(seedItem.toSong()) + picked)
+            // After AutoPlay's songs made way for new ones, the song the music moved to leads.
+            val lead = restyleLead?.takeIf { isYouTubeId(it.videoId) }
+            val seeds = (listOfNotNull(lead) + (if (picked.any { it.videoId == seed }) picked else listOf(seedItem.toSong()) + picked))
                 .distinctBy { it.videoId }.take(Autoplay.MAX_SEEDS)
             val queuedAtStart = queue.mapTo(HashSet()) { it.videoId }
-            fun usable(song: Song): Boolean = song.videoId !in queuedAtStart &&
+            val dropped = droppedAutoplay.toSet()
+            fun usable(song: Song): Boolean = song.videoId !in queuedAtStart && song.videoId !in dropped &&
                     !LibraryStore.isDisliked(song.videoId) && !LibraryStore.hidden.value.hides(song.videoId, song.artist)
             fun ask() = seeds.mapIndexed { index, song ->
                 async {
@@ -3752,8 +3797,9 @@ class PlaybackService : MediaLibraryService() {
             val records = History.records.value
             val likedSongs = LibraryStore.liked.value
             val blended = Autoplay.blend(ready, queue)
+            val style = styleTarget(player)
             val radio = withContext(Dispatchers.Default) {
-                QueueEngine.upNext(blended, com.opentune.data.reco.TasteModel.Taste.now(records, likedSongs), queue.takeLast(QueueEngine.ARTIST_GAP))
+                QueueEngine.upNext(blended, com.opentune.data.reco.TasteModel.Taste.now(records, likedSongs), queue.takeLast(QueueEngine.ARTIST_GAP), style)
             }
             if (!radioWanted(player) || AppSettings.playback.value.recommender != engine ||
                 player.repeatMode != Player.REPEAT_MODE_OFF) return@launch
@@ -3766,12 +3812,16 @@ class PlaybackService : MediaLibraryService() {
             // Disliked and hidden songs and artists are never queued on their own.
             val liked = LibraryStore.hidden.value.songs(radio.filterNot { LibraryStore.isDisliked(it.videoId) })
             // Songs already heard this session are skipped when asked, unless that leaves nothing to play.
-            val fresh = Autoplay.newTracks(if (AppSettings.playback.value.noRepeatInSession) queued + sessionIds else queued, liked)
+            val fresh = Autoplay.newTracks(if (AppSettings.playback.value.noRepeatInSession) queued + sessionIds + dropped else queued + dropped, liked)
                 .ifEmpty { Autoplay.newTracks(queued, liked) }
             // Not the same song again in another version (its video, a lyric video, a live take,
-            // a cover) of one already in the queue or another in this batch.
+            // a cover) of one already in the queue, one heard in the last few hours, or another
+            // in this batch; unless that leaves nothing.
             val queuedSongs = (0 until count).map { player.getMediaItemAt(it).toSong() }
-            val radioAdditions = com.opentune.data.reco.SongIdentity.distinct(fresh, queuedSongs)
+            val since = System.currentTimeMillis() - Autoplay.RECENT_MS
+            val heardSongs = records.asSequence().filter { it.playedAt >= since }.map { it.toSong() }.distinctBy { it.videoId }.take(Autoplay.RECENT_SONGS).toList()
+            val radioAdditions = com.opentune.data.reco.SongIdentity.distinct(fresh, queuedSongs + heardSongs)
+                .ifEmpty { com.opentune.data.reco.SongIdentity.distinct(fresh, queuedSongs) }
             // Every song the radios had is in the queue already (a long session on one radio):
             // carry on with your own most played that aren't, artists from this queue first,
             // rather than letting the music stop.
@@ -3788,8 +3838,12 @@ class PlaybackService : MediaLibraryService() {
                 exhaustedSeeds += seed
                 return@launch
             }
+            restyleLead = null
+            // Ten to twenty songs lined up: the rest of the round isn't kept, the next round asks
+            // again from where the queue has got to.
+            val toAdd = additions.take(Autoplay.batchSize(player.upcomingPlayOrder().size - 1))
             val ended = player.playbackState == Player.STATE_ENDED
-            player.addMediaItems(additions.map { it.copy(queueTier = QueueTier.AUTOPLAY).toMediaItem() })
+            player.addMediaItems(toAdd.map { it.copy(queueTier = QueueTier.AUTOPLAY).toMediaItem() })
             // The song finished before the next ones came; carry on into them.
             if (ended && player.playWhenReady) {
                 player.seekToNextMediaItem()
@@ -4195,6 +4249,8 @@ class PlaybackService : MediaLibraryService() {
         const val RADIO_REQUEST_MS = 12_000L
         /** How long after a skip AutoPlay's songs to come are put back in order. */
         const val STEER_AFTER_MS = 400L
+        /** AutoPlay's songs are replaced at most this often, so the queue doesn't churn. */
+        const val RESTYLE_GAP_MS = 2 * 60_000L
         /** How much a song the listener chose themselves teaches the taste model, against one the queue chose. */
         const val OWN_CHOICE_WEIGHT = 0.4
         /** With "end of song", how long the song fades out before it stops. */
