@@ -308,7 +308,7 @@ final class Player: ObservableObject {
         loadTask = Task { [weak self] in
             do {
                 let tried = self?.triedSources ?? []
-                let stream = try await Innertube.shared.stream(song.videoId, skipping: tried)
+                let stream = try await Innertube.shared.stream(await PlaylistMatch.audioId(for: song), skipping: tried)
                 guard !Task.isCancelled, let self, self.current?.videoId == song.videoId else { return }
                 self.triedSources.insert(stream.source)
                 var options: [String: Any] = [:]

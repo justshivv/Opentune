@@ -40,10 +40,11 @@ object Streams {
 
     suspend fun resolve(videoId: String, fresh: Boolean = false, kind: Kind = Kind.AAC): Stream {
         if (!fresh) found[key(videoId, kind)]?.let { (at, s) -> if (System.currentTimeMillis() - at < KEEP_MS) return s }
+        val id = SongVersion.idFor(videoId)
         return gate.withLock {
             withContext(Dispatchers.IO) {
                 init
-                val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
+                val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$id")
                 extractor.fetchPage()
                 val now = System.currentTimeMillis()
                 // Both kinds are kept from the one extraction, so switching engine costs nothing.
