@@ -994,6 +994,9 @@ private fun ChromeLcdLine(progress: Progress, modifier: Modifier, hover: Mutable
                 val r = CornerRadius(h / 2)
                 drawRoundRect(track, Offset(0f, y), Size(size.width, h), r)
                 drawRoundRect(played, Offset(0f, y), Size(size.width * shown.coerceIn(0f, 1f), h), r)
+                // A dot where the played part ends, growing in with the line under the pointer.
+                val dot = 5.dp.toPx() * thick
+                if (dot > 0f) drawCircle(played, dot, Offset((size.width * shown.coerceIn(0f, 1f)).coerceIn(dot, size.width - dot), y + h / 2))
             },
     )
 }
