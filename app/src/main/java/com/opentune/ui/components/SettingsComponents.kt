@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -104,6 +105,9 @@ fun RowDivider() {
 /** How much of a setting's colour shows while it is off because another setting makes it do nothing. */
 const val DISABLED_ROW_ALPHA = 0.38f
 
+/** The most of a setting row its trailing part (a value, a switch) may take; the title keeps the rest. */
+private const val TRAILING_SHARE = 0.45f
+
 /**
  * One setting: optional icon, title, summary, and whatever sits on the
  * right (a switch, a value and chevron, nothing).
@@ -165,7 +169,18 @@ fun SettingRow(
                 }
             }
             if (trailing != null) {
-                Box(Modifier.padding(start = 12.dp)) { trailing() }
+                // At most this much of the row, so a long value (Italian's "Sfocatura della
+                // copertina") can't squeeze the title into a column a few letters wide. The
+                // trailing part is measured before the title, against the room left after the icon.
+                Box(
+                    Modifier
+                        .padding(start = 12.dp)
+                        .layout { measurable, constraints ->
+                            val cap = if (constraints.hasBoundedWidth) (constraints.maxWidth * TRAILING_SHARE).toInt() else constraints.maxWidth
+                            val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = cap.coerceAtLeast(constraints.minWidth)))
+                            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                        },
+                ) { trailing() }
             }
         }
         if (below != null) {
@@ -233,7 +248,17 @@ fun NavRow(
                 )
             }
             if (value != null) {
-                Text(com.opentune.ui.theme.tr(value), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha))
+                // Wraps, then ends in an ellipsis, rather than pushing the arrow off the row.
+                Text(
+                    com.opentune.ui.theme.tr(value),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
+                    textAlign = TextAlign.End,
+                    maxLines = 3,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
             }
             if (busy) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha))
