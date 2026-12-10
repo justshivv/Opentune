@@ -182,10 +182,12 @@ private class ChromePillTrack {
     var drawn: Rect? = null
 }
 
+private val sidebarPrefs = java.util.prefs.Preferences.userRoot().node("com/opentune/desktop")
+
 /**
  * Down the left, full height, on a translucent panel (Windows' Mica where it's on, else the
  * cover-tinted backdrop through a frosted tint): NepTune's mark, the search field (what's typed
- * there drives the Search page), then Home, Explore, Library and Search; under "Your music",
+ * there drives the Search page), then Home, Explore and Library; under "Your music" (which folds away),
  * History, Liked songs, your playlists' page and Listen together; under "Playlists", every
  * playlist in a list that scrolls on its own. Settings is pinned at the foot beside the button
  * that folds the sidebar. Each row's glyph is in the accent, as a Mac's sidebar has them; the
@@ -227,10 +229,7 @@ internal fun Sidebar(
     val asked by Shortcuts.searchFocus.collectAsState()
     LaunchedEffect(asked) { if (asked > 0 && !folded) runCatching { field.requestFocus() } }
     val row = @Composable { icon: ImageVector, label: String, key: Any ->
-        ChromeNavRow(icon, label, key, selected == key, folded, names, track) {
-            onPick(key)
-            if (key == Tab.SEARCH && !folded) runCatching { field.requestFocus() }
-        }
+        ChromeNavRow(icon, label, key, selected == key, folded, names, track) { onPick(key) }
     }
     Box(Modifier.width(if (folded) SIDEBAR_FOLDED else SIDEBAR_WIDTH).fillMaxHeight()) {
         Box(
@@ -268,10 +267,22 @@ internal fun Sidebar(
                     row(Glyph.Home, "Home", Tab.HOME)
                     row(Glyph.Grid, "Explore", Tab.NEW)
                     row(Glyph.Library, "Library", Tab.LIBRARY)
-                    row(Glyph.Search, "Search", Tab.SEARCH)
                 }
-                ChromeGroupLabel("Your music", names, fold)
-                Column(Modifier.padding(horizontal = CHROME_SIDE_INSET).selectableGroup(), verticalArrangement = Arrangement.spacedBy(CHROME_ROW_GAP)) {
+                var musicHidden by remember { mutableStateOf(sidebarPrefs.getBoolean("yourMusicHidden", false)) }
+                Box(Modifier.fillMaxWidth()) {
+                    ChromeGroupLabel("Your music", names, fold)
+                    if (!folded) Box(Modifier.align(Alignment.BottomEnd).padding(end = CHROME_SIDE_INSET)) {
+                        HoverIcon(
+                            if (musicHidden) Glyph.ChevronRight else Glyph.ChevronDown, if (musicHidden) "Show Your music" else "Hide Your music",
+                            size = 28.dp, iconSize = 15.dp, shape = RoundedCornerShape(6.dp),
+                        ) {
+                            musicHidden = !musicHidden
+                            sidebarPrefs.putBoolean("yourMusicHidden", musicHidden)
+                        }
+                    }
+                }
+                // The rail has no heading to show them again from, so it keeps them.
+                if (folded || !musicHidden) Column(Modifier.padding(horizontal = CHROME_SIDE_INSET).selectableGroup(), verticalArrangement = Arrangement.spacedBy(CHROME_ROW_GAP)) {
                     row(Glyph.History, "History", Shelf.RECENT)
                     row(Glyph.Heart, "Liked songs", Shelf.LIKED)
                     row(if (playlists.isEmpty()) Glyph.Add else Glyph.PlayList, if (playlists.isEmpty()) "New playlist" else "Playlists", Shelf.PLAYLISTS)
