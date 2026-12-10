@@ -14,31 +14,41 @@ struct HomeView: View {
     @State private var loading = false
     @State private var error: String?
     @AppStorage(RecentItem.key) private var recents = Data()
+    /** More from the artists in Liked Songs; nil while it's being fetched. */
+    @State private var picks: [LikedPicks.Row]?
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
                 recentGrid
-                let top = featured
+                // With songs liked, Home recommends from their artists in place of YouTube Music's general rows.
+                let general = library.liked.isEmpty || picks?.isEmpty == true
+                let top = general ? featured : nil
                 if let top {
                     featuredRow(top).transition(.opacity)
                 }
                 if !library.recent.isEmpty {
-                    shelf(HomeShelf(title: "Recently Played", items: library.recent.map {
-                        ShelfItem(title: $0.title, subtitle: $0.artist, thumbnailUrl: $0.thumbnailUrl, videoId: $0.videoId, browseId: nil, explicit: $0.isExplicit == true)
-                    }), songs: library.recent)
+                    songCards("Recently Played", library.recent)
                 }
-                ForEach(shelves.filter { $0.id != top?.id }) { s in
-                    if Self.isSongShelf(s) { songShelf(s) } else { shelf(s) }
-                }
-                if loading && shelves.isEmpty {
-                    ForEach(0..<3, id: \.self) { _ in ShelfPlaceholder() }
-                } else if loading {
-                    ProgressView().frame(maxWidth: .infinity).padding()
-                } else if let error, shelves.isEmpty {
-                    ErrorState(message: error) { Task { await load() } }
-                } else if continuation != nil {
-                    Color.clear.frame(height: 1).onAppear { Task { await loadMore() } }
+                if !general {
+                    if let picks {
+                        ForEach(picks, id: \.artist) { songCards("More from \($0.artist)", $0.songs) }
+                    } else {
+                        ForEach(0..<3, id: \.self) { _ in ShelfPlaceholder() }
+                    }
+                } else {
+                    ForEach(shelves.filter { $0.id != top?.id }) { s in
+                        if Self.isSongShelf(s) { songShelf(s) } else { shelf(s) }
+                    }
+                    if loading && shelves.isEmpty {
+                        ForEach(0..<3, id: \.self) { _ in ShelfPlaceholder() }
+                    } else if loading {
+                        ProgressView().frame(maxWidth: .infinity).padding()
+                    } else if let error, shelves.isEmpty {
+                        ErrorState(message: error) { Task { await load() } }
+                    } else if continuation != nil {
+                        Color.clear.frame(height: 1).onAppear { Task { await loadMore() } }
+                    }
                 }
             }
             .padding(.top, 6)
@@ -52,7 +62,11 @@ struct HomeView: View {
                     .accessibilityLabel("Settings")
             }
         }
-        .refreshable { await load() }
+        .refreshable {
+            await load()
+            picks = await LikedPicks.rows(library.liked)
+        }
+        .task(id: LikedPicks.artists(library.liked)) { picks = await LikedPicks.rows(library.liked) }
         .task { if shelves.isEmpty { await load() } }
     }
 
@@ -157,6 +171,12 @@ struct HomeView: View {
             }
             .pagingIfAvailable()
         }
+    }
+
+    private func songCards(_ title: String, _ songs: [Song]) -> some View {
+        shelf(HomeShelf(title: title, items: songs.map {
+            ShelfItem(title: $0.title, subtitle: $0.artist, thumbnailUrl: $0.thumbnailUrl, videoId: $0.videoId, browseId: nil, explicit: $0.isExplicit == true)
+        }), songs: songs)
     }
 
     /** A few songs as rows, the chevron opening all of them. */
