@@ -131,6 +131,38 @@ public enum PlaylistMatch {
         return song
     }
 
+    /** Where to take [song]'s audio from: a music video's official song, when there's the very same one. */
+    public static func audioId(for song: Song) async -> String {
+        // Synced and saved songs lose isVideo, but keep a video's frame as their cover.
+        guard song.isVideo || song.thumbnailUrl?.contains("i.ytimg.com") == true,
+              let results = try? await MusicRepository.searchSongs("\(song.title) \(song.artist)") else { return song.videoId }
+        let songs = results.compactMap { r -> Song? in
+            switch r {
+            case let .track(s), let .topTrack(s): return s
+            case .browse: return nil
+            }
+        }
+        return songVersion(of: song, in: songs) ?? song.videoId
+    }
+
+    /** Same title once the upload's labels are off, by an artist the video names. Twin of SongVersion.match. */
+    static func songVersion(of video: Song, in candidates: [Song]) -> String? {
+        func plain(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        func name(_ title: String, _ artist: String) -> String {
+            title.lowercased()
+                .replacingOccurrences(of: #"[(\[](?![^)\]]*(live|remix|version|slowed|sped|cover|acoustic|instrumental))[^)\]]*(official|video|lyric|visuali[sz]er|audio|\bmv\b|\bhd\b|\b4k\b|\bfeat\b|\bft\b)[^)\]]*[)\]]"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\s(ft|feat)\.? .*$|\|.*$"#, with: "", options: .regularExpression)
+                .components(separatedBy: " - ").filter { !plain($0).contains(artist) }.map(plain).joined()
+        }
+        // Listed among the songs itself: it already is the official one, not another edit's stand-in.
+        if candidates.contains(where: { $0.videoId == video.videoId && !$0.isVideo }) { return video.videoId }
+        let credits = plain(video.artist + video.title)
+        return candidates.first { c in
+            let artist = plain(String(c.artist.prefix { $0 != "," && $0 != "&" }))
+            return !c.isVideo && !artist.isEmpty && credits.contains(artist) && name(c.title, artist) == name(video.title, artist)
+        }?.videoId
+    }
+
     /** Lower-case letters and digits, with "(feat. …)", "- Remastered 2011" and similar taken off. */
     static func key(_ s: String) -> String {
         s.lowercased()

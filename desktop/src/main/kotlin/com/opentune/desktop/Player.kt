@@ -525,6 +525,7 @@ object Player {
     /** Opens song [i] from [atMs]; [paused] loads it without sound (a paused handover), so no engine is needed yet to pause. */
     private fun open(i: Int, atMs: Long = 0, paused: Boolean = false) {
         val song = _queue.value.getOrNull(i) ?: return
+        SongVersion.note(song)
         // The song after this one, already decoding: it takes over at once.
         val ready = synchronized(gate) { prepared?.takeIf { it.song.videoId == song.videoId && atMs == 0L && !paused && it.failed == null } }
         if (ready != null) return adopt(ready, i, fresh = true)
@@ -829,6 +830,7 @@ object Player {
 
     /** Must be called holding [gate]. A bit-perfect FLAC can't share the bus, so it isn't made ahead. */
     private fun prepare(song: Song): Prepared? {
+        SongVersion.note(song)
         val upgrade = upgrades[song.videoId]?.takeIf { System.currentTimeMillis() - it.at < UPGRADE_KEEP_MS && !(it.flac != null && bitPerfect) }
         val p = Prepared(song, upgrade)
         val address = upgrade?.flac?.url ?: upgrade?.saavn ?: addressOf(song.videoId, Streams.Kind.OPUS) ?: return null

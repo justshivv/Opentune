@@ -144,7 +144,7 @@ final class Library: ObservableObject {
             downloadTasks[id] = Task { [weak self] in
                 guard let self else { return }
                 do {
-                    let stream = try await Innertube.shared.stream(id, filesOnly: true)
+                    let stream = try await Innertube.shared.stream(await PlaylistMatch.audioId(for: song), filesOnly: true)
                     let ext = (stream.mimeType ?? "").contains("mp4") ? "m4a" : "audio"
                     let name = id + "." + ext
                     let bytes = try await SongDownloader.fetch(stream, to: self.store.downloadsFolder.appendingPathComponent(name)) { fraction in
