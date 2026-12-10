@@ -1255,8 +1255,26 @@ object AppSettings {
     val effectiveAudioQuality: AudioQuality
         get() = _playback.value.let { if (onMeteredNetwork()) it.mobileQuality else it.wifiQuality }
 
+    /**
+     * The answers of [isOnline] and [onMeteredNetwork], kept for [NETWORK_ANSWER_MS]: each is a
+     * few calls into Android's connectivity service, and a queue of downloaded songs asked them
+     * for every song as it was built, which froze the screen for seconds on a long playlist.
+     */
+    private class NetworkAnswer(val value: Boolean, val at: Long)
+    @Volatile private var onlineAnswer: NetworkAnswer? = null
+    @Volatile private var meteredAnswer: NetworkAnswer? = null
+    private const val NETWORK_ANSWER_MS = 2_000L
+
+    private inline fun remembered(get: () -> NetworkAnswer?, set: (NetworkAnswer) -> Unit, ask: () -> Boolean): Boolean {
+        val now = System.nanoTime() / 1_000_000
+        get()?.let { if (now - it.at in 0 until NETWORK_ANSWER_MS) return it.value }
+        return ask().also { set(NetworkAnswer(it, now)) }
+    }
+
     /** Whether the phone has a working internet connection right now. */
-    fun isOnline(): Boolean {
+    fun isOnline(): Boolean = remembered({ onlineAnswer }, { onlineAnswer = it }, ::askOnline)
+
+    private fun askOnline(): Boolean {
         val cm = connectivity ?: return true
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -1275,7 +1293,9 @@ object AppSettings {
     }
 
     /** On mobile data or another metered network; Wi-Fi under a VPN counts as Wi-Fi. */
-    fun onMeteredNetwork(): Boolean {
+    fun onMeteredNetwork(): Boolean = remembered({ meteredAnswer }, { meteredAnswer = it }, ::askMetered)
+
+    private fun askMetered(): Boolean {
         val cm = connectivity ?: return false
         cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return !com.opentune.data.UnmeteredNetwork.available(cm)

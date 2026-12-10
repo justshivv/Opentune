@@ -544,7 +544,10 @@ class PlayerConnection(private val context: Context) {
                 // radio): stop landing instead of refilling it.
                 if (controller.mediaItemCount < at) return@launch
                 val chunk = ordered.subList(at, minOf(at + QUEUE_CHUNK, ordered.size))
-                controller.addMediaItems(at, chunk.map(::item))
+                // Built off the main thread: a downloaded song's item looks at its file.
+                val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { chunk.map(::item) }
+                if (stamp != queueStamp || controller.mediaItemCount < at) return@launch
+                controller.addMediaItems(at, items)
                 at += chunk.size
                 kotlinx.coroutines.delay(QUEUE_CHUNK_MS)
             }
