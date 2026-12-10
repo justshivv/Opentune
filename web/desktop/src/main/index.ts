@@ -28,6 +28,7 @@ import { buildKeys, LastFm, NO_LASTFM, type LastFmFile } from './lastfm.ts';
 import { chromeAgent, useSystemProxy } from './proxy.ts';
 import { SpotifySession } from './spotify.ts';
 import { JsonStore } from './store.ts';
+import { linuxPasswordStore } from './keyring.ts';
 import { TdlTelegramClient } from '@opentune/shared/telegram/client';
 import { tdlibHost, tdlibProblem } from './telegram/native.ts';
 import { STREAM_SCHEME } from './telegram/stream.ts';
@@ -50,6 +51,12 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 app.setName('NepTune');
+
+// Before the app is ready, or Chromium has already chosen (see keyring.ts).
+if (process.platform === 'linux') {
+  const store = linuxPasswordStore(process.env, process.argv);
+  if (store) app.commandLine.appendSwitch('password-store', store);
+}
 
 const RENDERER = join(__dirname, '..', 'renderer');
 const PRELOAD = join(__dirname, '..', 'preload', 'index.cjs');
