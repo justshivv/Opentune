@@ -32,4 +32,15 @@ class UnmeteredNetworkTest {
     @Test fun anUnmeteredVpnNeedsNoLookUnderneath() {
         assertTrue(unmeteredConnection(meteredVpn.copy(unmetered = true), emptyList()))
     }
+
+    @Test fun meteredWifiIsStillWifiForDownloads() {
+        val hotspot = NetworkFacts(vpn = false, unmetered = false, validated = true, wifi = true)
+        assertTrue(meteredWifiConnection(hotspot, listOf(hotspot)))
+        assertTrue(meteredWifiConnection(meteredVpn, listOf(meteredVpn, hotspot)))
+        assertFalse(meteredWifiConnection(mobile, listOf(mobile)))
+        assertFalse(meteredWifiConnection(meteredVpn, listOf(meteredVpn, mobile)))
+        // Unmetered Wi-Fi is plain Wi-Fi, not this case.
+        assertFalse(meteredWifiConnection(wifi.copy(wifi = true), listOf(wifi.copy(wifi = true))))
+        assertFalse(meteredWifiConnection(null, listOf(hotspot)))
+    }
 }

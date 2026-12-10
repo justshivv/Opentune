@@ -26,6 +26,17 @@ object UnmeteredNetwork {
         return active.vpn && !active.unmetered && unmeteredConnection(active, others(cm))
     }
 
+    /**
+     * On Wi-Fi (or Ethernet) that Android counts as metered, directly or under a VPN: a
+     * network marked "metered" in the Wi-Fi settings, or another phone's hotspot. Still Wi-Fi
+     * to the listener, so "Download on Wi-Fi only" downloads there; Android's "unmetered"
+     * never comes, so such work is scheduled for any connection (see Downloads).
+     */
+    fun meteredWifi(cm: ConnectivityManager): Boolean = meteredWifiConnection(active(cm), others(cm))
+
+    /** On Wi-Fi or Ethernet, metered or not, directly or under a VPN. */
+    fun onWifi(cm: ConnectivityManager): Boolean = available(cm) || meteredWifi(cm)
+
     private fun active(cm: ConnectivityManager): NetworkFacts? =
         cm.activeNetwork?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }?.let(::facts)
 
@@ -36,12 +47,20 @@ object UnmeteredNetwork {
     private fun facts(caps: NetworkCapabilities) = NetworkFacts(
         vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
         unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+        wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
         validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
     )
 }
 
-internal data class NetworkFacts(val vpn: Boolean, val unmetered: Boolean, val validated: Boolean)
+internal data class NetworkFacts(val vpn: Boolean, val unmetered: Boolean, val validated: Boolean, val wifi: Boolean = false)
+
+/** The decision behind [UnmeteredNetwork.meteredWifi]: metered Wi-Fi is the active network, or the one under a VPN. */
+internal fun meteredWifiConnection(active: NetworkFacts?, networks: List<NetworkFacts>): Boolean = when {
+    active == null -> false
+    !active.vpn -> active.wifi && !active.unmetered
+    else -> !unmeteredConnection(active, networks) && networks.any { !it.vpn && it.wifi && !it.unmetered && it.validated }
+}
 
 /**
  * The decision behind [UnmeteredNetwork.available]: the active network is unmetered,
