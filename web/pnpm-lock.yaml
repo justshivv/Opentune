@@ -258,6 +258,13 @@ importers:
         version: 5.0.4(@types/node@22.20.5)(happy-dom@21.0.1)(vite@8.3.4(@types/node@22.20.5)(jiti@2.7.0))
 
   desktop:
+    dependencies:
+      prebuilt-tdlib:
+        specifier: 0.1008070.0
+        version: 0.1008070.0
+      tdl:
+        specifier: 8.1.0
+        version: 8.1.0(supports-color@7.2.0)
     devDependencies:
       '@opentune/shared':
         specifier: workspace:*
@@ -465,6 +472,48 @@ packages:
   '@peculiar/webcrypto@1.7.2':
     resolution: {integrity: sha512-ktTSACRJ5WdpfjHjFT2EWJQQPacGv1cPCDfEbdmpAHOxdFiYqPe4lfnXGA3D8Dg9/0kHPYSvyRlgujIOVlTdvQ==}
     engines: {node: '>=14.18.0'}
+
+  '@prebuilt-tdlib/darwin-arm64@0.1008070.0':
+    resolution: {integrity: sha512-Cn4/fkgTG7Nb3qdZTlrRJop6p+C23jiRWbIcdXoe6hRsLy7YaUeGg3gSfLndECkmXizql5zhL8axTI277lVv+g==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@prebuilt-tdlib/darwin-x64@0.1008070.0':
+    resolution: {integrity: sha512-6rTIhA3+11t8HYIVPsmAAMKf1stWRCb313gT0yLOEmFlHUVvIUmStzTzCUKkfE2tvh4jprxJDlhPiAyHGOFSYw==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@prebuilt-tdlib/linux-arm64-glibc@0.1008070.0':
+    resolution: {integrity: sha512-qHpZHX504+L4NuuV9ynBWISRojwDbZz7aT3RzsiXj4YK2jebf01Hz4hWDzSWQQvWOph+zfze+tHRv8GMRhj6iQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@prebuilt-tdlib/linux-arm64-musl@0.1008070.0':
+    resolution: {integrity: sha512-K5oJzaFrVLhHUNH3jK3ygol+VDC7cxrGZe5ahMO+SjpTOyS4uv4oEgk/W7LswpPy5Sh66oTUU13YfsSJrjcG0w==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@prebuilt-tdlib/linux-x64-glibc@0.1008070.0':
+    resolution: {integrity: sha512-oFavFbH53FhrpHc7PiWFBXKo5+2+Szq1QUssXNPc6bgCuwubzaO8gHzpZPwO1ngyrmqYSbHzhniO6cI6pLHaaw==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@prebuilt-tdlib/linux-x64-musl@0.1008070.0':
+    resolution: {integrity: sha512-5CnV3C5jH8XDnz+gLqMNiBXqHOSaZjRo6RYGywKAuJBfMepV7GeHNOsgEWm8XCAbKds+6GAYDZi4OrO8PeqNhQ==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@prebuilt-tdlib/types@0.1008070.0':
+    resolution: {integrity: sha512-Tf7yPWc5/xX9tpwfdLTo1DF1ABCF27nplpmAbZTRQqFNJu3PlXSWrOhEMo5mCT4EtkQTx7yoTpRxrFyvDVfg4Q==}
+
+  '@prebuilt-tdlib/win32-x64@0.1008070.0':
+    resolution: {integrity: sha512-v8ZLCCH8Esi1RzUOXXasCoikgTyH1eGsClQM8QSndqnd4Y8a18y0DC6vThmyPQyeLfTcW0CF2MuyNoarHXzGAw==}
+    cpu: [x64]
+    os: [win32]
 
   '@remix-run/route-pattern@0.22.1':
     resolution: {integrity: sha512-czdGJWh09Lapvcqt7Vb09KlrU2PhRJ8xQaI+AItTuD9aDJ5MAgxnS38lnys6Ll+6RJEqPiaUqTwIQhVLwFvv+w==}
@@ -1996,8 +2045,15 @@ packages:
     resolution: {integrity: sha512-sey5XPoGJ2VBCcwtHhvwSbMMkYvXyvZkn+FjHsoFij3bcWjJRN4+3Zt7GsZOkgZ8J0maJFCWsYtralZDJVQncg==}
     engines: {node: '>=22.12.0'}
 
+  node-addon-api@7.1.1:
+    resolution: {integrity: sha512-5m3bsyrjFWE1xf7nz7YXdN4udnVtXK6/Yfgn5qnahL6bCkf2yKt4k3nuTKAtT4r3IG8JNR2ncsIMdZuAzJjHQQ==}
+
   node-api-version@0.2.1:
     resolution: {integrity: sha512-2xP/IGGMmmSQpI1+O/k72jF/ykvZ89JeuKX3TLJAYPDVLUalrshrLHkeVcCCZqG/eEa635cr8IBYzgnDvM2O8Q==}
+
+  node-gyp-build@4.8.4:
+    resolution: {integrity: sha512-LA4ZjwlnUblHVgq0oBF3Jl/6h/Nvs5fzBLwdEF4nuxnFdsfajde4WfxtJr3CaiH+F6ewcIB/q4jQ4UzPyid+CQ==}
+    hasBin: true
 
   node-gyp@12.4.0:
     resolution: {integrity: sha512-OMcPNvqTCFUnNaBlmdgq+lfNqY7gTiSmNRDjY3uAXRyudeKZEZxu3CLtjMQrx4zZxCX2b/mpNqTtwuCJgXhHkw==}
@@ -2102,6 +2158,9 @@ packages:
     resolution: {integrity: sha512-b9Eb8h2eVqNE8edvKdwqkrY6O7kAwmI8kcnBv1NScolYJbo59XUF0noFq+lxbC1yN20bmC0WBEbDC5H/7ASb0A==}
     engines: {node: '>=14.0.0'}
     hasBin: true
+
+  prebuilt-tdlib@0.1008070.0:
+    resolution: {integrity: sha512-fngfVYAboGdKrfMfqYnW6vOnwd7Rs1mkAzb1o7NmWc8p+Rmdmj47BPxnKwFKB0fkcQZfesz2XMHDyavTtVn8vQ==}
 
   proc-log@6.1.0:
     resolution: {integrity: sha512-iG+GYldRf2BQ0UDUAd6JQ/RwzaQy6mXmsk/IzlYyal4A4SNFw54MeH4/tLkF4I5WoWG9SQwuqWzS99jaFQHBuQ==}
@@ -2341,6 +2400,10 @@ packages:
 
   tasuku@2.3.0:
     resolution: {integrity: sha512-9Jtk+XAnttslCw4i9RceSZGr2PT5TLn0vUyWnoP2SdlSYzkiYRY6kB5qnPi5IQ/Em8e4oBow1rpaA39iijTIrA==}
+
+  tdl@8.1.0:
+    resolution: {integrity: sha512-idpw60gjJdiJALQg0+6UbxtJTMxVhzZAgCO6QzL81gqBYCkEFjm9zM9HwTTQGeOaAavw4yRHymR68yUUiCoKrA==}
+    engines: {node: '>=16.14.0'}
 
   temp-file@3.4.0:
     resolution: {integrity: sha512-C5tjlC/HCtVUOi3KWVokd4vHVViOmGjtLwIh4MuzPo/nMYTV/p1urt3RnMz2IWXDdKEGJH3k5+KPxtqRsUYGtg==}
@@ -2885,6 +2948,30 @@ snapshots:
       '@peculiar/utils': 2.0.3
       tslib: 2.9.1
       webcrypto-core: 1.9.2
+
+  '@prebuilt-tdlib/darwin-arm64@0.1008070.0':
+    optional: true
+
+  '@prebuilt-tdlib/darwin-x64@0.1008070.0':
+    optional: true
+
+  '@prebuilt-tdlib/linux-arm64-glibc@0.1008070.0':
+    optional: true
+
+  '@prebuilt-tdlib/linux-arm64-musl@0.1008070.0':
+    optional: true
+
+  '@prebuilt-tdlib/linux-x64-glibc@0.1008070.0':
+    optional: true
+
+  '@prebuilt-tdlib/linux-x64-musl@0.1008070.0':
+    optional: true
+
+  '@prebuilt-tdlib/types@0.1008070.0':
+    optional: true
+
+  '@prebuilt-tdlib/win32-x64@0.1008070.0':
+    optional: true
 
   '@remix-run/route-pattern@0.22.1': {}
 
@@ -4257,9 +4344,13 @@ snapshots:
     dependencies:
       semver: 7.7.4
 
+  node-addon-api@7.1.1: {}
+
   node-api-version@0.2.1:
     dependencies:
       semver: 7.7.4
+
+  node-gyp-build@4.8.4: {}
 
   node-gyp@12.4.0:
     dependencies:
@@ -4368,6 +4459,17 @@ snapshots:
     dependencies:
       commander: 9.5.0
     optional: true
+
+  prebuilt-tdlib@0.1008070.0:
+    optionalDependencies:
+      '@prebuilt-tdlib/darwin-arm64': 0.1008070.0
+      '@prebuilt-tdlib/darwin-x64': 0.1008070.0
+      '@prebuilt-tdlib/linux-arm64-glibc': 0.1008070.0
+      '@prebuilt-tdlib/linux-arm64-musl': 0.1008070.0
+      '@prebuilt-tdlib/linux-x64-glibc': 0.1008070.0
+      '@prebuilt-tdlib/linux-x64-musl': 0.1008070.0
+      '@prebuilt-tdlib/types': 0.1008070.0
+      '@prebuilt-tdlib/win32-x64': 0.1008070.0
 
   proc-log@6.1.0: {}
 
@@ -4603,6 +4705,14 @@ snapshots:
       yallist: 5.0.0
 
   tasuku@2.3.0: {}
+
+  tdl@8.1.0(supports-color@7.2.0):
+    dependencies:
+      debug: 4.4.3(supports-color@7.2.0)
+      node-addon-api: 7.1.1
+      node-gyp-build: 4.8.4
+    transitivePeerDependencies:
+      - supports-color
 
   temp-file@3.4.0:
     dependencies:

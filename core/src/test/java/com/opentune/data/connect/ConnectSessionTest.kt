@@ -131,6 +131,8 @@ class ConnectSessionTest {
         val skew: Long = 0,
         /** What it does with remote-control input; null for a device that takes none (not a TV). */
         val remote: ((String, String) -> Boolean)? = null,
+        /** What it does with settings offered to it; null for a device that takes none (a phone). */
+        val offers: ((ConnectMsg.Settings, String) -> Unit)? = null,
     ) {
         val view = MutableStateFlow(ConnectView(id, name))
         val notices = mutableListOf<String>()
@@ -140,7 +142,7 @@ class ConnectSessionTest {
         val clock = { System.currentTimeMillis() + skew }
         fun start(took: Long = 0): Dev {
             link = hub.transport(id, connectMs)
-            session = ConnectSession(g, id, name, "phone", player, link, view, { t, n -> notices += t.replace("{0}", n) }, scope, timings, clock, moved = { movedTo += it }, former = former, took = took, remoteInput = remote ?: { _, _ -> false })
+            session = ConnectSession(g, id, name, "phone", player, link, view, { t, n -> notices += t.replace("{0}", n) }, scope, timings, clock, moved = { movedTo += it }, former = former, took = took, remoteInput = remote ?: { _, _ -> false }, settingsOffered = offers)
             onLoop { session.start() }
             return this
         }
@@ -727,5 +729,64 @@ class ConnectSessionTest {
         assertEquals(y, shown().first)
         assertTrue("at ${shown().second}", shown().second < 1_000)
         eventually("a skipped") { a.player.track == y }
+    }
+
+    @Test fun settingsGoToTheOneDeviceTheyAreForAndAreAnswered() {
+        val offered = java.util.Collections.synchronizedList(mutableListOf<Pair<String, String>>())
+        val elsewhere = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val phone = Dev("p", "Pixel").start()
+        val desk = Dev("d", "Desk", offers = { m, name -> offered += m.id to name }).start()
+        val web = Dev("w", "Chrome", offers = { m, _ -> elsewhere += m.id }).start()
+        eventually("all here") { phone.others() == setOf("d", "w") && desk.others() == setOf("p", "w") }
+        val answers = java.util.Collections.synchronizedList(mutableListOf<ConnectMsg.Ack>())
+        val doc = SharedSettings.document(com.opentune.data.settings.SettingsState())
+        onLoop { phone.session.sendSettings("d", doc) { answers += it } }
+        eventually("offered on the desk") { offered.size == 1 }
+        assertEquals("Pixel", offered.single().second)
+        val id = offered.single().first
+        onLoop { desk.session.answer("p", id, ok = false, reason = ConnectSession.DECLINED) }
+        eventually("answered") { answers.size == 1 }
+        assertEquals(ConnectSession.DECLINED, answers.single().reason)
+        assertFalse(answers.single().ok)
+        assertTrue("only the device it's for is asked", elsewhere.isEmpty())
+        assertTrue(phone.view.value.pending.isEmpty())
+
+        // A copy, or one older than one already offered, isn't offered again.
+        val again = ConnectMsg.Settings("p", 9_000_000_000_000, 0, to = "d", id = "again", settings = doc)
+        onLoop { desk.session.handle(again); desk.session.handle(again) }
+        onLoop { desk.session.handle(again.copy(seq = again.seq - 1, id = "older")) }
+        assertEquals(listOf(id, "again"), offered.map { it.first })
+        // Its own name, trimmed, or the one its presence gave when it has none.
+        onLoop { desk.session.handle(again.copy(seq = again.seq + 1, id = "named", name = "  Phone 2  ")) }
+        assertEquals("Phone 2", offered.last().second)
+    }
+
+    @Test fun aDeviceThatTakesNoSettingsSaysSo() {
+        val offered = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val desk = Dev("d", "Desk", offers = { m, _ -> offered += m.id }).start()
+        val phone = Dev("p", "Pixel").start()
+        pair(desk, phone)
+        val answers = java.util.Collections.synchronizedList(mutableListOf<ConnectMsg.Ack>())
+        // A phone takes none.
+        onLoop { desk.session.sendSettings("p", kotlinx.serialization.json.JsonObject(emptyMap())) { answers += it } }
+        eventually("answered") { answers.size == 1 }
+        assertEquals(ConnectSession.UNSUPPORTED, answers.single().reason)
+        // Nor does anything that isn't a settings document: answered so, never offered.
+        val heard = java.util.Collections.synchronizedList(mutableListOf<ConnectMsg.Ack>())
+        hub.rule = { m -> if (m is ConnectMsg.Ack) heard += m; listOf(0L) }
+        onLoop { desk.session.handle(ConnectMsg.Settings("p", 9_000_000_000_000, 0, to = "d", id = "bad", settings = kotlinx.serialization.json.JsonPrimitive("x"))) }
+        eventually("answered") { heard.any { it.id == "bad" && it.to == "p" && !it.ok && it.reason == ConnectSession.UNSUPPORTED } }
+        assertTrue(offered.isEmpty())
+    }
+
+    @Test fun settingsNobodyAnswersEndQuietly() {
+        val desk = Dev("d", "Desk", offers = { _, _ -> }).start()
+        val phone = Dev("p", "Pixel", timings = fast.copy(settingsMs = 300)).start()
+        pair(desk, phone)
+        val answers = java.util.Collections.synchronizedList(mutableListOf<ConnectMsg.Ack>())
+        onLoop { phone.session.sendSettings("d", kotlinx.serialization.json.JsonObject(emptyMap())) { answers += it } }
+        eventually("given up") { answers.size == 1 }
+        assertEquals(ConnectSession.TIMEOUT, answers.single().reason)
+        assertTrue("no \"isn't answering\": that's the sender's to say", phone.notices.isEmpty())
     }
 }

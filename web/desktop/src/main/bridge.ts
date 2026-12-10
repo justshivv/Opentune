@@ -24,6 +24,8 @@ import type { LastFm } from './lastfm.ts';
 import type { SpotifySession } from './spotify.ts';
 import type { Updater } from './updates.ts';
 import type { JsonStore } from './store.ts';
+import type { Telegram } from './telegram/telegram.ts';
+import { isTelegramMethod, validateTelegramParams } from '@opentune/shared/telegram/validate';
 import type { Vault } from './vault.ts';
 import type { YouTubeSession } from './youtube.ts';
 
@@ -34,7 +36,7 @@ import type { YouTubeSession } from './youtube.ts';
  * tokens (presence goes through the Discord app on this computer instead).
  */
 
-const CAPABILITIES: Capability[] = ['yt', 'yt.auth', 'yt.stats', 'addon', 'lyrics', 'spotify', 'discord', 'discord.local', 'desktop.phone', 'desktop.vault', 'lastfm', 'desktop.update'];
+const CAPABILITIES: Capability[] = ['yt', 'yt.auth', 'yt.stats', 'addon', 'lyrics', 'spotify', 'discord', 'discord.local', 'desktop.phone', 'desktop.vault', 'lastfm', 'desktop.update', 'telegram'];
 const MAX_ERROR_MESSAGE = 500;
 const PASSED_THROUGH: readonly string[] = ['forbidden', 'unauthenticated', 'permission', 'network', 'protocol', 'unsupported'];
 
@@ -49,6 +51,8 @@ export interface BridgeDeps {
   spotify: SpotifySession;
   lastfm: LastFm;
   updater: Updater;
+  /** Telegram (telegram/telegram.ts); null leaves it out of the capabilities. */
+  telegram: Telegram | null;
   /** Opens Spotify's sign-in window over the app's. */
   spotifySignIn(): void;
   /** Asks the listener, in a dialog of the app's own, whether the app may reach these add-on [origins]; true when they allow it. */
@@ -87,6 +91,11 @@ export class DesktopBridge {
       return errorResponse(request.id, 'protocol', `The page speaks bridge protocol ${request.protocol}; this app speaks ${BRIDGE_PROTOCOL}.`);
     }
     try {
+      if (isTelegramMethod(request.method)) {
+        // Every Telegram argument is checked here, in main, before any of it is used.
+        validateTelegramParams(request.method, request.params);
+        return okResponse(request.id, (await this.telegram(request.method, request.params as Record<string, unknown>)) as never);
+      }
       validateParams(request.method, request.params);
       return okResponse(request.id, (await this.dispatch(request)) as never);
     } catch (error) {
@@ -99,7 +108,12 @@ export class DesktopBridge {
     const params = request.params as Record<string, unknown>;
     switch (request.method) {
       case 'ping':
-        return { version: this.deps.version, protocol: BRIDGE_PROTOCOL, browser: 'chromium', capabilities: CAPABILITIES };
+        return {
+          version: this.deps.version,
+          protocol: BRIDGE_PROTOCOL,
+          browser: 'chromium',
+          capabilities: this.deps.telegram ? CAPABILITIES : CAPABILITIES.filter((c) => c !== 'telegram'),
+        };
       case 'yt.fetch':
         return youtube.fetch(request.params as BridgeRequest<'yt.fetch'>['params']);
       case 'yt.authState':
@@ -214,6 +228,13 @@ export class DesktopBridge {
       default:
         throw coded('unsupported', `${request.method} isn't available in the desktop app.`);
     }
+  }
+
+  /** `telegram.*`, with params already checked by validateTelegramParams. Sign-in steps answer at once; their outcome follows as events. */
+  private async telegram(method: string, params: Record<string, unknown>): Promise<unknown> {
+    const tg = this.deps.telegram;
+    if (!tg) throw coded('unsupported', 'Telegram isn’t available in this build.');
+    return tg.call(method, params);
   }
 
   private setPhone(state: PhoneSignInState): PhoneSignInState {

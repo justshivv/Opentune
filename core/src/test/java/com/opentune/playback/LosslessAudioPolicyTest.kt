@@ -19,7 +19,7 @@ class LosslessAudioPolicyTest {
         assertNull(LosslessAudioPolicy.streamInfo(ByteArray(5)))
     }
     @Test fun qualityComparisonNeverTreatsUnknownAsHigherQuality() {
-        val score = com.opentune.data.addons.AddonResolver::qualityScore
+        fun score(bits: Int?, rate: Int?) = com.opentune.data.addons.AddonResolver.qualityScore(bits, rate)
         assertTrue(score(24,96000) > score(16,44100))
         assertTrue(score(16,44100) > score(null,192000))
         assertEquals(score(24,96000),score(24,96000))

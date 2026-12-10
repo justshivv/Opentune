@@ -118,4 +118,28 @@ class RadioTest {
         assertTrue(s.details.startsWith("93.5 FM · Added by you"))
         Radio.setFavourite(s, false)
     }
+
+    @Test fun stationsQueuedFromAListCanBePlayedWithoutBeingRecent() {
+        val (a, b) = Radio.parse(fixture).take(2)
+        assertEquals(null, Radio.streamUrl("radio:not-queued"))
+        Radio.queue(listOf(a, b))
+        // Next and previous reach these from the queue, so their streams must be found.
+        assertEquals(b.streamUrl, Radio.streamUrl(b.id))
+        assertEquals(a, Radio.station(a.id))
+        assertFalse(Radio.recent.value.any { it.uuid == b.uuid })
+    }
+
+    @Test fun aStationIsCountedOnceAMinute() {
+        assertTrue(Radio.firstClick("click-test", 1_000_000))
+        assertFalse(Radio.firstClick("click-test", 1_030_000))
+        assertTrue(Radio.firstClick("another", 1_030_000))
+        assertTrue(Radio.firstClick("click-test", 1_061_000))
+    }
+
+    @Test fun aQueuedStationsFaviconIsKnownAsALogo() {
+        val s = Radio.parse(fixture).first { it.favicon != null }
+        assertFalse(Radio.isLogo("https://example.com/cover.jpg"))
+        Radio.queue(listOf(s))
+        assertTrue(Radio.isLogo(s.favicon!!))
+    }
 }

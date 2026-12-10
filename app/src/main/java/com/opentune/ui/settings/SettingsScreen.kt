@@ -1101,6 +1101,14 @@ private fun settingsSections(
                 Entry("Not on the phone's speaker", "flac lossless speaker headphones bluetooth output") {
                     ToggleRow("Not on the phone's speaker", pb.losslessOffSpeaker, { v -> AppSettings.updatePlayback { it.copy(losslessOffSpeaker = v) } }, summary = "When on, the phone's own speaker plays YouTube even with Lossless selected. Headphones, Bluetooth, USB and other outputs still get FLAC", icon = ImageVector.vectorResource(AppIcons.HighQuality))
                 },
+                Entry("Dolby Atmos", "dolby atmos surround spatial e-ac-3 eac3 ac-4 ac4 ddp digital plus 5.1 7.1 add-ons addons") {
+                    // What this phone (and the output it's on) can do with Dolby, looked at afresh here.
+                    val dolbySupport = remember { com.opentune.playback.DolbyOutput.refresh(context); com.opentune.playback.DolbyOutput.describe() }
+                    val hiFi = pb.bitPerfectMode != com.opentune.data.settings.BitPerfectOutput.OFF
+                    ToggleRow("Dolby Atmos", pb.dolbyAtmos, { v -> AppSettings.updatePlayback { it.copy(dolbyAtmos = v) } },
+                        summary = if (hiFi) "Paused while Hi-Fi (bit-perfect) output is on" else "Plays Dolby from add-ons that offer it, ahead of their lossless files. $dolbySupport",
+                        icon = ImageVector.vectorResource(AppIcons.SurroundSound))
+                },
                 // On the main Settings page; here only so searching finds it.
                 Entry("Audio sources", "audio add-ons addons source URL manifest order priority lossless flac high res") {
                     NavRow("Audio sources", { audioAddons = true }, summary = audioSourcesSummary(), icon = ImageVector.vectorResource(AppIcons.Extension))

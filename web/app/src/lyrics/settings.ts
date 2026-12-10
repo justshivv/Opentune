@@ -17,6 +17,8 @@ interface LyricsSettings {
   move: (id: LyricsSourceId, by: -1 | 1) => void;
   setPreferSyllables: (on: boolean) => void;
   setPaxsenixKey: (key: string) => void;
+  /** A whole order and set of switched-off sources at once (another device's, taken over Connect). */
+  setSources: (order: readonly LyricsSourceId[], disabled: readonly LyricsSourceId[]) => void;
   reset: () => void;
 }
 
@@ -59,6 +61,7 @@ export const useLyricsSettings = create<LyricsSettings>()((set, get) => {
     },
     setPreferSyllables: (preferSyllables) => save({ preferSyllables }),
     setPaxsenixKey: (paxsenixKey) => save({ paxsenixKey: paxsenixKey.trim() }),
+    setSources: (order, disabled) => save({ order: orderedSources(order), disabled: [...new Set(disabled)] }),
     reset: () => save(DEFAULTS),
   };
 });

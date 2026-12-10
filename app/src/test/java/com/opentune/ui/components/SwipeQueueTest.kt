@@ -108,4 +108,13 @@ class BubblePopTest {
         assertEquals(listOf("a#1", "b#1", "a#2", "c#1"), before)
         assertEquals(listOf(before[0], before[2], before[3]), after)
     }
+
+    @Test fun onlyAMostlySidewaysFirstMoveSwipesTheRow() {
+        assertTrue(SwipeQueue.claims(30f, 0f))
+        assertTrue(SwipeQueue.claims(-30f, 10f))
+        // A scroll starting on a thumb's arc, about 30 degrees off level: the list's (issue 178).
+        assertFalse(SwipeQueue.claims(26f, -15f))
+        assertFalse(SwipeQueue.claims(10f, 30f))
+        assertFalse(SwipeQueue.claims(0f, 0f))
+    }
 }

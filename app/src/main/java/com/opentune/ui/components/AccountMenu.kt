@@ -87,6 +87,10 @@ fun AccountMenu(nav: AccountMenuNav, anchor: androidx.compose.ui.geometry.Rect? 
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
     val card = colors.surfaceContainerHigh.compositeOver(colors.background).compositeOver(if (dark) Color.Black else Color.White)
+    // Right to left (Arabic, Hebrew, Persian, Urdu) the button sits at the screen's left, and the
+    // card's end, the edge it hangs from, is its left edge: it grows out of that corner instead.
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val growFrom = TransformOrigin(if (rtl) 0f else 1f, 0f)
     androidx.compose.ui.window.Dialog(
         onDismissRequest = close,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -104,16 +108,21 @@ fun AccountMenu(nav: AccountMenuNav, anchor: androidx.compose.ui.geometry.Rect? 
             AnimatedVisibility(
                 shown,
                 modifier = Modifier.align(Alignment.TopEnd),
-                enter = if (calm) fadeIn(tween(120)) else fadeIn(tween(160)) + scaleIn(tween(240), initialScale = 0.86f, transformOrigin = TransformOrigin(1f, 0f)),
-                exit = if (calm) fadeOut(tween(100)) else fadeOut(tween(140)) + scaleOut(tween(160), targetScale = 0.92f, transformOrigin = TransformOrigin(1f, 0f)),
+                enter = if (calm) fadeIn(tween(120)) else fadeIn(tween(160)) + scaleIn(tween(240), initialScale = 0.86f, transformOrigin = growFrom),
+                exit = if (calm) fadeOut(tween(100)) else fadeOut(tween(140)) + scaleOut(tween(160), targetScale = 0.92f, transformOrigin = growFrom),
             ) {
                 BoxWithConstraints {
-                    // From the button it was opened from: the card's top and its right edge are
-                    // the button's own, measured off the screen this dialog fills. With no
-                    // button known, the card keeps the screen's top corner as before.
+                    // From the button it was opened from: the card's top and its end edge are
+                    // the button's own, measured off the screen this dialog fills. The button's
+                    // place is in screen terms, left to right, so the card's end is the button's
+                    // right edge left to right and its left edge right to left (the padding below
+                    // is from the end, whichever side that is). With no button known, the card
+                    // keeps the screen's top corner as before.
                     val density = androidx.compose.ui.platform.LocalDensity.current
                     val cardTop = anchor?.let { with(density) { it.top.toDp() } }
-                    val cardEnd = anchor?.let { (maxWidth - with(density) { it.right.toDp() }).coerceAtLeast(0.dp) }
+                    val cardEnd = anchor?.let {
+                        with(density) { if (rtl) it.left.toDp() else maxWidth - it.right.toDp() }.coerceAtLeast(0.dp)
+                    }
                     // The card never outgrows the screen: its height is what is left under
                     // its top, with 64.dp kept clear at the bottom — a cap measured from
                     // the screen's top alone let it run past the bottom edge of a short

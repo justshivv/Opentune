@@ -18,3 +18,6 @@ patchedDependencies:
 allowBuilds:
   electron: true
   electron-winstaller: false
+  # tdl (the desktop app's Telegram client) ships N-API prebuilds for every system it builds
+  # for; its install script would only compile one from source when they're missing.
+  tdl: false

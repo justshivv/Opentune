@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAddons } from '@/addons/client';
 import { usePlayer } from '@/state/player';
+import { telegramFetchText, useTelegramFetch } from '@/telegram/host';
 import { qualityLabel } from './quality';
 /** How the music sounds on the person's other device playing it (Connect), in its own words. */
 export function RemoteQualityLabel({ text }: { text: string | null }) {
@@ -25,7 +26,10 @@ export function QualityLabel() {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { if (details) dialog.current?.showModal(); }, [details]);
   const close = () => { dialog.current?.close(); setDetails(false); };
-  const quality = qualityLabel(track?.streamInfo ?? null, enabled && upgrading, status);
+  // A Telegram song in the browser downloads whole before it plays: how far it's got.
+  const fetching = useTelegramFetch(s => (s.videoId !== null && s.videoId === track?.videoId ? s : null));
+  const label = qualityLabel(track?.streamInfo ?? null, enabled && upgrading, status);
+  const quality = fetching && status !== 'error' ? { text: telegramFetchText(fetching), lossless: false } : label;
   return <>
     <button className="ot-quality" data-lossless={quality.lossless} onClick={() => setDetails(true)} aria-label={`Audio details: ${quality.text}`}>
       {quality.lossless ? <AudioLines size={17} /> : <span className="ot-hq" aria-hidden="true">HQ</span>}<span>{quality.text}</span>

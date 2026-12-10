@@ -25,6 +25,8 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
             .components {
                 // The same picture asked for several times at once is downloaded once.
                 add(com.opentune.ui.components.OneFetchPerImage())
+                // A station's small favicon becomes a square cover rather than a stretched blur.
+                add(com.opentune.ui.components.StationLogos())
                 add(OkHttpNetworkFetcherFactory(callFactory = { Http.client }))
                 add(coil3.svg.SvgDecoder.Factory())
                 add(coil3.map.Mapper<String, String> { data, _ -> com.opentune.data.library.LibraryArtwork.local(data) })

@@ -1,22 +1,47 @@
-# TDLib for the phone app's Telegram source, built from pinned sources by
-# third_party/tdlib/build-android.sh: TDLib and OpenSSL fetched with git and checked by
-# commit hash, compiled with the NDK for arm64-v8a, armeabi-v7a and x86_64.
+# TDLib built from pinned sources, for the phone app and for the browser web player.
 #
+# Android (the "build" job): third_party/tdlib/build-android.sh, TDLib and OpenSSL fetched with
+# git and checked by commit hash, compiled with the NDK for arm64-v8a, armeabi-v7a and x86_64.
 # The libraries are cached under a key made of the TDLib commit, the OpenSSL tag and commit,
 # the NDK, and the script's own hash, so they're built once per change, not per push. Every
 # workflow that builds the phone APK calls this one and downloads the "tdlib-android" artifact
 # into third_party/tdlib/out; the APK build fails if a library is missing.
-name: TDLib (Android)
+#
+# Web (the "web" job, with `web: true`): third_party/tdlib/build-web.sh, TDLib compiled to
+# WebAssembly by TDLib's own example/web scripts in the emsdk 3.1.1 image (pinned by digest),
+# and TDLib's tdweb wrapper bundled from its lockfile. Cached the same way, under
+# tdlib-web-<key>; handed on as the "tdlib-web" artifact, which the Website workflow (pages.yml)
+# serves at /Opentune/player/tdlib/.
+name: TDLib
 
 on:
   workflow_call:
+    inputs:
+      android:
+        description: Build TDLib for the phone app (the tdlib-android artifact)
+        type: boolean
+        default: true
+      web:
+        description: Build TDLib for the browser web player (the tdlib-web artifact)
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      android:
+        description: Build TDLib for the phone app (the tdlib-android artifact)
+        type: boolean
+        default: true
+      web:
+        description: Build TDLib for the browser web player (the tdlib-web artifact)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: inputs.android
     runs-on: ubuntu-latest
     # A first build of all three ABIs takes a couple of hours; a cached one, a minute.
     timeout-minutes: 300
@@ -68,5 +93,50 @@ jobs:
           name: tdlib-android
           path: third_party/tdlib/out
           include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  web:
+    if: inputs.web
+    runs-on: ubuntu-latest
+    # A first build (OpenSSL and TDLib to WebAssembly) takes an hour or two; a cached one, a minute.
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache key
+        id: key
+        run: echo "key=tdlib-web-$(third_party/tdlib/build-web.sh --key)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: third_party/tdlib/out-web
+          key: ${{ steps.key.outputs.key }}
+
+      # tdweb is bundled outside the emsdk image (its node 14 and npm 6 can't read TDLib's lockfile).
+      - uses: actions/setup-node@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version: "22"
+
+      - name: Build TDLib for the web
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: third_party/tdlib/build-web.sh --docker --jobs 4 --work "$RUNNER_TEMP/tdlib-web-work"
+
+      - name: Check the build
+        working-directory: third_party/tdlib/out-web
+        run: |
+          test -s manifest.json || { echo "TDLib for the web is missing its manifest"; exit 1; }
+          sha256sum -c --quiet SHA256SUMS
+          ls *.wasm >/dev/null
+          grep -q 'use_secret_chats = false' ./*.worker.js || { echo "tdweb's worker still turns secret chats on"; exit 1; }
+          cat BUILD-INFO SHA256SUMS
+
+      # Hidden files (the .key the cache keeps) stay out: everything uploaded is served.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tdlib-web
+          path: third_party/tdlib/out-web
           if-no-files-found: error
           retention-days: 7

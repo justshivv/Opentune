@@ -289,4 +289,52 @@ class AddonResolverTest {
         assertEquals("paniyon sa atif aslam", searched.first())
         assertTrue(lines.contains("Unified: verified FLAC"))
     }
+
+    /** An add-on with a Dolby quality: Atmos when asked for it, FLAC otherwise. */
+    private fun dolbyClient(base: String) = AddonClient(base, { url ->
+        calls += url
+        val name = AddonProtocol.url(base).host.substringBefore('.')
+        when {
+            "manifest.json" in url -> """{"id":"$name","name":"$name","version":"1","settings":[{"key":"quality","default":"LOSSLESS","options":[{"value":"HI_RES_LOSSLESS"},{"value":"LOSSLESS"},{"value":"DOLBY_ATMOS"}]}]}"""
+            "/search" in url -> """{"tracks":[{"id":"right","title":"Wo Noor","artist":"AP Dhillon","duration":180}]}"""
+            "DOLBY_ATMOS" in url -> """{"url":"https://cdn.example/atmos.mp4","codec":"eac3-joc"}"""
+            else -> """{"url":"https://cdn.example/file.flac","codec":"flac"}"""
+        }
+    })
+    private val eac3 = byteArrayOf(0x0b, 0x77) + ByteArray(62)
+    private suspend fun resolveDolby(wanted: Boolean, download: Boolean = false, dolbyBytes: ByteArray = eac3): AddonStream? =
+        AddonResolver.resolve(song, 180000, download, clientFor = ::dolbyClient,
+            probe = { url, size, _ -> if ("atmos" in url) dolbyBytes.copyOf(minOf(size, dolbyBytes.size)) else header(24, 96_000).copyOf(size) },
+            dolby = { wanted })
+
+    @Test fun dolbyIsAskedForAndPlayedOnlyWhenWanted() = runBlocking {
+        add("atmos")
+        val dolby = resolveDolby(wanted = true)!!
+        assertEquals("eac3-joc", dolby.codec)
+        assertEquals("DOLBY_ATMOS", dolby.tier)
+        calls.clear()
+        val flac = resolveDolby(wanted = false)!!
+        assertEquals("flac", flac.codec)
+        assertFalse(calls.any { "DOLBY_ATMOS" in it })
+    }
+
+    @Test fun downloadsNeverTakeDolby() = runBlocking {
+        add("atmos")
+        assertEquals("flac", resolveDolby(wanted = true, download = true)!!.codec)
+        assertFalse(calls.any { "DOLBY_ATMOS" in it })
+    }
+
+    @Test fun aFileThatIsNotDolbyFallsBackToLossless() = runBlocking {
+        add("atmos")
+        val result = resolveDolby(wanted = true, dolbyBytes = "<html>gone</html>".toByteArray())!!
+        assertTrue(calls.any { "DOLBY_ATMOS" in it })
+        assertEquals("flac", result.codec)
+        assertEquals(24, result.bits)
+    }
+
+    @Test fun anEncryptedDolbyFileIsRefused() = runBlocking {
+        add("atmos")
+        val protectedMp4 = byteArrayOf(0, 0, 0, 24) + "ftypmp42".toByteArray() + ByteArray(12) + "moovencasinfec-3".toByteArray()
+        assertEquals("flac", resolveDolby(wanted = true, dolbyBytes = protectedMp4)!!.codec)
+    }
 }

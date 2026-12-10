@@ -5,6 +5,8 @@ import com.opentune.data.isYouTubeId
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 /** A song as Connect passes it between devices: enough for another one to play it. */
 @Serializable
@@ -98,7 +100,7 @@ sealed interface ConnectMsg {
         val index: Int? = null,
     ) : ConnectMsg
 
-    /** The answer to a [Command] or [Transfer] with the same [id]. */
+    /** The answer to a [Command], [Transfer] or [Settings] with the same [id]. */
     @Serializable @SerialName("ack")
     data class Ack(override val from: String, override val seq: Long, override val at: Long, val to: String, val id: String, val ok: Boolean = true, val reason: String? = null) : ConnectMsg
 
@@ -114,6 +116,25 @@ sealed interface ConnectMsg {
         val index: Int = 0,
         val pos: Long = 0,
         val playing: Boolean = true,
+    ) : ConnectMsg
+
+    /**
+     * This phone's settings offered to device [to], for the person there to take or leave; answered
+     * with an [Ack]: ok once taken (or when they already matched), "declined" or "unsupported" if
+     * not, and nothing at all for an offer a newer one replaced on screen. [settings] is the phone's
+     * SettingsState as AppSettings saves it (see [SharedSettings]), an object; it's typed loosely
+     * here so a receiver can answer "unsupported" to anything else rather than drop it unheard.
+     * [name] is the sender's name, for the question asked there.
+     */
+    @Serializable @SerialName("settings")
+    data class Settings(
+        override val from: String,
+        override val seq: Long,
+        override val at: Long,
+        val to: String,
+        val id: String,
+        val name: String? = null,
+        val settings: JsonElement,
     ) : ConnectMsg
 
     /**
@@ -140,8 +161,21 @@ sealed interface ConnectMsg {
         fun encode(msg: ConnectMsg): String = json.encodeToString(serializer(), msg)
         fun decode(text: String): ConnectMsg? = runCatching { json.decodeFromString(serializer(), text) }.getOrNull()
 
-        /** [msg] sealed for [group], its queue cut from the end until it fits a relay's limit. */
+        /**
+         * [msg] sealed for [group], its queue cut from the end until it fits a relay's limit; for
+         * settings, their biggest optional parts left out one by one (see [SharedSettings.lighter]).
+         */
         fun fit(msg: ConnectMsg, group: ConnectGroup, limit: Int = MAX_SEALED): String {
+            if (msg is Settings) {
+                var sealed = group.seal(encode(msg))
+                val doc = msg.settings as? JsonObject ?: return sealed
+                var step = 0
+                while (sealed.length > limit) {
+                    val lighter = SharedSettings.lighter(doc, step++) ?: break
+                    sealed = group.seal(encode(msg.copy(settings = lighter)))
+                }
+                return sealed
+            }
             var m = trimmed(msg, MAX_QUEUE)
             var sealed = group.seal(encode(m))
             while (sealed.length > limit) {

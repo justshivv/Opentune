@@ -211,6 +211,9 @@ class TelegramSession(
         val p = TelegramAuth.problemOf(e)
         // Only the kind: a message could quote what was typed.
         Log.w(TAG, "Sign-in step failed: ${p.javaClass.simpleName}${if (p is TelegramProblem.FloodWait) " (${p.seconds} s)" else ""}")
+        // Keys Telegram refuses before anyone signed in with them: forgotten, TDLib closed, and
+        // back to the keys with the reason, so they can be typed again (Telegram checks them only now).
+        if (p == TelegramProblem.BadKeys && client != null && !signedInOnce && !leaving) signOut()
         _problem.value = p
     }
 

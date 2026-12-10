@@ -54,7 +54,7 @@ object AddonResolver {
         if ((limitedUntil["$addon:$song"] ?: 0) > now()) return null
         return try {
             clientFor(source.base).stream(trackId, source.manifest, tier.ifEmpty { "HI_RES_LOSSLESS" }, fresh = true)
-                .takeIf { it.lossless }?.url
+                .takeIf { it.lossless || (it.dolby && com.opentune.playback.DolbyOutput.wanted(it.codec)) }?.url
         } catch (e: CancellationException) { throw e }
         catch (e: AddonHttp.Failure) { if (e.status == 429) limit(addon, song, e); null }
         catch (_: Exception) { null }
@@ -77,8 +77,18 @@ object AddonResolver {
         report: (String) -> Unit = {},
         late: (AddonStream) -> Unit = {},
         clientFor: (String) -> AddonClient = AddonClient::forBase,
-        probe: suspend (String, Int, Boolean) -> ByteArray = AddonHttp::bytes): AddonStream? =
-        resolveAll(song, durationMs, download, bestAvailable, report, late, clientFor = clientFor, probe = probe).firstOrNull()
+        probe: suspend (String, Int, Boolean) -> ByteArray = AddonHttp::bytes,
+        dolby: (String?) -> Boolean = ::dolbyWanted): AddonStream? =
+        resolveAll(song, durationMs, download, bestAvailable, report, late, clientFor = clientFor, probe = probe, dolby = dolby).firstOrNull()
+
+    /** Whether Dolby is wanted and playable here: for [codec], or for any Dolby codec when null. */
+    private fun dolbyWanted(codec: String?): Boolean =
+        if (codec == null) com.opentune.playback.DolbyOutput.wanted() else com.opentune.playback.DolbyOutput.wanted(codec)
+
+    /** A segmented stream's playlist or manifest that is one, and not encrypted. */
+    private fun manifestValid(transport: String, text: String): Boolean =
+        if (transport == "hls") text.trimStart().startsWith("#EXTM3U") && !Regex("#EXT-X-(?:SESSION-)?KEY:.*METHOD=(?!NONE)").containsMatchIn(text)
+        else text.contains("<MPD") && !text.contains("ContentProtection", true)
 
     /**
      * Every verified match [resolve] found, best first (ties in the
@@ -91,8 +101,11 @@ object AddonResolver {
         skip: Set<String> = emptySet(),
         settled: (addon: String, erred: Boolean) -> Unit = { _, _ -> },
         clientFor: (String) -> AddonClient = AddonClient::forBase,
-        probe: suspend (String, Int, Boolean) -> ByteArray = AddonHttp::bytes): List<AddonStream> = withContext(Dispatchers.IO) {
+        probe: suspend (String, Int, Boolean) -> ByteArray = AddonHttp::bytes,
+        dolby: (String?) -> Boolean = ::dolbyWanted): List<AddonStream> = withContext(Dispatchers.IO) {
         if (durationMs <= 0) return@withContext emptyList()
+        // Dolby is for listening: a download keeps to lossless files.
+        fun dolbyOk(codec: String?) = !download && dolby(codec)
         // What the add-ons are asked for and judged against: BitChord's matcher, so the packaging
         // on a YouTube title ("(From …)", "(feat. …)", "- Remastered") and a credit that names one
         // singer where the catalogue names two don't hide a recording the add-on has.
@@ -100,6 +113,25 @@ object AddonResolver {
             song.albumName, isVideo = song.isVideo)
         // The best each add-on has: hi-res where it offers it, else lossless.
         val tier = "HI_RES_LOSSLESS"
+        /**
+         * [stream], a Dolby file an add-on offered, once its first bytes (or its playlist) say it is
+         * Dolby audio and not encrypted; null, said why, when they don't.
+         */
+        suspend fun dolbyChecked(stream: AddonStream, name: String): AddonStream? {
+            val prefix = try { probe(stream.url, 65536, true) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (stream.transport != null) {
+                if (prefix == null || !manifestValid(stream.transport, prefix.toString(Charsets.UTF_8))) {
+                    report(com.opentune.i18n.Tr.f("{0}: invalid or protected media manifest", name)); return null
+                }
+                return stream.copy(bits = null)
+            }
+            return when (prefix?.let(DolbyAudio::header) ?: DolbyAudio.Header.UNCHECKED) {
+                DolbyAudio.Header.NOT_DOLBY -> { report(com.opentune.i18n.Tr.f("{0}: file labelled Dolby is not Dolby audio", name)); null }
+                DolbyAudio.Header.PROTECTED -> { report(com.opentune.i18n.Tr.f("{0}: Dolby file is encrypted", name)); null }
+                // Read as Dolby, or not readable from its start (then the decoder says once it plays).
+                else -> stream.copy(bits = null)
+            }
+        }
         /** [outcome]: asked over the network at all, and erred rather than answered. */
         suspend fun attempt(addon: AudioAddon, outcome: BooleanArray): AddonStream? {
             if (!addon.enabled) return null
@@ -144,11 +176,37 @@ object AddonResolver {
                             if (!permitted()) return@lookup null
                             stage = "resolving audio"
                             report("${addon.manifest.name}: $stage")
+                            fun found(s: AddonStream, at: String) = s.copy(addonId = addon.key, provider = manifest.name,
+                                trackId = if (track.streamUrl != null && s.url == track.streamUrl) "" else track.id, tier = at)
+                            // Dolby first, where it's wanted and the add-on has a quality for it.
+                            val dolbyTier = if (dolbyOk(null)) DolbyAudio.tier(manifest.qualities) else null
+                            if (dolbyTier != null) {
+                                val offered = try { client.stream(track.id, manifest, dolbyTier, fresh) }
+                                    catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                                if (offered != null && offered.dolby && dolbyOk(offered.codec)) {
+                                    stage = "checking audio header"
+                                    report("${addon.manifest.name}: $stage")
+                                    dolbyChecked(offered, manifest.name)?.let { checked ->
+                                        report(com.opentune.i18n.Tr.f("{0}: {1}", manifest.name, DolbyAudio.name(checked.codec)))
+                                        return@lookup found(checked, dolbyTier)
+                                    }
+                                }
+                                if (!permitted()) return@lookup null
+                            }
                             var asked = tier
                             var stream = try { client.stream(track.id, manifest, tier, fresh) }
                             catch (e: AddonHttp.Failure) {
                                 if (e.status != 404 || track.streamUrl == null) throw e
                                 AddonProtocol.stream(org.json.JSONObject().put("url", track.streamUrl).put("format", track.format).toString())
+                            }
+                            // An add-on that answers its best quality in Dolby, with no tier named for it.
+                            if (stream.dolby && dolbyOk(stream.codec)) {
+                                stage = "checking audio header"
+                                report("${addon.manifest.name}: $stage")
+                                dolbyChecked(stream, manifest.name)?.let { checked ->
+                                    report(com.opentune.i18n.Tr.f("{0}: {1}", manifest.name, DolbyAudio.name(checked.codec)))
+                                    return@lookup found(checked, asked)
+                                }
                             }
                             // An add-on with no hi-res setting can take that ask as its first (lossy) quality:
                             // asked once more for plain lossless before it's passed over.
@@ -192,10 +250,7 @@ object AddonResolver {
                             } else {
                                 val prefix = probe(stream.url, 65536, true)
                                 if (stream.transport != null) {
-                                    val text = prefix.toString(Charsets.UTF_8)
-                                    val valid = if (stream.transport == "hls") text.trimStart().startsWith("#EXTM3U") && !Regex("#EXT-X-(?:SESSION-)?KEY:.*METHOD=(?!NONE)").containsMatchIn(text)
-                                        else text.contains("<MPD") && !text.contains("ContentProtection", true)
-                                    if (!valid) { report(com.opentune.i18n.Tr.f("{0}: invalid or protected media manifest", manifest.name)); continue }
+                                    if (!manifestValid(stream.transport, prefix.toString(Charsets.UTF_8))) { report(com.opentune.i18n.Tr.f("{0}: invalid or protected media manifest", manifest.name)); continue }
                                 }
                                 if (stream.transport == "hls") {
                                     val text = prefix.toString(Charsets.UTF_8)
@@ -209,8 +264,7 @@ object AddonResolver {
                                 } else stream
                             }
                             report("${manifest.name}: ${if (verified) "verified FLAC" else "lossless requested; decoder confirms quality during playback"}")
-                            return@lookup checked.copy(addonId = addon.key, provider = manifest.name,
-                                trackId = if (track.streamUrl != null && stream.url == track.streamUrl) "" else track.id, tier = asked)
+                            return@lookup found(checked, asked)
                         }
                         null
                     } catch (e: CancellationException) { throw e }
@@ -302,14 +356,14 @@ object AddonResolver {
 
     /** [found]'s streams, best quality first, the earlier in the listener's order on a tie. */
     internal fun ranked(found: List<AddonStream?>): List<AddonStream> =
-        found.filterNotNull().sortedByDescending { qualityScore(it.bits, it.sampleRate) }
+        found.filterNotNull().sortedByDescending { qualityScore(it.bits, it.sampleRate, it.codec) }
 
     /** The best of [found] (in the listener's order, nulls for add-ons with nothing): highest quality, the earlier one on a tie. */
     internal fun pickBest(found: List<AddonStream?>): AddonStream? {
         var best: AddonStream? = null
         for (s in found) {
             if (s == null) continue
-            if (best == null || qualityScore(s.bits, s.sampleRate) > qualityScore(best.bits, best.sampleRate)) best = s
+            if (best == null || qualityScore(s.bits, s.sampleRate, s.codec) > qualityScore(best.bits, best.sampleRate, best.codec)) best = s
         }
         return best
     }
@@ -324,8 +378,14 @@ object AddonResolver {
     private const val FAILED_HOLD_MS = 20_000L
     /** Only a guard against a connection that never answers; a slow add-on is waited for. */
     private const val ADDON_LIMIT_MS = 45_000L
-    /** Unknown quality never outranks measured CD quality; ties preserve source priority. */
-    fun qualityScore(bits: Int?, rate: Int?): Long = (bits ?: 0).toLong() * (rate ?: 0)
+    /**
+     * Unknown quality never outranks measured CD quality; ties preserve source priority. A Dolby
+     * stream is only ever found when the listener asked for Dolby, so it ranks above every
+     * lossless file: a FLAC turning up later doesn't take its place.
+     */
+    fun qualityScore(bits: Int?, rate: Int?, codec: String? = null): Long =
+        if (DolbyAudio.isDolby(codec)) DOLBY_SCORE else (bits ?: 0).toLong() * (rate ?: 0)
+    private const val DOLBY_SCORE = 1L shl 40
 
     /** Fixed diagnostics only: exceptions may contain private add-on URLs or tokens. */
     internal fun failureDescription(stage: String, error: Exception): String = when (error) {

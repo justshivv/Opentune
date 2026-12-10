@@ -48,6 +48,9 @@ export type ConnectMsg =
   | (Base & { type: 'ack'; to: string; id: string; ok?: boolean; reason?: string | null })
   | (Base & { type: 'transfer'; to: string; id: string; queue?: CTrack[]; index?: number; pos?: number; playing?: boolean })
   // [next]: the secret of the group the device moved to; the devices here follow it.
+  // Another device's settings offered to [to], for the person there to take or leave; answered with an ack.
+  // [settings] is the phone's SettingsState as it saves it; it's read field by field (sharedSettings.ts).
+  | (Base & { type: 'settings'; to: string; id: string; name?: string; settings: object })
   | (Base & { type: 'leave'; next?: string })
   | (Base & { type: 'ping'; to: string; c: number })
   | (Base & { type: 'pong'; to: string; c: number; h: number });
@@ -56,10 +59,11 @@ export type StateMsg = Extract<ConnectMsg, { type: 'state' }>;
 export type Command = Extract<ConnectMsg, { type: 'command' }>;
 export type Ack = Extract<ConnectMsg, { type: 'ack' }>;
 export type Transfer = Extract<ConnectMsg, { type: 'transfer' }>;
+export type SettingsMsg = Extract<ConnectMsg, { type: 'settings' }>;
 
 export const MAX_QUEUE = 100;
 export const MAX_SEALED = 48_000;
-const TYPES = new Set(['presence', 'state', 'command', 'ack', 'transfer', 'leave', 'ping', 'pong']);
+const TYPES = new Set(['presence', 'state', 'command', 'ack', 'transfer', 'settings', 'leave', 'ping', 'pong']);
 
 export const encode = (m: ConnectMsg) => JSON.stringify(m);
 

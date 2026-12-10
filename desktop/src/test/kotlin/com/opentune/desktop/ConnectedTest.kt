@@ -85,7 +85,16 @@ class ConnectedTest {
         assertEquals("Rick Astley", card.getString("state"))
         val times = card.getJSONObject("timestamps")
         assertEquals(213_000, times.getLong("end") - times.getLong("start"))
-        assertEquals("https://lh3.googleusercontent.com/abc=w512-h512", card.getJSONObject("assets").getString("large_image"))
+        assertEquals("NepTune", card.getString("name"))
+        val assets = card.getJSONObject("assets")
+        assertEquals("https://lh3.googleusercontent.com/abc=w512-h512", assets.getString("large_image"))
+        // The app's mark on the cover's corner, and alone when there's no cover.
+        assertEquals(DiscordPresence.LOGO_URL, assets.getString("small_image"))
+        assertEquals("NepTune", assets.getString("small_text"))
+        val bare = DiscordPresence.activity(song.copy(thumbnailUrl = null), 0, 0, withType = false)
+        assertEquals(DiscordPresence.LOGO_URL, bare.getJSONObject("assets").getString("large_image"))
+        assertFalse(bare.getJSONObject("assets").has("small_image"))
+        assertFalse(bare.has("name"))
         assertEquals("https://music.youtube.com/watch?v=dQw4w9WgXcQ", card.getJSONArray("buttons").getJSONObject(0).getString("url"))
         // Discord wants at least two characters a line.
         assertEquals(2, DiscordPresence.activity(song.copy(title = "X"), 0, 0, withType = false).getString("details").length)

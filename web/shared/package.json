@@ -6,7 +6,9 @@
     ".": "./src/index.ts",
     "./bridge": "./src/bridge/index.ts",
     "./addons": "./src/addons/protocol.ts",
-    "./share": "./src/share/index.ts"
+    "./share": "./src/share/index.ts",
+    "./telegram": "./src/telegram/index.ts",
+    "./telegram/*": "./src/telegram/*.ts"
   },
   "scripts": {
     "typecheck": "tsc -p .",

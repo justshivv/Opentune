@@ -29,7 +29,9 @@ class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutpu
         val mode = mode
         if (mode != BitPerfectOutput.USB_DIRECT && mode != BitPerfectOutput.BUILT_IN && mode != BitPerfectOutput.HEADPHONE_JACK) return super.getAudioOutput(config)
         // Any number of channels: a multichannel file (or decoded Dolby) goes out whole where the DAC takes that many.
-        if (config.isOffload || config.isTunneling || config.encoding !in CARRIERS || !NativeAudio.loaded) return super.getAudioOutput(config)
+        if (config.isOffload || config.isTunneling || config.encoding !in CARRIERS) return super.getAudioOutput(config)
+        // The direct driver says itself why it can't open (UsbDirect.open); the others are reported here.
+        if (!NativeAudio.loaded && mode != BitPerfectOutput.USB_DIRECT) return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
         val channels = Integer.bitCount(config.channelMask)
         val bits = BitPerfectUsb.bitsOf(BitPerfectUsb.sourceEncoding).coerceIn(16, 32)
         // The phone's own DAC or jack, opened exclusively through AAudio, only from Android 10:

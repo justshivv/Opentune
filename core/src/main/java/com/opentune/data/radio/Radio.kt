@@ -41,6 +41,10 @@ object Radio {
     private const val CUSTOM = "custom-"
     private const val TAG = "Radio"
     private const val MAX_RECENT = 50
+    /** Stations queued from a list so next and previous can reach them; the newest are kept. */
+    private const val MAX_QUEUED = 300
+    /** A station played again this soon after is not counted as another click. */
+    private const val CLICK_GAP_MS = 60_000L
     /** How far the nearby search reaches, widening in steps when little turns up. */
     private val RADII_KM = listOf(50, 150, 400)
     const val NEAR_KM = 50
@@ -100,7 +104,11 @@ object Radio {
     data class Nearby(val station: Station, val distanceKm: Double)
 
     @Serializable
-    private class Saved(val favourites: List<Station> = emptyList(), val recent: List<Station> = emptyList())
+    private class Saved(
+        val favourites: List<Station> = emptyList(),
+        val recent: List<Station> = emptyList(),
+        val queued: List<Station> = emptyList(),
+    )
 
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -111,6 +119,9 @@ object Radio {
     val favourites: StateFlow<List<Station>> = _favourites.asStateFlow()
     private val _recent = MutableStateFlow<List<Station>>(emptyList())
     val recent: StateFlow<List<Station>> = _recent.asStateFlow()
+    /** Stations in the queue that aren't recent or favourites, so their streams can be found. */
+    @Volatile private var queued: List<Station> = emptyList()
+    private val clicked = HashMap<String, Long>()
 
     fun init(context: Context) {
         val f = File(context.filesDir, "radio.json")
@@ -118,20 +129,47 @@ object Radio {
         runCatching { json.decodeFromString(Saved.serializer(), f.readText()) }.getOrNull()?.let {
             _favourites.value = it.favourites
             _recent.value = it.recent
+            queued = it.queued
         }
     }
 
     fun isRadio(id: String) = id.startsWith(PREFIX)
 
     /** The stream address for a queued station, from the stations kept on the phone. */
-    fun streamUrl(id: String): String? {
-        val uuid = id.removePrefix(PREFIX)
-        return (_recent.value + _favourites.value).firstOrNull { it.uuid == uuid }?.streamUrl
-    }
+    fun streamUrl(id: String): String? = station(id)?.streamUrl
 
     fun station(id: String): Station? {
         val uuid = id.removePrefix(PREFIX)
-        return (_favourites.value + _recent.value).firstOrNull { it.uuid == uuid }
+        return _favourites.value.firstOrNull { it.uuid == uuid }
+            ?: _recent.value.firstOrNull { it.uuid == uuid }
+            ?: queued.firstOrNull { it.uuid == uuid }
+    }
+
+    /**
+     * Keeps [stations] so they can play from the queue: a list played from
+     * the radio page is queued whole, and next and previous move along it.
+     */
+    fun queue(stations: List<Station>) {
+        queued = (stations + queued.filterNot { q -> stations.any { it.uuid == q.uuid } }).distinctBy { it.uuid }.take(MAX_QUEUED)
+        save()
+    }
+
+    /**
+     * Whether [url] is a station's logo, so the app can draw it whole on a
+     * square instead of stretching a favicon over the player (see StationTile).
+     */
+    fun isLogo(url: String): Boolean {
+        if (!url.startsWith("http")) return false
+        return _favourites.value.any { it.favicon == url } || _recent.value.any { it.favicon == url } || queued.any { it.favicon == url } ||
+            shown.contains(url)
+    }
+
+    /** Logos of stations the directory listed this session, which aren't kept anywhere else. */
+    private val shown: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+
+    private fun listed(stations: List<Station>) {
+        if (shown.size > 2000) shown.clear()
+        stations.forEach { s -> s.favicon?.let(shown::add) }
     }
 
     fun isFavourite(uuid: String) = _favourites.value.any { it.uuid == uuid }
@@ -150,10 +188,18 @@ object Radio {
     fun played(station: Station) {
         _recent.value = (listOf(station) + _recent.value.filterNot { it.uuid == station.uuid }).take(MAX_RECENT)
         save()
-        if (station.custom) return
+        if (station.custom || !firstClick(station.uuid, System.currentTimeMillis())) return
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { get(url("json/url/${station.uuid}")) } }.onFailure { Log.w(TAG, "click count failed", it) }
         }
+    }
+
+    /** Whether a play of [uuid] at [now] counts as a click, not a repeat of one just sent. */
+    internal fun firstClick(uuid: String, now: Long): Boolean = synchronized(clicked) {
+        val last = clicked[uuid]
+        if (last != null && now - last in 0 until CLICK_GAP_MS) return false
+        clicked[uuid] = now
+        true
     }
 
     /** Keeps a station from a stream address someone already has, as a favourite. */
@@ -252,6 +298,7 @@ object Radio {
                 )
             }
             found = parseNearby(body, lat, lon)
+            listed(found.map { it.station })
             if (found.size >= ENOUGH) break
         }
         return found
@@ -296,7 +343,7 @@ object Radio {
     /** A coordinate rounded to two decimals, so the directory only learns the rough area. */
     internal fun coarse(v: Double) = Math.round(v * 100) / 100.0
 
-    private suspend fun list(url: HttpUrl): List<Station> = withContext(Dispatchers.IO) { parse(get(url)) }
+    private suspend fun list(url: HttpUrl): List<Station> = withContext(Dispatchers.IO) { parse(get(url)).also(::listed) }
 
     /** [path] on the current mirror, each segment encoded. */
     private suspend fun url(path: String, query: HttpUrl.Builder.() -> Unit = {}): HttpUrl {
@@ -359,7 +406,7 @@ object Radio {
 
     private fun save() {
         val f = file ?: return
-        val saved = Saved(_favourites.value, _recent.value)
+        val saved = Saved(_favourites.value, _recent.value, queued)
         scope.launch {
             runCatching {
                 val tmp = File(f.parentFile, "${f.name}.tmp")

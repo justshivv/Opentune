@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { DiscordNowPlaying, DiscordPresenceOptions } from '@opentune/shared/bridge';
-import { activityOf, cover, line } from './discord.ts';
+import { activityOf, cover, line, LOGO_URL } from './discord.ts';
 import { DESKTOP_LYRIC_ORIGINS, extraLyricHeaders, isDesktopLyricOrigin, NO_GRANTS, withGranted, withRevoked } from './grants.ts';
 import { ruleFor } from './netRules.ts';
 import { resolveInside, serve } from './serve.ts';
@@ -121,13 +121,22 @@ test('discord: the activity, its timestamps and buttons', () => {
   assert.equal(a.type, 2);
   assert.equal(a.details, 'Song');
   assert.deepEqual(a.timestamps, { start: now - 30_000, end: now - 30_000 + 200_000 });
+  assert.equal(a.name, 'NepTune');
   assert.equal(a.assets.large_image, 'https://lh3.googleusercontent.com/abc=w512-h512');
+  // The app's mark on the cover's corner, and alone when there's no cover.
+  assert.equal(a.assets.small_image, LOGO_URL);
+  assert.equal(a.assets.small_text, 'NepTune');
+  const bare = activityOf({ ...TRACK, artworkUrl: null }, OPTIONS, true, now) as Record<string, any>;
+  assert.equal(bare.assets.large_image, LOGO_URL);
+  assert.equal(bare.assets.small_image, undefined);
+  assert.equal((activityOf(TRACK, { ...OPTIONS, activityName: 'My Music' }, true, now) as Record<string, any>).name, 'My Music');
   assert.deepEqual(
     a.buttons.map((b: { url: string }) => b.url),
     ['https://music.youtube.com/watch?v=dQw4w9WgXcQ', 'https://justshivv.github.io/Opentune/'],
   );
   const custom = activityOf({ ...TRACK, playbackRate: 2 }, { ...OPTIONS, button1Text: 'Hear {song_name}', button2Text: 'https://example.com/me' }, false, now) as Record<string, any>;
   assert.equal(custom.type, undefined);
+  assert.equal(custom.name, undefined);
   assert.equal(custom.details, 'Song [2.00x]');
   assert.equal(custom.timestamps.start, now - 15_000);
   assert.equal(custom.buttons[0].label, 'Hear Song');

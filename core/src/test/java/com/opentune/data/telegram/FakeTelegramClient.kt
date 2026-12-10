@@ -21,6 +21,8 @@ class FakeTelegramClient : TelegramClient {
     var password: String? = "correct horse"
     var passwordHint = "the usual"
     var floodSeconds: Int? = null
+    /** Telegram refuses the API ID and hash, as it does only once sign-in starts. */
+    @Volatile var refuseKeys = false
     var parameters: TgParameters? = null
     var user = TgUser(424242, "Ada Example")
     var offline = false
@@ -34,6 +36,7 @@ class FakeTelegramClient : TelegramClient {
     override suspend fun setPhoneNumber(phoneNumber: String) {
         calls += "setPhoneNumber"
         floodSeconds?.let { throw TgError(429, "Too Many Requests: retry after $it") }
+        if (refuseKeys) throw TgError(400, "API_ID_INVALID")
         if (!phoneNumber.startsWith("+99")) throw TgError(400, "PHONE_NUMBER_INVALID")
         move(TgAuth.WaitCode(viaTelegram = true, length = 5, nextInSeconds = 60, canResend = true))
     }

@@ -543,6 +543,11 @@ data class PlaybackSettings(
      */
     val losslessOffSpeaker: Boolean = false,
     val losslessHiRes: Boolean = false,
+    /**
+     * Dolby audio (Atmos, Dolby Digital Plus) from add-ons that offer it, ahead of their lossless
+     * files, where this device can decode it or pass it to a receiver (see DolbyOutput). Off by default.
+     */
+    val dolbyAtmos: Boolean = false,
     val jioSaavnQuality: Boolean = false,
     /** Optional base URL implementing Meld's /api/get-music and /api/download-music protocol. */
     val qobuzRelayUrl: String = "",

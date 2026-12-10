@@ -74,4 +74,33 @@ class AccountMenuTest {
             .outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         compose.onNodeWithText("Settings").assertExists()
     }
+    /**
+     * Right to left, the account button is at the screen's left: the card hangs from it there at
+     * its full width (issue 174: it took the left-to-right gap as its end padding, which right to
+     * left is the left side, and was squeezed into a strip at the right, one letter to a line).
+     */
+    @Test fun rightToLeftTheCardHangsFromTheButtonAtTheLeft() {
+        val nav = AccountMenuNav({}, {}, {})
+        // The button as the home page places it right to left: at the top left, 16 dp in.
+        val density = compose.activity.resources.displayMetrics.density
+        val anchor = androidx.compose.ui.geometry.Rect(16f * density, 40f * density, 112f * density, 88f * density)
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl,
+            ) {
+                MaterialTheme(darkColorScheme()) { AccountMenu(nav, anchor = anchor, onDismiss = {}) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        // The card takes its taps itself, so its title's node is the whole card.
+        val card = compose.onNodeWithText("Account").fetchSemanticsNode().boundsInWindow
+        val settings = compose.onNodeWithText("Settings").fetchSemanticsNode().boundsInWindow
+        val dp = { r: androidx.compose.ui.geometry.Rect -> "(${r.left / density}, ${r.top / density}, ${r.right / density}, ${r.bottom / density}) dp" }
+        // Hanging from the button's left edge, at the width of the screen less its margins.
+        assertEquals("card at ${dp(card)}", 16f, card.left / density, 1f)
+        assert(card.width / density > 350f) { "the card is squeezed: ${dp(card)}" }
+        // Each line on one line: a menu row as tall as one, not a column of letters.
+        assert(settings.height / density < 80f) { "Settings wraps: ${dp(settings)}" }
+    }
 }
