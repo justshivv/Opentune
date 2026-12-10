@@ -139,6 +139,11 @@ final class Player: ObservableObject {
         index = start
         unshuffled = nil
         shuffled = false
+        if let source, library.playlist(source) != nil { RecentItem.add(RecentItem(kind: .playlist, id: source)) }
+        // A song picked on its own.
+        if source == nil, songs.count == 1, let song = songs.first {
+            RecentItem.add(RecentItem(kind: .song, id: song.videoId, title: song.title, song: song))
+        }
         let key = PlaylistListens.keyOf(sourceId: source)
         origins = Dictionary(songs.map { ($0.videoId, (tier: QueueTier.context, source: key)) }, uniquingKeysWith: { a, _ in a })
         load()
