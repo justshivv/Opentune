@@ -21,6 +21,7 @@ import { isBridgeRequest, errorResponse, type BridgeEvent } from '@opentune/shar
 import { DesktopBridge } from './bridge.ts';
 import { DiscordPresence } from './discord.ts';
 import { NO_GRANTS, type GrantState } from './grants.ts';
+import { iconPath } from './icons.ts';
 import { installNetRules } from './netRules.ts';
 import { APP_ORIGIN, SCHEME, serve } from './serve.ts';
 import { buildKeys, LastFm, NO_LASTFM, type LastFmFile } from './lastfm.ts';
@@ -52,7 +53,7 @@ app.setName('NepTune');
 
 const RENDERER = join(__dirname, '..', 'renderer');
 const PRELOAD = join(__dirname, '..', 'preload', 'index.cjs');
-const ICON = join(__dirname, '..', '..', 'build', 'icon.png');
+const ICON = iconPath(__dirname, 'window');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -359,7 +360,10 @@ if (!app.requestSingleInstanceLock()) {
 
   function createTray(): Tray | null {
     try {
-      const icon = nativeImage.createFromPath(ICON).resize({ width: 18, height: 18 });
+      const image = nativeImage.createFromPath(iconPath(__dirname, 'tray'));
+      if (image.isEmpty()) console.warn('Tray icon not found');
+      // Windows picks the .ico's own size for the tray; a PNG is shrunk to tray size.
+      const icon = process.platform === 'win32' ? image : image.resize({ width: 18, height: 18 });
       const t = new Tray(icon);
       t.setToolTip('NepTune');
       const command = (name: 'play-pause' | 'next' | 'previous') => () => window?.webContents.send('desktop:command', name);
