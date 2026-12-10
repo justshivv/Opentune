@@ -589,7 +589,9 @@ private fun LibraryFrame(
                     }
                 }
                 item(key = "tabs") {
-                    PageTabs(tabs.map { it.label }, tab, { tab = it }, Modifier.padding(start = gutter, end = gutter, top = 14.dp, bottom = 18.dp))
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        PageTabs(tabs.map { it.label }, tab, { tab = it }, Modifier.widthIn(max = 560.dp + gutter * 2).padding(start = gutter, end = gutter, top = 14.dp, bottom = 18.dp))
+                    }
                 }
                 when (shown) {
                     LibTab.SONGS -> songsTab(songs, shownSongs, ctx, empty, loading)
