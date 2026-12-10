@@ -261,11 +261,18 @@ final class Player: ObservableObject {
         }
     }
 
+    /** Seeks not landed yet: until they do, the player still reports the old spot. */
+    private var seeking = 0
+
     func seek(to seconds: Double) {
+        seeking += 1
         let t = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         position = max(0, seconds)
         player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor in self?.updateNowPlaying() }
+            Task { @MainActor in
+                if let self, self.seeking > 0 { self.seeking -= 1 }
+                self?.updateNowPlaying()
+            }
         }
     }
 
@@ -296,6 +303,7 @@ final class Player: ObservableObject {
             return
         }
         triedSources = []
+        seeking = 0
         resolve(song, playing: play, resumeAt: at)
     }
 
@@ -453,7 +461,7 @@ final class Player: ObservableObject {
 
     private func tick(_ seconds: Double) {
         guard seconds.isFinite else { return }
-        position = seconds
+        if seeking == 0 { position = seconds }
         // A listen counts after 30 seconds, or half of a short song.
         if !countedPlay, let song = current, seconds >= min(30, max(duration, 1) / 2) {
             countedPlay = true
