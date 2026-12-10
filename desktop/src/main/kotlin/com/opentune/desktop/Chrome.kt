@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
@@ -1329,14 +1330,23 @@ private fun LyricsPreview(song: Song, colour: Color, onMore: () -> Unit) {
             if (lyrics != null) CardChip("Show more", onMore)
         }
         Spacer(Modifier.height(10.dp))
-        when {
+        // One height whatever the words do, so the card and what's under it stay put.
+        Column(Modifier.fillMaxWidth().height(156.dp).clipToBounds()) { when {
             state is LyricsState.Loading -> repeat(3) { Placeholder(Modifier.padding(vertical = 4.dp).fillMaxWidth(0.8f - it * 0.15f).height(16.dp), RoundedCornerShape(6.dp)) }
             lyrics is Lyrics.Synced -> {
                 val at = lyrics.lines.activeIndex(position).coerceAtLeast(0)
-                val shown = lyrics.lines.drop(at).take(3)
-                AnimatedContent(at, transitionSpec = { fadeIn(tween(260, easing = Motion.Panel)) togetherWith fadeOut(tween(160)) }, label = "preview line") { _ ->
+                // The words move up as the next line comes; each side of the change keeps its own lines.
+                AnimatedContent(
+                    at, Modifier.fillMaxSize(),
+                    transitionSpec = {
+                        val way = if (targetState > initialState) 1 else -1
+                        (slideInVertically(tween(260, easing = Motion.Panel)) { way * it / 4 } + fadeIn(tween(260))) togetherWith
+                            (slideOutVertically(tween(260, easing = Motion.Panel)) { -way * it / 4 } + fadeOut(tween(140)))
+                    },
+                    label = "preview line",
+                ) { first ->
                     Column {
-                        shown.forEachIndexed { i, line ->
+                        lyrics.lines.drop(first).take(3).forEachIndexed { i, line ->
                             Text(
                                 lyricDisplayText(line).ifBlank { "♪" },
                                 style = Type.title3,
@@ -1349,7 +1359,7 @@ private fun LyricsPreview(song: Song, colour: Color, onMore: () -> Unit) {
             }
             lyrics is Lyrics.Plain -> Text(lyrics.text.lines().filter { it.isNotBlank() }.take(3).joinToString("\n"), style = Type.headline, color = Color.White, maxLines = 3)
             else -> Text("No lyrics for this one", style = Type.callout, color = Color.White.copy(alpha = 0.7f))
-        }
+        } }
     }
 }
 
