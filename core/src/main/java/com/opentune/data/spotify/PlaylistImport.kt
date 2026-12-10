@@ -69,11 +69,19 @@ object PlaylistImport {
                 _progress.value = Progress(title, total = lists.sumOf { it.second.size })
                 val gate = Semaphore(PARALLEL)
                 var lastId: String? = null
+                // Playlists left out, and why: an empty one used to be saved and called done.
+                val notMade = ArrayList<String>()
+                var searchError: String? = null
                 lists.forEachIndexed { i, (name, list) ->
                     if (lists.size > 1) _progress.update { it?.copy(name = com.opentune.i18n.Tr.f("{0} ({1} of {2})", name, i + 1, lists.size)) }
                     val found = list.map { t ->
                         async {
-                            val song = gate.withPermit { runCatching { match(t) }.getOrNull() }
+                            val song = gate.withPermit {
+                                runCatching { match(t) }.onFailure { e ->
+                                    if (e is CancellationException) throw e
+                                    if (searchError == null) searchError = e.message
+                                }.getOrNull()
+                            }
                             _progress.update { p ->
                                 p?.copy(
                                     done = p.done + 1,
@@ -84,12 +92,23 @@ object PlaylistImport {
                             song
                         }
                     }.awaitAll().filterNotNull()
+                    if (found.isEmpty()) {
+                        notMade += name
+                        Log.w(TAG, "$name: none of ${list.size} songs found on YouTube Music; not saved")
+                        return@forEachIndexed
+                    }
                     val id = LibraryStore.createPlaylist(name)
                     LibraryStore.addAllToPlaylist(id, found)
                     lastId = id
                 }
+                val error = when {
+                    notMade.isEmpty() -> null
+                    lists.sumOf { it.second.size } == 0 -> com.opentune.i18n.Tr.f("Spotify gave no songs for {0}. If it's a private playlist, make it public or connect your Spotify account, then try again.", notMade.joinToString(", "))
+                    searchError != null -> com.opentune.i18n.Tr.f("Couldn't search YouTube Music for the songs of {0}: {1}. Nothing was saved for it; try again in a while.", notMade.joinToString(", "), searchError)
+                    else -> com.opentune.i18n.Tr.f("None of the songs of {0} were found on YouTube Music, so it wasn't saved.", notMade.joinToString(", "))
+                }
                 // With several, "Open" goes to Library's list rather than the last one.
-                _progress.update { it?.copy(name = title, playlistId = lastId.takeIf { lists.size == 1 }, finished = true) }
+                _progress.update { it?.copy(name = title, playlistId = lastId.takeIf { lists.size == 1 && error == null }, finished = true, error = error) }
             } catch (e: CancellationException) {
                 _progress.update { it?.copy(finished = true, error = "Cancelled") }
                 throw e

@@ -204,7 +204,15 @@ object SpotifySync {
             _status.update { it.copy(current = list.name, index = i + 1, count = stale.size) }
             val (items, revision) = SpotifyLibrary.tracks(cookie, list.id)
             val songs = matchAll(items)
-            LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, songs, revision, list.imageUrl)
+            if (songs.isEmpty()) {
+                // Nothing read or nothing found (a failed read, YouTube Music refusing searches):
+                // the songs kept stay, and no version is kept, so the next sync reads it again
+                // instead of holding an empty playlist as up to date for good.
+                com.opentune.data.DebugLog.i(TAG, "${list.name}: no songs this time (${items.size} read); trying again next sync")
+                LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, have[list.id]?.songs.orEmpty(), null, list.imageUrl)
+            } else {
+                LibraryStore.putSpotifyPlaylistRefs(list.id, list.name, songs, revision, list.imageUrl)
+            }
             save(_status.value.lastSynced)
         }
         // Only after the whole library was listed: a failed read must not empty Library.
