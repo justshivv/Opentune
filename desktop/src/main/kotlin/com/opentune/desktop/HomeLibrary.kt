@@ -99,7 +99,7 @@ private fun rememberHistory(): List<PlayRecord> {
  * when they run out; moods to start from, and your liked songs.
  */
 @Composable
-internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit) {
+internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit, onShelf: (Shelf) -> Unit = {}) {
     var shelves by rememberSaveable { mutableStateOf<List<Pages.Shelf>?>(null) }
     var next by rememberSaveable { mutableStateOf<String?>(null) }
     var extrasDone by rememberSaveable { mutableStateOf(false) }
@@ -168,6 +168,7 @@ internal fun HomePage(onOpen: (ShelfItem) -> Unit, onOpenAny: (Any) -> Unit) {
         greeting(), state = list, webGutter = true, spacing = 44.dp,
         trailing = { RefreshButton(spinning = loaded == null && !failed, onClick = ::refresh) },
     ) {
+        item(key = "shortcuts") { RecentGrid(onOpen, onOpenAny, onShelf) }
         banners.forEach { b -> item(key = "banner:${b.id}") { DashboardBanner(b) } }
         if (recent.isNotEmpty()) item(key = "recents") {
             SongGrid("Recents", recent.take(40), radio = true, actions = {

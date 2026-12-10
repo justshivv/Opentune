@@ -13,10 +13,12 @@ struct HomeView: View {
     @State private var continuation: String?
     @State private var loading = false
     @State private var error: String?
+    @AppStorage(RecentItem.key) private var recents = Data()
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 30) {
+                recentGrid
                 let top = featured
                 if let top {
                     featuredRow(top).transition(.opacity)
@@ -52,6 +54,57 @@ struct HomeView: View {
         }
         .refreshable { await load() }
         .task { if shelves.isEmpty { await load() } }
+    }
+
+    /** The tiles at the top: recent things first, then Liked Songs and playlists to fill the eight. */
+    private var recentGrid: some View {
+        let filler = [RecentItem(kind: .liked, id: "liked")] + library.playlists.map { RecentItem(kind: .playlist, id: $0.id) }
+        var seen = Set<String>()
+        // A deleted playlist drops out.
+        let shown = (RecentItem.decode(recents) + filler)
+            .filter { ($0.kind != .playlist || library.playlist($0.id) != nil) && seen.insert($0.key).inserted }
+            .prefix(8)
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+            ForEach(Array(shown), id: \.key) { recentTile($0) }
+        }
+        .padding(.horizontal)
+    }
+
+    private func recentTile(_ item: RecentItem) -> some View {
+        let playlist = item.kind == .playlist ? library.playlist(item.id) : nil
+        let title = item.kind == .liked ? "Liked Songs" : playlist?.name ?? item.title
+        return Button {
+            switch item.kind {
+            case .liked: openRoute?(.library(.liked))
+            case .playlist: openRoute?(.playlist(id: item.id))
+            case .page: openRoute?(.collection(browseId: item.id, title: item.title))
+            case .song: if let song = item.song { player.play([song]) }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Group {
+                    if item.kind == .liked {
+                        ZStack {
+                            LinearGradient(colors: [.indigo, .purple.opacity(0.5)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            Image(systemName: "heart.fill").foregroundStyle(.white)
+                        }
+                    } else if let playlist {
+                        PlaylistCover(playlist: playlist, corner: 0)
+                    } else {
+                        Artwork(url: item.song?.thumbnailUrl ?? item.cover, size: Art.row, corner: 0)
+                    }
+                }
+                .frame(width: 56, height: 56)
+                .clipped()
+                Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Color.primary)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.trailing, 8)
+            .background(Color.primary.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.pressable(0.97))
     }
 
     /** The first shelf of albums or playlists, shown large at the top. */
@@ -203,5 +256,26 @@ extension View {
 
     @ViewBuilder func scrollTargetLayoutIfAvailable() -> some View {
         if #available(iOS 17.0, *) { self.scrollTargetLayout() } else { self }
+    }
+}
+
+/** Something opened or picked lately, for the tiles at the top of Home. This iPhone's own. */
+struct RecentItem: Codable {
+    enum Kind: String, Codable { case liked, playlist, page, song }
+    var kind: Kind
+    var id: String
+    var title = ""
+    var cover: String?
+    var song: Song?
+
+    var key: String { kind.rawValue + ":" + id }
+    static let key = "home.recents"
+
+    static func decode(_ data: Data) -> [RecentItem] { (try? JSONDecoder().decode([RecentItem].self, from: data)) ?? [] }
+
+    /** Newest first, once each, eight at most. */
+    static func add(_ item: RecentItem) {
+        let old = decode(UserDefaults.standard.data(forKey: key) ?? Data()).filter { $0.key != item.key }
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(([item] + old).prefix(8))), forKey: key)
     }
 }
