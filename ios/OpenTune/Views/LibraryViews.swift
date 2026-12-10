@@ -147,6 +147,7 @@ struct LibrarySectionView: View {
         }
         .listStyle(.plain)
         .navigationTitle(section.title)
+        .onAppear { if section == .liked { RecentItem.add(RecentItem(kind: .liked, id: "liked")) } }
         .confirmationDialog("Clear listening history?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear", role: .destructive) { library.clearHistory() }
         }
@@ -324,6 +325,7 @@ struct LocalPlaylistView: View {
                 .listStyle(.plain)
                 .onGlobalFrame { f in if f.minY > 0, f.minY != barBottom { barBottom = f.minY } }
                 .navigationTitle(titleShown ? p.name : "")
+                .onAppear { RecentItem.add(RecentItem(kind: .playlist, id: id)) }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .navigationBarTrailing) {

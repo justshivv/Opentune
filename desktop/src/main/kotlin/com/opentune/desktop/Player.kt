@@ -196,6 +196,11 @@ object Player {
      */
     fun playAll(songs: List<Song>, start: Int, atMs: Long = 0, source: String? = null, paused: Boolean = false) {
         if (songs.isEmpty()) return
+        Library.playlists.value.firstOrNull { it.name == source }?.let { Recents.add(Recents.Entry(Recents.Kind.PLAYLIST, it.id)) }
+        // A song picked on its own; tests play from their own source and leave no trace.
+        songs.singleOrNull()?.takeIf { source.isNullOrBlank() && sourceFor == null }?.let {
+            Recents.add(Recents.Entry(Recents.Kind.SONG, it.videoId, it.title, it.artist, it.thumbnailUrl.orEmpty()))
+        }
         val list = if (source.isNullOrBlank()) songs else songs.map { if (it.queueSource == null) it.copy(queueSource = source) else it }
         synchronized(edits) {
             newQueue()

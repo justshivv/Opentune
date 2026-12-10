@@ -475,6 +475,16 @@ private fun PageContent(
     fieldInSidebar: Boolean,
 ) {
         val opened = shown.opened
+        LaunchedEffect(opened, shown.shelf) {
+            when {
+                // Artists aren't something to carry on with.
+                opened is ShelfItem -> opened.browseId?.takeUnless { it.startsWith("UC") }?.let {
+                    Recents.add(Recents.Entry(Recents.Kind.PAGE, it, opened.title, opened.subtitle, opened.thumbnailUrl.orEmpty()))
+                }
+                opened is PlaylistKey -> Recents.add(Recents.Entry(Recents.Kind.PLAYLIST, opened.id))
+                opened == null && shown.shelf == Shelf.LIKED -> Recents.add(Recents.Entry(Recents.Kind.LIKED, "liked"))
+            }
+        }
         when {
             opened is ShelfItem && opened.browseId?.startsWith("UC") == true -> ArtistView(opened, onOpen)
             opened is ShelfItem -> CollectionPage(opened, onBack = onBack)
@@ -483,7 +493,7 @@ private fun PageContent(
             opened is DailyMixes.Mix -> MixPage(opened)
             shown.tab == Tab.SEARCH -> SearchPage(query, onQuery, searches, onSearch, onOpenAny, fieldInSidebar)
             shown.tab == Tab.NEW -> NewPage(onOpen)
-            shown.tab == Tab.HOME -> HomePage(onOpen = onOpen, onOpenAny = onOpenAny)
+            shown.tab == Tab.HOME -> HomePage(onOpen = onOpen, onOpenAny = onOpenAny, onShelf = onShelf)
             shown.tab == Tab.LIBRARY -> shown.shelf?.let { LibraryPage(it, onShelf, onPlaylist, onOpenAny) }
                 ?: LibraryHome(onShelf = onShelf, onPlaylist = onPlaylist, onOpenAny = onOpenAny)
             shown.tab == Tab.SETTINGS -> SettingsPage()
