@@ -556,8 +556,17 @@ object Player {
         followUp(song, i, gen)
     }
 
+    /** Finds these queue places' audio on YouTube before they're asked for: the slow part of starting a song. */
+    private fun warm(vararg places: Int) {
+        // Tests play from their own source.
+        if (sourceFor != null) return
+        val songs = places.toList().mapNotNull { _queue.value.getOrNull(it) }.filter { isYouTubeId(it.videoId) }
+        scope.launch { songs.forEach { runCatching { Streams.resolve(it.videoId, kind = Streams.Kind.OPUS) } } }
+    }
+
     /** Better sources for the song now playing, then the next song's, so it can start in its best quality. */
     private fun followUp(song: Song, i: Int, gen: Int) {
+        warm(i + 1, i - 1)
         upgradeJob = scope.launch {
             findUpgrades(song, gen)
             _queue.value.getOrNull(i + 1)?.let { following -> aheadJob = scope.launch { lookAhead(following) } }
