@@ -117,7 +117,8 @@ class RelayPool(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client: OkHttpClient = Http.client.newBuilder()
-        .pingInterval(25, TimeUnit.SECONDS)
+        // Shorter than HOST_TIMEOUT_MS so dead cellular/5G sockets are detected and reconnected in time.
+        .pingInterval(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val json = Json { ignoreUnknownKeys = true }
