@@ -117,12 +117,19 @@ class RelayPool(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client: OkHttpClient = Http.client.newBuilder()
-        .pingInterval(25, TimeUnit.SECONDS)
+        // A pong missed by the next ping drops the socket, so a connection lost
+        // in a mobile handoff is noticed within two of these, well inside the
+        // time a guest waits before giving up on the host.
+        .pingInterval(PING_S, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
     private val json = Json { ignoreUnknownKeys = true }
     private val sockets = mutableMapOf<String, WebSocket>()
     private val open = mutableSetOf<String>()
+    /** When each open relay last sent anything. */
+    private val heard = mutableMapOf<String, Long>()
+    /** Relays dropped on purpose by [refresh], to connect again without a pause. */
+    private val hurry = mutableSetOf<String>()
     private val seen = object : LinkedHashMap<String, Unit>(256, .75f, false) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?) = size > 2000
     }
@@ -148,12 +155,15 @@ class RelayPool(
             val done = kotlinx.coroutines.CompletableDeferred<Unit>()
             val ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    synchronized(open) { open += url; _connected.value = open.size }
+                    synchronized(open) { open += url; heard[url] = System.currentTimeMillis(); _connected.value = open.size }
                     backoff = 2_000L
                     webSocket.send(buildJsonArray { add(JsonPrimitive("REQ")); add(JsonPrimitive(SUB)); filters.forEach { add(it) } }.toString())
                 }
 
-                override fun onMessage(webSocket: WebSocket, text: String) = handle(url, text)
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    synchronized(open) { heard[url] = System.currentTimeMillis() }
+                    handle(url, text)
+                }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { done.complete(Unit) }
 
@@ -164,8 +174,9 @@ class RelayPool(
             })
             synchronized(sockets) { sockets[url] = ws }
             done.await()
-            synchronized(open) { open -= url; _connected.value = open.size }
+            synchronized(open) { open -= url; heard -= url; _connected.value = open.size }
             if (closed) break
+            if (synchronized(open) { hurry.remove(url) }) continue
             val woken = kotlinx.coroutines.withTimeoutOrNull(backoff) { wakeups.first() } != null
             backoff = if (woken) 2_000L else (backoff * 2).coerceAtMost(60_000L)
         }
@@ -198,6 +209,20 @@ class RelayPool(
         wakeups.tryEmit(Unit)
     }
 
+    /**
+     * Drops the relays that have sent nothing for [quietMs] and connects to
+     * them again at once. A connection can die without a word (a phone moving
+     * between cell towers); it would otherwise stay open until its ping fails.
+     */
+    override fun refresh(quietMs: Long) {
+        val now = System.currentTimeMillis()
+        val stale = synchronized(open) { open.filter { now - (heard[it] ?: 0L) > quietMs } }
+        if (stale.isEmpty()) return
+        Log.i(TAG, "reconnecting ${stale.size} quiet relays")
+        synchronized(open) { hurry += stale }
+        stale.forEach { url -> synchronized(sockets) { sockets[url] }?.cancel() }
+    }
+
     override fun close() {
         closed = true
         synchronized(sockets) { sockets.values.forEach { it.close(1000, null) }; sockets.clear() }
@@ -207,6 +232,7 @@ class RelayPool(
 
     companion object {
         private const val TAG = "RelayPool"
+        private const val PING_S = 8L
         private const val SUB = "room"
     }
 }

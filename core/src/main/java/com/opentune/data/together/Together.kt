@@ -85,6 +85,12 @@ object Together {
         val talking: List<String> = emptyList(),
     ) {
         val following get() = !hosting && phase == Phase.Live
+        /**
+         * A guest in a room that hasn't ended: following it, still joining, or
+         * out of touch and reconnecting. Songs picked go to the room, never
+         * quietly into this phone's own queue.
+         */
+        val guest get() = !hosting && phase != Phase.Ended
     }
 
     /** A playback control pressed on a guest's phone. */

@@ -61,6 +61,8 @@ internal interface RoomTransport {
     fun close()
     /** Reconnects now to the relays it's waiting to try again. */
     fun wake() {}
+    /** Drops and reconnects the relays that have sent nothing for [quietMs]. */
+    fun refresh(quietMs: Long) {}
 }
 
 /** Where a room's voice clips go to be heard as they arrive. */
@@ -78,7 +80,16 @@ private const val TALK_QUIET_MS = 3_000L
 private const val HERE_MS = 10_000L
 /** A guest not heard from for this long has gone: several check-ins, all lost. */
 private const val MEMBER_TIMEOUT_MS = 45_000L
-private const val HOST_TIMEOUT_MS = 25_000L
+/**
+ * A host not heard from for this long has gone. Long enough to ride out a
+ * phone moving between cell towers or from Wi-Fi to mobile data, which can
+ * take the relays 20 s or more to get over.
+ */
+private const val HOST_TIMEOUT_MS = 45_000L
+/** A host quiet this long (several missed heartbeats) gets the guest's relays reconnected. */
+private const val HOST_QUIET_MS = 7_000L
+/** Songs picked while the room is out of reach, kept to send when it's back. */
+private const val MAX_HELD = 20
 private const val MAX_CHAT = 100
 private const val TAG = "Together"
 /**
@@ -118,6 +129,8 @@ internal class RoomSession(
     private val talkSink: TalkSink = TalkSink { _, _, _, _, _ -> },
     private val hereMs: Long = HERE_MS,
     private val memberTimeoutMs: Long = MEMBER_TIMEOUT_MS,
+    private val hostTimeoutMs: Long = HOST_TIMEOUT_MS,
+    private val hostQuietMs: Long = HOST_QUIET_MS,
 ) {
     private val key = Schnorr.newPrivateKey()
     private val me = Schnorr.publicKey(key).toHex()
@@ -156,6 +169,10 @@ internal class RoomSession(
     private var settleUntil = 0L
     private var holding = false
     private var rate = 1f
+    /** When the relays were last reconnected over a quiet host, so it's done once per silence. */
+    private var refreshedAt = 0L
+    /** Songs picked while out of touch with the room, sent once it's back. */
+    private val held = mutableListOf<Track>()
     // How far ahead of the target to seek, to cover the time the seek itself
     // takes; learned from how far off each seek lands.
     private var seekLead = 150L
@@ -478,7 +495,16 @@ internal class RoomSession(
             while (isActive) {
                 delay(SYNC_TICK_MS)
                 val r = state.value ?: continue
-                if (r.phase == Phase.Live && System.currentTimeMillis() - lastAt > HOST_TIMEOUT_MS) {
+                val now = System.currentTimeMillis()
+                val quiet = now - lastAt
+                // The host sends every 2 s. Missing several in a row usually
+                // means this phone's connections died in a network change, so
+                // reconnect them now rather than wait for the pings to notice.
+                if ((r.phase == Phase.Live || r.phase == Phase.LostHost) && lastAt > 0 && quiet > hostQuietMs && now - refreshedAt > hostQuietMs) {
+                    refreshedAt = now
+                    pool.refresh(hostQuietMs)
+                }
+                if (r.phase == Phase.Live && quiet > hostTimeoutMs) {
                     update { it.copy(phase = Phase.LostHost) }
                     notice("Lost touch with the host")
                     setRate(1f)
@@ -515,6 +541,7 @@ internal class RoomSession(
                 val before = last?.members?.map { it.id }?.toSet()
                 last = msg
                 lastAt = now
+                val back = state.value?.phase == Phase.LostHost
                 update {
                     it.copy(
                         phase = Phase.Live, hostName = msg.host, members = withMe(msg.members), open = msg.open,
@@ -529,6 +556,8 @@ internal class RoomSession(
                     state.value?.members?.filter { it.id in before && it.id !in now2 && it.id != me }?.forEach { addChat(ChatLine("", com.opentune.i18n.Tr.f("{0} left", it.name), system = true)) }
                 }
                 follow(msg, fresh = true)
+                if (back) notice("Back in the room")
+                sendHeld()
             }
             Msg.End -> if (from == hostKey) {
                 update { it.copy(phase = Phase.Ended, endedReason = com.opentune.i18n.Tr.f("{0} ended the room", it.hostName ?: com.opentune.i18n.Tr.t("The host"))) }
@@ -629,9 +658,25 @@ internal class RoomSession(
             kotlin.math.abs(targetPosition(s, now, offset) - p.currentPositionMs()) < 1_500
     }
 
+    /** Sends the songs picked while out of touch, now the room is back. */
+    private fun sendHeld() {
+        if (held.isEmpty()) return
+        val songs = held.toList()
+        held.clear()
+        songs.forEach { send(Msg.Ask("add", track = it)) }
+        notice(if (songs.size == 1) com.opentune.i18n.Tr.f("Sent \"{0}\" to the room", songs[0].title) else com.opentune.i18n.Tr.f("Sent {0} songs to the room", songs.size))
+    }
+
     fun intercept(control: Control): Boolean {
         if (hosting) return false
         val r = state.value ?: return false
+        if (r.phase == Phase.LostHost) {
+            // Out of touch, so a skip or seek here would only take this phone
+            // off on its own. Pausing for yourself is still fine.
+            if (control == Control.PlayPause) return false
+            notice("Reconnecting to the room. Try again in a moment")
+            return true
+        }
         if (r.phase != Phase.Live) return false
         if (r.open) {
             // Done here at once, so the button answers like it does alone,
@@ -682,7 +727,21 @@ internal class RoomSession(
             return true
         }
         val r = state.value ?: return false
-        if (r.phase != Phase.Live) return false
+        when (r.phase) {
+            Phase.Live -> Unit
+            Phase.Ended -> return false
+            else -> {
+                // Still in the room, just out of touch or not in yet: keep the
+                // pick for the room instead of starting it here, which would
+                // quietly leave the room behind.
+                if (held.size < MAX_HELD && held.none { it.id == t.id }) held += t
+                notice(
+                    if (r.phase == Phase.LostHost) com.opentune.i18n.Tr.f("Reconnecting to the room. \"{0}\" will be sent when it's back. Leave the room to play it on your own", song.title)
+                    else com.opentune.i18n.Tr.f("Still joining the room. \"{0}\" will be sent once you're in", song.title),
+                )
+                return true
+            }
+        }
         when {
             now && r.open -> {
                 send(Msg.Ask("now", track = t))
