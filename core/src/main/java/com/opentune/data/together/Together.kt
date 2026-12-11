@@ -316,6 +316,26 @@ object Together {
     fun suggest(song: Song): Boolean = session?.suggest(song, now = _picksPlayNow.value) ?: false
 
     /**
+     * For a guest still in a room whose connection is recovering or waiting (not
+     * [Phase.Live] and not [Phase.Ended]), wakes the relay pool, shows a status
+     * notice, and returns `true` so callers don't silently play on the local queue.
+     */
+    fun holdGuestPick(): Boolean {
+        val r = _room.value ?: return false
+        if (!holdsGuestPick(r)) return false
+        session?.wake()
+        notice(
+            com.opentune.i18n.Tr.t(
+                if (r.phase == Phase.Waiting) "Waiting to join the room" else "Reconnecting to the room…",
+            ),
+        )
+        return true
+    }
+
+    internal fun holdsGuestPick(room: Room?): Boolean =
+        room != null && !room.hosting && room.phase != Phase.Live && room.phase != Phase.Ended
+
+    /**
      * For a guest following a room, sends [control] to the host instead of
      * acting on it here. True when the room took it, so the caller does
      * nothing locally.

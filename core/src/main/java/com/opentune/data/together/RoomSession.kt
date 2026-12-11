@@ -78,7 +78,7 @@ private const val TALK_QUIET_MS = 3_000L
 private const val HERE_MS = 10_000L
 /** A guest not heard from for this long has gone: several check-ins, all lost. */
 private const val MEMBER_TIMEOUT_MS = 45_000L
-private const val HOST_TIMEOUT_MS = 25_000L
+private const val HOST_TIMEOUT_MS = 45_000L
 private const val MAX_CHAT = 100
 private const val TAG = "Together"
 /**
@@ -118,6 +118,7 @@ internal class RoomSession(
     private val talkSink: TalkSink = TalkSink { _, _, _, _, _ -> },
     private val hereMs: Long = HERE_MS,
     private val memberTimeoutMs: Long = MEMBER_TIMEOUT_MS,
+    private val hostTimeoutMs: Long = HOST_TIMEOUT_MS,
 ) {
     private val key = Schnorr.newPrivateKey()
     private val me = Schnorr.publicKey(key).toHex()
@@ -200,6 +201,8 @@ internal class RoomSession(
         }
         if (hosting) startHost() else startGuest()
     }
+
+    fun wake() = pool.wake()
 
     fun stop(saying: Boolean) {
         if (saying) send(if (hosting) Msg.End else Msg.Bye)
@@ -478,7 +481,7 @@ internal class RoomSession(
             while (isActive) {
                 delay(SYNC_TICK_MS)
                 val r = state.value ?: continue
-                if (r.phase == Phase.Live && System.currentTimeMillis() - lastAt > HOST_TIMEOUT_MS) {
+                if (r.phase == Phase.Live && System.currentTimeMillis() - lastAt > hostTimeoutMs) {
                     update { it.copy(phase = Phase.LostHost) }
                     notice("Lost touch with the host")
                     setRate(1f)

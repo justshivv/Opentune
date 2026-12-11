@@ -473,4 +473,41 @@ class RoomSessionTest {
         // The guest sees its own note in its chat too.
         assertTrue(guestState.value!!.chat.any { it.mine && it.voice?.id?.endsWith("/note1") == true })
     }
+
+    @Test fun guestHoldsLocalFallbackWhileReconnectingAfterHostTimeout() = runBlocking {
+        val hub = Hub()
+        val code = RoomCode.generate()
+        val hostPlayer = FakePlayer()
+        val hostState = MutableStateFlow<Together.Room?>(Together.Room(code, true, "Asha"))
+        val guestState = MutableStateFlow<Together.Room?>(Together.Room(code, false, "Ravi"))
+        val hostMuted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val lossyHost = object : RoomTransport by hub.transport() {
+            override fun publish(event: NostrEvent): Boolean = if (hostMuted.get()) true else hub.flow.tryEmit(event)
+        }
+        lateinit var guest: RoomSession
+        onThread {
+            hostPlayer.playAll(listOf(a), 0, false, null, 0)
+            RoomSession(code, "Asha", true, hostPlayer, lossyHost, hostState, {}, scope, askToJoin = false).start()
+            guest = RoomSession(code, "Ravi", false, FakePlayer(), hub.transport(), guestState, {}, scope, hereMs = 300, hostTimeoutMs = 800).also { it.start() }
+        }
+        waitFor("guest live") { guestState.value!!.phase == Together.Phase.Live }
+        assertFalse(Together.holdsGuestPick(guestState.value))
+
+        hostMuted.set(true)
+        waitFor("lost host") { guestState.value!!.phase == Together.Phase.LostHost }
+        assertTrue(Together.holdsGuestPick(guestState.value))
+        assertFalse(onThread { guest.suggest(c) })
+
+        hostMuted.set(false)
+        waitFor("reconnected") { guestState.value!!.phase == Together.Phase.Live }
+        assertFalse(Together.holdsGuestPick(guestState.value))
+        assertTrue(onThread { guest.suggest(c) })
+        waitFor("host queued pick") { hostPlayer.queue.value.any { it.videoId == c.videoId } }
+
+        assertFalse(Together.holdsGuestPick(null))
+        assertFalse(Together.holdsGuestPick(hostState.value))
+        assertFalse(Together.holdsGuestPick(guestState.value!!.copy(phase = Together.Phase.Ended)))
+        assertTrue(Together.holdsGuestPick(guestState.value!!.copy(phase = Together.Phase.Waiting)))
+        assertTrue(Together.holdsGuestPick(guestState.value!!.copy(phase = Together.Phase.Connecting)))
+    }
 }
