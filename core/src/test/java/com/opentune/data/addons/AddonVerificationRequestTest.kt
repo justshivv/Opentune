@@ -47,6 +47,9 @@ class AddonVerificationRequestTest {
             val denied = runCatching { FirstPartyAddonAuth.call(request, refused) }.exceptionOrNull()
             assertTrue(denied is FirstPartyAddonAuth.VerificationFailure)
             assertTrue(denied!!.message!!.contains("APP_SIGNER_MISMATCH"))
+            // A refusal about the phone or the build says what it means, not "retry".
+            assertTrue(denied.message!!.contains("official NepTune build"))
+            assertEquals("APP_SIGNER_MISMATCH", (denied as FirstPartyAddonAuth.VerificationFailure).code)
             assertTrue(runCatching { FirstPartyAddonAuth.call(request, invalid) }.exceptionOrNull() is IOException)
         } finally { listOf(good, refused, invalid).forEach { it.dispatcher.executorService.shutdown() } }
     }
