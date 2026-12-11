@@ -16,6 +16,20 @@ class UpdateCheckTest {
         assertFalse(UpdateCheck.isNewer("0.9", "1.0"))
     }
 
+    @Test fun aBetaComesBeforeItsRelease() {
+        // A tester on a beta is offered the release, and later betas, but never an older one.
+        assertTrue(UpdateCheck.isNewer("1.3.0", "1.3.0-beta.2"))
+        assertTrue(UpdateCheck.isNewer("1.3.0-beta.2", "1.3.0-beta.1"))
+        assertTrue(UpdateCheck.isNewer("1.3.0-beta.10", "1.3.0-beta.9"))
+        assertTrue(UpdateCheck.isNewer("1.3.0-beta.1", "1.2.0"))
+        assertFalse(UpdateCheck.isNewer("1.2.0", "1.3.0-beta.1"))
+        assertFalse(UpdateCheck.isNewer("1.3.0-beta.1", "1.3.0"))
+        assertFalse(UpdateCheck.isNewer("1.3.0-beta.1", "1.3.0-beta.1"))
+        // Other suffixes count for nothing, as before: a preview build isn't offered its own release.
+        assertFalse(UpdateCheck.isNewer("1.2.0", "1.2.0-preview"))
+        assertFalse(UpdateCheck.isNewer("1.2.0-preview", "1.2.0"))
+    }
+
     private val release = Json.parseToJsonElement(
         """
         {"tag_name":"v0.3.0","html_url":"https://github.com/justshivv/Opentune/releases/tag/v0.3.0","body":"Notes",

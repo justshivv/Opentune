@@ -1,0 +1,239 @@
+# A beta for the testers in the private Discord channel (see docs/beta.md).
+#
+# Run it by hand from the Actions tab. It builds signed phone APKs from the
+# chosen branch as <next version>-beta.<n>, uploads them to Cloudflare R2
+# under a random link, tags the commit beta/<version>, and posts the links
+# to the beta channel. Nothing goes on GitHub Releases, so the app's own
+# update check never offers a beta. Testers on a beta are offered the
+# release once it's out (UpdateCheck.isNewer puts a beta before its release).
+#
+# Needs these secrets:
+#   OPENTUNE_KEYSTORE_BASE64, OPENTUNE_KEYSTORE_PASSWORD, OPENTUNE_KEY_ALIAS,
+#   OPENTUNE_KEY_PASSWORD   the release signing key, so a beta installs over
+#                           the released app and the release over the beta
+#   CLOUDFLARE_API_TOKEN    with Workers Scripts: Edit and Workers R2 Storage: Edit
+#   CLOUDFLARE_ACCOUNT_ID
+#   DISCORD_BETA_WEBHOOK    a webhook made in the private beta channel
+# And optionally these variables:
+#   DISCORD_BETA_ROLE_ID    a role to mention in each post, so testers hear of it
+#   BETA_DOWNLOAD_URL       a custom domain for the downloads, instead of workers.dev
+name: Beta
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to build
+        default: fix/crossfade-automix
+        required: true
+      version:
+        description: "Version it's a beta of, like 1.3.0 (empty: the next one after the latest release)"
+        required: false
+      notes:
+        description: What testers should try (posted with the links)
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: beta
+  cancel-in-progress: false
+
+env:
+  BUCKET: neptune-beta
+
+jobs:
+  tdlib:
+    uses: ./.github/workflows/tdlib.yml
+
+  beta:
+    needs: tdlib
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Check secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.OPENTUNE_KEYSTORE_BASE64 }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DISCORD_BETA_WEBHOOK: ${{ secrets.DISCORD_BETA_WEBHOOK }}
+        run: |
+          missing=""
+          [ -n "$KEYSTORE_BASE64" ] || missing="$missing OPENTUNE_KEYSTORE_BASE64"
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          [ -n "$DISCORD_BETA_WEBHOOK" ] || missing="$missing DISCORD_BETA_WEBHOOK"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secrets:$missing. See docs/beta.md."
+            exit 1
+          fi
+
+      # The beta's version: <version>-beta.<n>, n one more than the last beta of that version.
+      - name: Version
+        id: version
+        env:
+          WANTED: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          current="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          base="${WANTED:-$current}"
+          if ! printf '%s' "$base" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Version must look like 1.3.0, not '$base'."
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$base" > /dev/null; then
+            if [ -n "$WANTED" ]; then
+              echo "::error::$base is already released; a beta of it would count as older than the release."
+              exit 1
+            fi
+            # The branch still names the released version: this is a beta of the next one.
+            IFS=. read -r major minor _ <<< "$base"
+            base="$major.$((minor + 1)).0"
+          fi
+          last="$(git tag -l "beta/$base-beta.*" | sed 's/.*-beta\.//' | sort -n | tail -n 1)"
+          version="$base-beta.$(( ${last:-0} + 1 ))"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          sed -i "s/versionName = \"[^\"]*\"/versionName = \"$version\"/" app/build.gradle.kts
+          grep -m1 versionName app/build.gradle.kts
+          echo "### NepTune $version from ${GITHUB_SHA::7}" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: tdlib-android
+          path: third_party/tdlib/out
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-37.0 build-tools;36.0.0 ndk;27.2.12479018 cmake;3.22.1
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.OPENTUNE_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/beta.keystore"
+          echo "OPENTUNE_KEYSTORE=$RUNNER_TEMP/beta.keystore" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+          DISCORD_APP_ID: ${{ vars.DISCORD_APP_ID || secrets.DISCORD_APP_ID }}
+          OPENTUNE_KEYSTORE_PASSWORD: ${{ secrets.OPENTUNE_KEYSTORE_PASSWORD }}
+          OPENTUNE_KEY_ALIAS: ${{ secrets.OPENTUNE_KEY_ALIAS }}
+          OPENTUNE_KEY_PASSWORD: ${{ secrets.OPENTUNE_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon -Dorg.gradle.jvmargs="-Xmx6g -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true" :app:assembleRelease
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/beta.keystore"
+
+      - name: Check signing key and version, and name the APKs
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          for apk in app/build/outputs/apk/release/*.apk; do
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" \
+              | grep -F 'Signer #1 certificate SHA-256 digest: 23e77142d7f0ae4d65e5e5a3dccb8e735c0042e93ffd29ab5fafe2521ab5d5a2'
+            "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | sed -n '1p' | grep -F "versionName='$VERSION'"
+            abi=$(basename "$apk" .apk | sed -e 's/^app-//' -e 's/-release$//')
+            cp "$apk" "dist/NepTune-v$VERSION-$abi.apk"
+          done
+          (cd dist && sha256sum *.apk > "NepTune-v$VERSION-SHA256SUMS.txt")
+          ls -l dist
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node --test beta-downloads/worker.test.mjs
+
+      # The bucket and its 30-day clean-up are made once; later runs find them there.
+      - name: Bucket
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -uo pipefail
+          if ! out="$(npx --yes wrangler@4 r2 bucket create "$BUCKET" 2>&1)"; then
+            if ! grep -qi "already exists" <<< "$out"; then
+              echo "$out"
+              echo "::error::Couldn't make the R2 bucket. Is R2 on for the account, and may the token edit R2? See docs/beta.md."
+              exit 1
+            fi
+          fi
+          npx --yes wrangler@4 r2 bucket lifecycle add "$BUCKET" expire-betas --expire-days 30 --force 2>&1 \
+            || echo "The 30-day rule is likely there already; the download Worker refuses older betas either way."
+
+      - name: Download Worker
+        id: worker
+        working-directory: beta-downloads
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CUSTOM_URL: ${{ vars.BETA_DOWNLOAD_URL }}
+        run: |
+          set -euo pipefail
+          out="$(npx --yes wrangler@4 deploy 2>&1)"
+          echo "$out"
+          url="${CUSTOM_URL:-$(grep -oE 'https://neptune-beta\.[A-Za-z0-9.-]+\.workers\.dev' <<< "$out" | head -n 1)}"
+          if [ -z "$url" ]; then
+            echo "::error::Couldn't tell the download address. Set the BETA_DOWNLOAD_URL variable."
+            exit 1
+          fi
+          echo "url=${url%/}" >> "$GITHUB_OUTPUT"
+
+      - name: Tag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git tag "beta/$VERSION" "$GITHUB_SHA"
+          git push origin "beta/$VERSION"
+
+      # One step, so the link never leaves it: Actions logs are public, and a
+      # masked value can't be handed to a later step.
+      - name: Upload and post to the beta channel
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WEBHOOK: ${{ secrets.DISCORD_BETA_WEBHOOK }}
+          ROLE: ${{ vars.DISCORD_BETA_ROLE_ID }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SITE: ${{ steps.worker.outputs.url }}
+          REF: ${{ inputs.ref }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          # A new random link for each beta, posted only in the beta channel.
+          link="$(openssl rand -hex 16)"
+          echo "::add-mask::$link"
+          for f in dist/*; do
+            case "$f" in *.apk) type=application/vnd.android.package-archive ;; *) type="text/plain; charset=utf-8" ;; esac
+            npx --yes wrangler@4 r2 object put "$BUCKET/$link/$(basename "$f")" --file "$f" --content-type "$type" --remote
+          done
+          at="$SITE/$link/NepTune-v$VERSION"
+          nl=$'\n'
+          body="${ROLE:+<@&$ROLE> }**NepTune $VERSION** is ready to test ($REF at ${GITHUB_SHA::7})."
+          [ -n "$NOTES" ] && body+="$nl$nl${NOTES:0:900}"
+          body+="$nl${nl}Download:"
+          body+="$nl- Most phones: $at-arm64-v8a.apk"
+          body+="$nl- Older 32-bit phones: $at-armeabi-v7a.apk"
+          body+="$nl- Not sure: $at-universal.apk"
+          body+="${nl}Checksums: $at-SHA256SUMS.txt"
+          body+="$nl${nl}It installs over the app you have and keeps your library. The links stop working after 30 days."
+          body+=" Please report problems here, and keep the links inside this channel."
+          # No @everyone or @here from the notes; only the beta role, when one is set. Flag 4: no link previews.
+          jq -n --arg content "$body" --arg role "$ROLE" \
+            '{content: $content, allowed_mentions: {parse: [], roles: (if $role == "" then [] else [$role] end)}, flags: 4}' \
+            | curl -fsS --retry 3 -H "Content-Type: application/json" -d @- "$WEBHOOK?wait=true" > /dev/null
+          echo "Uploaded and posted to the beta channel." >> "$GITHUB_STEP_SUMMARY"
