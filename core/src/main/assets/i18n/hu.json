@@ -4459,5 +4459,12 @@
 "This TV will be signed in to its YouTube Music account too.": "Ez a TV a YouTube Music-fiókjába is bejelentkezik.",
 "this phone": "ez a telefon",
 "Search songs…": "Dalok keresése…",
-"Type a song name and press Enter": "Írd be egy dal címét, és nyomd meg az Entert"
+"Type a song name and press Enter": "Írd be egy dal címét, és nyomd meg az Entert",
+"Which audio add-ons should your devices use?": "Mely hangbővítményeket használják az eszközeid?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Bővítmények a többi eszközödön: {0}. Ezen: {1}. Mostantól az egyiken végzett változás a többire is eljut.",
+"Use my other devices' add-ons": "A többi eszközöm bővítményeinek használata",
+"Use this device's add-ons": "Ennek az eszköznek a bővítményeit használom",
+"Combine both": "Mindkettő egyesítése",
+"Sync audio add-ons": "Hangbővítmények szinkronizálása",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Az eszközeid ugyanazokat a bővítményeket tartják meg, ugyanabban a sorrendben, ugyanúgy be- és kikapcsolva. A címüket a bennük lévő kulcsokkal együtt az eszközeid kulcsával titkosítjuk, mielőtt a relékhez érnének."
 }

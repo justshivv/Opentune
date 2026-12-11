@@ -4459,5 +4459,12 @@
 "This TV will be signed in to its YouTube Music account too.": "سيتم أيضًا تسجيل دخول هذا التلفزيون إلى حسابه على YouTube Music.",
 "this phone": "هذا الهاتف",
 "Search songs…": "ابحث عن أغانٍ…",
-"Type a song name and press Enter": "اكتب اسم أغنية واضغط Enter"
+"Type a song name and press Enter": "اكتب اسم أغنية واضغط Enter",
+"Which audio add-ons should your devices use?": "ما إضافات الصوت التي يجب أن تستخدمها أجهزتك؟",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "الإضافات على أجهزتك الأخرى: {0}. على هذا الجهاز: {1}. من الآن، أي تغيير على أحدها يصل إلى البقية.",
+"Use my other devices' add-ons": "استخدام إضافات أجهزتي الأخرى",
+"Use this device's add-ons": "استخدام إضافات هذا الجهاز",
+"Combine both": "دمج الاثنين",
+"Sync audio add-ons": "مزامنة إضافات الصوت",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "تحتفظ أجهزتك بالإضافات نفسها، بالترتيب نفسه، ومشغّلة أو متوقفة بالطريقة نفسها. تُشفَّر عناوينها، مع أي مفاتيح فيها، بمفتاح أجهزتك قبل أن تصل إلى المرحّلات."
 }

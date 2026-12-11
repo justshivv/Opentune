@@ -4390,5 +4390,12 @@
 "This TV will be signed in to its YouTube Music account too.": "ഈ ടിവി അതിന്റെ YouTube Music അക്കൗണ്ടിലും സൈൻ ഇൻ ചെയ്യും.",
 "this phone": "ഈ ഫോൺ",
 "Search songs…": "പാട്ടുകൾ തിരയുക…",
-"Type a song name and press Enter": "പാട്ടിന്റെ പേര് ടൈപ്പ് ചെയ്ത് Enter അമർത്തുക"
+"Type a song name and press Enter": "പാട്ടിന്റെ പേര് ടൈപ്പ് ചെയ്ത് Enter അമർത്തുക",
+"Which audio add-ons should your devices use?": "നിങ്ങളുടെ ഉപകരണങ്ങൾ ഏതൊക്കെ ഓഡിയോ ആഡ്-ഓണുകൾ ഉപയോഗിക്കണം?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "നിങ്ങളുടെ മറ്റ് ഉപകരണങ്ങളിലെ ആഡ്-ഓണുകൾ: {0}. ഈ ഉപകരണത്തിൽ: {1}. ഇനി മുതൽ, ഏതെങ്കിലും ഒന്നിലെ മാറ്റം മറ്റുള്ളവയിലും എത്തും.",
+"Use my other devices' add-ons": "എന്റെ മറ്റ് ഉപകരണങ്ങളിലെ ആഡ്-ഓണുകൾ ഉപയോഗിക്കുക",
+"Use this device's add-ons": "ഈ ഉപകരണത്തിലെ ആഡ്-ഓണുകൾ ഉപയോഗിക്കുക",
+"Combine both": "രണ്ടും ഒന്നിപ്പിക്കുക",
+"Sync audio add-ons": "ഓഡിയോ ആഡ്-ഓണുകൾ സമന്വയിപ്പിക്കുക",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "നിങ്ങളുടെ ഉപകരണങ്ങൾ ഒരേ ആഡ്-ഓണുകൾ, ഒരേ ക്രമത്തിൽ, ഒരേപോലെ ഓണും ഓഫുമായി സൂക്ഷിക്കുന്നു. അവയുടെ വിലാസങ്ങൾ, അവയിലെ കീകൾ ഉൾപ്പെടെ, റിലേകളിൽ എത്തുന്നതിന് മുമ്പ് നിങ്ങളുടെ ഉപകരണങ്ങളുടെ കീ ഉപയോഗിച്ച് എൻക്രിപ്റ്റ് ചെയ്യപ്പെടുന്നു."
 }

@@ -92,6 +92,11 @@ object AddonStore {
         val next = retained + offered.filter { it.key !in currentKeys }
         if (next != state.value) save(next)
     }
+    /** The list another of the person's devices shared, taken here (see [AddonSyncList]). */
+    @Synchronized internal fun take(incoming: List<com.opentune.data.connect.SyncedAddon>, make: (com.opentune.data.connect.SyncedAddon) -> AudioAddon?) {
+        val next = com.opentune.data.connect.AddonSyncRules.apply(state.value, incoming, AddonSyncList::refOf, { it.admin }, { a, on -> a.copy(enabled = on) }, make)
+        if (next != state.value) save(next)
+    }
     fun usable(addon: AudioAddon): Boolean = addon.enabled && !addon.ownerOff && (!addon.manifest.outputRequired || outputAllowed())
     private fun save(value: List<AudioAddon>, bump: Boolean = true) {
         val array = JSONArray()

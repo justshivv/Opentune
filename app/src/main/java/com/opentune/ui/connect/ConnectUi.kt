@@ -86,6 +86,34 @@ fun AccountSyncAsk() {
     )
 }
 
+/**
+ * Asked when this device starts sharing its audio add-ons and its list isn't the one the other
+ * devices share: which list to keep. Nothing is shared or taken until the person picks.
+ */
+@Composable
+fun AddonSyncAsk() {
+    val question by Connect.addonQuestion.collectAsState()
+    var hidden by remember { mutableStateOf<com.opentune.data.connect.AddonSyncQuestion?>(null) }
+    val q = question ?: return
+    if (q == hidden) return
+    com.opentune.ui.components.FloatingDialog(
+        onDismissRequest = { hidden = q },
+        icon = { Icon(ImageVector.vectorResource(AppIcons.Sync), null) },
+        title = { Text("Which audio add-ons should your devices use?") },
+        text = {
+            Column {
+                Text(Tr.f("Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.", q.theirs.toString(), q.mine.toString()))
+                Spacer(Modifier.height(16.dp))
+                SheetButton("Use my other devices' add-ons", onClick = { Connect.answerAddons(com.opentune.data.connect.AddonSyncChoice.THEIRS) }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                SheetButton("Use this device's add-ons", onClick = { Connect.answerAddons(com.opentune.data.connect.AddonSyncChoice.MINE) }, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { SheetButton("Combine both", onClick = { Connect.answerAddons(com.opentune.data.connect.AddonSyncChoice.BOTH) }) },
+        dismissButton = { SheetButton("Not now", onClick = { hidden = q }, closes = true) },
+    )
+}
+
 /** A device's icon by its form: "web", "desktop", "watch", "tv" or "phone" (and the phone's for any other). */
 @Composable
 internal fun formIcon(form: String): ImageVector =
@@ -112,6 +140,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
     val accountSync by Connect.accountSync.collectAsState()
     val sendPicks by Connect.sendPicks.collectAsState()
     val syncPlays by Connect.syncPlays.collectAsState()
+    val syncAddons by Connect.syncAddons.collectAsState()
     val keepInBackground by Connect.keepInBackground.collectAsState()
     var editingName by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
@@ -226,6 +255,15 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                 { Connect.setSyncPlays(it) },
                 summary = "Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.",
                 icon = ImageVector.vectorResource(AppIcons.History),
+            )
+        }
+        item {
+            ToggleRow(
+                "Sync audio add-ons",
+                syncAddons,
+                { Connect.setSyncAddons(it) },
+                summary = "Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.",
+                icon = ImageVector.vectorResource(AppIcons.Extension),
             )
         }
         item {

@@ -4459,5 +4459,12 @@
 "This TV will be signed in to its YouTube Music account too.": "यह टीवी उसके YouTube Music खाते में भी साइन इन हो जाएगा।",
 "this phone": "यह फ़ोन",
 "Search songs…": "गाने खोजें…",
-"Type a song name and press Enter": "गाने का नाम लिखें और Enter दबाएँ"
+"Type a song name and press Enter": "गाने का नाम लिखें और Enter दबाएँ",
+"Which audio add-ons should your devices use?": "आपके डिवाइस कौन से ऑडियो ऐड-ऑन इस्तेमाल करें?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "आपके दूसरे डिवाइस पर ऐड-ऑन: {0}। इस डिवाइस पर: {1}। अब से, किसी एक पर किया गया बदलाव बाकी तक भी पहुंचेगा।",
+"Use my other devices' add-ons": "मेरे दूसरे डिवाइस के ऐड-ऑन इस्तेमाल करें",
+"Use this device's add-ons": "इस डिवाइस के ऐड-ऑन इस्तेमाल करें",
+"Combine both": "दोनों को मिलाएं",
+"Sync audio add-ons": "ऑडियो ऐड-ऑन सिंक करें",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "आपके डिवाइस एक जैसे ऐड-ऑन, एक ही क्रम में और एक जैसे चालू या बंद रखते हैं। उनके पते, उनमें मौजूद कुंजियों सहित, रिले तक पहुंचने से पहले आपके डिवाइस की कुंजी से एन्क्रिप्ट किए जाते हैं।"
 }

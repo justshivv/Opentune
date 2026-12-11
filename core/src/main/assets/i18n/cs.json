@@ -4390,5 +4390,12 @@
 "This TV will be signed in to its YouTube Music account too.": "Tato TV se přihlásí i k jeho účtu YouTube Music.",
 "this phone": "tento telefon",
 "Search songs…": "Hledat skladby…",
-"Type a song name and press Enter": "Napište název skladby a stiskněte Enter"
+"Type a song name and press Enter": "Napište název skladby a stiskněte Enter",
+"Which audio add-ons should your devices use?": "Které zvukové doplňky mají vaše zařízení používat?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Doplňky na vašich ostatních zařízeních: {0}. Na tomto: {1}. Od teď se změna na jednom z nich dostane i na ostatní.",
+"Use my other devices' add-ons": "Použít doplňky z mých ostatních zařízení",
+"Use this device's add-ons": "Použít doplňky z tohoto zařízení",
+"Combine both": "Spojit oboje",
+"Sync audio add-ons": "Synchronizovat zvukové doplňky",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Vaše zařízení budou mít stejné doplňky, ve stejném pořadí a stejně zapnuté či vypnuté. Jejich adresy, včetně klíčů v nich, se před odesláním na relaye zašifrují klíčem vašich zařízení."
 }

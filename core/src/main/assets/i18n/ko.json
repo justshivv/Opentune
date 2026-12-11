@@ -4459,5 +4459,12 @@
 "This TV will be signed in to its YouTube Music account too.": "이 TV는 해당 YouTube Music 계정에도 로그인됩니다.",
 "this phone": "이 휴대폰",
 "Search songs…": "노래 검색…",
-"Type a song name and press Enter": "노래 제목을 입력하고 Enter를 누르세요"
+"Type a song name and press Enter": "노래 제목을 입력하고 Enter를 누르세요",
+"Which audio add-ons should your devices use?": "기기에서 어떤 오디오 애드온을 사용할까요?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "다른 기기의 애드온: {0}. 이 기기: {1}. 이제부터 한 기기에서 바꾸면 다른 기기에도 반영됩니다.",
+"Use my other devices' add-ons": "다른 기기의 애드온 사용",
+"Use this device's add-ons": "이 기기의 애드온 사용",
+"Combine both": "둘 다 합치기",
+"Sync audio add-ons": "오디오 애드온 동기화",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "모든 기기가 같은 애드온을 같은 순서와 같은 켜짐/꺼짐 상태로 유지합니다. 애드온 주소와 그 안의 키는 릴레이에 도달하기 전에 기기의 키로 암호화됩니다."
 }

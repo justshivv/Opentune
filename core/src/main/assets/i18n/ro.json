@@ -4390,5 +4390,12 @@
 "This TV will be signed in to its YouTube Music account too.": "Acest televizor se va conecta și la contul său YouTube Music.",
 "this phone": "acest telefon",
 "Search songs…": "Caută melodii…",
-"Type a song name and press Enter": "Scrie numele unei melodii și apasă Enter"
+"Type a song name and press Enter": "Scrie numele unei melodii și apasă Enter",
+"Which audio add-ons should your devices use?": "Ce suplimente audio să folosească dispozitivele tale?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Suplimente pe celelalte dispozitive: {0}. Pe acesta: {1}. De acum, o modificare pe unul dintre ele ajunge și la celelalte.",
+"Use my other devices' add-ons": "Folosește suplimentele de pe celelalte dispozitive",
+"Use this device's add-ons": "Folosește suplimentele de pe acest dispozitiv",
+"Combine both": "Combină-le pe amândouă",
+"Sync audio add-ons": "Sincronizează suplimentele audio",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Dispozitivele tale păstrează aceleași suplimente, în aceeași ordine, pornite și oprite la fel. Adresele lor, cu cheile pe care le conțin, sunt criptate cu cheia dispozitivelor tale înainte să ajungă la relee."
 }

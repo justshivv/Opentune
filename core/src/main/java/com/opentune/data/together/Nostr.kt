@@ -141,6 +141,9 @@ class RelayPool(
     private val _events = MutableSharedFlow<NostrEvent>(extraBufferCapacity = 256)
     override val events: SharedFlow<NostrEvent> = _events.asSharedFlow()
 
+    private val _caughtUp = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 8)
+    override val caughtUp: SharedFlow<Unit> = _caughtUp.asSharedFlow()
+
     /** How many relays are connected right now. */
     private val _connected = MutableStateFlow(0)
     override val connected: StateFlow<Int> = _connected.asStateFlow()
@@ -190,6 +193,7 @@ class RelayPool(
                 val fresh = synchronized(seen) { seen.put(event.id, Unit) == null }
                 if (fresh) _events.tryEmit(event)
             }
+            "EOSE" -> _caughtUp.tryEmit(Unit)
             "OK" -> if ((msg.getOrNull(2) as? JsonPrimitive)?.content == "false") Log.w(TAG, "$url refused: ${msg.getOrNull(3)}")
             "NOTICE", "CLOSED" -> Log.w(TAG, "$url: $text")
         }

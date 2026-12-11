@@ -4390,5 +4390,12 @@
 "This TV will be signed in to its YouTube Music account too.": "TV này cũng sẽ đăng nhập vào tài khoản YouTube Music của điện thoại đó.",
 "this phone": "điện thoại này",
 "Search songs…": "Tìm bài hát…",
-"Type a song name and press Enter": "Nhập tên bài hát rồi nhấn Enter"
+"Type a song name and press Enter": "Nhập tên bài hát rồi nhấn Enter",
+"Which audio add-ons should your devices use?": "Thiết bị của bạn nên dùng những tiện ích âm thanh nào?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Tiện ích trên các thiết bị khác của bạn: {0}. Trên thiết bị này: {1}. Từ giờ, thay đổi trên một thiết bị sẽ đến được các thiết bị khác.",
+"Use my other devices' add-ons": "Dùng tiện ích từ các thiết bị khác của tôi",
+"Use this device's add-ons": "Dùng tiện ích của thiết bị này",
+"Combine both": "Kết hợp cả hai",
+"Sync audio add-ons": "Đồng bộ tiện ích âm thanh",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Các thiết bị của bạn giữ cùng tiện ích, theo cùng thứ tự, bật và tắt giống nhau. Địa chỉ của chúng, kèm mọi khóa bên trong, được mã hóa bằng khóa thiết bị của bạn trước khi đến các máy chuyển tiếp."
 }

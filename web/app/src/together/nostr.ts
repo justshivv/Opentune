@@ -58,6 +58,8 @@ export class RelayPool {
     private readonly filter: Record<string, unknown>,
     private readonly onEvent: (event: NostrEvent) => void,
     private readonly onConnected: (count: number) => void,
+    /** A relay has sent everything it kept for the subscription (its EOSE). */
+    private readonly onCaughtUp: () => void = () => {},
   ) {}
 
   start(): void {
@@ -105,6 +107,7 @@ export class RelayPool {
     } catch {
       return;
     }
+    if (Array.isArray(msg) && msg[0] === 'EOSE') return this.onCaughtUp();
     if (!Array.isArray(msg) || msg[0] !== 'EVENT') return;
     const event = eventOf(msg[2]);
     if (!event || this.seen.has(event.id)) return;

@@ -134,6 +134,30 @@ internal object Addons {
         save { it.copy(sources = it.sources + Source(UUID.randomUUID().toString(), manifest.name, url)) }
     }
 
+    // ---- Shared with the person's other devices (see AddonMail) ---------------------
+
+    /** What a source is on every device: "admin:<id>" or "url:<base>"; null for one on this computer itself, never shared. */
+    internal fun syncRef(s: Source): String? = if (s.admin) s.id else runCatching {
+        val base = AddonProtocol.normalize(s.url)
+        if (AddonProtocol.onThisDevice(AddonProtocol.url(base))) null else "url:$base"
+    }.getOrNull()
+
+    /** The list as the devices share it, in order. */
+    internal fun shared(list: List<Source> = sources.value): List<com.opentune.data.connect.SyncedAddon> = list.mapNotNull { s ->
+        val ref = syncRef(s) ?: return@mapNotNull null
+        if (s.admin) com.opentune.data.connect.SyncedAddon(admin = s.id.removePrefix("admin:"), on = s.enabled)
+        else com.opentune.data.connect.SyncedAddon(url = ref.removePrefix("url:"), name = s.name, on = s.enabled)
+    }
+
+    /** The list another of the person's devices shared, taken here. */
+    internal fun take(incoming: List<com.opentune.data.connect.SyncedAddon>) = save { saved ->
+        saved.copy(sources = com.opentune.data.connect.AddonSyncRules.apply(saved.sources, incoming, ::syncRef, { it.admin }, { s, on -> s.copy(enabled = on) }) { x ->
+            val url = runCatching { manifestUrl(x.url!!) }.getOrNull()
+                ?.takeIf { !retired(it) && !AddonProtocol.onThisDevice(it.toHttpUrl()) } ?: return@apply null
+            Source(UUID.randomUUID().toString(), x.name?.take(120)?.ifBlank { null } ?: url.toHttpUrl().host, url, enabled = x.on)
+        })
+    }
+
     /** An add-on's manifest address from whatever the listener pasted: its base, or the manifest itself. */
     fun manifestUrl(raw: String): String = AddonProtocol.normalize(raw.trim()).toHttpUrl().newBuilder().addPathSegment("manifest.json").build().toString()
 

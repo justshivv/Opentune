@@ -56,6 +56,8 @@ internal interface RoomPlayer {
 internal interface RoomTransport {
     val events: SharedFlow<NostrEvent>
     val connected: StateFlow<Int>
+    /** Fires each time a relay has sent everything it kept for the subscription (its EOSE). */
+    val caughtUp: SharedFlow<Unit> get() = NEVER
     fun start()
     fun publish(event: NostrEvent): Boolean
     fun close()
@@ -64,6 +66,8 @@ internal interface RoomTransport {
     /** Drops and reconnects the relays that have sent nothing for [quietMs]. */
     fun refresh(quietMs: Long) {}
 }
+
+private val NEVER: SharedFlow<Unit> = kotlinx.coroutines.flow.MutableSharedFlow()
 
 /** Where a room's voice clips go to be heard as they arrive. */
 internal fun interface TalkSink {

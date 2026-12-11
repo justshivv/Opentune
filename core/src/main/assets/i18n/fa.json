@@ -4459,5 +4459,12 @@
 "This TV will be signed in to its YouTube Music account too.": "این تلویزیون به حساب YouTube Music آن هم وارد می‌شود.",
 "this phone": "این گوشی",
 "Search songs…": "جستجوی آهنگ…",
-"Type a song name and press Enter": "نام آهنگ را بنویسید و Enter را بزنید"
+"Type a song name and press Enter": "نام آهنگ را بنویسید و Enter را بزنید",
+"Which audio add-ons should your devices use?": "دستگاه‌هایتان از کدام افزونه‌های صوتی استفاده کنند؟",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "افزونه‌ها در دستگاه‌های دیگرتان: {0}. در این دستگاه: {1}. از این پس، تغییر در یکی از آن‌ها به بقیه هم می‌رسد.",
+"Use my other devices' add-ons": "استفاده از افزونه‌های دستگاه‌های دیگرم",
+"Use this device's add-ons": "استفاده از افزونه‌های این دستگاه",
+"Combine both": "ترکیب هر دو",
+"Sync audio add-ons": "همگام‌سازی افزونه‌های صوتی",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "دستگاه‌هایتان همان افزونه‌ها را با همان ترتیب و همان وضعیت روشن و خاموش نگه می‌دارند. نشانی آن‌ها، همراه با کلیدهای درونشان، پیش از رسیدن به رله‌ها با کلید دستگاه‌هایتان رمزگذاری می‌شود."
 }

@@ -4399,5 +4399,12 @@
 "This TV will be signed in to its YouTube Music account too.": "ಈ ಟಿವಿ ಅದರ YouTube Music ಖಾತೆಗೂ ಸೈನ್ ಇನ್ ಆಗುತ್ತದೆ.",
 "this phone": "ಈ ಫೋನ್",
 "Search songs…": "ಹಾಡುಗಳನ್ನು ಹುಡುಕಿ…",
-"Type a song name and press Enter": "ಹಾಡಿನ ಹೆಸರನ್ನು ಟೈಪ್ ಮಾಡಿ Enter ಒತ್ತಿ"
+"Type a song name and press Enter": "ಹಾಡಿನ ಹೆಸರನ್ನು ಟೈಪ್ ಮಾಡಿ Enter ಒತ್ತಿ",
+"Which audio add-ons should your devices use?": "ನಿಮ್ಮ ಸಾಧನಗಳು ಯಾವ ಆಡಿಯೋ ಆ್ಯಡ್-ಆನ್‌ಗಳನ್ನು ಬಳಸಬೇಕು?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "ನಿಮ್ಮ ಇತರ ಸಾಧನಗಳಲ್ಲಿನ ಆ್ಯಡ್-ಆನ್‌ಗಳು: {0}. ಈ ಸಾಧನದಲ್ಲಿ: {1}. ಇನ್ನು ಮುಂದೆ, ಯಾವುದಾದರೂ ಒಂದರಲ್ಲಿ ಮಾಡಿದ ಬದಲಾವಣೆ ಉಳಿದವಕ್ಕೂ ತಲುಪುತ್ತದೆ.",
+"Use my other devices' add-ons": "ನನ್ನ ಇತರ ಸಾಧನಗಳ ಆ್ಯಡ್-ಆನ್‌ಗಳನ್ನು ಬಳಸಿ",
+"Use this device's add-ons": "ಈ ಸಾಧನದ ಆ್ಯಡ್-ಆನ್‌ಗಳನ್ನು ಬಳಸಿ",
+"Combine both": "ಎರಡನ್ನೂ ಸೇರಿಸಿ",
+"Sync audio add-ons": "ಆಡಿಯೋ ಆ್ಯಡ್-ಆನ್‌ಗಳನ್ನು ಸಿಂಕ್ ಮಾಡಿ",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "ನಿಮ್ಮ ಸಾಧನಗಳು ಒಂದೇ ಆ್ಯಡ್-ಆನ್‌ಗಳನ್ನು, ಒಂದೇ ಕ್ರಮದಲ್ಲಿ, ಒಂದೇ ರೀತಿ ಆನ್ ಅಥವಾ ಆಫ್ ಆಗಿ ಇರಿಸುತ್ತವೆ. ಅವುಗಳ ವಿಳಾಸಗಳು, ಅವುಗಳಲ್ಲಿರುವ ಕೀಗಳ ಸಹಿತ, ರಿಲೇಗಳನ್ನು ತಲುಪುವ ಮೊದಲು ನಿಮ್ಮ ಸಾಧನಗಳ ಕೀಯಿಂದ ಎನ್‌ಕ್ರಿಪ್ಟ್ ಆಗುತ್ತವೆ."
 }

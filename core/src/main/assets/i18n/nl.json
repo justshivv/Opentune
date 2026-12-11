@@ -4459,5 +4459,12 @@
 "This TV will be signed in to its YouTube Music account too.": "Deze tv wordt ook aangemeld bij het YouTube Music-account ervan.",
 "this phone": "deze telefoon",
 "Search songs…": "Nummers zoeken…",
-"Type a song name and press Enter": "Typ de naam van een nummer en druk op Enter"
+"Type a song name and press Enter": "Typ de naam van een nummer en druk op Enter",
+"Which audio add-ons should your devices use?": "Welke audio-add-ons moeten je apparaten gebruiken?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Add-ons op je andere apparaten: {0}. Op dit apparaat: {1}. Vanaf nu bereikt een wijziging op een van hen ook de andere.",
+"Use my other devices' add-ons": "Add-ons van mijn andere apparaten gebruiken",
+"Use this device's add-ons": "Add-ons van dit apparaat gebruiken",
+"Combine both": "Beide combineren",
+"Sync audio add-ons": "Audio-add-ons synchroniseren",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Je apparaten houden dezelfde add-ons, in dezelfde volgorde, op dezelfde manier aan of uit. Hun adressen, met eventuele sleutels erin, worden met de sleutel van je apparaten versleuteld voordat ze de relays bereiken."
 }

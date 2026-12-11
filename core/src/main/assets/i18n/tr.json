@@ -4390,5 +4390,12 @@
 "This TV will be signed in to its YouTube Music account too.": "Bu TV, onun YouTube Music hesabında da oturum açacak.",
 "this phone": "bu telefon",
 "Search songs…": "Şarkı ara…",
-"Type a song name and press Enter": "Bir şarkı adı yazıp Enter'a basın"
+"Type a song name and press Enter": "Bir şarkı adı yazıp Enter'a basın",
+"Which audio add-ons should your devices use?": "Cihazların hangi ses eklentilerini kullansın?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Diğer cihazlarındaki eklentiler: {0}. Bu cihazdakiler: {1}. Bundan sonra birinde yapılan değişiklik diğerlerine de ulaşır.",
+"Use my other devices' add-ons": "Diğer cihazlarımın eklentilerini kullan",
+"Use this device's add-ons": "Bu cihazın eklentilerini kullan",
+"Combine both": "İkisini birleştir",
+"Sync audio add-ons": "Ses eklentilerini eşitle",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Cihazların aynı eklentileri, aynı sırada ve aynı şekilde açık ya da kapalı tutar. Adresleri, içlerindeki anahtarlarla birlikte, aktarıcılara ulaşmadan önce cihazlarının anahtarıyla şifrelenir."
 }
