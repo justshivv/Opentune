@@ -1347,14 +1347,17 @@ private fun SaveToAccountDialog(name: String, onDismiss: () -> Unit, onSave: (Pl
     )
 }
 
-/** Songs saved for offline listening, newest first, including ones still on their way; and the playlists downloaded whole. */
+/**
+ * Songs saved for offline listening, newest first, including ones still on their way; the same
+ * songs gathered by artist and by album (see [com.opentune.data.download.DownloadGroups]), each
+ * opening to its songs; and the playlists downloaded whole.
+ */
 @Composable
 fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack: () -> Unit, onOpenList: (String) -> Unit = {}) {
     val context = LocalContext.current
     val entries by Downloads.entries.collectAsState()
     val downloadedLists by com.opentune.data.download.DownloadedLists.lists.collectAsState()
     val list = remember(entries) { entries.values.sortedByDescending { it.addedAt } }
-    val ready = remember(list) { list.filter { it.state == DownloadState.DONE }.map { it.song.toSong() } }
     // Lists downloaded whole with something of theirs still here, and playlists more than five
     // of whose songs were downloaded one by one; with how many are on the phone.
     val lists = remember(downloadedLists, entries) {
@@ -1364,58 +1367,113 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
             if (com.opentune.data.download.DownloadedLists.shows(l, if (l.whole) kept else have)) l to have else null
         }
     }
+    val artists = remember(list) { com.opentune.data.download.DownloadGroups.byArtist(list) }
+    val albums = remember(list) { com.opentune.data.download.DownloadGroups.byAlbum(list) }
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(DownloadsTab.SONGS) }
+    // An artist or album opened from its tab, by its key; its songs show in place of the tab.
+    var opened by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    val group = when (tab) {
+        DownloadsTab.ARTISTS -> opened?.let { com.opentune.data.download.DownloadGroups.find(artists, it) }
+        DownloadsTab.ALBUMS -> opened?.let { com.opentune.data.download.DownloadGroups.find(albums, it) }
+        else -> null
+    }
+    androidx.activity.compose.BackHandler(enabled = group != null) { opened = null }
+    // The songs shown, which Play, Shuffle and a tap play: a group's, or all of them.
+    val shownSongs = group?.entries ?: list
+    val ready = remember(shownSongs) { shownSongs.filter { it.state == DownloadState.DONE }.map { it.song.toSong() } }
+    val queueName = group?.title ?: "Downloads"
     // Songs can be picked together, as on a playlist: long-press one and Select, then remove
     // the picked downloads (or add them to a playlist or the queue) at once.
     val selection = com.opentune.ui.components.rememberSongSelection()
-    val selectionRows = remember(list) { list.map { it.song.videoId to it.song.toSong() } }
-    LaunchedEffect(tab) { if (tab != DownloadsTab.SONGS) selection.clear() }
+    val selectionRows = remember(shownSongs) { shownSongs.map { it.song.videoId to it.song.toSong() } }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(tab, group?.key) { selection.clear() }
     androidx.compose.runtime.CompositionLocalProvider(com.opentune.ui.components.LocalSongSelection provides selection) {
         Box(Modifier.fillMaxSize()) {
-            LazyColumn(contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
-                item { PageHeader(com.opentune.ui.theme.tr("Downloads"), onBack = onBack) }
-                if (list.isEmpty()) {
-                    item {
-                        MessageState(ImageVector.vectorResource(AppIcons.Download), "No downloads yet", Modifier.padding(top = 32.dp), message = "Pick Download from any song's menu to keep it for offline listening.")
-                    }
-                    return@LazyColumn
-                }
-                item {
-                    com.opentune.ui.components.PillSegmented(DownloadsTab.entries, tab, { it.label(list.size, lists.size) }, { tab = it },
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
-                }
-                if (tab == DownloadsTab.PLAYLISTS) {
-                    if (lists.isEmpty()) item {
-                        MessageState(ImageVector.vectorResource(AppIcons.QueueMusic), "No playlists downloaded", Modifier.padding(top = 32.dp),
-                            message = "Download a playlist or album from its page, or more than five of its songs, and it shows here.")
-                    }
-                    items(lists, key = { "list:${it.first.id}" }) { (l, have) ->
-                        PlaylistRow(
-                            l.thumbnailUrl, l.title,
-                            if (l.whole) com.opentune.i18n.Tr.f("{0} of {1} downloaded · plays offline", have, l.songIds.size)
-                            else com.opentune.i18n.Tr.f("{0} songs downloaded · plays offline", have),
-                            { onOpenList(l.id) }, Modifier.animateItem(),
+            LazyColumn(state = listState, contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
+                if (group != null) {
+                    item(key = "group-head") {
+                        PageHeader(group.title, onBack = { opened = null })
+                        val count = com.opentune.i18n.Tr.f("{0} songs", group.entries.size)
+                        Text(
+                            listOfNotNull(group.artist, count).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp),
                         )
                     }
-                    return@LazyColumn
+                } else {
+                    item { PageHeader(com.opentune.ui.theme.tr("Downloads"), onBack = onBack) }
+                    if (list.isEmpty()) {
+                        item {
+                            MessageState(ImageVector.vectorResource(AppIcons.Download), "No downloads yet", Modifier.padding(top = 32.dp), message = "Pick Download from any song's menu to keep it for offline listening.")
+                        }
+                        return@LazyColumn
+                    }
+                    item {
+                        com.opentune.ui.components.PillSegmented(DownloadsTab.entries, tab, { it.label }, { tab = it; opened = null },
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                }
+                when {
+                    group != null -> Unit
+                    tab == DownloadsTab.PLAYLISTS -> {
+                        if (lists.isEmpty()) item {
+                            MessageState(ImageVector.vectorResource(AppIcons.QueueMusic), "No playlists downloaded", Modifier.padding(top = 32.dp),
+                                message = "Download a playlist or album from its page, or more than five of its songs, and it shows here.")
+                        }
+                        items(lists, key = { "list:${it.first.id}" }) { (l, have) ->
+                            PlaylistRow(
+                                l.thumbnailUrl, l.title,
+                                if (l.whole) com.opentune.i18n.Tr.f("{0} of {1} downloaded · plays offline", have, l.songIds.size)
+                                else com.opentune.i18n.Tr.f("{0} songs downloaded · plays offline", have),
+                                { onOpenList(l.id) }, Modifier.animateItem(),
+                            )
+                        }
+                        return@LazyColumn
+                    }
+                    tab == DownloadsTab.ARTISTS || tab == DownloadsTab.ALBUMS -> {
+                        val groups = if (tab == DownloadsTab.ARTISTS) artists else albums
+                        if (groups.isEmpty()) item {
+                            MessageState(ImageVector.vectorResource(if (tab == DownloadsTab.ARTISTS) AppIcons.Person else AppIcons.Album),
+                                if (tab == DownloadsTab.ARTISTS) "No artists yet" else "No albums yet", Modifier.padding(top = 32.dp),
+                                message = "Songs saved with no album named don't show here; they're all under Songs.")
+                        }
+                        items(groups, key = { "${tab.name}:${it.key}" }) { g ->
+                            val count = com.opentune.i18n.Tr.f("{0} songs", g.entries.size)
+                            PlaylistRow(
+                                g.art, g.title,
+                                if (tab == DownloadsTab.ALBUMS) listOfNotNull(g.artist, count).joinToString(" · ") else count,
+                                {
+                                    opened = g.key
+                                    selection.clear()
+                                },
+                                Modifier.animateItem(),
+                                cover = if (tab == DownloadsTab.ARTISTS) ({
+                                    Artwork(g.art?.artworkAt(CARD_ART_PX), Modifier.size(56.dp), androidx.compose.foundation.shape.CircleShape)
+                                }) else null,
+                            )
+                        }
+                        return@LazyColumn
+                    }
                 }
                 item {
                     PlayButtons(
-                        onPlay = { actions.playAll(ready, 0, false, "Downloads") },
-                        onShuffle = { actions.playAll(ready, 0, true, "Downloads") },
-                        showPause = actions.queueSource == "Downloads" && actions.currentVideoId != null && actions.isSounding,
-                        onToggle = if (actions.queueSource == "Downloads" && actions.currentVideoId != null) actions.togglePlayPause else null,
-                        busy = actions.queueSource == "Downloads" && actions.currentVideoId != null && actions.isPlaying && !actions.isSounding,
+                        onPlay = { actions.playAll(ready, 0, false, queueName) },
+                        onShuffle = { actions.playAll(ready, 0, true, queueName) },
+                        showPause = actions.queueSource == queueName && actions.currentVideoId != null && actions.isSounding,
+                        onToggle = if (actions.queueSource == queueName && actions.currentVideoId != null) actions.togglePlayPause else null,
+                        busy = actions.queueSource == queueName && actions.currentVideoId != null && actions.isPlaying && !actions.isSounding,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
-                items(list, key = { it.song.videoId }) { e ->
+                items(shownSongs, key = { it.song.videoId }) { e ->
                     val song = e.song.toSong()
                     SongListItem(
                         song = if (e.state == DownloadState.FAILED) song.copy(durationText = "Failed · tap to retry") else song,
                         onClick = {
                             when (e.state) {
-                                DownloadState.DONE -> actions.playAll(ready, ready.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0), false, "Downloads")
+                                DownloadState.DONE -> actions.playAll(ready, ready.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0), false, queueName)
                                 DownloadState.FAILED -> Downloads.retry(context, song.videoId)
                                 else -> Unit
                             }
@@ -1446,6 +1504,8 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
             )
         }
     }
+    // Opening a group or going back to its tab starts at the top.
+    LaunchedEffect(group?.key) { listState.scrollToItem(0) }
 }
 
 /**
@@ -1487,12 +1547,8 @@ internal fun DownloadQualityTag(entry: com.opentune.data.download.DownloadEntry)
     }
 }
 
-private enum class DownloadsTab {
-    SONGS, PLAYLISTS;
-    fun label(songs: Int, lists: Int) = when (this) {
-        SONGS -> com.opentune.i18n.Tr.f("Songs · {0}", songs)
-        PLAYLISTS -> com.opentune.i18n.Tr.f("Playlists · {0}", lists)
-    }
+private enum class DownloadsTab(val label: String) {
+    SONGS("Songs"), ARTISTS("Artists"), ALBUMS("Albums"), PLAYLISTS("Playlists"),
 }
 
 /**
