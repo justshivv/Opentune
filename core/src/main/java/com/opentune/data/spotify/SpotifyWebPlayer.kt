@@ -333,7 +333,9 @@ object SpotifyWebPlayer {
             return query(operation, cookie, variables, true, onRateWait)
         }
         if (code !in 200..299) throw IOException("Spotify $operation answered $code")
-        return root ?: throw IOException("Spotify $operation answered with something other than JSON")
+        val data = root ?: throw IOException("Spotify $operation answered with something other than JSON")
+        if (errors.isNotEmpty() && data["data"] !is JsonObject) throw IOException("Spotify $operation: ${errors.joinToString("; ")}")
+        return data
     }
 
     // ---- Tokens ---------------------------------------------------------------------
@@ -395,14 +397,15 @@ object SpotifyWebPlayer {
             }
         }.toString()
         return runCatching {
-            // The bare type, deliberately: clienttoken answers 400 to a charset suffix.
-            val request = Request.Builder().url(CLIENT_TOKEN)
-                .post(body.toRequestBody("application/json".toMediaType()))
-                .header("Accept", "application/json")
-                .header("User-Agent", USER_AGENT)
-                .build()
-            val text = runInterruptible(Dispatchers.IO) { Http.client.newCall(request).execute().use { it.body?.string() } }
-            val root = json.parseToJsonElement(text.orEmpty()).jsonObject
+            val request = clientTokenRequest(body)
+            val (code, text) = runInterruptible(Dispatchers.IO) {
+                Http.client.newCall(request).execute().use { it.code to it.body?.string() }
+            }
+            if (code !in 200..299 || text.isNullOrBlank()) {
+                Log.w(TAG, "client token answered $code")
+                return@runCatching null
+            }
+            val root = json.parseToJsonElement(text).jsonObject
             if (root.text("response_type") != "RESPONSE_GRANTED_TOKEN_RESPONSE") return@runCatching null
             val granted = root["granted_token"] as? JsonObject ?: return@runCatching null
             val token = granted.text("token") ?: return@runCatching null
@@ -411,6 +414,16 @@ object SpotifyWebPlayer {
             token
         }.onFailure { Log.w(TAG, "client token failed", it) }.getOrNull()
     }
+
+    /**
+     * Builds the client-token POST using [ByteArray.toRequestBody] so OkHttp keeps the bare
+     * `application/json` type (`String.toRequestBody` appends `; charset=utf-8`, which clienttoken 400s on).
+     */
+    internal fun clientTokenRequest(body: String): Request = Request.Builder().url(CLIENT_TOKEN)
+        .post(body.toByteArray(Charsets.UTF_8).toRequestBody("application/json".toMediaType()))
+        .header("Accept", "application/json")
+        .header("User-Agent", USER_AGENT)
+        .build()
 
     private fun deviceId(): String {
         val file = dir?.let { File(it, "spotify-device-id") }

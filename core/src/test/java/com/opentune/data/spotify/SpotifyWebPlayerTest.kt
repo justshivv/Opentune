@@ -74,4 +74,10 @@ class SpotifyWebPlayerTest {
         val hits = search(hit("Blinding Lights", "The Weeknd", "After Hours", 200_040, "single"))
         assertEquals("spotify:track:single", SpotifyWebPlayer.pick(hits, "Blinding Lights", "The Weeknd", null, 0)?.uri)
     }
+
+    @Test
+    fun clientTokenRequestOmitsCharsetSuffix() {
+        val request = SpotifyWebPlayer.clientTokenRequest("""{"client_data":{}}""")
+        assertEquals("application/json", request.body?.contentType()?.toString())
+    }
 }
