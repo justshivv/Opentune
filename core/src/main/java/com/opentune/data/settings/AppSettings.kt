@@ -520,8 +520,11 @@ data class PlaybackSettings(
     val dataSaver: DataSaver = DataSaver.MOBILE,
     /** A downloaded song streams in its best quality while there's internet; its file plays offline. */
     val streamDownloadsOnline: Boolean = true,
-    /** With [streamDownloadsOnline], mobile data streams too; off, a downloaded song streams on Wi-Fi only. */
-    val streamDownloadsOnMobile: Boolean = true,
+    /**
+     * With [streamDownloadsOnline], mobile data streams too; off, a downloaded song streams on Wi-Fi
+     * only. Off by default: a song saved to the phone shouldn't spend mobile data unasked.
+     */
+    val streamDownloadsOnMobile: Boolean = false,
     /** A downloaded song streams only when a stream could beat its file; otherwise the file plays. */
     val streamDownloadsOnlyIfBetter: Boolean = true,
     /** Swap to a clearly better stream mid-song when one turns up. */

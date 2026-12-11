@@ -73,8 +73,9 @@ class DownloadedCopyTest {
     }
 
     @Test fun choiceKeepsTheEarlierSwitch() {
-        // Defaults stay as before: stream whenever online.
-        assertEquals(DownloadedPlayback.ONLINE, PlaybackSettings().downloadedPlayback)
+        // A downloaded song streams on Wi-Fi only unless asked: mobile data plays the file.
+        assertEquals(DownloadedPlayback.WIFI, PlaybackSettings().downloadedPlayback)
+        assertEquals(DownloadedPlayback.ONLINE, PlaybackSettings(streamDownloadsOnMobile = true).downloadedPlayback)
         // "Stream downloads when online" turned off reads as "Always from the file".
         assertEquals(DownloadedPlayback.FILE, PlaybackSettings(streamDownloadsOnline = false).downloadedPlayback)
         DownloadedPlayback.entries.forEach { assertEquals(it, PlaybackSettings().withDownloadedPlayback(it).downloadedPlayback) }
