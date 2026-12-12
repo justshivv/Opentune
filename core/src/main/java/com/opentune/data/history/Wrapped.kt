@@ -15,6 +15,9 @@ object Wrapped {
     /** A record with no measured listen counts as this much; most songs run about three minutes. */
     private const val GUESSED_MS = 3 * 60_000L
 
+    /** How many of the songs played most [Summary.playedMost] keeps. */
+    const val PLAYED_MOST = 12
+
     data class Entry(val title: String, val subtitle: String, val thumbnailUrl: String?, val plays: Int, val minutes: Long, val song: Song?)
 
     /** A part of the day, the [hours] it covers, and what to call someone who listens most in it. */
@@ -58,6 +61,8 @@ object Wrapped {
         val artistNames: List<String> = emptyList(),
         /** Up to five genres by minutes, from the artists' genres where they're known. */
         val genres: List<Pair<String, Long>> = emptyList(),
+        /** The songs played most, up to [PLAYED_MOST], the most first: what the story plays behind its pages. */
+        val playedMost: List<Song> = emptyList(),
     ) {
         val isEmpty get() = plays == 0
     }
@@ -148,7 +153,11 @@ object Wrapped {
             songs = bySong.size,
             artists = byArtist.size,
             topSongs = bySong.take(5).map { (_, list) -> entry(list, list.first().title, list.first().artist) },
-            topArtists = byArtist.take(5).map { (name, list) -> entry(list, name, com.opentune.i18n.Tr.f("{0} songs", list.distinctBy { it.videoId }.size)) },
+            // Each artist with the song of theirs played most, for the story to play on their page.
+            topArtists = byArtist.take(5).map { (name, list) ->
+                val most = list.groupBy { it.videoId }.values.maxWith(compareBy<List<PlayRecord>> { it.size }.thenBy { it.sumOf(::listenedMs) })
+                entry(list, name, com.opentune.i18n.Tr.f("{0} songs", list.distinctBy { it.videoId }.size)).copy(song = most.first().toSong())
+            },
             topAlbum = byAlbum.firstOrNull()?.let { (name, list) -> entry(list, name, mainArtist(list.first().artist)) },
             topAlbums = byAlbum.take(5).map { (name, list) ->
                 // The credit the album's songs carry most often, in full.
@@ -169,6 +178,7 @@ object Wrapped {
             covers = bySong.mapNotNull { (_, list) -> list.firstNotNullOfOrNull { it.thumbnailUrl } }.distinct().take(30),
             artistNames = byArtist.take(25).map { it.first },
             genres = genres,
+            playedMost = bySong.take(PLAYED_MOST).map { (_, list) -> list.first().toSong() },
         )
     }
 

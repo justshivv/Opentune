@@ -189,8 +189,8 @@ internal const val WRAPPED_PLAYLIST = "Your Wrapped"
  * dark wash of colour from its picture. It moves on by itself; a tap on the right goes
  * on, on the left goes back, and holding pauses. Any page can be shared as a picture.
  *
- * With the app's [player] at hand, calm music plays behind it (see [WrappedMusic]);
- * without one (previews, tests) the story runs silent.
+ * With the app's [player] at hand, the songs you played most play behind it, each page
+ * with its own (see [WrappedMusic]); without one (previews, tests) the story runs silent.
  */
 @Composable
 fun WrappedScreen(
@@ -279,6 +279,9 @@ fun WrappedScreen(
 
     // ---- Music behind the story ----
     val music = remember(player) { player?.let { WrappedMusic(context.applicationContext) } }
+    val soundtrack = remember(s, slides) {
+        s?.let { WrappedTune.soundtrack(slides, it) { id -> !com.opentune.data.radio.Radio.isRadio(id) && !com.opentune.data.podcasts.Podcasts.isEpisode(id) } }.orEmpty()
+    }
     val mainBusy by remember(player) {
         player?.let { p -> combine(p.isPlaying, p.playWhenReady, p.isBuffering) { playing, wants, buffering -> playing || (wants && buffering) } } ?: flowOf(false)
     }.collectAsState(player?.let { it.isPlaying.value || (it.playWhenReady.value && it.isBuffering.value) } ?: false)
@@ -300,6 +303,8 @@ fun WrappedScreen(
     // Never two things at once: nothing while the app's player is going.
     val audible = music != null && ui.wrappedMusic && !offer && !mainBusy && inFront
     if (music != null) {
+        LaunchedEffect(soundtrack) { music.setSoundtrack(soundtrack) }
+        LaunchedEffect(index) { music.cue(index) }
         LaunchedEffect(audible) { music.setAudible(audible) }
         DisposableEffect(music) {
             onDispose { music.close { if (pausedMain) player?.play() } }
@@ -421,6 +426,7 @@ fun WrappedScreen(
             if (music != null) {
                 MusicButton(
                     offer = offer,
+                    songs = soundtrack.any { it != null },
                     on = ui.wrappedMusic,
                     onToggle = { AppSettings.updateUi { it.copy(wrappedMusic = !it.wrappedMusic) } },
                     onOffer = {
@@ -495,10 +501,11 @@ private fun Gathering(still: Boolean, modifier: Modifier) {
 
 /**
  * Beside Close: a speaker that mutes and unmutes the music, or, while the
- * app's own player has the floor, an offer to play calm music instead.
+ * app's own player has the floor, an offer to play the story's music instead:
+ * your top [songs], or calm music when there are none to play.
  */
 @Composable
-private fun MusicButton(offer: Boolean, on: Boolean, onToggle: () -> Unit, onOffer: () -> Unit) {
+private fun MusicButton(offer: Boolean, songs: Boolean, on: Boolean, onToggle: () -> Unit, onOffer: () -> Unit) {
     if (offer) {
         Row(
             Modifier
@@ -512,7 +519,7 @@ private fun MusicButton(offer: Boolean, on: Boolean, onToggle: () -> Unit, onOff
         ) {
             Icon(ImageVector.vectorResource(AppIcons.PlayArrow), null, tint = Color.White, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Play calm music", style = type(13.sp, FontWeight.Medium))
+            Text(if (songs) "Play your top songs" else "Play calm music", style = type(13.sp, FontWeight.Medium))
         }
     } else {
         Box(

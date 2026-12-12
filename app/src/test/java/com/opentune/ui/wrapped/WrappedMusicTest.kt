@@ -7,6 +7,42 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WrappedMusicTest {
+    /** Twelve songs, the first played most; the second artist ("Beta") played most of all over four songs. */
+    private val summary by lazy {
+        val artistOf = mapOf("v01" to "Alpha", "v03" to "Alpha", "v02" to "Beta", "v04" to "Beta", "v05" to "Beta", "v06" to "Beta")
+        val records = (1..12).flatMap { n ->
+            val id = "v%02d".format(n)
+            List(21 - n) { k -> com.opentune.data.history.PlayRecord(id, "Song $n", artistOf[id] ?: "Solo $n", playedAt = 1_000L + n * 100 + k, listenedMs = 180_000) }
+        }
+        com.opentune.data.history.Wrapped.summarize(records, sinceMs = 0, nowMs = 10_000_000)
+    }
+
+    private val pages = listOf(Slide.INTRO, Slide.MINUTES, Slide.CLOCK, Slide.TOP_ARTIST, Slide.ARTISTS, Slide.TOP_SONG, Slide.SONGS, Slide.SUMMARY)
+
+    @Test fun eachPagePlaysItsSongAndTheRestClimbTowardTheTop() {
+        val ids = WrappedTune.soundtrack(pages, summary) { true }.map { it?.videoId }
+        // The artist's pages their song played most, the top song's page and the last the top song,
+        // the top five the runner-up; the first pages from further down, rising.
+        assertEquals(listOf("v05", "v04", "v03", "v02", "v02", "v01", "v02", "v01"), ids)
+    }
+
+    @Test fun aSongThatCantPlayIsLeftOutAndAPageWithoutOneCarriesOn() {
+        val ids = WrappedTune.soundtrack(pages, summary) { it != "v01" && it != "v05" }.map { it?.videoId }
+        assertEquals(listOf("v07", "v06", "v04", "v02", "v02", "v02", "v03", "v02"), ids)
+        // Only two songs to play: the first pages carry on with what comes after them.
+        val two = WrappedTune.soundtrack(pages, summary) { it == "v01" || it == "v02" }.map { it?.videoId }
+        assertEquals(listOf("v02", "v02", "v02", "v02", "v02", "v01", "v02", "v01"), two)
+        assertEquals(List(pages.size) { null }, WrappedTune.soundtrack(pages, summary) { false })
+    }
+
+    @Test fun aSongBeginsJustBeforeItsChorusElseAThirdIn() {
+        assertEquals(58_000L, WrappedTune.startMs(200_000, listOf(90_000, 60_000)))
+        // A chorus too near the end is passed over.
+        assertEquals(60_000L, WrappedTune.startMs(200_000, listOf(190_000)))
+        assertEquals(0L, WrappedTune.startMs(200_000, listOf(1_000)))
+        assertEquals(null, WrappedTune.startMs(0, emptyList()))
+    }
+
     @Test fun fadeRisesEvenlyFromSilenceToFull() {
         assertEquals(0f, WrappedTune.level(0f), 0f)
         assertEquals(1f, WrappedTune.level(1f), 0f)

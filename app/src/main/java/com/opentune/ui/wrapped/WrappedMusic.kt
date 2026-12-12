@@ -1,67 +1,426 @@
 package com.opentune.ui.wrapped
 
 import android.content.Context
-import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.opentune.data.DebugLog as Log
+import com.opentune.data.history.Wrapped
+import com.opentune.data.innertube.StreamResolver
+import com.opentune.data.lyrics.Lyrics
+import com.opentune.data.lyrics.LyricsRepository
+import com.opentune.data.lyrics.SongParts
+import com.opentune.data.lyrics.lyricsOffset
+import com.opentune.data.model.Song
+import com.opentune.data.model.durationMillis
+import com.opentune.data.settings.AppSettings
+import com.opentune.playback.SongSources
+import com.opentune.playback.isUpgradedUri
+import com.opentune.playback.toMediaItem
+import com.opentune.playback.trackUri
+import com.opentune.playback.videoIdOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Calm music behind the Wrapped story, made as it plays by [CalmSynth]: no
- * song, no stream, so the app's own player, its queue and its history are
- * left as they were, and it never fails to load.
+ * The music behind the Wrapped story: the songs you played most, each page with its
+ * own (see [WrappedTune.soundtrack]), one melting into the next as the pages turn.
+ * They play on short-lived players of the story's own, not the app's, so the queue,
+ * the history and the notification are left as they were; they read songs as the
+ * main player does (see [SongDeck]), a download from its file.
  *
- * It plays on a thread of its own into a plain audio output. It fades in when
- * wanted and out when not, then pauses where it is, so it picks up the same
- * chord when it comes back. It takes the audio like any music: another app
- * starting, or a call, quiets it, and it comes back when they're done.
+ * Calm music made on the phone ([CalmMusic]) fills in whenever no song sounds: before
+ * the story knows its songs, when no song in the history will play, or when one
+ * won't load in time. So something always plays, and a song that fails is never an
+ * error on the page.
+ *
+ * It holds the audio like any music: another app starting, or a call, quiets it, and
+ * it comes back when they're done. It fades in when wanted and out when not, then
+ * pauses where it is.
  */
 internal class WrappedMusic(context: Context) {
-    private val audio = context.getSystemService(AudioManager::class.java)
+    private val app = context.applicationContext
+    private val audio = app.getSystemService(AudioManager::class.java)
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val songs = SongDeck(app, scope) { settle() }
+    private val calm = CalmMusic()
+
+    private var wanted = false
+    private var held = false
+    private var focused = false
+    private var closed = false
+    private var soundtrack: List<Song?> = emptyList()
+    private var page = 0
+    /** Waiting for a song before calm music fills in. */
+    private var fallback: Job? = null
+
+    private val attributes = android.media.AudioAttributes.Builder()
+        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(attributes)
+        .setOnAudioFocusChangeListener({ change ->
+            // Lost for good or for a while (a call, another app): quiet; back when it's returned.
+            held = change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
+                change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+            settle()
+        }, main)
+        .build()
+
+    /** The song for each page, in the pages' order; null for a page with none. */
+    fun setSoundtrack(list: List<Song?>) {
+        if (closed || list == soundtrack) return
+        soundtrack = list
+        settle()
+    }
+
+    /** The story is on page [index]: its song comes in. */
+    fun cue(index: Int) {
+        if (closed || index == page) return
+        page = index
+        settle()
+    }
+
+    /** Whether the music should be heard: it fades in, or fades out and pauses where it is. */
+    fun setAudible(on: Boolean) {
+        if (closed) return
+        wanted = on
+        if (on && !focused) {
+            focused = true
+            held = audio?.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+        settle()
+    }
+
+    /** Fades out and lets go of the players and the audio; [then] runs on the main thread once it's quiet. */
+    fun close(then: () -> Unit) {
+        if (closed) return
+        closed = true
+        wanted = false
+        fallback?.cancel()
+        var left = 2
+        val done = {
+            if (--left == 0) {
+                if (focused) audio?.abandonAudioFocusRequest(focus)
+                scope.cancel()
+                then()
+            }
+        }
+        songs.close { done() }
+        calm.close { done() }
+    }
+
+    /** Puts what plays in line with what's wanted: the page's song, calm music, or neither. */
+    private fun settle() {
+        if (closed) return
+        val on = wanted && !held
+        val song = soundtrack.getOrNull(page)
+        val next = soundtrack.drop(page + 1).firstOrNull { it != null && it.videoId != song?.videoId }
+        songs.play(if (on) song else null, if (on) next else null)
+        when {
+            !on || songs.sounding -> {
+                fallback?.cancel()
+                fallback = null
+                calm.setAudible(false)
+            }
+            // Nothing to wait for: no song for this page, or it wouldn't play.
+            song == null || songs.failed(song) -> calm.setAudible(true)
+            fallback == null -> fallback = scope.launch {
+                delay(FALLBACK_MS)
+                fallback = null
+                if (wanted && !held && !songs.sounding) calm.setAudible(true)
+            }
+        }
+    }
+
+    private companion object {
+        /** How long a page's song may take to sound before calm music fills in. */
+        const val FALLBACK_MS = 4_000L
+    }
+}
+
+/**
+ * Two players taking turns: the one sounding, and the other getting the next song ready,
+ * so a page's song comes in over the last as the page turns instead of after a silence
+ * while it loads. Each song starts a little before its first chorus when the lyrics mark
+ * one and come quickly, else about a third of the way in (see [WrappedTune.startMs]).
+ *
+ * The players read songs through the same [SongSources] the main player does: a download
+ * from its file, anything else from the song cache or a freshly resolved stream. Each keeps
+ * only a few seconds ahead, since a page plays a song for a few seconds. A song that won't
+ * load is skipped from then on (the one before plays on if there is one) and [onChange] is
+ * told, so calm music can fill in when nothing sounds.
+ */
+@OptIn(UnstableApi::class)
+private class SongDeck(private val context: Context, private val scope: CoroutineScope, private val onChange: () -> Unit) {
+    private class Side(val player: ExoPlayer) {
+        var song: Song? = null
+        /** How far faded in, 0 to 1; the volume is [WrappedTune.level] of it. */
+        var x = 0f
+        /** Its length wasn't known when it was loaded: about a third in once it is. */
+        var seekWhenReady = false
+    }
+
+    private val sides = ArrayList<Side>(2)
+    private var active: Side? = null
+    private var target: String? = null
+    private var upNext: String? = null
+    private var asked = false
+    private var job: Job? = null
+    private val broken = HashSet<String>()
+    private var closed = false
+
+    /** Whether a song is playing now. */
+    var sounding = false
+        private set
+
+    fun failed(song: Song): Boolean = song.videoId in broken
+
+    /**
+     * [song] should be heard (null: none, so what plays fades out and pauses), with [next]
+     * made ready behind it. Asking for the same again changes nothing; anything else
+     * replaces whatever was under way.
+     */
+    fun play(song: Song?, next: Song?) {
+        if (closed || (asked && song?.videoId == target && next?.videoId == upNext)) return
+        asked = true
+        target = song?.videoId
+        upNext = next?.videoId
+        job?.cancel()
+        job = scope.launch { go(song, next) }
+    }
+
+    fun close(then: () -> Unit) {
+        if (closed) return
+        closed = true
+        job?.cancel()
+        scope.launch {
+            try {
+                fade(null, WrappedTune.LEAVE_MS)
+            } finally {
+                sides.forEach { it.player.release() }
+                sides.clear()
+                active = null
+                then()
+            }
+        }
+    }
+
+    private suspend fun go(song: Song?, next: Song?) {
+        if (song == null) {
+            fade(null, WrappedTune.OUT_MS)
+            sides.forEach { it.player.pause() }
+            report()
+            return
+        }
+        // A song that wouldn't play: the one before plays on, if there is one.
+        val side = if (failed(song)) active?.takeIf { it.song != null } else
+            sides.firstOrNull { it.song?.videoId == song.videoId } ?: spare().also { load(it, song) }
+        if (side == null) {
+            report()
+            return
+        }
+        if (side !== active || !side.player.isPlaying) {
+            // The song before carries on while this one gets ready.
+            if (!ready(side)) {
+                Log.w(TAG, "${song.videoId} didn't get ready in time")
+                broken += song.videoId
+                if (side !== active) {
+                    side.song = null
+                    side.player.stop()
+                }
+                report()
+                onChange()
+                return
+            }
+            side.player.play()
+            withTimeoutOrNull(WrappedTune.READY_WAIT_MS) { while (!side.player.isPlaying) delay(POLL_MS) }
+            active = side
+            Log.d(TAG, "${song.videoId} plays from ${side.player.currentPosition / 1000} s")
+            report()
+        }
+        // The first song rises slowly out of silence; after that each melts into the next.
+        val first = sides.none { it !== side && it.x > 0f } && side.x == 0f
+        fade(side, if (first) WrappedTune.IN_MS else WrappedTune.CROSS_MS)
+        sides.filter { it !== side }.forEach { it.player.pause() }
+        if (next != null && !failed(next) && sides.none { it.song?.videoId == next.videoId }) load(spare(), next)
+    }
+
+    /** The player not sounding, made the first time it's needed. */
+    private fun spare(): Side {
+        sides.firstOrNull { it !== active }?.let { return it }
+        return Side(build()).also { sides += it }
+    }
+
+    /** Loads [song] into [side], silent and paused at where it starts. */
+    private suspend fun load(side: Side, song: Song) {
+        side.song = song
+        side.x = 0f
+        side.player.volume = 0f
+        side.player.playWhenReady = false
+        val from = startFor(song)
+        side.seekWhenReady = from == null
+        side.player.setMediaItem(song.toMediaItem(), from ?: 0L)
+        side.player.prepare()
+    }
+
+    /** Waits until [side]'s song can play; false when it fails or takes too long. */
+    private suspend fun ready(side: Side): Boolean = withTimeoutOrNull(WrappedTune.READY_WAIT_MS) {
+        while (side.player.playbackState != Player.STATE_READY) {
+            if (side.player.playbackState == Player.STATE_IDLE || side.song == null) return@withTimeoutOrNull false
+            delay(POLL_MS)
+        }
+        if (side.seekWhenReady) {
+            side.seekWhenReady = false
+            side.player.duration.takeIf { it != C.TIME_UNSET }?.let { WrappedTune.startMs(it, emptyList()) }?.let(side.player::seekTo)
+        }
+        true
+    } ?: false
+
+    /** Where in [song] to begin; null when its length isn't known yet. */
+    private suspend fun startFor(song: Song): Long? {
+        val durationMs = song.durationMillis()
+        warm(song.videoId)
+        // Lyrics a download keeps, or ones already looked up, come at once; anything slower
+        // isn't waited for. Without the length a lookup can match another cut of the song,
+        // timed differently, so none is made.
+        val lyrics = if (durationMs <= 0) null else try {
+            withTimeoutOrNull(LYRICS_WAIT_MS) { LyricsRepository.lyricsFor(song.videoId, song.title, song.artist, durationMs) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "No lyrics for ${song.videoId}: ${e.message}")
+            null
+        }
+        // Lyrics are timed against the song shifted by its offset; the player wants the song's own time.
+        val offset = lyricsOffset(AppSettings.lyrics.value.offsets[song.videoId], lyrics)
+        val choruses = (lyrics as? Lyrics.Synced)?.let { SongParts.choruses(it).map { ms -> ms - offset } }.orEmpty()
+        return WrappedTune.startMs(durationMs, choruses)
+    }
+
+    /** Resolves a streamed song's address while the lyrics are looked for, so the player finds it waiting. */
+    private fun warm(videoId: String) {
+        val uri = trackUri(videoId)
+        if (videoIdOf(uri) == null || isUpgradedUri(uri)) return
+        scope.launch(Dispatchers.IO) {
+            runCatching { StreamResolver.resolve(videoId) }.onFailure { e ->
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Warm-up for $videoId failed: ${e.message}")
+            }
+        }
+    }
+
+    /** Fades [up] in and every other player out, over [fullMs] from silence to full. */
+    private suspend fun fade(up: Side?, fullMs: Long) {
+        var last = SystemClock.elapsedRealtime()
+        while (sides.any { it.x != if (it === up) 1f else 0f }) {
+            delay(FRAME_MS)
+            val now = SystemClock.elapsedRealtime()
+            for (s in sides) {
+                s.x = WrappedTune.step(s.x, if (s === up) 1f else 0f, now - last, fullMs)
+                s.player.volume = WrappedTune.level(s.x)
+            }
+            last = now
+        }
+    }
+
+    private fun report() {
+        val now = active?.let { it.player.isPlaying && it.song != null } == true
+        if (now != sounding) {
+            sounding = now
+            onChange()
+        }
+    }
+
+    private fun build(): ExoPlayer = ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(SongSources(context).routing))
+        // A page plays a song for a few seconds: a little ahead is plenty, and no more is downloaded.
+        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(5_000, 15_000, 500, 1_000).build())
+        // The story holds the audio itself (see WrappedMusic), for its songs and its calm music alike.
+        .setAudioAttributes(
+            androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+            /* handleAudioFocus= */ false,
+        )
+        .build()
+        .also { player ->
+            // The last page stays as long as it's looked at: its song plays on from the top.
+            player.repeatMode = Player.REPEAT_MODE_ONE
+            player.addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) = report()
+
+                override fun onPlayerError(error: PlaybackException) {
+                    val side = sides.firstOrNull { it.player === player } ?: return
+                    Log.w(TAG, "Couldn't play ${side.song?.videoId}", error)
+                    side.song?.let { broken += it.videoId }
+                    side.song = null
+                    report()
+                    onChange()
+                }
+            })
+        }
+
+    private companion object {
+        const val TAG = "WrappedMusic"
+        const val FRAME_MS = 16L
+        const val POLL_MS = 50L
+        const val LYRICS_WAIT_MS = 1_200L
+    }
+}
+
+/**
+ * Soft music made on the phone by [CalmSynth], for when no song plays: no song, no
+ * stream, so it never fails to load. It plays on a thread of its own into a plain
+ * audio output, fades in when wanted and out when not, then pauses where it is, so it
+ * picks up the same chord when it comes back. [WrappedMusic] holds the audio for it.
+ */
+private class CalmMusic {
     private val main = Handler(Looper.getMainLooper())
     private val lock = Object()
     @Volatile private var wanted = false
-    @Volatile private var held = false
     @Volatile private var closing = false
     private var thread: Thread? = null
     private var onQuiet: (() -> Unit)? = null
 
-    private val attributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-        .build()
-    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-        .setAudioAttributes(attributes)
-        .setOnAudioFocusChangeListener { change ->
-            // Lost for good or for a while (a call, another app): quiet; back when it's returned.
-            held = change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
-                change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
-            wake()
-        }
+    private val attributes = android.media.AudioAttributes.Builder()
+        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
         .build()
 
-    /** Whether the music should be heard: it fades in, or fades out and pauses where it is. */
     fun setAudible(on: Boolean) {
-        if (closing) return
+        if (closing || on == wanted) return
         wanted = on
-        if (on) {
-            held = audio?.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-            if (thread == null) thread = Thread(::run, "WrappedMusic").apply { start() }
-        }
+        if (on && thread == null) thread = Thread(::run, "WrappedCalmMusic").apply { start() }
         wake()
     }
 
-    /** Fades out and lets go of the audio; [then] runs on the main thread once it's quiet. */
+    /** Fades out and lets go of the output; [then] runs on the main thread once it's quiet. */
     fun close(then: () -> Unit) {
         if (closing) return
         closing = true
         wanted = false
         if (thread == null) {
-            then()
+            main.post(then)
             return
         }
         onQuiet = then
@@ -85,7 +444,7 @@ internal class WrappedMusic(context: Context) {
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         } catch (e: Exception) {
-            Log.w(TAG, "No audio output for Wrapped's music", e)
+            Log.w("WrappedMusic", "No audio output for Wrapped's calm music", e)
             finish(null)
             return
         }
@@ -96,18 +455,18 @@ internal class WrappedMusic(context: Context) {
         var playing = false
         val blockMs = FRAMES * 1000L / RATE
         while (true) {
-            val target = if (wanted && !held && !closing) 1f else 0f
+            val target = if (wanted && !closing) 1f else 0f
             if (target == 0f && x == 0f) {
                 if (playing) { track.pause(); playing = false }
                 if (closing) break
                 synchronized(lock) {
-                    if (!(wanted && !held) && !closing) lock.wait()
+                    if (!wanted && !closing) lock.wait()
                 }
                 continue
             }
             if (!playing) { track.play(); playing = true }
             val from = x
-            x = WrappedTune.step(x, target, blockMs, if (target > x) IN_MS else if (closing) LEAVE_MS else OUT_MS)
+            x = WrappedTune.step(x, target, blockMs, if (target > x) WrappedTune.IN_MS else if (closing) WrappedTune.LEAVE_MS else WrappedTune.OUT_MS)
             synth.render(samples, FRAMES)
             // The volume moves smoothly across the block, so a fade never steps.
             for (i in 0 until FRAMES) {
@@ -123,7 +482,6 @@ internal class WrappedMusic(context: Context) {
     private fun finish(track: AudioTrack?) {
         runCatching { track?.stop() }
         track?.release()
-        audio?.abandonAudioFocusRequest(focus)
         thread = null
         val then = onQuiet
         onQuiet = null
@@ -131,20 +489,79 @@ internal class WrappedMusic(context: Context) {
     }
 
     private companion object {
-        const val TAG = "WrappedMusic"
         const val RATE = 44_100
         const val FRAMES = 1024
-        /** From silence to full when the story opens. */
-        const val IN_MS = 3_000L
-        /** Full to silence when muted or the app goes to the back. */
-        const val OUT_MS = 700L
-        /** Full to silence on leaving Wrapped. */
-        const val LEAVE_MS = 900L
     }
 }
 
-/** The fades behind Wrapped's music, kept apart from the player so they can be tested. */
+/** The choices behind Wrapped's music, kept apart from the players so they can be tested. */
 internal object WrappedTune {
+    /** From silence to full when the music first comes in. */
+    const val IN_MS = 2_500L
+    /** One song melting into the next as a page turns. */
+    const val CROSS_MS = 1_800L
+    /** Full to silence when muted or the app goes to the back. */
+    const val OUT_MS = 700L
+    /** Full to silence on leaving Wrapped. */
+    const val LEAVE_MS = 900L
+    /** How long a song may take to load before it's given up on. */
+    const val READY_WAIT_MS = 8_000L
+
+    /** How far into a song to begin when its chorus isn't known. */
+    const val PART_WAY = 0.3
+    /** Begin this long before the chorus, so the fade-in arrives with it. */
+    const val CHORUS_LEAD_MS = 2_000L
+    /** A chorus closer than this to the end leaves too little to hear. */
+    const val MIN_LEFT_MS = 30_000L
+
+    /**
+     * The song behind each of [slides], from what [s] says was played most; null for a
+     * page with none (no song in the history that [playable] lets through: stations and
+     * episodes aren't).
+     *
+     * A page about an artist plays their song played most, the top song's page and the
+     * last page the top song, the top five the runner-up. The other pages play songs from
+     * further down the list, climbing toward the top as the story goes on, so the reveals
+     * come with songs not yet heard. Two pages in a row with one song play it on, unbroken.
+     */
+    fun soundtrack(slides: List<Slide>, s: Wrapped.Summary, playable: (String) -> Boolean): List<Song?> {
+        fun ok(song: Song?) = song?.takeIf { playable(it.videoId) }
+        val top = s.topSongs.mapNotNull { ok(it.song) }
+        val first = top.firstOrNull() ?: s.playedMost.firstNotNullOfOrNull(::ok)
+        val artist = ok(s.topArtists.firstOrNull()?.song)
+        val out = MutableList<Song?>(slides.size) { null }
+        slides.forEachIndexed { i, slide ->
+            out[i] = when (slide) {
+                Slide.TOP_ARTIST, Slide.ARTISTS -> artist ?: first
+                Slide.TOP_SONG, Slide.SUMMARY -> first
+                Slide.SONGS -> top.getOrNull(1) ?: first
+                else -> null
+            }
+        }
+        val saved = out.mapNotNull { it?.videoId }.toSet()
+        val spare = (s.playedMost.mapNotNull(::ok) + top).distinctBy { it.videoId }.filter { it.videoId !in saved }
+        val open = out.indices.filter { out[it] == null }
+        // From further down to nearer the top as the pages go on.
+        val picks = spare.take(open.size).reversed()
+        open.forEachIndexed { k, i -> out[i] = picks.getOrNull(k) }
+        // Pages left without one carry on with the song before, or the one after at the start.
+        for (i in out.indices) if (out[i] == null) out[i] = out.getOrNull(i - 1)
+        for (i in out.indices.reversed()) if (out[i] == null) out[i] = out.getOrNull(i + 1)
+        return out
+    }
+
+    /**
+     * Where to begin a song [durationMs] long (0 when unknown): a little before the first
+     * of its [choruses] that leaves enough to hear, else about a third in. Null when
+     * neither is known.
+     */
+    fun startMs(durationMs: Long, choruses: List<Long>): Long? {
+        val known = durationMs > 0
+        val chorus = choruses.sorted().firstOrNull { it >= 0 && (!known || it <= durationMs - MIN_LEFT_MS) }
+        if (chorus != null) return (chorus - CHORUS_LEAD_MS).coerceAtLeast(0)
+        return if (known) (durationMs * PART_WAY).toLong() else null
+    }
+
     /** The volume [x] of the way through a fade: squared, so it rises evenly to the ear instead of jumping at the start. */
     fun level(x: Float): Float = x.coerceIn(0f, 1f).let { it * it }
 
