@@ -4393,6 +4393,6 @@
 "Type a song name and press Enter": "พิมพ์ชื่อเพลงแล้วกด Enter",
 "A new device": "อุปกรณ์ใหม่",
 "Waiting for your other device to let this one in…": "กำลังรอให้อุปกรณ์อีกเครื่องของคุณอนุญาตให้เครื่องนี้เข้าร่วม…",
-"No device let this one in. Open NepTune on the device that made the link, and try again.": "ไม่มีอุปกรณ์ใดอนุญาตให้เครื่องนี้เข้าร่วม เปิด NepTune บนอุปกรณ์ที่สร้างลิงก์ แล้วลองอีกครั้ง",
+"Nobody answered. Open NepTune on the device that made the link.": "ไม่มีใครตอบรับ เปิด NepTune บนอุปกรณ์ที่สร้างลิงก์",
 "A link lets one device in, within an hour, while this phone is on to answer.": "ลิงก์หนึ่งลิงก์ให้อุปกรณ์เข้าร่วมได้หนึ่งเครื่องภายในหนึ่งชั่วโมง ขณะที่โทรศัพท์นี้เปิดอยู่เพื่อตอบรับ"
 }

@@ -4462,6 +4462,6 @@
 "Type a song name and press Enter": "اكتب اسم أغنية واضغط Enter",
 "A new device": "جهاز جديد",
 "Waiting for your other device to let this one in…": "في انتظار أن يسمح جهازك الآخر بدخول هذا الجهاز…",
-"No device let this one in. Open NepTune on the device that made the link, and try again.": "لم يسمح أي جهاز بدخول هذا الجهاز. افتح NepTune على الجهاز الذي أنشأ الرابط، ثم حاول مرة أخرى.",
+"Nobody answered. Open NepTune on the device that made the link.": "لم يرد أحد. افتح NepTune على الجهاز الذي أنشأ الرابط.",
 "A link lets one device in, within an hour, while this phone is on to answer.": "يتيح الرابط دخول جهاز واحد خلال ساعة، ما دام هذا الهاتف قيد التشغيل ليرد."
 }

@@ -45,7 +45,7 @@ export default function ConnectSettingsPage() {
     setError('');
     void joinByInvite(text).then((joined) => {
       setKnocking(false);
-      if (!joined) setError('No device let this one in. Open NepTune on the device that made the link, and try again.');
+      if (!joined) setError('Nobody answered. Open NepTune on the device that made the link.');
     });
   };
 

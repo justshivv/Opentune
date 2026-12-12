@@ -4462,6 +4462,6 @@
 "Type a song name and press Enter": "Írd be egy dal címét, és nyomd meg az Entert",
 "A new device": "Egy új eszköz",
 "Waiting for your other device to let this one in…": "Várakozás, hogy a másik eszközöd beengedje ezt…",
-"No device let this one in. Open NepTune on the device that made the link, and try again.": "Egyik eszköz sem engedte be ezt. Nyisd meg a NepTune-t azon az eszközön, amelyik a linket készítette, és próbáld újra.",
+"Nobody answered. Open NepTune on the device that made the link.": "Senki sem válaszolt. Nyisd meg a NepTune-t azon az eszközön, amelyik a linket készítette.",
 "A link lets one device in, within an hour, while this phone is on to answer.": "Egy link egy eszközt enged be, egy órán belül, amíg ez a telefon be van kapcsolva, hogy válaszolni tudjon."
 }

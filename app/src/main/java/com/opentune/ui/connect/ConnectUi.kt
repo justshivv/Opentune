@@ -133,7 +133,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
             val joined = Connect.join(invite)
             knocking = null
             if (joined != null) Pills.info(Tr.t("This phone is one of your devices now"), context)
-            else Pills.error(Tr.t("No device let this one in. Open NepTune on the device that made the link, and try again."), context)
+            else Pills.error(Tr.t("Nobody answered. Open NepTune on the device that made the link."), context)
         }
         AlertDialog(
             onDismissRequest = {},

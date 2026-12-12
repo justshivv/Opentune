@@ -4462,6 +4462,6 @@
 "Type a song name and press Enter": "Skriv namnet på en låt och tryck på Enter",
 "A new device": "En ny enhet",
 "Waiting for your other device to let this one in…": "Väntar på att din andra enhet ska släppa in den här…",
-"No device let this one in. Open NepTune on the device that made the link, and try again.": "Ingen enhet släppte in den här. Öppna NepTune på enheten som skapade länken och försök igen.",
+"Nobody answered. Open NepTune on the device that made the link.": "Ingen svarade. Öppna NepTune på enheten som skapade länken.",
 "A link lets one device in, within an hour, while this phone is on to answer.": "En länk släpper in en enhet, inom en timme, medan den här telefonen är på för att svara."
 }

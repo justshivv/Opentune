@@ -208,7 +208,7 @@ internal object DesktopConnect {
             notice(Tr.t("Waiting for your other device to let this one in…"))
             val joined = withContext(Dispatchers.IO) { runCatching { ConnectDoor.knock(invite, myName) }.getOrNull() }
             if (joined == null) {
-                notice(Tr.t("No device let this one in. Open NepTune on the device that made the link, and try again."))
+                notice(Tr.t("Nobody answered. Open NepTune on the device that made the link."))
                 return@launch
             }
             join(joined.group, bring = bring)

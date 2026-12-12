@@ -4403,6 +4403,6 @@
 "Type a song name and press Enter": "Введіть назву пісні й натисніть Enter",
 "A new device": "Новий пристрій",
 "Waiting for your other device to let this one in…": "Очікування, поки інший ваш пристрій впустить цей…",
-"No device let this one in. Open NepTune on the device that made the link, and try again.": "Жоден пристрій не впустив цей. Відкрийте NepTune на пристрої, який створив посилання, і спробуйте ще раз.",
+"Nobody answered. Open NepTune on the device that made the link.": "Ніхто не відповів. Відкрийте NepTune на пристрої, який створив посилання.",
 "A link lets one device in, within an hour, while this phone is on to answer.": "Посилання впускає один пристрій протягом години, поки цей телефон увімкнений і може відповісти."
 }

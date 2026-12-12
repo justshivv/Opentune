@@ -4439,6 +4439,6 @@
 "Type a song name and press Enter": "輸入歌曲名稱並按 Enter",
 "A new device": "新裝置",
 "Waiting for your other device to let this one in…": "正在等待你的另一台裝置允許此裝置加入…",
-"No device let this one in. Open NepTune on the device that made the link, and try again.": "沒有裝置允許此裝置加入。請在建立該連結的裝置上開啟 NepTune，然後再試一次。",
+"Nobody answered. Open NepTune on the device that made the link.": "沒有裝置回應。請在建立該連結的裝置上開啟 NepTune。",
 "A link lets one device in, within an hour, while this phone is on to answer.": "一個連結可讓一台裝置在一小時內加入，期間這支手機需保持開啟以便回應。"
 }

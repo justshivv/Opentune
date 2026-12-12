@@ -4461,6 +4461,6 @@
 "Type a song name and press Enter": "Scrivi il nome di un brano e premi Invio",
 "A new device": "Un nuovo dispositivo",
 "Waiting for your other device to let this one in…": "In attesa che l’altro dispositivo faccia entrare questo…",
-"No device let this one in. Open NepTune on the device that made the link, and try again.": "Nessun dispositivo ha fatto entrare questo. Apri NepTune sul dispositivo che ha creato il link e riprova.",
+"Nobody answered. Open NepTune on the device that made the link.": "Nessuno ha risposto. Apri NepTune sul dispositivo che ha creato il link.",
 "A link lets one device in, within an hour, while this phone is on to answer.": "Un link fa entrare un dispositivo, entro un’ora, finché questo telefono è acceso per rispondere."
 }
