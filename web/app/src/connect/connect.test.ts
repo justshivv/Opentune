@@ -97,7 +97,7 @@ function bus(connectMs = 0, chaos?: { group?: ConnectGroup; rule: Rule }): Trans
   };
 }
 
-const fast: Timings = { presenceMs: 200, goneMs: 700, stateMs: 100, commandMs: 400, transferMs: 400, tickMs: 20 };
+const fast: Timings = { presenceMs: 200, goneMs: 700, stateMs: 100, queueMs: 30_000, commandMs: 400, transferMs: 400, tickMs: 20 };
 const track = (c: string): CTrack => ({ id: c.repeat(11), title: `Song ${c}`, artist: 'Artist' });
 
 function fakePlayer(playable = true, canMove = true) {
@@ -725,5 +725,38 @@ describe('the group kept in the YouTube account', () => {
     expect(pick({ contents: [item('NepTune Connect', 'VLPL456')] })).toBe('VLPL456');
     // The web player still makes it under the name released phone apps look for.
     expect(TITLE).toBe('OpenTune Connect');
+  });
+});
+
+describe('the state, kept light', () => {
+  it('leaves an unchanged queue out for devices that take that, and sends a change whole', async () => {
+    const { devs: [a, b], chaos, stop } = await chaotic({ id: 'a', name: 'Phone' }, { id: 'b', name: 'Chrome' });
+    const sent: Extract<ConnectMsg, { type: 'state' }>[] = [];
+    chaos.rule = (m) => { if (m.type === 'state' && m.from === 'a') sent.push(m); return [0]; };
+    a!.s.queue = [track('y'), track('z')];
+    play(a!, track('x'));
+    await eventually('a state without its queue', () => sent.some((m) => m.kept));
+    expect(sent.find((m) => m.kept)!.queue ?? []).toEqual([]);
+    await wait(300);
+    expect(b!.view!.devices[0]!.state?.queue?.map((t) => t.id)).toEqual([track('y').id, track('z').id]);
+    a!.s.queue = [...a!.s.queue, track('w')];
+    a!.session.localChanged();
+    await eventually('the new queue reaches b', () => b!.view!.devices[0]!.state?.queue?.length === 3);
+    stop();
+  });
+
+  it('says nothing every few seconds while alone', async () => {
+    const group = await ConnectGroup.generate();
+    const sent: ConnectMsg[] = [];
+    const chaos = { group, rule: (m: ConnectMsg) => { if (m.type === 'state') sent.push(m); return [0]; } };
+    const { s, player } = fakePlayer();
+    const session = new ConnectSession(group, 'a', 'Phone', 'web', player, () => {}, () => {}, fast, bus(0, chaos));
+    session.start();
+    await wait(50);
+    s.queue = [track('y')];
+    play({ s, session }, track('x'));
+    await wait(fast.stateMs * 8);
+    expect(sent.length).toBeLessThanOrEqual(1);
+    session.stop();
   });
 });

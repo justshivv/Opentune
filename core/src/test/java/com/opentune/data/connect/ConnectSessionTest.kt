@@ -166,6 +166,61 @@ class ConnectSessionTest {
         throw AssertionError("never: $what")
     }
 
+    /** The states [from] sends from now on, as they go out. */
+    private fun statesFrom(from: String): MutableList<ConnectMsg.State> {
+        val got = java.util.Collections.synchronizedList(mutableListOf<ConnectMsg.State>())
+        val before = hub.rule
+        hub.rule = { m -> if (m is ConnectMsg.State && m.from == from) got += m; before(m) }
+        return got
+    }
+
+    /** A device from before [ConnectMsg.Presence.lite]: says it's here, and nothing else. */
+    private fun oldDevice(id: String) {
+        val key = com.opentune.data.together.Schnorr.newPrivateKey()
+        val hello = ConnectMsg.Presence(id, 1, System.currentTimeMillis(), name = "Old", form = "web")
+        hub.deliver(NostrEvent.signed(key, ConnectSession.KIND, listOf(listOf("t", group.tag)), ConnectMsg.fit(hello, group)))
+    }
+
+    @Test fun aDevicePlayingAloneDoesNotKeepSayingWhereItIs() {
+        val a = Dev("a", "Phone").start()
+        val sent = statesFrom("a")
+        onLoop { a.player.track = track('x'); a.player.queue = listOf(track('y')); a.player.playing = true; a.session.localChanged() }
+        Thread.sleep(fast.stateMs * 8)
+        assertTrue("alone, only the change itself goes out: ${sent.size}", sent.size <= 1)
+        val b = Dev("b", "Chrome").start()
+        eventually("b is told at once") { b.view.value.controlling?.state?.track == track('x') }
+        val heard = sent.size
+        Thread.sleep(fast.stateMs * 5)
+        assertTrue("with b there, the place goes out again", sent.size > heard)
+    }
+
+    @Test fun aQueueAlreadySentIsLeftOutUntilItChanges() {
+        val a = Dev("a", "Phone").start()
+        val b = Dev("b", "Chrome").start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        val sent = statesFrom("a")
+        onLoop { a.player.track = track('x'); a.player.queue = listOf(track('y'), track('z')); a.player.playing = true; a.session.localChanged() }
+        eventually("a state without its queue") { sent.any { it.kept } }
+        val light = sent.first { it.kept }
+        assertTrue(light.queue.isEmpty())
+        Thread.sleep(fast.stateMs * 3)
+        assertEquals("b keeps the queue it was sent", listOf(track('y'), track('z')), onLoop { b.view.value.controlling?.state?.queue })
+        onLoop { a.player.queue = a.player.queue + track('w'); a.session.localChanged() }
+        eventually("the new queue reaches b") { b.view.value.controlling?.state?.queue?.size == 3 }
+        assertTrue("the change went out whole", sent.any { !it.kept && it.queue.size == 3 })
+    }
+
+    @Test fun aDeviceTooOldToTakeAStateWithoutItsQueueGetsItEveryTime() {
+        val a = Dev("a", "Phone").start()
+        oldDevice("old")
+        eventually("a hears the old device") { a.others() == setOf("old") }
+        val sent = statesFrom("a")
+        onLoop { a.player.track = track('x'); a.player.queue = listOf(track('y')); a.player.playing = true; a.session.localChanged() }
+        eventually("a few states out") { sent.size >= 4 }
+        assertTrue(sent.none { it.kept })
+        assertTrue(sent.all { it.queue == listOf(track('y')) })
+    }
+
     @Test fun devicesFindEachOtherAndForgetOnesThatGo() {
         val a = Dev("a", "Phone").start()
         val b = Dev("b", "Chrome").start()
