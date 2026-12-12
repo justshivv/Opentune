@@ -4459,5 +4459,9 @@
 "This TV will be signed in to its YouTube Music account too.": "このテレビはそのスマートフォンの YouTube Music アカウントにもログインします。",
 "this phone": "このスマートフォン",
 "Search songs…": "曲を検索…",
-"Type a song name and press Enter": "曲名を入力して Enter を押してください"
+"Type a song name and press Enter": "曲名を入力して Enter を押してください",
+"A new device": "新しいデバイス",
+"Waiting for your other device to let this one in…": "もう一方のデバイスがこのデバイスを許可するのを待っています…",
+"Nobody answered. Open NepTune on the device that made the link.": "応答がありません。リンクを作成したデバイスで NepTune を開いてください。",
+"A link lets one device in, within an hour, while this phone is on to answer.": "リンクで追加できるのは 1 台のデバイスだけで、有効期間は 1 時間です。その間、応答できるようこのスマートフォンをオンにしておいてください。"
 }

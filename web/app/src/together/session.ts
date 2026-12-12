@@ -1,4 +1,4 @@
-import { newPrivateKey, publicKeyOf, RoomCode, RoomKey } from './crypto';
+import { AdmitKem, fromBase64, newPrivateKey, publicKeyOf, RoomCode, RoomKey, toBase64 } from './crypto';
 import { RelayPool, signedEvent, type NostrEvent } from './nostr';
 
 /*
@@ -41,7 +41,8 @@ type State = {
   pos?: number; at?: number; next?: RoomTrack[]; members?: Member[]; open?: boolean;
 };
 type Msg =
-  | { t: 'hello'; name: string }
+  /** [kem]: the guest's ML-KEM key, base64 (see AdmitKem). */
+  | { t: 'hello'; name: string; kem?: string }
   | { t: 'here'; name: string }
   | { t: 'bye' }
   | State
@@ -51,7 +52,7 @@ type Msg =
   | { t: 'ask'; action: string; pos?: number; track?: RoomTrack | null }
   | { t: 'chat'; text: string }
   | { t: 'pending'; to: string; host: string }
-  | { t: 'admit'; to: string; key: string; epoch: number; host: string }
+  | { t: 'admit'; to: string; key: string; epoch: number; host: string; ct?: string }
   | { t: 'deny'; to: string; removed?: boolean; host?: string }
   | { t: 'voice'; id: string; seq: number; last?: boolean; live?: boolean };
 
@@ -152,6 +153,13 @@ export class RoomSession {
   private readonly requests = new Map<string, Seen>();
   private readonly members = new Map<string, Seen>();
   private readonly dropped = new Map<string, string>();
+  /** The ML-KEM key each guest knocked with, to let it in under (see RoomKey.wrapFor). */
+  private readonly kems = new Map<string, Uint8Array>();
+  /** This browser's, sent with its knock; made on first use. */
+  private ownKem: AdmitKem | null = null;
+  private get kem(): AdmitKem {
+    return (this.ownKem ??= AdmitKem.generate());
+  }
   private pool: Transport | null = null;
   private timers: ReturnType<typeof setInterval>[] = [];
   private sending: Promise<void> = Promise.resolve();
@@ -316,8 +324,10 @@ export class RoomSession {
   }
 
   private async admit(id: string) {
-    const wrapped = await this.roomKey?.wrapFor(this.key, id).catch(() => null);
-    if (wrapped) this.send({ t: 'admit', to: id, key: wrapped, epoch: this.epoch, host: this.myName });
+    const wrapped = await this.roomKey?.wrapFor(this.key, id, this.kems.get(id)).catch(() => null);
+    if (wrapped) {
+      this.send({ t: 'admit', to: id, key: wrapped.key, epoch: this.epoch, host: this.myName, ...(wrapped.ciphertext ? { ct: wrapped.ciphertext } : {}) });
+    }
   }
 
   private async letIn(id: string, name: string, now: number) {
@@ -405,6 +415,14 @@ export class RoomSession {
     switch (msg.t) {
       case 'hello': {
         const name = String(msg.name ?? 'Someone').slice(0, 30);
+        if (typeof msg.kem === 'string') {
+          try {
+            const k = fromBase64(msg.kem);
+            if (k.length === AdmitKem.PUBLIC_SIZE) this.kems.set(from, k);
+          } catch {
+            /* Not a key: let in under ECDH alone. */
+          }
+        }
         if (member) {
           await this.admit(from);
           this.sendState();
@@ -478,7 +496,7 @@ export class RoomSession {
       const now = Date.now();
       const listed = !!this.roomKey && !!this.last?.members?.some((m) => m.id === this.me);
       if (this.view.relays > 0) {
-        if (!listed || this.view.phase === 'lost') this.send({ t: 'hello', name: this.myName });
+        if (!listed || this.view.phase === 'lost') this.send({ t: 'hello', name: this.myName, kem: toBase64(this.kem.publicKey) });
         else if (now - this.lastHere >= HERE_MS) {
           this.send({ t: 'here', name: this.myName });
           this.lastHere = now;
@@ -517,7 +535,7 @@ export class RoomSession {
         break;
       case 'admit':
         if (msg.to === this.me && (!this.hostKey || from === this.hostKey) && msg.epoch >= this.epoch) {
-          const k = await RoomKey.unwrap(msg.key, this.key, from, this.code.tag);
+          const k = await RoomKey.unwrap(msg.key, this.key, from, this.code.tag, typeof msg.ct === 'string' ? msg.ct : undefined, this.kem);
           if (!k) return;
           this.hostKey = from;
           this.roomKey = k;

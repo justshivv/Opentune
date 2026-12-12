@@ -1,7 +1,10 @@
 package com.opentune.desktop
 
 import com.opentune.data.connect.CTrack
+import com.opentune.data.connect.ConnectDoor
 import com.opentune.data.connect.ConnectGroup
+import com.opentune.data.connect.ConnectInvite
+import com.opentune.data.connect.InviteLinks
 import com.opentune.data.connect.ConnectPlayer
 import com.opentune.data.connect.ConnectSession
 import com.opentune.data.connect.ConnectView
@@ -149,6 +152,7 @@ internal object DesktopConnect {
             _enabled.value = on
             prefs.edit().putBoolean(KEY_ENABLED, on).apply()
             if (on && _group.value != null) startSessionOnMain() else stopSessionOnMain()
+            invites.reopen()
         }
     }
 
@@ -159,11 +163,57 @@ internal object DesktopConnect {
         return next
     }
 
-    /** Joins a group from a manually pasted `opentune://connect/#…` link, web link, or raw 43-char secret. */
+    /** Joins a group from a manually pasted `opentune://connect/#…` link, web link, raw 43-char secret, or invite link. */
     fun joinLink(text: String): Boolean {
+        ConnectInvite.parse(text)?.let { knock(it, bring = true); return true }
         val parsed = ConnectGroup.parse(text) ?: return false
         join(parsed, bring = true)
         return true
+    }
+
+    /** The invite links this computer made, and the door they're answered at (kept in memory only). */
+    private val invites by lazy {
+        InviteLinks(
+            group = { _group.value }, myName = { myName }, enabled = { _enabled.value },
+            joined = { knock -> notice(Tr.f("{0} is one of your devices now", knock.name.ifBlank { Tr.t("A new device") })) },
+        )
+    }
+
+    /** A link that lets one device join this computer's devices, within an hour, while this computer is on to answer. */
+    fun newInvite(): ConnectInvite = invites.create()
+
+    private val _pendingInvite = MutableStateFlow<ConnectInvite?>(null)
+    /** An invite opened from an OS deep link, waiting for the person's yes. */
+    val pendingInvite: StateFlow<ConnectInvite?> = _pendingInvite.asStateFlow()
+
+    fun requestJoinFromInvite(invite: ConnectInvite) {
+        if (_pendingLink.value != null || _pendingInvite.value != null) return
+        _pendingInvite.value = invite
+    }
+
+    /** Knocks with the invite opened from a deep link; as with a group's link, this computer's other devices stay where they are. */
+    fun confirmPendingInvite() {
+        val invite = _pendingInvite.value ?: return
+        _pendingInvite.value = null
+        knock(invite, bring = false)
+    }
+
+    fun dismissPendingInvite() {
+        _pendingInvite.value = null
+    }
+
+    /** Knocks at [invite]'s door until a device of the group lets this computer in, then joins it. */
+    private fun knock(invite: ConnectInvite, bring: Boolean) {
+        mainScope.launch {
+            notice(Tr.t("Waiting for your other device to let this one in…"))
+            val joined = withContext(Dispatchers.IO) { runCatching { ConnectDoor.knock(invite, myName) }.getOrNull() }
+            if (joined == null) {
+                notice(Tr.t("Nobody answered. Open NepTune on the device that made the link."))
+                return@launch
+            }
+            join(joined.group, bring = bring)
+            notice(Tr.f("{0} is one of your devices now", myName))
+        }
     }
 
     /** Stages a group opened via an OS deep link for explicit user confirmation; ignores new links while one is pending. */
@@ -206,6 +256,7 @@ internal object DesktopConnect {
             SecretVault.write(formerFile, null)
             _group.value = null
             _lastNotice.value = null
+            invites.reopen()
         }
     }
 
@@ -240,6 +291,7 @@ internal object DesktopConnect {
     private fun startSessionOnMain() {
         val g = _group.value ?: return
         stopSessionOnMain()
+        invites.reopen()
         val former = formerSecrets().mapNotNull(ConnectGroup::parse).filter { it != g }
         val filter = buildJsonObject {
             put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))

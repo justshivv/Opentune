@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { renderSVG } from 'uqr';
 import { PageHeader } from '@/components/PageHeader';
-import { disconnectAll, ensureGroup, joinGroup, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
+import { disconnectAll, ensureGroup, joinByInvite, joinGroup, newInvite, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
 import { DeviceIcon, doing } from '@/connect/parts';
 import { deviceForm } from '@/connect/deviceName';
 import { isDesktop } from '@/desktop/desktop';
@@ -37,13 +37,26 @@ export default function ConnectSettingsPage() {
   const [name, setName] = useState(saved.name);
   const [copied, setCopied] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [knocking, setKnocking] = useState(false);
+
+  /** An invite link: this browser knocks, and one of the other devices lets it in. */
+  const knock = (text: string) => {
+    setKnocking(true);
+    setError('');
+    void joinByInvite(text).then((joined) => {
+      setKnocking(false);
+      if (!joined) setError('Nobody answered. Open NepTune on the device that made the link.');
+    });
+  };
 
   // A link from another device: straight in. This browser's other devices come along.
   useEffect(() => {
     const join = params.get('join');
-    if (!join) return;
+    const invite = params.get('invite');
+    if (!join && !invite) return;
     navigate('/settings/devices', { replace: true });
-    joinGroup(join);
+    if (join) joinGroup(join);
+    else knock(`opentune://connect/invite#${invite}`);
   }, [params, navigate]);
 
   // Every visit to this page has a group to show: made here if this is the first device.
@@ -54,13 +67,17 @@ export default function ConnectSettingsPage() {
   const qr = useMemo(() => (link ? renderSVG(link.app, { ecc: 'M', border: 0, pixelSize: 4, blackColor: '#000', whiteColor: '#fff' }) : null), [link]);
 
   const add = () => {
+    if (/[#?&]invite=|^opentune:\/\/connect\/invite#/.test(paste.trim())) {
+      setPaste('');
+      return knock(paste.trim());
+    }
     if (!joinGroup(paste)) return setError('That isn’t a devices link. Copy it from NepTune on your phone: Settings › Link a device › Your devices.');
     setError('');
     setPaste('');
   };
+  // An invite, not the group: one device, within an hour. The secret stays off the clipboard.
   const copy = () => {
-    if (!link) return;
-    void navigator.clipboard.writeText(link.web).then(() => {
+    void newInvite().then((invite) => navigator.clipboard.writeText(invite.webLink)).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     });
@@ -102,6 +119,7 @@ export default function ConnectSettingsPage() {
               {copied ? <Check size={16} /> : <Copy size={16} />}
               {copied ? 'Copied' : 'Copy link'}
             </button>
+            <p className="mt-2 type-callout text-secondary">A link lets one device in, within an hour, while {THIS} is open to answer.</p>
           </div>
         </section>
 
@@ -111,6 +129,7 @@ export default function ConnectSettingsPage() {
             <input className={field} aria-label="Link from your phone" value={paste} placeholder="https://justshivv.github.io/Opentune/player/#/settings/devices?join=…" onChange={(e) => setPaste(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
             <button className={primary} onClick={add} disabled={!paste.trim()}>Add</button>
           </div>
+          {knocking && <p className="mt-2 type-callout text-secondary">Waiting for your other device to let this one in…</p>}
           {error && <p className="mt-2 type-callout text-[var(--systemRed)]">{error}</p>}
         </section>
 

@@ -23,6 +23,10 @@ kotlin {
         commonMain.dependencies {
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
         }
+        jvmMain.dependencies {
+            // ML-KEM (FIPS 203) for letting people into a Listen Together room (see RoomKey).
+            implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+        }
         jvmTest.dependencies {
             implementation("junit:junit:4.13.2")
         }

@@ -4390,5 +4390,9 @@
 "This TV will be signed in to its YouTube Music account too.": "Bu TV, onun YouTube Music hesabında da oturum açacak.",
 "this phone": "bu telefon",
 "Search songs…": "Şarkı ara…",
-"Type a song name and press Enter": "Bir şarkı adı yazıp Enter'a basın"
+"Type a song name and press Enter": "Bir şarkı adı yazıp Enter'a basın",
+"A new device": "Yeni bir cihaz",
+"Waiting for your other device to let this one in…": "Diğer cihazınızın bunu içeri almasını bekliyor…",
+"Nobody answered. Open NepTune on the device that made the link.": "Kimse yanıt vermedi. Bağlantıyı oluşturan cihazda NepTune'u açın.",
+"A link lets one device in, within an hour, while this phone is on to answer.": "Bir bağlantı, bir saat içinde bir cihazı içeri alır; yanıt vermesi için bu telefon açık olduğu sürece."
 }

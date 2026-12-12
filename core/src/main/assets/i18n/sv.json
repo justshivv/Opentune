@@ -4459,5 +4459,9 @@
 "This TV will be signed in to its YouTube Music account too.": "Den här tv:n loggas också in på dess YouTube Music-konto.",
 "this phone": "den här telefonen",
 "Search songs…": "Sök låtar…",
-"Type a song name and press Enter": "Skriv namnet på en låt och tryck på Enter"
+"Type a song name and press Enter": "Skriv namnet på en låt och tryck på Enter",
+"A new device": "En ny enhet",
+"Waiting for your other device to let this one in…": "Väntar på att din andra enhet ska släppa in den här…",
+"Nobody answered. Open NepTune on the device that made the link.": "Ingen svarade. Öppna NepTune på enheten som skapade länken.",
+"A link lets one device in, within an hour, while this phone is on to answer.": "En länk släpper in en enhet, inom en timme, medan den här telefonen är på för att svara."
 }

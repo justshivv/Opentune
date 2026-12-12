@@ -2,21 +2,34 @@ import { createPlaylist } from '@/data/music/api';
 import { CONNECT_PLAYLIST_TITLE, isConnectPlaylistTitle } from '@/data/music/library';
 import { getSignedInnertube } from '@/playback/youtube/innertube';
 import { ConnectGroup } from './group';
+import { ConnectInvite } from './invite';
 
 /**
- * Keeps the group's secret in the person's YouTube account, as
- * ConnectAccountSync.kt does on the phone: in the description of a private,
- * empty playlist named [TITLE], so every device signed in to it joins by itself.
+ * Lets every device signed in to the person's YouTube account join their group by
+ * itself, as ConnectAccountSync.kt does on the phone: the description of a private,
+ * empty playlist named [TITLE] keeps the group's account invite. Not the secret: a
+ * device that finds the invite knocks, and a device of the group lets it in. Playlists
+ * from before kept the secret itself (`v1`); those are still read, and the invite
+ * replaces the secret.
  */
 export const TITLE = CONNECT_PLAYLIST_TITLE;
-const PREFIX = 'opentune-connect:v1:';
+const PREFIX = 'opentune-connect:v2:';
+const INVITE = /opentune-connect:v2:([A-Za-z0-9_-]{43})/;
 const SECRET = /opentune-connect:v1:([A-Za-z0-9_-]{43})/;
 
-export const description = (group: ConnectGroup) =>
-  `Lets your NepTune devices find each other. Keep it private; deleting it only stops them joining by themselves.\n${PREFIX}${group.encoded}`;
+/** What the account keeps: the invite, or (from before invites) the group's secret itself, each base64url. */
+export type Kept = { invite: string } | { secret: string };
 
-/** The secret in any text from the playlist's page, or null. */
-export const secretIn = (text: string): string | null => SECRET.exec(text)?.[1] ?? null;
+export const description = async (group: ConnectGroup) =>
+  `Lets your NepTune devices find each other. Keep it private; deleting it only stops them joining by themselves.\n${PREFIX}${(await ConnectInvite.forAccount(group)).encoded}`;
+
+/** What any text from the playlist's page keeps, or null. */
+export function keptIn(text: string): Kept | null {
+  const invite = INVITE.exec(text)?.[1];
+  if (invite) return { invite };
+  const secret = SECRET.exec(text)?.[1];
+  return secret ? { secret } : null;
+}
 
 type Json = Record<string, unknown>;
 const textOf = (v: unknown): string => {
@@ -51,26 +64,27 @@ async function find(): Promise<string | null> {
   return pick(page.data);
 }
 
-/** The group kept in the account (its secret), or null when there's none yet. */
-export async function readSecret(): Promise<string | null> {
+/** What the account keeps, or null when there's nothing yet. */
+export async function read(): Promise<Kept | null> {
   const id = await find();
   if (!id) return null;
   const yt = await getSignedInnertube();
   const page = await yt.actions.execute('/browse', { browseId: id.startsWith('VL') ? id : `VL${id}`, client: 'YTMUSIC' });
-  return secretIn(JSON.stringify(page.data));
+  return keptIn(JSON.stringify(page.data));
 }
 
 /** Puts [group] in the account: the playlist made if it isn't there, its description changed if it is. */
 export async function write(group: ConnectGroup): Promise<void> {
   const id = await find();
+  const text = await description(group);
   if (!id) {
-    await createPlaylist(TITLE, [], description(group));
+    await createPlaylist(TITLE, [], text);
     return;
   }
   const yt = await getSignedInnertube();
   await yt.actions.execute('/browse/edit_playlist', {
     playlistId: id.replace(/^VL/, ''),
-    actions: [{ action: 'ACTION_SET_PLAYLIST_DESCRIPTION', playlistDescription: description(group) }],
+    actions: [{ action: 'ACTION_SET_PLAYLIST_DESCRIPTION', playlistDescription: text }],
     client: 'YTMUSIC',
   });
 }

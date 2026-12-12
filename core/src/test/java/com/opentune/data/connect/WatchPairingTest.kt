@@ -1,5 +1,6 @@
 package com.opentune.data.connect
 
+import com.opentune.data.account.PairingCrypto
 import com.opentune.data.account.ShareCrypto
 import com.opentune.data.together.NostrEvent
 import com.opentune.data.together.RoomTransport
@@ -73,7 +74,7 @@ class WatchPairingTest {
         assertTrue(offers.isNotEmpty())
         for (o in offers) {
             assertFalse(String(o.sealed, Charsets.ISO_8859_1).contains("SAPISID"))
-            assertNull(runCatching { ShareCrypto.open(onlooker.sharedWith(o.phone!!), o.sealed, "watch/offer") }.getOrNull())
+            onlooker.sharedWith(o.phone!!).forEach { k -> assertNull(runCatching { ShareCrypto.open(k, o.sealed, "watch/offer") }.getOrNull()) }
             // The code's own key turned into an AES key opens nothing either.
             assertNull(runCatching { ShareCrypto.open(seen.public.copyOf(32), o.sealed, "watch/offer") }.getOrNull())
         }
@@ -113,8 +114,9 @@ class WatchPairingTest {
 
     @Test fun theLinkCarriesThePublicKeyAndNothingElseParses() {
         val key = WatchPairingKey.generate()
-        assertTrue(key.code.link.startsWith("opentune://watch/#"))
+        assertTrue(key.code.link.matches(Regex("opentune://watch/[A-Za-z0-9_-]{43}#[A-Za-z0-9_-]{87}")))
         assertEquals(key.code, WatchCode.parse(key.code.link))
+        assertTrue(WatchCode.parse(key.code.link)!!.secret!!.contentEquals(key.code.secret))
         assertNull(WatchCode.parse(group.appLink))
         assertNull(WatchCode.parse("opentune://watch/#short"))
         // The right length, but not a point on the curve.
@@ -125,14 +127,17 @@ class WatchPairingTest {
     @Test fun aTvsCodeSaysItsATvAndCarriesItsRemoteInvite() {
         val code = WatchPairingKey.generate().code
         val tv = code.onTv("opentune://remote/#abc_DEF-123")
-        assertTrue(tv.link.startsWith("opentune://tv/?remote=abc_DEF-123#"))
+        assertTrue(tv.link.matches(Regex("opentune://tv/[A-Za-z0-9_-]{43}\\?remote=abc_DEF-123#[A-Za-z0-9_-]{87}")))
         val read = WatchCode.parse(tv.link)
         assertEquals(WatchCode.TV, read?.kind)
         assertEquals("opentune://remote/#abc_DEF-123", read?.remoteInvite)
         // The same key, so the same pairing: only how the phone words it differs.
         assertEquals(code, read)
         assertEquals(code.tag, read?.tag)
-        assertEquals(WatchCode.TV_LINK + tv.link.substringAfter('#'), code.onTv(null).link)
+        assertEquals(tv.link.substringBefore('?') + "#" + tv.link.substringAfter('#'), code.onTv(null).link)
+        // Read as a phone before the secret reads it: the key after '#', the invite after "?remote=".
+        assertEquals(PairingCrypto.encode(code.public), tv.link.substringAfter('#'))
+        assertEquals("abc_DEF-123", tv.link.substringBefore('#').substringAfter("?remote="))
         assertEquals(WatchCode.WATCH, WatchCode.parse(code.link)?.kind)
     }
 
@@ -153,6 +158,30 @@ class WatchPairingTest {
         val name = WatchPairing.send(WatchCode.parse(tvCode.link)!!, WatchOffer(group.encoded, null, "Pixel 9"), hub.transport(), 5_000)
         assertEquals("Living room TV", name)
         assertEquals(group.encoded, tv.await()?.group)
+    }
+
+    @Test fun aPhoneThatPredatesTheSecretStillPairs() = runBlocking {
+        val hub = Hub()
+        val key = WatchPairingKey.generate()
+        val watch = async { WatchPairing.receive(key, "Watch", {}, hub.transport(), 5_000) { true } }
+        // The code as an older phone takes it: the key alone.
+        val old = WatchCode.parse("opentune://watch/#" + key.code.link.substringAfter('#'))!!
+        assertNull(old.secret)
+        assertEquals("Watch", WatchPairing.send(old, WatchOffer(group.encoded, null, "Old phone"), hub.transport(), 5_000))
+        assertEquals(group.encoded, watch.await()?.group)
+    }
+
+    @Test fun breakingTheKeyExchangeAloneOpensNothing() = runBlocking {
+        val hub = Hub()
+        val key = WatchPairingKey.generate()
+        val watch = async { WatchPairing.receive(key, "Watch", {}, hub.transport(), 5_000) { true } }
+        WatchPairing.send(key.code, WatchOffer(group.encoded, null, "Phone"), hub.transport(), 5_000)
+        watch.await()
+        val offer = hub.kept.mapNotNull { WatchPairing.readEnvelope(it.content) }.first { it.phone != null }
+        val (mixed, ecdhOnly) = key.sharedWith(offer.phone!!)
+        // What ECDH alone gives (all a recording plus a broken P-256 would) doesn't open it; with the code's secret it does.
+        assertNull(runCatching { ShareCrypto.open(ecdhOnly, offer.sealed, "watch/offer") }.getOrNull())
+        assertTrue(runCatching { ShareCrypto.open(mixed, offer.sealed, "watch/offer") }.isSuccess)
     }
 
     @Test fun itsTagIsNeverTheGroups() {

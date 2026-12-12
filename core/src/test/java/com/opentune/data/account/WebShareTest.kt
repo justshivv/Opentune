@@ -39,18 +39,38 @@ class WebShareTest {
         assertArrayEquals(key, ShareCrypto.sharedKey(ShareCrypto.privateKey(extensionPrivate), phonePublic, extensionPublic, phonePublic))
     }
 
+    @Test fun theCodesSecretIsMixedIntoTheKeyAsTheExtensionDoesIt() {
+        // Made with Node's own ECDH and HKDF (input: ECDH's x then the secret, info "OpenTune share v2").
+        val secret = PairingCrypto.decode("WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo")
+        val mixed = PairingCrypto.decode("AAECAwQFBgcICQoLj75g6CrPf56P1rGomH5wbNQl8BFrKcrxAHAd3dFkftem3Kd9o6nl9kGp8liBb5up4Z6CZBQGd-u8GIgThpFR5VG7OAHWtwm_bt-xhg")
+        val key = ShareCrypto.sharedKey(ShareCrypto.privateKey(phonePrivate), extensionPublic, extensionPublic, phonePublic, secret)
+        assertEquals("0444876c323c41e78f4b0f2dba8db2db246f39dc943858861fa7ef2077f1fc31", hex(key))
+        assertEquals("""{"discord":{"token":"mfa.TestTokenOnly_notReal-1234567890"}}""", String(ShareCrypto.open(key, mixed, "extras")))
+        // Without the secret it doesn't open.
+        val plain = ShareCrypto.sharedKey(ShareCrypto.privateKey(phonePrivate), extensionPublic, extensionPublic, phonePublic)
+        assertTrue(runCatching { ShareCrypto.open(plain, mixed, "extras") }.isFailure)
+    }
+
+    @Test fun theCodesSecretIsReadFromItsQuery() {
+        val now = 1_000_000L
+        val secret = "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo"
+        assertArrayEquals(PairingCrypto.decode(secret), WebShareOffer.parse(payload(now + 60_000), secret, now).secret)
+        assertEquals(null, WebShareOffer.parse(payload(now + 60_000), null, now).secret)
+        assertTrue(runCatching { WebShareOffer.parse(payload(now + 60_000), "short", now) }.isFailure)
+    }
+
     private fun payload(expires: Long, take: String = "discord", key: ByteArray = extensionPublic) =
         PairingCrypto.encode("w1|$expires|${PairingCrypto.encode(key)}|$take".toByteArray())
 
     @Test fun theWebCodeIsReadHereAndIgnoredByOlderPhones() {
         val now = 1_000_000L
-        val offer = WebShareOffer.parse(payload(now + 60_000), now)
+        val offer = WebShareOffer.parse(payload(now + 60_000), now = now)
         assertEquals(setOf("discord"), offer.take)
         assertTrue(runCatching { PairingOffer.parse(payload(now + 60_000), now) }.isFailure)
-        assertTrue(runCatching { WebShareOffer.parse(payload(now - 1), now) }.isFailure)
-        assertTrue(runCatching { WebShareOffer.parse(payload(now + 60_000, take = ""), now) }.isFailure)
+        assertTrue(runCatching { WebShareOffer.parse(payload(now - 1), now = now) }.isFailure)
+        assertTrue(runCatching { WebShareOffer.parse(payload(now + 60_000, take = ""), now = now) }.isFailure)
         val offCurve = extensionPublic.copyOf().also { it[64] = (it[64].toInt() xor 1).toByte() }
-        assertTrue(runCatching { WebShareOffer.parse(payload(now + 60_000, key = offCurve), now) }.isFailure)
+        assertTrue(runCatching { WebShareOffer.parse(payload(now + 60_000, key = offCurve), now = now) }.isFailure)
     }
 
     /** Relays that hand every event to an extension stand-in, which answers as the real one does. */
