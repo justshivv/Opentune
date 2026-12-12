@@ -98,7 +98,7 @@ class AdmitKem private constructor(private val private: MLKEMPrivateKeyParameter
     val public: ByteArray = private.publicKey
 
     /** The secret the host encapsulated in [ciphertext]; null for anything that isn't one. */
-    internal fun open(ciphertext: ByteArray): ByteArray? =
+    fun open(ciphertext: ByteArray): ByteArray? =
         if (ciphertext.size != CIPHERTEXT_SIZE) null else runCatching { MLKEMExtractor(private).extractSecret(ciphertext) }.getOrNull()
 
     companion object {
@@ -115,7 +115,7 @@ class AdmitKem private constructor(private val private: MLKEMPrivateKeyParameter
         fun fromSeed(seed: ByteArray): AdmitKem = AdmitKem(MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, seed))
 
         /** A secret encapsulated to [theirPublic]: the ciphertext to send, and the secret to keep. */
-        internal fun encapsulate(theirPublic: ByteArray): Pair<ByteArray, ByteArray>? = runCatching {
+        fun encapsulate(theirPublic: ByteArray): Pair<ByteArray, ByteArray>? = runCatching {
             require(theirPublic.size == PUBLIC_SIZE)
             val made = MLKEMGenerator(rng).generateEncapsulated(MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_768, theirPublic))
             made.encapsulation to made.secret

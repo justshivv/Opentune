@@ -4390,5 +4390,9 @@
 "This TV will be signed in to its YouTube Music account too.": "Acest televizor se va conecta și la contul său YouTube Music.",
 "this phone": "acest telefon",
 "Search songs…": "Caută melodii…",
-"Type a song name and press Enter": "Scrie numele unei melodii și apasă Enter"
+"Type a song name and press Enter": "Scrie numele unei melodii și apasă Enter",
+"A new device": "Un dispozitiv nou",
+"Waiting for your other device to let this one in…": "Se așteaptă ca celălalt dispozitiv să-l lase pe acesta să intre…",
+"No device let this one in. Open NepTune on the device that made the link, and try again.": "Niciun dispozitiv nu l-a lăsat pe acesta să intre. Deschide NepTune pe dispozitivul care a creat linkul și încearcă din nou.",
+"A link lets one device in, within an hour, while this phone is on to answer.": "Un link lasă să intre un singur dispozitiv, în decurs de o oră, cât timp acest telefon este pornit ca să răspundă."
 }

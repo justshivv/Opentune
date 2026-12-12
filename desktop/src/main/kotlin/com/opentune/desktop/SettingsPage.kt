@@ -892,7 +892,8 @@ private fun ConnectRows() {
         ) {
             androidx.compose.material3.OutlinedButton(onClick = {
                 runCatching {
-                    val sel = java.awt.datatransfer.StringSelection(g.appLink)
+                    // An invite: one device, within an hour. The group's secret stays off the clipboard.
+                    val sel = java.awt.datatransfer.StringSelection(DesktopConnect.newInvite().appLink)
                     java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(sel, null)
                     copied = true
                 }

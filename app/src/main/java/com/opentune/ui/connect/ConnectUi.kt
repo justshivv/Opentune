@@ -126,14 +126,35 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
         if (!already) Pills.info(Tr.t("This phone is one of your devices now"), context)
     }
 
+    // An invite link: this phone knocks, and one of the other devices lets it in.
+    var knocking by remember { mutableStateOf<com.opentune.data.connect.ConnectInvite?>(null) }
+    knocking?.let { invite ->
+        LaunchedEffect(invite) {
+            val joined = Connect.join(invite)
+            knocking = null
+            if (joined != null) Pills.info(Tr.t("This phone is one of your devices now"), context)
+            else Pills.error(Tr.t("No device let this one in. Open NepTune on the device that made the link, and try again."), context)
+        }
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Your devices") },
+            text = { Text("Waiting for your other device to let this one in…") },
+            confirmButton = { TextButton({ knocking = null }) { Text("Cancel") } },
+        )
+    }
+    fun open(text: String?): Boolean {
+        ConnectGroup.parse(text)?.let { join(it); return true }
+        com.opentune.data.connect.ConnectInvite.parse(text)?.let { knocking = it; return true }
+        return false
+    }
+
     // A link from another device: straight in. This phone's other devices come along.
-    LaunchedEffect(joining) { joining?.let(ConnectGroup::parse)?.let(::join) }
+    LaunchedEffect(joining) { joining?.let(::open) }
     if (scanning) com.opentune.ui.account.QrScannerDialog(onDismiss = { scanning = false }) { text ->
         scanning = false
         val watch = com.opentune.data.connect.WatchCode.parse(text)
-        val g = ConnectGroup.parse(text)
         if (watch != null) com.opentune.ui.account.PairingLinks.watch.value = watch
-        else if (g == null) Pills.error(Tr.t("That isn't a devices code"), context) else join(g)
+        else if (!open(text)) Pills.error(Tr.t("That isn't a devices code"), context)
     }
     if (confirmReset) AlertDialog(
         onDismissRequest = { confirmReset = false },
@@ -180,8 +201,14 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                         if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) scanning = true
                         else Pills.error(Tr.t("This device has no camera"), context)
                     }, tone = SheetTone.Primary, icon = ImageVector.vectorResource(AppIcons.QrCodeScanner), modifier = Modifier.weight(1f))
-                    SheetButton("Send link", onClick = { share(context, Connect.ensureGroup().webLink) }, icon = ImageVector.vectorResource(AppIcons.Share), modifier = Modifier.weight(1f))
+                    SheetButton("Send link", onClick = { share(context, Connect.newInvite().webLink) }, icon = ImageVector.vectorResource(AppIcons.Share), modifier = Modifier.weight(1f))
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "A link lets one device in, within an hour, while this phone is on to answer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 group?.let { g ->
                     Spacer(Modifier.height(12.dp))
                     Row(
@@ -191,7 +218,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                         Column(Modifier.weight(1f)) {
                             Text("Or scan this from another phone", style = MaterialTheme.typography.bodyMedium)
                             Spacer(Modifier.height(8.dp))
-                            SheetButton("Copy link", onClick = { copy(context, g.webLink) }, icon = ImageVector.vectorResource(AppIcons.ContentCopy))
+                            SheetButton("Copy link", onClick = { copy(context, Connect.newInvite().webLink) }, icon = ImageVector.vectorResource(AppIcons.ContentCopy))
                         }
                         Spacer(Modifier.width(12.dp))
                         Box(Modifier.size(120.dp).clip(AppShapes.large).background(Color.White).padding(10.dp)) {

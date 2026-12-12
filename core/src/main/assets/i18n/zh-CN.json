@@ -4459,5 +4459,9 @@
 "This TV will be signed in to its YouTube Music account too.": "这台电视也会登录该手机的 YouTube Music 账号。",
 "this phone": "这部手机",
 "Search songs…": "搜索歌曲…",
-"Type a song name and press Enter": "输入歌曲名称并按 Enter"
+"Type a song name and press Enter": "输入歌曲名称并按 Enter",
+"A new device": "新设备",
+"Waiting for your other device to let this one in…": "正在等待你的另一台设备允许此设备加入…",
+"No device let this one in. Open NepTune on the device that made the link, and try again.": "没有设备允许此设备加入。请在创建该链接的设备上打开 NepTune，然后重试。",
+"A link lets one device in, within an hour, while this phone is on to answer.": "一个链接可让一台设备在一小时内加入，期间此手机需保持开启以便应答。"
 }

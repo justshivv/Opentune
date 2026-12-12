@@ -4390,5 +4390,9 @@
 "This TV will be signed in to its YouTube Music account too.": "এই টিভিটি তার YouTube Music অ্যাকাউন্টেও সাইন ইন করবে।",
 "this phone": "এই ফোন",
 "Search songs…": "গান খুঁজুন…",
-"Type a song name and press Enter": "গানের নাম লিখে Enter চাপুন"
+"Type a song name and press Enter": "গানের নাম লিখে Enter চাপুন",
+"A new device": "একটি নতুন ডিভাইস",
+"Waiting for your other device to let this one in…": "আপনার অন্য ডিভাইস এটিকে যুক্ত হতে দেওয়ার অপেক্ষায়…",
+"No device let this one in. Open NepTune on the device that made the link, and try again.": "কোনো ডিভাইস এটিকে যুক্ত হতে দেয়নি। যে ডিভাইসে লিঙ্কটি তৈরি হয়েছে সেখানে NepTune খুলুন, তারপর আবার চেষ্টা করুন।",
+"A link lets one device in, within an hour, while this phone is on to answer.": "একটি লিঙ্ক এক ঘণ্টার মধ্যে একটি ডিভাইসকে যুক্ত হতে দেয়, যতক্ষণ উত্তর দিতে এই ফোনটি চালু থাকে।"
 }

@@ -196,6 +196,7 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                     go(Page(Tab.TOGETHER))
                 }
                 is DeepLinks.Target.Connect -> DesktopConnect.requestJoinFromLink(target.group)
+                is DeepLinks.Target.Invite -> DesktopConnect.requestJoinFromInvite(target.invite)
             }
         }
     }
@@ -269,12 +270,16 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                 )
                 val haze = rememberHazeState()
                 val pendingConnect by DesktopConnect.pendingLink.collectAsState()
+                val pendingInvite by DesktopConnect.pendingInvite.collectAsState()
                 val currentConnectGroup by DesktopConnect.group.collectAsState()
-                if (pendingConnect != null) {
-                    val code = pendingConnect!!.tag.take(8).uppercase()
+                if (pendingConnect != null || pendingInvite != null) {
+                    // An invite's door stands for the group it leads to: the group itself isn't known until a device lets this one in.
+                    val code = (pendingConnect?.tag ?: pendingInvite!!.tag).take(8).uppercase()
                     val replacing = currentConnectGroup != null
+                    val confirm = if (pendingConnect != null) DesktopConnect::confirmPendingLink else DesktopConnect::confirmPendingInvite
+                    val dismiss = if (pendingConnect != null) DesktopConnect::dismissPendingLink else DesktopConnect::dismissPendingInvite
                     androidx.compose.material3.AlertDialog(
-                        onDismissRequest = DesktopConnect::dismissPendingLink,
+                        onDismissRequest = dismiss,
                         title = { Text("Pair with a Connect group?") },
                         text = {
                             Text(
@@ -285,10 +290,10 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                             )
                         },
                         confirmButton = {
-                            TextButton(onClick = DesktopConnect::confirmPendingLink) { Text("Pair") }
+                            TextButton(onClick = confirm) { Text("Pair") }
                         },
                         dismissButton = {
-                            TextButton(onClick = DesktopConnect::dismissPendingLink) { Text("Cancel") }
+                            TextButton(onClick = dismiss) { Text("Cancel") }
                         },
                     )
                 }

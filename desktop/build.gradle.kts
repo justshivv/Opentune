@@ -93,6 +93,9 @@ val sharedFromCore = listOf(
     "com/opentune/data/together/VoiceFrames.kt",
     // Connect: encrypted device-to-device control and playback handoff over Nostr relays.
     "com/opentune/data/connect/ConnectGroup.kt",
+    // Invite links: the door a new device knocks at, and the keys it's let in with.
+    "com/opentune/data/connect/ConnectInvite.kt",
+    "com/opentune/data/account/WebShare.kt",
     "com/opentune/data/connect/ConnectMessages.kt",
     "com/opentune/data/connect/ConnectSession.kt",
 	"com/opentune/data/connect/SharedSettings.kt",

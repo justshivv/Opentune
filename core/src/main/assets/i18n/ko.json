@@ -4459,5 +4459,9 @@
 "This TV will be signed in to its YouTube Music account too.": "이 TV는 해당 YouTube Music 계정에도 로그인됩니다.",
 "this phone": "이 휴대폰",
 "Search songs…": "노래 검색…",
-"Type a song name and press Enter": "노래 제목을 입력하고 Enter를 누르세요"
+"Type a song name and press Enter": "노래 제목을 입력하고 Enter를 누르세요",
+"A new device": "새 기기",
+"Waiting for your other device to let this one in…": "다른 기기가 이 기기를 허용하기를 기다리는 중…",
+"No device let this one in. Open NepTune on the device that made the link, and try again.": "이 기기를 허용한 기기가 없습니다. 링크를 만든 기기에서 NepTune을 열고 다시 시도하세요.",
+"A link lets one device in, within an hour, while this phone is on to answer.": "링크 하나로 한 시간 안에 기기 한 대를 추가할 수 있으며, 그동안 이 휴대전화가 켜져 있어 응답할 수 있어야 합니다."
 }

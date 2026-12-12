@@ -242,27 +242,71 @@ object Connect {
     fun setAccountSync(on: Boolean) {
         _accountSync.value = on
         prefs?.edit { putBoolean("account_consent", on) }
+        // The account's door opens, or closes, with it.
+        restart()
         if (on) syncAccount()
     }
 
     /**
-     * With account sync on and signed in: joins the group kept in the account,
-     * or keeps this device's group there when the account has none yet.
-     * [push] puts this device's group there even when the account has one
-     * (a new secret after "Disconnect all").
+     * With account sync on and signed in: joins the group the account keeps the invite
+     * of, by knocking at its door (a device of the group lets this one in), or keeps this
+     * device's group's invite there when the account has none yet. A secret kept there
+     * from before invites is joined as then, and replaced by the invite. [push] puts this
+     * device's group there even when the account has one (a new secret after "Disconnect all").
      */
     fun syncAccount(push: Boolean = false) {
         if (_accountSync.value != true || !com.opentune.data.account.AccountStore.signedIn.value) return
         main.launch {
             runCatching {
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    val kept = if (push) null else ConnectAccountSync.read()
-                    if (kept == null) ConnectAccountSync.write(ensureGroupOff())
-                    kept
+                    when (val kept = if (push) null else ConnectAccountSync.read()) {
+                        null -> { ConnectAccountSync.write(ensureGroupOff()); null }
+                        is ConnectAccountSync.Kept.Secret -> { ConnectAccountSync.write(kept.group); kept.group }
+                        is ConnectAccountSync.Kept.Invite -> {
+                            val mine = _group.value
+                            if (mine != null && ConnectInvite.forAccount(mine) == kept.invite) null
+                            // Nobody answering (the others asleep) leaves this device as it is, to knock next time.
+                            else ConnectDoor.knock(kept.invite, _name.value)?.group
+                        }
+                    }
                 }
             }.onSuccess { kept -> if (kept != null && kept != _group.value) join(kept) }
                 .onFailure { com.opentune.data.DebugLog.w("Connect", "account sync: ${it.message}") }
         }
+    }
+
+    // ---- Invites -------------------------------------------------------------------------------
+
+    /** The invite links this device made, and the door they're answered at. */
+    private val invites by lazy {
+        InviteLinks(
+            group = { _group.value }, myName = { _name.value }, enabled = { _enabled.value }, joined = ::joinedNotice,
+            saved = prefs?.getString("invites", null), save = { text -> prefs?.edit { putString("invites", text) } },
+        )
+    }
+
+    /**
+     * A link for another device to join this one's devices, made now: it lets one device in,
+     * within an hour, while this one is on to answer. The group (made now if there's none)
+     * isn't in it, so a chat that keeps the link can't read what the devices say.
+     */
+    fun newInvite(): ConnectInvite {
+        ensureGroup()
+        return invites.create()
+    }
+
+    /**
+     * Joins the devices behind [invite]: knocks until one of them lets this device in.
+     * This device's own devices come along, as with a scanned code. Who let it in, or null.
+     */
+    suspend fun join(invite: ConnectInvite): Joined? {
+        val joined = ConnectDoor.knock(invite, _name.value) ?: return null
+        kotlinx.coroutines.withContext(Dispatchers.Main) { pair(joined.group) }
+        return joined
+    }
+
+    private fun joinedNotice(knock: Knock) {
+        com.opentune.data.Pills.info(Tr.f("{0} is one of your devices now", knock.name.ifBlank { Tr.t("A new device") }))
     }
 
     /**
@@ -526,6 +570,7 @@ object Connect {
 
     private fun restart() {
         stopSession()
+        invites.reopen()
         val group = _group.value ?: return
         val player = connection ?: return
         if (!_enabled.value) return
@@ -544,13 +589,15 @@ object Connect {
             // seconds on a watch, and the app stood still meanwhile (the menu froze as it opened).
             // A watch keeps no history of its own to count.
             val sharing = _syncPlays.value && form != "watch"
+            // With account sync on, the account's door is listened at on the same connections.
+            val accountDoor = if (_accountSync.value == true) ConnectInvite.forAccount(group) else null
             val (mail, pool, made) = withContext(Dispatchers.Default) {
                 // The watches' mailbox rides on the same relay connections, under a filter of its own,
                 // as do the plays the devices share.
                 val mail = WatchMail(group.secret)
                 val plays = if (sharing) PlayMail(group.secret) else null
                 playMail = plays
-                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter()))
+                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter(), accountDoor?.let { ConnectDoor.filter(listOf(it.tag)) }))
                 val made = ConnectSession(
                     group, myId, name, form, ConnectionConnectPlayer { connection ?: player }, pool, view,
                     { template, name -> _notices.tryEmit(Tr.f(template, name)) }, main,
@@ -568,6 +615,9 @@ object Connect {
                 playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), mailJobs ?: mailScope()).also { it.start() }
             }
             main.launch { box.waiting.collect { _waiting.value = it } }.also { waitingJob = it }
+            accountDoorJob = accountDoor?.let { door ->
+                ConnectDoors(pool, { listOf(door) }, { _group.value }, { _name.value }) { _, knock -> joinedNotice(knock); true }.start(mailJobs ?: mailScope())
+            }
             session = made.also { it.start() }
         }
     }
@@ -579,6 +629,8 @@ object Connect {
     private var starting: Job? = null
 
     private var viewJob: Job? = null
+    /** Answers knocks at the account's door, on the session's relay connections. */
+    private var accountDoorJob: Job? = null
 
     // ---- Send to watch ---------------------------------------------------------------------
 
@@ -651,6 +703,8 @@ object Connect {
     private fun stopSession() {
         starting?.cancel()
         starting = null
+        accountDoorJob?.cancel()
+        accountDoorJob = null
         // The session's waits go with it: nobody answered.
         settingsWaits.keys.toList().forEach { settingsAnswered(it, SettingsAnswer.NO_ANSWER) }
         session?.let { took = it.tookAt }

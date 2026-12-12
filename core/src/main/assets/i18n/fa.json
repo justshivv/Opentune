@@ -4459,5 +4459,9 @@
 "This TV will be signed in to its YouTube Music account too.": "این تلویزیون به حساب YouTube Music آن هم وارد می‌شود.",
 "this phone": "این گوشی",
 "Search songs…": "جستجوی آهنگ…",
-"Type a song name and press Enter": "نام آهنگ را بنویسید و Enter را بزنید"
+"Type a song name and press Enter": "نام آهنگ را بنویسید و Enter را بزنید",
+"A new device": "یک دستگاه جدید",
+"Waiting for your other device to let this one in…": "در انتظار اینکه دستگاه دیگرتان اجازهٔ ورود این دستگاه را بدهد…",
+"No device let this one in. Open NepTune on the device that made the link, and try again.": "هیچ دستگاهی اجازهٔ ورود این دستگاه را نداد. NepTune را در دستگاهی که پیوند را ساخت باز کنید و دوباره امتحان کنید.",
+"A link lets one device in, within an hour, while this phone is on to answer.": "هر پیوند ظرف یک ساعت اجازهٔ ورود یک دستگاه را می‌دهد، تا وقتی این تلفن برای پاسخ دادن روشن باشد."
 }

@@ -709,11 +709,16 @@ describe('handovers over real-world relays', () => {
 });
 
 describe('the group kept in the YouTube account', () => {
-  it('finds its playlist and reads the secret back', async () => {
-    const { description, pick, secretIn } = await import('./accountSync');
+  it('finds its playlist and reads the account invite back, never the secret', async () => {
+    const { description, pick, keptIn } = await import('./accountSync');
+    const { ConnectInvite } = await import('./invite');
     const g = await ConnectGroup.generate();
-    expect(secretIn(JSON.stringify({ header: { description: { runs: [{ text: description(g) }] } } }))).toBe(g.encoded);
-    expect(secretIn('{"header":{"description":"just a playlist"}}')).toBeNull();
+    const text = await description(g);
+    expect(text).not.toContain(g.encoded);
+    expect(keptIn(JSON.stringify({ header: { description: { runs: [{ text }] } } }))).toEqual({ invite: (await ConnectInvite.forAccount(g)).encoded });
+    // A secret kept from before invites is still read.
+    expect(keptIn(`opentune-connect:v1:${g.encoded}`)).toEqual({ secret: g.encoded });
+    expect(keptIn('{"header":{"description":"just a playlist"}}')).toBeNull();
     const item = (title: string, id: string) => ({ musicTwoRowItemRenderer: { title: { runs: [{ text: title, navigationEndpoint: { browseEndpoint: { browseId: id } } }] } } });
     expect(pick({ contents: [item('OpenTune Connect fans', 'VLPL9'), item('OpenTune Connect', 'VLPL123')] })).toBe('VLPL123');
     expect(pick({ contents: [item('Liked Music', 'VLLM')] })).toBeNull();

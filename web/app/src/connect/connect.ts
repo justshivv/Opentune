@@ -7,6 +7,7 @@ import { qualityLabel } from '@/shell/quality';
 import { useAppearance } from '@/state/appearance';
 import { useLyricsSettings } from '@/lyrics/settings';
 import { ConnectGroup } from './group';
+import { ConnectDoors, ConnectInvite, knock, type Joined, type Knock } from './invite';
 import type { CTrack } from './messages';
 import { ConnectSession, controllingOf, meant, positionAt, type ConnectPlayer, type ConnectView, type Device, type Snapshot } from './session';
 import { PlayMail } from './playMail';
@@ -35,6 +36,16 @@ interface Saved {
   former: string[];
   /** Share plays with the other devices, for Replay (see playMail.ts). On unless turned off. */
   syncPlays: boolean;
+  /** The invite links this browser made: each lets one device in, until it runs out (see invite.ts). */
+  invites: PendingInvite[];
+}
+
+/** An invite link made here: its invite, when it runs out, and the knock it let in (and when). */
+interface PendingInvite {
+  e: string;
+  x: number;
+  u?: string;
+  t?: number;
 }
 
 function load(): Saved {
@@ -53,6 +64,7 @@ function load(): Saved {
     accountSync: saved.consent ?? null,
     former: saved.former ?? [],
     syncPlays: saved.syncPlays ?? true,
+    invites: saved.invites ?? [],
   };
 }
 
@@ -278,6 +290,7 @@ function stop(): void {
 function restart(): void {
   starting = starting.then(async () => {
     stop();
+    void reopenDoors();
     const saved = useConnect.getState().saved;
     if (!saved.secret) return useConnect.setState({ link: null });
     const group = await ConnectGroup.fromText(saved.secret);
@@ -480,7 +493,87 @@ export function setDeviceName(name: string): void {
 
 export function setAccountSync(on: boolean): void {
   update({ accountSync: on });
+  // The account's door opens, or closes, with it.
+  void reopenDoors();
   if (on) void syncAccount();
+}
+
+// ---- Invites ---------------------------------------------------------------------------------
+
+/** How long an invite link lets a device in, and how long its door stays open after for a device that missed the answer. */
+const INVITE_MS = 60 * 60_000;
+const USED_MS = 5 * 60_000;
+const MAX_INVITES = 5;
+
+const live = (p: PendingInvite, now = Date.now()) => p.x > now && (!p.u || now - (p.t ?? 0) <= USED_MS);
+
+/** The doors this browser answers at: its invite links', and the account's when account sync is on. */
+let doorInvites: ConnectInvite[] = [];
+let accountDoor: string | null = null;
+let doorTimer: ReturnType<typeof setTimeout> | null = null;
+const doors = new ConnectDoors(
+  () => doorInvites,
+  () => ConnectGroup.fromText(useConnect.getState().saved.secret),
+  () => useConnect.getState().saved.name,
+  admit,
+);
+
+function admit(invite: ConnectInvite, k: Knock): boolean {
+  const name = k.name || 'A new device';
+  if (invite.tag === accountDoor) {
+    notice('{0} is one of your devices now', name);
+    return true;
+  }
+  // An invite link lets one device in: the first to knock, and nobody after it.
+  const now = Date.now();
+  const invites = useConnect.getState().saved.invites;
+  const p = invites.find((i) => i.e === invite.encoded && i.x > now);
+  if (!p || (p.u && p.u !== k.id)) return false;
+  if (!p.u) {
+    update({ invites: invites.map((i) => (i === p ? { ...i, u: k.id, t: now } : i)) });
+    notice('{0} is one of your devices now', name);
+  }
+  return true;
+}
+
+/** Listens at the doors there are now (on relay connections of their own), or closes them when there are none. */
+async function reopenDoors(): Promise<void> {
+  const { saved } = useConnect.getState();
+  const kept = saved.invites.filter((p) => live(p));
+  if (kept.length !== saved.invites.length) update({ invites: kept });
+  const group = saved.enabled ? await ConnectGroup.fromText(saved.secret) : null;
+  const account = group && saved.accountSync === true ? await ConnectInvite.forAccount(group) : null;
+  const links = group ? await Promise.all(kept.map((p) => ConnectInvite.fromText(`opentune://connect/invite#${p.e}`))) : [];
+  doorInvites = [...(account ? [account] : []), ...links.filter((i): i is ConnectInvite => !!i)];
+  accountDoor = account?.tag ?? null;
+  doors.open();
+  if (doorTimer) clearTimeout(doorTimer);
+  doorTimer = null;
+  // Closed again once the soonest of the links runs out.
+  const next = Math.min(...kept.map((p) => (p.u ? (p.t ?? 0) + USED_MS : p.x)));
+  if (Number.isFinite(next)) doorTimer = setTimeout(() => void reopenDoors(), Math.max(0, next - Date.now()) + 1_000);
+}
+
+/**
+ * A link for another device to join this browser's devices, made now: it lets one device
+ * in, within an hour, while this browser is open to answer. The group isn't in it.
+ */
+export async function newInvite(): Promise<ConnectInvite> {
+  await ensureGroup();
+  const invite = await ConnectInvite.generate();
+  const invites = [...useConnect.getState().saved.invites.filter((p) => live(p)), { e: invite.encoded, x: Date.now() + INVITE_MS }].slice(-MAX_INVITES);
+  update({ invites });
+  await reopenDoors();
+  return invite;
+}
+
+/** Joins the devices behind the invite link [text]: knocks until one of them lets this browser in. Who let it in, or null. */
+export async function joinByInvite(text: string): Promise<Joined | null> {
+  const invite = await ConnectInvite.fromText(text);
+  if (!invite) return null;
+  const joined = await knock(invite, useConnect.getState().saved.name);
+  if (joined) joinGroup(joined.group.encoded);
+  return joined;
 }
 
 /**
@@ -493,10 +586,22 @@ export async function syncAccount(push = false): Promise<void> {
   if (useConnect.getState().saved.accountSync !== true) return;
   try {
     // YouTube.js comes with it; loaded only when the account is used.
-    const { readSecret, write: writeToAccount } = await import('./accountSync');
-    const kept = push ? null : await readSecret();
+    const { read, write: writeToAccount } = await import('./accountSync');
+    const kept = push ? null : await read();
+    if (kept && 'secret' in kept) {
+      // From before invites: joined as then, and the account moves on to the invite.
+      joinGroup(kept.secret);
+      const group = await ConnectGroup.fromText(kept.secret);
+      if (group) await writeToAccount(group);
+      return;
+    }
     if (kept) {
-      joinGroup(kept);
+      const mine = await ConnectGroup.fromText(useConnect.getState().saved.secret);
+      if (mine && (await ConnectInvite.forAccount(mine)).encoded === kept.invite) return;
+      // Nobody answering (the others asleep) leaves this browser as it is, to knock next time.
+      const invite = await ConnectInvite.fromText(`opentune://connect/invite#${kept.invite}`);
+      const joined = invite && (await knock(invite, useConnect.getState().saved.name));
+      if (joined) joinGroup(joined.group.encoded);
       return;
     }
     await writeToAccount(await ensureGroup());
