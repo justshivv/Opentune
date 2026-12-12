@@ -923,13 +923,14 @@ private fun ConnectRows() {
         addonQuestion?.let { q ->
             // The first time this computer shares its add-ons and its list isn't the others': which to keep.
             NoteRow(Tr.f("Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.", q.theirs.toString(), q.mine.toString()), inset = ICON_INSET)
+            if (!q.canCombine) NoteRow(Tr.t("Together they'd be more than 20 add-ons, so they can't be combined."), inset = ICON_INSET)
             Row(
                 Modifier.fillMaxWidth().padding(start = ICON_INSET, end = TEXT_INSET, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                androidx.compose.material3.OutlinedButton(onClick = { DesktopConnect.answerAddons(com.opentune.data.connect.AddonSyncChoice.BOTH) }) { Text("Combine both") }
+                if (q.canCombine) androidx.compose.material3.OutlinedButton(onClick = { DesktopConnect.answerAddons(com.opentune.data.connect.AddonSyncChoice.BOTH) }) { Text("Combine both") }
                 androidx.compose.material3.TextButton(onClick = { DesktopConnect.answerAddons(com.opentune.data.connect.AddonSyncChoice.THEIRS) }) { Text("Use my other devices' add-ons") }
-                androidx.compose.material3.TextButton(onClick = { DesktopConnect.answerAddons(com.opentune.data.connect.AddonSyncChoice.MINE) }) { Text("Use this device's add-ons") }
+                androidx.compose.material3.TextButton(onClick = { DesktopConnect.answerAddons(com.opentune.data.connect.AddonSyncChoice.MINE) }) { Text("Use this device's add-ons everywhere") }
             }
         }
         lastNotice?.let { NoteRow(it, inset = ICON_INSET) }

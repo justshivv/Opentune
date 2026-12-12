@@ -170,15 +170,16 @@ fun SettingsScreen(nav: TvNav) {
                 addonQuestion?.let { q ->
                     // The first time this TV shares its add-ons and its list isn't the others': which to keep.
                     item(key = "devices:addons:ask") {
-                        TvNote(Tr.f("Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.", q.theirs.toString(), q.mine.toString()))
+                        TvNote(Tr.f("Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.", q.theirs.toString(), q.mine.toString()) +
+                            if (q.canCombine) "" else " " + Tr.t("Together they'd be more than 20 add-ons, so they can't be combined."))
                     }
                     item(key = "devices:addons:theirs") {
                         TvRowButton("Use my other devices' add-ons", { Connect.answerAddons(AddonSyncChoice.THEIRS) }, Modifier.safeSides(), icon = Icons.Rounded.Devices, focusKey = "devices:addons:theirs")
                     }
                     item(key = "devices:addons:mine") {
-                        TvRowButton("Use this device's add-ons", { Connect.answerAddons(AddonSyncChoice.MINE) }, Modifier.safeSides(), icon = Icons.Rounded.Tv, focusKey = "devices:addons:mine")
+                        TvRowButton("Use this device's add-ons everywhere", { Connect.answerAddons(AddonSyncChoice.MINE) }, Modifier.safeSides(), icon = Icons.Rounded.Tv, focusKey = "devices:addons:mine")
                     }
-                    item(key = "devices:addons:both") {
+                    if (q.canCombine) item(key = "devices:addons:both") {
                         TvRowButton("Combine both", { Connect.answerAddons(AddonSyncChoice.BOTH) }, Modifier.safeSides(), icon = Icons.Rounded.Sync, focusKey = "devices:addons:both")
                     }
                 }

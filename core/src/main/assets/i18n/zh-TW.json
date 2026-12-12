@@ -4440,8 +4440,12 @@
 "Which audio add-ons should your devices use?": "你的裝置要使用哪些音訊外掛程式？",
 "Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "你其他裝置上的外掛程式：{0}。這部裝置：{1}。從現在起，在任一裝置上的變更都會傳到其他裝置。",
 "Use my other devices' add-ons": "使用我其他裝置上的外掛程式",
-"Use this device's add-ons": "使用這部裝置的外掛程式",
+"Use this device's add-ons everywhere": "在所有裝置上使用這部裝置的外掛程式",
 "Combine both": "合併兩者",
 "Sync audio add-ons": "同步音訊外掛程式",
-"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "你的裝置會保持相同的外掛程式、相同的順序和相同的開關狀態。外掛程式位址及其中的金鑰在送達中繼站之前，會以你裝置的金鑰加密。"
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "你的裝置會保持相同的外掛程式、相同的順序和相同的開關狀態。外掛程式位址及其中的金鑰在送達中繼站之前，會以你裝置的金鑰加密。",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "合在一起會超過 20 個外掛程式，因此無法合併。",
+"Added on {0}": "新增於 {0}",
+"New audio add-on from {0}: {1}": "來自 {0} 的新音訊外掛程式：{1}",
+"New audio add-on: {0}": "新音訊外掛程式：{0}"
 }

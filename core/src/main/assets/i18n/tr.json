@@ -4394,8 +4394,12 @@
 "Which audio add-ons should your devices use?": "Cihazların hangi ses eklentilerini kullansın?",
 "Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Diğer cihazlarındaki eklentiler: {0}. Bu cihazdakiler: {1}. Bundan sonra birinde yapılan değişiklik diğerlerine de ulaşır.",
 "Use my other devices' add-ons": "Diğer cihazlarımın eklentilerini kullan",
-"Use this device's add-ons": "Bu cihazın eklentilerini kullan",
+"Use this device's add-ons everywhere": "Bu cihazın eklentilerini her yerde kullan",
 "Combine both": "İkisini birleştir",
 "Sync audio add-ons": "Ses eklentilerini eşitle",
-"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Cihazların aynı eklentileri, aynı sırada ve aynı şekilde açık ya da kapalı tutar. Adresleri, içlerindeki anahtarlarla birlikte, aktarıcılara ulaşmadan önce cihazlarının anahtarıyla şifrelenir."
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Cihazların aynı eklentileri, aynı sırada ve aynı şekilde açık ya da kapalı tutar. Adresleri, içlerindeki anahtarlarla birlikte, aktarıcılara ulaşmadan önce cihazlarının anahtarıyla şifrelenir.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Birlikte 20'den fazla eklenti olur, bu yüzden birleştirilemezler.",
+"Added on {0}": "{0} cihazında eklendi",
+"New audio add-on from {0}: {1}": "{0} cihazından yeni ses eklentisi: {1}",
+"New audio add-on: {0}": "Yeni ses eklentisi: {0}"
 }

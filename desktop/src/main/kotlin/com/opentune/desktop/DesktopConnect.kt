@@ -320,9 +320,17 @@ internal object DesktopConnect {
             val mail = addonMail
             val pool = relays
             if (mail != null && pool != null) {
-                addonsSync = AddonsSync(mail, myId, pool, DesktopAddonList, DesktopAddonSyncStore, mainScope).also { sync ->
+                addonsSync = AddonsSync(mail, myId, pool, DesktopAddonList, DesktopAddonSyncStore, mainScope, myName = { myName }).also { sync ->
                     sync.start()
-                    addonQuestionJob = mainScope.launch { sync.question.collect { _addonQuestion.value = it } }
+                    addonQuestionJob = mainScope.launch {
+                        // One of the person's own add-ons came here from another device: said, so one nobody here added is noticed.
+                        launch {
+                            sync.arrivals.collect { a ->
+                                notice(if (a.from != null) Tr.f("New audio add-on from {0}: {1}", a.from, a.name) else Tr.f("New audio add-on: {0}", a.name))
+                            }
+                        }
+                        sync.question.collect { _addonQuestion.value = it }
+                    }
                 }
             }
             if (myName != nameAtStart) made.rename(myName)
@@ -362,24 +370,38 @@ internal object DesktopConnect {
 /** [Addons]' list as the devices share it. */
 private object DesktopAddonList : SyncedAddonList {
     override fun shared() = Addons.shared()
-    override val changes: Flow<Unit> = Addons.sources.map { Addons.shared(it) }.distinctUntilChanged().drop(1).map { }
+    override val editedAt: Long get() = Addons.editedAt
+    override val changes: Flow<Unit> = Addons.edits
     override suspend fun take(incoming: List<com.opentune.data.connect.SyncedAddon>) = Addons.take(incoming)
 }
 
 /** What this computer remembers about the add-on list it shares, beside Connect's own settings. */
 private object DesktopAddonSyncStore : AddonSyncStore {
     private val prefs by lazy { appContext.getSharedPreferences("connect_desktop", 0) }
-    override var takenAt: Long
-        get() = prefs.getLong("addons_taken_at", 0L)
-        set(value) { prefs.edit().putLong("addons_taken_at", value).apply() }
-    override var said: String
-        get() = prefs.getString("addons_said", null).orEmpty()
-        set(value) { prefs.edit().putString("addons_said", value).apply() }
+    private val KEPT = kotlinx.serialization.builtins.ListSerializer(com.opentune.data.connect.KeptAddon.serializer())
+    override var at: Long
+        get() = prefs.getLong("addons_at", 0L)
+        set(value) { prefs.edit().putLong("addons_at", value).apply() }
+    override var seenEdit: Long
+        get() = prefs.getLong("addons_seen_edit", 0L)
+        set(value) { prefs.edit().putLong("addons_seen_edit", value).apply() }
     override var settled: Boolean
         get() = prefs.getBoolean("addons_settled", false)
         set(value) { prefs.edit().putBoolean("addons_settled", value).apply() }
+    override var alone: Boolean
+        get() = prefs.getBoolean("addons_alone", false)
+        set(value) { prefs.edit().putBoolean("addons_alone", value).apply() }
+    override var kept: List<com.opentune.data.connect.KeptAddon>
+        get() = prefs.getString("addons_kept", null)?.let { text ->
+            runCatching { com.opentune.data.connect.AddonMail.json.decodeFromString(KEPT, text) }.getOrNull()
+        }.orEmpty()
+        set(value) { prefs.edit().putString("addons_kept", com.opentune.data.connect.AddonMail.json.encodeToString(KEPT, value)).apply() }
 
-    fun forget() { prefs.edit().remove("addons_taken_at").remove("addons_said").remove("addons_settled").apply() }
+    fun forget() {
+        prefs.edit().apply {
+            listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_kept").forEach { remove(it) }
+        }.apply()
+    }
 }
 
 /**

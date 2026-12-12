@@ -4463,8 +4463,12 @@
 "Which audio add-ons should your devices use?": "Welche Audio-Add-ons sollen deine Geräte verwenden?",
 "Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Add-ons auf deinen anderen Geräten: {0}. Auf diesem: {1}. Ab jetzt erreicht eine Änderung auf einem davon auch die anderen.",
 "Use my other devices' add-ons": "Add-ons meiner anderen Geräte verwenden",
-"Use this device's add-ons": "Add-ons dieses Geräts verwenden",
+"Use this device's add-ons everywhere": "Add-ons dieses Geräts überall verwenden",
 "Combine both": "Beide kombinieren",
 "Sync audio add-ons": "Audio-Add-ons synchronisieren",
-"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Deine Geräte behalten dieselben Add-ons, in derselben Reihenfolge, gleich ein- und ausgeschaltet. Ihre Adressen, samt darin enthaltener Schlüssel, werden mit dem Schlüssel deiner Geräte verschlüsselt, bevor sie die Relays erreichen."
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Deine Geräte behalten dieselben Add-ons, in derselben Reihenfolge, gleich ein- und ausgeschaltet. Ihre Adressen, samt darin enthaltener Schlüssel, werden mit dem Schlüssel deiner Geräte verschlüsselt, bevor sie die Relays erreichen.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Zusammen wären es mehr als 20 Add-ons, deshalb lassen sie sich nicht kombinieren.",
+"Added on {0}": "Hinzugefügt auf {0}",
+"New audio add-on from {0}: {1}": "Neues Audio-Add-on von {0}: {1}",
+"New audio add-on: {0}": "Neues Audio-Add-on: {0}"
 }

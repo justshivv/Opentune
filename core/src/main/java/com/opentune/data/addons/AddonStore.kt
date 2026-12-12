@@ -10,7 +10,9 @@ import java.util.UUID
 /** URL paths may contain private access tokens. Store locally and never include them in diagnostics. */
 data class AudioAddon(val key: String, val base: String, val manifest: AddonManifest, val enabled: Boolean = true, val admin: Boolean = false,
                       /** An admin source its owner turned off in the published list: nothing is sent to it, whatever the listener's switch says. */
-                      val ownerOff: Boolean = false)
+                      val ownerOff: Boolean = false,
+                      /** The name of the person's other device it was added on, when it came here by Connect. */
+                      val from: String? = null)
 /**
  * The Monochrome source OpenTune used to offer: the built-in module and the "Add Monochrome" shortcut both
  * saved OpenTune's own service at /monochrome/ (or its root serving that manifest). It is no longer
@@ -32,6 +34,15 @@ object AddonStore {
     val revision = MutableStateFlow(0L)
     var outputAllowed: () -> Boolean = { false }
     var onChanged: () -> Unit = {}
+    private val _edits = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    /** Fires when the listener changes the list (adds, removes, switches or moves an add-on). */
+    val edits: kotlinx.coroutines.flow.SharedFlow<Unit> = _edits
+    /** When the listener last changed the list, by the wall clock; kept across restarts. */
+    val editedAt: Long get() = preferences?.getLong("edited-at", 0L) ?: 0L
+    private fun edited() {
+        preferences?.edit()?.putLong("edited-at", System.currentTimeMillis())?.commit()
+        _edits.tryEmit(Unit)
+    }
     /** When the add-on list and manifests were last checked, by the wall clock; kept across restarts. */
     var checkedAt: Long
         get() = preferences?.getLong("checked-at", 0L) ?: 0L
@@ -42,7 +53,8 @@ object AddonStore {
         val saved = runCatching {
             val a = JSONArray(preferences?.getString("items", "[]"))
             (0 until a.length()).map { i -> val e = a.getJSONObject(i)
-                AudioAddon(e.getString("key"), AddonProtocol.normalize(e.getString("base")), AddonProtocol.manifest(e.getJSONObject("manifest").toString()), e.optBoolean("enabled", true), e.optBoolean("admin", false), e.optBoolean("ownerOff", false)) }
+                AudioAddon(e.getString("key"), AddonProtocol.normalize(e.getString("base")), AddonProtocol.manifest(e.getJSONObject("manifest").toString()), e.optBoolean("enabled", true), e.optBoolean("admin", false), e.optBoolean("ownerOff", false),
+                    e.optString("from").ifBlank { null }) }
         }.getOrDefault(emptyList())
         val kept = saved.filterNot(RetiredSources::matches)
         state.value = kept
@@ -61,14 +73,15 @@ object AddonStore {
         require(old != null || state.value.count { !it.admin } < 20) { "You can add up to 20 audio add-ons." }
         save(if (old == null) state.value + AudioAddon(UUID.randomUUID().toString(), normalized, manifest)
         else state.value.map { if (it.key == old.key) it.copy(base = normalized, manifest = if (it.admin) manifest.copy(name = it.manifest.name) else manifest) else it })
+        edited()
     }
-    @Synchronized fun remove(key: String) = save(state.value.filterNot { it.key == key })
-    @Synchronized fun enable(key: String, enabled: Boolean) = save(state.value.map { if (it.key == key) it.copy(enabled = enabled) else it })
+    @Synchronized fun remove(key: String) { save(state.value.filterNot { it.key == key }); edited() }
+    @Synchronized fun enable(key: String, enabled: Boolean) { save(state.value.map { if (it.key == key) it.copy(enabled = enabled) else it }); edited() }
     @Synchronized fun move(key: String, offset: Int) {
         val list = state.value.toMutableList(); val index = list.indexOfFirst { it.key == key }
         if (index < 0) return
         val target = (index + offset).coerceIn(0, list.lastIndex)
-        list.add(target, list.removeAt(index)); save(list)
+        list.add(target, list.removeAt(index)); save(list); edited()
     }
     @Synchronized fun refreshed(key: String, manifest: AddonManifest, expectedBase: String? = null) {
         val old = state.value.firstOrNull { it.key == key } ?: return
@@ -95,7 +108,10 @@ object AddonStore {
     /** The list another of the person's devices shared, taken here (see [AddonSyncList]). */
     @Synchronized internal fun take(incoming: List<com.opentune.data.connect.SyncedAddon>, make: (com.opentune.data.connect.SyncedAddon) -> AudioAddon?) {
         val next = com.opentune.data.connect.AddonSyncRules.apply(state.value, incoming, AddonSyncList::refOf, { it.admin }, { a, on -> a.copy(enabled = on) }, make)
-        if (next != state.value) save(next)
+        // A new order alone changes nothing about what may be played: kept without a new revision,
+        // which would throw away every verified file found so far.
+        val sources = { l: List<AudioAddon> -> l.filter(::usable).mapTo(HashSet()) { it.key to it.manifest } }
+        if (next != state.value) save(next, bump = sources(next) != sources(state.value))
     }
     fun usable(addon: AudioAddon): Boolean = addon.enabled && !addon.ownerOff && (!addon.manifest.outputRequired || outputAllowed())
     private fun save(value: List<AudioAddon>, bump: Boolean = true) {
@@ -108,7 +124,8 @@ object AddonStore {
             if ("quality" !in e.manifest.defaults && e.manifest.qualities.isNotEmpty()) settings.put(JSONObject().put("key", "quality").put("options", JSONArray(e.manifest.qualities.map { JSONObject().put("value", it) })))
             val manifest = JSONObject().put("id", e.manifest.id).put("name", e.manifest.name).put("version", e.manifest.version)
                 .put("allowDownloads", e.manifest.downloads).put("checkValidLossless", e.manifest.outputRequired).put("settings", settings)
-            array.put(JSONObject().put("key", e.key).put("base", e.base).put("enabled", e.enabled).put("admin", e.admin).put("ownerOff", e.ownerOff).put("manifest", manifest))
+            array.put(JSONObject().put("key", e.key).put("base", e.base).put("enabled", e.enabled).put("admin", e.admin).put("ownerOff", e.ownerOff).put("manifest", manifest)
+                .apply { if (e.from != null) put("from", e.from) })
         }
         check(preferences?.edit()?.putString("items", array.toString())?.commit() == true) { "Could not save add-ons." }
         state.value = value

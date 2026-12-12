@@ -4394,8 +4394,12 @@
 "Which audio add-ons should your devices use?": "Thiết bị của bạn nên dùng những tiện ích âm thanh nào?",
 "Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Tiện ích trên các thiết bị khác của bạn: {0}. Trên thiết bị này: {1}. Từ giờ, thay đổi trên một thiết bị sẽ đến được các thiết bị khác.",
 "Use my other devices' add-ons": "Dùng tiện ích từ các thiết bị khác của tôi",
-"Use this device's add-ons": "Dùng tiện ích của thiết bị này",
+"Use this device's add-ons everywhere": "Dùng tiện ích của thiết bị này ở mọi nơi",
 "Combine both": "Kết hợp cả hai",
 "Sync audio add-ons": "Đồng bộ tiện ích âm thanh",
-"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Các thiết bị của bạn giữ cùng tiện ích, theo cùng thứ tự, bật và tắt giống nhau. Địa chỉ của chúng, kèm mọi khóa bên trong, được mã hóa bằng khóa thiết bị của bạn trước khi đến các máy chuyển tiếp."
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Các thiết bị của bạn giữ cùng tiện ích, theo cùng thứ tự, bật và tắt giống nhau. Địa chỉ của chúng, kèm mọi khóa bên trong, được mã hóa bằng khóa thiết bị của bạn trước khi đến các máy chuyển tiếp.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Gộp lại sẽ quá 20 tiện ích nên không thể kết hợp.",
+"Added on {0}": "Đã thêm trên {0}",
+"New audio add-on from {0}: {1}": "Tiện ích âm thanh mới từ {0}: {1}",
+"New audio add-on: {0}": "Tiện ích âm thanh mới: {0}"
 }

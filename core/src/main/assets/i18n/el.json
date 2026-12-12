@@ -4463,8 +4463,12 @@
 "Which audio add-ons should your devices use?": "Ποια πρόσθετα ήχου να χρησιμοποιούν οι συσκευές σας;",
 "Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Πρόσθετα στις άλλες συσκευές σας: {0}. Σε αυτή: {1}. Από εδώ και πέρα, μια αλλαγή σε μία από αυτές φτάνει και στις άλλες.",
 "Use my other devices' add-ons": "Χρήση των πρόσθετων από τις άλλες συσκευές μου",
-"Use this device's add-ons": "Χρήση των πρόσθετων αυτής της συσκευής",
+"Use this device's add-ons everywhere": "Χρήση των πρόσθετων αυτής της συσκευής παντού",
 "Combine both": "Συνδυασμός και των δύο",
 "Sync audio add-ons": "Συγχρονισμός πρόσθετων ήχου",
-"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Οι συσκευές σας κρατούν τα ίδια πρόσθετα, με την ίδια σειρά, ενεργά και ανενεργά με τον ίδιο τρόπο. Οι διευθύνσεις τους, μαζί με τυχόν κλειδιά, κρυπτογραφούνται με το κλειδί των συσκευών σας πριν φτάσουν στους αναμεταδότες."
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Οι συσκευές σας κρατούν τα ίδια πρόσθετα, με την ίδια σειρά, ενεργά και ανενεργά με τον ίδιο τρόπο. Οι διευθύνσεις τους, μαζί με τυχόν κλειδιά, κρυπτογραφούνται με το κλειδί των συσκευών σας πριν φτάσουν στους αναμεταδότες.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Μαζί θα ήταν πάνω από 20 πρόσθετα, γι' αυτό δεν μπορούν να συνδυαστούν.",
+"Added on {0}": "Προστέθηκε στη συσκευή {0}",
+"New audio add-on from {0}: {1}": "Νέο πρόσθετο ήχου από τη συσκευή {0}: {1}",
+"New audio add-on: {0}": "Νέο πρόσθετο ήχου: {0}"
 }

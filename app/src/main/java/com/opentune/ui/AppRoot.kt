@@ -247,6 +247,7 @@ fun AppRoot(vm: PlayerViewModel) {
     }
     if (update == null) com.opentune.ui.connect.AccountSyncAsk()
     if (update == null) com.opentune.ui.connect.AddonSyncAsk()
+    com.opentune.ui.connect.AddonArrivals()
     update?.let { r ->
         com.opentune.ui.settings.UpdateDialog(
             r,

@@ -141,11 +141,12 @@ export default function ConnectSettingsPage() {
             <p className="type-body-emphasized text-primary">Which audio add-ons should your devices use?</p>
             <p className="mt-1 type-callout text-secondary">
               {`Add-ons on your other devices: ${addonQuestion.theirs}. On this one: ${addonQuestion.mine}. From now on, a change on one of them reaches the others.`}
+              {addonQuestion.canCombine ? '' : " Together they'd be more than 20 add-ons, so they can't be combined."}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button className={primary} onClick={() => answerAddons('both')}>Combine both</button>
+              {addonQuestion.canCombine && <button className={primary} onClick={() => answerAddons('both')}>Combine both</button>}
               <button className={secondary} onClick={() => answerAddons('theirs')}>Use my other devices' add-ons</button>
-              <button className={secondary} onClick={() => answerAddons('mine')}>Use this device's add-ons</button>
+              <button className={secondary} onClick={() => answerAddons('mine')}>Use this device's add-ons everywhere</button>
             </div>
           </section>
         )}

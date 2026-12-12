@@ -98,6 +98,9 @@ object Connect {
      * person picks which to keep ([answerAddons]); nothing is shared or taken meanwhile.
      */
     val addonQuestion: StateFlow<AddonSyncQuestion?> = _addonQuestion.asStateFlow()
+    private val _addonArrivals = kotlinx.coroutines.flow.MutableSharedFlow<AddonArrival>(extraBufferCapacity = 16)
+    /** The person's own add-ons that came here from another device, to tell the listener. */
+    val addonArrivals: kotlinx.coroutines.flow.SharedFlow<AddonArrival> = _addonArrivals
 
     private val _keepInBackground = MutableStateFlow(false)
     /**
@@ -252,7 +255,7 @@ object Connect {
     }
 
     private fun android.content.SharedPreferences.Editor.forgetAddonSync() {
-        remove("addons_taken_at"); remove("addons_said"); remove("addons_settled")
+        listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_kept").forEach(::remove)
     }
 
     fun setDeviceName(name: String) {
@@ -604,9 +607,13 @@ object Connect {
                 playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), mailJobs ?: mailScope()).also { it.start() }
             }
             addonMail?.let { addons ->
-                addonsSync = AddonsSync(addons, myId, pool, com.opentune.data.addons.AddonSyncList(), PrefsAddonSyncStore(prefs ?: error("Connect not initialised")), mailJobs ?: mailScope()).also { sync ->
+                addonsSync = AddonsSync(addons, myId, pool, com.opentune.data.addons.AddonSyncList(), PrefsAddonSyncStore(prefs ?: error("Connect not initialised")), mailJobs ?: mailScope(),
+                    myName = { _name.value }).also { sync ->
                     sync.start()
-                    main.launch { sync.question.collect { _addonQuestion.value = it } }.also { addonQuestionJob = it }
+                    main.launch {
+                        launch { sync.arrivals.collect { _addonArrivals.emit(it) } }
+                        sync.question.collect { _addonQuestion.value = it }
+                    }.also { addonQuestionJob = it }
                 }
             }
             main.launch { box.waiting.collect { _waiting.value = it } }.also { waitingJob = it }
@@ -841,13 +848,25 @@ internal class ConnectionConnectPlayer(private val source: () -> PlayerConnectio
 
 /** [AddonSyncStore] in Connect's preferences. */
 internal class PrefsAddonSyncStore(private val prefs: android.content.SharedPreferences) : AddonSyncStore {
-    override var takenAt: Long
-        get() = prefs.getLong("addons_taken_at", 0L)
-        set(value) { prefs.edit().putLong("addons_taken_at", value).apply() }
-    override var said: String
-        get() = prefs.getString("addons_said", null).orEmpty()
-        set(value) { prefs.edit().putString("addons_said", value).apply() }
+    override var at: Long
+        get() = prefs.getLong("addons_at", 0L)
+        set(value) { prefs.edit().putLong("addons_at", value).apply() }
+    override var seenEdit: Long
+        get() = prefs.getLong("addons_seen_edit", 0L)
+        set(value) { prefs.edit().putLong("addons_seen_edit", value).apply() }
     override var settled: Boolean
         get() = prefs.getBoolean("addons_settled", false)
         set(value) { prefs.edit().putBoolean("addons_settled", value).apply() }
+    override var alone: Boolean
+        get() = prefs.getBoolean("addons_alone", false)
+        set(value) { prefs.edit().putBoolean("addons_alone", value).apply() }
+    override var kept: List<KeptAddon>
+        get() = prefs.getString("addons_kept", null)?.let { text ->
+            runCatching { AddonMail.json.decodeFromString(KEPT, text) }.getOrNull()
+        }.orEmpty()
+        set(value) { prefs.edit().putString("addons_kept", AddonMail.json.encodeToString(KEPT, value)).apply() }
+
+    private companion object {
+        val KEPT = kotlinx.serialization.builtins.ListSerializer(KeptAddon.serializer())
+    }
 }

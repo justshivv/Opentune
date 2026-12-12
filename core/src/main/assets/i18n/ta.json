@@ -4463,8 +4463,12 @@
 "Which audio add-ons should your devices use?": "உங்கள் சாதனங்கள் எந்த ஆடியோ ஆட்-ஆன்களைப் பயன்படுத்த வேண்டும்?",
 "Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "உங்கள் மற்ற சாதனங்களில் உள்ள ஆட்-ஆன்கள்: {0}. இந்தச் சாதனத்தில்: {1}. இனி, ஏதேனும் ஒன்றில் செய்யும் மாற்றம் மற்றவற்றையும் சென்றடையும்.",
 "Use my other devices' add-ons": "என் மற்ற சாதனங்களின் ஆட்-ஆன்களைப் பயன்படுத்து",
-"Use this device's add-ons": "இந்தச் சாதனத்தின் ஆட்-ஆன்களைப் பயன்படுத்து",
+"Use this device's add-ons everywhere": "இந்தச் சாதனத்தின் ஆட்-ஆன்களை எல்லா இடத்திலும் பயன்படுத்து",
 "Combine both": "இரண்டையும் இணை",
 "Sync audio add-ons": "ஆடியோ ஆட்-ஆன்களை ஒத்திசை",
-"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "உங்கள் சாதனங்கள் ஒரே ஆட்-ஆன்களை, ஒரே வரிசையில், ஒரே மாதிரி இயக்கியும் முடக்கியும் வைத்திருக்கும். அவற்றின் முகவரிகள், அவற்றில் உள்ள விசைகள் உட்பட, ரிலேக்களை அடையும் முன் உங்கள் சாதனங்களின் விசையால் குறியாக்கம் செய்யப்படும்."
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "உங்கள் சாதனங்கள் ஒரே ஆட்-ஆன்களை, ஒரே வரிசையில், ஒரே மாதிரி இயக்கியும் முடக்கியும் வைத்திருக்கும். அவற்றின் முகவரிகள், அவற்றில் உள்ள விசைகள் உட்பட, ரிலேக்களை அடையும் முன் உங்கள் சாதனங்களின் விசையால் குறியாக்கம் செய்யப்படும்.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "சேர்த்தால் 20-க்கும் மேற்பட்ட ஆட்-ஆன்கள் ஆகும், எனவே இணைக்க முடியாது.",
+"Added on {0}": "{0}-இல் சேர்க்கப்பட்டது",
+"New audio add-on from {0}: {1}": "{0}-இலிருந்து புதிய ஆடியோ ஆட்-ஆன்: {1}",
+"New audio add-on: {0}": "புதிய ஆடியோ ஆட்-ஆன்: {0}"
 }

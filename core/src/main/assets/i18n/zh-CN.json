@@ -4463,8 +4463,12 @@
 "Which audio add-ons should your devices use?": "你的设备应使用哪些音频插件？",
 "Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "你其他设备上的插件：{0}。这台设备：{1}。从现在起，在任一设备上的更改都会同步到其他设备。",
 "Use my other devices' add-ons": "使用我其他设备上的插件",
-"Use this device's add-ons": "使用这台设备的插件",
+"Use this device's add-ons everywhere": "在所有设备上使用这台设备的插件",
 "Combine both": "合并两者",
 "Sync audio add-ons": "同步音频插件",
-"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "你的设备将保持相同的插件、相同的顺序和相同的开关状态。插件地址及其中的密钥在到达中继之前会用你设备的密钥加密。"
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "你的设备将保持相同的插件、相同的顺序和相同的开关状态。插件地址及其中的密钥在到达中继之前会用你设备的密钥加密。",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "合在一起会超过 20 个插件，因此无法合并。",
+"Added on {0}": "添加于 {0}",
+"New audio add-on from {0}: {1}": "来自 {0} 的新音频插件：{1}",
+"New audio add-on: {0}": "新音频插件：{0}"
 }

@@ -118,7 +118,10 @@ private fun SourceRow(source: Addons.Source, first: Boolean, last: Boolean) {
         when {
             source.ownerOff -> "Turned off by NepTune for now"
             source.admin -> "Added by NepTune"
-            else -> runCatching { java.net.URI(source.url).host }.getOrDefault(source.url)
+            else -> runCatching { java.net.URI(source.url).host }.getOrDefault(source.url).let { host ->
+                // Came by Connect: where it was added, so one nobody here added is noticed.
+                if (source.from == null) host else host + " · " + com.opentune.i18n.Tr.f("Added on {0}", source.from)
+            }
         },
         source.enabled && !source.ownerOff,
         { Addons.setEnabled(source.id, it) },

@@ -56,8 +56,8 @@ internal interface RoomPlayer {
 internal interface RoomTransport {
     val events: SharedFlow<NostrEvent>
     val connected: StateFlow<Int>
-    /** Fires each time a relay has sent everything it kept for the subscription (its EOSE). */
-    val caughtUp: SharedFlow<Unit> get() = NEVER
+    /** How many relays are open and how many of them have sent everything they keep (their EOSE) since. */
+    val catchUp: StateFlow<CatchUp> get() = NO_CATCH_UP
     fun start()
     fun publish(event: NostrEvent): Boolean
     fun close()
@@ -67,7 +67,12 @@ internal interface RoomTransport {
     fun refresh(quietMs: Long) {}
 }
 
-private val NEVER: SharedFlow<Unit> = kotlinx.coroutines.flow.MutableSharedFlow()
+/** [open] relays connected, [done] of them through what they keep for the subscription. */
+data class CatchUp(val open: Int = 0, val done: Int = 0) {
+    val all: Boolean get() = open > 0 && done >= open
+}
+
+private val NO_CATCH_UP: StateFlow<CatchUp> = kotlinx.coroutines.flow.MutableStateFlow(CatchUp())
 
 /** Where a room's voice clips go to be heard as they arrive. */
 internal fun interface TalkSink {

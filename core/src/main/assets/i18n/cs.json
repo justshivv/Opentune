@@ -4394,8 +4394,12 @@
 "Which audio add-ons should your devices use?": "Které zvukové doplňky mají vaše zařízení používat?",
 "Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Doplňky na vašich ostatních zařízeních: {0}. Na tomto: {1}. Od teď se změna na jednom z nich dostane i na ostatní.",
 "Use my other devices' add-ons": "Použít doplňky z mých ostatních zařízení",
-"Use this device's add-ons": "Použít doplňky z tohoto zařízení",
+"Use this device's add-ons everywhere": "Použít doplňky z tohoto zařízení všude",
 "Combine both": "Spojit oboje",
 "Sync audio add-ons": "Synchronizovat zvukové doplňky",
-"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Vaše zařízení budou mít stejné doplňky, ve stejném pořadí a stejně zapnuté či vypnuté. Jejich adresy, včetně klíčů v nich, se před odesláním na relaye zašifrují klíčem vašich zařízení."
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Vaše zařízení budou mít stejné doplňky, ve stejném pořadí a stejně zapnuté či vypnuté. Jejich adresy, včetně klíčů v nich, se před odesláním na relaye zašifrují klíčem vašich zařízení.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Dohromady by jich bylo přes 20, takže je nejde spojit.",
+"Added on {0}": "Přidáno na zařízení {0}",
+"New audio add-on from {0}: {1}": "Nový zvukový doplněk ze zařízení {0}: {1}",
+"New audio add-on: {0}": "Nový zvukový doplněk: {0}"
 }

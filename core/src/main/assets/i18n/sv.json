@@ -4463,8 +4463,12 @@
 "Which audio add-ons should your devices use?": "Vilka ljudtillägg ska dina enheter använda?",
 "Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Tillägg på dina andra enheter: {0}. På den här: {1}. Från och med nu når en ändring på en av dem de andra.",
 "Use my other devices' add-ons": "Använd tilläggen från mina andra enheter",
-"Use this device's add-ons": "Använd tilläggen från den här enheten",
+"Use this device's add-ons everywhere": "Använd tilläggen från den här enheten överallt",
 "Combine both": "Kombinera båda",
 "Sync audio add-ons": "Synkronisera ljudtillägg",
-"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Dina enheter behåller samma tillägg, i samma ordning, på och av på samma sätt. Deras adresser, med eventuella nycklar i dem, krypteras med dina enheters nyckel innan de når reläerna."
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Dina enheter behåller samma tillägg, i samma ordning, på och av på samma sätt. Deras adresser, med eventuella nycklar i dem, krypteras med dina enheters nyckel innan de når reläerna.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Tillsammans skulle det bli fler än 20 tillägg, så de kan inte kombineras.",
+"Added on {0}": "Tillagt på {0}",
+"New audio add-on from {0}: {1}": "Nytt ljudtillägg från {0}: {1}",
+"New audio add-on: {0}": "Nytt ljudtillägg: {0}"
 }

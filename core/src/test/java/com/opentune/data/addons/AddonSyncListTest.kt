@@ -52,6 +52,6 @@ class AddonSyncListTest {
         assertEquals("New add-on", now[0].manifest.name)
         assertEquals(listOf("LOSSLESS"), now[0].manifest.qualities)
         assertEquals("Down", now[1].manifest.name)
-        assertEquals(listOf("https://new.example/t/1/", "https://down.example/"), read)
+        assertEquals(setOf("https://new.example/t/1/", "https://down.example/"), read.toSet())
     }
 }

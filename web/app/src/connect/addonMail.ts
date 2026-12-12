@@ -24,6 +24,17 @@ export interface SyncedAddon {
   url?: string;
   name?: string;
   on: boolean;
+  /** The name of the device it was first added on, shown where it arrives. */
+  from?: string;
+}
+
+/**
+ * An add-on of the group's list this device can't take: kept aside and said on as it is,
+ * after the add-on it came after ([after], a ref; null: first).
+ */
+export interface KeptAddon {
+  after: string | null;
+  addon: SyncedAddon;
 }
 
 /** The list in the order sources are asked; [at] is when (the saving device's clock), [by] that device. */
@@ -58,7 +69,7 @@ export class AddonMail {
 
   async event(box: AddonsBox, createdAt: number): Promise<NostrEvent> {
     // Written as the phone writes it: no empty fields.
-    const sources = box.sources.map((s) => ({ ...(s.admin != null ? { admin: s.admin } : {}), ...(s.url != null ? { url: s.url } : {}), ...(s.name != null ? { name: s.name } : {}), on: s.on }));
+    const sources = box.sources.map((s) => ({ ...(s.admin != null ? { admin: s.admin } : {}), ...(s.url != null ? { url: s.url } : {}), ...(s.name != null ? { name: s.name } : {}), on: s.on, ...(s.from != null ? { from: s.from } : {}) }));
     return signedEvent(this.signing, ADDONS_KIND, [['d', this.tag]], await gcmSeal(this.key, this.tag, JSON.stringify({ ...box, sources })), createdAt);
   }
 
@@ -85,19 +96,21 @@ function boxOf(value: unknown): AddonsBox | null {
     if (typeof e.admin === 'string') out.admin = e.admin;
     if (typeof e.url === 'string') out.url = e.url;
     if (typeof e.name === 'string') out.name = e.name;
+    if (typeof e.from === 'string') out.from = e.from;
     return [out];
   });
   return { v: 1, at: v.at, by: v.by, sources };
 }
 
 const ADMIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const PRIVATE_NAME = /(?:^|\.)(localhost|local|internal|test|invalid|lan|home\.arpa)$/;
 
 /** Whether [a] and [b] are the same list: the same add-ons, in the same order, switched the same. */
 export const same = (a: SyncedAddon[], b: SyncedAddon[]): boolean =>
   a.length === b.length && a.every((x, i) => refOf(x) === refOf(b[i]!) && x.on === b[i]!.on);
 
-/** A list's fingerprint, to tell whether it changed since it was last said or taken. */
-export const fingerprint = (list: SyncedAddon[]): string => list.map((s) => `${refOf(s)}=${s.on}`).join('\n');
+/** How many of the listener's own add-ons [list] has. */
+export const ownCount = (list: SyncedAddon[]): number => list.filter((s) => s.url != null).length;
 
 /** The group's list with this device's add-ons it lacks after it, in this device's order. */
 export function merged(group: SyncedAddon[], mine: SyncedAddon[]): SyncedAddon[] {
@@ -105,26 +118,73 @@ export function merged(group: SyncedAddon[], mine: SyncedAddon[]): SyncedAddon[]
   return [...group, ...mine.filter((s) => !refs.has(refOf(s)))];
 }
 
+/** Whether "both together" fits: no more than [MAX_OWN] of the listener's own add-ons. */
+export const canCombine = (group: SyncedAddon[], mine: SyncedAddon[]): boolean => ownCount(merged(group, mine)) <= MAX_OWN;
+
+/**
+ * Whether an add-on at [url] may go to the person's other devices (AddonSyncRules.shareable on
+ * the phone): only one out on the internet, over HTTPS. One on this device or the person's own
+ * network (a private or loopback address, `.local`, a name without a dot) stays where it was added.
+ */
+export function shareable(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (u.protocol !== 'https:' || u.username || u.password || !host.includes('.') || host.includes(':') || PRIVATE_NAME.test(host)) return false;
+  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ip) return true;
+  const a = Number(ip[1]);
+  const b = Number(ip[2]);
+  return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127));
+}
+
 /** A box's add-ons as a device takes them: sound entries only, each once, at most [MAX_OWN] of its own. */
 export function clean(box: SyncedAddon[]): SyncedAddon[] {
   const seen = new Set<string>();
   let own = 0;
-  return box.filter((s) => {
-    const sound = s.admin != null
-      ? s.url == null && ADMIN_ID.test(s.admin)
-      : s.url != null && s.url.length <= 2000 && /^https?:\/\//.test(s.url);
-    if (!sound || seen.has(refOf(s))) return false;
-    seen.add(refOf(s));
-    return s.admin != null || own++ < MAX_OWN;
-  });
+  return box
+    .filter((s) => {
+      const sound = s.admin != null
+        ? s.url == null && ADMIN_ID.test(s.admin)
+        : s.url != null && s.url.length <= 2000 && shareable(s.url);
+      if (!sound || seen.has(refOf(s))) return false;
+      seen.add(refOf(s));
+      return s.admin != null || own++ < MAX_OWN;
+    })
+    .map((s) => (s.from != null && s.from.length > 60 ? { ...s, from: s.from.slice(0, 60) } : s));
+}
+
+/** The entries of [incoming] that [here] (what a device made of it) lacks, each with the one before it. */
+export function keptOf(incoming: SyncedAddon[], here: SyncedAddon[]): KeptAddon[] {
+  const refs = new Set(here.map(refOf));
+  return incoming.flatMap((s, i) => (refs.has(refOf(s)) ? [] : [{ after: i > 0 ? refOf(incoming[i - 1]!) : null, addon: s }]));
+}
+
+/** [here], a device's list, with what it [kept] aside back in place: the list it says. */
+export function withKept(here: SyncedAddon[], kept: KeptAddon[]): SyncedAddon[] {
+  const out = [...here];
+  for (const k of kept) {
+    if (out.some((s) => refOf(s) === refOf(k.addon))) continue;
+    let at = 0;
+    if (k.after != null) {
+      const i = out.findIndex((s) => refOf(s) === k.after);
+      at = i < 0 ? out.length : i + 1;
+    }
+    out.splice(at, 0, k.addon);
+  }
+  return out;
 }
 
 /**
  * [local], a device's list, made what [incoming] says (as AddonSyncRules.apply on the phone):
  * its order and switches; one of the person's own it doesn't name is removed, one it names
  * and [local] lacks is made by [make]. A published add-on keeps to the catalog: one this
- * device doesn't know is left out, one [incoming] doesn't name stays, at the end. What
- * [ref] gives null for is never shared, and stays at the end.
+ * device doesn't know is left out, one [incoming] doesn't name stays. What [ref] gives null
+ * for is never shared. Both stay where they were: after the add-on they followed here.
  */
 export function apply<T>(
   local: T[],
@@ -150,10 +210,17 @@ export function apply<T>(
       if (made != null) out.push(made);
     }
   }
+  // The ones staying go back after the add-on they followed here (first, if none did).
+  let at = -1;
   for (const item of local) {
     const r = ref(item);
-    if (r != null && !named.has(r) && isAdmin(item)) out.push(item);
+    if (r != null && named.has(r)) {
+      const i = out.findIndex((x) => ref(x) === r);
+      if (i >= 0) at = i;
+    } else if (r == null || isAdmin(item)) {
+      out.splice(at + 1, 0, item);
+      at++;
+    }
   }
-  for (const item of local) if (ref(item) == null) out.push(item);
   return out;
 }

@@ -12,7 +12,7 @@ import { ConnectSession, controllingOf, meant, positionAt, type ConnectPlayer, t
 import { PlayMail } from './playMail';
 import { PlaysSync } from './playsSync';
 import { AddonMail } from './addonMail';
-import { AddonsSync, forgetAddonSync, type AddonSyncChoice } from './addonsSync';
+import { AddonsSync, dropOldAddonSync, forgetAddonSync, type AddonSyncChoice } from './addonsSync';
 import { fromPhone, isEmpty, withSources, type PhoneSettings, type WebSettings } from './sharedSettings';
 import { deviceForm, savedName } from './deviceName';
 
@@ -309,7 +309,8 @@ function restart(): void {
     if (saved.syncAddons) {
       const mail = await AddonMail.of(group.secret);
       if (session === s) {
-        addonsSync = new AddonsSync(mail, saved.id);
+        dropOldAddonSync();
+        addonsSync = new AddonsSync(mail, saved.id, { myName: () => useConnect.getState().saved.name });
         addonsSync.start();
       }
     }

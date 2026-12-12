@@ -4463,8 +4463,12 @@
 "Which audio add-ons should your devices use?": "ਤੁਹਾਡੇ ਡਿਵਾਈਸ ਕਿਹੜੇ ਆਡੀਓ ਐਡ-ਆਨ ਵਰਤਣ?",
 "Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "ਤੁਹਾਡੇ ਦੂਜੇ ਡਿਵਾਈਸਾਂ 'ਤੇ ਐਡ-ਆਨ: {0}। ਇਸ ਡਿਵਾਈਸ 'ਤੇ: {1}। ਹੁਣ ਤੋਂ, ਕਿਸੇ ਇੱਕ 'ਤੇ ਕੀਤੀ ਤਬਦੀਲੀ ਬਾਕੀਆਂ ਤੱਕ ਵੀ ਪਹੁੰਚੇਗੀ।",
 "Use my other devices' add-ons": "ਮੇਰੇ ਦੂਜੇ ਡਿਵਾਈਸਾਂ ਦੇ ਐਡ-ਆਨ ਵਰਤੋ",
-"Use this device's add-ons": "ਇਸ ਡਿਵਾਈਸ ਦੇ ਐਡ-ਆਨ ਵਰਤੋ",
+"Use this device's add-ons everywhere": "ਇਸ ਡਿਵਾਈਸ ਦੇ ਐਡ-ਆਨ ਹਰ ਥਾਂ ਵਰਤੋ",
 "Combine both": "ਦੋਵਾਂ ਨੂੰ ਜੋੜੋ",
 "Sync audio add-ons": "ਆਡੀਓ ਐਡ-ਆਨ ਸਿੰਕ ਕਰੋ",
-"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "ਤੁਹਾਡੇ ਡਿਵਾਈਸ ਉਹੀ ਐਡ-ਆਨ, ਉਸੇ ਕ੍ਰਮ ਵਿੱਚ ਅਤੇ ਉਸੇ ਤਰ੍ਹਾਂ ਚਾਲੂ ਜਾਂ ਬੰਦ ਰੱਖਦੇ ਹਨ। ਉਹਨਾਂ ਦੇ ਪਤੇ, ਉਹਨਾਂ ਵਿਚਲੀਆਂ ਕੁੰਜੀਆਂ ਸਮੇਤ, ਰੀਲੇ ਤੱਕ ਪਹੁੰਚਣ ਤੋਂ ਪਹਿਲਾਂ ਤੁਹਾਡੇ ਡਿਵਾਈਸਾਂ ਦੀ ਕੁੰਜੀ ਨਾਲ ਇਨਕ੍ਰਿਪਟ ਕੀਤੇ ਜਾਂਦੇ ਹਨ।"
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "ਤੁਹਾਡੇ ਡਿਵਾਈਸ ਉਹੀ ਐਡ-ਆਨ, ਉਸੇ ਕ੍ਰਮ ਵਿੱਚ ਅਤੇ ਉਸੇ ਤਰ੍ਹਾਂ ਚਾਲੂ ਜਾਂ ਬੰਦ ਰੱਖਦੇ ਹਨ। ਉਹਨਾਂ ਦੇ ਪਤੇ, ਉਹਨਾਂ ਵਿਚਲੀਆਂ ਕੁੰਜੀਆਂ ਸਮੇਤ, ਰੀਲੇ ਤੱਕ ਪਹੁੰਚਣ ਤੋਂ ਪਹਿਲਾਂ ਤੁਹਾਡੇ ਡਿਵਾਈਸਾਂ ਦੀ ਕੁੰਜੀ ਨਾਲ ਇਨਕ੍ਰਿਪਟ ਕੀਤੇ ਜਾਂਦੇ ਹਨ।",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "ਇਕੱਠੇ 20 ਤੋਂ ਵੱਧ ਐਡ-ਆਨ ਹੋ ਜਾਣਗੇ, ਇਸ ਲਈ ਇਹਨਾਂ ਨੂੰ ਜੋੜਿਆ ਨਹੀਂ ਜਾ ਸਕਦਾ।",
+"Added on {0}": "{0} 'ਤੇ ਜੋੜਿਆ ਗਿਆ",
+"New audio add-on from {0}: {1}": "{0} ਤੋਂ ਨਵਾਂ ਆਡੀਓ ਐਡ-ਆਨ: {1}",
+"New audio add-on: {0}": "ਨਵਾਂ ਆਡੀਓ ਐਡ-ਆਨ: {0}"
 }

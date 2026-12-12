@@ -103,16 +103,38 @@ fun AddonSyncAsk() {
         text = {
             Column {
                 Text(Tr.f("Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.", q.theirs.toString(), q.mine.toString()))
+                if (!q.canCombine) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Together they'd be more than 20 add-ons, so they can't be combined.")
+                }
                 Spacer(Modifier.height(16.dp))
                 SheetButton("Use my other devices' add-ons", onClick = { Connect.answerAddons(com.opentune.data.connect.AddonSyncChoice.THEIRS) }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                SheetButton("Use this device's add-ons", onClick = { Connect.answerAddons(com.opentune.data.connect.AddonSyncChoice.MINE) }, modifier = Modifier.fillMaxWidth())
+                SheetButton("Use this device's add-ons everywhere", onClick = { Connect.answerAddons(com.opentune.data.connect.AddonSyncChoice.MINE) }, modifier = Modifier.fillMaxWidth())
             }
         },
-        confirmButton = { SheetButton("Combine both", onClick = { Connect.answerAddons(com.opentune.data.connect.AddonSyncChoice.BOTH) }) },
-        dismissButton = { SheetButton("Not now", onClick = { hidden = q }, closes = true) },
+        confirmButton = {
+            if (q.canCombine) SheetButton("Combine both", onClick = { Connect.answerAddons(com.opentune.data.connect.AddonSyncChoice.BOTH) })
+            else SheetButton("Not now", onClick = { hidden = q }, closes = true)
+        },
+        dismissButton = if (q.canCombine) ({ SheetButton("Not now", onClick = { hidden = q }, closes = true) }) else null,
     )
 }
+
+/** Tells the listener when one of their own add-ons comes here from another of their devices. */
+@Composable
+fun AddonArrivals() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        Connect.addonArrivals.collect { a ->
+            android.widget.Toast.makeText(context, arrivalText(a), android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+}
+
+/** "New audio add-on from ‹device›: ‹add-on›", the same on the TV. */
+fun arrivalText(a: com.opentune.data.connect.AddonArrival): String =
+    if (a.from != null) Tr.f("New audio add-on from {0}: {1}", a.from, a.name) else Tr.f("New audio add-on: {0}", a.name)
 
 /** A device's icon by its form: "web", "desktop", "watch", "tv" or "phone" (and the phone's for any other). */
 @Composable
