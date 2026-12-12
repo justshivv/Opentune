@@ -4,7 +4,7 @@ import type { NostrEvent } from '@/together/nostr';
 import type { TransportFactory } from '@/together/session';
 import { ConnectGroup, fromBase64Url, hkdf } from './group';
 import { decode, encode, fit, MAX_QUEUE, MAX_SEALED, type ConnectMsg, type CTrack } from './messages';
-import { ConnectSession, meant, positionAt, type ConnectPlayer, type ConnectView, type Snapshot, type Timings } from './session';
+import { ConnectSession, meant, positionAt, route, type ConnectPlayer, type ConnectView, type Snapshot, type Timings } from './session';
 import vectors from './vectors.json';
 
 describe('group key, as the phone makes it', () => {
@@ -758,5 +758,83 @@ describe('the state, kept light', () => {
     await wait(fast.stateMs * 8);
     expect(sent.length).toBeLessThanOrEqual(1);
     session.stop();
+  });
+});
+
+describe('where a state goes, as ConnectSession.route', () => {
+  const r = Array.from({ length: 8 }, (_, i) => `wss://r${i + 1}`);
+  it('goes to two relays each device hears on, the ones that suit them all', () => {
+    expect(route(r, [r, r])).toEqual(r.slice(0, 2));
+    expect(route(r, [[r[2]!, r[3]!, r[5]!], [r[0]!, r[2]!, r[3]!]])).toEqual([r[2], r[3]]);
+    expect(route(r, [[r[5]!, r[6]!, r[2]!], [r[6]!, r[5]!, r[2]!]])).toEqual([r[2], r[5]]);
+  });
+  it('gives four devices with no two relays in common two each', () => {
+    expect(route(r, [[r[0]!, r[1]!], [r[2]!, r[3]!], [r[4]!, r[5]!], [r[6]!, r[7]!]])).toEqual(r);
+    const shared = [0, 1, 2, 3].map((i) => [r[7]!, r[i]!]);
+    const picked = route(r, shared)!;
+    expect(picked).toContain(r[7]);
+    for (const h of shared) expect(picked.filter((x) => h.includes(x)).length).toBe(2);
+    expect(picked.length).toBe(5);
+  });
+  it('goes everywhere for a device that can’t be reached or hasn’t said', () => {
+    expect(route(r.slice(0, 4), [r, [r[6]!, r[7]!]])).toBeNull();
+    expect(route(r, [r, null])).toBeNull();
+    expect(route([], [r])).toBeNull();
+    expect(route([r[0]!, r[5]!], [[r[5]!, r[6]!], r])).toEqual([r[0], r[5]]);
+  });
+  it('goes to a few relays only without the queue, and a relay lost is told at once', async () => {
+    const group = await ConnectGroup.generate();
+    const listeners = new Set<(e: NostrEvent) => void>();
+    const relaysOf: Record<string, string[]> = { a: r, b: [r[3]!, r[4]!, r[5]!] };
+    const sent: { from: string; m: ConnectMsg; to: string[] | null }[] = [];
+    const note = (from: string, e: NostrEvent, to: string[] | null) => void group.open(e.content).then((p) => { const m = p ? decode(p) : null; if (m) sent.push({ from, m, to }); });
+    const linked = (id: string): TransportFactory => (_f, onEvent, onConnected) => ({
+      start: () => { listeners.add(onEvent); setTimeout(() => onConnected(1), 0); },
+      publish: (e) => { note(id, e, null); listeners.forEach((l) => setTimeout(() => l(e), 2)); return true; },
+      publishTo: (e, to) => { note(id, e, to); listeners.forEach((l) => setTimeout(() => l(e), 2)); return true; },
+      hearing: () => relaysOf[id]!,
+      reachable: () => relaysOf[id]!,
+      close: () => listeners.delete(onEvent),
+    });
+    const timings = { ...fast, presenceMs: 60_000, goneMs: 180_000, hearsMs: 50 };
+    const pa = fakePlayer(); const pb = fakePlayer();
+    let va: ConnectView | null = null; let vb: ConnectView | null = null;
+    const a = new ConnectSession(group, 'a', 'Phone', 'web', pa.player, (v) => { va = v; }, () => {}, timings, linked('a'));
+    const b = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, (v) => { vb = v; }, () => {}, timings, linked('b'));
+    a.start(); b.start();
+    await eventually('connected', () => (va as ConnectView | null)?.devices.length === 1 && (vb as ConnectView | null)?.devices.length === 1);
+    play({ s: pa.s, session: a }, track('x'));
+    await eventually('routed states', () => sent.filter((s) => s.from === 'a' && s.m.type === 'state' && s.to).length >= 2);
+    const states = sent.filter((s) => s.from === 'a' && s.m.type === 'state');
+    expect(states.filter((s) => s.to).at(-1)!.to).toEqual([r[3], r[4]]);
+    for (const s of states) expect(!!(s.m as { kept?: boolean }).kept).toBe(s.to !== null);
+    const presences = () => sent.filter((s) => s.from === 'b' && s.m.type === 'presence').length;
+    await wait(300);
+    const n = presences();
+    relaysOf.b = [r[3]!, r[4]!, r[5]!, r[6]!];
+    await wait(400);
+    expect(presences()).toBe(n);
+    relaysOf.b = [r[3]!, r[6]!];
+    await eventually('b says where it hears now', () => presences() > n);
+    a.stop(); b.stop();
+  });
+  it('goes out less often on mobile data', async () => {
+    const group = await ConnectGroup.generate();
+    const sent: ConnectMsg[] = [];
+    const chaos = { group, rule: (m: ConnectMsg) => { if (m.type === 'state' && m.from === 'a') sent.push(m); return [0]; } };
+    const transport = bus(0, chaos);
+    const timings = { ...fast, meteredStateMs: 600 };
+    const pa = fakePlayer(); const pb = fakePlayer();
+    let va: ConnectView | null = null;
+    const a = new ConnectSession(group, 'a', 'Phone', 'web', pa.player, (v) => { va = v; }, () => {}, timings, transport, undefined, () => {}, [], 0, () => true);
+    const b = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, () => {}, () => {}, timings, transport);
+    a.start(); b.start();
+    await eventually('connected', () => (va as ConnectView | null)?.devices.length === 1);
+    sent.length = 0;
+    play({ s: pa.s, session: a }, track('x'));
+    await wait(1_300);
+    expect(sent.length).toBeGreaterThanOrEqual(2);
+    expect(sent.length).toBeLessThanOrEqual(4);
+    a.stop(); b.stop();
   });
 });

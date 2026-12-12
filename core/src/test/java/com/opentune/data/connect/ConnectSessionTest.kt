@@ -53,8 +53,22 @@ class ConnectSessionTest {
             }
             return true
         }
+        /** The relays each device hears on and can send to, by id; a device not here has no say (one before relays were told). */
+        val relaysOf = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+        /** Where each device sent what, as it went: the relays named, or null for all of them. */
+        val routes = java.util.Collections.synchronizedList(mutableListOf<Triple<String, ConnectMsg, List<String>?>>())
+        private fun note(id: String, event: NostrEvent, relays: List<String>?) {
+            group.open(event.content)?.let(ConnectMsg::decode)?.let { routes += Triple(id, it, relays) }
+        }
         /** Like real relays, nothing goes out until the transport has connected, [connectMs] after it starts. */
         fun transport(id: String, connectMs: Long = 0) = object : RoomTransport {
+            override fun hearing() = relaysOf[id].orEmpty()
+            override fun reachable() = relaysOf[id].orEmpty()
+            override fun publish(event: NostrEvent, relays: Collection<String>): Boolean {
+                if (connected.value == 0) return false
+                note(id, event, relays.toList())
+                return deliver(event)
+            }
             override val events: SharedFlow<NostrEvent> = MutableSharedFlow<NostrEvent>(extraBufferCapacity = 1024).also { mine ->
                 kotlinx.coroutines.GlobalScope.launch { flow.collect { if (id !in deaf) mine.emit(it) } }
             }
@@ -62,7 +76,11 @@ class ConnectSessionTest {
             override fun start() {
                 if (connectMs > 0) kotlinx.coroutines.GlobalScope.launch { kotlinx.coroutines.delay(connectMs); connected.value = 1 }
             }
-            override fun publish(event: NostrEvent) = connected.value > 0 && deliver(event)
+            override fun publish(event: NostrEvent): Boolean {
+                if (connected.value == 0) return false
+                note(id, event, null)
+                return deliver(event)
+            }
             override fun close() = Unit
         }
     }
@@ -133,6 +151,7 @@ class ConnectSessionTest {
         val remote: ((String, String) -> Boolean)? = null,
         /** What it does with settings offered to it; null for a device that takes none (a phone). */
         val offers: ((ConnectMsg.Settings, String) -> Unit)? = null,
+        val metered: Boolean = false,
     ) {
         val view = MutableStateFlow(ConnectView(id, name))
         val notices = mutableListOf<String>()
@@ -142,7 +161,7 @@ class ConnectSessionTest {
         val clock = { System.currentTimeMillis() + skew }
         fun start(took: Long = 0): Dev {
             link = hub.transport(id, connectMs)
-            session = ConnectSession(g, id, name, "phone", player, link, view, { t, n -> notices += t.replace("{0}", n) }, scope, timings, clock, moved = { movedTo += it }, former = former, took = took, remoteInput = remote ?: { _, _ -> false }, settingsOffered = offers)
+            session = ConnectSession(g, id, name, "phone", player, link, view, { t, n -> notices += t.replace("{0}", n) }, scope, timings, clock, moved = { movedTo += it }, former = former, took = took, remoteInput = remote ?: { _, _ -> false }, settingsOffered = offers, metered = { metered })
             onLoop { session.start() }
             return this
         }
@@ -153,6 +172,8 @@ class ConnectSessionTest {
             return start(took)
         }
         fun others() = view.value.devices.map { it.id }.toSet()
+        /** Only from the session's thread (inside [eventually]). */
+        fun hearsOf(other: String) = session.heardOn(other)
     }
 
     private fun <T> onLoop(f: () -> T): T = runBlocking { withContext(thread) { f() } }
@@ -179,6 +200,101 @@ class ConnectSessionTest {
         val key = com.opentune.data.together.Schnorr.newPrivateKey()
         val hello = ConnectMsg.Presence(id, 1, System.currentTimeMillis(), name = "Old", form = "web")
         hub.deliver(NostrEvent.signed(key, ConnectSession.KIND, listOf(listOf("t", group.tag)), ConnectMsg.fit(hello, group)))
+    }
+
+    private val r = (1..8).map { "wss://r$it" }
+
+    @Test fun aStateGoesToTwoRelaysEachDeviceHearsOn() {
+        assertEquals(r.take(2), ConnectSession.route(r, listOf(r, r)))
+        // Those that suit both best: heard by both, near the top of both lists.
+        assertEquals(listOf(r[2], r[3]), ConnectSession.route(r, listOf(listOf(r[2], r[3], r[5]), listOf(r[0], r[2], r[3]))))
+    }
+
+    @Test fun fourDevicesWithNoTwoRelaysInCommonEachGetTwo() {
+        val hears = listOf(listOf(r[0], r[1]), listOf(r[2], r[3]), listOf(r[4], r[5]), listOf(r[6], r[7]))
+        assertEquals(r, ConnectSession.route(r, hears))
+        // One relay shared by all and one more each: the shared one, and one more for each.
+        val shared = listOf(listOf(r[7], r[0]), listOf(r[7], r[1]), listOf(r[7], r[2]), listOf(r[7], r[3]))
+        val route = ConnectSession.route(r, shared)!!
+        assertTrue(r[7] in route)
+        shared.forEach { h -> assertEquals(2, route.count { it in h }) }
+        assertEquals(5, route.size)
+    }
+
+    @Test fun aDeviceHeardOnOneReachableRelayGetsThatOne() {
+        assertEquals(listOf(r[0], r[5]), ConnectSession.route(listOf(r[0], r[5]), listOf(listOf(r[5], r[6]), r)))
+    }
+
+    @Test fun theRelaysPickedAreTheOnesThatSuitEveryDevice() {
+        // This device ranks r0 first, but the two others don't hear on it; they rank r5 and r6 first
+        // and r2 third, which this one ranks high: r2 suits all three, r5 next.
+        val route = ConnectSession.route(r, listOf(listOf(r[5], r[6], r[2]), listOf(r[6], r[5], r[2])))!!
+        assertEquals(listOf(r[2], r[5]), route)
+    }
+
+    @Test fun everyRelayWhenADeviceCantBeReachedOrHasntSaid() {
+        // Hears only on relays this device can't send to (banned here, down from here).
+        assertEquals(null, ConnectSession.route(r.take(4), listOf(r, listOf(r[6], r[7]))))
+        // A device too old to say where it hears.
+        assertEquals(null, ConnectSession.route(r, listOf(r, null)))
+        assertEquals(null, ConnectSession.route(emptyList(), listOf(r)))
+    }
+
+    @Test fun theStateGoesWhereTheOthersHearAndEverywhereForAnOldDevice() {
+        hub.relaysOf["a"] = r; hub.relaysOf["b"] = listOf(r[3], r[4], r[5])
+        val a = Dev("a", "Phone").start()
+        val b = Dev("b", "Chrome").start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        onLoop { a.player.track = track('x'); a.player.playing = true; a.session.localChanged() }
+        eventually("routed states") { hub.routes.count { it.first == "a" && it.second is ConnectMsg.State && it.third != null } >= 2 }
+        val routed = hub.routes.filter { it.first == "a" && it.second is ConnectMsg.State }.mapNotNull { it.third }.last()
+        assertEquals(listOf(r[3], r[4]), routed)
+        // Only states without the queue go to a few relays: one with it goes everywhere, in case a
+        // relay picked stopped passing things on.
+        val states = hub.routes.filter { it.first == "a" && it.second is ConnectMsg.State }
+        assertTrue(states.all { (it.second as ConnectMsg.State).kept == (it.third != null) })
+        assertTrue(states.any { it.third == null })
+        // Commands and presence still go everywhere.
+        assertTrue(hub.routes.filter { it.second is ConnectMsg.Presence }.all { it.third == null })
+        eventually("b follows a") { b.view.value.controlling?.state?.track == track('x') }
+        oldDevice("old")
+        eventually("a hears the old device") { a.others() == setOf("b", "old") }
+        val before = hub.routes.size
+        eventually("a state to every relay") { hub.routes.drop(before).any { it.first == "a" && it.second is ConnectMsg.State && it.third == null } }
+    }
+
+    @Test fun aRelayLostIsToldAtOnceAndOneFoundWaitsForThePresence() {
+        val slow = fast.copy(presenceMs = 60_000, goneMs = 180_000, hearsMs = 50)
+        hub.relaysOf["a"] = r; hub.relaysOf["b"] = listOf(r[3], r[4], r[5])
+        val a = Dev("a", "Phone", timings = slow).start()
+        val b = Dev("b", "Chrome", timings = slow).start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        fun presences() = hub.routes.count { it.first == "b" && it.second is ConnectMsg.Presence }
+        Thread.sleep(300)
+        val n = presences()
+        // Found: no presence for it (a relay coming and going would have one out every few seconds).
+        hub.relaysOf["b"] = listOf(r[3], r[4], r[5], r[6])
+        Thread.sleep(400)
+        assertEquals(n, presences())
+        // Lost: told at once, so that a stops sending where b no longer hears.
+        hub.relaysOf["b"] = listOf(r[3], r[6])
+        eventually("b says where it hears now") { presences() > n }
+        eventually("a knows") { a.hearsOf("b") == listOf(r[3], r[6]) }
+    }
+
+    @Test fun onMobileDataTheStateGoesOutLessOften() {
+        val slow = fast.copy(stateMs = 100, meteredStateMs = 600)
+        val a = Dev("a", "Phone", timings = slow, metered = true).start()
+        val b = Dev("b", "Chrome", timings = slow).start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        val sent = statesFrom("a")
+        onLoop { a.player.track = track('x'); a.player.playing = true; a.session.localChanged() }
+        Thread.sleep(1_300)
+        assertTrue("the change and about one every 600 ms: ${sent.size}", sent.size in 2..4)
+        // A change still goes at once.
+        val n = sent.size
+        onLoop { a.player.playing = false; a.session.localChanged() }
+        eventually("the pause goes out", ms = 300) { sent.size > n }
     }
 
     @Test fun aDevicePlayingAloneDoesNotKeepSayingWhereItIs() {

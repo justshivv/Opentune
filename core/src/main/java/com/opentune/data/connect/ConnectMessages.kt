@@ -52,6 +52,12 @@ sealed interface ConnectMsg {
         val active: Boolean = false,
         /** Takes a [State] that leaves its queue out ([State.kept]); devices too old to say need it in every one. */
         val lite: Boolean = false,
+        /**
+         * The relays it hears on now, the ones that suit it best first (as it measures them). A state
+         * goes only to some of them, picked to suit every device (see ConnectSession.route); a device
+         * that doesn't say (one too old to) is sent everything on every relay.
+         */
+        val hears: List<String>? = null,
     ) : ConnectMsg
 
     /** What the device playing is playing. [pos] is the position in ms at [at]; [queue] is what comes after [track]. */

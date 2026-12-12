@@ -106,6 +106,10 @@ export interface Timings {
   stateMs: number;
   /** How long a queue left out of the state ([kept]) goes before it's sent again whole. */
   queueMs: number;
+  /** [stateMs] on a metered network (mobile data, data saver): a change still goes out at once. */
+  meteredStateMs?: number;
+  /** At least this long between presences sent because a relay was lost here. */
+  hearsMs?: number;
   commandMs: number;
   transferMs: number;
   tickMs: number;
@@ -161,6 +165,49 @@ const wants = (s: Snapshot | null | undefined): boolean => !!(s?.wants ?? s?.pla
 const has = (s: Snapshot | null | undefined): boolean => !!s && (!!s.track || s.private);
 
 const relays: TransportFactory =(filter, onEvent, onConnected) => new RelayPool(RELAYS, filter, onEvent, onConnected);
+const METERED_STATE_MS = 30_000;
+/** How many relays each device should hear a state on, where there are that many. */
+export const ROUTE_COPIES = 2;
+/** A presence goes out this soon after the last when the relays this browser hears on changed. */
+const HEARS_MS = 5_000;
+/** On mobile data or with data saver on, as far as the browser says. */
+const browserMetered = (): boolean => {
+  const c = (navigator as Navigator & { connection?: { saveData?: boolean; type?: string } }).connection;
+  return !!c?.saveData || c?.type === 'cellular';
+};
+
+/**
+ * The relays a state goes to: as few as give every device [copies] it hears on and this one can reach
+ * (all such, where there are fewer), in the order that suits them all best ([reach] and each of [hears]
+ * best first). Null for every relay: a device that didn't say where it hears (one too old to), or one
+ * this browser can't reach on any relay it hears on. As ConnectSession.route in the app.
+ */
+export function route(reach: string[], hears: (string[] | null | undefined)[], copies = ROUTE_COPIES): string[] | null {
+  if (!reach.length || !hears.length) return null;
+  const needs: string[][] = [];
+  for (const h of hears) {
+    if (!h) return null;
+    const n = reach.filter((r) => h.includes(r));
+    if (!n.length) return null;
+    needs.push(n);
+  }
+  // Each relay's places in every list added up (one a device doesn't hear on counts as past the end of
+  // its list), the lowest first: the devices settle on the same few without saying more than where they hear.
+  const miss = reach.length + 1;
+  const place = (list: string[], r: string) => { const i = list.indexOf(r); return i >= 0 ? i : list.length + miss; };
+  const score = (r: string, i: number) => i + hears.reduce((sum, h) => sum + place(h!, r), 0);
+  const ranked = reach.map((r, i) => ({ r, i, s: score(r, i) })).sort((a, b) => a.s - b.s || a.i - b.i).map((x) => x.r);
+  const chosen = new Set<string>();
+  for (const n of needs) {
+    let have = n.filter((r) => chosen.has(r)).length;
+    const want = Math.min(copies, n.length);
+    for (const r of ranked) {
+      if (have >= want) break;
+      if (n.includes(r) && !chosen.has(r)) { chosen.add(r); have++; }
+    }
+  }
+  return reach.filter((r) => chosen.has(r));
+}
 const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12);
 
 interface Pending {
@@ -207,6 +254,10 @@ export class ConnectSession {
   private queueSentAt = 0;
   /** The devices that take a state without its queue (see the presence's [lite]). */
   private readonly lite = new Set<string>();
+  /** The relays each device said it hears on, best for it first (the presence's [hears]); missing for one that didn't say. */
+  private readonly hearsOf = new Map<string, string[]>();
+  /** The relays this browser last said it hears on. */
+  private hearsSaid = '';
   private ticker: ReturnType<typeof setInterval> | null = null;
   private sending: Promise<void> = Promise.resolve();
   private reading: Promise<void> = Promise.resolve();
@@ -242,6 +293,8 @@ export class ConnectSession {
      * over doesn't count as taking it.
      */
     private readonly took = 0,
+    /** On a metered network now: the state goes out less often. */
+    private readonly metered: () => boolean = browserMetered,
   ) {
     this.view = { myId, myName, relays: 0, devices: [], activeId: null, pending: [] };
   }
@@ -597,6 +650,8 @@ export class ConnectSession {
         if (!this.newer(this.lastPresence, msg)) return this.touch(msg.from, now);
         if (msg.lite) this.lite.add(msg.from);
         else this.lite.delete(msg.from);
+        if (Array.isArray(msg.hears) && msg.hears.length) this.hearsOf.set(msg.from, [...new Set(msg.hears.filter((h) => typeof h === 'string'))]);
+        else this.hearsOf.delete(msg.from);
         const base: Device = known ?? { id: msg.from, name: msg.name, form: msg.form, lastSeen: now, state: null, receivedAt: 0, since: 0 };
         this.setDevice({ ...base, name: msg.name, form: msg.form, lastSeen: now });
         // A device just arrived: tell it about this one straight away, and learn its clock.
@@ -623,6 +678,7 @@ export class ConnectSession {
         this.leftAt.set(msg.from, msg.seq);
         this.devices.delete(msg.from);
         this.lite.delete(msg.from);
+        this.hearsOf.delete(msg.from);
         this.offsets.delete(msg.from);
         this.pinged.delete(msg.from);
         this.refresh();
@@ -831,6 +887,7 @@ export class ConnectSession {
       if (now - d.lastSeen <= this.timings.goneMs) continue;
       this.devices.delete(id);
       this.lite.delete(id);
+      this.hearsOf.delete(id);
       this.offsets.delete(id);
       this.pinged.delete(id);
       gone = true;
@@ -839,7 +896,20 @@ export class ConnectSession {
     if (now - this.lastPresenceSent >= this.timings.presenceMs) this.sayPresence();
     // Only while another device is there to hear it: alone, the place in the song every few seconds
     // went to the relays (and came back from each) for nobody. A device that comes is told at once.
-    if (this.mine?.playing && this.devices.size > 0 && now - this.lastStateSent >= this.timings.stateMs) this.sayState();
+    if (this.mine?.playing && this.devices.size > 0) {
+      // On mobile data, less often: the others count the place on by themselves, and a change still goes out at once.
+      const since = now - this.lastStateSent;
+      if (since >= this.timings.stateMs && (since >= (this.timings.meteredStateMs ?? METERED_STATE_MS) || !this.metered())) this.sayState();
+    }
+    // A relay lost here: the others hear of it now, so that what they send stops going where this browser no
+    // longer hears. So too while it hears on fewer than two and finds another. A relay only found waits for the
+    // next presence: one that drops and comes back again and again would otherwise have a presence out every few
+    // seconds. (Only which relays: their order, as measured here, changes more often and waits too.)
+    const hearing = this.pool?.hearing?.() ?? [];
+    const said = this.hearsSaid ? this.hearsSaid.split(' ') : [];
+    const lost = said.some((r) => !hearing.includes(r));
+    const few = said.length < ROUTE_COPIES && hearing.length > said.length;
+    if (hearing.length && (lost || few) && now - this.lastPresenceSent >= (this.timings.hearsMs ?? HEARS_MS)) this.sayPresence();
     // Each device's clock, measured again now and then; a few quick tries for one not yet measured
     // (a device too old to answer is left at the slow pace after those).
     for (const d of this.devices.values()) {
@@ -852,7 +922,9 @@ export class ConnectSession {
 
   private sayPresence(): void {
     this.lastPresenceSent = this.clock();
-    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, lite: true });
+    const hears = this.pool?.hearing?.() ?? [];
+    this.hearsSaid = [...hears].sort().join(' ');
+    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, lite: true, ...(hears.length ? { hears } : {}) });
   }
 
   private sayState(force = false): void {
@@ -884,7 +956,10 @@ export class ConnectSession {
       ...(this.mineAt > 0 ? { since: this.mineAt } : {}),
       ...(s.quality ? { quality: s.quality } : {}),
       wants: wants(s),
-    });
+    // Only the states that leave the queue out go to a few relays. One with the queue (when it changes, a device
+    // comes, and every queueMs) goes to all of them, in case a relay picked stopped passing things on without
+    // closing: no device is left behind longer than that.
+    }, this.group, kept ? route(this.pool?.reachable?.() ?? [], [...this.devices.keys()].map((id) => this.hearsOf.get(id))) : null);
   }
 
   /** A device heard in a former group: told, at most once a minute, to come over to this one. */
@@ -902,12 +977,14 @@ export class ConnectSession {
     this.send({ type: 'ack', from: this.myId, seq: ++this.seq, at: this.clock(), to, id, ok, ...(ok || !reason ? {} : { reason }) });
   }
 
-  private send(m: ConnectMsg, to: ConnectGroup = this.group): void {
+  /** Sends [m] in group [to], to [relays] only, or all of them when null. */
+  private send(m: ConnectMsg, to: ConnectGroup = this.group, relays: string[] | null = null): void {
     if (this.stopped) return;
     this.sending = this.sending.then(async () => {
       try {
         const event = await signedEvent(this.key, KIND, [['t', to.tag]], await fit(m, to));
-        this.pool?.publish(event);
+        if (relays && this.pool?.publishTo) this.pool.publishTo(event, relays);
+        else this.pool?.publish(event);
       } catch {
         // Best effort, like the rest of the relays' traffic.
       }

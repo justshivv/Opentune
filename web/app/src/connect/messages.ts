@@ -19,7 +19,8 @@ interface Base {
 /** Everything a device says to the others; the same JSON as ConnectMsg.kt. */
 export type ConnectMsg =
   // [lite]: takes a state that leaves its queue out ([kept]); devices too old to say need it in every one.
-  | (Base & { type: 'presence'; name: string; form: string; active?: boolean; lite?: boolean })
+  // [hears]: the relays it hears on now; a state goes only to some of them (see route in session.ts).
+  | (Base & { type: 'presence'; name: string; form: string; active?: boolean; lite?: boolean; hears?: string[] | null })
   | (Base & {
       type: 'state';
       track?: CTrack | null;

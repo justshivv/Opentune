@@ -558,6 +558,7 @@ object Connect {
                     former = former,
                     took = carried,
                     remoteInput = ::takeRemote,
+                    metered = { com.opentune.data.settings.AppSettings.onMeteredNetwork() },
                 )
                 Triple(mail, pool, made)
             }

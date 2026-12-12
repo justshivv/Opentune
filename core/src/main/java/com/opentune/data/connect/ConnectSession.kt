@@ -135,6 +135,10 @@ internal data class Timings(
     val stateMs: Long = 10_000,
     /** How long a queue left out of the state ([State.kept]) goes before it's sent again whole. */
     val queueMs: Long = 120_000,
+    /** [stateMs] on a metered network (mobile data): a change still goes out at once. */
+    val meteredStateMs: Long = 30_000,
+    /** At least this long between presences sent because a relay was lost here. */
+    val hearsMs: Long = 5_000,
     // Long enough for a watch reached through its phone's Bluetooth, whose answers can take seconds.
     val commandMs: Long = 10_000,
     val transferMs: Long = 15_000,
@@ -188,10 +192,14 @@ internal class ConnectSession(
      * device that takes none: each is answered "unsupported" at once.
      */
     private val settingsOffered: ((offer: Settings, name: String) -> Unit)? = null,
+    /** On a metered network (mobile data) now: the state goes out less often (see [Timings.meteredStateMs]). */
+    private val metered: () -> Boolean = { false },
 ) {
     private val key = Schnorr.newPrivateKey()
     private val myPub = Schnorr.publicKey(key).toHex()
-    private val outbox = Channel<Pair<ConnectMsg, ConnectGroup>>(Channel.UNLIMITED)
+    /** What's to be sent, in its group, and to which relays (null: all of them). */
+    private class Out(val msg: ConnectMsg, val group: ConnectGroup, val relays: List<String>?)
+    private val outbox = Channel<Out>(Channel.UNLIMITED)
     /** When each device left behind in a former group was last told to follow. */
     private val forwarded = HashMap<String, Long>()
     private val jobs = mutableListOf<Job>()
@@ -232,6 +240,12 @@ internal class ConnectSession(
     private var queueSentAt = 0L
     /** The devices that take a state without its queue (see [Presence.lite]). */
     private val lite = HashSet<String>()
+    /** The relays each device said it hears on, best for it first ([Presence.hears]); missing for one that didn't say. */
+    private val hearsOf = HashMap<String, List<String>>()
+    /** Where [id] last said it hears (tests). */
+    internal fun heardOn(id: String): List<String>? = hearsOf[id]
+    /** The relays this device last said it hears on. */
+    private var hearsSaid: List<String> = emptyList()
 
     /** When this device took the music, for the next session here to carry on from. */
     val tookAt: Long get() = mineAt
@@ -330,13 +344,18 @@ internal class ConnectSession(
         }
         // Not in [jobs]: it has to outlive stop() long enough to send the goodbye.
         scope.launch(Dispatchers.Default) {
-            for ((m, g) in outbox) {
+            for (out in outbox) {
+                val m = out.msg
                 val start = System.nanoTime()
-                val sealed = ConnectMsg.fit(m, g)
-                val event = NostrEvent.signed(key, KIND, listOf(listOf("t", g.tag)), sealed)
+                val sealed = ConnectMsg.fit(m, out.group)
+                val event = NostrEvent.signed(key, KIND, listOf(listOf("t", out.group.tag)), sealed)
                 val signed = System.nanoTime()
-                if (!transport.publish(event)) Log.w(TAG, "no relay connected for ${m::class.simpleName}")
-                if (m !is Presence) timing("out ${m::class.simpleName}${if (m is State && m.kept) " (queue kept)" else ""} ${sealed.length} B waited=${clock() - m.at}ms sign=${(signed - start) / 1_000_000}ms")
+                val sent = out.relays?.let { transport.publish(event, it) } ?: transport.publish(event)
+                if (!sent) Log.w(TAG, "no relay connected for ${m::class.simpleName}")
+                if (m !is Presence) {
+                    val where = out.relays?.let { " to ${it.size} relays" }.orEmpty()
+                    timing("out ${m::class.simpleName}${if (m is State && m.kept) " (queue kept)" else ""} ${sealed.length} B$where waited=${clock() - m.at}ms sign=${(signed - start) / 1_000_000}ms")
+                }
             }
         }
         jobs += scope.launch {
@@ -615,6 +634,8 @@ internal class ConnectSession(
             is Presence -> {
                 if (!newer(lastPresence, msg)) return touch(msg.from, now)
                 if (msg.lite) lite += msg.from else lite -= msg.from
+                val hears = msg.hears?.distinct()
+                if (hears.isNullOrEmpty()) hearsOf -= msg.from else hearsOf[msg.from] = hears
                 setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now))
                 // A device just arrived: tell it about this one straight away, and learn its clock.
                 if (known == null) { sayPresence(); sayState(force = true); ping(msg.from, now) }
@@ -631,6 +652,7 @@ internal class ConnectSession(
                 leftAt[msg.from] = msg.seq
                 devices.remove(msg.from)
                 lite.remove(msg.from)
+                hearsOf.remove(msg.from)
                 offsets.remove(msg.from)
                 pinged.remove(msg.from)
                 refresh()
@@ -835,14 +857,28 @@ internal class ConnectSession(
         // and dropping the device playing made a watch's buttons play the watch's own song.
         val gone = if (view.value.relays == 0) emptyList() else devices.values.filter { now - it.lastSeen > timings.goneMs }.map { it.id }
         if (gone.isNotEmpty()) {
-            gone.forEach { devices.remove(it); lite.remove(it); offsets.remove(it); pinged.remove(it) }
+            gone.forEach { devices.remove(it); lite.remove(it); hearsOf.remove(it); offsets.remove(it); pinged.remove(it) }
             refresh()
         }
         if (now - lastPresenceSent >= timings.presenceMs) sayPresence()
         // Only while another device is there to hear it: alone, the place in the song every few
         // seconds went to the relays (and came back from each) for nobody. A device that comes
         // is told at once (see the Presence above).
-        if (mine?.playing == true && devices.isNotEmpty() && now - lastStateSent >= timings.stateMs) sayState()
+        if (mine?.playing == true && devices.isNotEmpty()) {
+            // On mobile data, less often: the others count the place on by themselves, and a change
+            // (a pause, a skip, a seek) still goes out at once.
+            val since = now - lastStateSent
+            if (since >= timings.stateMs && (since >= timings.meteredStateMs || !metered())) sayState()
+        }
+        // A relay lost here: the others hear of it now, not at the next presence, so that what they
+        // send this device stops going where it no longer hears. So too while it hears on fewer
+        // than two and finds another. A relay only found waits for the next presence: one that
+        // drops and comes back again and again would otherwise have a presence out every few seconds.
+        // (Only which relays: their order, as measured here, changes more often and waits too.)
+        val hearing = transport.hearing()
+        val lost = hearsSaid.any { it !in hearing }
+        val few = hearsSaid.size < ROUTE_COPIES && hearing.size > hearsSaid.size
+        if (hearing.isNotEmpty() && (lost || few) && now - lastPresenceSent >= timings.hearsMs) sayPresence()
         // Each device's clock, measured again now and then; a few quick tries for one not yet measured
         // (a device too old to answer is left at the slow pace after those).
         for (d in devices.values) {
@@ -854,7 +890,8 @@ internal class ConnectSession(
 
     private fun sayPresence() {
         lastPresenceSent = clock()
-        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, lite = true))
+        hearsSaid = transport.hearing()
+        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, lite = true, hears = hearsSaid.ifEmpty { null }))
     }
 
     private fun sayState(force: Boolean = false) {
@@ -870,11 +907,15 @@ internal class ConnectSession(
         val kept = !force && queue == queueSent && now - queueSentAt < timings.queueMs &&
             devices.isNotEmpty() && devices.keys.all { it in lite }
         if (!kept) { queueSent = queue; queueSentAt = now }
-        send(State(myId, ++seq, now, track = s.track, private = s.private, playing = s.playing, pos = s.pos, queue = if (kept) emptyList() else queue, volume = s.volume, shuffle = s.shuffle, smart = s.smart, canSmart = s.canSmart, repeat = s.repeat, autoplay = s.autoplay, since = mineAt.takeIf { it > 0 }, quality = s.quality, wants = meant(s), kept = kept))
+        // Only the states that leave the queue out go to a few relays. One with the queue (when it
+        // changes, a device comes, and every [Timings.queueMs]) goes to all of them, in case a relay
+        // picked stopped passing things on without closing: no device is left behind longer than that.
+        val relays = if (kept) route(transport.reachable(), devices.keys.map { hearsOf[it] }) else null
+        send(State(myId, ++seq, now, track = s.track, private = s.private, playing = s.playing, pos = s.pos, queue = if (kept) emptyList() else queue, volume = s.volume, shuffle = s.shuffle, smart = s.smart, canSmart = s.canSmart, repeat = s.repeat, autoplay = s.autoplay, since = mineAt.takeIf { it > 0 }, quality = s.quality, wants = meant(s), kept = kept), relays = relays)
     }
 
-    private fun send(m: ConnectMsg, to: ConnectGroup = group) {
-        outbox.trySend(m to to)
+    private fun send(m: ConnectMsg, to: ConnectGroup = group, relays: List<String>? = null) {
+        outbox.trySend(Out(m, to, relays))
     }
 
     /** A device heard in a former group: told, at most once a minute, to come over to this one. */
@@ -938,6 +979,42 @@ internal class ConnectSession(
         const val REMOTE_TEXT_MAX = 500
         /** How often a device left in a former group is told again where the others went. */
         const val FORWARD_MS = 60_000L
+        /** How many relays each device should hear a state on, where there are that many. */
+        const val ROUTE_COPIES = 2
+        /** A presence goes out this soon after the last when the relays this device hears on changed. */
+
+        /**
+         * The relays a state goes to: as few as give every device [copies] it hears on and this one can
+         * reach (all such, where there are fewer). [reach] is this device's, best for it first; [hears]
+         * each other device's, best for it first. The relays are tried in the order that suits them all
+         * best: each one's places in every list added up (one a device doesn't hear on counts as past
+         * the end of its list), the lowest first, then [reach]'s order. So the devices settle on the
+         * same few relays without saying anything more than where they hear.
+         *
+         * Null for every relay: a device that didn't say where it hears (one too old to), or one this
+         * device can't reach on any relay it hears on.
+         */
+        internal fun route(reach: List<String>, hears: List<List<String>?>, copies: Int = ROUTE_COPIES): List<String>? {
+            if (reach.isEmpty() || hears.isEmpty()) return null
+            val lists = hears.map { it ?: return null }
+            val needs = lists.map { h -> reach.filter { it in h } }
+            if (needs.any { it.isEmpty() }) return null
+            val miss = reach.size + 1
+            fun place(list: List<String>, r: String) = list.indexOf(r).takeIf { it >= 0 } ?: (list.size + miss)
+            val ranked = reach.withIndex()
+                .sortedWith(compareBy<IndexedValue<String>> { (i, r) -> i + lists.sumOf { place(it, r) } }.thenBy { it.index })
+                .map { it.value }
+            val chosen = HashSet<String>()
+            for (n in needs) {
+                var have = n.count { it in chosen }
+                val want = minOf(copies, n.size)
+                for (r in ranked) {
+                    if (have >= want) break
+                    if (r in n && chosen.add(r)) have++
+                }
+            }
+            return reach.filter { it in chosen }
+        }
         /** How long a command's change takes to show in the player's state. */
         const val SETTLE_MS = 150L
         const val KIND = 21421

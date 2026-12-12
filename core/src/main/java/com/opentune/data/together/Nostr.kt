@@ -134,12 +134,18 @@ class RelayPool(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?) = size > 2000
     }
     private val jobs = mutableListOf<Job>()
+    /** Relays whose subscription was closed on their side: open, but heard nothing on. */
+    private val unsubscribed = mutableSetOf<String>()
     /** Each relay's last AUTH challenge (NIP-42), and the relays answered on their current connection. */
     private val challenges = mutableMapOf<String, String>()
     private val authed = mutableSetOf<String>()
     /** The events sent lately, by id: one a relay wanted a login for goes again once logged in. */
     private val recent = object : LinkedHashMap<String, String>(32, .75f, false) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 32
+    }
+    /** When each of the events sent lately went out, by id (under [recent]'s lock). */
+    private val sentAt = object : LinkedHashMap<String, Long>(32, .75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 32
     }
     /** A key of this pool's own, to log in with where a relay asks. */
     private val authKey by lazy { Schnorr.newPrivateKey() }
@@ -191,7 +197,7 @@ class RelayPool(
             })
             synchronized(sockets) { sockets[url] = ws }
             done.await()
-            synchronized(open) { open -= url; heard -= url; authed -= url; challenges -= url; _connected.value = open.size }
+            synchronized(open) { open -= url; heard -= url; authed -= url; challenges -= url; unsubscribed -= url; _connected.value = open.size }
             if (closed) break
             if (synchronized(open) { hurry.remove(url) }) continue
             failed = if (opened) 0 else failed + 1
@@ -207,6 +213,8 @@ class RelayPool(
         when ((msg.getOrNull(0) as? JsonPrimitive)?.contentOrNull) {
             "EVENT" -> {
                 val event = (msg.getOrNull(2) as? JsonObject)?.let(NostrEvent::parse) ?: return
+                // One of this pool's own, back from the relay: how long the relay took to pass it on.
+                synchronized(recent) { sentAt[event.id] }?.let { RelayHealth.passedOn(url, System.currentTimeMillis() - it) }
                 val fresh = synchronized(seen) { seen.put(event.id, Unit) == null }
                 if (fresh) _events.tryEmit(event)
             }
@@ -222,6 +230,7 @@ class RelayPool(
             // The subscription itself turned away: what's said is read the same way.
             "CLOSED" -> {
                 val reason = (msg.getOrNull(2) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                synchronized(open) { unsubscribed += url }
                 if (reason.isBlank()) Log.w(TAG, "$url: $text") else refused(url, reason, resend = subscription())
             }
             "NOTICE" -> Log.w(TAG, "$url: $text")
@@ -244,7 +253,11 @@ class RelayPool(
             if (challenge != null && ws != null) {
                 val auth = NostrEvent.signed(authKey, AUTH_KIND, listOf(listOf("relay", url), listOf("challenge", challenge)), "")
                 ws.send(buildJsonArray { add(JsonPrimitive("AUTH")); add(auth.toJson()) }.toString())
-                resend?.let(ws::send)
+                if (resend != null) {
+                    // The subscription asked for again: heard on once more.
+                    if (resend == subscription()) synchronized(open) { unsubscribed -= url }
+                    ws.send(resend)
+                }
                 Log.i(TAG, "$url asked for a login: given, and sent again")
                 return
             }
@@ -256,12 +269,33 @@ class RelayPool(
         if (mark.disconnect) synchronized(sockets) { sockets[url] }?.close(1000, null)
     }
 
+    /** The relays heard on now, the best of them (by [RelayHealth.ranked]) first. */
+    override fun hearing(): List<String> = RelayHealth.ranked(synchronized(open) { urls.filter { it in open && it !in unsubscribed } })
+
+    override fun reachable(): List<String> {
+        val now = System.currentTimeMillis()
+        val opened = synchronized(open) { urls.filter { it in open } }
+        return RelayHealth.ranked(opened.filter { RelayHealth.mayPublish(it, now) }, now)
+    }
+
+    override fun publish(event: NostrEvent, relays: Collection<String>): Boolean {
+        val now = System.currentTimeMillis()
+        val chosen = synchronized(open) { relays.filter { it in open } }.filter { RelayHealth.mayPublish(it, now) }
+        val targets = chosen.mapNotNull { synchronized(sockets) { sockets[it] } }
+        if (targets.isEmpty()) return publish(event)
+        synchronized(seen) { seen[event.id] = Unit } // our own copy coming back isn't news
+        val frame = buildJsonArray { add(JsonPrimitive("EVENT")); add(event.toJson()) }.toString()
+        synchronized(recent) { recent[event.id] = frame; sentAt[event.id] = now }
+        targets.forEach { it.send(frame) }
+        return true
+    }
+
     /** Sends [event] to every connected relay that takes it; false if none is connected. */
     override fun publish(event: NostrEvent): Boolean {
         synchronized(seen) { seen[event.id] = Unit } // our own copy coming back isn't news
         val frame = buildJsonArray { add(JsonPrimitive("EVENT")); add(event.toJson()) }.toString()
-        synchronized(recent) { recent[event.id] = frame }
         val now = System.currentTimeMillis()
+        synchronized(recent) { recent[event.id] = frame; sentAt[event.id] = now }
         val targets = synchronized(open) { open.toList() }
             .filter { RelayHealth.mayPublish(it, now) }
             .mapNotNull { synchronized(sockets) { sockets[it] } }
@@ -371,7 +405,35 @@ object RelayHealth {
     class Mark(val until: Long, val pauseMs: Long, val disconnect: Boolean, val why: Refusal)
 
     private val marks = HashMap<String, Mark>()
+    /** When each relay last turned something away: one that did lately is picked after the others. */
+    private val lastRefused = HashMap<String, Long>()
+    /** How long each relay takes to pass an event on, as measured here (smoothed), in ms. */
+    private val delay = HashMap<String, Double>()
     const val MAX_MS = 6 * 3_600_000L
+    private const val TROUBLE_MS = 3_600_000L
+    /** Up to this, a relay counts as quick: differences below it (where in the world a device is) change nothing. */
+    private const val QUICK_MS = 1_500.0
+    /** Up to this, slow; beyond it, very slow. */
+    private const val SLOW_MS = 5_000.0
+
+    /** [url] passed one of this device's events back after [ms]. */
+    @Synchronized fun passedOn(url: String, ms: Long) {
+        val m = ms.coerceIn(0, 60_000).toDouble()
+        delay[url] = delay[url]?.let { it * 0.7 + m * 0.3 } ?: m
+    }
+
+    /**
+     * [urls] best first, as met here: those that refused something in the last hour last, then
+     * those slow to pass an event on (over [QUICK_MS], and over [SLOW_MS] after those), and among
+     * the rest the order they came in (the least likely to be out of reach first). Speed only
+     * counts in those broad steps: a relay a little quicker from here isn't better for it.
+     */
+    @Synchronized fun ranked(urls: List<String>, now: Long = System.currentTimeMillis()): List<String> =
+        urls.withIndex().sortedWith(compareBy(
+            { (_, u) -> lastRefused[u]?.let { now - it < TROUBLE_MS } == true },
+            { (_, u) -> delay[u]?.let { if (it <= QUICK_MS) 0 else if (it <= SLOW_MS) 1 else 2 } ?: 0 },
+            { it.index },
+        )).map { it.value }
 
     /** Whether an event may go to [url] now. */
     @Synchronized fun mayPublish(url: String, now: Long = System.currentTimeMillis()): Boolean = marks[url]?.let { now >= it.until } ?: true
@@ -384,6 +446,7 @@ object RelayHealth {
     /** Notes [why] from [url]; the new mark, or null when it's still within the last one (a refusal of events already on their way). */
     @Synchronized fun refused(url: String, why: Refusal, askedMs: Long? = null, now: Long = System.currentTimeMillis()): Mark? {
         if (why == Refusal.Duplicate) return null
+        if (why != Refusal.Invalid) lastRefused[url] = now
         val before = marks[url]
         if (before != null && now < before.until) return null
         val again = before?.takeIf { it.why == why }?.pauseMs
@@ -398,5 +461,5 @@ object RelayHealth {
     }
 
     /** For tests. */
-    @Synchronized fun reset() = marks.clear()
+    @Synchronized fun reset() { marks.clear(); lastRefused.clear(); delay.clear() }
 }
