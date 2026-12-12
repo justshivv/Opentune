@@ -44,10 +44,17 @@ class WatchPairingKey private constructor(private val pair: KeyPair) {
     /** The public key the code shows (uncompressed, 65 bytes). */
     internal val public: ByteArray = ShareCrypto.raw(pair.public as ECPublicKey)
 
-    val code: WatchCode get() = WatchCode(public)
+    /** The secret the code shows beside the key: never sent, mixed into the key (see [ShareCrypto.sharedKey]). */
+    private val secret: ByteArray = ShareCrypto.codeSecret()
 
-    /** The AES key shared with the phone whose one-use public key is [phone]. */
-    internal fun sharedWith(phone: ByteArray): ByteArray = ShareCrypto.sharedKey(pair.private, phone, public, phone)
+    val code: WatchCode get() = WatchCode(public, secret = secret)
+
+    /**
+     * The AES keys this device may share with the phone whose one-use public key is [phone]:
+     * the one with the code's secret, then the one without, from a phone that predates it.
+     */
+    internal fun sharedWith(phone: ByteArray): List<ByteArray> =
+        listOf(ShareCrypto.sharedKey(pair.private, phone, public, phone, secret), ShareCrypto.sharedKey(pair.private, phone, public, phone))
 
     companion object {
         /** A new key pair. Elliptic-curve work: off the main thread (see [WatchPairing.receive]). */
@@ -65,6 +72,8 @@ class WatchCode internal constructor(
     internal val public: ByteArray,
     val kind: String = WATCH,
     val remoteInvite: String? = null,
+    /** 32 bytes the code carries beside the key, mixed into it; null from a device that predates them. */
+    internal val secret: ByteArray? = null,
 ) {
     /** What the relays file the pairing under; it says nothing about the key. */
     val tag: String get() = MessageDigest.getInstance("SHA-256")
@@ -72,11 +81,13 @@ class WatchCode internal constructor(
 
     val link: String get() {
         val extra = remoteInvite?.removePrefix(REMOTE_LINK)?.takeIf { kind == TV && it.matches(SAFE) }?.let { "?remote=$it" }.orEmpty()
-        return "opentune://$kind/$extra#" + PairingCrypto.encode(public)
+        // The secret goes in the path: a phone that predates it reads only the query and the key.
+        val mixed = secret?.let(PairingCrypto::encode).orEmpty()
+        return "opentune://$kind/$mixed$extra#" + PairingCrypto.encode(public)
     }
 
     /** The same key shown by a TV, with [remoteInvite] riding along. */
-    fun onTv(remoteInvite: String?): WatchCode = WatchCode(public, TV, remoteInvite?.takeIf { it.startsWith(REMOTE_LINK) })
+    fun onTv(remoteInvite: String?): WatchCode = WatchCode(public, TV, remoteInvite?.takeIf { it.startsWith(REMOTE_LINK) }, secret)
 
     override fun equals(other: Any?) = other is WatchCode && other.public.contentEquals(public)
     override fun hashCode() = public.contentHashCode()
@@ -89,6 +100,8 @@ class WatchCode internal constructor(
         /** 65 bytes in base64url without padding. */
         private val ENCODED = Regex("[A-Za-z0-9_-]{87}")
         private val SAFE = Regex("[A-Za-z0-9_-]{1,2000}")
+        /** 32 bytes in base64url without padding. */
+        private val SECRET = Regex("[A-Za-z0-9_-]{43}")
         private const val REMOTE_LINK = "opentune://remote/#"
 
         /**
@@ -107,7 +120,9 @@ class WatchCode internal constructor(
             // Only a TV's code carries a remote invite, and only as the one query it knows.
             val remote = if (kind != TV) null else value.substringBefore('#').substringAfter("?remote=", "")
                 .takeIf { it.matches(SAFE) }?.let { REMOTE_LINK + it }
-            return runCatching { PairingCrypto.decode(raw).also { ShareCrypto.publicKey(it) } }.getOrNull()?.let { WatchCode(it, kind, remote) }
+            val secret = value.substringAfter("://$kind/").substringBefore('#').substringBefore('?')
+                .takeIf { it.matches(SECRET) }?.let(PairingCrypto::decode)
+            return runCatching { PairingCrypto.decode(raw).also { ShareCrypto.publicKey(it) } }.getOrNull()?.let { WatchCode(it, kind, remote, secret) }
         }
     }
 }
@@ -210,9 +225,15 @@ object WatchPairing {
                         if (got.isCompleted) return@collect
                         val env = readEnvelope(e.content) ?: return@collect
                         val phone = env.phone ?: return@collect
-                        val shared = runCatching { key.sharedWith(phone) }.getOrNull() ?: return@collect
-                        val offer = runCatching { String(ShareCrypto.open(shared, env.sealed, OFFER), UTF_8) }.getOrNull()?.let(::parseOffer)
-                        if (offer == null || !got.complete(offer to shared)) shared.fill(0)
+                        val keys = runCatching { key.sharedWith(phone) }.getOrNull() ?: return@collect
+                        // The key with the code's secret first; without it only from a phone that predates it.
+                        var opened: Pair<WatchOffer, ByteArray>? = null
+                        for (shared in keys) {
+                            val offer = runCatching { String(ShareCrypto.open(shared, env.sealed, OFFER), UTF_8) }.getOrNull()?.let(::parseOffer)
+                            if (offer != null && opened == null) opened = offer to shared
+                        }
+                        keys.filter { it !== opened?.second }.forEach { it.fill(0) }
+                        if (opened != null && !got.complete(opened)) opened.second.fill(0)
                     }
                 }
                 val heard = launch { transport.connected.first { it > 0 }; onCode(code) }
@@ -245,7 +266,7 @@ object WatchPairing {
         val sealed = withContext(Dispatchers.Default) {
             val pair = ShareCrypto.keyPair()
             val mine = ShareCrypto.raw(pair.public as ECPublicKey)
-            val shared = ShareCrypto.sharedKey(pair.private, code.public, code.public, mine)
+            val shared = ShareCrypto.sharedKey(pair.private, code.public, code.public, mine, code.secret)
             Sealed(Schnorr.newPrivateKey(), shared, envelope(mine, ShareCrypto.seal(shared, offerText(offer).toByteArray(UTF_8), OFFER)))
         }
         transport.start()

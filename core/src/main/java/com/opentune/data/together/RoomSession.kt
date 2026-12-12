@@ -147,6 +147,11 @@ internal class RoomSession(
     private val outbox = Channel<Msg>(Channel.BUFFERED)
     private val jobs = mutableListOf<Job>()
     private val members = linkedMapOf<String, Member0>()
+    /** The ML-KEM key each guest knocked with, to let it in under (see [RoomKey.wrapFor]). */
+    private val kems = mutableMapOf<String, ByteArray>()
+    /** This device's, sent with its knock; made off the main thread on first use. */
+    private val kem by lazy { AdmitKem.generate() }
+    private val kemText by lazy { java.util.Base64.getEncoder().encodeToString(kem.public) }
     /**
      * For the host: guests dropped for not being heard from, by name. They
      * still hold the room key, so when they turn up again they're simply
@@ -207,6 +212,7 @@ internal class RoomSession(
             // The signing table and the room key, ready before the first message.
             Schnorr.warmUp()
             code.seal("")
+            if (!hosting) kemText
             for (m in outbox) {
                 val text = Msg.encode(m)
                 // A guest not yet let in has no room key, and nothing to say in the room.
@@ -293,8 +299,8 @@ internal class RoomSession(
 
     /** Hands [id] the room key, sealed so only their phone can open it. */
     private fun admit(id: String) {
-        val wrapped = runCatching { roomKey?.wrapFor(key, id.hexToBytes()) }.getOrNull() ?: return
-        send(Msg.Admit(id, wrapped, epoch, myName))
+        val wrapped = runCatching { roomKey?.wrapFor(key, id.hexToBytes(), kems[id]) }.getOrNull() ?: return
+        send(Msg.Admit(id, wrapped.key, epoch, myName, wrapped.ciphertext))
     }
 
     private fun letIn(id: String, name: String, now: Long) {
@@ -391,6 +397,8 @@ internal class RoomSession(
         when (msg) {
             is Msg.Hello -> {
                 val name = msg.name.take(30)
+                msg.kem?.let { k -> runCatching { java.util.Base64.getDecoder().decode(k) }.getOrNull() }
+                    ?.takeIf { it.size == AdmitKem.PUBLIC_SIZE }?.let { kems[from] = it }
                 val member = members[from]
                 when {
                     // In already, and knocking again: it missed the key or the state.
@@ -472,7 +480,7 @@ internal class RoomSession(
                 val listed = roomKey != null && last?.members?.any { it.id == me } == true
                 val lost = state.value?.phase == Phase.LostHost
                 if (pool.connected.value > 0) {
-                    if (!listed || lost) send(Msg.Hello(myName))
+                    if (!listed || lost) send(Msg.Hello(myName, kemText))
                     else if (now - lastHere >= hereMs) { send(Msg.Here(myName)); lastHere = now }
                 }
                 delay(minOf(2_000L, hereMs))
@@ -522,7 +530,7 @@ internal class RoomSession(
                 update { it.copy(phase = Phase.Waiting, hostName = msg.host) }
             }
             is Msg.Admit -> if (msg.to == me && (hostKey == null || from == hostKey) && msg.epoch >= epoch) {
-                val k = runCatching { RoomKey.unwrap(msg.key, key, from.hexToBytes(), code.tag) }.getOrNull() ?: return
+                val k = runCatching { RoomKey.unwrap(msg.key, key, from.hexToBytes(), code.tag, msg.ct, kem) }.getOrNull() ?: return
                 hostKey = from
                 roomKey = k
                 epoch = msg.epoch

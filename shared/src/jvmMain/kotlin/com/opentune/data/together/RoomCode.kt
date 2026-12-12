@@ -7,6 +7,13 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import org.bouncycastle.crypto.generators.MLKEMKeyPairGenerator
+import org.bouncycastle.crypto.kems.MLKEMExtractor
+import org.bouncycastle.crypto.kems.MLKEMGenerator
+import org.bouncycastle.crypto.params.MLKEMKeyGenerationParameters
+import org.bouncycastle.crypto.params.MLKEMParameters
+import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters
+import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters
 
 /**
  * A room is named by a 12-character code, like K7QX-M2PA-9DTE. Everything
@@ -82,35 +89,99 @@ class RoomCode private constructor(val raw: String) {
 }
 
 /**
+ * A guest's ML-KEM-768 key pair (FIPS 203) for being let into a room: the public half rides
+ * in its knock, the host encapsulates a secret to it, and only this guest gets the secret back.
+ * Made once a session; lost with it.
+ */
+class AdmitKem private constructor(private val private: MLKEMPrivateKeyParameters) {
+    /** The encapsulation key, [PUBLIC_SIZE] bytes. */
+    val public: ByteArray = private.publicKey
+
+    /** The secret the host encapsulated in [ciphertext]; null for anything that isn't one. */
+    internal fun open(ciphertext: ByteArray): ByteArray? =
+        if (ciphertext.size != CIPHERTEXT_SIZE) null else runCatching { MLKEMExtractor(private).extractSecret(ciphertext) }.getOrNull()
+
+    companion object {
+        const val PUBLIC_SIZE = 1184
+        const val CIPHERTEXT_SIZE = 1088
+        private val rng = SecureRandom()
+
+        fun generate(): AdmitKem {
+            val gen = MLKEMKeyPairGenerator().apply { init(MLKEMKeyGenerationParameters(rng, MLKEMParameters.ml_kem_768)) }
+            return AdmitKem(gen.generateKeyPair().private as MLKEMPrivateKeyParameters)
+        }
+
+        /** For tests: the pair FIPS 203 makes from a 64-byte seed (d then z). */
+        fun fromSeed(seed: ByteArray): AdmitKem = AdmitKem(MLKEMPrivateKeyParameters(MLKEMParameters.ml_kem_768, seed))
+
+        /** A secret encapsulated to [theirPublic]: the ciphertext to send, and the secret to keep. */
+        internal fun encapsulate(theirPublic: ByteArray): Pair<ByteArray, ByteArray>? = runCatching {
+            require(theirPublic.size == PUBLIC_SIZE)
+            val made = MLKEMGenerator(rng).generateEncapsulated(MLKEMPublicKeyParameters(MLKEMParameters.ml_kem_768, theirPublic))
+            made.encapsulation to made.secret
+        }.getOrNull()
+    }
+}
+
+/** A room key sealed for one guest: [key], and with ML-KEM the [ciphertext] the guest needs too. */
+data class WrappedKey(val key: String, val ciphertext: String? = null)
+
+/**
  * The key a room's own messages travel under once someone is let in: random,
  * made by the host, and handed only to the people it approves (see
  * [wrapFor]). The code alone opens just the lobby, where people knock.
+ *
+ * It's sealed for a guest under ECDH on secp256k1 (the two Nostr keys) and, when the guest
+ * sent an ML-KEM key, a secret encapsulated to it as well: both go into the sealing key, so a
+ * recording of the relays stays sealed even once secp256k1 falls (to a quantum computer, say)
+ * while ML-KEM holds, and the other way round. A guest from before ML-KEM gets the ECDH seal.
  */
 class RoomKey(internal val bytes: ByteArray, private val tag: String) {
     private val spec = SecretKeySpec(bytes, "AES")
     fun seal(plain: String): String = gcmSeal(spec, tag, plain)
     fun open(sealed: String): String? = gcmOpen(spec, tag, sealed)
 
-    /** This key, sealed so only the holder of the private key matching [theirPublic] can open it. */
-    fun wrapFor(myPrivate: ByteArray, theirPublic: ByteArray): String? {
+    /**
+     * This key, sealed so only the holder of the private key matching [theirPublic] (and of the
+     * ML-KEM key [theirKem], when they sent one) can open it.
+     */
+    fun wrapFor(myPrivate: ByteArray, theirPublic: ByteArray, theirKem: ByteArray? = null): WrappedKey? {
         val shared = Schnorr.sharedSecret(myPrivate, theirPublic) ?: return null
-        return gcmSeal(admitKey(shared), tag, java.util.Base64.getEncoder().encodeToString(bytes))
+        val plain = java.util.Base64.getEncoder().encodeToString(bytes)
+        if (theirKem == null) return WrappedKey(gcmSeal(admitKey(shared), tag, plain))
+        val (ciphertext, secret) = AdmitKem.encapsulate(theirKem) ?: return null
+        try {
+            return WrappedKey(gcmSeal(admitKey(shared, secret), tag, plain), java.util.Base64.getEncoder().encodeToString(ciphertext))
+        } finally { secret.fill(0) }
     }
 
     companion object {
         private val rng = SecureRandom()
         fun random(tag: String) = RoomKey(ByteArray(32).also(rng::nextBytes), tag)
 
-        /** A key [wrapFor] sealed for us, from the host whose public key is [theirPublic]. */
-        fun unwrap(wrapped: String, myPrivate: ByteArray, theirPublic: ByteArray, tag: String): RoomKey? {
+        /**
+         * A key [wrapFor] sealed for us, from the host whose public key is [theirPublic]; with
+         * [ciphertext], also behind our ML-KEM key [kem]. A seal without one is only taken
+         * from a host that predates ML-KEM.
+         */
+        fun unwrap(wrapped: String, myPrivate: ByteArray, theirPublic: ByteArray, tag: String, ciphertext: String? = null, kem: AdmitKem? = null): RoomKey? {
             val shared = Schnorr.sharedSecret(myPrivate, theirPublic) ?: return null
-            val plain = gcmOpen(admitKey(shared), tag, wrapped) ?: return null
+            val key = if (ciphertext == null) admitKey(shared) else {
+                val ct = runCatching { java.util.Base64.getDecoder().decode(ciphertext) }.getOrNull() ?: return null
+                val secret = kem?.open(ct) ?: return null
+                admitKey(shared, secret).also { secret.fill(0) }
+            }
+            val plain = gcmOpen(key, tag, wrapped) ?: return null
             val bytes = runCatching { java.util.Base64.getDecoder().decode(plain) }.getOrNull()?.takeIf { it.size == 32 } ?: return null
             return RoomKey(bytes, tag)
         }
 
         private fun admitKey(shared: ByteArray) =
             SecretKeySpec(MessageDigest.getInstance("SHA-256").digest("opentune/together/admit".toByteArray() + shared), "AES")
+
+        /** ECDH's secret and ML-KEM's together: SHA-256 over a label of its own, then both. */
+        private fun admitKey(shared: ByteArray, kem: ByteArray) =
+            SecretKeySpec(MessageDigest.getInstance("SHA-256").digest("opentune/together/admit/v2".toByteArray() + shared + kem), "AES")
     }
 }
 

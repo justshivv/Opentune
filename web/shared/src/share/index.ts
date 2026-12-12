@@ -7,6 +7,10 @@
  * was allowed to share. The sealed packet travels over public Nostr relays as an
  * ephemeral event, and the page hands it to the extension unopened: only the extension
  * can open it. The extension answers with a sealed list of what it kept.
+ *
+ * The code also carries 32 random bytes the extension made beside the key ("v2"): they
+ * never cross the network and are mixed into the key, so a recording of the relays stays
+ * sealed even once P-256 falls (to a quantum computer, say).
  */
 
 /** The Nostr event kind the exchange travels as: ephemeral, so relays pass it on and keep nothing. */
@@ -15,6 +19,7 @@ export const SHARE_KIND = 21422;
 export const SHARE_TTL_MS = 120_000;
 
 const INFO = 'OpenTune share v1';
+const INFO_MIXED = 'OpenTune share v2';
 const enc = new TextEncoder();
 
 export function toBase64Url(bytes: Uint8Array): string {
@@ -29,9 +34,18 @@ export function fromBase64Url(text: string): Uint8Array {
   return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
 }
 
-/** The code the phone scans: `opentune://pair/web#base64url("w1|expires|publicKey|take")`. */
-export function shareLink(publicKey: string, expires: number, take: readonly string[]): string {
-  return `opentune://pair/web#${toBase64Url(enc.encode(`w1|${expires}|${publicKey}|${take.join(',')}`))}`;
+/**
+ * The code the phone scans: `opentune://pair/web?k=secret#base64url("w1|expires|publicKey|take")`.
+ * [secret] in the query, where a phone that predates it doesn't look.
+ */
+export function shareLink(publicKey: string, expires: number, take: readonly string[], secret?: string): string {
+  const query = secret ? `?k=${secret}` : '';
+  return `opentune://pair/web${query}#${toBase64Url(enc.encode(`w1|${expires}|${publicKey}|${take.join(',')}`))}`;
+}
+
+/** 32 fresh random bytes for a code to carry, base64url (see [shareKey]). */
+export function shareSecret(): string {
+  return toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
 /** What the relays index the exchange by; a hash, so it says nothing about the key. */
@@ -40,17 +54,32 @@ export async function shareTag(publicKey: string): Promise<string> {
   return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
 }
 
-/** The AES-GCM key both ends arrive at: ECDH's x, then HKDF with both public keys (extension's first) as salt. */
-export async function shareKey(privateKey: CryptoKey, theirs: Uint8Array, extensionPublic: Uint8Array, phonePublic: Uint8Array): Promise<CryptoKey> {
+/**
+ * The AES-GCM key both ends arrive at: ECDH's x, then HKDF with both public keys (extension's
+ * first) as salt. With the code's [secret], it follows the x in HKDF's input and the info is v2.
+ */
+export async function shareKey(
+  privateKey: CryptoKey,
+  theirs: Uint8Array,
+  extensionPublic: Uint8Array,
+  phonePublic: Uint8Array,
+  secret?: Uint8Array,
+): Promise<CryptoKey> {
   if (theirs.length !== 65 || theirs[0] !== 4) throw new Error('Not a P-256 public key');
+  if (secret && secret.length !== 32) throw new Error('Not a code secret');
   const other = await crypto.subtle.importKey('raw', theirs as BufferSource, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
-  const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: other }, privateKey, 256);
-  const ikm = await crypto.subtle.importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: other }, privateKey, 256));
+  const input = new Uint8Array(bits.length + (secret?.length ?? 0));
+  input.set(bits);
+  if (secret) input.set(secret, bits.length);
+  const ikm = await crypto.subtle.importKey('raw', input as BufferSource, 'HKDF', false, ['deriveKey']);
+  bits.fill(0);
+  input.fill(0);
   const salt = new Uint8Array(extensionPublic.length + phonePublic.length);
   salt.set(extensionPublic);
   salt.set(phonePublic, extensionPublic.length);
   return crypto.subtle.deriveKey(
-    { name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode(INFO) },
+    { name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode(secret ? INFO_MIXED : INFO) },
     ikm,
     { name: 'AES-GCM', length: 256 },
     false,
