@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { GIVE_UP_AFTER, isDeadRelay, RelayPool, resetRelayHealth } from './nostr';
+import { accepted, connectAfter, GIVE_UP_AFTER, isDeadRelay, mayPublish, noteRefusal, RelayPool, refusalOf, resetRelayHealth, retryAfter } from './nostr';
 
 /** A socket to a relay that is down: it closes as soon as it's made. */
 class DeadSocket {
@@ -39,4 +39,27 @@ it('backs off from a dead relay and stops trying it for the session', async () =
   await vi.advanceTimersByTimeAsync(60_000);
   expect(DeadSocket.made.length).toBe(GIVE_UP_AFTER);
   pool.close();
+});
+
+it('reads why a relay refused, as the app does', () => {
+  expect(refusalOf('banned: too many rate-limit violations, try again later')).toBe('banned');
+  expect(refusalOf('Policy violated and pubkey is not in our web of trust.')).toBe('unwelcome');
+  expect(refusalOf('duplicate: already have this event')).toBe('duplicate');
+  expect(refusalOf('rate-limited: slow down there chief')).toBe('rateLimited');
+  expect(refusalOf('auth-required: we only accept events from registered users')).toBe('authRequired');
+  expect(refusalOf('pow: difficulty 26 is less than 30')).toBe('unwelcome');
+  expect(refusalOf('invalid: event too large')).toBe('invalid');
+  expect(retryAfter('rate-limited: try again in 30 seconds')).toBe(30_000);
+  expect(retryAfter('banned: try again later')).toBeNull();
+});
+
+it('lets go of a relay that banned it, and waits longer each time', () => {
+  const first = noteRefusal('wss://r.example', 'banned', null, 0)!;
+  expect(first.disconnect).toBe(true);
+  expect(mayPublish('wss://r.example', 1_000)).toBe(false);
+  expect(connectAfter('wss://r.example')).toBe(first.until);
+  expect(noteRefusal('wss://r.example', 'banned', null, 2_000)).toBeNull();
+  expect(noteRefusal('wss://r.example', 'banned', null, first.until + 1)!.pause).toBe(2 * first.pause);
+  accepted('wss://r.example');
+  expect(connectAfter('wss://r.example')).toBe(0);
 });

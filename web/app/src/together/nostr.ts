@@ -1,4 +1,4 @@
-import { publicKeyOf, sha256, signId, toHex } from './crypto';
+import { newPrivateKey, publicKeyOf, sha256, signId, toHex } from './crypto';
 
 /** One Nostr event (NIP-01), as relays pass them around. */
 export interface NostrEvent {
@@ -44,7 +44,72 @@ export const isDeadRelay = (url: string) => !everOpened.has(url) && (failures.ge
 export function resetRelayHealth(): void {
   failures.clear();
   everOpened.clear();
+  marks.clear();
 }
+
+/**
+ * Why a relay turned an event or a subscription away, read from what it said: NIP-01's prefixes
+ * ("rate-limited:", "blocked:", "auth-required:"...) and the ways relays say the same without them
+ * ("banned: too many rate-limit violations", "pubkey is not in our web of trust"). As Refusal in the app.
+ */
+export type Refusal = 'duplicate' | 'rateLimited' | 'banned' | 'authRequired' | 'unwelcome' | 'invalid' | 'other';
+
+export function refusalOf(reason: string): Refusal {
+  const r = reason.toLowerCase();
+  const prefix = r.includes(':') ? r.slice(0, r.indexOf(':')).trim() : '';
+  const has = (...words: string[]) => words.some((w) => r.includes(w));
+  if (prefix === 'duplicate') return 'duplicate';
+  if (prefix === 'auth-required') return 'authRequired';
+  if (prefix === 'blocked' || prefix === 'banned' || has('banned', 'blocked', 'blacklist')) return 'banned';
+  if (prefix === 'rate-limited' || has('rate-limit', 'rate limit', 'ratelimit', 'too many', 'too fast', 'slow down')) return 'rateLimited';
+  if (prefix === 'pow' || prefix === 'restricted' || prefix === 'mute' ||
+    has('web of trust', 'wot', 'not allowed', 'whitelist', 'allowlist', 'paid', 'payment', 'policy', 'proof of work', 'not accepted', 'unauthorized')) return 'unwelcome';
+  if (has('auth')) return 'authRequired';
+  if (prefix === 'invalid' || has('too large', 'too big', 'too old', 'in the future', 'expired')) return 'invalid';
+  return 'other';
+}
+
+const MAX_PAUSE_MS = 6 * 3_600_000;
+
+/** The wait a relay asked for ("try again in 30 seconds"), in ms; null when it named none. */
+export function retryAfter(reason: string): number | null {
+  const m = /(?:again in|after|wait)\s+(\d+)\s*(ms|s|sec|second|m|min|minute|h|hour)?/i.exec(reason);
+  if (!m) return null;
+  const n = Number(m[1]);
+  const unit = (m[2] ?? '').toLowerCase();
+  const ms = unit === 'ms' ? n : unit.startsWith('m') ? n * 60_000 : unit.startsWith('h') ? n * 3_600_000 : n * 1_000;
+  return Math.min(Math.max(ms, 1_000), MAX_PAUSE_MS);
+}
+
+/**
+ * What the relays have said about this browser, kept for the session and shared by every pool:
+ * one that banned it isn't reached again by the next pool to start. A relay that refuses again
+ * after its pause waits twice as long; one that takes an event is forgiven.
+ */
+interface Mark { until: number; pause: number; disconnect: boolean; why: Refusal }
+const marks = new Map<string, Mark>();
+export const mayPublish = (url: string, now = Date.now()) => now >= (marks.get(url)?.until ?? 0);
+export const connectAfter = (url: string) => { const m = marks.get(url); return m?.disconnect ? m.until : 0; };
+export const accepted = (url: string) => { marks.delete(url); };
+/** Notes [why] from [url]; the new mark, or null when it's still within the last one. */
+export function noteRefusal(url: string, why: Refusal, asked: number | null = null, now = Date.now()): Mark | null {
+  if (why === 'duplicate') return null;
+  const before = marks.get(url);
+  if (before && now < before.until) return null;
+  if (why === 'invalid') return { until: 0, pause: 0, disconnect: false, why };
+  const again = before?.why === why ? before.pause : null;
+  let pause: number;
+  let disconnect = false;
+  if (why === 'rateLimited') pause = Math.min(asked ?? (again ? again * 2 : 30_000), 10 * 60_000);
+  else if (why === 'banned') { pause = Math.min(asked ?? (again ? again * 2 : 30 * 60_000), MAX_PAUSE_MS); disconnect = true; }
+  else if (why === 'unwelcome' || why === 'authRequired') { pause = Math.min(again ? again * 4 : 3_600_000, MAX_PAUSE_MS); disconnect = true; }
+  else pause = Math.min(asked ?? (again ? again * 2 : 60_000), 10 * 60_000);
+  const mark = { until: now + pause, pause, disconnect, why };
+  marks.set(url, mark);
+  return mark;
+}
+
+const AUTH_KIND = 22242;
 
 export class RelayPool {
   private sockets = new Map<string, WebSocket>();
@@ -52,6 +117,12 @@ export class RelayPool {
   private seen = new Set<string>();
   private closed = false;
   private timers = new Set<ReturnType<typeof setTimeout>>();
+  /** Each relay's last AUTH challenge (NIP-42), and the relays answered on their current connection. */
+  private challenges = new Map<string, string>();
+  private authed = new Set<string>();
+  /** The events sent lately, by id: one a relay wanted a login for goes again once logged in. */
+  private recent = new Map<string, string>();
+  private authKey: Uint8Array | null = null;
 
   constructor(
     private readonly urls: string[],
@@ -66,6 +137,13 @@ export class RelayPool {
 
   private connect(url: string, backoff: number): void {
     if (this.closed || isDeadRelay(url)) return;
+    // Banned, or not wanted there: no connection at all until it's worth trying again.
+    const wait = connectAfter(url) - Date.now();
+    if (wait > 0) {
+      const timer = setTimeout(() => { this.timers.delete(timer); this.connect(url, backoff); }, wait);
+      this.timers.add(timer);
+      return;
+    }
     let ws: WebSocket;
     try {
       ws = new WebSocket(url);
@@ -79,10 +157,12 @@ export class RelayPool {
       everOpened.add(url);
       this.open.add(url);
       this.onConnected(this.open.size);
-      ws.send(JSON.stringify(['REQ', 'room', this.filter]));
+      ws.send(this.subscription());
     };
-    ws.onmessage = (m) => this.handle(typeof m.data === 'string' ? m.data : '');
+    ws.onmessage = (m) => this.handle(url, typeof m.data === 'string' ? m.data : '');
     ws.onclose = () => {
+      this.authed.delete(url);
+      this.challenges.delete(url);
       if (this.open.delete(url)) this.onConnected(this.open.size);
       else failures.set(url, (failures.get(url) ?? 0) + 1);
       this.retry(url, backoff);
@@ -98,11 +178,25 @@ export class RelayPool {
     this.timers.add(timer);
   }
 
-  private handle(text: string): void {
+  private handle(url: string, text: string): void {
     let msg: unknown;
     try {
       msg = JSON.parse(text);
     } catch {
+      return;
+    }
+    if (Array.isArray(msg) && msg[0] === 'OK') {
+      if (msg[2] === true) accepted(url);
+      else if (msg[2] === false) void this.refused(url, typeof msg[3] === 'string' ? msg[3] : '', this.recent.get(String(msg[1])) ?? null);
+      return;
+    }
+    if (Array.isArray(msg) && msg[0] === 'AUTH' && typeof msg[1] === 'string') {
+      this.challenges.set(url, msg[1]);
+      return;
+    }
+    // The subscription itself turned away: what's said is read the same way.
+    if (Array.isArray(msg) && msg[0] === 'CLOSED') {
+      if (typeof msg[2] === 'string' && msg[2].trim()) void this.refused(url, msg[2], this.subscription());
       return;
     }
     if (!Array.isArray(msg) || msg[0] !== 'EVENT') return;
@@ -117,12 +211,43 @@ export class RelayPool {
     if (this.seen.size > 2000) this.seen.delete(this.seen.values().next().value!);
   }
 
-  /** Sends [event] to every connected relay; false if none is connected. */
+  private subscription(): string {
+    return JSON.stringify(['REQ', 'room', this.filter]);
+  }
+
+  /**
+   * [url] turned something away for [reason]: a login it asks for is given and [resend] (the event or
+   * subscription refused) goes again; anything else is noted, and a relay that won't have this
+   * browser is let go of altogether.
+   */
+  private async refused(url: string, reason: string, resend: string | null): Promise<void> {
+    const why = refusalOf(reason);
+    if (why === 'duplicate') return;
+    const ws = this.sockets.get(url);
+    if (why === 'authRequired' && !this.authed.has(url) && this.challenges.has(url) && ws) {
+      this.authed.add(url);
+      this.authKey ??= newPrivateKey();
+      const auth = await signedEvent(this.authKey, AUTH_KIND, [['relay', url], ['challenge', this.challenges.get(url)!]], '');
+      if (ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify(['AUTH', auth]));
+      if (resend) ws.send(resend);
+      return;
+    }
+    // A login already given (or none possible) and still refused: it doesn't want this browser.
+    const mark = noteRefusal(url, why === 'authRequired' ? 'unwelcome' : why, retryAfter(reason));
+    if (mark?.disconnect) ws?.close(1000);
+  }
+
+  /** Sends [event] to every connected relay that takes it; false if none is connected. */
   publish(event: NostrEvent): boolean {
     this.remember(event.id); // our own copy coming back isn't news
     const frame = JSON.stringify(['EVENT', event]);
+    this.recent.set(event.id, frame);
+    if (this.recent.size > 32) this.recent.delete(this.recent.keys().next().value!);
+    const now = Date.now();
     let sent = false;
     for (const url of this.open) {
+      if (!mayPublish(url, now)) continue;
       const ws = this.sockets.get(url);
       if (ws?.readyState === WebSocket.OPEN) {
         ws.send(frame);
