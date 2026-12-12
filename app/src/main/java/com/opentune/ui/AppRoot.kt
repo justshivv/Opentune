@@ -200,7 +200,6 @@ fun AppRoot(vm: PlayerViewModel) {
     // is rarely started afresh.
     val appContext = androidx.compose.ui.platform.LocalContext.current
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val leaveFocusGuard = com.opentune.ui.components.rememberLeaveFocusGuard()
     var update by remember { mutableStateOf<com.opentune.data.UpdateCheck.Release?>(null) }
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
@@ -555,6 +554,14 @@ fun AppRoot(vm: PlayerViewModel) {
     val layout = appLayout(window.width.value.toInt(), window.height.value.toInt(), song != null, paneCollapsed, chromeUi.wideLayout, chromeUi.sidePlayer)
     // Docked beside the page, the player is never also opened over it.
     val sheetOpen = playerOpen && !layout.sidePlayer
+    val pullingPlayer by remember {
+        androidx.compose.runtime.derivedStateOf {
+            com.opentune.ui.components.PlayerMorph.pulling > 0f || com.opentune.ui.components.PlayerMorph.sheetAt > 0f
+        }
+    }
+    val leaveFocusGuard = com.opentune.ui.components.rememberLeaveFocusGuard(
+        covered = (sheetOpen && song != null) || pullingPlayer,
+    )
     com.opentune.ui.theme.SystemBars(if (sheetOpen) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.background)
     val currentLayout by androidx.compose.runtime.rememberUpdatedState(layout)
     LaunchedEffect(playerOpen) {

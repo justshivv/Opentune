@@ -179,15 +179,20 @@ fun SearchScreen(
     // finds big channels; a small podcast is reached by its channel's link.
     val link = remember(query) { pastedLink(query) }
 
+    fun releaseFocus() {
+        keyboard?.hide()
+        focus.clearFocus(force = true)
+    }
+
     fun submit(q: String) {
-        focus.clearFocus()
+        releaseFocus()
         if (pastedLink(q) != null && com.opentune.ui.Links.open(q.trim())) return
         if (source == SearchSource.YOUTUBE) vm.submit(q) else { vm.onQueryChange(q); vm.remember(q) }
     }
 
     // An add-on's track plays as the same song from YouTube Music, started on the add-on's stream.
     val playHit: (AddonHit) -> Unit = { hit ->
-        focus.clearFocus()
+        releaseFocus()
         vm.remember(query)
         scope.launch {
             val song = vm.songFor(hit)
@@ -197,7 +202,7 @@ fun SearchScreen(
 
     // Back to Explore: the bar lets go and empties.
     val leave = {
-        focus.clearFocus()
+        releaseFocus()
         vm.onQueryChange("")
     }
     androidx.activity.compose.BackHandler(enabled = explore != null && searching, onBack = leave)
@@ -228,7 +233,7 @@ fun SearchScreen(
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { vm.onQueryChange("") }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") }
                 } else if (onRecognize != null) {
-                    IconButton(onClick = onRecognize) { Icon(ImageVector.vectorResource(AppIcons.GraphicEq), "Name a song playing nearby") }
+                    IconButton(onClick = { releaseFocus(); onRecognize() }) { Icon(ImageVector.vectorResource(AppIcons.GraphicEq), "Name a song playing nearby") }
                 }
             },
             colors = TextFieldDefaults.colors(
@@ -256,7 +261,7 @@ fun SearchScreen(
         }
         when {
             !searching -> explore?.invoke()
-            source == SearchSource.LIBRARY -> LibraryResults(query, library, libraryLists, contentPadding, currentVideoId, isPlaying, { focus.clearFocus(); onPlay(it) }, onPlayNext, onAddToQueue, { focus.clearFocus(); onOpenList(it) })
+            source == SearchSource.LIBRARY -> LibraryResults(query, library, libraryLists, contentPadding, currentVideoId, isPlaying, { releaseFocus(); onPlay(it) }, onPlayNext, onAddToQueue, { releaseFocus(); onOpenList(it) })
             source == SearchSource.ADDONS -> AddonResults(
                 query, addons, recentAddon, contentPadding,
                 onPick = { vm.onQueryChange(it) },
@@ -272,10 +277,10 @@ fun SearchScreen(
                 live = live,
                 currentVideoId = currentVideoId,
                 isPlaying = isPlaying,
-                onPlay = { focus.clearFocus(); onPlay(it) },
+                onPlay = { releaseFocus(); onPlay(it) },
                 onPlayNext = onPlayNext,
                 onAddToQueue = onAddToQueue,
-                onBrowse = { focus.clearFocus(); onBrowse(it) },
+                onBrowse = { releaseFocus(); onBrowse(it) },
             )
             else -> Column {
                 LazyRow(
@@ -286,7 +291,7 @@ fun SearchScreen(
                         FilterChip(selected = f == filter, onClick = { vm.setFilter(f) }, label = { Text(f.label) })
                     }
                 }
-                Results(results, contentPadding, currentVideoId, isPlaying, onPlay, onPlayNext, onAddToQueue, onBrowse, vm::retry,
+                Results(results, contentPadding, currentVideoId, isPlaying, { releaseFocus(); onPlay(it) }, onPlayNext, onAddToQueue, { releaseFocus(); onBrowse(it) }, vm::retry,
                     more = moreResults, onLoadMore = vm::loadMore)
             }
         }
