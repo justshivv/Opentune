@@ -53,15 +53,24 @@ class ConnectSessionTest {
             }
             return true
         }
+        fun filed(e: NostrEvent, tags: Set<String>?) = tags == null || e.tags.any { it.size > 1 && it[0] == "t" && it[1] in tags }
         /** The relays each device hears on and can send to, by id; a device not here has no say (one before relays were told). */
         val relaysOf = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
         /** Where each device sent what, as it went: the relays named, or null for all of them. */
         val routes = java.util.Collections.synchronizedList(mutableListOf<Triple<String, ConnectMsg, List<String>?>>())
+        /** What each device filed each message under (its "t" tags). */
+        val filedAs = java.util.Collections.synchronizedList(mutableListOf<Triple<String, ConnectMsg, List<String>>>())
         private fun note(id: String, event: NostrEvent, relays: List<String>?) {
-            group.open(event.content)?.let(ConnectMsg::decode)?.let { routes += Triple(id, it, relays) }
+            group.open(event.content)?.let(ConnectMsg::decode)?.let {
+                routes += Triple(id, it, relays)
+                filedAs += Triple(id, it, event.tags.filter { t -> t.firstOrNull() == "t" }.map { t -> t[1] })
+            }
         }
-        /** Like real relays, nothing goes out until the transport has connected, [connectMs] after it starts. */
-        fun transport(id: String, connectMs: Long = 0) = object : RoomTransport {
+        /**
+         * Like real relays, nothing goes out until the transport has connected, [connectMs] after it
+         * starts, and only events filed under one of [tags] come in (null: all of them).
+         */
+        fun transport(id: String, connectMs: Long = 0, tags: Set<String>? = null) = object : RoomTransport {
             override fun hearing() = relaysOf[id].orEmpty()
             override fun reachable() = relaysOf[id].orEmpty()
             override fun publish(event: NostrEvent, relays: Collection<String>): Boolean {
@@ -70,7 +79,7 @@ class ConnectSessionTest {
                 return deliver(event)
             }
             override val events: SharedFlow<NostrEvent> = MutableSharedFlow<NostrEvent>(extraBufferCapacity = 1024).also { mine ->
-                kotlinx.coroutines.GlobalScope.launch { flow.collect { if (id !in deaf) mine.emit(it) } }
+                kotlinx.coroutines.GlobalScope.launch { flow.collect { if (id !in deaf && filed(it, tags)) mine.emit(it) } }
             }
             override val connected = MutableStateFlow(if (connectMs == 0L) 1 else 0)
             override fun start() {
@@ -158,10 +167,13 @@ class ConnectSessionTest {
         val movedTo = mutableListOf<String>()
         lateinit var session: ConnectSession
         lateinit var link: RoomTransport
+        /** The inbox of its current session: a new one each start. */
+        lateinit var inbox: String
         val clock = { System.currentTimeMillis() + skew }
         fun start(took: Long = 0): Dev {
-            link = hub.transport(id, connectMs)
-            session = ConnectSession(g, id, name, "phone", player, link, view, { t, n -> notices += t.replace("{0}", n) }, scope, timings, clock, moved = { movedTo += it }, former = former, took = took, remoteInput = remote ?: { _, _ -> false }, settingsOffered = offers, metered = { metered })
+            inbox = ConnectSession.newInbox()
+            link = hub.transport(id, connectMs, ConnectSession.listenTags(g, inbox, former).toSet())
+            session = ConnectSession(g, id, name, "phone", player, link, view, { t, n -> notices += t.replace("{0}", n) }, scope, timings, clock, moved = { movedTo += it }, former = former, took = took, remoteInput = remote ?: { _, _ -> false }, settingsOffered = offers, metered = { metered }, inbox = inbox)
             onLoop { session.start() }
             return this
         }
@@ -261,6 +273,64 @@ class ConnectSessionTest {
         eventually("a hears the old device") { a.others() == setOf("b", "old") }
         val before = hub.routes.size
         eventually("a state to every relay") { hub.routes.drop(before).any { it.first == "a" && it.second is ConnectMsg.State && it.third == null } }
+    }
+
+    @Test fun aStateGoesToTheOthersInboxesSoItDoesNotComeBack() {
+        val a = Dev("a", "Phone").start()
+        val b = Dev("b", "Chrome").start()
+        val c = Dev("c", "TV").start()
+        eventually("connected") { a.others() == setOf("b", "c") && b.others() == setOf("a", "c") }
+        onLoop { a.player.track = track('x'); a.player.playing = true; a.session.localChanged() }
+        eventually("b and c follow a") { listOf(b, c).all { it.view.value.controlling?.state?.track == track('x') } }
+        fun filed(type: Class<*>) = hub.filedAs.toList().filter { it.first == "a" && type.isInstance(it.second) }
+        // The state: under b's and c's inboxes only, not the group's tag that a listens under too.
+        eventually("a state to the inboxes") { filed(ConnectMsg.State::class.java).isNotEmpty() }
+        assertTrue(filed(ConnectMsg.State::class.java).any { it.third.toSet() == setOf(b.inbox, c.inbox) })
+        // Presence goes to everyone, under the group's tag.
+        assertTrue(filed(ConnectMsg.Presence::class.java).all { it.third == listOf(group.tag) })
+        // A command for a goes to a's inbox, and a acts on it.
+        eventually("b controls a") { b.view.value.controlling?.id == "a" }
+        assertTrue(onLoop { b.session.intercept("pause") })
+        eventually("a paused") { "pause" in a.player.calls }
+        eventually("answered") { b.view.value.pending.isEmpty() }
+        assertTrue(hub.filedAs.toList().any { it.first == "b" && it.second is ConnectMsg.Command && it.third == listOf(a.inbox) })
+        assertTrue(hub.filedAs.toList().any { it.first == "a" && it.second is ConnectMsg.Ack && it.third == listOf(b.inbox) })
+    }
+
+    @Test fun aRestartedDeviceHasANewInboxAndTheOthersSendThere() {
+        val a = Dev("a", "Phone").start()
+        val b = Dev("b", "Chrome").start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        onLoop { a.player.track = track('x'); a.player.playing = true; a.session.localChanged() }
+        eventually("b follows a") { b.view.value.controlling?.state?.track == track('x') }
+        val old = b.inbox
+        b.restart()
+        assertTrue(b.inbox != old)
+        val before = hub.filedAs.size
+        onLoop { a.player.track = track('y'); a.session.localChanged() }
+        eventually("a state to b's new inbox") { hub.filedAs.toList().drop(before).any { it.first == "a" && it.second is ConnectMsg.State && it.third == listOf(b.inbox) } }
+        eventually("b follows a") { b.view.value.controlling?.state?.track == track('y') }
+        // Nothing for b goes to the inbox of its last session any more.
+        val after = hub.filedAs.size
+        Thread.sleep(300)
+        assertTrue(hub.filedAs.toList().drop(after).none { old in it.third })
+    }
+
+    @Test fun withAnOldDeviceInTheGroupEverythingGoesUnderTheGroupsTag() {
+        val a = Dev("a", "Phone").start()
+        val b = Dev("b", "Chrome").start()
+        eventually("connected") { a.others() == setOf("b") }
+        oldDevice("old")
+        eventually("a hears the old device") { a.others() == setOf("b", "old") }
+        val before = hub.filedAs.size
+        onLoop { a.player.track = track('x'); a.player.playing = true; a.session.localChanged() }
+        eventually("a state") { hub.filedAs.toList().drop(before).any { it.first == "a" && it.second is ConnectMsg.State } }
+        val states = hub.filedAs.toList().drop(before).filter { it.first == "a" && it.second is ConnectMsg.State }
+        assertTrue(states.all { it.third == listOf(group.tag) })
+        // A message for the old device alone goes under the group's tag too: it has no inbox.
+        eventually("a pings the old device") { hub.filedAs.toList().any { it.first == "a" && (it.second as? ConnectMsg.Ping)?.to == "old" } }
+        assertTrue(hub.filedAs.toList().filter { it.first == "a" && (it.second as? ConnectMsg.Ping)?.to == "old" }.all { it.third == listOf(group.tag) })
+        eventually("b still follows a") { b.view.value.controlling?.state?.track == track('x') }
     }
 
     @Test fun aRelayLostIsToldAtOnceAndOneFoundWaitsForThePresence() {

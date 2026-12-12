@@ -194,11 +194,16 @@ internal class ConnectSession(
     private val settingsOffered: ((offer: Settings, name: String) -> Unit)? = null,
     /** On a metered network (mobile data) now: the state goes out less often (see [Timings.meteredStateMs]). */
     private val metered: () -> Boolean = { false },
+    /**
+     * The tag this device's transport listens under besides the group's ([newInbox], made for this
+     * session; see [listenTags]); its presence tells the others. Null: none, everything under the group's tag.
+     */
+    private val inbox: String? = null,
 ) {
     private val key = Schnorr.newPrivateKey()
     private val myPub = Schnorr.publicKey(key).toHex()
     /** What's to be sent, in its group, and to which relays (null: all of them). */
-    private class Out(val msg: ConnectMsg, val group: ConnectGroup, val relays: List<String>?)
+    private class Out(val msg: ConnectMsg, val group: ConnectGroup, val relays: List<String>?, val tags: List<String>)
     private val outbox = Channel<Out>(Channel.UNLIMITED)
     /** When each device left behind in a former group was last told to follow. */
     private val forwarded = HashMap<String, Long>()
@@ -242,6 +247,8 @@ internal class ConnectSession(
     private val lite = HashSet<String>()
     /** The relays each device said it hears on, best for it first ([Presence.hears]); missing for one that didn't say. */
     private val hearsOf = HashMap<String, List<String>>()
+    /** The inbox each device said it listens under too (see [tagsFor]). */
+    private val inboxes = HashMap<String, String>()
     /** Where [id] last said it hears (tests). */
     internal fun heardOn(id: String): List<String>? = hearsOf[id]
     /** The relays this device last said it hears on. */
@@ -348,12 +355,13 @@ internal class ConnectSession(
                 val m = out.msg
                 val start = System.nanoTime()
                 val sealed = ConnectMsg.fit(m, out.group)
-                val event = NostrEvent.signed(key, KIND, listOf(listOf("t", out.group.tag)), sealed)
+                val event = NostrEvent.signed(key, KIND, out.tags.map { listOf("t", it) }, sealed)
                 val signed = System.nanoTime()
                 val sent = out.relays?.let { transport.publish(event, it) } ?: transport.publish(event)
                 if (!sent) Log.w(TAG, "no relay connected for ${m::class.simpleName}")
                 if (m !is Presence) {
-                    val where = out.relays?.let { " to ${it.size} relays" }.orEmpty()
+                    val where = out.relays?.let { " to ${it.size} relays" }.orEmpty() +
+                        if (out.tags != listOf(out.group.tag)) " in ${out.tags.size} inboxes" else ""
                     timing("out ${m::class.simpleName}${if (m is State && m.kept) " (queue kept)" else ""} ${sealed.length} B$where waited=${clock() - m.at}ms sign=${(signed - start) / 1_000_000}ms")
                 }
             }
@@ -636,6 +644,8 @@ internal class ConnectSession(
                 if (msg.lite) lite += msg.from else lite -= msg.from
                 val hears = msg.hears?.distinct()
                 if (hears.isNullOrEmpty()) hearsOf -= msg.from else hearsOf[msg.from] = hears
+                val box = msg.inbox?.takeIf { it.matches(INBOX) }
+                if (box != null) inboxes[msg.from] = box else inboxes -= msg.from
                 setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now))
                 // A device just arrived: tell it about this one straight away, and learn its clock.
                 if (known == null) { sayPresence(); sayState(force = true); ping(msg.from, now) }
@@ -653,6 +663,7 @@ internal class ConnectSession(
                 devices.remove(msg.from)
                 lite.remove(msg.from)
                 hearsOf.remove(msg.from)
+                inboxes.remove(msg.from)
                 offsets.remove(msg.from)
                 pinged.remove(msg.from)
                 refresh()
@@ -857,7 +868,7 @@ internal class ConnectSession(
         // and dropping the device playing made a watch's buttons play the watch's own song.
         val gone = if (view.value.relays == 0) emptyList() else devices.values.filter { now - it.lastSeen > timings.goneMs }.map { it.id }
         if (gone.isNotEmpty()) {
-            gone.forEach { devices.remove(it); lite.remove(it); hearsOf.remove(it); offsets.remove(it); pinged.remove(it) }
+            gone.forEach { devices.remove(it); lite.remove(it); hearsOf.remove(it); inboxes.remove(it); offsets.remove(it); pinged.remove(it) }
             refresh()
         }
         if (now - lastPresenceSent >= timings.presenceMs) sayPresence()
@@ -891,7 +902,7 @@ internal class ConnectSession(
     private fun sayPresence() {
         lastPresenceSent = clock()
         hearsSaid = transport.hearing()
-        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, lite = true, hears = hearsSaid.ifEmpty { null }))
+        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, lite = true, hears = hearsSaid.ifEmpty { null }, inbox = inbox))
     }
 
     private fun sayState(force: Boolean = false) {
@@ -915,7 +926,26 @@ internal class ConnectSession(
     }
 
     private fun send(m: ConnectMsg, to: ConnectGroup = group, relays: List<String>? = null) {
-        outbox.trySend(Out(m, to, relays))
+        outbox.trySend(Out(m, to, relays, if (to === group) tagsFor(m) else listOf(to.tag)))
+    }
+
+    /**
+     * Where [m] is filed on the relays. A message for one device goes to its inbox, a state to the
+     * others' inboxes, so the relays don't send it back here; anything for everyone (a presence, a
+     * goodbye), or for a device that has no inbox (one too old to), goes under the group's tag.
+     */
+    private fun tagsFor(m: ConnectMsg): List<String> {
+        val to = when (m) {
+            is Command -> listOf(m.to)
+            is Ack -> listOf(m.to)
+            is Transfer -> listOf(m.to)
+            is Settings -> listOf(m.to)
+            is Ping -> listOf(m.to)
+            is Pong -> listOf(m.to)
+            is State -> devices.keys.toList()
+            else -> emptyList()
+        }
+        return if (to.isNotEmpty() && to.all { it in inboxes }) to.map { inboxes.getValue(it) } else listOf(group.tag)
     }
 
     /** A device heard in a former group: told, at most once a minute, to come over to this one. */
@@ -971,6 +1001,19 @@ internal class ConnectSession(
     private fun newId() = UUID.randomUUID().toString().take(12)
 
     companion object {
+        /**
+         * What a device of [group] listens under: the group's tag, its [inbox] for this session (which
+         * its presence names, so it has to be here) and the tags of the groups it was in before.
+         */
+        fun listenTags(group: ConnectGroup, inbox: String?, former: List<ConnectGroup> = emptyList()): List<String> =
+            listOfNotNull(group.tag, inbox) + former.map { it.tag }
+
+        /**
+         * A new inbox for a session: random, so nothing a relay sees ties it to the device's inbox
+         * before a restart, nor to the device itself. As long as a group's tag (16 bytes in hex).
+         */
+        fun newInbox(): String = ByteArray(16).also(java.security.SecureRandom()::nextBytes).toHex()
+        private val INBOX = Regex("[0-9a-f]{32}")
         /** A remote-control key sent to a TV; its word is the key's name, ":r" added for a held one. */
         const val REMOTE_KEY = "remoteKey"
         /** Text typed on the phone for a TV's search; its word is the text. */

@@ -58,6 +58,14 @@ sealed interface ConnectMsg {
          * that doesn't say (one too old to) is sent everything on every relay.
          */
         val hears: List<String>? = null,
+        /**
+         * A tag it listens under too, made up afresh each time Connect starts there: a message for it
+         * alone, or a state for the others, goes there instead of under the group's tag, so it isn't
+         * sent back to the device that sent it. Being new each time, it ties nothing a relay sees to
+         * the same device across its restarts. A device that doesn't say (one too old to) is sent
+         * everything under the group's tag, as before.
+         */
+        val inbox: String? = null,
     ) : ConnectMsg
 
     /** What the device playing is playing. [pos] is the position in ms at [at]; [queue] is what comes after [track]. */

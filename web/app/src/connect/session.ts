@@ -1,4 +1,4 @@
-import { newPrivateKey, publicKeyOf } from '@/together/crypto';
+import { newPrivateKey, publicKeyOf, toHex } from '@/together/crypto';
 import { RelayPool, signedEvent, type NostrEvent } from '@/together/nostr';
 import { RELAYS, type Transport, type TransportFactory } from '@/together/session';
 import type { ConnectGroup } from './group';
@@ -256,6 +256,13 @@ export class ConnectSession {
   private readonly lite = new Set<string>();
   /** The relays each device said it hears on, best for it first (the presence's [hears]); missing for one that didn't say. */
   private readonly hearsOf = new Map<string, string[]>();
+  /** The inbox each device said it listens under too (see inboxFor). */
+  private readonly withInbox = new Map<string, string>();
+  /**
+   * The tag this session listens under besides the group's, as ConnectSession.newInbox in the app: random, new
+   * each time, so nothing a relay sees ties it to this browser across sessions. Its presence names it.
+   */
+  private readonly inbox = toHex(crypto.getRandomValues(new Uint8Array(16)));
   /** The relays this browser last said it hears on. */
   private hearsSaid = '';
   private ticker: ReturnType<typeof setInterval> | null = null;
@@ -318,7 +325,9 @@ export class ConnectSession {
   start(): void {
     // Numbered from the clock, so a restarted device's messages still count as newer than its last ones.
     this.seq = Math.max(this.seq, this.clock());
-    const filter = { kinds: [KIND], '#t': [this.group, ...this.former].map((g) => g.tag), since: Math.floor(this.clock() / 1000) - 10 };
+    // Its own inbox too, which its presence names (see inboxFor).
+    const tags = [this.group.tag, this.inbox, ...this.former.map((g) => g.tag)];
+    const filter = { kinds: [KIND], '#t': tags, since: Math.floor(this.clock() / 1000) - 10 };
     this.pool = this.transport(filter, (e) => this.onEvent(e), (n) => {
       // What was said with no relay connected (at start, or after losing them all) went nowhere: said again.
       const reached = this.view.relays === 0 && n > 0;
@@ -652,6 +661,8 @@ export class ConnectSession {
         else this.lite.delete(msg.from);
         if (Array.isArray(msg.hears) && msg.hears.length) this.hearsOf.set(msg.from, [...new Set(msg.hears.filter((h) => typeof h === 'string'))]);
         else this.hearsOf.delete(msg.from);
+        if (typeof msg.inbox === 'string' && /^[0-9a-f]{32}$/.test(msg.inbox)) this.withInbox.set(msg.from, msg.inbox);
+        else this.withInbox.delete(msg.from);
         const base: Device = known ?? { id: msg.from, name: msg.name, form: msg.form, lastSeen: now, state: null, receivedAt: 0, since: 0 };
         this.setDevice({ ...base, name: msg.name, form: msg.form, lastSeen: now });
         // A device just arrived: tell it about this one straight away, and learn its clock.
@@ -679,6 +690,7 @@ export class ConnectSession {
         this.devices.delete(msg.from);
         this.lite.delete(msg.from);
         this.hearsOf.delete(msg.from);
+        this.withInbox.delete(msg.from);
         this.offsets.delete(msg.from);
         this.pinged.delete(msg.from);
         this.refresh();
@@ -888,6 +900,7 @@ export class ConnectSession {
       this.devices.delete(id);
       this.lite.delete(id);
       this.hearsOf.delete(id);
+      this.withInbox.delete(id);
       this.offsets.delete(id);
       this.pinged.delete(id);
       gone = true;
@@ -924,7 +937,7 @@ export class ConnectSession {
     this.lastPresenceSent = this.clock();
     const hears = this.pool?.hearing?.() ?? [];
     this.hearsSaid = [...hears].sort().join(' ');
-    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, lite: true, ...(hears.length ? { hears } : {}) });
+    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, lite: true, ...(hears.length ? { hears } : {}), inbox: this.inbox });
   }
 
   private sayState(force = false): void {
@@ -977,12 +990,24 @@ export class ConnectSession {
     this.send({ type: 'ack', from: this.myId, seq: ++this.seq, at: this.clock(), to, id, ok, ...(ok || !reason ? {} : { reason }) });
   }
 
+  /**
+   * The inboxes [m] goes to, so the relays don't send it back here: that of the device it's for, or the others'
+   * for a state. Null (the group's tag) for anything for everyone, or when one of them has no inbox
+   * (a device too old to).
+   */
+  private inboxFor(m: ConnectMsg): string[] | null {
+    const to = m.type === 'state' ? [...this.devices.keys()] : 'to' in m && typeof m.to === 'string' ? [m.to] : [];
+    return to.length && to.every((id) => this.withInbox.has(id)) ? to.map((id) => this.withInbox.get(id)!) : null;
+  }
+
   /** Sends [m] in group [to], to [relays] only, or all of them when null. */
   private send(m: ConnectMsg, to: ConnectGroup = this.group, relays: string[] | null = null): void {
     if (this.stopped) return;
+    const inboxes = to === this.group ? this.inboxFor(m) : null;
     this.sending = this.sending.then(async () => {
       try {
-        const event = await signedEvent(this.key, KIND, [['t', to.tag]], await fit(m, to));
+        const tags = inboxes ?? [to.tag];
+        const event = await signedEvent(this.key, KIND, tags.map((t) => ['t', t]), await fit(m, to));
         if (relays && this.pool?.publishTo) this.pool.publishTo(event, relays);
         else this.pool?.publish(event);
       } catch {

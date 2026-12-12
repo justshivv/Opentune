@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { toHex } from '@/together/crypto';
-import type { NostrEvent } from '@/together/nostr';
+import { newPrivateKey, toHex } from '@/together/crypto';
+import { signedEvent, type NostrEvent } from '@/together/nostr';
 import type { TransportFactory } from '@/together/session';
 import { ConnectGroup, fromBase64Url, hkdf } from './group';
 import { decode, encode, fit, MAX_QUEUE, MAX_SEALED, type ConnectMsg, type CTrack } from './messages';
-import { ConnectSession, meant, positionAt, route, type ConnectPlayer, type ConnectView, type Snapshot, type Timings } from './session';
+import { ConnectSession, KIND, meant, positionAt, route, type ConnectPlayer, type ConnectView, type Snapshot, type Timings } from './session';
 import vectors from './vectors.json';
 
 describe('group key, as the phone makes it', () => {
@@ -817,6 +817,54 @@ describe('where a state goes, as ConnectSession.route', () => {
     relaysOf.b = [r[3]!, r[6]!];
     await eventually('b says where it hears now', () => presences() > n);
     a.stop(); b.stop();
+  });
+  it('goes to the others’ inboxes, so it doesn’t come back; under the group’s tag with an old device', async () => {
+    const group = await ConnectGroup.generate();
+    const listeners = new Map<(e: NostrEvent) => void, string[]>();
+    const filed: { from: string; m: ConnectMsg; tags: string[] }[] = [];
+    const heard: { by: string; m: ConnectMsg }[] = [];
+    const tagsOf = (e: NostrEvent) => e.tags.filter((t) => t[0] === 't').map((t) => t[1]!);
+    const linked = (id: string): TransportFactory => (filter, onEvent, onConnected) => {
+      const mine = (e: NostrEvent) => {
+        void group.open(e.content).then((p) => { const m = p ? decode(p) : null; if (m) heard.push({ by: id, m }); });
+        onEvent(e);
+      };
+      const publish = (e: NostrEvent) => {
+        void group.open(e.content).then((p) => { const m = p ? decode(p) : null; if (m) filed.push({ from: id, m, tags: tagsOf(e) }); });
+        listeners.forEach((tags, l) => { if (tagsOf(e).some((t) => tags.includes(t))) setTimeout(() => l(e), 2); });
+        return true;
+      };
+      return {
+        start: () => { listeners.set(mine, (filter['#t'] as string[]) ?? []); setTimeout(() => onConnected(1), 0); },
+        publish,
+        close: () => listeners.delete(mine),
+      };
+    };
+    const pa = fakePlayer(); const pb = fakePlayer(); const pc = fakePlayer();
+    let vb: ConnectView | null = null; let vc: ConnectView | null = null;
+    const a = new ConnectSession(group, 'a', 'Phone', 'web', pa.player, () => {}, () => {}, fast, linked('a'));
+    const b = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, (v) => { vb = v; }, () => {}, fast, linked('b'));
+    const c = new ConnectSession(group, 'c', 'TV', 'web', pc.player, (v) => { vc = v; }, () => {}, fast, linked('c'));
+    a.start(); b.start(); c.start();
+    await eventually('connected', () => (vb as ConnectView | null)?.devices.length === 2 && (vc as ConnectView | null)?.devices.length === 2);
+    play({ s: pa.s, session: a }, track('x'));
+    await eventually('b and c follow a', () => [vb, vc].every((v) => (v as ConnectView | null)?.devices.find((d) => d.id === 'a')?.state?.track?.id === track('x').id));
+    const inboxOf = (id: string) => filed.filter((f) => f.from === id && f.m.type === 'presence').map((f) => (f.m as { inbox?: string }).inbox).at(-1)!;
+    const want = new Set([inboxOf('b'), inboxOf('c')]);
+    expect(want.size).toBe(2);
+    expect([...want].every((t) => /^[0-9a-f]{32}$/.test(t))).toBe(true);
+    await eventually('a state to the inboxes', () => filed.some((f) => f.from === 'a' && f.m.type === 'state' && f.tags.length === 2 && f.tags.every((t) => want.has(t))));
+    expect(filed.filter((f) => f.from === 'a' && f.m.type === 'presence').every((f) => f.tags.join() === group.tag)).toBe(true);
+    // a isn't sent its own states back once the others have said they have inboxes.
+    const n = heard.filter((h) => h.by === 'a' && h.m.from === 'a' && h.m.type === 'state').length;
+    await wait(400);
+    expect(heard.filter((h) => h.by === 'a' && h.m.from === 'a' && h.m.type === 'state').length).toBe(n);
+    // An old device (no inbox) joins: the states go under the group's tag again.
+    const old = await signedEvent(newPrivateKey(), KIND, [['t', group.tag]], await fit({ type: 'presence', from: 'old', seq: 1, at: Date.now(), name: 'Old', form: 'web' }, group));
+    listeners.forEach((_, l) => l(old));
+    const before = filed.length;
+    await eventually('a state under the group’s tag', () => filed.slice(before).some((f) => f.from === 'a' && f.m.type === 'state' && f.tags.join() === group.tag));
+    a.stop(); b.stop(); c.stop();
   });
   it('goes out less often on mobile data', async () => {
     const group = await ConnectGroup.generate();
