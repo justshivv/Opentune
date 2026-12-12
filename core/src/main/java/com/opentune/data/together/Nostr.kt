@@ -134,6 +134,15 @@ class RelayPool(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?) = size > 2000
     }
     private val jobs = mutableListOf<Job>()
+    /** Each relay's last AUTH challenge (NIP-42), and the relays answered on their current connection. */
+    private val challenges = mutableMapOf<String, String>()
+    private val authed = mutableSetOf<String>()
+    /** The events sent lately, by id: one a relay wanted a login for goes again once logged in. */
+    private val recent = object : LinkedHashMap<String, String>(32, .75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 32
+    }
+    /** A key of this pool's own, to log in with where a relay asks. */
+    private val authKey by lazy { Schnorr.newPrivateKey() }
     @Volatile private var closed = false
     /** Cuts short every relay's wait before its next try (see [wake]). */
     private val wakeups = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -151,13 +160,21 @@ class RelayPool(
 
     private suspend fun keepConnected(url: String) {
         var backoff = 2_000L
+        var failed = 0
         while (!closed) {
+            // Banned, or not wanted there: no connection at all until it's worth trying again
+            // (reading costs as much as sending, for nothing).
+            val wait = RelayHealth.connectAfter(url) - System.currentTimeMillis()
+            if (wait > 0) delay(wait)
+            if (closed) break
+            var opened = false
             val done = kotlinx.coroutines.CompletableDeferred<Unit>()
             val ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     synchronized(open) { open += url; heard[url] = System.currentTimeMillis(); _connected.value = open.size }
                     backoff = 2_000L
-                    webSocket.send(buildJsonArray { add(JsonPrimitive("REQ")); add(JsonPrimitive(SUB)); filters.forEach { add(it) } }.toString())
+                    opened = true
+                    webSocket.send(subscription())
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -174,11 +191,14 @@ class RelayPool(
             })
             synchronized(sockets) { sockets[url] = ws }
             done.await()
-            synchronized(open) { open -= url; heard -= url; _connected.value = open.size }
+            synchronized(open) { open -= url; heard -= url; authed -= url; challenges -= url; _connected.value = open.size }
             if (closed) break
             if (synchronized(open) { hurry.remove(url) }) continue
+            failed = if (opened) 0 else failed + 1
+            // A relay that keeps failing to answer (down, a 503) is tried far less often.
+            val cap = if (failed >= DOWN_AFTER) DOWN_MS else 60_000L
             val woken = kotlinx.coroutines.withTimeoutOrNull(backoff) { wakeups.first() } != null
-            backoff = if (woken) 2_000L else (backoff * 2).coerceAtMost(60_000L)
+            backoff = if (woken) 2_000L else (backoff * 2).coerceAtMost(cap)
         }
     }
 
@@ -190,16 +210,61 @@ class RelayPool(
                 val fresh = synchronized(seen) { seen.put(event.id, Unit) == null }
                 if (fresh) _events.tryEmit(event)
             }
-            "OK" -> if ((msg.getOrNull(2) as? JsonPrimitive)?.content == "false") Log.w(TAG, "$url refused: ${msg.getOrNull(3)}")
-            "NOTICE", "CLOSED" -> Log.w(TAG, "$url: $text")
+            "OK" -> {
+                val id = (msg.getOrNull(1) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                val reason = (msg.getOrNull(3) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                when ((msg.getOrNull(2) as? JsonPrimitive)?.content) {
+                    "true" -> RelayHealth.accepted(url)
+                    "false" -> refused(url, reason, resend = synchronized(recent) { recent[id] })
+                }
+            }
+            "AUTH" -> (msg.getOrNull(1) as? JsonPrimitive)?.contentOrNull?.let { synchronized(open) { challenges[url] = it } }
+            // The subscription itself turned away: what's said is read the same way.
+            "CLOSED" -> {
+                val reason = (msg.getOrNull(2) as? JsonPrimitive)?.contentOrNull.orEmpty()
+                if (reason.isBlank()) Log.w(TAG, "$url: $text") else refused(url, reason, resend = subscription())
+            }
+            "NOTICE" -> Log.w(TAG, "$url: $text")
         }
     }
 
-    /** Sends [event] to every connected relay; false if none is connected. */
+    private fun subscription() = buildJsonArray { add(JsonPrimitive("REQ")); add(JsonPrimitive(SUB)); filters.forEach { add(it) } }.toString()
+
+    /**
+     * [url] turned something away for [reason]: what it said decides what's done. A login it asks
+     * for is given and [resend] (the event or subscription refused) goes again; anything else is
+     * left to [RelayHealth], and a relay that won't have this device is let go of altogether.
+     */
+    private fun refused(url: String, reason: String, resend: String?) {
+        val why = Refusal.of(reason)
+        if (why == Refusal.Duplicate) return
+        if (why == Refusal.AuthRequired) {
+            val challenge = synchronized(open) { challenges[url]?.takeIf { authed.add(url) } }
+            val ws = synchronized(sockets) { sockets[url] }
+            if (challenge != null && ws != null) {
+                val auth = NostrEvent.signed(authKey, AUTH_KIND, listOf(listOf("relay", url), listOf("challenge", challenge)), "")
+                ws.send(buildJsonArray { add(JsonPrimitive("AUTH")); add(auth.toJson()) }.toString())
+                resend?.let(ws::send)
+                Log.i(TAG, "$url asked for a login: given, and sent again")
+                return
+            }
+        }
+        // A login already given (or none possible) and still refused: it doesn't want this device.
+        val mark = RelayHealth.refused(url, if (why == Refusal.AuthRequired) Refusal.Unwelcome else why, Refusal.retryAfter(reason)) ?: return
+        val next = if (mark.pauseMs > 0) "; tried again in ${mark.pauseMs / 1000} s" else ""
+        Log.w(TAG, "$url refused (${why.name}): \"$reason\"$next")
+        if (mark.disconnect) synchronized(sockets) { sockets[url] }?.close(1000, null)
+    }
+
+    /** Sends [event] to every connected relay that takes it; false if none is connected. */
     override fun publish(event: NostrEvent): Boolean {
         synchronized(seen) { seen[event.id] = Unit } // our own copy coming back isn't news
         val frame = buildJsonArray { add(JsonPrimitive("EVENT")); add(event.toJson()) }.toString()
-        val targets = synchronized(open) { open.toList() }.mapNotNull { synchronized(sockets) { sockets[it] } }
+        synchronized(recent) { recent[event.id] = frame }
+        val now = System.currentTimeMillis()
+        val targets = synchronized(open) { open.toList() }
+            .filter { RelayHealth.mayPublish(it, now) }
+            .mapNotNull { synchronized(sockets) { sockets[it] } }
         targets.forEach { it.send(frame) }
         return targets.isNotEmpty()
     }
@@ -234,5 +299,104 @@ class RelayPool(
         private const val TAG = "RelayPool"
         private const val PING_S = 8L
         private const val SUB = "room"
+        private const val AUTH_KIND = 22242
+        /** Failed connections in a row after which a relay counts as down, and its pause then. */
+        private const val DOWN_AFTER = 6
+        private const val DOWN_MS = 15 * 60_000L
     }
+}
+
+/**
+ * Why a relay turned an event or a subscription away, read from what it said: NIP-01's
+ * machine-readable prefixes ("rate-limited:", "blocked:", "auth-required:"...), and the ways
+ * relays say the same without them ("banned: too many rate-limit violations", "pubkey is not in
+ * our web of trust").
+ */
+enum class Refusal {
+    /** Already there: another copy got in first. Not a refusal at all. */
+    Duplicate,
+    /** Too much, too fast: send less often for a while. */
+    RateLimited,
+    /** This device (its address or key) is banned there for a while. */
+    Banned,
+    /** Wants a login (NIP-42) first. */
+    AuthRequired,
+    /** Won't take this device's events at all: a web of trust, a paid relay, proof of work, a kind it doesn't keep. */
+    Unwelcome,
+    /** Something about one event (too big, too old): the next ones are sent as usual. */
+    Invalid,
+    /** Anything else: a short pause. */
+    Other;
+
+    companion object {
+        fun of(reason: String): Refusal {
+            val r = reason.lowercase()
+            val prefix = r.substringBefore(':', "").trim()
+            fun has(vararg words: String) = words.any { it in r }
+            return when {
+                prefix == "duplicate" -> Duplicate
+                prefix == "auth-required" -> AuthRequired
+                prefix == "blocked" || prefix == "banned" || has("banned", "blocked", "blacklist") -> Banned
+                prefix == "rate-limited" || has("rate-limit", "rate limit", "ratelimit", "too many", "too fast", "slow down") -> RateLimited
+                prefix == "pow" || prefix == "restricted" || prefix == "mute" ||
+                    has("web of trust", "wot", "not allowed", "whitelist", "allowlist", "paid", "payment", "policy", "proof of work", "not accepted", "unauthorized") -> Unwelcome
+                has("auth") -> AuthRequired
+                prefix == "invalid" || has("too large", "too big", "too old", "in the future", "expired") -> Invalid
+                else -> Other
+            }
+        }
+
+        /** The wait a relay asked for ("try again in 30 seconds", "retry after 5 min"), in ms; null when it named none. */
+        fun retryAfter(reason: String): Long? {
+            val m = Regex("""(?:again in|after|wait)\s+(\d+)\s*(ms|s|sec|second|m|min|minute|h|hour)?""", RegexOption.IGNORE_CASE).find(reason) ?: return null
+            val n = m.groupValues[1].toLongOrNull() ?: return null
+            val unit = m.groupValues[2].lowercase()
+            return when {
+                unit == "ms" -> n
+                unit.startsWith("m") -> n * 60_000
+                unit.startsWith("h") -> n * 3_600_000
+                else -> n * 1_000
+            }.coerceIn(1_000, RelayHealth.MAX_MS)
+        }
+    }
+}
+
+/**
+ * What the relays have said about this device, kept for as long as the app runs and shared by
+ * every pool (Connect, Listen Together, pairing): one that banned it isn't reached again by the
+ * next pool to start. A relay that refuses again after its pause waits twice as long; one that
+ * takes an event is forgiven.
+ */
+object RelayHealth {
+    class Mark(val until: Long, val pauseMs: Long, val disconnect: Boolean, val why: Refusal)
+
+    private val marks = HashMap<String, Mark>()
+    const val MAX_MS = 6 * 3_600_000L
+
+    /** Whether an event may go to [url] now. */
+    @Synchronized fun mayPublish(url: String, now: Long = System.currentTimeMillis()): Boolean = marks[url]?.let { now >= it.until } ?: true
+
+    /** When [url] may be connected to again; 0 when it may now. */
+    @Synchronized fun connectAfter(url: String): Long = marks[url]?.takeIf { it.disconnect }?.until ?: 0
+
+    @Synchronized fun accepted(url: String) { marks.remove(url) }
+
+    /** Notes [why] from [url]; the new mark, or null when it's still within the last one (a refusal of events already on their way). */
+    @Synchronized fun refused(url: String, why: Refusal, askedMs: Long? = null, now: Long = System.currentTimeMillis()): Mark? {
+        if (why == Refusal.Duplicate) return null
+        val before = marks[url]
+        if (before != null && now < before.until) return null
+        val again = before?.takeIf { it.why == why }?.pauseMs
+        val (pause, disconnect) = when (why) {
+            Refusal.Invalid -> return Mark(0, 0, false, why)
+            Refusal.RateLimited -> (askedMs ?: again?.times(2) ?: 30_000L).coerceAtMost(10 * 60_000L) to false
+            Refusal.Banned -> (askedMs ?: again?.times(2) ?: 30 * 60_000L).coerceAtMost(MAX_MS) to true
+            Refusal.Unwelcome, Refusal.AuthRequired -> (again?.times(4) ?: 3_600_000L).coerceAtMost(MAX_MS) to true
+            else -> (askedMs ?: again?.times(2) ?: 60_000L).coerceAtMost(10 * 60_000L) to false
+        }
+        return Mark(now + pause, pause, disconnect, why).also { marks[url] = it }
+    }
+
+    /** For tests. */
+    @Synchronized fun reset() = marks.clear()
 }

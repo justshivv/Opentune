@@ -102,7 +102,10 @@ export const controllingOf = (v: ConnectView | null): Device | null =>
 export interface Timings {
   presenceMs: number;
   goneMs: number;
+  /** How often the state goes out while a song plays and another device is there to hear it. */
   stateMs: number;
+  /** How long a queue left out of the state ([kept]) goes before it's sent again whole. */
+  queueMs: number;
   commandMs: number;
   transferMs: number;
   tickMs: number;
@@ -151,7 +154,7 @@ interface Guess {
 }
 /** How often a device left in a former group is told again where the others went. */
 const FORWARD_MS = 60_000;
-const DEFAULT_TIMINGS: Timings = { presenceMs: 30_000, goneMs: 75_000, stateMs: 5_000, commandMs: 5_000, transferMs: 8_000, tickMs: 1_000 };
+const DEFAULT_TIMINGS: Timings = { presenceMs: 30_000, goneMs: 75_000, stateMs: 10_000, queueMs: 120_000, commandMs: 5_000, transferMs: 8_000, tickMs: 1_000 };
 
 /** What's meant here: wants, or moving for a player that can't say. */
 const wants = (s: Snapshot | null | undefined): boolean => !!(s?.wants ?? s?.playing);
@@ -199,6 +202,11 @@ export class ConnectSession {
   private mineAt = 0;
   private lastStateSent = 0;
   private lastPresenceSent = 0;
+  /** The queue the last state that carried one carried (its JSON), and when: the states after it can leave it out. */
+  private queueSent: string | null = null;
+  private queueSentAt = 0;
+  /** The devices that take a state without its queue (see the presence's [lite]). */
+  private readonly lite = new Set<string>();
   private ticker: ReturnType<typeof setInterval> | null = null;
   private sending: Promise<void> = Promise.resolve();
   private reading: Promise<void> = Promise.resolve();
@@ -587,6 +595,8 @@ export class ConnectSession {
     switch (msg.type) {
       case 'presence': {
         if (!this.newer(this.lastPresence, msg)) return this.touch(msg.from, now);
+        if (msg.lite) this.lite.add(msg.from);
+        else this.lite.delete(msg.from);
         const base: Device = known ?? { id: msg.from, name: msg.name, form: msg.form, lastSeen: now, state: null, receivedAt: 0, since: 0 };
         this.setDevice({ ...base, name: msg.name, form: msg.form, lastSeen: now });
         // A device just arrived: tell it about this one straight away, and learn its clock.
@@ -612,6 +622,7 @@ export class ConnectSession {
         }
         this.leftAt.set(msg.from, msg.seq);
         this.devices.delete(msg.from);
+        this.lite.delete(msg.from);
         this.offsets.delete(msg.from);
         this.pinged.delete(msg.from);
         this.refresh();
@@ -679,8 +690,10 @@ export class ConnectSession {
     }
   }
 
-  private onState(msg: StateMsg, known: Device | undefined, now: number): void {
-    if (!this.newer(this.lastState, msg)) return this.touch(msg.from, now);
+  private onState(heard: StateMsg, known: Device | undefined, now: number): void {
+    if (!this.newer(this.lastState, heard)) return this.touch(heard.from, now);
+    // A queue left out is the one it sent last.
+    const msg: StateMsg = heard.kept ? { ...heard, queue: known?.state?.queue ?? [], kept: undefined } : heard;
     let st = msg;
     // Something pressed here a moment ago: a report from before it landed doesn't undo it on screen.
     const g0 = this.guesses.get(msg.from);
@@ -817,13 +830,16 @@ export class ConnectSession {
     for (const [id, d] of this.devices) {
       if (now - d.lastSeen <= this.timings.goneMs) continue;
       this.devices.delete(id);
+      this.lite.delete(id);
       this.offsets.delete(id);
       this.pinged.delete(id);
       gone = true;
     }
     if (gone) this.refresh();
     if (now - this.lastPresenceSent >= this.timings.presenceMs) this.sayPresence();
-    if (this.mine?.playing && now - this.lastStateSent >= this.timings.stateMs) this.sayState();
+    // Only while another device is there to hear it: alone, the place in the song every few seconds
+    // went to the relays (and came back from each) for nobody. A device that comes is told at once.
+    if (this.mine?.playing && this.devices.size > 0 && now - this.lastStateSent >= this.timings.stateMs) this.sayState();
     // Each device's clock, measured again now and then; a few quick tries for one not yet measured
     // (a device too old to answer is left at the slow pace after those).
     for (const d of this.devices.values()) {
@@ -836,7 +852,7 @@ export class ConnectSession {
 
   private sayPresence(): void {
     this.lastPresenceSent = this.clock();
-    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId });
+    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, lite: true });
   }
 
   private sayState(force = false): void {
@@ -844,10 +860,23 @@ export class ConnectSession {
     if (!s) return;
     this.mine = s;
     if (!s.track && !s.private && !force) return;
-    this.lastStateSent = this.clock();
+    const now = this.clock();
+    this.lastStateSent = now;
+    const queue = s.queue.slice(0, MAX_QUEUE);
+    // The queue as sent last time, to devices that all take a state without it: left out. A hundred
+    // songs made each state tens of kilobytes. Sent whole again now and then, in case one of them
+    // missed it, and always when asked for ([force]: a device that just came).
+    const key = JSON.stringify(queue);
+    const kept = !force && key === this.queueSent && now - this.queueSentAt < this.timings.queueMs &&
+      this.devices.size > 0 && [...this.devices.keys()].every((id) => this.lite.has(id));
+    if (!kept) {
+      this.queueSent = key;
+      this.queueSentAt = now;
+    }
     this.send({
-      type: 'state', from: this.myId, seq: ++this.seq, at: this.clock(),
-      track: s.track, private: s.private, playing: s.playing, pos: Math.round(s.pos), queue: s.queue.slice(0, MAX_QUEUE),
+      type: 'state', from: this.myId, seq: ++this.seq, at: now,
+      track: s.track, private: s.private, playing: s.playing, pos: Math.round(s.pos), queue: kept ? [] : queue,
+      ...(kept ? { kept: true } : {}),
       volume: s.volume, shuffle: s.shuffle, repeat: s.repeat,
       ...(s.smart ? { smart: true } : {}),
       ...(s.canSmart ? { canSmart: true } : {}),

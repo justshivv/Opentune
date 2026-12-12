@@ -131,7 +131,10 @@ data class ConnectView(
 internal data class Timings(
     val presenceMs: Long = 30_000,
     val goneMs: Long = 75_000,
-    val stateMs: Long = 5_000,
+    /** How often the state goes out while a song plays and another device is there to hear it. */
+    val stateMs: Long = 10_000,
+    /** How long a queue left out of the state ([State.kept]) goes before it's sent again whole. */
+    val queueMs: Long = 120_000,
     // Long enough for a watch reached through its phone's Bluetooth, whose answers can take seconds.
     val commandMs: Long = 10_000,
     val transferMs: Long = 15_000,
@@ -224,6 +227,11 @@ internal class ConnectSession(
     private var mineAt = 0L
     private var lastStateSent = 0L
     private var lastPresenceSent = 0L
+    /** The queue the last state that carried one carried, and when: the states after it can leave it out. */
+    private var queueSent: List<CTrack>? = null
+    private var queueSentAt = 0L
+    /** The devices that take a state without its queue (see [Presence.lite]). */
+    private val lite = HashSet<String>()
 
     /** When this device took the music, for the next session here to carry on from. */
     val tookAt: Long get() = mineAt
@@ -324,10 +332,11 @@ internal class ConnectSession(
         scope.launch(Dispatchers.Default) {
             for ((m, g) in outbox) {
                 val start = System.nanoTime()
-                val event = NostrEvent.signed(key, KIND, listOf(listOf("t", g.tag)), ConnectMsg.fit(m, g))
+                val sealed = ConnectMsg.fit(m, g)
+                val event = NostrEvent.signed(key, KIND, listOf(listOf("t", g.tag)), sealed)
                 val signed = System.nanoTime()
                 if (!transport.publish(event)) Log.w(TAG, "no relay connected for ${m::class.simpleName}")
-                if (m !is Presence) timing("out ${m::class.simpleName} waited=${clock() - m.at}ms sign=${(signed - start) / 1_000_000}ms")
+                if (m !is Presence) timing("out ${m::class.simpleName}${if (m is State && m.kept) " (queue kept)" else ""} ${sealed.length} B waited=${clock() - m.at}ms sign=${(signed - start) / 1_000_000}ms")
             }
         }
         jobs += scope.launch {
@@ -605,6 +614,7 @@ internal class ConnectSession(
         when (msg) {
             is Presence -> {
                 if (!newer(lastPresence, msg)) return touch(msg.from, now)
+                if (msg.lite) lite += msg.from else lite -= msg.from
                 setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now))
                 // A device just arrived: tell it about this one straight away, and learn its clock.
                 if (known == null) { sayPresence(); sayState(force = true); ping(msg.from, now) }
@@ -620,6 +630,7 @@ internal class ConnectSession(
                 }
                 leftAt[msg.from] = msg.seq
                 devices.remove(msg.from)
+                lite.remove(msg.from)
                 offsets.remove(msg.from)
                 pinged.remove(msg.from)
                 refresh()
@@ -673,8 +684,10 @@ internal class ConnectSession(
         }
     }
 
-    private fun onState(msg: State, known: Device?, now: Long) {
-        if (!newer(lastState, msg)) return touch(msg.from, now)
+    private fun onState(heard: State, known: Device?, now: Long) {
+        if (!newer(lastState, heard)) return touch(heard.from, now)
+        // A queue left out is the one it sent last.
+        val msg = if (heard.kept) heard.copy(queue = known?.state?.queue.orEmpty(), kept = false) else heard
         var st: State = msg
         // Something pressed here a moment ago: a report from before it landed doesn't undo it on screen.
         guesses[msg.from]?.let { g0 ->
@@ -822,11 +835,14 @@ internal class ConnectSession(
         // and dropping the device playing made a watch's buttons play the watch's own song.
         val gone = if (view.value.relays == 0) emptyList() else devices.values.filter { now - it.lastSeen > timings.goneMs }.map { it.id }
         if (gone.isNotEmpty()) {
-            gone.forEach { devices.remove(it); offsets.remove(it); pinged.remove(it) }
+            gone.forEach { devices.remove(it); lite.remove(it); offsets.remove(it); pinged.remove(it) }
             refresh()
         }
         if (now - lastPresenceSent >= timings.presenceMs) sayPresence()
-        if (mine?.playing == true && now - lastStateSent >= timings.stateMs) sayState()
+        // Only while another device is there to hear it: alone, the place in the song every few
+        // seconds went to the relays (and came back from each) for nobody. A device that comes
+        // is told at once (see the Presence above).
+        if (mine?.playing == true && devices.isNotEmpty() && now - lastStateSent >= timings.stateMs) sayState()
         // Each device's clock, measured again now and then; a few quick tries for one not yet measured
         // (a device too old to answer is left at the slow pace after those).
         for (d in devices.values) {
@@ -838,15 +854,23 @@ internal class ConnectSession(
 
     private fun sayPresence() {
         lastPresenceSent = clock()
-        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId))
+        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, lite = true))
     }
 
     private fun sayState(force: Boolean = false) {
         val s = player.snapshot() ?: return
         mine = s
         if (s.track == null && !s.private && !force) return
-        lastStateSent = clock()
-        send(State(myId, ++seq, clock(), track = s.track, private = s.private, playing = s.playing, pos = s.pos, queue = s.queue.take(ConnectMsg.MAX_QUEUE), volume = s.volume, shuffle = s.shuffle, smart = s.smart, canSmart = s.canSmart, repeat = s.repeat, autoplay = s.autoplay, since = mineAt.takeIf { it > 0 }, quality = s.quality, wants = meant(s)))
+        val now = clock()
+        lastStateSent = now
+        val queue = s.queue.take(ConnectMsg.MAX_QUEUE)
+        // The queue as sent last time, to devices that all take a state without it: left out. A
+        // hundred songs made each state tens of kilobytes. Sent whole again now and then, in case
+        // one of them missed it, and always when asked for ([force]: a device that just came).
+        val kept = !force && queue == queueSent && now - queueSentAt < timings.queueMs &&
+            devices.isNotEmpty() && devices.keys.all { it in lite }
+        if (!kept) { queueSent = queue; queueSentAt = now }
+        send(State(myId, ++seq, now, track = s.track, private = s.private, playing = s.playing, pos = s.pos, queue = if (kept) emptyList() else queue, volume = s.volume, shuffle = s.shuffle, smart = s.smart, canSmart = s.canSmart, repeat = s.repeat, autoplay = s.autoplay, since = mineAt.takeIf { it > 0 }, quality = s.quality, wants = meant(s), kept = kept))
     }
 
     private fun send(m: ConnectMsg, to: ConnectGroup = group) {

@@ -18,7 +18,8 @@ interface Base {
 
 /** Everything a device says to the others; the same JSON as ConnectMsg.kt. */
 export type ConnectMsg =
-  | (Base & { type: 'presence'; name: string; form: string; active?: boolean })
+  // [lite]: takes a state that leaves its queue out ([kept]); devices too old to say need it in every one.
+  | (Base & { type: 'presence'; name: string; form: string; active?: boolean; lite?: boolean })
   | (Base & {
       type: 'state';
       track?: CTrack | null;
@@ -41,6 +42,8 @@ export type ConnectMsg =
       quality?: string | null;
       // Meant to play, stalled or not; [playing] is whether it moves. Missing from devices too old to say.
       wants?: boolean | null;
+      // The queue is left out: it's the one this device sent last. Only to devices that said they take it ([lite]).
+      kept?: boolean;
     })
   // [mode], for repeat: "off", "all" or "one"; for shuffle, "smart" for smart shuffle.
   // [index], for move: the place in Up Next the entry at [pos] goes to.

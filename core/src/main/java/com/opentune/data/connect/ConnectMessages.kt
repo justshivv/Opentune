@@ -43,7 +43,16 @@ sealed interface ConnectMsg {
 
     /** A device that is here, every 30 seconds and when something about it changes. */
     @Serializable @SerialName("presence")
-    data class Presence(override val from: String, override val seq: Long, override val at: Long, val name: String, val form: String, val active: Boolean = false) : ConnectMsg
+    data class Presence(
+        override val from: String,
+        override val seq: Long,
+        override val at: Long,
+        val name: String,
+        val form: String,
+        val active: Boolean = false,
+        /** Takes a [State] that leaves its queue out ([State.kept]); devices too old to say need it in every one. */
+        val lite: Boolean = false,
+    ) : ConnectMsg
 
     /** What the device playing is playing. [pos] is the position in ms at [at]; [queue] is what comes after [track]. */
     @Serializable @SerialName("state")
@@ -79,6 +88,12 @@ sealed interface ConnectMsg {
          * from devices too old to say: they're taken at [playing].
          */
         val wants: Boolean? = null,
+        /**
+         * The queue is left out: it's the one this device sent last. Sent only to devices that
+         * said they take it (see [Presence.lite]), so a song's every few seconds don't carry
+         * up to a hundred others each time.
+         */
+        val kept: Boolean = false,
     ) : ConnectMsg
 
     /** Asks device [to] to do [action]: play, pause, next, previous, seek, volume, shuffle, repeat, autoplay, playTrack, addToQueue, jump or remove. */
