@@ -4390,5 +4390,16 @@
 "This TV will be signed in to its YouTube Music account too.": "આ ટીવી તેના YouTube Music એકાઉન્ટમાં પણ સાઇન ઇન થશે.",
 "this phone": "આ ફોન",
 "Search songs…": "ગીતો શોધો…",
-"Type a song name and press Enter": "ગીતનું નામ લખો અને Enter દબાવો"
+"Type a song name and press Enter": "ગીતનું નામ લખો અને Enter દબાવો",
+"Which audio add-ons should your devices use?": "તમારા ઉપકરણો કયા ઑડિયો ઍડ-ઑન વાપરે?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "તમારા બીજા ઉપકરણો પર ઍડ-ઑન: {0}. આ ઉપકરણ પર: {1}. હવેથી, કોઈ એકમાં કરેલો ફેરફાર બાકીના સુધી પણ પહોંચશે.",
+"Use my other devices' add-ons": "મારા બીજા ઉપકરણોના ઍડ-ઑન વાપરો",
+"Use this device's add-ons everywhere": "આ ઉપકરણના ઍડ-ઑન બધે વાપરો",
+"Combine both": "બંનેને જોડો",
+"Sync audio add-ons": "ઑડિયો ઍડ-ઑન સિંક કરો",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "તમારા ઉપકરણો એ જ ઍડ-ઑન, એ જ ક્રમમાં અને એ જ રીતે ચાલુ કે બંધ રાખે છે. તેમના સરનામા, તેમાંની કી સહિત, રિલે સુધી પહોંચતા પહેલાં તમારા ઉપકરણોની કી વડે એન્ક્રિપ્ટ થાય છે.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "બંને મળીને 20 થી વધુ ઍડ-ઑન થઈ જશે, તેથી તેમને જોડી શકાશે નહીં.",
+"Added on {0}": "{0} પર ઉમેરાયું",
+"New audio add-on from {0}: {1}": "{0} તરફથી નવું ઑડિયો ઍડ-ઑન: {1}",
+"New audio add-on: {0}": "નવું ઑડિયો ઍડ-ઑન: {0}"
 }

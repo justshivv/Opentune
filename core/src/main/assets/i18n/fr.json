@@ -4459,5 +4459,16 @@
 "This TV will be signed in to its YouTube Music account too.": "Cette TV sera aussi connectée à son compte YouTube Music.",
 "this phone": "ce téléphone",
 "Search songs…": "Rechercher des titres…",
-"Type a song name and press Enter": "Tapez le nom d’un titre et appuyez sur Entrée"
+"Type a song name and press Enter": "Tapez le nom d’un titre et appuyez sur Entrée",
+"Which audio add-ons should your devices use?": "Quels modules audio vos appareils doivent-ils utiliser ?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Modules sur vos autres appareils : {0}. Sur celui-ci : {1}. Désormais, un changement sur l'un d'eux parvient aux autres.",
+"Use my other devices' add-ons": "Utiliser les modules de mes autres appareils",
+"Use this device's add-ons everywhere": "Utiliser les modules de cet appareil partout",
+"Combine both": "Combiner les deux",
+"Sync audio add-ons": "Synchroniser les modules audio",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Vos appareils gardent les mêmes modules, dans le même ordre, activés ou désactivés de la même façon. Leurs adresses, avec les clés qu'elles contiennent, sont chiffrées avec la clé de vos appareils avant d'atteindre les relais.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Ensemble, ils dépasseraient 20 modules : impossible de les combiner.",
+"Added on {0}": "Ajouté sur {0}",
+"New audio add-on from {0}: {1}": "Nouveau module audio depuis {0} : {1}",
+"New audio add-on: {0}": "Nouveau module audio : {0}"
 }

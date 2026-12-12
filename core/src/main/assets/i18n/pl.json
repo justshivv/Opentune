@@ -4436,5 +4436,16 @@
 "This TV will be signed in to its YouTube Music account too.": "Ten telewizor zaloguje się też na jego konto YouTube Music.",
 "this phone": "ten telefon",
 "Search songs…": "Szukaj utworów…",
-"Type a song name and press Enter": "Wpisz tytuł utworu i naciśnij Enter"
+"Type a song name and press Enter": "Wpisz tytuł utworu i naciśnij Enter",
+"Which audio add-ons should your devices use?": "Których dodatków audio mają używać Twoje urządzenia?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Dodatki na Twoich pozostałych urządzeniach: {0}. Na tym: {1}. Od teraz zmiana na jednym z nich dotrze do pozostałych.",
+"Use my other devices' add-ons": "Użyj dodatków z moich pozostałych urządzeń",
+"Use this device's add-ons everywhere": "Użyj dodatków z tego urządzenia wszędzie",
+"Combine both": "Połącz oba",
+"Sync audio add-ons": "Synchronizuj dodatki audio",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Twoje urządzenia mają te same dodatki, w tej samej kolejności, tak samo włączone i wyłączone. Ich adresy, wraz z kluczami w nich, są szyfrowane kluczem Twoich urządzeń, zanim trafią do przekaźników.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Razem byłoby ponad 20 dodatków, więc nie da się ich połączyć.",
+"Added on {0}": "Dodano na urządzeniu {0}",
+"New audio add-on from {0}: {1}": "Nowy dodatek audio z urządzenia {0}: {1}",
+"New audio add-on: {0}": "Nowy dodatek audio: {0}"
 }

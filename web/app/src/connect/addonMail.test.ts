@@ -1,0 +1,322 @@
+import { describe, expect, it } from 'vitest';
+import type { NostrEvent } from '@/together/nostr';
+import { fromBase64Url } from './group';
+import { AddonMail, apply, canCombine, clean, keptOf, MAX_OWN, merged, refOf, shareable, withKept, type AddonsBox, type KeptAddon, type SyncedAddon } from './addonMail';
+import { AddonsSync, baseOf, type AddonArrival, type AddonSyncQuestion, type AddonSyncStore, type AddonsTransportFactory, type SyncedAddonList } from './addonsSync';
+import vectors from './addonsVectors.json';
+
+const secret = () => fromBase64Url(vectors.secret);
+const own = (name: string, on = true): SyncedAddon => ({ url: `https://${name}.example/`, name, on });
+const admin = (id: string, on = true): SyncedAddon => ({ admin: id, on });
+
+describe('the add-on box, as the phone makes it', () => {
+  it('opens the shared vector, with the same author and tag as AddonMail.kt', async () => {
+    const mail = await AddonMail.of(secret());
+    expect(mail.author).toBe(vectors.author);
+    expect(mail.tag).toBe(vectors.tag);
+    const box = await mail.open(vectors.event as NostrEvent);
+    expect(box?.by).toBe('web000000001');
+    expect(box?.sources.map(refOf)).toEqual(['admin:lossless', 'url:https://mine.example/key/abc/']);
+    expect(box?.sources[0]?.on).toBe(false);
+  });
+
+  it('opens what the phone sealed', async () => {
+    const mail = await AddonMail.of(secret());
+    const box = await mail.open(vectors.phone as NostrEvent);
+    expect(box).toEqual({ v: 1, at: 7, by: 'phone0000001', sources: [{ url: 'https://mine.example/key/abc/', name: 'Mine', on: true }, { admin: 'lossless', on: true }] });
+  });
+
+  it('opens only in its group, and keeps the address sealed', async () => {
+    const mail = await AddonMail.of(secret());
+    const box: AddonsBox = { v: 1, at: 5, by: 'pc', sources: [admin('a'), own('mine', false)] };
+    const event = await mail.event(box, 100);
+    expect(await mail.open(event)).toEqual(box);
+    expect(event.content).not.toContain('mine.example');
+    expect(await (await AddonMail.of(new Uint8Array(32).fill(2))).open(event)).toBeNull();
+  });
+});
+
+describe('the rules, as on the phone', () => {
+  type Item = { ref: string | null; admin?: boolean; on: boolean };
+  const applied = (local: Item[], incoming: SyncedAddon[]) =>
+    apply(local, incoming, (i) => i.ref, (i) => !!i.admin, (i, on) => ({ ...i, on }), (s) => ({ ref: refOf(s), on: s.on }));
+
+  it('follows the order, switches and removals, keeping the rest where they were', () => {
+    const local: Item[] = [{ ref: 'admin:a', admin: true, on: true }, { ref: 'admin:b', admin: true, on: true }, { ref: 'url:https://x.example/', on: true }, { ref: 'url:https://gone.example/', on: true }, { ref: null, on: true }];
+    expect(applied(local, [own('new'), admin('c'), own('x', false), admin('a', false)])).toEqual([
+      { ref: 'url:https://new.example/', on: true },
+      { ref: 'url:https://x.example/', on: false },
+      { ref: null, on: true },
+      { ref: 'admin:a', admin: true, on: false },
+      { ref: 'admin:b', admin: true, on: true },
+    ]);
+  });
+
+  it('cleans a box and merges lists', () => {
+    const many = Array.from({ length: 30 }, (_, i) => own(`s${i}`));
+    expect(clean([...many, { on: true }, admin('bad id!'), { url: 'ftp://x/', on: true }, { url: 'https://192.168.1.5/', on: true }])).toEqual(many.slice(0, MAX_OWN));
+    expect(merged([own('a'), admin('p')], [own('b'), own('a', false), admin('q')])).toEqual([own('a'), admin('p'), own('b'), admin('q')]);
+    const n = (k: number, p: string) => Array.from({ length: k }, (_, i) => own(`${p}${i}`));
+    expect(canCombine(n(10, 'g'), n(10, 'm'))).toBe(true);
+    expect(canCombine(n(10, 'g'), n(11, 'm'))).toBe(false);
+  });
+
+  it('never shares an add-on on the person\'s own network', () => {
+    for (const url of ['http://127.0.0.1:8787/', 'https://localhost:8443/', 'https://192.168.1.20/', 'https://10.0.0.2/x/', 'https://172.20.1.1/',
+      'https://100.100.1.1/', 'https://169.254.1.1/', 'https://nas.local/', 'https://nas/', 'https://[::1]/', 'https://[fd00::1]/',
+      'https://box.lan/', 'https://box.home.arpa/', 'http://addon.example.com/', 'https://user:pw@addon.example.com/']) expect(shareable(url), url).toBe(false);
+    for (const url of ['https://addon.example.com/key/abc/', 'https://8.8.8.8/', 'https://172.32.0.1/']) expect(shareable(url), url).toBe(true);
+  });
+
+  it('says on what a device can\'t take, in place', () => {
+    const incoming = [own('a'), admin('new'), own('b'), own('c')];
+    const here = [own('a'), own('b')];
+    const kept = keptOf(incoming, here);
+    expect(kept).toEqual<KeptAddon[]>([{ after: 'url:https://a.example/', addon: admin('new') }, { after: 'url:https://b.example/', addon: own('c') }]);
+    expect(withKept(here, kept)).toEqual(incoming);
+  });
+
+  it('keeps an add-on by its base address', () => {
+    expect(baseOf('https://x.example/key/abc/manifest.json')).toBe('https://x.example/key/abc/');
+    expect(baseOf('https://x.example/key/abc')).toBe('https://x.example/key/abc/');
+  });
+});
+
+describe('between devices', () => {
+  type Link = { up: () => void; down: () => void };
+  /** One relay the devices share: it keeps the newest box and hands it to each new subscription. */
+  class Relay {
+    kept: NostrEvent | null = null;
+    said = 0;
+    /** The kept box reaches a new subscription this long after the relay said it was through. */
+    lateMs = 0;
+    /** Sends that are taken but never get anywhere (a dead socket). */
+    lose = 0;
+    private listeners = new Set<(e: NostrEvent) => void>();
+    links: Link[] = [];
+    factory: AddonsTransportFactory = (_filter, onEvent, onConnected, onCatchUp) => {
+      let open = false;
+      const up = () => {
+        open = true;
+        this.listeners.add(onEvent);
+        onConnected(1);
+        onCatchUp(1, 0);
+        const kept = this.kept;
+        if (this.lateMs === 0) {
+          if (kept) onEvent(kept);
+          onCatchUp(1, 1);
+        } else {
+          onCatchUp(1, 1);
+          setTimeout(() => { if (kept && open) onEvent(kept); }, this.lateMs);
+        }
+      };
+      const down = () => {
+        open = false;
+        this.listeners.delete(onEvent);
+        onConnected(0);
+        onCatchUp(0, 0);
+      };
+      this.links.push({ up, down });
+      return {
+        start: up,
+        publish: (event) => {
+          if (!open) return false;
+          if (this.lose > 0) { this.lose--; return true; }
+          this.said++;
+          if (!this.kept || event.created_at >= this.kept.created_at) this.kept = event;
+          for (const l of this.listeners) if (l !== onEvent) l(event);
+          return true;
+        },
+        close: () => { open = false; this.listeners.delete(onEvent); },
+      };
+    };
+  }
+
+  let now = 1_000_000;
+  const clock = () => now++;
+
+  class List implements SyncedAddonList {
+    private listeners = new Set<() => void>();
+    edited = 0;
+    refuse = new Set<string>();
+    constructor(public items: SyncedAddon[]) {}
+    shared = () => this.items;
+    editedAt = () => this.edited;
+    onChange(l: () => void) { this.listeners.add(l); return () => this.listeners.delete(l); }
+    set(items: SyncedAddon[]) { this.items = items; this.edited = clock(); for (const l of this.listeners) l(); }
+    take(incoming: SyncedAddon[]) {
+      this.items = apply(this.items, incoming, refOf, (s) => s.admin != null, (s, on) => ({ ...s, on }), (s) => (this.refuse.has(refOf(s)) ? null : s));
+    }
+  }
+
+  const store = (): AddonSyncStore => ({ at: 0, seenEdit: 0, settled: false, alone: false, kept: [] });
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const until = async (f: () => boolean) => { for (let i = 0; i < 250 && !f(); i++) await wait(10); expect(f()).toBe(true); };
+  const bare = (l: SyncedAddon[] | undefined) => l?.map(({ from: _from, ...s }) => s);
+  /** The same list, whatever order each entry's fields came in. */
+  const sameList = (a: SyncedAddon[] | undefined, b: SyncedAddon[]) =>
+    a != null && a.length === b.length && a.every((x, i) => refOf(x) === refOf(b[i]!) && x.on === b[i]!.on && x.name === b[i]!.name);
+  let opened: SyncedAddon[] | undefined;
+  /** What the relay keeps, opened (kept in [opened] for synchronous checks). */
+  let reader: AddonMail | null = null;
+  const keeps = async (relay: Relay) => {
+    reader ??= await AddonMail.of(secret());
+    opened = relay.kept ? (await reader.open(relay.kept))?.sources : undefined;
+    return bare(opened);
+  };
+  const untilKept = async (relay: Relay, want: SyncedAddon[]) => {
+    for (let i = 0; i < 250; i++) {
+      if (sameList(await keeps(relay), want)) return;
+      await wait(10);
+    }
+    expect(await keeps(relay)).toEqual(want);
+  };
+
+  type Dev = { sync: AddonsSync; asked: () => AddonSyncQuestion | null; arrived: AddonArrival[]; link: Link };
+  async function device(id: string, relay: Relay, list: List, s = store()): Promise<Dev> {
+    const mail = await AddonMail.of(secret());
+    let asked: AddonSyncQuestion | null = null;
+    const arrived: AddonArrival[] = [];
+    const sync = new AddonsSync(mail, id, {
+      list, store: s, onQuestion: (q) => { asked = q; }, onArrival: (a) => arrived.push(a), transport: relay.factory,
+      clock, myName: () => id.toUpperCase(), settleMs: 20, storedWaitMs: 200, graceMs: 10,
+    });
+    sync.start();
+    return { sync, asked: () => asked, arrived, link: relay.links[relay.links.length - 1]! };
+  }
+
+  it('a change on one device reaches the other, and isn\'t said back', async () => {
+    const relay = new Relay();
+    const phone = new List([admin('a'), own('x')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    const web = new List([admin('a')]);
+    const b = await device('web', relay, web);
+    await until(() => web.items.length === 2);
+    expect(b.arrived).toEqual([{ name: 'x', from: 'PHONE' }]);
+    phone.set([own('x', false), own('y'), admin('a')]);
+    await until(() => web.items.length === 3 && web.items[0]!.on === false);
+    const said = relay.said;
+    await wait(100);
+    expect(relay.said).toBe(said);
+    a.sync.stop(); b.sync.stop();
+  });
+
+  it('an old list coming back doesn\'t overwrite a newer one', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    const s = store();
+    const tv = new List([]);
+    const b = await device('tv', relay, tv, s);
+    await until(() => tv.items.length === 1);
+    b.sync.stop();
+    phone.set([own('x'), own('new')]);
+    await untilKept(relay, [own('x'), own('new')]);
+    const back = await device('tv', relay, tv, s);
+    await until(() => tv.items.length === 2);
+    await wait(100);
+    expect(await keeps(relay)).toEqual([own('x'), own('new')]);
+    a.sync.stop(); back.sync.stop();
+  });
+
+  it('a change made offline counts from when it was made', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    const tv = new List([]);
+    const b = await device('tv', relay, tv);
+    await until(() => tv.items.length === 1);
+    a.link.down();
+    phone.set([own('x'), own('phone-only')]);
+    await wait(50);
+    tv.set([own('x', false)]);
+    await untilKept(relay, [own('x', false)]);
+    a.link.up();
+    await until(() => sameList(phone.items, [own('x', false)]));
+    await wait(100);
+    expect(await keeps(relay)).toEqual([own('x', false)]);
+    a.sync.stop(); b.sync.stop();
+  });
+
+  it('says a change made offline once the relays are back, and again after a lost send', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    a.link.down();
+    phone.set([own('x'), own('y')]);
+    await wait(100);
+    a.link.up();
+    await untilKept(relay, [own('x'), own('y')]);
+    relay.lose = 1;
+    phone.set([own('y')]);
+    await wait(100);
+    expect(await keeps(relay)).toEqual([own('x'), own('y')]);
+    a.link.down();
+    a.link.up();
+    await untilKept(relay, [own('y')]);
+    a.sync.stop();
+  });
+
+  it('a group list coming late isn\'t overwritten', async () => {
+    const relay = new Relay();
+    const a = await device('phone', relay, new List([own('x'), admin('a')]));
+    await until(() => relay.kept != null);
+    a.sync.stop();
+    relay.lateMs = 150;
+    const tv = new List([admin('a')]);
+    const b = await device('tv', relay, tv);
+    await until(() => tv.items.length === 2);
+    await untilKept(relay, [own('x'), admin('a')]);
+    b.sync.stop();
+  });
+
+  it('asks first when both have their own add-ons, also when the group\'s list comes late', async () => {
+    const relay = new Relay();
+    const a = await device('phone', relay, new List([own('x')]));
+    await until(() => relay.kept != null);
+    a.sync.stop();
+    relay.lateMs = 150;
+    const web = new List([own('y')]);
+    const b = await device('web', relay, web);
+    await until(() => b.asked() != null);
+    expect(b.asked()).toEqual({ theirs: 1, mine: 1, canCombine: true });
+    await b.sync.answer('both');
+    expect(bare(web.items)).toEqual([own('x'), own('y')]);
+    await untilKept(relay, [own('x'), own('y')]);
+    b.sync.stop();
+  });
+
+  it('doesn\'t offer both together past twenty of the person\'s own', async () => {
+    const relay = new Relay();
+    const n = (k: number, p: string) => Array.from({ length: k }, (_, i) => own(`${p}${i}`));
+    const a = await device('phone', relay, new List(n(15, 'p')));
+    await until(() => relay.kept != null);
+    const web = new List(n(10, 'w'));
+    const b = await device('web', relay, web);
+    await until(() => b.asked() != null);
+    expect(b.asked()?.canCombine).toBe(false);
+    await b.sync.answer('both');
+    expect(web.items).toEqual(n(10, 'w'));
+    expect(b.asked()).not.toBeNull();
+    a.sync.stop(); b.sync.stop();
+  });
+
+  it('an add-on a device can\'t take isn\'t removed through it', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), admin('only-phone'), own('y')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    const web = new List([]);
+    web.refuse = new Set(['admin:only-phone']);
+    const b = await device('web', relay, web);
+    await until(() => web.items.length === 2);
+    web.set([own('x'), own('y', false)]);
+    await untilKept(relay, [own('x'), admin('only-phone'), own('y', false)]);
+    await until(() => sameList(phone.items, [own('x'), admin('only-phone'), own('y', false)]));
+    a.sync.stop(); b.sync.stop();
+  });
+});

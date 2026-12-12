@@ -4459,5 +4459,16 @@
 "This TV will be signed in to its YouTube Music account too.": "یہ ٹی وی اس کے YouTube Music اکاؤنٹ میں بھی سائن ان ہو جائے گا۔",
 "this phone": "یہ فون",
 "Search songs…": "گانے تلاش کریں…",
-"Type a song name and press Enter": "گانے کا نام لکھیں اور Enter دبائیں"
+"Type a song name and press Enter": "گانے کا نام لکھیں اور Enter دبائیں",
+"Which audio add-ons should your devices use?": "آپ کے آلات کون سے آڈیو ایڈ آنز استعمال کریں؟",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "آپ کے دوسرے آلات پر ایڈ آنز: {0}۔ اس آلے پر: {1}۔ اب سے، ان میں سے کسی ایک پر تبدیلی باقی تک بھی پہنچے گی۔",
+"Use my other devices' add-ons": "میرے دوسرے آلات کے ایڈ آنز استعمال کریں",
+"Use this device's add-ons everywhere": "اس آلے کے ایڈ آنز ہر جگہ استعمال کریں",
+"Combine both": "دونوں کو ملائیں",
+"Sync audio add-ons": "آڈیو ایڈ آنز ہم آہنگ کریں",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "آپ کے آلات ایک جیسے ایڈ آنز، ایک ہی ترتیب میں اور ایک جیسے آن اور آف رکھتے ہیں۔ ان کے پتے، ان میں موجود کلیدوں سمیت، ریلے تک پہنچنے سے پہلے آپ کے آلات کی کلید سے خفیہ کیے جاتے ہیں۔",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "ملا کر 20 سے زیادہ ایڈ آنز ہو جائیں گے، اس لیے انہیں ملایا نہیں جا سکتا۔",
+"Added on {0}": "{0} پر شامل کیا گیا",
+"New audio add-on from {0}: {1}": "{0} سے نیا آڈیو ایڈ آن: {1}",
+"New audio add-on: {0}": "نیا آڈیو ایڈ آن: {0}"
 }

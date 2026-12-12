@@ -4400,5 +4400,16 @@
 "This TV will be signed in to its YouTube Music account too.": "На цьому телевізорі також буде виконано вхід у його акаунт YouTube Music.",
 "this phone": "цей телефон",
 "Search songs…": "Пошук пісень…",
-"Type a song name and press Enter": "Введіть назву пісні й натисніть Enter"
+"Type a song name and press Enter": "Введіть назву пісні й натисніть Enter",
+"Which audio add-ons should your devices use?": "Які аудіодоповнення мають використовувати ваші пристрої?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Доповнення на інших ваших пристроях: {0}. На цьому: {1}. Відтепер зміна на одному з них дійде до інших.",
+"Use my other devices' add-ons": "Використати доповнення з інших пристроїв",
+"Use this device's add-ons everywhere": "Використати доповнення цього пристрою всюди",
+"Combine both": "Об'єднати обидва",
+"Sync audio add-ons": "Синхронізувати аудіодоповнення",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "На ваших пристроях будуть ті самі доповнення, у тому самому порядку, однаково ввімкнені й вимкнені. Їхні адреси разом із ключами в них шифруються ключем ваших пристроїв, перш ніж потрапити на ретранслятори.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Разом їх було б понад 20, тож об'єднати не вийде.",
+"Added on {0}": "Додано на пристрої {0}",
+"New audio add-on from {0}: {1}": "Нове аудіодоповнення з пристрою {0}: {1}",
+"New audio add-on: {0}": "Нове аудіодоповнення: {0}"
 }

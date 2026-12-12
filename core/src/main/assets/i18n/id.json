@@ -4459,5 +4459,16 @@
 "This TV will be signed in to its YouTube Music account too.": "TV ini juga akan masuk ke akun YouTube Music-nya.",
 "this phone": "ponsel ini",
 "Search songs…": "Cari lagu…",
-"Type a song name and press Enter": "Ketik judul lagu lalu tekan Enter"
+"Type a song name and press Enter": "Ketik judul lagu lalu tekan Enter",
+"Which audio add-ons should your devices use?": "Add-on audio mana yang harus digunakan perangkat Anda?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Add-on di perangkat Anda yang lain: {0}. Di perangkat ini: {1}. Mulai sekarang, perubahan di salah satunya akan sampai ke yang lain.",
+"Use my other devices' add-ons": "Gunakan add-on dari perangkat saya yang lain",
+"Use this device's add-ons everywhere": "Gunakan add-on perangkat ini di semua perangkat",
+"Combine both": "Gabungkan keduanya",
+"Sync audio add-ons": "Sinkronkan add-on audio",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Perangkat Anda menyimpan add-on yang sama, dalam urutan yang sama, dengan status aktif dan nonaktif yang sama. Alamatnya, termasuk kunci di dalamnya, dienkripsi dengan kunci perangkat Anda sebelum sampai ke relai.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Jika digabung, jumlahnya lebih dari 20 add-on, jadi tidak bisa digabungkan.",
+"Added on {0}": "Ditambahkan di {0}",
+"New audio add-on from {0}: {1}": "Add-on audio baru dari {0}: {1}",
+"New audio add-on: {0}": "Add-on audio baru: {0}"
 }

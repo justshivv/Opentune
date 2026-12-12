@@ -4459,5 +4459,16 @@
 "This TV will be signed in to its YouTube Music account too.": "このテレビはそのスマートフォンの YouTube Music アカウントにもログインします。",
 "this phone": "このスマートフォン",
 "Search songs…": "曲を検索…",
-"Type a song name and press Enter": "曲名を入力して Enter を押してください"
+"Type a song name and press Enter": "曲名を入力して Enter を押してください",
+"Which audio add-ons should your devices use?": "デバイスでどのオーディオ アドオンを使いますか？",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "ほかのデバイスのアドオン: {0}。このデバイス: {1}。今後は、どれかで変更するとほかのデバイスにも届きます。",
+"Use my other devices' add-ons": "ほかのデバイスのアドオンを使う",
+"Use this device's add-ons everywhere": "このデバイスのアドオンをすべてのデバイスで使う",
+"Combine both": "両方を合わせる",
+"Sync audio add-ons": "オーディオ アドオンを同期",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "すべてのデバイスで同じアドオンを、同じ順序、同じオン/オフで使います。アドレスとそこに含まれるキーは、リレーに届く前にデバイスの鍵で暗号化されます。",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "合わせると20個を超えるため、まとめられません。",
+"Added on {0}": "{0}で追加",
+"New audio add-on from {0}: {1}": "{0}から新しいオーディオアドオン: {1}",
+"New audio add-on: {0}": "新しいオーディオアドオン: {0}"
 }

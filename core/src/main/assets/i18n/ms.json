@@ -4390,5 +4390,16 @@
 "This TV will be signed in to its YouTube Music account too.": "TV ini juga akan didaftar masuk ke akaun YouTube Music telefon itu.",
 "this phone": "telefon ini",
 "Search songs…": "Cari lagu…",
-"Type a song name and press Enter": "Taip nama lagu dan tekan Enter"
+"Type a song name and press Enter": "Taip nama lagu dan tekan Enter",
+"Which audio add-ons should your devices use?": "Alat tambah audio mana yang patut digunakan oleh peranti anda?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Alat tambah pada peranti anda yang lain: {0}. Pada peranti ini: {1}. Mulai sekarang, perubahan pada salah satunya sampai kepada yang lain.",
+"Use my other devices' add-ons": "Gunakan alat tambah daripada peranti saya yang lain",
+"Use this device's add-ons everywhere": "Gunakan alat tambah peranti ini di semua peranti",
+"Combine both": "Gabungkan kedua-duanya",
+"Sync audio add-ons": "Segerakkan alat tambah audio",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "Peranti anda mengekalkan alat tambah yang sama, dalam susunan yang sama, dihidupkan dan dimatikan dengan cara yang sama. Alamatnya, termasuk kunci di dalamnya, disulitkan dengan kunci peranti anda sebelum sampai ke geganti.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Jika digabungkan, jumlahnya melebihi 20 alat tambah, jadi tidak boleh digabungkan.",
+"Added on {0}": "Ditambah pada {0}",
+"New audio add-on from {0}: {1}": "Alat tambah audio baharu daripada {0}: {1}",
+"New audio add-on: {0}": "Alat tambah audio baharu: {0}"
 }

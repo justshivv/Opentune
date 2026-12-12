@@ -1,0 +1,419 @@
+import { create } from 'zustand';
+import { endpoint, type Addon } from '@opentune/shared/addons';
+import { isRetiredSource } from '@/addons/catalog';
+import { useAddons } from '@/addons/client';
+import { toast } from '@/components/toastStore';
+import { readStored, writeStored } from '@/reco/storage';
+import { RelayPool, type NostrEvent } from '@/together/nostr';
+import { RELAYS } from '@/together/session';
+import { AddonMail, apply, canCombine, clean, keptOf, merged, same, shareable, withKept, type AddonsBox, type KeptAddon, type SyncedAddon } from './addonMail';
+
+/** A device's own add-on list, as AddonsSync reads and changes it. */
+export interface SyncedAddonList {
+  /** The list as it's shared, in order, without the add-ons on this device or its network. */
+  shared(): SyncedAddon[];
+  /** When the listener last changed the list here, by this clock; 0 for never. Kept across visits. */
+  editedAt(): number;
+  /** Calls [listener] when the listener changes the list here (not when it's taken); returns how to stop. */
+  onChange(listener: () => void): () => void;
+  /** Makes the list here what [incoming] says (see addonMail.ts apply). */
+  take(incoming: SyncedAddon[]): void;
+}
+
+/** What this browser remembers between visits about the list it shares (AddonSyncStore on the phone). */
+export interface AddonSyncStore {
+  /** When the list here was made: the listener's last change here, or the time of the group's list taken. */
+  at: number;
+  /** The editedAt already counted in [at]. */
+  seenEdit: number;
+  settled: boolean;
+  /** Settled without finding a group list: an older one turning up afterwards is asked about. */
+  alone: boolean;
+  /** The group's add-ons this browser can't take, said on as they are. */
+  kept: KeptAddon[];
+}
+
+export type AddonSyncChoice = 'theirs' | 'mine' | 'both';
+export interface AddonSyncQuestion { theirs: number; mine: number; canCombine: boolean }
+/** One of the person's own add-ons, new here from another device: [from] is where it was added. */
+export interface AddonArrival { name: string; from?: string }
+
+/** The lists to choose between, the first time this browser shares. */
+export const useAddonQuestion = create<{ question: AddonSyncQuestion | null }>(() => ({ question: null }));
+
+const KEYS = { at: 'addons-at', seenEdit: 'addons-seen-edit', settled: 'addons-settled', alone: 'addons-alone', kept: 'addons-kept' };
+/** Kept by earlier versions: the said list in plain text, tokens and all. Removed. */
+const OLD_KEYS = ['addons-taken-at', 'addons-said'];
+
+/** This browser's [AddonSyncStore], kept beside what the engine keeps. */
+export const storedSync: AddonSyncStore = {
+  get at() { return Number(readStored(KEYS.at)) || 0; },
+  set at(v) { writeStored(KEYS.at, v); },
+  get seenEdit() { return Number(readStored(KEYS.seenEdit)) || 0; },
+  set seenEdit(v) { writeStored(KEYS.seenEdit, v); },
+  get settled() { return readStored(KEYS.settled) === true; },
+  set settled(v) { writeStored(KEYS.settled, v); },
+  get alone() { return readStored(KEYS.alone) === true; },
+  set alone(v) { writeStored(KEYS.alone, v); },
+  get kept() { const v = readStored(KEYS.kept); return Array.isArray(v) ? (v as KeptAddon[]) : []; },
+  set kept(v) { writeStored(KEYS.kept, v); },
+};
+
+/** Removes what earlier versions kept, the said list among it. */
+export function dropOldAddonSync(): void {
+  for (const key of OLD_KEYS) {
+    try {
+      localStorage.removeItem(`opentune:reco:${key}`);
+    } catch {
+      /* Nothing kept to remove. */
+    }
+  }
+}
+
+/** Forgets the list last said here: turned on again, or in another group, the lists are compared anew. */
+export function forgetAddonSync(): void {
+  dropOldAddonSync();
+  storedSync.at = 0;
+  storedSync.seenEdit = 0;
+  storedSync.settled = false;
+  storedSync.alone = false;
+  storedSync.kept = [];
+}
+
+/** An add-on's base address, as the phone keeps it: without manifest.json, with a trailing slash. */
+export function baseOf(url: string): string {
+  const u = new URL(url);
+  u.hash = '';
+  u.pathname = u.pathname.replace(/\/manifest\.json\/?$/i, '').replace(/\/+$/, '') + '/';
+  return u.href;
+}
+
+/** What an add-on is to the other devices; null for one never shared (on this device or its network). */
+const addonRef = (a: Addon): string | null => {
+  if (a.admin) return a.id;
+  try {
+    const base = baseOf(a.url);
+    return shareable(base) ? `url:${base}` : null;
+  } catch {
+    return null;
+  }
+};
+
+export function sharedOf(list: Addon[]): SyncedAddon[] {
+  return list.flatMap((a): SyncedAddon[] => {
+    if (a.admin) return [{ admin: a.id.replace(/^admin:/, ''), on: a.enabled }];
+    const ref = addonRef(a);
+    if (!ref) return [];
+    return [{ url: ref.slice(4), name: a.name, on: a.enabled, ...(a.from ? { from: a.from } : {}) }];
+  });
+}
+
+/** The web player's add-on list (useAddons) as the devices share it. */
+export const webAddonList: SyncedAddonList = {
+  shared: () => sharedOf(useAddons.getState().sources),
+  editedAt: () => useAddons.getState().editedAt,
+  onChange(listener) {
+    return useAddons.subscribe((now, before) => {
+      if (now.editedAt !== before.editedAt) listener();
+    });
+  },
+  take(incoming) {
+    const { sources, update } = useAddons.getState();
+    const next = apply(sources, incoming, addonRef, (a) => !!a.admin, (a, on) => ({ ...a, enabled: on }), (s) => {
+      try {
+        const url = endpoint(s.url!, 'manifest.json');
+        if (isRetiredSource(url)) return null;
+        return { id: crypto.randomUUID(), name: s.name?.slice(0, 120) || new URL(url).hostname, url, enabled: s.on, ...(s.from ? { from: s.from.slice(0, 60) } : {}) };
+      } catch {
+        // An address a page can't reach: kept aside and said on as it is.
+        return null;
+      }
+    });
+    if (JSON.stringify(next) !== JSON.stringify(sources)) update(next);
+  },
+};
+
+export interface AddonsTransport {
+  start(): void;
+  publish(event: NostrEvent): boolean;
+  close(): void;
+}
+
+export type AddonsTransportFactory = (
+  filter: Record<string, unknown>,
+  onEvent: (e: NostrEvent) => void,
+  onConnected: (n: number) => void,
+  onCatchUp: (open: number, done: number) => void,
+) => AddonsTransport;
+
+const relays: AddonsTransportFactory = (filter, onEvent, onConnected, onCatchUp) => new RelayPool(RELAYS, filter, onEvent, onConnected, onCatchUp);
+
+export interface AddonsSyncOptions {
+  list?: SyncedAddonList;
+  store?: AddonSyncStore;
+  onQuestion?: (q: AddonSyncQuestion | null) => void;
+  /** Told when one of the person's own add-ons comes here from another device. */
+  onArrival?: (a: AddonArrival) => void;
+  transport?: AddonsTransportFactory;
+  clock?: () => number;
+  /** This browser's name, shown on the add-ons added here where they arrive. */
+  myName?: () => string;
+  settleMs?: number;
+  /** How long to wait for relays that haven't said what they keep while others have. */
+  storedWaitMs?: number;
+  graceMs?: number;
+}
+
+const arrivalToast = (a: AddonArrival) => toast(a.from ? `New audio add-on from ${a.from}: ${a.name}` : `New audio add-on: ${a.name}`);
+
+/**
+ * The add-on list shared between the person's devices while Connect runs, as AddonsSync.kt on
+ * the phone: the newest list is the one, timed by when it was changed, not when it was sent.
+ * A change here is said a moment later; a newer one from another device is taken. Nothing is
+ * said before the relays have told what they keep, after every reconnect. The first time, two
+ * different lists wait for the person's pick.
+ */
+export class AddonsSync {
+  private pool: AddonsTransport | null = null;
+  private ready = false;
+  private latest: AddonsBox | null = null;
+  private latestCreated = 0;
+  private offChange: (() => void) | null = null;
+  private settleTimer: ReturnType<typeof setTimeout> | null = null;
+  private waitTimer: ReturnType<typeof setTimeout> | null = null;
+  private stopped = false;
+  private asked: AddonSyncQuestion | null = null;
+  /** The group's list the question is about. */
+  private askedAbout: AddonsBox | null = null;
+  /** One step at a time: boxes open asynchronously. */
+  private queue: Promise<void> = Promise.resolve();
+  private readonly list: SyncedAddonList;
+  private readonly store: AddonSyncStore;
+  private readonly onQuestion: (q: AddonSyncQuestion | null) => void;
+  private readonly onArrival: (a: AddonArrival) => void;
+  private readonly transport: AddonsTransportFactory;
+  private readonly clock: () => number;
+  private readonly myName: () => string;
+  private readonly settleMs: number;
+  private readonly storedWaitMs: number;
+  private readonly graceMs: number;
+
+  constructor(
+    private readonly mail: AddonMail,
+    private readonly myId: string,
+    o: AddonsSyncOptions = {},
+  ) {
+    this.list = o.list ?? webAddonList;
+    this.store = o.store ?? storedSync;
+    this.onQuestion = o.onQuestion ?? ((question) => useAddonQuestion.setState({ question }));
+    this.onArrival = o.onArrival ?? arrivalToast;
+    this.transport = o.transport ?? relays;
+    this.clock = o.clock ?? Date.now;
+    this.myName = o.myName ?? (() => '');
+    this.settleMs = o.settleMs ?? 2_000;
+    this.storedWaitMs = o.storedWaitMs ?? 8_000;
+    this.graceMs = o.graceMs ?? 500;
+  }
+
+  start(): void {
+    this.pool = this.transport(
+      this.mail.filter(),
+      (e) => this.step(() => this.onEvent(e)),
+      () => {},
+      (open, done) => this.onCatchUp(open, done),
+    );
+    this.pool.start();
+    this.offChange = this.list.onChange(() => {
+      if (this.settleTimer) clearTimeout(this.settleTimer);
+      this.settleTimer = setTimeout(() => this.step(async () => { if (this.ready && this.store.settled) await this.reconcile(false); }), this.settleMs);
+    });
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.offChange?.();
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    if (this.waitTimer) clearTimeout(this.waitTimer);
+    this.pool?.close();
+    this.pool = null;
+    this.ask(null);
+  }
+
+  /** The person's pick when asked. */
+  answer(choice: AddonSyncChoice): Promise<void> {
+    return this.step(async () => {
+      const box = this.askedAbout ?? this.latest;
+      const asked = this.asked;
+      if (!box || !asked) return;
+      if (choice === 'both' && !asked.canCombine) return;
+      this.settle();
+      if (choice === 'theirs') {
+        this.take(box);
+        // Not what the relays keep now (this browser's own, said before the group's turned up): said as the newest.
+        if (this.latest !== box) {
+          this.store.at = this.after(box);
+          await this.say();
+        }
+      } else if (choice === 'mine') {
+        this.store.at = this.after(box);
+        await this.say();
+      } else await this.combine(box);
+    });
+  }
+
+  private ask(q: AddonSyncQuestion | null, about: AddonsBox | null = null): void {
+    this.asked = q;
+    this.askedAbout = about;
+    this.onQuestion(q);
+  }
+
+  private step(f: () => Promise<void> | void): Promise<void> {
+    this.queue = this.queue.then(async () => { if (!this.stopped) await f(); }).catch(() => undefined);
+    return this.queue;
+  }
+
+  /** Ready once every open relay has said what it keeps; one that never does isn't waited for for ever. */
+  private onCatchUp(open: number, done: number): void {
+    if (this.waitTimer) clearTimeout(this.waitTimer);
+    this.waitTimer = null;
+    if (open === 0) {
+      this.ready = false;
+      return;
+    }
+    if (done === 0) return;
+    this.waitTimer = setTimeout(() => this.step(async () => {
+      if (!this.ready) {
+        this.ready = true;
+        await this.becameReady();
+      } else {
+        // Back after a reconnect: said again if this browser has the newest, in case it never got there.
+        await this.reconcile(true);
+      }
+    }), done >= open ? this.graceMs : this.storedWaitMs);
+  }
+
+  private async onEvent(event: NostrEvent): Promise<void> {
+    const box = await this.mail.open(event);
+    if (!box) return;
+    this.latestCreated = Math.max(this.latestCreated, event.created_at);
+    if (!this.latest || box.at > this.latest.at || (box.at === this.latest.at && box.by > this.latest.by)) this.latest = box;
+    if (!this.ready) return;
+    if (!this.store.settled) await this.firstTime(this.latest);
+    else if (box.by !== this.myId && this.store.alone && box.at < this.store.at) {
+      // The group's list came after this browser settled without it: the person picks.
+      this.store.settled = false;
+      this.store.alone = false;
+      await this.firstTime(box);
+    } else await this.reconcile(false);
+  }
+
+  private async becameReady(): Promise<void> {
+    const box = this.latest;
+    if (this.store.settled) return this.reconcile(true);
+    if (box) return this.firstTime(box);
+    // Nothing kept: this browser's list is the group's. One with nothing to share waits for one that has.
+    this.settle();
+    this.store.alone = true;
+    if (this.mine().length) {
+      this.store.at = Math.max(this.store.at, this.clock());
+      await this.say();
+    }
+  }
+
+  /** This browser's list and the group's newest made one: whichever was changed last. */
+  private async reconcile(again: boolean): Promise<void> {
+    this.noteEdits();
+    const box = this.latest;
+    if (!box) {
+      if (this.store.at > 0) await this.say(); // The relays forgot it.
+    } else if (box.at > this.store.at) this.take(box);
+    else if (box.at < this.store.at) await this.say();
+    else if (box.by === this.myId && again) await this.say();
+    if (box && box.by !== this.myId) this.store.alone = false;
+  }
+
+  /** The listener's change made here since last counted: this browser's list is from then. */
+  private noteEdits(): void {
+    const edited = this.list.editedAt();
+    if (edited <= this.store.seenEdit) return;
+    this.store.seenEdit = edited;
+    // Not before the list it changed, whatever the clocks say.
+    this.store.at = Math.max(edited, this.store.at + 1);
+  }
+
+  private async firstTime(box: AddonsBox): Promise<void> {
+    const mine = this.mine();
+    const theirs = clean(box.sources);
+    if (same(theirs, mine)) {
+      this.settle();
+      this.store.at = Math.max(box.at, this.latest?.at ?? 0);
+    } else if (!mine.some((s) => s.url != null) || !theirs.some((s) => s.url != null)) {
+      // Only one side has add-ons of the person's own: nothing to choose, both are kept.
+      this.settle();
+      await this.combine(box);
+    } else {
+      this.ask({ theirs: theirs.length, mine: mine.length, canCombine: canCombine(theirs, mine) }, box);
+    }
+  }
+
+  private settle(): void {
+    this.store.settled = true;
+    this.store.alone = false;
+    this.store.seenEdit = this.list.editedAt();
+    this.ask(null);
+  }
+
+  private take(box: AddonsBox): void {
+    this.adopt(clean(box.sources));
+    this.store.at = box.at;
+  }
+
+  private async combine(box: AddonsBox): Promise<void> {
+    const theirs = clean(box.sources);
+    this.adopt(merged(theirs, this.mine()));
+    if (same(this.mine(), theirs) && this.latest === box) this.store.at = box.at;
+    else {
+      // More than the group's list, or not what the relays keep now: said as the newest.
+      this.store.at = this.after(box);
+      await this.say();
+    }
+  }
+
+  /** A time after [box] and anything newer seen, whatever this clock says. */
+  private after(box: AddonsBox): number {
+    return Math.max(this.clock(), box.at + 1, (this.latest?.at ?? 0) + 1, this.store.at + 1);
+  }
+
+  /** Makes the list here [incoming], keeping aside what can't be taken and telling what's new. */
+  private adopt(incoming: SyncedAddon[]): void {
+    const before = new Set(this.list.shared().flatMap((s) => (s.url ? [s.url] : [])));
+    this.list.take(incoming);
+    const here = this.list.shared();
+    this.store.kept = keptOf(incoming, here);
+    for (const s of here) {
+      if (!s.url || before.has(s.url)) continue;
+      let name = s.name || s.url;
+      if (!s.name) try { name = new URL(s.url).hostname; } catch { /* The address itself. */ }
+      this.onArrival({ name, ...(s.from ? { from: s.from } : {}) });
+    }
+  }
+
+  /** The list this browser says: its own (the ones added here named as from here) and what it kept aside. */
+  private mine(): SyncedAddon[] {
+    const name = this.myName().slice(0, 60);
+    const here = this.list.shared().map((s) => (s.url != null && !s.from && name ? { ...s, from: name } : s));
+    return withKept(here, this.store.kept);
+  }
+
+  private async say(): Promise<void> {
+    const pool = this.pool;
+    if (!pool) return;
+    const sources = this.mine();
+    const box: AddonsBox = { v: 1, at: this.store.at, by: this.myId, sources };
+    const created = Math.max(Math.floor(this.clock() / 1000), this.latestCreated + 1);
+    // Not sent (no relay open): said once they're back and through what they keep.
+    if (!pool.publish(await this.mail.event(box, created))) return;
+    this.latest = box;
+    this.latestCreated = created;
+  }
+}

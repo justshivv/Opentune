@@ -9,6 +9,8 @@ import { askHost } from './hostAccess';
 import { needsVerification, verificationHeaders } from './verification';
 const KEY = 'opentune:audio-addons';
 const SAAVN_KEY = 'opentune:jiosaavn';
+const EDITED_KEY = 'opentune:audio-addons-edited';
+function readEdited(): number { try { return Number(localStorage.getItem(EDITED_KEY)) || 0; } catch { return 0; } }
 /** Twenty of the listener's own and twenty published ones at most. */
 function read(): Addon[] { try { const v = JSON.parse(localStorage.getItem(KEY) ?? '[]'); return Array.isArray(v) ? v.filter(x => typeof x?.url === 'string' && typeof x?.name === 'string').slice(0, 40) : []; } catch { return []; } }
 /** The saved list without the retired Monochrome sources, written back once when one was there. */
@@ -20,6 +22,10 @@ function readSources(): Addon[] {
 function readSaavn(): boolean { try { return localStorage.getItem(SAAVN_KEY) !== 'false'; } catch { return true; } }
 export const useAddons = create<{
   sources: Addon[]; update: (sources: Addon[]) => void; status: string; checkingVideoId: string | null;
+  /** A change the listener made (add, remove, switch, move), timed for the person's other devices. */
+  edit: (sources: Addon[]) => void;
+  /** When the listener last changed the list, by this clock; kept across visits. */
+  editedAt: number;
   /** JioSaavn's 320 kbps AAC, played while (or when no) FLAC is found. On by default, as on Android. */
   jioSaavn: boolean; setJioSaavn: (on: boolean) => void;
   /** Sources whose host the extension hasn't been allowed to reach yet, by id. */
@@ -27,6 +33,12 @@ export const useAddons = create<{
 }>(set => ({
   sources: readSources(), status: '', checkingVideoId: null, locked: [],
   update: sources => { try { localStorage.setItem(KEY, JSON.stringify(sources)); } catch { /* Kept for this session. */ } set({ sources }); },
+  editedAt: readEdited(),
+  edit: sources => {
+    const editedAt = Date.now();
+    try { localStorage.setItem(KEY, JSON.stringify(sources)); localStorage.setItem(EDITED_KEY, String(editedAt)); } catch { /* Kept for this session. */ }
+    set({ sources, editedAt });
+  },
   jioSaavn: readSaavn(),
   setJioSaavn: jioSaavn => { try { localStorage.setItem(SAAVN_KEY, String(jioSaavn)); } catch { /* Kept for this session. */ } set({ jioSaavn }); },
 }));
@@ -125,10 +137,10 @@ export async function addSource(raw: string): Promise<void> {
   const url = endpoint(raw, 'manifest.json');
   if (isRetiredSource(url)) throw new Error('NepTune no longer offers this source');
   const manifest = manifestOf(await fetchJson(url));
-  const { sources, update } = useAddons.getState();
+  const { sources, edit } = useAddons.getState();
   if (sources.filter(s => !s.admin).length >= 20) throw new Error('Up to 20 sources can be added');
   if (sources.some(x => x.url === url)) throw new Error('This source is already added');
-  update([...sources, { id: crypto.randomUUID(), name: manifest.name, url, enabled: true }]);
+  edit([...sources, { id: crypto.randomUUID(), name: manifest.name, url, enabled: true }]);
 }
 export async function allowSource(raw: string): Promise<void> {
   const bridge = getBridge(); if (!bridge) throw new Error('Install the NepTune extension first');

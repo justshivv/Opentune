@@ -1,6 +1,12 @@
 package com.opentune.desktop
 
+import com.opentune.data.connect.AddonMail
+import com.opentune.data.connect.AddonSyncChoice
+import com.opentune.data.connect.AddonSyncQuestion
+import com.opentune.data.connect.AddonSyncStore
+import com.opentune.data.connect.AddonsSync
 import com.opentune.data.connect.CTrack
+import com.opentune.data.connect.SyncedAddonList
 import com.opentune.data.connect.ConnectGroup
 import com.opentune.data.connect.ConnectPlayer
 import com.opentune.data.connect.ConnectSession
@@ -21,7 +27,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
@@ -49,6 +58,7 @@ internal object DesktopConnect {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_DEVICE_ID = "device_id"
     private const val KEY_NAME = "name"
+    private const val KEY_SYNC_ADDONS = "sync_addons"
 
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefs by lazy { appContext.getSharedPreferences(PREFS_NAME, 0) }
@@ -76,6 +86,14 @@ internal object DesktopConnect {
     /** What the other devices call this computer. */
     val name: StateFlow<String> = _name.asStateFlow()
 
+    private val _syncAddons = MutableStateFlow(false)
+    /** The person's devices share their audio add-on list (see AddonMail). Off unless turned on. */
+    val syncAddons: StateFlow<Boolean> = _syncAddons.asStateFlow()
+
+    private val _addonQuestion = MutableStateFlow<AddonSyncQuestion?>(null)
+    /** Set when this computer starts sharing its add-ons and its list isn't the group's: which to keep. */
+    val addonQuestion: StateFlow<AddonSyncQuestion?> = _addonQuestion.asStateFlow()
+
     /** A Connect group opened via an `opentune://connect/#…` link, awaiting user confirmation. */
     private val _pendingLink = MutableStateFlow<ConnectGroup?>(null)
     val pendingLink: StateFlow<ConnectGroup?> = _pendingLink.asStateFlow()
@@ -93,6 +111,8 @@ internal object DesktopConnect {
     private var starting: Job? = null
     private var viewJob: Job? = null
     private var watchJob: Job? = null
+    private var addonsSync: AddonsSync? = null
+    private var addonQuestionJob: Job? = null
 
     fun start() {
         myId = prefs.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
@@ -102,6 +122,7 @@ internal object DesktopConnect {
         val savedName = prefs.getString(KEY_NAME, null)?.takeIf { it.isNotBlank() }
         myName = savedName ?: "Desktop"
         _enabled.value = prefs.getBoolean(KEY_ENABLED, true)
+        _syncAddons.value = prefs.getBoolean(KEY_SYNC_ADDONS, false)
         _group.value = ConnectGroup.parse(SecretVault.read(secretFile))
 
         mainScope.launch {
@@ -152,6 +173,25 @@ internal object DesktopConnect {
         }
     }
 
+    fun setSyncAddons(on: Boolean) {
+        mainScope.launch {
+            if (_syncAddons.value == on) return@launch
+            _syncAddons.value = on
+            // Turned on again, the lists are compared again: the group's may have changed meanwhile.
+            prefs.edit().putBoolean(KEY_SYNC_ADDONS, on).apply()
+            if (on) DesktopAddonSyncStore.forget()
+            if (_enabled.value && _group.value != null) startSessionOnMain()
+        }
+    }
+
+    /** The person's pick when [addonQuestion] asked. */
+    fun answerAddons(choice: AddonSyncChoice) {
+        mainScope.launch {
+            _addonQuestion.value = null
+            addonsSync?.answer(choice)
+        }
+    }
+
     /** Creates a new Connect group on this computer so phones can pair via link. */
     fun createGroup(): ConnectGroup {
         val next = ConnectGroup.generate()
@@ -192,6 +232,7 @@ internal object DesktopConnect {
             val former = (listOfNotNull(prev?.encoded) + formerSecrets()).filter { it != next.encoded }.distinct().take(MAX_FORMER)
             SecretVault.write(formerFile, former.joinToString(",").ifEmpty { null })
             SecretVault.write(secretFile, next.encoded)
+            if (prev != next) DesktopAddonSyncStore.forget()
             _group.value = next
             _enabled.value = true
             prefs.edit().putBoolean(KEY_ENABLED, true).apply()
@@ -250,10 +291,15 @@ internal object DesktopConnect {
         val nameAtStart = myName
         val carried = took
         viewJob = mainScope.launch { stateFlow.collect { _view.value = it } }
+        val sharingAddons = _syncAddons.value
         starting = mainScope.launch {
             // Key generation runs off the main thread; the session itself runs on mainScope (Dispatchers.Main).
+            var addonMail: AddonMail? = null
+            var relays: RelayPool? = null
             val made = withContext(Dispatchers.Default) {
-                val pool = RelayPool(Together.RELAYS, listOf(filter))
+                addonMail = if (sharingAddons) AddonMail(g.secret) else null
+                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, addonMail?.filter()))
+                relays = pool
                 ConnectSession(
                     group = g,
                     myId = myId,
@@ -271,6 +317,22 @@ internal object DesktopConnect {
             }
             session = made
             made.start()
+            val mail = addonMail
+            val pool = relays
+            if (mail != null && pool != null) {
+                addonsSync = AddonsSync(mail, myId, pool, DesktopAddonList, DesktopAddonSyncStore, mainScope, myName = { myName }).also { sync ->
+                    sync.start()
+                    addonQuestionJob = mainScope.launch {
+                        // One of the person's own add-ons came here from another device: said, so one nobody here added is noticed.
+                        launch {
+                            sync.arrivals.collect { a ->
+                                notice(if (a.from != null) Tr.f("New audio add-on from {0}: {1}", a.from, a.name) else Tr.f("New audio add-on: {0}", a.name))
+                            }
+                        }
+                        sync.question.collect { _addonQuestion.value = it }
+                    }
+                }
+            }
             if (myName != nameAtStart) made.rename(myName)
             watchJob = mainScope.launch {
                 merge(
@@ -295,10 +357,50 @@ internal object DesktopConnect {
         starting?.cancel(); starting = null
         watchJob?.cancel(); watchJob = null
         viewJob?.cancel(); viewJob = null
+        addonsSync?.stop(); addonsSync = null
+        addonQuestionJob?.cancel(); addonQuestionJob = null
+        _addonQuestion.value = null
         session?.let { took = it.tookAt }
         session?.stop(next)
         session = null
         _view.value = null
+    }
+}
+
+/** [Addons]' list as the devices share it. */
+private object DesktopAddonList : SyncedAddonList {
+    override fun shared() = Addons.shared()
+    override val editedAt: Long get() = Addons.editedAt
+    override val changes: Flow<Unit> = Addons.edits
+    override suspend fun take(incoming: List<com.opentune.data.connect.SyncedAddon>) = Addons.take(incoming)
+}
+
+/** What this computer remembers about the add-on list it shares, beside Connect's own settings. */
+private object DesktopAddonSyncStore : AddonSyncStore {
+    private val prefs by lazy { appContext.getSharedPreferences("connect_desktop", 0) }
+    private val KEPT = kotlinx.serialization.builtins.ListSerializer(com.opentune.data.connect.KeptAddon.serializer())
+    override var at: Long
+        get() = prefs.getLong("addons_at", 0L)
+        set(value) { prefs.edit().putLong("addons_at", value).apply() }
+    override var seenEdit: Long
+        get() = prefs.getLong("addons_seen_edit", 0L)
+        set(value) { prefs.edit().putLong("addons_seen_edit", value).apply() }
+    override var settled: Boolean
+        get() = prefs.getBoolean("addons_settled", false)
+        set(value) { prefs.edit().putBoolean("addons_settled", value).apply() }
+    override var alone: Boolean
+        get() = prefs.getBoolean("addons_alone", false)
+        set(value) { prefs.edit().putBoolean("addons_alone", value).apply() }
+    override var kept: List<com.opentune.data.connect.KeptAddon>
+        get() = prefs.getString("addons_kept", null)?.let { text ->
+            runCatching { com.opentune.data.connect.AddonMail.json.decodeFromString(KEPT, text) }.getOrNull()
+        }.orEmpty()
+        set(value) { prefs.edit().putString("addons_kept", com.opentune.data.connect.AddonMail.json.encodeToString(KEPT, value)).apply() }
+
+    fun forget() {
+        prefs.edit().apply {
+            listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_kept").forEach { remove(it) }
+        }.apply()
     }
 }
 

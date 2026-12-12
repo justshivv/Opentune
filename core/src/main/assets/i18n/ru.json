@@ -4459,5 +4459,16 @@
 "This TV will be signed in to its YouTube Music account too.": "На этом телевизоре также будет выполнен вход в его аккаунт YouTube Music.",
 "this phone": "этот телефон",
 "Search songs…": "Поиск песен…",
-"Type a song name and press Enter": "Введите название песни и нажмите Enter"
+"Type a song name and press Enter": "Введите название песни и нажмите Enter",
+"Which audio add-ons should your devices use?": "Какие аудиодополнения должны использовать ваши устройства?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "Дополнения на других ваших устройствах: {0}. На этом: {1}. Теперь изменение на одном из них дойдёт до остальных.",
+"Use my other devices' add-ons": "Использовать дополнения с других устройств",
+"Use this device's add-ons everywhere": "Использовать дополнения этого устройства везде",
+"Combine both": "Объединить оба",
+"Sync audio add-ons": "Синхронизировать аудиодополнения",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "На ваших устройствах будут одни и те же дополнения, в том же порядке, одинаково включённые и выключенные. Их адреса вместе с ключами в них шифруются ключом ваших устройств до того, как попадут на ретрансляторы.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "Вместе их будет больше 20, поэтому объединить нельзя.",
+"Added on {0}": "Добавлено на устройстве {0}",
+"New audio add-on from {0}: {1}": "Новое аудиодополнение с устройства {0}: {1}",
+"New audio add-on: {0}": "Новое аудиодополнение: {0}"
 }

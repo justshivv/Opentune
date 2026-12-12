@@ -1,0 +1,381 @@
+package com.opentune.data.connect
+
+import com.opentune.data.together.NostrEvent
+import com.opentune.data.together.CatchUp
+import com.opentune.data.together.RoomTransport
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AddonSyncTest {
+    private val secret = ByteArray(32) { 1 }
+
+    private fun own(name: String, on: Boolean = true) = SyncedAddon(url = "https://$name.example/", name = name, on = on)
+    private fun admin(id: String, on: Boolean = true) = SyncedAddon(admin = id, on = on)
+
+    // ---- The box ---------------------------------------------------------------------------
+
+    @Test fun aBoxOpensOnlyInItsGroup() {
+        val mail = AddonMail(secret)
+        val box = AddonsBox(at = 5, by = "phone", sources = listOf(admin("lossless"), own("mine", on = false)))
+        val event = mail.event(box, 100)
+        assertEquals(box, mail.open(event))
+        assertNull(AddonMail(ByteArray(32) { 2 }).open(event))
+        // The address with its token is only ever in the sealed part.
+        assertFalse(event.content.contains("mine.example"))
+        assertNull(mail.open(event.copy(tags = listOf(listOf("d", "other")))))
+    }
+
+    @Test fun opensWhatTheWebPlayerSealed() {
+        val vectors = Json.parseToJsonElement(javaClass.getResource("/connect/addonsVectors.json")!!.readText()).jsonObject
+        val mail = AddonMail(secret)
+        assertEquals(vectors["author"]!!.jsonPrimitive.content, mail.author)
+        assertEquals(vectors["tag"]!!.jsonPrimitive.content, mail.tag)
+        val box = mail.open(NostrEvent.parse(vectors["event"]!!.jsonObject)!!)!!
+        assertEquals("web000000001", box.by)
+        assertEquals(listOf("admin:lossless", "url:https://mine.example/key/abc/"), box.sources.map { it.ref })
+        assertFalse(box.sources[0].on)
+        assertEquals("Mine", box.sources[1].name)
+    }
+
+    // ---- The rules -------------------------------------------------------------------------
+
+    private data class Item(val ref: String?, val admin: Boolean = false, val on: Boolean = true)
+
+    private fun applied(local: List<Item>, incoming: List<SyncedAddon>) = AddonSyncRules.apply(
+        local, incoming, { it.ref }, { it.admin }, { i, on -> i.copy(on = on) }, { s -> Item(s.ref, on = s.on) },
+    )
+
+    @Test fun takingAListFollowsItsOrderSwitchesAndRemovals() {
+        val local = listOf(Item("admin:a", admin = true), Item("url:https://x.example/"), Item("url:https://gone.example/"), Item(null))
+        val out = applied(local, listOf(own("new"), own("x", on = false), admin("a", on = false)))
+        // The one on this device stays after the add-on it followed here.
+        assertEquals(
+            listOf(Item("url:https://new.example/"), Item("url:https://x.example/", on = false), Item(null), Item("admin:a", admin = true, on = false)),
+            out,
+        )
+    }
+
+    @Test fun addOnsNotSharedKeepTheirPlace() {
+        val local = listOf(Item(null), Item("url:https://x.example/"), Item("admin:b", admin = true), Item("url:https://y.example/"))
+        // "b" isn't published on the other device: it stays between x and y, the local one first.
+        val out = applied(local, listOf(own("x"), own("y")))
+        assertEquals(listOf(Item(null), Item("url:https://x.example/"), Item("admin:b", admin = true), Item("url:https://y.example/")), out)
+    }
+
+    @Test fun publishedAddOnsKeepToTheCatalog() {
+        val local = listOf(Item("admin:a", admin = true), Item("admin:b", admin = true))
+        // "c" isn't published here yet: not made. "b" isn't named: kept where it was.
+        val out = applied(local, listOf(admin("c"), admin("a", on = false)))
+        assertEquals(listOf(Item("admin:a", admin = true, on = false), Item("admin:b", admin = true)), out)
+    }
+
+    @Test fun aBoxIsCleanedBeforeItIsTaken() {
+        val many = (1..30).map { own("s$it") }
+        val odd = listOf(SyncedAddon(), SyncedAddon(admin = "bad id!"), SyncedAddon(url = "ftp://x/"), SyncedAddon(url = "https://192.168.1.5/"), own("s1"))
+        val clean = AddonSyncRules.clean(many + odd)
+        assertEquals(AddonSyncRules.MAX_OWN, clean.size)
+        assertEquals(many.take(AddonSyncRules.MAX_OWN), clean)
+    }
+
+    @Test fun addOnsOnThePersonsOwnNetworkAreNeverShared() {
+        listOf(
+            "http://127.0.0.1:8787/", "https://localhost:8443/", "https://192.168.1.20/", "https://10.0.0.2/x/", "https://172.20.1.1/",
+            "https://100.100.1.1/", "https://169.254.1.1/", "https://nas.local/", "https://nas/", "https://[::1]/", "https://[fd00::1]/",
+            "https://box.lan/", "https://box.home.arpa/", "http://addon.example.com/", "https://user:pw@addon.example.com/",
+        ).forEach { assertFalse(it, AddonSyncRules.shareable(it)) }
+        listOf("https://addon.example.com/key/abc/", "https://8.8.8.8/", "https://172.32.0.1/").forEach { assertTrue(it, AddonSyncRules.shareable(it)) }
+    }
+
+    @Test fun mergingKeepsTheGroupsListFirst() {
+        val merged = AddonSyncRules.merged(listOf(own("a"), admin("p")), listOf(own("b"), own("a", on = false), admin("q")))
+        assertEquals(listOf(own("a"), admin("p"), own("b"), admin("q")), merged)
+        assertTrue(AddonSyncRules.canCombine((1..10).map { own("g$it") }, (1..10).map { own("m$it") }))
+        assertFalse(AddonSyncRules.canCombine((1..10).map { own("g$it") }, (1..11).map { own("m$it") }))
+    }
+
+    @Test fun whatADeviceCantTakeIsSaidOnInPlace() {
+        val incoming = listOf(own("a"), admin("new"), own("b"), own("c"))
+        val here = listOf(own("a"), own("b"))
+        val kept = AddonSyncRules.keptOf(incoming, here)
+        assertEquals(listOf(KeptAddon("url:https://a.example/", admin("new")), KeptAddon("url:https://b.example/", own("c"))), kept)
+        assertEquals(incoming, AddonSyncRules.withKept(here, kept))
+    }
+
+    // ---- Between devices -------------------------------------------------------------------
+
+    /** One relay the devices share: it keeps the newest box and hands it to every new subscription. */
+    private class Relay {
+        var kept: NostrEvent? = null
+        var said = 0
+        /** The kept box reaches a new subscription this long after the relay said it was through (a slow relay). */
+        var lateMs = 0L
+        /** Sends that are taken but never get anywhere (a dead socket). */
+        var lose = 0
+        private val live = MutableSharedFlow<NostrEvent>(extraBufferCapacity = 64)
+
+        inner class Link : RoomTransport {
+            private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            override val events = MutableSharedFlow<NostrEvent>(replay = 8, extraBufferCapacity = 64)
+            override val connected = MutableStateFlow(0)
+            override val catchUp = MutableStateFlow(CatchUp())
+            init {
+                scope.launch { live.collect { if (connected.value > 0) events.emit(it) } }
+                up()
+            }
+            fun up() {
+                val k = kept
+                connected.value = 1
+                catchUp.value = CatchUp(1, 0)
+                if (lateMs == 0L) {
+                    k?.let { events.tryEmit(it) }
+                    catchUp.value = CatchUp(1, 1)
+                } else {
+                    catchUp.value = CatchUp(1, 1)
+                    scope.launch { delay(lateMs); k?.let { events.emit(it) } }
+                }
+            }
+            fun down() { connected.value = 0; catchUp.value = CatchUp() }
+            override fun start() {}
+            override fun publish(event: NostrEvent): Boolean {
+                if (connected.value == 0) return false
+                if (lose > 0) { lose--; return true }
+                said++
+                if (kept.let { it == null || event.createdAt >= it.createdAt }) kept = event
+                live.tryEmit(event)
+                return true
+            }
+            override fun close() { scope.cancel() }
+        }
+    }
+
+    private class FakeList(start: List<SyncedAddon>, private val clock: () -> Long) : SyncedAddonList {
+        val items = MutableStateFlow(start)
+        /** Add-ons this device can't take (one published here later, say). */
+        var refuse = emptySet<String>()
+        override var editedAt = 0L
+        override fun shared() = items.value
+        override val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+        fun edit(to: List<SyncedAddon>) { items.value = to; editedAt = clock(); changes.tryEmit(Unit) }
+        override suspend fun take(incoming: List<SyncedAddon>) {
+            items.value = AddonSyncRules.apply(items.value, incoming, { it.ref }, { it.admin != null }, { s, on -> s.copy(on = on) }, { it.takeIf { s -> s.ref !in refuse } })
+        }
+    }
+
+    private class Store : AddonSyncStore {
+        override var at = 0L
+        override var seenEdit = 0L
+        override var settled = false
+        override var alone = false
+        override var kept = emptyList<KeptAddon>()
+    }
+
+    private inner class Device(val id: String, relay: Relay, start: List<SyncedAddon>, val store: Store = Store(), list: FakeList? = null) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val list = list ?: FakeList(start, ::tick)
+        val link = relay.Link()
+        val arrived = mutableListOf<AddonArrival>()
+        val sync = AddonsSync(AddonMail(secret), id, link, this.list, store, scope, ::tick, myName = { id.uppercase() }, settleMs = 50, storedWaitMs = 300, graceMs = 50)
+        init {
+            scope.launch { sync.arrivals.collect { synchronized(arrived) { arrived += it } } }
+            sync.start()
+        }
+        fun stop() { sync.stop(); link.close(); scope.cancel() }
+    }
+
+    private var now = 1_000_000L
+    @Synchronized private fun tick(): Long = now++
+
+    private fun waitFor(what: () -> Boolean) = runBlocking {
+        repeat(250) { if (what()) return@runBlocking; delay(20) }
+        assertTrue("timed out", what())
+    }
+
+    private fun Relay.list(): List<SyncedAddon>? = kept?.let { AddonMail(secret).open(it)?.sources }
+
+    /** A list without where its add-ons were added, to compare. */
+    private fun List<SyncedAddon>.bare() = map { it.copy(from = null) }
+
+    @Test fun aChangeOnOneDeviceReachesTheOther() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(admin("a"), own("x")))
+        waitFor { relay.kept != null && phone.store.settled }
+        // A fresh device with only the published add-ons takes the list without asking.
+        val tv = Device("tv", relay, listOf(admin("a")))
+        waitFor { tv.list.items.value.bare() == listOf(admin("a"), own("x")) }
+        assertNull(tv.sync.question.value)
+        // It's told where the new one was added.
+        waitFor { tv.arrived == listOf(AddonArrival("x", "PHONE")) }
+
+        phone.list.edit(listOf(own("x", on = false), own("y"), admin("a")))
+        waitFor { tv.list.items.value.bare() == listOf(own("x", on = false), own("y"), admin("a")) }
+        // Taken, it isn't said back.
+        val said = relay.said
+        runBlocking { delay(300) }
+        assertEquals(said, relay.said)
+        phone.stop(); tv.stop()
+    }
+
+    @Test fun anOldListComingBackDoesntOverwriteANewerOne() {
+        val relay = Relay()
+        val tvStore = Store()
+        val phone = Device("phone", relay, listOf(own("x")))
+        waitFor { relay.kept != null }
+        val tv = Device("tv", relay, listOf(), tvStore)
+        waitFor { tv.list.items.value.bare() == listOf(own("x")) }
+        val tvList = tv.list
+        tv.stop()
+        // Changed on the phone while the TV was off.
+        phone.list.edit(listOf(own("x"), own("new")))
+        waitFor { relay.list()?.bare() == listOf(own("x"), own("new")) }
+        // The TV comes back with its unchanged old list: it takes the new one, and says nothing of its own.
+        val back = Device("tv", relay, listOf(), tvStore, tvList)
+        waitFor { back.list.items.value.bare() == listOf(own("x"), own("new")) }
+        runBlocking { delay(300) }
+        assertEquals(listOf(own("x"), own("new")), relay.list()?.bare())
+        assertEquals(listOf(own("x"), own("new")), phone.list.items.value.bare())
+        phone.stop(); back.stop()
+    }
+
+    @Test fun aChangeMadeOfflineCountsFromWhenItWasMade() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x")))
+        waitFor { relay.kept != null }
+        val tv = Device("tv", relay, listOf())
+        waitFor { tv.list.items.value.bare() == listOf(own("x")) }
+        // The phone loses its relays and is changed; then the TV is changed, later.
+        phone.link.down()
+        phone.list.edit(listOf(own("x"), own("phone-only")))
+        runBlocking { delay(100) }
+        tv.list.edit(listOf(own("x", on = false)))
+        waitFor { relay.list()?.bare() == listOf(own("x", on = false)) }
+        // Back, the phone's older change gives way to the TV's.
+        phone.link.up()
+        waitFor { phone.list.items.value.bare() == listOf(own("x", on = false)) }
+        runBlocking { delay(300) }
+        assertEquals(listOf(own("x", on = false)), relay.list()?.bare())
+        phone.stop(); tv.stop()
+    }
+
+    @Test fun aChangeMadeOfflineIsSaidOnceTheRelaysAreBack() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x")))
+        waitFor { relay.kept != null }
+        phone.link.down()
+        phone.list.edit(listOf(own("x"), own("y")))
+        runBlocking { delay(200) }
+        phone.link.up()
+        waitFor { relay.list()?.bare() == listOf(own("x"), own("y")) }
+        phone.stop()
+    }
+
+    @Test fun aListLostInADeadSocketIsSentAgainAfterAReconnect() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x")))
+        waitFor { relay.kept != null }
+        relay.lose = 1
+        phone.list.edit(listOf(own("x"), own("y")))
+        runBlocking { delay(300) }
+        assertEquals(listOf(own("x")), relay.list()?.bare())
+        phone.link.down()
+        runBlocking { delay(100) }
+        phone.link.up()
+        waitFor { relay.list()?.bare() == listOf(own("x"), own("y")) }
+        phone.stop()
+    }
+
+    @Test fun aGroupListComingLateIsntOverwritten() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), admin("a")))
+        waitFor { relay.kept != null }
+        phone.stop()
+        // A fresh TV, published add-ons only, on a relay slow with the kept list: it says its own
+        // first, then the phone's turns up. The phone's add-on isn't lost.
+        relay.lateMs = 400
+        val tv = Device("tv", relay, listOf(admin("a")))
+        waitFor { tv.list.items.value.bare() == listOf(own("x"), admin("a")) }
+        waitFor { relay.list()?.bare() == listOf(own("x"), admin("a")) }
+        tv.stop()
+    }
+
+    @Test fun aGroupListComingLateIsAskedAboutWhenBothHaveTheirOwn() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x")))
+        waitFor { relay.kept != null }
+        phone.stop()
+        relay.lateMs = 400
+        val pc = Device("pc", relay, listOf(own("y")))
+        waitFor { pc.sync.question.value != null }
+        assertEquals(AddonSyncQuestion(theirs = 1, mine = 1), pc.sync.question.value)
+        pc.sync.answer(AddonSyncChoice.BOTH)
+        waitFor { relay.list()?.bare() == listOf(own("x"), own("y")) }
+        pc.stop()
+    }
+
+    @Test fun twoDifferentListsAskFirst() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x")))
+        waitFor { relay.kept != null }
+        val pc = Device("pc", relay, listOf(own("y")))
+        waitFor { pc.sync.question.value != null }
+        assertEquals(AddonSyncQuestion(theirs = 1, mine = 1), pc.sync.question.value)
+        // Nothing taken or said while asking.
+        runBlocking { delay(200) }
+        assertEquals(listOf(own("y")), pc.list.items.value)
+
+        pc.sync.answer(AddonSyncChoice.BOTH)
+        waitFor { phone.list.items.value.bare() == listOf(own("x"), own("y")) }
+        assertEquals(listOf(own("x"), own("y")), pc.list.items.value.bare())
+        phone.stop(); pc.stop()
+    }
+
+    @Test fun bothTogetherIsntOfferedPastTwentyOwn() {
+        val relay = Relay()
+        val phone = Device("phone", relay, (1..15).map { own("p$it") })
+        waitFor { relay.kept != null }
+        val pc = Device("pc", relay, (1..10).map { own("c$it") })
+        waitFor { pc.sync.question.value != null }
+        assertFalse(pc.sync.question.value!!.canCombine)
+        // Asked for anyway, nothing happens: none of the PC's add-ons is lost.
+        pc.sync.answer(AddonSyncChoice.BOTH)
+        runBlocking { delay(200) }
+        assertEquals((1..10).map { own("c$it") }, pc.list.items.value)
+        assertNotNull(pc.sync.question.value)
+        pc.sync.answer(AddonSyncChoice.MINE)
+        waitFor { phone.list.items.value.bare() == (1..10).map { own("c$it") } }
+        phone.stop(); pc.stop()
+    }
+
+    @Test fun anAddOnADeviceCantTakeIsntRemovedThroughIt() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), admin("only-phone"), own("y")))
+        waitFor { relay.kept != null }
+        val web = Device("web", relay, listOf(), list = FakeList(listOf(), ::tick).apply { refuse = setOf("admin:only-phone") })
+        waitFor { web.list.items.value.bare() == listOf(own("x"), own("y")) }
+        // A change on the web player says the list on with the add-on it couldn't take, in place.
+        web.list.edit(listOf(own("x"), own("y", on = false)))
+        waitFor { relay.list()?.bare() == listOf(own("x"), admin("only-phone"), own("y", on = false)) }
+        waitFor { phone.list.items.value.bare() == listOf(own("x"), admin("only-phone"), own("y", on = false)) }
+        phone.stop(); web.stop()
+    }
+}

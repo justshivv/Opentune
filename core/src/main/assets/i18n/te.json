@@ -4459,5 +4459,16 @@
 "This TV will be signed in to its YouTube Music account too.": "ఈ టీవీ దాని YouTube Music ఖాతాకు కూడా సైన్ ఇన్ అవుతుంది.",
 "this phone": "ఈ ఫోన్",
 "Search songs…": "పాటలను వెతకండి…",
-"Type a song name and press Enter": "పాట పేరు టైప్ చేసి Enter నొక్కండి"
+"Type a song name and press Enter": "పాట పేరు టైప్ చేసి Enter నొక్కండి",
+"Which audio add-ons should your devices use?": "మీ పరికరాలు ఏ ఆడియో యాడ్-ఆన్‌లను ఉపయోగించాలి?",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "మీ ఇతర పరికరాల్లోని యాడ్-ఆన్‌లు: {0}. ఈ పరికరంలో: {1}. ఇకపై, వీటిలో ఒకదానిలో చేసిన మార్పు మిగతావాటికీ చేరుతుంది.",
+"Use my other devices' add-ons": "నా ఇతర పరికరాల యాడ్-ఆన్‌లను ఉపయోగించు",
+"Use this device's add-ons everywhere": "ఈ పరికరం యాడ్-ఆన్‌లను అన్నిచోట్లా ఉపయోగించు",
+"Combine both": "రెండింటినీ కలుపు",
+"Sync audio add-ons": "ఆడియో యాడ్-ఆన్‌లను సింక్ చేయి",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "మీ పరికరాలు అవే యాడ్-ఆన్‌లను, అదే క్రమంలో, అదే విధంగా ఆన్ లేదా ఆఫ్‌లో ఉంచుతాయి. వాటి చిరునామాలు, వాటిలోని కీలతో సహా, రిలేలను చేరే ముందు మీ పరికరాల కీతో ఎన్‌క్రిప్ట్ అవుతాయి.",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "కలిపితే 20 కంటే ఎక్కువ యాడ్-ఆన్‌లు అవుతాయి, కాబట్టి కలపలేం.",
+"Added on {0}": "{0}లో జోడించబడింది",
+"New audio add-on from {0}: {1}": "{0} నుండి కొత్త ఆడియో యాడ్-ఆన్: {1}",
+"New audio add-on: {0}": "కొత్త ఆడియో యాడ్-ఆన్: {0}"
 }

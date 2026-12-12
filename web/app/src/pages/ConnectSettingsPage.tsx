@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { renderSVG } from 'uqr';
 import { PageHeader } from '@/components/PageHeader';
-import { disconnectAll, ensureGroup, joinGroup, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
+import { disconnectAll, ensureGroup, joinGroup, setAccountSync, setDeviceName, setEnabled, setSyncAddons, setSyncPlays, transferTo, answerAddons, useConnect } from '@/connect/connect';
+import { useAddonQuestion } from '@/connect/addonsSync';
 import { DeviceIcon, doing } from '@/connect/parts';
 import { deviceForm } from '@/connect/deviceName';
 import { isDesktop } from '@/desktop/desktop';
@@ -28,6 +29,7 @@ const deviceTile = 'grid size-10 place-items-center rounded-[10px] bg-quaternary
  */
 export default function ConnectSettingsPage() {
   const saved = useConnect((s) => s.saved);
+  const addonQuestion = useAddonQuestion((s) => s.question);
   const link = useConnect((s) => s.link);
   const view = useConnect((s) => s.view);
   const [params] = useSearchParams();
@@ -127,7 +129,27 @@ export default function ConnectSettingsPage() {
             checked={saved.syncPlays}
             onChange={setSyncPlays}
           />
+          <Toggle
+            label="Sync audio add-ons"
+            detail="Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays."
+            checked={saved.syncAddons}
+            onChange={setSyncAddons}
+          />
         </section>
+        {addonQuestion && (
+          <section className={`${settingsUi.group} mt-3 p-4`}>
+            <p className="type-body-emphasized text-primary">Which audio add-ons should your devices use?</p>
+            <p className="mt-1 type-callout text-secondary">
+              {`Add-ons on your other devices: ${addonQuestion.theirs}. On this one: ${addonQuestion.mine}. From now on, a change on one of them reaches the others.`}
+              {addonQuestion.canCombine ? '' : " Together they'd be more than 20 add-ons, so they can't be combined."}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {addonQuestion.canCombine && <button className={primary} onClick={() => answerAddons('both')}>Combine both</button>}
+              <button className={secondary} onClick={() => answerAddons('theirs')}>Use my other devices' add-ons</button>
+              <button className={secondary} onClick={() => answerAddons('mine')}>Use this device's add-ons everywhere</button>
+            </div>
+          </section>
+        )}
 
         <h3 className={settingsUi.sectionHeader}>Here now</h3>
         {view ? (

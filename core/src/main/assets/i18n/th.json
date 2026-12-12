@@ -4390,5 +4390,16 @@
 "This TV will be signed in to its YouTube Music account too.": "ทีวีนี้จะลงชื่อเข้าใช้บัญชี YouTube Music ของโทรศัพท์นั้นด้วย",
 "this phone": "โทรศัพท์นี้",
 "Search songs…": "ค้นหาเพลง…",
-"Type a song name and press Enter": "พิมพ์ชื่อเพลงแล้วกด Enter"
+"Type a song name and press Enter": "พิมพ์ชื่อเพลงแล้วกด Enter",
+"Which audio add-ons should your devices use?": "อุปกรณ์ของคุณควรใช้ส่วนเสริมเสียงใด",
+"Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.": "ส่วนเสริมบนอุปกรณ์อื่นของคุณ: {0} บนเครื่องนี้: {1} จากนี้ไป การเปลี่ยนแปลงบนเครื่องหนึ่งจะไปถึงเครื่องอื่นด้วย",
+"Use my other devices' add-ons": "ใช้ส่วนเสริมจากอุปกรณ์อื่นของฉัน",
+"Use this device's add-ons everywhere": "ใช้ส่วนเสริมของอุปกรณ์นี้ในทุกเครื่อง",
+"Combine both": "รวมทั้งสองอย่าง",
+"Sync audio add-ons": "ซิงค์ส่วนเสริมเสียง",
+"Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.": "อุปกรณ์ของคุณจะมีส่วนเสริมเหมือนกัน เรียงลำดับเหมือนกัน และเปิดปิดเหมือนกัน ที่อยู่ของส่วนเสริม รวมถึงคีย์ที่อยู่ในนั้น จะถูกเข้ารหัสด้วยคีย์ของอุปกรณ์คุณก่อนถึงรีเลย์",
+"Together they'd be more than 20 add-ons, so they can't be combined.": "หากรวมกันจะมีส่วนเสริมเกิน 20 รายการ จึงรวมกันไม่ได้",
+"Added on {0}": "เพิ่มบน {0}",
+"New audio add-on from {0}: {1}": "ส่วนเสริมเสียงใหม่จาก {0}: {1}",
+"New audio add-on: {0}": "ส่วนเสริมเสียงใหม่: {0}"
 }

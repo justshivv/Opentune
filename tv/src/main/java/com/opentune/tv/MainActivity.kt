@@ -12,6 +12,8 @@ import com.opentune.data.remote.PairedPhones
 import com.opentune.data.remote.PrefsStorage
 import com.opentune.data.remote.RemoteMessage
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 
 class MainActivity : ComponentActivity() {
     /** What was asked of the TV's voice search ("play … on NepTune"), until Search picks it up. */
@@ -31,6 +33,14 @@ class MainActivity : ComponentActivity() {
         remoteHook = hook
         Connect.remoteInput = hook
         setContent { TvTheme { TvRoot(viewModel(), voice, remote) } }
+        // One of the person's own add-ons came here from another of their devices: said, so one nobody here added is noticed.
+        lifecycleScope.launch {
+            Connect.addonArrivals.collect { a ->
+                val text = if (a.from != null) com.opentune.i18n.Tr.f("New audio add-on from {0}: {1}", a.from, a.name)
+                else com.opentune.i18n.Tr.f("New audio add-on: {0}", a.name)
+                android.widget.Toast.makeText(this@MainActivity, text, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     /** Leaving NepTune for the TV's home or another app pauses the music, when asked to (#137). */
