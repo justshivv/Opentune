@@ -18,12 +18,12 @@ export const KIND = 21420;
 export const RELAYS = [
   'wss://relay.primal.net',
   'wss://relay.snort.social',
+  'wss://offchain.pub',
   'wss://nos.lol',
   'wss://relay.nostr.net',
   'wss://relay.damus.io',
   'wss://nostr.mom',
   'wss://nostr-pub.wellorder.net',
-  'wss://offchain.pub',
 ];
 
 /** A song as a room passes it around: enough for another device to play it. */
