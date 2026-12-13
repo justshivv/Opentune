@@ -144,8 +144,9 @@ fun LocalMusicScreen(contentPadding: PaddingValues, actions: SongActions, onBack
     val search = remember { com.opentune.ui.browse.PlaylistSearch() }
     val searching = search.open
     val query = search.query
-    // The page opens newest first: the order the sort menu calls Recently added.
-    var order by remember { mutableStateOf(com.opentune.ui.browse.ListOrder.RECENT) }
+    // The page opens newest first until an order is picked, which it then keeps.
+    val orderKey = "local"
+    var order by com.opentune.ui.browse.rememberListOrder(orderKey, com.opentune.ui.browse.ListOrder.RECENT)
     var sortOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -205,7 +206,7 @@ fun LocalMusicScreen(contentPadding: PaddingValues, actions: SongActions, onBack
                                     }
                                     Box {
                                         IconButton(onClick = { sortOpen = true }) { Icon(ImageVector.vectorResource(AppIcons.Sort), "Sort") }
-                                        com.opentune.ui.browse.ListSortMenu(sortOpen, order, onPick = { order = it; sortOpen = false }, onDismiss = { sortOpen = false })
+                                        com.opentune.ui.browse.ListSortMenu(sortOpen, order, orderKey = orderKey, onPick = { order = it; sortOpen = false }, onDismiss = { sortOpen = false })
                                     }
                                     IconButton(onClick = { moreOpen = true }) { Icon(ImageVector.vectorResource(AppIcons.MoreHoriz), "More") }
                                 }
