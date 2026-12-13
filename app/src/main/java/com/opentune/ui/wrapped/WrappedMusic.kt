@@ -111,7 +111,7 @@ internal class WrappedMusic(context: Context) {
 
     /** The moments of page [p]: for each, the first of its songs not known to fail; gaps carry on with a neighbour's. */
     private fun leadsOf(p: Int): List<Song?> {
-        val out = leads[p].orEmpty().map { c -> c.firstOrNull { !songs.failed(it) } }.toMutableList()
+        val out = leads[p].orEmpty().map { c -> c.firstOrNull { !songs.unfit(it) } }.toMutableList()
         for (i in out.indices) if (out[i] == null) out[i] = out.getOrNull(i - 1)
         for (i in out.indices.reversed()) if (out[i] == null) out[i] = out.getOrNull(i + 1)
         return out
@@ -172,7 +172,8 @@ internal class WrappedMusic(context: Context) {
         // Hushed for the moment before a reveal, its song waiting ready behind.
         val song = when {
             hiding -> null
-            teasing -> lead[stage] ?: own
+            // None of the name's songs ready: what plays carries on, rather than giving away the top artist's.
+            teasing -> lead[stage] ?: songs.playing ?: own
             else -> own
         }
         // A page's first song is the first of its leads, where it has some.
@@ -180,14 +181,17 @@ internal class WrappedMusic(context: Context) {
         // What comes after, made ready behind: the next page's song, or every song of a page
         // whose names go by quickly, so none of them has to load in the moment it gets.
         Log.d(SongDeck.TAG, "Page $page stage $stage${if (hiding) " hidden" else ""}: ${song?.videoId ?: "none"}")
+        // A moment's song and the one standing in for it, should it not be ready in time.
+        fun standby(p: Int, from: Int) = leads[p].orEmpty().drop(from).flatMap { c -> c.filter { !songs.unfit(it) }.take(2) }
         val ahead = when {
             hiding -> listOf(own)
-            teasing -> lead.drop(stage + 1) + own
+            teasing -> standby(page, stage) + own
             else -> (page + 1 until soundtrack.size).firstOrNull { p -> opening(p).let { it != null && it.videoId != song?.videoId } }
-                ?.let { p -> leadsOf(p).takeIf { it.isNotEmpty() } ?: listOf(soundtrack[p]) }.orEmpty()
+                ?.let { p -> standby(p, 0).takeIf { it.isNotEmpty() } ?: listOf(soundtrack[p]) }.orEmpty()
         }
-        // The names on the top artist's page go by quickly: their songs come in at once, unfaded.
-        songs.play(if (on) song else null, if (on) ahead.filterNotNull() else emptyList(), cut = lead.isNotEmpty())
+        // The names on the top artist's page go by quickly: their songs come in at once, unfaded,
+        // and one not ready at once gives way to the next of that name's songs.
+        songs.play(if (on) song else null, if (on) ahead.filterNotNull() else emptyList(), cut = lead.isNotEmpty(), patient = !teasing)
         _playing.value = if (on) songs.playing else null
         when {
             !on || hiding || songs.sounding -> {
@@ -212,7 +216,7 @@ internal class WrappedMusic(context: Context) {
 }
 
 /**
- * Two players taking turns: the one sounding, and the other getting the next song ready,
+ * Players taking turns: the one sounding, and the others getting the next songs ready,
  * so a page's song comes in over the last as the page turns instead of after a silence
  * while it loads. Each song starts a little before its first chorus when the lyrics mark
  * one and come quickly, else about a third of the way in (see [WrappedTune.startMs]).
@@ -239,6 +243,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
     private var upNext: List<String> = emptyList()
     private var asked = false
     private var job: Job? = null
+    /** Songs that didn't play, or weren't ready for their moment, this time. */
     private val broken = HashSet<String>()
     private var closed = false
 
@@ -249,7 +254,13 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
     var playing: Song? = null
         private set
 
-    fun failed(song: Song): Boolean = song.videoId in broken
+    fun failed(song: Song): Boolean = song.videoId in broken || song.videoId in unplayable
+
+    /** Songs not ready in time for a moment of a few seconds (see [play]). */
+    private val late = HashSet<String>()
+
+    /** Whether [song] can't fill a moment: it fails, or was too slow for one. */
+    fun unfit(song: Song): Boolean = failed(song) || song.videoId in late
 
     /**
      * Finds out early which of [songs] won't play: each streamed one's address is resolved
@@ -267,7 +278,10 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
                         Log.w(TAG, "${song.videoId} (${song.title}) won't play: ${e.message}")
                     }.isSuccess
                 }
-                if (!ok && broken.add(song.videoId)) onChange()
+                if (!ok) {
+                    unplayable += song.videoId
+                    if (broken.add(song.videoId)) onChange()
+                }
             }
         }
     }
@@ -275,17 +289,19 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
     /**
      * [song] should be heard (null: none, so what plays fades out and pauses), with the
      * songs [ahead] made ready behind it (as many as there are spare players). [cut]: it
-     * comes in at once, at full volume, instead of fading in. Asking for the same again
-     * changes nothing; anything else replaces whatever was under way.
+     * comes in at once, at full volume, instead of fading in. Not [patient]: a song not
+     * ready almost at once is given up on (and [onChange] told), for another to take its
+     * place. Asking for the same again changes nothing; anything else replaces whatever
+     * was under way.
      */
-    fun play(song: Song?, ahead: List<Song>, cut: Boolean = false) {
+    fun play(song: Song?, ahead: List<Song>, cut: Boolean = false, patient: Boolean = true) {
         val ids = ahead.map { it.videoId }
         if (closed || (asked && song?.videoId == target && ids == upNext)) return
         asked = true
         target = song?.videoId
         upNext = ids
         job?.cancel()
-        job = scope.launch { go(song, ahead, cut) }
+        job = scope.launch { go(song, ahead, cut, patient) }
     }
 
     fun close(then: () -> Unit) {
@@ -304,7 +320,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         }
     }
 
-    private suspend fun go(song: Song?, ahead: List<Song>, cut: Boolean) {
+    private suspend fun go(song: Song?, ahead: List<Song>, cut: Boolean, patient: Boolean) {
         if (song == null) {
             fade(null, WrappedTune.OUT_MS)
             sides.forEach { it.player.pause() }
@@ -320,9 +336,10 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         }
         if (side !== active || !side.player.isPlaying) {
             // The song before carries on while this one gets ready.
-            if (!ready(side)) {
-                Log.w(TAG, "${song.videoId} didn't get ready in time")
-                broken += song.videoId
+            if (!ready(side, if (patient) WrappedTune.READY_WAIT_MS else MOMENT_WAIT_MS)) {
+                Log.w(TAG, "${song.videoId} (${song.title}) didn't get ready in time")
+                // Too slow for a moment isn't broken: it may yet play on a page of its own.
+                if (patient) broken += song.videoId else late += song.videoId
                 if (side !== active) {
                     side.song = null
                     side.player.stop()
@@ -379,7 +396,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
     }
 
     /** Waits until [side]'s song can play; false when it fails or takes too long. */
-    private suspend fun ready(side: Side): Boolean = withTimeoutOrNull(WrappedTune.READY_WAIT_MS) {
+    private suspend fun ready(side: Side, waitMs: Long): Boolean = withTimeoutOrNull(waitMs) {
         while (side.player.playbackState != Player.STATE_READY) {
             if (side.player.playbackState == Player.STATE_IDLE || side.song == null) return@withTimeoutOrNull false
             delay(POLL_MS)
@@ -474,7 +491,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
                 override fun onPlayerError(error: PlaybackException) {
                     val side = sides.firstOrNull { it.player === player } ?: return
                     Log.w(TAG, "Couldn't play ${side.song?.videoId}", error)
-                    side.song?.let { broken += it.videoId }
+                    side.song?.let { broken += it.videoId; unplayable += it.videoId }
                     side.song = null
                     report()
                     onChange()
@@ -486,8 +503,15 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         const val TAG = "WrappedMusic"
         const val FRAME_MS = 16L
         const val POLL_MS = 50L
-        /** The one sounding and two getting ready: enough for the top artist's page, whose three songs come seconds apart. */
-        const val MAX_SIDES = 3
+        /**
+         * The one sounding and four getting ready: enough for the top artist's page, whose
+         * three songs come seconds apart, each of the first two with one to stand in for it.
+         */
+        const val MAX_SIDES = 5
+        /** How long a moment's song may take to start before the next of its artist's songs takes its place. */
+        const val MOMENT_WAIT_MS = 300L
+        /** Songs found not to play, remembered while the app runs, so the next story doesn't wait on them. */
+        val unplayable: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
         const val LYRICS_WAIT_MS = 1_200L
     }
 }
