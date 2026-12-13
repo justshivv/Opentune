@@ -39,12 +39,27 @@ object CastServer {
          * A stream on the web. [open] gives its address and headers; it's
          * asked again with `fresh = true` if the address stops working.
          */
-        class Web(override val contentType: String, val open: suspend (fresh: Boolean) -> Pair<String, Map<String, String>>) : Source
+        class Web(
+            override val contentType: String,
+            /** Written into the stream's header, for a device that names songs by their tags (Music Assistant). */
+            val tags: Mp4Tags.Tags? = null,
+            val open: suspend (fresh: Boolean) -> Pair<String, Map<String, String>>,
+        ) : Source {
+            /** The tagged header and the stream's whole length, once worked out; [NONE] if it can't be tagged. */
+            @Volatile internal var tagged: Any? = null
+            /** How many times its start couldn't be read to tag it. */
+            internal var probeFailures = 0
+        }
+
+        /** A stream that can't be tagged, so it passes through as it is. */
+        object NONE
     }
 
     private var server: ServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
     private val sources = ConcurrentHashMap<String, Source>()
+    /** What's in [sources], oldest first. */
+    private val published = kotlin.collections.ArrayDeque<String>()
     /** Requests being answered, so stopping can end them too. */
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private lateinit var app: Context
@@ -77,6 +92,7 @@ object CastServer {
         runCatching { server?.close() }
         server = null
         sources.clear()
+        synchronized(published) { published.clear() }
         // A device still fetching a song loses it: one the phone can't reach any more
         // would otherwise play on from here, alongside the phone, with nothing to stop it.
         clients.toList().forEach { runCatching { it.close() } }
@@ -86,10 +102,13 @@ object CastServer {
     /** Puts [source] up and returns its address as seen from [host] (the phone's address on the device's network). */
     fun publish(source: Source, host: InetAddress): String {
         val port = server?.localPort ?: error("not started")
-        // Only a few songs need to be reachable at once: the one playing and the one before.
-        if (sources.size > 8) sources.keys.take(sources.size - 8).forEach(sources::remove)
         val token = UUID.randomUUID().toString().replace("-", "")
         sources[token] = source
+        // The oldest go first. A Music Assistant speaker holds a whole queue of songs at once, to play any of them.
+        synchronized(published) {
+            published += token
+            while (published.size > KEPT) sources.remove(published.removeFirst())
+        }
         val ext = when (source.contentType) {
             "audio/mp4" -> "m4a"
             "audio/webm" -> "webm"
@@ -153,7 +172,114 @@ object CastServer {
         }
     }
 
+    /**
+     * A tagged stream: [header] stands in for the first [replaced] bytes of a stream [upstream]
+     * bytes long. [start] is the stream's first bytes as read to make the header, kept so the
+     * start of the song is served without fetching it again.
+     */
+    private class Tagged(val header: ByteArray, val replaced: Int, val upstream: Long, val start: ByteArray) {
+        val length get() = upstream - replaced + header.size
+    }
+
     private fun sendWeb(out: OutputStream, source: Source.Web, range: String?, head: Boolean) {
+        val tagged = source.tags?.let { tagsFor(source, it) }
+        if (tagged != null) return sendTagged(out, source, tagged, range, head)
+        passThrough(out, source, range, head)
+    }
+
+    /**
+     * Works out [source]'s tagged header once, from its first bytes; null if it can't be tagged.
+     * A stream that was read and can't be tagged isn't tried again; one that couldn't be read (a
+     * dropped connection, say) is, the next time it's asked for, a few times.
+     */
+    private fun tagsFor(source: Source.Web, tags: Mp4Tags.Tags): Tagged? = synchronized(source) {
+        source.tagged?.let { return it as? Tagged }
+        var untaggable = false
+        val made = runCatching {
+            fetch(source, "bytes=0-${PROBE_BYTES - 1}", head = false) { response ->
+                // Sent whole, not the range asked for: it can't be served in parts with a new header.
+                val total = response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+                if (total == null) {
+                    untaggable = true
+                    return@fetch null
+                }
+                val bytes = response.body?.byteStream()?.use { it.readNBytesCompat(PROBE_BYTES) } ?: return@fetch null
+                val result = Mp4Tags.tag(bytes, tags)
+                if (result == null) {
+                    untaggable = true
+                    Log.i(TAG, "stream not tagged: ${Mp4Tags.describe(bytes)}")
+                } else {
+                    Log.i(TAG, "stream tagged: header ${result.replaced} -> ${result.header.size} bytes of $total")
+                }
+                result?.let { Tagged(it.header, it.replaced, total, bytes) }
+            }
+        }.onFailure { Log.d(TAG, "couldn't tag a stream: ${it.message}") }.getOrNull()
+        when {
+            made != null -> source.tagged = made
+            untaggable || ++source.probeFailures >= PROBE_TRIES -> source.tagged = Source.NONE
+        }
+        made
+    }
+
+    private fun sendTagged(out: OutputStream, source: Source.Web, t: Tagged, range: String?, head: Boolean) {
+        val span = Ranges.parse(range, t.length)
+        val (start, end) = span ?: (0L to t.length - 1)
+        val headers = linkedMapOf("Content-Type" to source.contentType, "Accept-Ranges" to "bytes") + DLNA_HEADERS +
+            mapOf("Content-Length" to "${end - start + 1}") +
+            (if (span != null) mapOf("Content-Range" to "bytes $start-$end/${t.length}") else emptyMap())
+        respond(out, if (span != null) "206 Partial Content" else "200 OK", headers)
+        if (head) return
+        val headerSize = t.header.size.toLong()
+        if (start < headerSize) out.write(t.header, start.toInt(), (minOf(end + 1, headerSize) - start).toInt())
+        if (end >= headerSize) {
+            // The rest is the stream's own bytes, past the part the header replaced: what was
+            // read to tag it comes from memory, and only what lies beyond is fetched.
+            var from = maxOf(start, headerSize) - headerSize + t.replaced
+            val to = end - headerSize + t.replaced
+            val held = t.start.size.toLong()
+            if (from < held) {
+                val until = minOf(to + 1, held)
+                out.write(t.start, from.toInt(), (until - from).toInt())
+                from = until
+            }
+            if (from <= to) fetch(source, "bytes=$from-$to", head = false) { response -> response.body?.byteStream()?.use { it.copyTo(out) } }
+        }
+    }
+
+    /** Opens [source] with [range], once more with a fresh address if the old one has run out, and hands the response to [use]. */
+    private fun <T> fetch(source: Source.Web, range: String?, head: Boolean, use: (okhttp3.Response) -> T): T? {
+        var fresh = false
+        repeat(2) {
+            val (url, extra) = runBlocking { source.open(fresh) }
+            val request = Request.Builder().url(url).apply {
+                extra.forEach { (k, v) -> header(k, v) }
+                if (range != null) header("Range", range)
+                if (head) head()
+            }.build()
+            Http.client.newCall(request).execute().use { response ->
+                if (response.code == 403 || response.code == 410) {
+                    fresh = true
+                    return@repeat
+                }
+                if (!response.isSuccessful) return null
+                return use(response)
+            }
+        }
+        return null
+    }
+
+    private fun InputStream.readNBytesCompat(max: Int): ByteArray {
+        val buffer = java.io.ByteArrayOutputStream(max)
+        val chunk = ByteArray(16 * 1024)
+        while (buffer.size() < max) {
+            val n = read(chunk, 0, minOf(chunk.size, max - buffer.size()))
+            if (n < 0) break
+            buffer.write(chunk, 0, n)
+        }
+        return buffer.toByteArray()
+    }
+
+    private fun passThrough(out: OutputStream, source: Source.Web, range: String?, head: Boolean) {
         var fresh = false
         repeat(2) {
             val (url, extra) = runBlocking { source.open(fresh) }
@@ -215,6 +341,13 @@ object CastServer {
             if (sb.length > 8192) return null
         }
     }
+
+    /** How many songs are up at once: three hand-offs to a Music Assistant speaker, and some over. */
+    private const val KEPT = 160
+    /** How much of a stream is read to find its header; YouTube's is a few kilobytes. */
+    private const val PROBE_BYTES = 64 * 1024
+    /** How many times a stream's start is read to tag it, when reading it fails, before it goes untagged. */
+    private const val PROBE_TRIES = 3
 
     /** What DLNA renderers look for before they'll stream and seek. */
     private val DLNA_HEADERS = mapOf(
