@@ -519,7 +519,7 @@ private fun Gathering(still: Boolean, modifier: Modifier) {
  * app's own player has the floor, an offer to play the story's music instead:
  * your top [songs], or calm music when there are none to play.
  */
-/** The song heard now, its title over its artist beside its spinning cover, in a capsule; fades between songs and away in silence. */
+/** The song heard now, its title over its artist beside its cover, in a capsule; fades between songs and away in silence. */
 @Composable
 private fun NowPlaying(song: Song?, still: Boolean, modifier: Modifier = Modifier) {
     androidx.compose.animation.AnimatedContent(
@@ -548,31 +548,12 @@ private fun NowPlaying(song: Song?, still: Boolean, modifier: Modifier = Modifie
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
-            SpinningCover(now, still, Modifier.size(26.dp))
+            ArtTile(now.thumbnailUrl, now.title, Modifier.size(26.dp), RoundedCornerShape(6.dp))
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(now.title, style = type(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(now.artist, style = type(11.sp, FontWeight.Medium, Soft), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        }
-    }
-}
-
-/** The song's cover, small, with an arc going round it while it plays; the arc stands still with less motion. */
-@Composable
-private fun SpinningCover(song: Song, still: Boolean, modifier: Modifier = Modifier) {
-    val turn = if (still) 0.15f else rememberInfiniteTransition(label = "cover").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(1_400, easing = LinearEasing)), label = "turn",
-    ).value
-    Box(modifier, contentAlignment = Alignment.Center) {
-        ArtTile(song.thumbnailUrl, song.title, Modifier.fillMaxSize(0.72f), RoundedCornerShape(4.dp))
-        Canvas(Modifier.fillMaxSize()) {
-            val w = 1.5.dp.toPx()
-            val r = size.minDimension / 2f - w / 2f
-            val box = Size(r * 2, r * 2)
-            val at = Offset(center.x - r, center.y - r)
-            drawArc(Color.White, turn * 360f - 90f, 95f, false, at, box, style = Stroke(w, cap = StrokeCap.Round))
-            drawArc(Color.White.copy(alpha = 0.5f), turn * 360f + 5f, 70f, false, at, box, style = Stroke(w, cap = StrokeCap.Round))
         }
     }
 }

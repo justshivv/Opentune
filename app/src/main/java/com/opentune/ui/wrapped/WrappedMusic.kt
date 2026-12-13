@@ -162,13 +162,16 @@ internal class WrappedMusic(context: Context) {
         }
         // A page's first song is the first of its leads, where it has some.
         fun opening(p: Int) = leads[p]?.firstOrNull() ?: soundtrack.getOrNull(p)
-        val next = when {
-            hiding -> own
-            teasing -> lead.drop(stage + 1).firstOrNull { it != null } ?: own
-            else -> (page + 1 until soundtrack.size).asSequence().map(::opening).firstOrNull { it != null && it.videoId != song?.videoId }
+        // What comes after, made ready behind: the next page's song, or every song of a page
+        // whose names go by quickly, so none of them has to load in the moment it gets.
+        val ahead = when {
+            hiding -> listOf(own)
+            teasing -> lead.drop(stage + 1) + own
+            else -> (page + 1 until soundtrack.size).firstOrNull { p -> opening(p).let { it != null && it.videoId != song?.videoId } }
+                ?.let { p -> leads[p]?.takeIf { it.isNotEmpty() } ?: listOf(soundtrack[p]) }.orEmpty()
         }
-        // The names on the top artist's page go by quickly: so do their songs.
-        songs.play(if (on) song else null, if (on) next else null, quick = lead.isNotEmpty())
+        // The names on the top artist's page go by quickly: their songs come in at once, unfaded.
+        songs.play(if (on) song else null, if (on) ahead.filterNotNull() else emptyList(), cut = lead.isNotEmpty())
         _playing.value = if (on) songs.playing else null
         when {
             !on || hiding || songs.sounding -> {
@@ -217,7 +220,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
     private val sides = ArrayList<Side>(2)
     private var active: Side? = null
     private var target: String? = null
-    private var upNext: String? = null
+    private var upNext: List<String> = emptyList()
     private var asked = false
     private var job: Job? = null
     private val broken = HashSet<String>()
@@ -233,17 +236,19 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
     fun failed(song: Song): Boolean = song.videoId in broken
 
     /**
-     * [song] should be heard (null: none, so what plays fades out and pauses), with [next]
-     * made ready behind it. Asking for the same again changes nothing; anything else
-     * replaces whatever was under way.
+     * [song] should be heard (null: none, so what plays fades out and pauses), with the
+     * songs [ahead] made ready behind it (as many as there are spare players). [cut]: it
+     * comes in at once, at full volume, instead of fading in. Asking for the same again
+     * changes nothing; anything else replaces whatever was under way.
      */
-    fun play(song: Song?, next: Song?, quick: Boolean = false) {
-        if (closed || (asked && song?.videoId == target && next?.videoId == upNext)) return
+    fun play(song: Song?, ahead: List<Song>, cut: Boolean = false) {
+        val ids = ahead.map { it.videoId }
+        if (closed || (asked && song?.videoId == target && ids == upNext)) return
         asked = true
         target = song?.videoId
-        upNext = next?.videoId
+        upNext = ids
         job?.cancel()
-        job = scope.launch { go(song, next, quick) }
+        job = scope.launch { go(song, ahead, cut) }
     }
 
     fun close(then: () -> Unit) {
@@ -262,7 +267,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         }
     }
 
-    private suspend fun go(song: Song?, next: Song?, quick: Boolean) {
+    private suspend fun go(song: Song?, ahead: List<Song>, cut: Boolean) {
         if (song == null) {
             fade(null, WrappedTune.OUT_MS)
             sides.forEach { it.player.pause() }
@@ -271,7 +276,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         }
         // A song that wouldn't play: the one before plays on, if there is one.
         val side = if (failed(song)) active?.takeIf { it.song != null } else
-            sides.firstOrNull { it.song?.videoId == song.videoId } ?: spare().also { load(it, song) }
+            sides.firstOrNull { it.song?.videoId == song.videoId } ?: spare(ahead)?.also { load(it, song) }
         if (side == null) {
             report()
             return
@@ -297,15 +302,23 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         }
         // The first song rises slowly out of silence; after that each melts into the next.
         val first = sides.none { it !== side && it.x > 0f } && side.x == 0f
-        fade(side, if (quick) WrappedTune.QUICK_MS else if (first) WrappedTune.IN_MS else WrappedTune.CROSS_MS)
+        fade(side, if (cut) 0L else if (first) WrappedTune.IN_MS else WrappedTune.CROSS_MS)
         sides.filter { it !== side }.forEach { it.player.pause() }
-        if (next != null && !failed(next) && sides.none { it.song?.videoId == next.videoId }) load(spare(), next)
+        for (n in ahead.distinctBy { it.videoId }) {
+            if (failed(n) || sides.any { it.song?.videoId == n.videoId }) continue
+            load(spare(ahead) ?: break, n)
+        }
     }
 
-    /** The player not sounding, made the first time it's needed. */
-    private fun spare(): Side {
-        sides.firstOrNull { it !== active }?.let { return it }
-        return Side(build()).also { sides += it }
+    /**
+     * A player not sounding and not holding one of the songs [ahead], made while there are
+     * fewer than [MAX_SIDES]; null when every one is taken.
+     */
+    private fun spare(ahead: List<Song>): Side? {
+        val keep = ahead.mapTo(HashSet()) { it.videoId }
+        sides.firstOrNull { it !== active && it.song?.videoId !in keep }?.let { return it }
+        if (sides.size < MAX_SIDES) return Side(build()).also { sides += it }
+        return null
     }
 
     /** Loads [song] into [side], silent and paused at where it starts. */
@@ -314,7 +327,15 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         side.x = 0f
         side.player.volume = 0f
         side.player.playWhenReady = false
-        val from = startFor(song)
+        side.player.stop()
+        // Cut off while looking for where to begin: the player holds nothing, rather than
+        // half a song (taken for broken) or the one before (played under this one's name).
+        val from = try {
+            startFor(song)
+        } catch (e: CancellationException) {
+            side.song = null
+            throw e
+        }
         side.seekWhenReady = from == null
         side.player.setMediaItem(song.toMediaItem(), from ?: 0L)
         side.player.prepare()
@@ -366,8 +387,15 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         }
     }
 
-    /** Fades [up] in and every other player out, over [fullMs] from silence to full. */
+    /** Fades [up] in and every other player out, over [fullMs] from silence to full (0: at once). */
     private suspend fun fade(up: Side?, fullMs: Long) {
+        if (fullMs <= 0) {
+            for (s in sides) {
+                s.x = if (s === up) 1f else 0f
+                s.player.volume = WrappedTune.level(s.x)
+            }
+            return
+        }
         var last = SystemClock.elapsedRealtime()
         while (sides.any { it.x != if (it === up) 1f else 0f }) {
             delay(FRAME_MS)
@@ -421,6 +449,8 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         const val TAG = "WrappedMusic"
         const val FRAME_MS = 16L
         const val POLL_MS = 50L
+        /** The one sounding and two getting ready: enough for the top artist's page, whose three songs come seconds apart. */
+        const val MAX_SIDES = 3
         const val LYRICS_WAIT_MS = 1_200L
     }
 }
@@ -537,8 +567,6 @@ internal object WrappedTune {
     const val IN_MS = 2_500L
     /** One song melting into the next as a page turns. */
     const val CROSS_MS = 1_800L
-    /** Between the quick moments of songs on the top artist's page. */
-    const val QUICK_MS = 450L
     /** Full to silence when muted or the app goes to the back. */
     const val OUT_MS = 700L
     /** Full to silence on leaving Wrapped. */
