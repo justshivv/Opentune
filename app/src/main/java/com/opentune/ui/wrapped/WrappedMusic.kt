@@ -623,13 +623,14 @@ internal object WrappedTune {
 
     /**
      * For the top artist's page: a moment of the songs of the names that go by before theirs
-     * (#3, then #2), each its artist's song played most, never the top song (that's for its
-     * own page); a name without one playable carries on with what was playing.
+     * (#3, then #2), each its artist's song played most. That's the top song only for an
+     * artist with nothing else played (see Wrapped.summarize): better it, a little early,
+     * than their name going by in silence. A name without one playable carries on with
+     * what was playing.
      */
     fun teasers(slides: List<Slide>, s: Wrapped.Summary, playable: (String) -> Boolean): Map<Int, List<Song?>> {
         val page = slides.indexOf(Slide.TOP_ARTIST).takeIf { it >= 0 } ?: return emptyMap()
-        val topSong = s.topSongs.firstOrNull()?.song?.videoId
-        val songs = s.topArtists.drop(1).take(2).reversed().map { e -> e.song?.takeIf { playable(it.videoId) && it.videoId != topSong } }
+        val songs = s.topArtists.drop(1).take(2).reversed().map { e -> e.song?.takeIf { playable(it.videoId) } }
         if (songs.all { it == null }) return emptyMap()
         // A name with nothing to play keeps the one before it going.
         val out = songs.toMutableList()

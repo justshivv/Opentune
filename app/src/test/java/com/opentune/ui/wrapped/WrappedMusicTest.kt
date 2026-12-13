@@ -37,6 +37,18 @@ class WrappedMusicTest {
         assertEquals(emptyMap<Int, List<Any?>>(), WrappedTune.teasers(pages, summary) { it != "v07" && it != "v03" })
     }
 
+    @Test fun anArtistKnownOnlyForTheTopSongPlaysItRatherThanNothing() {
+        // Alpha played only v01, the top song: their moment as #2 is it; #3 ("Solo 3") their own.
+        val artistOf = mapOf("v01" to "Alpha", "v02" to "Beta", "v04" to "Beta", "v05" to "Beta", "v06" to "Beta")
+        val records = (1..12).flatMap { n ->
+            val id = "v%02d".format(n)
+            List(21 - n) { k -> com.opentune.data.history.PlayRecord(id, "Song $n", artistOf[id] ?: "Solo $n", playedAt = 1_000L + n * 100 + k, listenedMs = 180_000) }
+        }
+        val s = com.opentune.data.history.Wrapped.summarize(records, sinceMs = 0, nowMs = 10_000_000)
+        val leads = WrappedTune.teasers(pages, s) { true }
+        assertEquals(mapOf(3 to listOf("v03", "v01")), leads.mapValues { (_, l) -> l.map { it?.videoId } })
+    }
+
     @Test fun theTopSongIsntHeardBeforeItsPage() {
         // Only the top song is the artist's: their pages play others.
         val ids = WrappedTune.soundtrack(pages, summary) { it != "v02" && it != "v04" && it != "v05" && it != "v06" }.map { it?.videoId }
