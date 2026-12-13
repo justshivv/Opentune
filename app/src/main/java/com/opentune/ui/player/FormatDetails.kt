@@ -46,6 +46,8 @@ import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.bitPerfectMode
 import com.opentune.playback.AudioFormatInfo
 import com.opentune.playback.BitPerfectUsb
+import com.opentune.playback.SpectralCheck
+import com.opentune.playback.SpectralDecoder
 import com.opentune.ui.components.FloatingCard
 import com.opentune.ui.components.SheetButton
 import com.opentune.ui.components.SheetTone
@@ -94,6 +96,12 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
     }
     // A song from this phone's music: its size and where it lives.
     val local = song?.videoId?.takeIf { it.startsWith(LocalMusic.PREFIX) }?.let(LocalMusic::contentUri)
+    // The spectral verdict on a downloaded lossless file: clean, suspect,
+    // or an upscaled lossy file in a FLAC coat. Decoded off-thread.
+    val downloaded = remember(song?.videoId) { song?.videoId?.let { com.opentune.data.download.Downloads.fileFor(it) } }
+    val spectral by produceState<SpectralCheck.Report?>(null, downloaded, lossless) {
+        value = if (lossless && downloaded != null) SpectralDecoder.check(downloaded) else null
+    }
     val size by produceState<Long?>(null, local) {
         value = local?.let { uri ->
             withContext(Dispatchers.IO) {
@@ -141,6 +149,15 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
             DetailsCard("Audio specifications") {
                 DetailRow(ImageVector.vectorResource(AppIcons.AudioFile), "Codec / Format", format?.codec ?: "—")
                 DetailRow(ImageVector.vectorResource(AppIcons.GraphicEq), "Resolution", listOfNotNull(bits?.takeIf { lossless }?.let { "$it-bit" }, rate?.let(::kiloHertz)).joinToString(" • ").ifEmpty { "—" })
+                if (lossless && downloaded != null) {
+                    DetailRow(ImageVector.vectorResource(AppIcons.GraphicEq), "Spectral Check", when (spectral?.grade) {
+                        SpectralCheck.Grade.CLEAN -> "Clean · ${(spectral!!.cutoffHz / 100) / 10.0} kHz"
+                        SpectralCheck.Grade.SUSPECT -> "Suspect · ${(spectral!!.cutoffHz / 100) / 10.0} kHz"
+                        SpectralCheck.Grade.UPSCALED -> "Upscaled lossy · ${(spectral!!.cutoffHz / 100) / 10.0} kHz"
+                        SpectralCheck.Grade.INCONCLUSIVE -> "Inconclusive"
+                        null -> "Checking…"
+                    })
+                }
                 DetailRow(ImageVector.vectorResource(AppIcons.Speed), "Bitrate", kbps?.takeIf { it > 0 }?.let { com.opentune.i18n.Tr.f("{0} kbps", it) } ?: "—")
                 DetailRow(ImageVector.vectorResource(AppIcons.CheckCircle), "Channels", when (channels) {
                     null -> "—"
