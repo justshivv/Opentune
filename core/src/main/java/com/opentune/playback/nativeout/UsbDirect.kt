@@ -49,6 +49,7 @@ object UsbDirect {
     private var described: UsbAudioDescriptors.Device? = null
     private val claimed = mutableListOf<UsbInterface>()
     private var rateSet = 0
+    private var rateEndpoint = 0
 
     fun init(context: Context) {
         val c = context.applicationContext
@@ -143,38 +144,46 @@ object UsbDirect {
         try {
             if (device?.deviceId != d.deviceId || connection == null) {
                 close()
-                val conn = manager.openDevice(d) ?: error("Android wouldn't open the DAC")
+                val conn = manager.openDevice(d) ?: error(com.opentune.i18n.Tr.t("Android wouldn't open the DAC"))
                 device = d
                 connection = conn
-                described = UsbAudioDescriptors.parse(conn.rawDescriptors ?: ByteArray(0)) ?: error("No USB audio description")
+                described = UsbAudioDescriptors.parse(conn.rawDescriptors ?: ByteArray(0)) ?: error(com.opentune.i18n.Tr.t("No USB audio description"))
             }
             val conn = connection!!
             val desc = described!!
-            val setting = UsbAudioDescriptors.choose(desc, channels, bits, rate) ?: run {
+            // The kernel knows the bus speed; some class 2 dongles run at full speed.
+            val speed = NativeAudio.usbSpeed(conn.fileDescriptor)
+            val hs = when {
+                speed >= 3 -> true
+                speed == 2 -> false
+                else -> UsbAudioDescriptors.highSpeed(desc)
+            }
+            val setting = UsbAudioDescriptors.choose(desc, channels, bits, rate, hs) ?: run {
                 _status.value = Status.Failed(name(d), com.opentune.i18n.Tr.f("No {0}-bit format at {1} kHz", bits, rate / 1000.0))
                 return null
             }
+            Log.i(TAG, "DAC ${name(d)}: ${if (hs) "high" else "full"} speed, ${setting.bits}-bit on interface ${setting.interfaceNumber} alt ${setting.alternate}, endpoint ${setting.endpoint}, $rate Hz")
             // The control interface too: with Android's own driver still on it, setting the rate is refused.
             val control = (0 until d.interfaceCount).map(d::getInterface).firstOrNull { it.id == desc.controlInterface && it.alternateSetting == 0 }
             val streaming = (0 until d.interfaceCount).map(d::getInterface).firstOrNull { it.id == setting.interfaceNumber && it.alternateSetting == setting.alternate }
-                ?: error("The DAC's interface wasn't found")
+                ?: error(com.opentune.i18n.Tr.t("The DAC's interface wasn't found"))
             for (i in listOfNotNull(control, streaming)) {
                 if (claimed.none { it.id == i.id }) {
-                    check(conn.claimInterface(i, true)) { "The DAC is busy" }
+                    check(conn.claimInterface(i, true)) { com.opentune.i18n.Tr.t("The DAC is busy") }
                     claimed += i
                 }
             }
-            check(conn.setInterface(streaming)) { "The DAC wouldn't take the format" }
-            if (rateSet != rate) {
+            check(conn.setInterface(streaming)) { com.opentune.i18n.Tr.t("The DAC wouldn't take the format") }
+            if (rateSet != rate || rateEndpoint != setting.endpoint) {
                 setRate(conn, desc, setting, rate)
                 rateSet = rate
+                rateEndpoint = setting.endpoint
             }
-            val hs = UsbAudioDescriptors.highSpeed(desc)
             _status.value = Status.Streaming(name(d), rate, setting.bits)
             return Session(conn.fileDescriptor, setting, hs, rate, name(d))
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't open the DAC", e)
-            _status.value = Status.Failed(name(d), e.message ?: "The DAC couldn't be opened")
+            _status.value = Status.Failed(name(d), e.message ?: com.opentune.i18n.Tr.t("The DAC couldn't be opened"))
             close()
             return null
         }
@@ -187,11 +196,23 @@ object UsbDirect {
         val d = device ?: return
         (0 until d.interfaceCount).map(d::getInterface).firstOrNull { it.id == session.setting.interfaceNumber && it.alternateSetting == 0 }
             ?.let { runCatching { conn.setInterface(it) } }
+        // The stream is no longer running: don't leave the pipeline saying it is.
+        if (_status.value is Status.Streaming) _status.value = Status.Ready(session.deviceName)
     }
 
     @Synchronized
     fun close() {
         val conn = connection
+        val d = device
+        // Put the streaming interfaces back to their idle alternate setting first, so
+        // Android's own driver can use the DAC again after we let go of it.
+        if (conn != null && d != null) {
+            for (i in claimed.filter { it.interfaceSubclass == 2 }) {
+                (0 until d.interfaceCount).map(d::getInterface)
+                    .firstOrNull { it.id == i.id && it.alternateSetting == 0 }
+                    ?.let { runCatching { conn.setInterface(it) } }
+            }
+        }
         claimed.forEach { runCatching { conn?.releaseInterface(it) } }
         claimed.clear()
         runCatching { conn?.close() }
@@ -199,7 +220,20 @@ object UsbDirect {
         device = null
         described = null
         rateSet = 0
+        rateEndpoint = 0
         if (_status.value is Status.Streaming) refresh()
+    }
+
+    /**
+     * The native stream couldn't start after the DAC was opened: let go of it and
+     * leave the reason for the Audio Pipeline, instead of staying on Android's mixer
+     * without saying why.
+     */
+    @Synchronized
+    fun streamFailed(session: Session, why: String) {
+        Log.w(TAG, "Couldn't stream to ${session.deviceName}: $why")
+        _status.value = Status.Failed(session.deviceName, why)
+        close()
     }
 
     /**

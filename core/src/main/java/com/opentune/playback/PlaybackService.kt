@@ -860,7 +860,8 @@ class PlaybackService : MediaLibraryService() {
             var before: com.opentune.playback.nativeout.UsbDirect.Status? = null
             com.opentune.playback.nativeout.UsbDirect.status.collect { now ->
                 val waited = before is com.opentune.playback.nativeout.UsbDirect.Status.NeedsPermission ||
-                    before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac
+                    before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac ||
+                    before is com.opentune.playback.nativeout.UsbDirect.Status.Failed
                 before = now
                 if (waited && now is com.opentune.playback.nativeout.UsbDirect.Status.Ready &&
                     com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) {
@@ -1742,6 +1743,9 @@ class PlaybackService : MediaLibraryService() {
         override fun onTracksChanged(tracks: Tracks) {
             val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
                 ?.let { g -> (0 until g.length).firstOrNull(g::isTrackSelected)?.let(g::getTrackFormat) } ?: return
+            // The DAC is asked for the master's depth, not the decoder's container:
+            // a 24-bit FLAC can reach the sink as float, which would look like 32-bit.
+            BitPerfectUsb.sourceBits = (LosslessAudioPolicy.streamInfo(format)?.bits ?: 32).coerceIn(16, 32)
             val item = mediaSession?.player?.currentMediaItem
             val rendition = item?.localConfiguration?.uri?.let(::externalStreamKeyOf)?.let { ExternalStreams.get(item.mediaId, it) }
             // During a replacement the tracks callback can still describe the old AAC/Opus
@@ -3632,7 +3636,14 @@ class PlaybackService : MediaLibraryService() {
     private fun reopenOutput(player: ExoPlayer) {
         if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
         if (player.currentMediaItem == null) return
-        player.seekTo(player.currentPosition)
+        val at = player.currentPosition
+        // A seek alone only flushes the AudioTrack it already has; it never asks the
+        // output provider for a new one. Stop and prepare so a newly granted DAC (or
+        // one just plugged in) really gets picked up, instead of waiting for the next
+        // song or a restart.
+        player.stop()
+        player.prepare()
+        player.seekTo(at)
     }
 
     private fun onPhoneSpeaker(): Boolean = AppSettings.onPhoneSpeaker()

@@ -37,6 +37,19 @@ object UsbAudioDescriptors {
         val pcm: Boolean,
     ) {
         val frameBytes: Int get() = subslotBytes * channels
+
+        /** The DAC keeps its own clock and reports it back on a feedback endpoint. */
+        val asynchronous: Boolean get() = sync == 1
+
+        /**
+         * The host sets the pace (adaptive or synchronous). Such a DAC can be asked for a
+         * rate its descriptor doesn't list: its endpoint follows the host's packet cadence.
+         */
+        val hostClocked: Boolean get() = sync == 2 || sync == 3
+
+        /** Whether [rate] is one this setting lists (or lies in a continuous class 1 range). */
+        fun lists(rate: Int): Boolean =
+            rate in rates || (rates.size == 2 && rates[0] <= rates[1] && rate in rates[0]..rates[1])
     }
 
     private const val INTERFACE = 4
@@ -123,27 +136,63 @@ object UsbAudioDescriptors {
     /**
      * The setting to stream [bits]-bit stereo (or [channels]) at [rate] on: PCM, the
      * right channel count, at least as many bits as the track, the fewest bytes that
-     * hold them, and (for class 1) the rate listed.
+     * hold them, and a rate the endpoint can carry.
+     *
+     * A class 1 setting that lists [rate] is preferred. When none does, an adaptive or
+     * synchronous endpoint is still asked for it: those DACs follow the host's packet
+     * cadence, and many (the KTMicro dongles among them) take 44.1 kHz although their
+     * descriptor only lists 48 and 96. An asynchronous DAC's clock is its own, so an
+     * unlisted rate is not forced on it. Either way [setRate] is the final authority.
      */
-    fun choose(device: Device, channels: Int, bits: Int, rate: Int): StreamSetting? =
-        device.streams
-            .filter { it.pcm && it.channels == channels && it.bits >= bits }
-            .filter { device.uacVersion == 2 || it.rates.isEmpty() || rate in it.rates || (it.rates.size == 2 && rate in it.rates[0]..it.rates[1]) }
-            .sortedWith(compareBy<StreamSetting> { it.bits }.thenBy { it.subslotBytes })
-            .firstOrNull { it.maxPacket >= framesPerPacketCeil(rate, it, highSpeed(device)) * it.frameBytes }
+    fun choose(device: Device, channels: Int, bits: Int, rate: Int, highSpeed: Boolean = device.uacVersion == 2): StreamSetting? {
+        val fits = device.streams.filter { it.pcm && it.channels == channels && it.bits >= bits }
+        val canAsk = fits.filter { s ->
+            when {
+                device.uacVersion == 2 -> true
+                s.rates.isEmpty() -> true
+                s.lists(rate) -> true
+                s.hostClocked -> true
+                else -> false
+            }
+        }
+        // A listed rate first, then the narrowest format that holds the track.
+        val best = compareBy<StreamSetting>(
+            { if (device.uacVersion == 2 || it.lists(rate)) 0 else 1 },
+            { it.bits },
+            { it.subslotBytes },
+        )
+        val withHeadroom = canAsk
+            .filter { it.maxPacket >= framesPerPacketCeil(rate, it, highSpeed) * it.frameBytes }
+            .sortedWith(best)
+            .firstOrNull()
+        if (withHeadroom != null) return withHeadroom
+        // Some adaptive endpoints are sized for exactly one packet per frame, with no
+        // spare byte for the asynchronous feedback headroom: allow the exact fit too.
+        return canAsk
+            .filter { it.maxPacket >= exactFramesPerPacket(rate, it, highSpeed) * it.frameBytes }
+            .sortedWith(best)
+            .firstOrNull()
+    }
 
     /**
      * Whether the DAC streams at USB high speed (microframes of 125 µs). Android
      * doesn't say what speed a device runs at; class 2 DACs run at high speed and
-     * class 1 at full speed, near enough always.
+     * class 1 at full speed, near enough always. [UsbDirect] replaces this with the
+     * speed the kernel reports when it can, since some class 2 dongles are full speed.
      */
     fun highSpeed(device: Device) = device.uacVersion == 2
 
-    /** The most frames a packet of [s] carries at [rate]. */
-    fun framesPerPacketCeil(rate: Int, s: StreamSetting, highSpeed: Boolean): Int {
-        val perMs = packetsPerMs(s, highSpeed)
-        return kotlin.math.ceil(rate / (1000.0 * perMs)).toInt() + 1
-    }
+    /**
+     * The most frames a packet of [s] carries at [rate], with one spare frame for an
+     * asynchronous DAC's feedback. An adaptive or synchronous endpoint is paced by the
+     * host, so its packets are exactly the nominal size.
+     */
+    fun framesPerPacketCeil(rate: Int, s: StreamSetting, highSpeed: Boolean): Int =
+        exactFramesPerPacket(rate, s, highSpeed) + if (s.asynchronous) 1 else 0
+
+    /** The frames a packet carries at [rate] before any feedback headroom. */
+    fun exactFramesPerPacket(rate: Int, s: StreamSetting, highSpeed: Boolean): Int =
+        kotlin.math.ceil(rate / (1000.0 * packetsPerMs(s, highSpeed))).toInt()
 
     /** Packets each millisecond: one at full speed; at high speed, 8 for bInterval 1, 4 for 2, and so on. */
     fun packetsPerMs(s: StreamSetting, highSpeed: Boolean): Int =

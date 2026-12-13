@@ -38,6 +38,42 @@ class UsbAudioDescriptorsTest {
         bytes(9, 5, 0x02, 0x09, 0xC8, 0x00, 1, 0, 0),         // ISO OUT ep 2, adaptive, 200 bytes
     ).reduce { a, b -> a + b }
 
+    /**
+     * A KTMicro "KT USB Audio" headset dongle (31b2:1002): class 1, full speed,
+     * 16- and 24-bit stereo playback listing only 48 and 96 kHz, adaptive, with
+     * exactly-sized 384/576-byte endpoints. It takes 44.1 kHz even though its
+     * descriptor doesn't list it; this is the DAC from the bug report.
+     */
+    private val ktUsbAudio = listOf(
+        bytes(9, 4, 0, 0, 0, 1, 1, 0, 0),                      // interface 0: audio control
+        bytes(10, 0x24, 1, 0x00, 0x01, 30, 0, 2, 1, 2),        // header, bcdADC 1.00, two streaming interfaces
+        bytes(9, 4, 1, 0, 0, 1, 2, 0, 0),                      // capture interface 1 alt 0
+        bytes(9, 4, 1, 1, 1, 1, 2, 0, 0),                      // capture alt 1
+        bytes(7, 0x24, 1, 4, 1, 1, 0),                         // AS_GENERAL: PCM
+        bytes(11, 0x24, 2, 1, 1, 2, 16, 1, 0x80, 0xBB, 0x00),  // 1 ch, 16 bits, 48000
+        bytes(9, 5, 0x81, 0x05, 0x60, 0x00, 1, 0, 0),          // ISO IN ep 1, async, 96 bytes
+        bytes(9, 4, 2, 0, 0, 1, 2, 0, 0),                      // playback interface 2 alt 0
+        bytes(9, 4, 2, 1, 1, 1, 2, 0, 0),                      // playback alt 1
+        bytes(7, 0x24, 1, 5, 1, 1, 0),                         // AS_GENERAL: PCM
+        bytes(14, 0x24, 2, 1, 2, 2, 16, 2, 0x80, 0xBB, 0x00, 0x00, 0x77, 0x01), // 2 ch, 16 bits, 48000 & 96000
+        bytes(9, 5, 0x01, 0x09, 0x80, 0x01, 1, 0, 0),          // ISO OUT ep 1, adaptive, 384 bytes
+        bytes(9, 4, 2, 2, 1, 1, 2, 0, 0),                      // playback alt 2
+        bytes(7, 0x24, 1, 5, 1, 1, 0),
+        bytes(14, 0x24, 2, 1, 2, 3, 24, 2, 0x80, 0xBB, 0x00, 0x00, 0x77, 0x01), // 2 ch, 24 bits, same rates
+        bytes(9, 5, 0x01, 0x09, 0x40, 0x02, 1, 0, 0),          // 576 bytes
+    ).reduce { a, b -> a + b }
+
+    /** A class 1 DAC that clocks itself (async), lists only 48 kHz and has room to spare. */
+    private val uac1Async = listOf(
+        bytes(9, 4, 0, 0, 0, 1, 1, 0, 0),
+        bytes(10, 0x24, 1, 0x00, 0x01, 30, 0, 1, 1, 0),
+        bytes(9, 4, 1, 0, 0, 1, 2, 0, 0),
+        bytes(9, 4, 1, 1, 1, 1, 2, 0, 0),
+        bytes(7, 0x24, 1, 1, 1, 1, 0),
+        bytes(11, 0x24, 2, 1, 2, 2, 16, 1, 0x80, 0xBB, 0x00),
+        bytes(9, 5, 0x01, 0x05, 0xE8, 0x03, 1, 0, 0),          // ISO OUT ep 1, async, 1000 bytes
+    ).reduce { a, b -> a + b }
+
     @Test fun readsAClassTwoDac() {
         val d = UsbAudioDescriptors.parse(uac2)!!
         assertEquals(2, d.uacVersion)
@@ -66,7 +102,35 @@ class UsbAudioDescriptorsTest {
         assertEquals(listOf(44_100, 48_000), s.rates)
         assertEquals(0x02, s.endpoint); assertEquals(200, s.maxPacket); assertEquals(2, s.sync); assertEquals(0, s.feedbackEndpoint)
         assertNotNull(UsbAudioDescriptors.choose(d, 2, 16, 48_000))
-        // A rate it doesn't list isn't asked of it.
+        // A rate the endpoint can't carry isn't asked of it.
         assertNull(UsbAudioDescriptors.choose(d, 2, 16, 96_000))
+    }
+
+    @Test fun asksAKtMicroDacForAnUnlistedRate() {
+        val d = UsbAudioDescriptors.parse(ktUsbAudio)!!
+        assertEquals(1, d.uacVersion)
+        // Its descriptor lists only 48 and 96 kHz, but the adaptive endpoint takes 44.1.
+        val s16 = UsbAudioDescriptors.choose(d, 2, 16, 44_100)!!
+        assertEquals(16, s16.bits); assertEquals(0x01, s16.endpoint); assertEquals(2, s16.sync)
+        val s24 = UsbAudioDescriptors.choose(d, 2, 24, 44_100)!!
+        assertEquals(24, s24.bits)
+        // Exactly-sized 96 kHz packets (384 and 576 bytes) must fit too.
+        assertEquals(16, UsbAudioDescriptors.choose(d, 2, 16, 96_000)!!.bits)
+        assertEquals(24, UsbAudioDescriptors.choose(d, 2, 24, 96_000)!!.bits)
+        // A rate the endpoint cannot carry is still refused.
+        assertNull(UsbAudioDescriptors.choose(d, 2, 16, 192_000))
+    }
+
+    @Test fun adaptivePacketsAreExactlySized() {
+        val d = UsbAudioDescriptors.parse(ktUsbAudio)!!
+        val s = d.streams.first { it.bits == 16 }
+        assertEquals(96, UsbAudioDescriptors.exactFramesPerPacket(96_000, s, highSpeed = false))
+        assertEquals(96, UsbAudioDescriptors.framesPerPacketCeil(96_000, s, highSpeed = false))
+    }
+
+    @Test fun doesNotForceARateOnAnAsynchronousDac() {
+        val d = UsbAudioDescriptors.parse(uac1Async)!!
+        assertNotNull(UsbAudioDescriptors.choose(d, 2, 16, 48_000))
+        assertNull(UsbAudioDescriptors.choose(d, 2, 16, 44_100))
     }
 }

@@ -65,6 +65,14 @@ object BitPerfectUsb {
      */
     @Volatile var sourceEncoding: Int = C.ENCODING_PCM_16BIT
 
+    /**
+     * The song's own bit depth (from its FLAC stream info or container format), so a
+     * 24-bit master decoded to float is still offered to a 24-bit DAC as 24-bit
+     * rather than mistaken for a 32-bit source. 32 until a track says otherwise, so
+     * an unknown source is never cut down to 16 bits.
+     */
+    @Volatile var sourceBits: Int = 32
+
     // Made when first needed, so the decoder side can tell this object a song's format off a device too.
     private val media: AudioAttributes by lazy {
         AudioAttributes.Builder()

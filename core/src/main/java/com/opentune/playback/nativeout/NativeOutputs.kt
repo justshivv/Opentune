@@ -33,7 +33,14 @@ class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutpu
         // The direct driver says itself why it can't open (UsbDirect.open); the others are reported here.
         if (!NativeAudio.loaded && mode != BitPerfectOutput.USB_DIRECT) return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
         val channels = Integer.bitCount(config.channelMask)
-        val bits = BitPerfectUsb.bitsOf(BitPerfectUsb.sourceEncoding).coerceIn(16, 32)
+        // A float carrier holds at most 24 bits exactly: ask the direct DAC for the
+        // master's depth, capped at 24, instead of demanding a 32-bit word a 24-bit
+        // DAC doesn't have. The other outputs keep their own format choice.
+        val bits = if (mode == BitPerfectOutput.USB_DIRECT && BitPerfectUsb.sourceEncoding == C.ENCODING_PCM_FLOAT) {
+            minOf(BitPerfectUsb.sourceBits, 24).coerceIn(16, 32)
+        } else {
+            BitPerfectUsb.bitsOf(BitPerfectUsb.sourceEncoding).coerceIn(16, 32)
+        }
         // The phone's own DAC or jack, opened exclusively through AAudio, only from Android 10:
         // a crash in there can't be caught and takes the whole app down. Android's own output instead.
         if (mode != BitPerfectOutput.USB_DIRECT && !AAudioGuard.usable) return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
@@ -189,7 +196,13 @@ internal class UsbDirectOutput(
             session.fd, s.endpoint, s.feedbackEndpoint, s.maxPacket, s.feedbackPacket,
             session.highSpeed, UsbAudioDescriptors.packetsPerMs(s, session.highSpeed), s.frameBytes, session.rate, RING_MS,
         )
-        check(handle != 0L) { "The DAC wouldn't stream" }
+        if (handle == 0L) {
+            // Let go of the DAC and leave the reason for the Audio Pipeline instead of
+            // silently falling back while UsbDirect still says Streaming.
+            val why = com.opentune.i18n.Tr.t("The DAC wouldn't stream")
+            UsbDirect.streamFailed(session, why)
+            error(why)
+        }
         BitPerfectUsb.reportNative(BitPerfectUsb.Status.Active(session.deviceName, session.rate, s.bits, "${s.bits}-bit, direct driver"))
     }
 
