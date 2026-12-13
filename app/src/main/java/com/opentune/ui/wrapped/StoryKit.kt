@@ -207,6 +207,8 @@ internal class StoryMode(
     val held: () -> Boolean = { false },
     val feel: ((Haptics.Cue) -> Unit)? = null,
     val sharing: Boolean = false,
+    /** The page has shown what it was keeping back (the song played most), so its music can come in. */
+    val onReveal: () -> Unit = {},
 )
 
 internal val LocalStoryMode = compositionLocalOf { StoryMode() }

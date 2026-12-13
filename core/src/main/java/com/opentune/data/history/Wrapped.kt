@@ -155,7 +155,9 @@ object Wrapped {
             topSongs = bySong.take(5).map { (_, list) -> entry(list, list.first().title, list.first().artist) },
             // Each artist with the song of theirs played most, for the story to play on their page.
             topArtists = byArtist.take(5).map { (name, list) ->
-                val most = list.groupBy { it.videoId }.values.maxWith(compareBy<List<PlayRecord>> { it.size }.thenBy { it.sumOf(::listenedMs) })
+                // Not the song played most overall where they have another: that's kept for its own page.
+                val topId = bySong.firstOrNull()?.first
+                val most = list.groupBy { it.videoId }.let { songs -> songs.filterKeys { it != topId }.ifEmpty { songs } }.values.maxWith(compareBy<List<PlayRecord>> { it.size }.thenBy { it.sumOf(::listenedMs) })
                 entry(list, name, com.opentune.i18n.Tr.f("{0} songs", list.distinctBy { it.videoId }.size)).copy(song = most.first().toSong())
             },
             topAlbum = byAlbum.firstOrNull()?.let { (name, list) -> entry(list, name, mainArtist(list.first().artist)) },

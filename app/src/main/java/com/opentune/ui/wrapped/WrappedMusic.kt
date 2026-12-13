@@ -71,6 +71,7 @@ internal class WrappedMusic(context: Context) {
     private var closed = false
     private var soundtrack: List<Song?> = emptyList()
     private var page = 0
+    private var hiding = false
     /** Waiting for a song before calm music fills in. */
     private var fallback: Job? = null
 
@@ -95,10 +96,15 @@ internal class WrappedMusic(context: Context) {
         settle()
     }
 
-    /** The story is on page [index]: its song comes in. */
-    fun cue(index: Int) {
-        if (closed || index == page) return
+    /**
+     * The story is on page [index]: its song comes in. While the page still [hides] what it
+     * reveals, the song before it plays on (or the calm music, rather than give it away), and
+     * its own song waits, ready, for the reveal.
+     */
+    fun cue(index: Int, hides: Boolean = false) {
+        if (closed || (index == page && hides == hiding)) return
         page = index
+        hiding = hides
         settle()
     }
 
@@ -135,8 +141,9 @@ internal class WrappedMusic(context: Context) {
     private fun settle() {
         if (closed) return
         val on = wanted && !held
-        val song = soundtrack.getOrNull(page)
-        val next = soundtrack.drop(page + 1).firstOrNull { it != null && it.videoId != song?.videoId }
+        val own = soundtrack.getOrNull(page)
+        val song = if (hiding) soundtrack.getOrNull(page - 1)?.takeIf { it.videoId != own?.videoId } else own
+        val next = if (hiding) own else soundtrack.drop(page + 1).firstOrNull { it != null && it.videoId != song?.videoId }
         songs.play(if (on) song else null, if (on) next else null)
         when {
             !on || songs.sounding -> {

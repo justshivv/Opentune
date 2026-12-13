@@ -33,10 +33,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
@@ -88,6 +89,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
+import kotlinx.coroutines.delay
 
 // ---- Type and motion ---------------------------------------------------------
 
@@ -869,11 +871,21 @@ private fun RankSlide(title: String, items: List<Rank>, firstRank: Int, round: B
 @Composable
 internal fun TopSongSlide(s: Wrapped.Summary, look: Palette, still: Boolean) {
     val song = s.topSongs.firstOrNull() ?: return
-    val flipAt = 2_300
-    val t = timeline(flipAt + 2_200, still) {
-        // The card turns over with a quick rise into a click.
-        at(flipAt, Cue.RISE)
-        at(flipAt + 500, Cue.TICK)
+    val mode = LocalStoryMode.current
+    // The card turns over on its own after a moment, or at once when it's tapped.
+    var flipAt by remember { mutableIntStateOf(2_300) }
+    val t = timeline(2_300 + 2_200, still)
+    val shown = t >= flipAt
+    val now by rememberUpdatedState(t)
+    LaunchedEffect(shown) {
+        if (!shown) return@LaunchedEffect
+        mode.onReveal()
+        // A quick rise into a click as it turns (a tap has had its own already).
+        if (!still && !mode.still && flipAt == 2_300) {
+            mode.feel?.invoke(Cue.RISE)
+            delay(500)
+            mode.feel?.invoke(Cue.TICK)
+        }
     }
     val wobble = loop(1_100, still || t >= flipAt, 0f)
     val orbit = loop(20_000, still)
@@ -913,7 +925,19 @@ internal fun TopSongSlide(s: Wrapped.Summary, look: Palette, still: Boolean) {
             val angle = 180f * flip
             val corner = RoundedCornerShape(14.dp * k)
             Box(
-                Modifier.fillMaxSize(0.86f).graphicsLayer {
+                Modifier.fillMaxSize(0.86f)
+                    .then(
+                        // The question mark asks to be tapped: a tap turns it over, rather than turning the page.
+                        if (shown) Modifier else Modifier.pointerInput(Unit) {
+                            detectTapGestures {
+                                if (now < flipAt) {
+                                    mode.feel?.invoke(Cue.CLICK)
+                                    flipAt = now.toInt()
+                                }
+                            }
+                        },
+                    )
+                    .graphicsLayer {
                     rotationY = angle
                     cameraDistance = 14f * density
                     rotationZ = if (t < flipAt) sin(wobble * 2f * PI.toFloat()) * 5f else 0f

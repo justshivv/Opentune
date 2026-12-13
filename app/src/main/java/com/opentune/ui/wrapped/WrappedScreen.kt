@@ -302,9 +302,11 @@ fun WrappedScreen(
     }
     // Never two things at once: nothing while the app's player is going.
     val audible = music != null && ui.wrappedMusic && !offer && !mainBusy && inFront
+    // The song played most isn't heard before its card has turned over.
+    var revealed by remember(index) { mutableStateOf(false) }
     if (music != null) {
         LaunchedEffect(soundtrack) { music.setSoundtrack(soundtrack) }
-        LaunchedEffect(index) { music.cue(index) }
+        LaunchedEffect(index, revealed) { music.cue(index, hides = slides.getOrNull(index) == Slide.TOP_SONG && !revealed) }
         LaunchedEffect(audible) { music.setAudible(audible) }
         DisposableEffect(music) {
             onDispose { music.close { if (pausedMain) player?.play() } }
@@ -354,7 +356,7 @@ fun WrappedScreen(
         }
     }
     // Each page's feels, from the same clock as its motion; none with less motion.
-    val mode = StoryMode(still = still, held = { held }, feel = onCue ?: haptics::cue)
+    val mode = StoryMode(still = still, held = { held }, feel = onCue ?: haptics::cue, onReveal = { revealed = true })
 
     val page: @Composable (Int, Boolean, Modifier) -> Unit = { i, frozen, modifier ->
         val slide = slides.getOrNull(i)
