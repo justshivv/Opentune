@@ -49,6 +49,17 @@ class WrappedMusicTest {
         assertEquals(mapOf(3 to listOf("v03", "v01")), leads.mapValues { (_, l) -> l.map { it?.videoId } })
     }
 
+    @Test fun aTopArtistKnownOnlyForTheTopSongPlaysIt() {
+        // Every song its own artist: the top artist is the top song's, and their pages play it.
+        val records = (1..12).flatMap { n ->
+            List(21 - n) { k -> com.opentune.data.history.PlayRecord("v%02d".format(n), "Song $n", "Solo $n", playedAt = 1_000L + n * 100 + k, listenedMs = 180_000) }
+        }
+        val s = com.opentune.data.history.Wrapped.summarize(records, sinceMs = 0, nowMs = 10_000_000)
+        val ids = WrappedTune.soundtrack(pages, s) { true }.map { it?.videoId }
+        assertEquals("v01", ids[3])
+        assertEquals("v01", ids[4])
+    }
+
     @Test fun theTopSongIsntHeardBeforeItsPage() {
         // Only the top song is the artist's: their pages play others.
         val ids = WrappedTune.soundtrack(pages, summary) { it != "v02" && it != "v04" && it != "v05" && it != "v06" }.map { it?.videoId }
@@ -57,8 +68,8 @@ class WrappedMusicTest {
 
     @Test fun aSongThatCantPlayIsLeftOutAndAPageWithoutOneCarriesOn() {
         val ids = WrappedTune.soundtrack(pages, summary) { it != "v01" && it != "v05" }.map { it?.videoId }
-        // The top song v02 is Beta's, so their pages play others; #3 and #2's moments (v07, v03) are kept for theirs.
-        assertEquals(listOf("v10", "v09", "v08", "v06", "v04", "v02", "v03", "v02"), ids)
+        // The top song v02 is Beta's, so their pages play another of theirs (v04); #3 and #2's moments (v07, v03) are kept for theirs.
+        assertEquals(listOf("v09", "v08", "v06", "v04", "v04", "v02", "v03", "v02"), ids)
         // Only two songs to play: the first pages carry on with what comes after them.
         val two = WrappedTune.soundtrack(pages, summary) { it == "v01" || it == "v02" }.map { it?.videoId }
         assertEquals(listOf("v02", "v02", "v02", "v02", "v02", "v01", "v02", "v01"), two)

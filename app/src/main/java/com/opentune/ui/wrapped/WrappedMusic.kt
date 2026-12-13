@@ -99,6 +99,7 @@ internal class WrappedMusic(context: Context) {
         if (closed || (list == soundtrack && leads == this.leads)) return
         soundtrack = list
         this.leads = leads
+        Log.d(SongDeck.TAG, "Soundtrack: ${list.mapIndexed { i, s -> "$i=${s?.videoId}" }}, leads: ${leads.mapValues { (_, l) -> l.map { s -> "${s?.videoId} (${s?.title} - ${s?.artist})" } }}")
         settle()
     }
 
@@ -164,6 +165,7 @@ internal class WrappedMusic(context: Context) {
         fun opening(p: Int) = leads[p]?.firstOrNull() ?: soundtrack.getOrNull(p)
         // What comes after, made ready behind: the next page's song, or every song of a page
         // whose names go by quickly, so none of them has to load in the moment it gets.
+        Log.d(SongDeck.TAG, "Page $page stage $stage${if (hiding) " hidden" else ""}: ${song?.videoId ?: "none"}")
         val ahead = when {
             hiding -> listOf(own)
             teasing -> lead.drop(stage + 1) + own
@@ -297,7 +299,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
             side.player.play()
             withTimeoutOrNull(WrappedTune.READY_WAIT_MS) { while (!side.player.isPlaying) delay(POLL_MS) }
             active = side
-            Log.d(TAG, "${song.videoId} plays from ${side.player.currentPosition / 1000} s")
+            Log.d(TAG, "${song.videoId} (${song.title} - ${song.artist}) plays from ${side.player.currentPosition / 1000} s")
             report()
         }
         // The first song rises slowly out of silence; after that each melts into the next.
@@ -445,7 +447,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
             })
         }
 
-    private companion object {
+    companion object {
         const val TAG = "WrappedMusic"
         const val FRAME_MS = 16L
         const val POLL_MS = 50L
@@ -595,8 +597,12 @@ internal object WrappedTune {
         fun ok(song: Song?) = song?.takeIf { playable(it.videoId) }
         val top = s.topSongs.mapNotNull { ok(it.song) }
         val first = top.firstOrNull() ?: s.playedMost.firstNotNullOfOrNull(::ok)
-        // Never the top song before its own page, where it's the surprise.
-        val artist = ok(s.topArtists.firstOrNull()?.song)?.takeIf { it.videoId != first?.videoId }
+        // Their song played most, which is the top song only when nothing else of theirs was
+        // played (see Wrapped.summarize): better it, before its own page, than another's song.
+        val artist = s.topArtists.firstOrNull()?.let { e ->
+            val theirs = (listOfNotNull(e.song) + s.playedMost.filter { it.artist == e.title }).mapNotNull(::ok)
+            theirs.firstOrNull { it.videoId != first?.videoId } ?: theirs.firstOrNull()
+        }
         // The top five's page: the runner-up, unless the artist's pages have just played it.
         val runnerUp = top.drop(1).firstOrNull { it.videoId != artist?.videoId } ?: top.getOrNull(1)
         val out = MutableList<Song?>(slides.size) { null }
