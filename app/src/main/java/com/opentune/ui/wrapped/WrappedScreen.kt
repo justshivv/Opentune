@@ -1,5 +1,7 @@
 package com.opentune.ui.wrapped
 
+import com.opentune.data.model.Song
+import com.opentune.i18n.Tr
 import com.opentune.ui.theme.AppShapes
 
 import androidx.activity.compose.BackHandler
@@ -52,6 +54,7 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -304,9 +307,14 @@ fun WrappedScreen(
     val audible = music != null && ui.wrappedMusic && !offer && !mainBusy && inFront
     // The song played most isn't heard before its card has turned over.
     var revealed by remember(index) { mutableStateOf(false) }
+    // The top artist page plays a moment of each name as it goes by.
+    var stage by remember(index) { mutableIntStateOf(0) }
+    val teasers = remember(s, slides) {
+        s?.let { WrappedTune.teasers(slides, it) { id -> !com.opentune.data.radio.Radio.isRadio(id) && !com.opentune.data.podcasts.Podcasts.isEpisode(id) } }.orEmpty()
+    }
     if (music != null) {
-        LaunchedEffect(soundtrack) { music.setSoundtrack(soundtrack) }
-        LaunchedEffect(index, revealed) { music.cue(index, hides = slides.getOrNull(index) == Slide.TOP_SONG && !revealed) }
+        LaunchedEffect(soundtrack, teasers) { music.setSoundtrack(soundtrack, teasers) }
+        LaunchedEffect(index, revealed, stage) { music.cue(index, hides = slides.getOrNull(index) == Slide.TOP_SONG && !revealed, stage = stage) }
         LaunchedEffect(audible) { music.setAudible(audible) }
         DisposableEffect(music) {
             onDispose { music.close { if (pausedMain) player?.play() } }
@@ -356,7 +364,7 @@ fun WrappedScreen(
         }
     }
     // Each page's feels, from the same clock as its motion; none with less motion.
-    val mode = StoryMode(still = still, held = { held }, feel = onCue ?: haptics::cue, onReveal = { revealed = true })
+    val mode = StoryMode(still = still, held = { held }, feel = onCue ?: haptics::cue, onReveal = { revealed = true }, onStage = { stage = it })
 
     val page: @Composable (Int, Boolean, Modifier) -> Unit = { i, frozen, modifier ->
         val slide = slides.getOrNull(i)
@@ -444,6 +452,11 @@ fun WrappedScreen(
             StoryClose(onBack)
         }
         StoryBar(slides.size.coerceAtLeast(1), index, { if (s == null) 0f else progress }, Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 46.dp))
+        // What's playing, at the top in the middle, clear of the buttons.
+        NowPlaying(
+            music?.playing?.value, still,
+            Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 6.dp).padding(horizontal = 104.dp),
+        )
         if (s != null) {
             StoryShareButton(
                 onClick = { share(summaryLine = shown == Slide.SUMMARY) },
@@ -506,6 +519,64 @@ private fun Gathering(still: Boolean, modifier: Modifier) {
  * app's own player has the floor, an offer to play the story's music instead:
  * your top [songs], or calm music when there are none to play.
  */
+/** The song heard now, its title over its artist beside its spinning cover, in a capsule; fades between songs and away in silence. */
+@Composable
+private fun NowPlaying(song: Song?, still: Boolean, modifier: Modifier = Modifier) {
+    androidx.compose.animation.AnimatedContent(
+        targetState = song,
+        contentKey = { it?.videoId },
+        transitionSpec = {
+            val ms = if (still) 0 else 450
+            androidx.compose.animation.fadeIn(tween(ms)) togetherWith androidx.compose.animation.fadeOut(tween(ms))
+        },
+        contentAlignment = Alignment.Center,
+        modifier = modifier,
+        label = "nowPlaying",
+    ) { now ->
+        if (now == null) {
+            Box(Modifier.height(36.dp))
+            return@AnimatedContent
+        }
+        // A see-through capsule, so it reads on every page's colours.
+        Row(
+            Modifier
+                .height(36.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.12f))
+                .padding(start = 6.dp, end = 14.dp)
+                .semantics(mergeDescendants = true) { contentDescription = "${Tr.t("Now playing")}: ${now.title}, ${now.artist}" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            SpinningCover(now, still, Modifier.size(26.dp))
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(now.title, style = type(13.sp, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(now.artist, style = type(11.sp, FontWeight.Medium, Soft), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** The song's cover, small, with an arc going round it while it plays; the arc stands still with less motion. */
+@Composable
+private fun SpinningCover(song: Song, still: Boolean, modifier: Modifier = Modifier) {
+    val turn = if (still) 0.15f else rememberInfiniteTransition(label = "cover").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1_400, easing = LinearEasing)), label = "turn",
+    ).value
+    Box(modifier, contentAlignment = Alignment.Center) {
+        ArtTile(song.thumbnailUrl, song.title, Modifier.fillMaxSize(0.72f), RoundedCornerShape(4.dp))
+        Canvas(Modifier.fillMaxSize()) {
+            val w = 1.5.dp.toPx()
+            val r = size.minDimension / 2f - w / 2f
+            val box = Size(r * 2, r * 2)
+            val at = Offset(center.x - r, center.y - r)
+            drawArc(Color.White, turn * 360f - 90f, 95f, false, at, box, style = Stroke(w, cap = StrokeCap.Round))
+            drawArc(Color.White.copy(alpha = 0.5f), turn * 360f + 5f, 70f, false, at, box, style = Stroke(w, cap = StrokeCap.Round))
+        }
+    }
+}
+
 @Composable
 private fun MusicButton(offer: Boolean, songs: Boolean, on: Boolean, onToggle: () -> Unit, onOffer: () -> Unit) {
     if (offer) {

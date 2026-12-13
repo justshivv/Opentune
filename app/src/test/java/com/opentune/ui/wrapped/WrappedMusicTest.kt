@@ -22,13 +22,31 @@ class WrappedMusicTest {
     @Test fun eachPagePlaysItsSongAndTheRestClimbTowardTheTop() {
         val ids = WrappedTune.soundtrack(pages, summary) { true }.map { it?.videoId }
         // The artist's pages their song played most, the top song's page and the last the top song,
-        // the top five the runner-up; the first pages from further down, rising.
-        assertEquals(listOf("v05", "v04", "v03", "v02", "v02", "v01", "v02", "v01"), ids)
+        // the top five the next song the artist's pages haven't played; the first pages from further down, rising.
+        assertEquals(listOf("v06", "v05", "v04", "v02", "v02", "v01", "v03", "v01"), ids)
+    }
+
+    @Test fun theTopArtistsPageHasAMomentOfNumberThreeThenTwo() {
+        // Beta is #1; Alpha #2 (their song v03, as v01 is the top song); the next artist, "Solo 7", #3.
+        val leads = WrappedTune.teasers(pages, summary) { true }
+        assertEquals(mapOf(3 to listOf("v07", "v03")), leads.mapValues { (_, l) -> l.map { it?.videoId } })
+        // Not heard on the pages before it.
+        val ids = WrappedTune.soundtrack(pages, summary) { true }.map { it?.videoId }
+        assertTrue(ids.subList(0, 3).none { it == "v07" || it == "v03" })
+        // Nothing of theirs to play: no moments.
+        assertEquals(emptyMap<Int, List<Any?>>(), WrappedTune.teasers(pages, summary) { it != "v07" && it != "v03" })
+    }
+
+    @Test fun theTopSongIsntHeardBeforeItsPage() {
+        // Only the top song is the artist's: their pages play others.
+        val ids = WrappedTune.soundtrack(pages, summary) { it != "v02" && it != "v04" && it != "v05" && it != "v06" }.map { it?.videoId }
+        assertTrue(ids.subList(0, 5).none { it == "v01" })
     }
 
     @Test fun aSongThatCantPlayIsLeftOutAndAPageWithoutOneCarriesOn() {
         val ids = WrappedTune.soundtrack(pages, summary) { it != "v01" && it != "v05" }.map { it?.videoId }
-        assertEquals(listOf("v07", "v06", "v04", "v02", "v02", "v02", "v03", "v02"), ids)
+        // The top song v02 is Beta's, so their pages play others; #3 and #2's moments (v07, v03) are kept for theirs.
+        assertEquals(listOf("v10", "v09", "v08", "v06", "v04", "v02", "v03", "v02"), ids)
         // Only two songs to play: the first pages carry on with what comes after them.
         val two = WrappedTune.soundtrack(pages, summary) { it == "v01" || it == "v02" }.map { it?.videoId }
         assertEquals(listOf("v02", "v02", "v02", "v02", "v02", "v01", "v02", "v01"), two)

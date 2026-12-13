@@ -209,6 +209,8 @@ internal class StoryMode(
     val sharing: Boolean = false,
     /** The page has shown what it was keeping back (the song played most), so its music can come in. */
     val onReveal: () -> Unit = {},
+    /** Which of the page's moments is up (the top artist page's names from #3 to #1), so its music can follow. */
+    val onStage: (Int) -> Unit = {},
 )
 
 internal val LocalStoryMode = compositionLocalOf { StoryMode() }

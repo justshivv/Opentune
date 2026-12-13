@@ -1,5 +1,7 @@
 package com.opentune.ui.wrapped
 
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import android.content.Context
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -72,6 +74,9 @@ internal class WrappedMusic(context: Context) {
     private var soundtrack: List<Song?> = emptyList()
     private var page = 0
     private var hiding = false
+    /** Songs a page plays a moment of each before its own (see [WrappedTune.teasers]), and which is up. */
+    private var leads: Map<Int, List<Song?>> = emptyMap()
+    private var stage = 0
     /** Waiting for a song before calm music fills in. */
     private var fallback: Job? = null
 
@@ -90,21 +95,26 @@ internal class WrappedMusic(context: Context) {
         .build()
 
     /** The song for each page, in the pages' order; null for a page with none. */
-    fun setSoundtrack(list: List<Song?>) {
-        if (closed || list == soundtrack) return
+    fun setSoundtrack(list: List<Song?>, leads: Map<Int, List<Song?>> = emptyMap()) {
+        if (closed || (list == soundtrack && leads == this.leads)) return
         soundtrack = list
+        this.leads = leads
         settle()
     }
 
+    private val _playing = mutableStateOf<Song?>(null)
+    /** The song heard now; null in silence or under the calm music. */
+    val playing: State<Song?> get() = _playing
+
     /**
      * The story is on page [index]: its song comes in. While the page still [hides] what it
-     * reveals, the song before it plays on (or the calm music, rather than give it away), and
-     * its own song waits, ready, for the reveal.
+     * reveals, the music fades to silence, and its own song waits, ready, for the reveal.
      */
-    fun cue(index: Int, hides: Boolean = false) {
-        if (closed || (index == page && hides == hiding)) return
+    fun cue(index: Int, hides: Boolean = false, stage: Int = 0) {
+        if (closed || (index == page && hides == hiding && stage == this.stage)) return
         page = index
         hiding = hides
+        this.stage = stage
         settle()
     }
 
@@ -142,11 +152,26 @@ internal class WrappedMusic(context: Context) {
         if (closed) return
         val on = wanted && !held
         val own = soundtrack.getOrNull(page)
-        val song = if (hiding) soundtrack.getOrNull(page - 1)?.takeIf { it.videoId != own?.videoId } else own
-        val next = if (hiding) own else soundtrack.drop(page + 1).firstOrNull { it != null && it.videoId != song?.videoId }
-        songs.play(if (on) song else null, if (on) next else null)
+        val lead = leads[page].orEmpty()
+        val teasing = !hiding && stage < lead.size
+        // Hushed for the moment before a reveal, its song waiting ready behind.
+        val song = when {
+            hiding -> null
+            teasing -> lead[stage] ?: own
+            else -> own
+        }
+        // A page's first song is the first of its leads, where it has some.
+        fun opening(p: Int) = leads[p]?.firstOrNull() ?: soundtrack.getOrNull(p)
+        val next = when {
+            hiding -> own
+            teasing -> lead.drop(stage + 1).firstOrNull { it != null } ?: own
+            else -> (page + 1 until soundtrack.size).asSequence().map(::opening).firstOrNull { it != null && it.videoId != song?.videoId }
+        }
+        // The names on the top artist's page go by quickly: so do their songs.
+        songs.play(if (on) song else null, if (on) next else null, quick = lead.isNotEmpty())
+        _playing.value = if (on) songs.playing else null
         when {
-            !on || songs.sounding -> {
+            !on || hiding || songs.sounding -> {
                 fallback?.cancel()
                 fallback = null
                 calm.setAudible(false)
@@ -201,6 +226,9 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
     /** Whether a song is playing now. */
     var sounding = false
         private set
+    /** The song playing now, when one is. */
+    var playing: Song? = null
+        private set
 
     fun failed(song: Song): Boolean = song.videoId in broken
 
@@ -209,13 +237,13 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
      * made ready behind it. Asking for the same again changes nothing; anything else
      * replaces whatever was under way.
      */
-    fun play(song: Song?, next: Song?) {
+    fun play(song: Song?, next: Song?, quick: Boolean = false) {
         if (closed || (asked && song?.videoId == target && next?.videoId == upNext)) return
         asked = true
         target = song?.videoId
         upNext = next?.videoId
         job?.cancel()
-        job = scope.launch { go(song, next) }
+        job = scope.launch { go(song, next, quick) }
     }
 
     fun close(then: () -> Unit) {
@@ -234,7 +262,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         }
     }
 
-    private suspend fun go(song: Song?, next: Song?) {
+    private suspend fun go(song: Song?, next: Song?, quick: Boolean) {
         if (song == null) {
             fade(null, WrappedTune.OUT_MS)
             sides.forEach { it.player.pause() }
@@ -269,7 +297,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         }
         // The first song rises slowly out of silence; after that each melts into the next.
         val first = sides.none { it !== side && it.x > 0f } && side.x == 0f
-        fade(side, if (first) WrappedTune.IN_MS else WrappedTune.CROSS_MS)
+        fade(side, if (quick) WrappedTune.QUICK_MS else if (first) WrappedTune.IN_MS else WrappedTune.CROSS_MS)
         sides.filter { it !== side }.forEach { it.player.pause() }
         if (next != null && !failed(next) && sides.none { it.song?.videoId == next.videoId }) load(spare(), next)
     }
@@ -354,8 +382,10 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
 
     private fun report() {
         val now = active?.let { it.player.isPlaying && it.song != null } == true
-        if (now != sounding) {
+        val song = active?.song?.takeIf { now }
+        if (now != sounding || song?.videoId != playing?.videoId) {
             sounding = now
+            playing = song
             onChange()
         }
     }
@@ -507,6 +537,8 @@ internal object WrappedTune {
     const val IN_MS = 2_500L
     /** One song melting into the next as a page turns. */
     const val CROSS_MS = 1_800L
+    /** Between the quick moments of songs on the top artist's page. */
+    const val QUICK_MS = 450L
     /** Full to silence when muted or the app goes to the back. */
     const val OUT_MS = 700L
     /** Full to silence on leaving Wrapped. */
@@ -535,17 +567,21 @@ internal object WrappedTune {
         fun ok(song: Song?) = song?.takeIf { playable(it.videoId) }
         val top = s.topSongs.mapNotNull { ok(it.song) }
         val first = top.firstOrNull() ?: s.playedMost.firstNotNullOfOrNull(::ok)
-        val artist = ok(s.topArtists.firstOrNull()?.song)
+        // Never the top song before its own page, where it's the surprise.
+        val artist = ok(s.topArtists.firstOrNull()?.song)?.takeIf { it.videoId != first?.videoId }
+        // The top five's page: the runner-up, unless the artist's pages have just played it.
+        val runnerUp = top.drop(1).firstOrNull { it.videoId != artist?.videoId } ?: top.getOrNull(1)
         val out = MutableList<Song?>(slides.size) { null }
         slides.forEachIndexed { i, slide ->
             out[i] = when (slide) {
-                Slide.TOP_ARTIST, Slide.ARTISTS -> artist ?: first
+                Slide.TOP_ARTIST, Slide.ARTISTS -> artist
                 Slide.TOP_SONG, Slide.SUMMARY -> first
-                Slide.SONGS -> top.getOrNull(1) ?: first
+                Slide.SONGS -> runnerUp ?: first
                 else -> null
             }
         }
-        val saved = out.mapNotNull { it?.videoId }.toSet()
+        // Kept for their own pages, and for the moments of #3 and #2 on the top artist's.
+        val saved = out.mapNotNull { it?.videoId }.toSet() + teasers(slides, s, playable).values.flatten().mapNotNull { it?.videoId }
         val spare = (s.playedMost.mapNotNull(::ok) + top).distinctBy { it.videoId }.filter { it.videoId !in saved }
         val open = out.indices.filter { out[it] == null }
         // From further down to nearer the top as the pages go on.
@@ -555,6 +591,23 @@ internal object WrappedTune {
         for (i in out.indices) if (out[i] == null) out[i] = out.getOrNull(i - 1)
         for (i in out.indices.reversed()) if (out[i] == null) out[i] = out.getOrNull(i + 1)
         return out
+    }
+
+    /**
+     * For the top artist's page: a moment of the songs of the names that go by before theirs
+     * (#3, then #2), each its artist's song played most, never the top song (that's for its
+     * own page); a name without one playable carries on with what was playing.
+     */
+    fun teasers(slides: List<Slide>, s: Wrapped.Summary, playable: (String) -> Boolean): Map<Int, List<Song?>> {
+        val page = slides.indexOf(Slide.TOP_ARTIST).takeIf { it >= 0 } ?: return emptyMap()
+        val topSong = s.topSongs.firstOrNull()?.song?.videoId
+        val songs = s.topArtists.drop(1).take(2).reversed().map { e -> e.song?.takeIf { playable(it.videoId) && it.videoId != topSong } }
+        if (songs.all { it == null }) return emptyMap()
+        // A name with nothing to play keeps the one before it going.
+        val out = songs.toMutableList()
+        for (i in out.indices) if (out[i] == null) out[i] = out.getOrNull(i - 1)
+        for (i in out.indices.reversed()) if (out[i] == null) out[i] = out.getOrNull(i + 1)
+        return mapOf(page to out)
     }
 
     /**
