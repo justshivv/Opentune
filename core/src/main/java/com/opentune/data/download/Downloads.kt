@@ -202,7 +202,7 @@ object Downloads {
         val settings = AppSettings.playback.value
         val online = AppSettings.isOnline()
         val streamBetter = online && settings.streamDownloadsOnlyIfBetter &&
-            DownloadedCopy.streamBeatsFile(DownloadedCopy.fileKbps(entry, DownloadedCopy.durationMs(entry.song.durationText)), bestStreamKbps(videoId))
+                DownloadedCopy.streamBeatsFile(DownloadedCopy.fileKbps(entry, DownloadedCopy.durationMs(entry.song.durationText)), bestStreamKbps(videoId))
         return file.takeIf {
             DownloadedCopy.playsFile(settings.downloadedPlayback, online, metered = online && AppSettings.onMeteredNetwork(),
                 onlyIfBetter = settings.streamDownloadsOnlyIfBetter, streamBetter = streamBetter)
@@ -355,7 +355,7 @@ object Downloads {
         val live = setOf(androidx.work.WorkInfo.State.ENQUEUED, androidx.work.WorkInfo.State.RUNNING, androidx.work.WorkInfo.State.BLOCKED)
         val orphans = _entries.value.values.filter { e ->
             e.state == DownloadState.QUEUED &&
-                runCatching { wm.getWorkInfosForUniqueWork(workName(e.song.videoId)).get() }.getOrNull()?.none { it.state in live } == true
+                    runCatching { wm.getWorkInfosForUniqueWork(workName(e.song.videoId)).get() }.getOrNull()?.none { it.state in live } == true
         }
         if (orphans.isEmpty()) return
         android.util.Log.i(TAG, "Scheduling ${orphans.size} queued downloads again: no job was left for them")
@@ -459,7 +459,7 @@ object Downloads {
             if (entry.exportUri != null) continue
             val file = entry.path?.let(::File)?.takeIf { it.exists() } ?: continue
             if (!DownloadExport.compatible(file)) { skipped++; continue }
-            val uri = DownloadExport.publish(context, entry.song, file) ?: continue
+            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File)) ?: continue
             put(entry.song.videoId) { (it ?: entry).copy(exportUri = uri.toString()) }
             copied++
         }
@@ -721,7 +721,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (upgrading) com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} is now downloaded in lossless", entry.song.title), applicationContext)
             // A copy in the Music folder for other apps, when asked for and the format allows.
             if (exporting && DownloadExport.compatible(target)) {
-                DownloadExport.publish(applicationContext, entry.song, target)?.let { uri ->
+                DownloadExport.publish(applicationContext, entry.song, target, art)?.let { uri ->
                     runCatching { publish { it.copy(exportUri = uri.toString()) } }
                 }
             }
