@@ -22,6 +22,11 @@ beside the phone app on the same device without replacing it.
   seek bar, and the format line (Dolby Atmos, sample rate, bit depth, bitrate).
 - **Settings**: sign in, streaming quality, lossless, even loudness, autoplay, Automix.
 
+Lossless comes from the audio add-ons, as on the phone. The TV reads the add-on catalog at
+start-up and keeps it fresh once a day, so the sources the phone gets by itself are here too;
+Settings' **Lossless streaming** switch turns them on. The TV has no add-on editor of its own,
+so an add-on added by URL on the phone does not arrive here on its own.
+
 The design is kept light for TV hardware: no moving backgrounds or looping animation.
 Album pages and Now Playing take a still tint from the cover; every other page is plain.
 
