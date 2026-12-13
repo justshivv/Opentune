@@ -29,12 +29,16 @@ class WrappedMusicTest {
     @Test fun theTopArtistsPageHasAMomentOfNumberThreeThenTwo() {
         // Beta is #1; Alpha #2 (their song v03, as v01 is the top song); the next artist, "Solo 7", #3.
         val leads = WrappedTune.teasers(pages, summary) { true }
-        assertEquals(mapOf(3 to listOf("v07", "v03")), leads.mapValues { (_, l) -> l.map { it?.videoId } })
+        assertEquals(mapOf(3 to listOf("v07", "v03")), leads.mapValues { (_, l) -> l.map { it.firstOrNull()?.videoId } })
         // Not heard on the pages before it.
         val ids = WrappedTune.soundtrack(pages, summary) { true }.map { it?.videoId }
         assertTrue(ids.subList(0, 3).none { it == "v07" || it == "v03" })
-        // Nothing of theirs to play: no moments.
-        assertEquals(emptyMap<Int, List<Any?>>(), WrappedTune.teasers(pages, summary) { it != "v07" && it != "v03" })
+        // Alpha's v03 won't play: their moment falls back to the top song, theirs too; Solo 7 has none, so carries on with it.
+        assertEquals(mapOf(3 to listOf("v01", "v01")), WrappedTune.teasers(pages, summary) { it != "v07" && it != "v03" }.mapValues { (_, l) -> l.map { it.firstOrNull()?.videoId } })
+        // Each moment lists what could fill it, best first: Alpha's v03, then the top song.
+        assertEquals(listOf("v03", "v01"), leads.getValue(3)[1].map { it.videoId })
+        // Nothing of theirs to play at all: no moments.
+        assertEquals(emptyMap<Int, Any>(), WrappedTune.teasers(pages, summary) { it != "v07" && it != "v03" && it != "v01" })
     }
 
     @Test fun anArtistKnownOnlyForTheTopSongPlaysItRatherThanNothing() {
@@ -46,7 +50,7 @@ class WrappedMusicTest {
         }
         val s = com.opentune.data.history.Wrapped.summarize(records, sinceMs = 0, nowMs = 10_000_000)
         val leads = WrappedTune.teasers(pages, s) { true }
-        assertEquals(mapOf(3 to listOf("v03", "v01")), leads.mapValues { (_, l) -> l.map { it?.videoId } })
+        assertEquals(mapOf(3 to listOf("v03", "v01")), leads.mapValues { (_, l) -> l.map { it.firstOrNull()?.videoId } })
     }
 
     @Test fun aTopArtistKnownOnlyForTheTopSongPlaysIt() {

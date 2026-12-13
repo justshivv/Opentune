@@ -41,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -74,8 +75,11 @@ internal class WrappedMusic(context: Context) {
     private var soundtrack: List<Song?> = emptyList()
     private var page = 0
     private var hiding = false
-    /** Songs a page plays a moment of each before its own (see [WrappedTune.teasers]), and which is up. */
-    private var leads: Map<Int, List<Song?>> = emptyMap()
+    /**
+     * Songs a page plays a moment of each before its own (see [WrappedTune.teasers]): for
+     * each moment, the songs that could fill it, best first. Which is up: [stage].
+     */
+    private var leads: Map<Int, List<List<Song>>> = emptyMap()
     private var stage = 0
     /** Waiting for a song before calm music fills in. */
     private var fallback: Job? = null
@@ -95,12 +99,22 @@ internal class WrappedMusic(context: Context) {
         .build()
 
     /** The song for each page, in the pages' order; null for a page with none. */
-    fun setSoundtrack(list: List<Song?>, leads: Map<Int, List<Song?>> = emptyMap()) {
+    fun setSoundtrack(list: List<Song?>, leads: Map<Int, List<List<Song>>> = emptyMap()) {
         if (closed || (list == soundtrack && leads == this.leads)) return
         soundtrack = list
         this.leads = leads
-        Log.d(SongDeck.TAG, "Soundtrack: ${list.mapIndexed { i, s -> "$i=${s?.videoId}" }}, leads: ${leads.mapValues { (_, l) -> l.map { s -> "${s?.videoId} (${s?.title} - ${s?.artist})" } }}")
+        Log.d(SongDeck.TAG, "Soundtrack: ${list.mapIndexed { i, s -> "$i=${s?.videoId}" }}, leads: ${leads.mapValues { (_, l) -> l.map { c -> c.map { s -> "${s.videoId} (${s.title} - ${s.artist})" } } }}")
+        // The moments get two seconds each: a song that won't play has to be known well before.
+        songs.scout(leads.values.flatten().flatten())
         settle()
+    }
+
+    /** The moments of page [p]: for each, the first of its songs not known to fail; gaps carry on with a neighbour's. */
+    private fun leadsOf(p: Int): List<Song?> {
+        val out = leads[p].orEmpty().map { c -> c.firstOrNull { !songs.failed(it) } }.toMutableList()
+        for (i in out.indices) if (out[i] == null) out[i] = out.getOrNull(i - 1)
+        for (i in out.indices.reversed()) if (out[i] == null) out[i] = out.getOrNull(i + 1)
+        return out
     }
 
     private val _playing = mutableStateOf<Song?>(null)
@@ -153,7 +167,7 @@ internal class WrappedMusic(context: Context) {
         if (closed) return
         val on = wanted && !held
         val own = soundtrack.getOrNull(page)
-        val lead = leads[page].orEmpty()
+        val lead = leadsOf(page)
         val teasing = !hiding && stage < lead.size
         // Hushed for the moment before a reveal, its song waiting ready behind.
         val song = when {
@@ -162,7 +176,7 @@ internal class WrappedMusic(context: Context) {
             else -> own
         }
         // A page's first song is the first of its leads, where it has some.
-        fun opening(p: Int) = leads[p]?.firstOrNull() ?: soundtrack.getOrNull(p)
+        fun opening(p: Int) = leadsOf(p).firstOrNull() ?: soundtrack.getOrNull(p)
         // What comes after, made ready behind: the next page's song, or every song of a page
         // whose names go by quickly, so none of them has to load in the moment it gets.
         Log.d(SongDeck.TAG, "Page $page stage $stage${if (hiding) " hidden" else ""}: ${song?.videoId ?: "none"}")
@@ -170,7 +184,7 @@ internal class WrappedMusic(context: Context) {
             hiding -> listOf(own)
             teasing -> lead.drop(stage + 1) + own
             else -> (page + 1 until soundtrack.size).firstOrNull { p -> opening(p).let { it != null && it.videoId != song?.videoId } }
-                ?.let { p -> leads[p]?.takeIf { it.isNotEmpty() } ?: listOf(soundtrack[p]) }.orEmpty()
+                ?.let { p -> leadsOf(p).takeIf { it.isNotEmpty() } ?: listOf(soundtrack[p]) }.orEmpty()
         }
         // The names on the top artist's page go by quickly: their songs come in at once, unfaded.
         songs.play(if (on) song else null, if (on) ahead.filterNotNull() else emptyList(), cut = lead.isNotEmpty())
@@ -236,6 +250,27 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         private set
 
     fun failed(song: Song): Boolean = song.videoId in broken
+
+    /**
+     * Finds out early which of [songs] won't play: each streamed one's address is resolved
+     * now, and one that can't be is taken for broken (and [onChange] told), so a moment of
+     * a few seconds never goes by waiting on it.
+     */
+    fun scout(songs: List<Song>) {
+        for (song in songs.distinctBy { it.videoId }) {
+            val uri = trackUri(song.videoId)
+            if (videoIdOf(uri) == null || isUpgradedUri(uri)) continue
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching { StreamResolver.resolve(song.videoId) }.onFailure { e ->
+                        if (e is CancellationException) throw e
+                        Log.w(TAG, "${song.videoId} (${song.title}) won't play: ${e.message}")
+                    }.isSuccess
+                }
+                if (!ok && broken.add(song.videoId)) onChange()
+            }
+        }
+    }
 
     /**
      * [song] should be heard (null: none, so what plays fades out and pauses), with the
@@ -600,7 +635,7 @@ internal object WrappedTune {
         // Their song played most, which is the top song only when nothing else of theirs was
         // played (see Wrapped.summarize): better it, before its own page, than another's song.
         val artist = s.topArtists.firstOrNull()?.let { e ->
-            val theirs = (listOfNotNull(e.song) + s.playedMost.filter { it.artist == e.title }).mapNotNull(::ok)
+            val theirs = (listOfNotNull(e.song) + s.playedMost.filter { Wrapped.mainArtist(it.artist) == e.title }).mapNotNull(::ok)
             theirs.firstOrNull { it.videoId != first?.videoId } ?: theirs.firstOrNull()
         }
         // The top five's page: the runner-up, unless the artist's pages have just played it.
@@ -615,7 +650,7 @@ internal object WrappedTune {
             }
         }
         // Kept for their own pages, and for the moments of #3 and #2 on the top artist's.
-        val saved = out.mapNotNull { it?.videoId }.toSet() + teasers(slides, s, playable).values.flatten().mapNotNull { it?.videoId }
+        val saved = out.mapNotNull { it?.videoId }.toSet() + teasers(slides, s, playable).values.flatten().flatten().map { it.videoId }
         val spare = (s.playedMost.mapNotNull(::ok) + top).distinctBy { it.videoId }.filter { it.videoId !in saved }
         val open = out.indices.filter { out[it] == null }
         // From further down to nearer the top as the pages go on.
@@ -629,19 +664,26 @@ internal object WrappedTune {
 
     /**
      * For the top artist's page: a moment of the songs of the names that go by before theirs
-     * (#3, then #2), each its artist's song played most. That's the top song only for an
-     * artist with nothing else played (see Wrapped.summarize): better it, a little early,
-     * than their name going by in silence. A name without one playable carries on with
-     * what was playing.
+     * (#3, then #2). For each, the songs of theirs that could fill it, best first: their
+     * song played most, their others, and the top song last, kept for its own page unless
+     * it's all there is (better it, a little early, than their name going by in silence).
+     * The first that plays is heard (see WrappedMusic). A name without one carries on with
+     * the songs of the name beside it.
      */
-    fun teasers(slides: List<Slide>, s: Wrapped.Summary, playable: (String) -> Boolean): Map<Int, List<Song?>> {
+    fun teasers(slides: List<Slide>, s: Wrapped.Summary, playable: (String) -> Boolean): Map<Int, List<List<Song>>> {
         val page = slides.indexOf(Slide.TOP_ARTIST).takeIf { it >= 0 } ?: return emptyMap()
-        val songs = s.topArtists.drop(1).take(2).reversed().map { e -> e.song?.takeIf { playable(it.videoId) } }
-        if (songs.all { it == null }) return emptyMap()
+        val topSong = s.topSongs.firstOrNull()?.song?.videoId
+        val known = (s.playedMost + s.topSongs.mapNotNull { it.song }).distinctBy { it.videoId }
+        val out = s.topArtists.drop(1).take(2).reversed().map { e ->
+            // Their song played most, then their others, the top song last: whichever plays.
+            val theirs = (listOfNotNull(e.song) + known.filter { Wrapped.mainArtist(it.artist) == e.title })
+                .distinctBy { it.videoId }.filter { playable(it.videoId) }
+            theirs.filter { it.videoId != topSong } + theirs.filter { it.videoId == topSong }
+        }.toMutableList()
+        if (out.all { it.isEmpty() }) return emptyMap()
         // A name with nothing to play keeps the one before it going.
-        val out = songs.toMutableList()
-        for (i in out.indices) if (out[i] == null) out[i] = out.getOrNull(i - 1)
-        for (i in out.indices.reversed()) if (out[i] == null) out[i] = out.getOrNull(i + 1)
+        for (i in out.indices) if (out[i].isEmpty()) out[i] = out.getOrNull(i - 1).orEmpty()
+        for (i in out.indices.reversed()) if (out[i].isEmpty()) out[i] = out.getOrNull(i + 1).orEmpty()
         return mapOf(page to out)
     }
 
