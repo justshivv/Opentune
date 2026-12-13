@@ -50,6 +50,13 @@ class TagEmbedTest {
     }
 
     @Test
+    fun `export path nests artist and album safely`() {
+        assertTrue(DownloadExport.exportPath(song).endsWith("NepTune/Real Artist/Real Album"))
+        val messy = song.copy(artist = "AC/DC", albumName = null)
+        assertTrue(DownloadExport.exportPath(messy).endsWith("NepTune/AC_DC"))
+    }
+
+    @Test
     fun `junk input is refused, not mangled`() {
         assertEquals(null, TagEmbed.flac(byteArrayOf(1, 2, 3), song, null))
     }

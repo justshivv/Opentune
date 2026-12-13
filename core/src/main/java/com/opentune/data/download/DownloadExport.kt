@@ -52,7 +52,7 @@ object DownloadExport {
             song.albumName?.takeIf { it.isNotBlank() }?.let { put(MediaStore.Audio.Media.ALBUM, it) }
             put(MediaStore.Audio.Media.MIME_TYPE, mime)
             put(MediaStore.Audio.Media.IS_MUSIC, 1)
-            put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/NepTune")
+            put(MediaStore.Audio.Media.RELATIVE_PATH, exportPath(song))
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
         val uri = runCatching { resolver.insert(collection, values) }
@@ -74,6 +74,22 @@ object DownloadExport {
             runCatching { resolver.delete(uri, null, null) }
             null
         }
+    }
+
+    /**
+     * Where the copy lands: Music/NepTune/Artist/Album, so a library
+     * exported over months stays browsable by folder the way Mornye's
+     * folder templates keep theirs. Names are made path-safe; a missing
+     * album simply stops at the artist.
+     */
+    internal fun exportPath(song: SongRef): String {
+        fun safe(name: String): String =
+            name.replace(Regex("[\\/:*?\"<>|]"), "_").trim().trim('.').ifBlank { "Unknown" }
+        val parts = listOfNotNull(
+            Environment.DIRECTORY_MUSIC, "NepTune", safe(song.artist),
+            song.albumName?.takeIf { it.isNotBlank() }?.let(::safe),
+        )
+        return parts.joinToString("/")
     }
 
     /** Takes the copy at [uri] back out of the Music folder. */
