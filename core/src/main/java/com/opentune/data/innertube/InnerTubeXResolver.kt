@@ -1,6 +1,5 @@
 package com.opentune.data.innertube
 
-import kotlinx.coroutines.flow.first
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
@@ -33,11 +32,13 @@ import io.ktor.serialization.kotlinx.json.json
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
@@ -91,12 +92,15 @@ object InnerTubeXResolver {
 
     /**
      * Pays the cold costs before a track needs them: the player config, the
-     * signature solver and the BotGuard WebView. Done a little after launch so
-     * it stays off the app's own start.
+     * signature solver and the BotGuard WebView. Done a little after launch so it
+     * stays off the app's own start, and at the lowest priority (see [background]):
+     * its seconds of JavaScript took the CPU a slow phone needed for the screen and
+     * the sound. Not left until a track asks: without it the first track's direct
+     * clients were refused and it waited out the fallback instead.
      */
     private fun warm(delayMs: Long) {
         warmup?.cancel()
-        warmup = scope.launch {
+        warmup = scope.launch(background) {
             delay(delayMs)
             val start = SystemClock.elapsedRealtime()
             runCatching {
@@ -105,6 +109,36 @@ object InnerTubeXResolver {
             }.onFailure { if (it is CancellationException) throw it }
                 .onFailure { TrackLog.w(TAG, "warm-up failed: ${it.message}") }
                 .onSuccess { TrackLog.d(TAG, "warmed in ${SystemClock.elapsedRealtime() - start}ms") }
+            quietLibraryThreads()
+        }
+    }
+
+    /**
+     * A thread at the lowest priority for the warm-up: threads InnerTubeX starts from it
+     * inherit that, so its JavaScript yields to the screen and the sound.
+     */
+    private val background = java.util.concurrent.Executors.newSingleThreadExecutor { work ->
+        Thread(work, "InnerTubeX-warm").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }.asCoroutineDispatcher()
+
+    /**
+     * InnerTubeX runs its JavaScript (the player solve) on a thread of its own, made at
+     * normal priority when started from anywhere but [background]. Seconds of it on a slow
+     * phone starved the screen and the sound, so it's put at the lowest priority: it still
+     * gets every core nothing else wants.
+     */
+    private fun quietLibraryThreads() {
+        val root = generateSequence(Thread.currentThread().threadGroup) { it.parent }.last()
+        val threads = arrayOfNulls<Thread>(root.activeCount() * 2 + 16)
+        val n = root.enumerate(threads, true)
+        for (i in 0 until n) {
+            val t = threads[i] ?: continue
+            if (t.name.startsWith(LIBRARY_THREAD) && t.priority != Thread.MIN_PRIORITY) {
+                runCatching { t.priority = Thread.MIN_PRIORITY }
+            }
         }
     }
 
@@ -227,17 +261,21 @@ object InnerTubeXResolver {
     ): Extracted? {
         if (prefs == null) return null
         bindSession()
-        val stream = extractor.extract(
-            videoId = videoId,
-            hints = ContentHints().withStreamCapabilities(allowHls = false, allowSabr = false, allowBoundedRange = true),
+        val stream = try {
+            extractor.extract(
+                videoId = videoId,
+                hints = ContentHints().withStreamCapabilities(allowHls = false, allowSabr = false, allowBoundedRange = true),
             excludedClients = excludedFor(videoId) + skipClients,
             audioQuality = when {
                 requireM4a -> AudioQuality.MP4
                 maxKbps <= LOW_KBPS -> AudioQuality.LOW
                 else -> AudioQuality.AUTO
             },
-            clientPlaybackNonce = generateClientPlaybackNonce(),
-        ) ?: return null
+                clientPlaybackNonce = generateClientPlaybackNonce(),
+            )
+        } finally {
+            quietLibraryThreads()
+        } ?: return null
         check(stream.sabrBootstrap == null) { "SABR is not supported by this player" }
         val mime = stream.mimeType.orEmpty()
         val extracted = Extracted(
@@ -341,5 +379,7 @@ object InnerTubeXResolver {
     private const val EXCLUDE_MS = 10 * 60 * 1000L
     private const val MAX_REMEMBERED = 64
     private const val WARM_DELAY_MS = 2_000L
+    /** InnerTubeX's JavaScript thread, "InnerTubeX-QuickJS", as Android may cut its name short. */
+    private const val LIBRARY_THREAD = "InnerTubeX-Quic"
     private const val KEPT_PLAYERS = 3
 }
