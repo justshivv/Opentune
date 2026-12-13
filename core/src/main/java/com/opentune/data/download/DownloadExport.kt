@@ -59,7 +59,14 @@ object DownloadExport {
             .onFailure { Log.w(TAG, "Couldn't add ${song.videoId} to the Music folder", it) }
             .getOrNull() ?: return@withContext null
         runCatching {
-            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: error("no stream")
+            // The copy carries its tags inside the file, so other apps read
+            // the real title and artist instead of guessing from the name.
+            val tagged = TagEmbed.taggedCopy(file, song)
+            try {
+                resolver.openOutputStream(uri)?.use { out -> tagged.inputStream().use { it.copyTo(out) } } ?: error("no stream")
+            } finally {
+                if (tagged != file) tagged.delete()
+            }
             resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
             uri
         }.getOrElse {
