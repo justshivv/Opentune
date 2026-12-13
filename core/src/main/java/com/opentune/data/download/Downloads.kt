@@ -459,7 +459,7 @@ object Downloads {
             if (entry.exportUri != null) continue
             val file = entry.path?.let(::File)?.takeIf { it.exists() } ?: continue
             if (!DownloadExport.compatible(file)) { skipped++; continue }
-            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId)) ?: continue
+            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), entry.loudnessDb) ?: continue
             put(entry.song.videoId) { (it ?: entry).copy(exportUri = uri.toString()) }
             copied++
         }
@@ -726,7 +726,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             // A copy in the Music folder for other apps, when asked for and the format allows.
             if (exporting && DownloadExport.compatible(target)) {
-                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id))?.let { uri ->
+                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id), Downloads.loudnessFor(id))?.let { uri ->
                     runCatching { publish { it.copy(exportUri = uri.toString()) } }
                 }
             }

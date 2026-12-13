@@ -39,7 +39,7 @@ object DownloadExport {
     fun compatible(file: File): Boolean = file.extension.lowercase() in MIME
 
     /** Adds a copy of [file] for [song] to Music/NepTune; its row's URI, or null where it can't be. */
-    suspend fun publish(context: Context, song: SongRef, file: File, cover: File? = null, lyrics: String? = null): Uri? = withContext(Dispatchers.IO) {
+    suspend fun publish(context: Context, song: SongRef, file: File, cover: File? = null, lyrics: String? = null, replayGainDb: Double? = null): Uri? = withContext(Dispatchers.IO) {
         if (!supported || !file.exists()) return@withContext null
         val ext = file.extension.lowercase()
         val mime = MIME[ext] ?: return@withContext null
@@ -61,7 +61,7 @@ object DownloadExport {
         runCatching {
             // The copy carries its tags inside the file, so other apps read
             // the real title and artist instead of guessing from the name.
-            val tagged = TagEmbed.taggedCopy(file, song, cover?.takeIf { it.exists() }?.readBytes(), lyrics)
+            val tagged = TagEmbed.taggedCopy(file, song, cover?.takeIf { it.exists() }?.readBytes(), lyrics, replayGainDb)
             try {
                 resolver.openOutputStream(uri)?.use { out -> tagged.inputStream().use { it.copyTo(out) } } ?: error("no stream")
             } finally {

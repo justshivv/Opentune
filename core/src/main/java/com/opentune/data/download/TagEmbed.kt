@@ -18,11 +18,11 @@ import java.io.File
 object TagEmbed {
 
     /** A tagged copy of [file] in a temp file, or [file] itself when unsupported. */
-    fun taggedCopy(file: File, song: SongRef, cover: ByteArray? = null, lyrics: String? = null): File {
+    fun taggedCopy(file: File, song: SongRef, cover: ByteArray? = null, lyrics: String? = null, replayGainDb: Double? = null): File {
         val tagged = runCatching {
             when (file.extension.lowercase()) {
-                "flac" -> flac(file.readBytes(), song, cover, lyrics)
-                "mp3" -> mp3(file.readBytes(), song, cover, lyrics)
+                "flac" -> flac(file.readBytes(), song, cover, lyrics, replayGainDb)
+                "mp3" -> mp3(file.readBytes(), song, cover, lyrics, replayGainDb)
                 "m4a", "mp4" -> mp4(file.readBytes(), song, cover, lyrics)
                 else -> null
             }
@@ -34,7 +34,7 @@ object TagEmbed {
 
     // ---- FLAC: replace the Vorbis comment block, keep every other block ----
 
-    internal fun flac(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null): ByteArray? {
+    internal fun flac(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null, replayGainDb: Double? = null): ByteArray? {
         if (bytes.size < 8 || bytes.decodeToString(0, 4) != "fLaC") return null
         val blocks = mutableListOf<Pair<Int, ByteArray>>()
         var pos = 4
@@ -54,7 +54,7 @@ object TagEmbed {
         val kept = blocks.filter { it.first != 4 && !(cover != null && it.first == 6) }
         val out = ByteArrayOutputStream()
         out.write("fLaC".encodeToByteArray())
-        val all = kept + listOf(4 to vorbisComment(song, lyrics)) +
+        val all = kept + listOf(4 to vorbisComment(song, lyrics, replayGainDb)) +
                 listOfNotNull(cover?.let { 6 to flacPicture(it) })
         all.forEachIndexed { index, (type, body) ->
             out.write((if (index == all.lastIndex) 0x80 else 0) or type)
@@ -65,12 +65,13 @@ object TagEmbed {
         return out.toByteArray()
     }
 
-    private fun vorbisComment(song: SongRef, lyrics: String?): ByteArray {
+    private fun vorbisComment(song: SongRef, lyrics: String?, replayGainDb: Double? = null): ByteArray {
         val comments = listOfNotNull(
             "TITLE=${song.title}",
             "ARTIST=${song.artist}",
             song.albumName?.takeIf { it.isNotBlank() }?.let { "ALBUM=$it" },
             lyrics?.takeIf { it.isNotBlank() }?.let { "LYRICS=$it" },
+            replayGainDb?.let { "REPLAYGAIN_TRACK_GAIN=${String.format(java.util.Locale.ROOT, "%.2f dB", it)}" },
         )
         val out = ByteArrayOutputStream()
         fun le32(value: Int) { repeat(4) { out.write(value shr (8 * it)) } }
@@ -95,7 +96,7 @@ object TagEmbed {
 
     // ---- MP3: a fresh ID3v2.3 tag in front of the audio ----
 
-    internal fun mp3(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null): ByteArray? {
+    internal fun mp3(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null, replayGainDb: Double? = null): ByteArray? {
         var audioStart = 0
         if (bytes.size > 10 && bytes.decodeToString(0, 3) == "ID3") {
             val size = ((bytes[6].toInt() and 0x7F) shl 21) or ((bytes[7].toInt() and 0x7F) shl 14) or
@@ -118,6 +119,14 @@ object TagEmbed {
             val body = byteArrayOf(1) + "eng".encodeToByteArray() + byteArrayOf(0, 0) +
                     text.toByteArray(Charsets.UTF_16)
             frames.write("USLT".encodeToByteArray())
+            for (shift in 24 downTo 0 step 8) frames.write(body.size shr shift)
+            frames.write(0); frames.write(0)
+            frames.write(body)
+        }
+        replayGainDb?.let { gain ->
+            val body = byteArrayOf(0) + "REPLAYGAIN_TRACK_GAIN".encodeToByteArray() + byteArrayOf(0) +
+                    String.format(java.util.Locale.ROOT, "%.2f dB", gain).encodeToByteArray()
+            frames.write("TXXX".encodeToByteArray())
             for (shift in 24 downTo 0 step 8) frames.write(body.size shr shift)
             frames.write(0); frames.write(0)
             frames.write(body)
