@@ -18,12 +18,12 @@ import java.io.File
 object TagEmbed {
 
     /** A tagged copy of [file] in a temp file, or [file] itself when unsupported. */
-    fun taggedCopy(file: File, song: SongRef, cover: ByteArray? = null): File {
+    fun taggedCopy(file: File, song: SongRef, cover: ByteArray? = null, lyrics: String? = null): File {
         val tagged = runCatching {
             when (file.extension.lowercase()) {
-                "flac" -> flac(file.readBytes(), song, cover)
-                "mp3" -> mp3(file.readBytes(), song, cover)
-                "m4a", "mp4" -> mp4(file.readBytes(), song, cover)
+                "flac" -> flac(file.readBytes(), song, cover, lyrics)
+                "mp3" -> mp3(file.readBytes(), song, cover, lyrics)
+                "m4a", "mp4" -> mp4(file.readBytes(), song, cover, lyrics)
                 else -> null
             }
         }.getOrNull() ?: return file
@@ -34,7 +34,7 @@ object TagEmbed {
 
     // ---- FLAC: replace the Vorbis comment block, keep every other block ----
 
-    internal fun flac(bytes: ByteArray, song: SongRef, cover: ByteArray?): ByteArray? {
+    internal fun flac(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null): ByteArray? {
         if (bytes.size < 8 || bytes.decodeToString(0, 4) != "fLaC") return null
         val blocks = mutableListOf<Pair<Int, ByteArray>>()
         var pos = 4
@@ -54,7 +54,7 @@ object TagEmbed {
         val kept = blocks.filter { it.first != 4 && !(cover != null && it.first == 6) }
         val out = ByteArrayOutputStream()
         out.write("fLaC".encodeToByteArray())
-        val all = kept + listOf(4 to vorbisComment(song)) +
+        val all = kept + listOf(4 to vorbisComment(song, lyrics)) +
                 listOfNotNull(cover?.let { 6 to flacPicture(it) })
         all.forEachIndexed { index, (type, body) ->
             out.write((if (index == all.lastIndex) 0x80 else 0) or type)
@@ -65,11 +65,12 @@ object TagEmbed {
         return out.toByteArray()
     }
 
-    private fun vorbisComment(song: SongRef): ByteArray {
+    private fun vorbisComment(song: SongRef, lyrics: String?): ByteArray {
         val comments = listOfNotNull(
             "TITLE=${song.title}",
             "ARTIST=${song.artist}",
             song.albumName?.takeIf { it.isNotBlank() }?.let { "ALBUM=$it" },
+            lyrics?.takeIf { it.isNotBlank() }?.let { "LYRICS=$it" },
         )
         val out = ByteArrayOutputStream()
         fun le32(value: Int) { repeat(4) { out.write(value shr (8 * it)) } }
@@ -94,7 +95,7 @@ object TagEmbed {
 
     // ---- MP3: a fresh ID3v2.3 tag in front of the audio ----
 
-    internal fun mp3(bytes: ByteArray, song: SongRef, cover: ByteArray?): ByteArray? {
+    internal fun mp3(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null): ByteArray? {
         var audioStart = 0
         if (bytes.size > 10 && bytes.decodeToString(0, 3) == "ID3") {
             val size = ((bytes[6].toInt() and 0x7F) shl 21) or ((bytes[7].toInt() and 0x7F) shl 14) or
@@ -113,6 +114,14 @@ object TagEmbed {
         textFrame("TIT2", song.title)
         textFrame("TPE1", song.artist)
         song.albumName?.takeIf { it.isNotBlank() }?.let { textFrame("TALB", it) }
+        lyrics?.takeIf { it.isNotBlank() }?.let { text ->
+            val body = byteArrayOf(1) + "eng".encodeToByteArray() + byteArrayOf(0, 0) +
+                    text.toByteArray(Charsets.UTF_16)
+            frames.write("USLT".encodeToByteArray())
+            for (shift in 24 downTo 0 step 8) frames.write(body.size shr shift)
+            frames.write(0); frames.write(0)
+            frames.write(body)
+        }
         cover?.let {
             val body = ByteArrayOutputStream().apply {
                 write(0) // Latin-1
@@ -173,7 +182,7 @@ object TagEmbed {
         return out.toByteArray()
     }
 
-    internal fun mp4(bytes: ByteArray, song: SongRef, cover: ByteArray?): ByteArray? {
+    internal fun mp4(bytes: ByteArray, song: SongRef, cover: ByteArray?, lyrics: String? = null): ByteArray? {
         val top = boxes(bytes, 0, bytes.size) ?: return null
         val moovIndex = top.indexOfFirst { it.type == "moov" }
         if (moovIndex < 0) return null
@@ -192,6 +201,7 @@ object TagEmbed {
             write(textAtom("©nam", song.title))
             write(textAtom("©ART", song.artist))
             song.albumName?.takeIf { it.isNotBlank() }?.let { write(textAtom("©alb", it)) }
+            lyrics?.takeIf { it.isNotBlank() }?.let { write(textAtom("©lyr", it)) }
             cover?.let { write(box("covr", dataAtom(13, it))) }
         }.toByteArray()
         val hdlr = box("hdlr", ByteArrayOutputStream().apply {

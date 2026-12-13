@@ -459,7 +459,7 @@ object Downloads {
             if (entry.exportUri != null) continue
             val file = entry.path?.let(::File)?.takeIf { it.exists() } ?: continue
             if (!DownloadExport.compatible(file)) { skipped++; continue }
-            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File)) ?: continue
+            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId)) ?: continue
             put(entry.song.videoId) { (it ?: entry).copy(exportUri = uri.toString()) }
             copied++
         }
@@ -719,15 +719,16 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 )
             }
             if (upgrading) com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} is now downloaded in lossless", entry.song.title), applicationContext)
-            // A copy in the Music folder for other apps, when asked for and the format allows.
-            if (exporting && DownloadExport.compatible(target)) {
-                DownloadExport.publish(applicationContext, entry.song, target, art)?.let { uri ->
-                    runCatching { publish { it.copy(exportUri = uri.toString()) } }
-                }
-            }
-            // Lyrics too, so they show offline; a miss doesn't fail the download.
+            // Lyrics first, so they show offline and can ride inside the
+            // exported copy; a miss doesn't fail the download.
             runCatching {
                 LyricsRepository.saveOffline(id, entry.song.title, entry.song.artist, parseDuration(entry.song.durationText))
+            }
+            // A copy in the Music folder for other apps, when asked for and the format allows.
+            if (exporting && DownloadExport.compatible(target)) {
+                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id))?.let { uri ->
+                    runCatching { publish { it.copy(exportUri = uri.toString()) } }
+                }
             }
             Result.success()
         } catch (e: CancellationException) {
