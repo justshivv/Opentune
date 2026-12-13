@@ -84,6 +84,12 @@ object InnerTubeXResolver {
         playerDir = File(app.filesDir, "innertubex_players").apply { mkdirs() }
         scope.launch {
             cipherService.setPreprocessedPlayerCache(::readPlayer, ::writePlayer)
+            // The player's URL, signature timestamp and client version, kept across launches
+            // (no visitor data, cookies or tokens), so a cold start doesn't look them all up again.
+            extractor.setPlayerBootstrapCache(
+                { prefs?.getString(BOOTSTRAP_KEY, null) },
+                { value -> prefs?.edit { putString(BOOTSTRAP_KEY, value) } },
+            )
             // Not in a process started only for a background job: the BotGuard WebView is heavy.
             com.opentune.data.AppInUse.started.first { it }
             warm(WARM_DELAY_MS)
@@ -379,6 +385,7 @@ object InnerTubeXResolver {
     private const val EXCLUDE_MS = 10 * 60 * 1000L
     private const val MAX_REMEMBERED = 64
     private const val WARM_DELAY_MS = 2_000L
+    private const val BOOTSTRAP_KEY = "player_bootstrap"
     /** InnerTubeX's JavaScript thread, "InnerTubeX-QuickJS", as Android may cut its name short. */
     private const val LIBRARY_THREAD = "InnerTubeX-Quic"
     private const val KEPT_PLAYERS = 3
