@@ -151,21 +151,29 @@ private fun RemoteQualityBadge(label: String?, modifier: Modifier) {
     val lossless = label.contains("Lossless", ignoreCase = true)
     val dolby = label.contains("Dolby", ignoreCase = true)
     val colors = MaterialTheme.colorScheme
+    val still = com.opentune.data.settings.AppSettings.ui.collectAsState().value.reduceAnimation
+    val phase = if (still || !(lossless || dolby)) null else rememberInfiniteTransition(label = "remote quality light")
+        .animateFloat(-0.15f, 1.15f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "remote quality sweep")
     Box(
         modifier.widthIn(max = 280.dp).heightIn(min = 40.dp),
         contentAlignment = Alignment.Center,
     ) {
         QualityPlate {
-            when {
-                dolby -> Icon(ImageVector.vectorResource(AppIcons.Dolby), null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
-                lossless -> LosslessMark(colors.onSurfaceVariant)
-                else -> Icon(ImageVector.vectorResource(AppIcons.GraphicEq), null, Modifier.size(13.dp), tint = colors.onSurfaceVariant)
+            Row(
+                Modifier.lightSweep(phase, colors.onSurface),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                when {
+                    dolby -> Icon(ImageVector.vectorResource(AppIcons.Dolby), null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                    lossless -> LosslessMark(colors.onSurfaceVariant)
+                    else -> Icon(ImageVector.vectorResource(AppIcons.GraphicEq), null, Modifier.size(13.dp), tint = colors.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(5.dp))
+                Text(label, style = MaterialTheme.typography.labelMedium, fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp,
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false))
             }
-            Spacer(Modifier.width(5.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, fontSize = 12.sp,
-                fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp,
-                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false))
         }
     }
 }
@@ -199,6 +207,34 @@ private fun LosslessMark(color: Color) {
     )
 }
 
+/**
+ * The light sweep: a narrow upright line of light crossing whatever it is
+ * applied to, clipped to the drawn shapes themselves (SrcAtop over an
+ * offscreen layer), so it lights the mark and the words it passes and
+ * nothing of the plate behind them. Applied to the row holding both, one
+ * pass crosses icon and text as a single piece.
+ */
+private fun Modifier.lightSweep(phase: State<Float>?, color: Color): Modifier =
+    if (phase == null) this else graphicsLayer {
+        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+    }.drawWithCache {
+        onDrawWithContent {
+            drawContent()
+            val x = phase.value * size.width
+            val half = 9.dp.toPx()
+            drawRect(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                    0f to color.copy(alpha = 0f),
+                    0.5f to color.copy(alpha = 0.85f),
+                    1f to color.copy(alpha = 0f),
+                    startX = x - half,
+                    endX = x + half,
+                ),
+                blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop,
+            )
+        }
+    }
+
 @Composable
 private fun QualityBadge(mediaId: String, format: AudioFormatInfo?, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val reported by NerdStats.playbackSource.collectAsState()
@@ -207,7 +243,7 @@ private fun QualityBadge(mediaId: String, format: AudioFormatInfo?, onClick: () 
     val label = qualityStatusLabel(source, if (source != null) format else null, upgrading == mediaId)
     val colors = MaterialTheme.colorScheme
     val ui by com.opentune.data.settings.AppSettings.ui.collectAsState()
-    // A thin light line runs across the label, but only for lossless, Hi-Res
+    // A thin light line runs across mark and label, but only for lossless, Hi-Res
     // lossless and Dolby: lossy streams keep a plain grey label.
     val dolby = source != null && com.opentune.playback.dolbyName(format) != null
     val tier = isHighestQuality(source, format)
@@ -231,35 +267,25 @@ private fun QualityBadge(mediaId: String, format: AudioFormatInfo?, onClick: () 
                 UpgradingLabel()
             } else {
                 // Lossless wears the wound-wave mark, a lossy stream the plain
-                // equaliser bars, and Dolby audio Dolby's double D.
-                when {
-                    dolby -> Icon(ImageVector.vectorResource(AppIcons.Dolby), null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
-                    tier -> LosslessMark(colors.onSurfaceVariant)
-                    else -> Icon(ImageVector.vectorResource(AppIcons.GraphicEq), null, Modifier.size(13.dp), tint = colors.onSurfaceVariant)
+                // equaliser bars, and Dolby audio Dolby's double D. The light
+                // sweep crosses mark and words together as one piece.
+                Row(
+                    Modifier.lightSweep(phase, colors.onSurface),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    when {
+                        dolby -> Icon(ImageVector.vectorResource(AppIcons.Dolby), null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                        tier -> LosslessMark(colors.onSurfaceVariant)
+                        else -> Icon(ImageVector.vectorResource(AppIcons.GraphicEq), null, Modifier.size(13.dp), tint = colors.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.width(5.dp))
+                    Text(label, style = MaterialTheme.typography.labelMedium, fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp,
+                        color = colors.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.width(5.dp))
-                Text(label, style = MaterialTheme.typography.labelMedium, fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium, letterSpacing = 0.2.sp,
-                    color = colors.onSurfaceVariant,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.weight(1f, fill = false).graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawWithCache {
-                        onDrawWithContent {
-                            drawContent()
-                            phase?.value?.let { progress ->
-                                val x = progress * size.width
-                                val half = 9.dp.toPx()
-                                // A narrow upright line of light, swept over the grey text only.
-                                drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                    0f to colors.onSurface.copy(alpha = 0f),
-                                    0.5f to colors.onSurface.copy(alpha = 0.85f),
-                                    1f to colors.onSurface.copy(alpha = 0f),
-                                    startX = x - half,
-                                    endX = x + half),
-                                    blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop)
-                            }
-                        }
-                    },
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
