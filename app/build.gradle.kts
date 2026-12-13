@@ -22,6 +22,10 @@ android {
         targetSdk = 36
         versionCode = 48
         versionName = "1.2.0"
+        // Test-only branch: installs as a separate app (com.opentune.usbtest) beside
+        // the official build, so on-device checks never touch its install or data.
+        applicationIdSuffix = ".usbtest"
+        versionNameSuffix = "-usbtest"
         // This version's store changelog, shown as What's new when a release
         // goes out before the app's own notes for it are written.
         val changelog = rootProject.file("fastlane/metadata/android/en-US/changelogs/$versionCode.txt")
