@@ -111,8 +111,10 @@ object AddonResolver {
         // singer where the catalogue names two don't hide a recording the add-on has.
         val target = TrackMatcher.Target(song.title, song.artist, (durationMs / 1000).toInt().takeIf { it > 0 },
             song.albumName, isVideo = song.isVideo)
-        // The best each add-on has: hi-res where it offers it, else lossless.
-        val tier = "HI_RES_LOSSLESS"
+        // The listener's quality choice: Auto steps down on metered connections,
+        // a fixed quality is asked for exactly (see QualityPolicy).
+        val qualityMode = QualityPolicy.parse(com.opentune.data.settings.AppSettings.playback.value.addonQuality)
+        val tier = QualityPolicy.tier(qualityMode, com.opentune.data.settings.AppSettings.onMeteredNetwork())
         /**
          * [stream], a Dolby file an add-on offered, once its first bytes (or its playlist) say it is
          * Dolby audio and not encrypted; null, said why, when they don't.
@@ -214,7 +216,10 @@ object AddonResolver {
                                 val plain = try { client.stream(track.id, manifest, "LOSSLESS", fresh) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                                 if (plain?.lossless == true) { stream = plain; asked = "LOSSLESS" }
                             }
-                            if (!stream.lossless) { report(com.opentune.i18n.Tr.f("{0}: has this song only in compressed quality, not lossless", manifest.name)); continue }
+                            if (!stream.lossless && !QualityPolicy.acceptsCompressed(qualityMode)) { report(com.opentune.i18n.Tr.f("{0}: has this song only in compressed quality, not lossless", manifest.name)); continue }
+                            // A fixed HIGH is a ceiling, not a suggestion: a source with only a
+                            // lossless file is passed over rather than silently exceeding it.
+                            if (stream.lossless && qualityMode == QualityMode.HIGH) { report(com.opentune.i18n.Tr.f("{0}: has this song only above your chosen quality", manifest.name)); continue }
                             if (download && stream.transport != null) {
                                 report(com.opentune.i18n.Tr.f("{0}: segmented stream; trying the next source for a downloadable file", manifest.name)); continue
                             }
@@ -262,6 +267,11 @@ object AddonResolver {
                                     if (info != null) stream.copy(bits = info.bits, sampleRate = info.rate)
                                     else stream.copy(bits = null, sampleRate = null)
                                 } else stream
+                            }
+                            // A fixed FLAC is a ceiling too: a hi-res file above it is passed
+                            // over once its header has said what it really is.
+                            if (qualityMode == QualityMode.LOSSLESS && ((checked.bits ?: 16) > 16 || (checked.sampleRate ?: 48000) > 48000)) {
+                                report(com.opentune.i18n.Tr.f("{0}: has this song only above your chosen quality", manifest.name)); continue
                             }
                             report("${manifest.name}: ${if (verified) "verified FLAC" else "lossless requested; decoder confirms quality during playback"}")
                             return@lookup found(checked, asked)
