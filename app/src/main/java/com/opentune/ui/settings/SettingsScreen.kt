@@ -1099,6 +1099,11 @@ private fun settingsSections(
                 Entry("Lossless streaming", "flac lossless addons") {
                     ToggleRow("Lossless at other quality levels", pb.losslessStreaming, { v -> AppSettings.updatePlayback { it.copy(losslessStreaming = v) } }, summary = "Checks your add-ons at other quality levels too", icon = ImageVector.vectorResource(AppIcons.HighQuality))
                 },
+                Entry("Add-on quality", "quality auto hi-res lossless high aertune addons") {
+                    SettingRow("Add-on quality", summary = "Auto takes the best each source has and steps down on metered connections. A fixed quality is respected exactly", icon = ImageVector.vectorResource(AppIcons.HighQuality), below = {
+                        PillSegmented(listOf("AUTO", "HI_RES", "LOSSLESS", "HIGH"), pb.addonQuality, { when (it) { "AUTO" -> "Auto"; "HI_RES" -> "Hi-Res"; "LOSSLESS" -> "FLAC"; else -> "High" } }, { v -> AppSettings.updatePlayback { it.copy(addonQuality = v) } })
+                    })
+                },
                 Entry("Unmetered networks only", "flac saavn mobile wifi data") {
                     ToggleRow("Unmetered networks only", pb.losslessWifiOnly, { v -> AppSettings.updatePlayback { it.copy(losslessWifiOnly = v) } }, summary = "Uses YouTube on mobile data, even with Lossless on", icon = ImageVector.vectorResource(AppIcons.Wifi))
                 },
