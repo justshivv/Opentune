@@ -33,11 +33,11 @@ class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutpu
         // The direct driver says itself why it can't open (UsbDirect.open); the others are reported here.
         if (!NativeAudio.loaded && mode != BitPerfectOutput.USB_DIRECT) return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
         val channels = Integer.bitCount(config.channelMask)
-        // A float carrier holds at most 24 bits exactly: ask the direct DAC for the
-        // master's depth, capped at 24, instead of demanding a 32-bit word a 24-bit
-        // DAC doesn't have. The other outputs keep their own format choice.
-        val bits = if (mode == BitPerfectOutput.USB_DIRECT && BitPerfectUsb.sourceEncoding == C.ENCODING_PCM_FLOAT) {
-            minOf(BitPerfectUsb.sourceBits, 24).coerceIn(16, 32)
+        // The sink's carrier is what the direct driver receives: a float carrier holds
+        // 24 bits exactly, so ask for 24-bit rather than cutting a 16-bit master to 16
+        // after gain/EQ. The other outputs keep their own format choice.
+        val bits = if (mode == BitPerfectOutput.USB_DIRECT) {
+            BitPerfectUsb.directBits(config.encoding)
         } else {
             BitPerfectUsb.bitsOf(BitPerfectUsb.sourceEncoding).coerceIn(16, 32)
         }

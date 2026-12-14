@@ -65,14 +65,6 @@ object BitPerfectUsb {
      */
     @Volatile var sourceEncoding: Int = C.ENCODING_PCM_16BIT
 
-    /**
-     * The song's own bit depth (from its FLAC stream info or container format), so a
-     * 24-bit master decoded to float is still offered to a 24-bit DAC as 24-bit
-     * rather than mistaken for a 32-bit source. 32 until a track says otherwise, so
-     * an unknown source is never cut down to 16 bits.
-     */
-    @Volatile var sourceBits: Int = 32
-
     // Made when first needed, so the decoder side can tell this object a song's format off a device too.
     private val media: AudioAttributes by lazy {
         AudioAttributes.Builder()
@@ -233,6 +225,14 @@ object BitPerfectUsb {
         C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 32
         else -> 0
     }
+
+    /**
+     * The word size the direct USB driver asks for. A float carrier holds 24 bits exactly,
+     * so it is offered as 24-bit even for a 16-bit master: the samples are zero-padded,
+     * not cut down, and any gain or EQ stays in the wider word.
+     */
+    internal fun directBits(encoding: Int): Int =
+        if (encoding == C.ENCODING_PCM_FLOAT) 24 else bitsOf(encoding).coerceIn(16, 32)
 
     private fun label(encoding: Int): String = when (encoding) {
         C.ENCODING_PCM_16BIT -> "16-bit PCM"

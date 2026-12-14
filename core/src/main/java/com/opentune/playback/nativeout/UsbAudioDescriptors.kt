@@ -33,6 +33,10 @@ object UsbAudioDescriptors {
         val sync: Int,
         val feedbackEndpoint: Int,
         val feedbackPacket: Int,
+        /** The rates are a continuous range (bSamFreqType 0); [rates] then holds its two ends. */
+        val ratesContinuous: Boolean,
+        /** The endpoint's EP_GENERAL says it takes a Sampling Frequency control request. */
+        val frequencyControl: Boolean,
         /** PCM (not DSD or other formats). */
         val pcm: Boolean,
     ) {
@@ -41,20 +45,19 @@ object UsbAudioDescriptors {
         /** The DAC keeps its own clock and reports it back on a feedback endpoint. */
         val asynchronous: Boolean get() = sync == 1
 
-        /**
-         * The host sets the pace (adaptive or synchronous). Such a DAC can be asked for a
-         * rate its descriptor doesn't list: its endpoint follows the host's packet cadence.
-         */
-        val hostClocked: Boolean get() = sync == 2 || sync == 3
+        /** The host sets the pace and the DAC follows it (adaptive). */
+        val adaptive: Boolean get() = sync == 2
 
         /** Whether [rate] is one this setting lists (or lies in a continuous class 1 range). */
         fun lists(rate: Int): Boolean =
-            rate in rates || (rates.size == 2 && rates[0] <= rates[1] && rate in rates[0]..rates[1])
+            rate in rates || (ratesContinuous && rates.size == 2 && rates[0] <= rates[1] && rate in rates[0]..rates[1])
     }
 
     private const val INTERFACE = 4
     private const val ENDPOINT = 5
     private const val CS_INTERFACE = 0x24
+    private const val CS_ENDPOINT = 0x25
+    private const val EP_GENERAL = 0x01
     private const val CLASS_AUDIO = 1
     private const val SUBCLASS_CONTROL = 1
     private const val SUBCLASS_STREAMING = 2
@@ -66,14 +69,14 @@ object UsbAudioDescriptors {
         val streams = mutableListOf<StreamSetting>()
         // The interface being read, and what's been gathered for its current alternate setting.
         var ifClass = -1; var ifSub = -1; var ifNum = -1; var alt = 0
-        var channels = 0; var subslot = 0; var bits = 0; var rates = emptyList<Int>(); var link = 0; var pcm = true
-        var ep = 0; var maxPacket = 0; var interval = 1; var sync = 0; var fbEp = 0; var fbPacket = 0
+        var channels = 0; var subslot = 0; var bits = 0; var rates = emptyList<Int>(); var ratesContinuous = false; var link = 0; var pcm = true
+        var ep = 0; var maxPacket = 0; var interval = 1; var sync = 0; var fbEp = 0; var fbPacket = 0; var freqControl = false
         fun flush() {
             if (ifClass == CLASS_AUDIO && ifSub == SUBCLASS_STREAMING && alt > 0 && ep != 0 && subslot > 0 && channels > 0) {
-                streams += StreamSetting(ifNum, alt, channels, subslot, bits, rates, link, ep, maxPacket, interval, sync, fbEp, fbPacket, pcm)
+                streams += StreamSetting(ifNum, alt, channels, subslot, bits, rates, link, ep, maxPacket, interval, sync, fbEp, fbPacket, ratesContinuous, freqControl, pcm)
             }
-            channels = 0; subslot = 0; bits = 0; rates = emptyList(); link = 0; pcm = true
-            ep = 0; maxPacket = 0; interval = 1; sync = 0; fbEp = 0; fbPacket = 0
+            channels = 0; subslot = 0; bits = 0; rates = emptyList(); ratesContinuous = false; link = 0; pcm = true
+            ep = 0; maxPacket = 0; interval = 1; sync = 0; fbEp = 0; fbPacket = 0; freqControl = false
         }
         var i = 0
         while (i + 1 < raw.size) {
@@ -107,7 +110,8 @@ object UsbAudioDescriptors {
                             } else if (len >= 8) { // FORMAT_TYPE I (class 1), with its rates
                                 channels = d.at(4); subslot = d.at(5); bits = d.at(6)
                                 val count = d.at(7)
-                                rates = if (count == 0 && len >= 14) listOf(d.u24(8), d.u24(11)) // a continuous range: its ends
+                                ratesContinuous = count == 0 && len >= 14
+                                rates = if (ratesContinuous) listOf(d.u24(8), d.u24(11)) // a continuous range: its ends
                                 else (0 until count).mapNotNull { k -> if (8 + k * 3 + 3 <= len) d.u24(8 + k * 3) else null }
                             }
                         }
@@ -125,6 +129,11 @@ object UsbAudioDescriptors {
                         fbEp = address; fbPacket = d.u16(4) and 0x7FF
                     }
                 }
+                CS_ENDPOINT -> if (ifClass == CLASS_AUDIO && ifSub == SUBCLASS_STREAMING && ep != 0 && len >= 4 && d.at(2) == EP_GENERAL) {
+                    // EP_GENERAL bmAttributes bit 0: the endpoint takes SET_CUR/GET_CUR
+                    // for its sampling frequency.
+                    freqControl = (d.at(3) and 0x01) != 0
+                }
             }
             i += len
         }
@@ -138,11 +147,12 @@ object UsbAudioDescriptors {
      * right channel count, at least as many bits as the track, the fewest bytes that
      * hold them, and a rate the endpoint can carry.
      *
-     * A class 1 setting that lists [rate] is preferred. When none does, an adaptive or
-     * synchronous endpoint is still asked for it: those DACs follow the host's packet
-     * cadence, and many (the KTMicro dongles among them) take 44.1 kHz although their
-     * descriptor only lists 48 and 96. An asynchronous DAC's clock is its own, so an
-     * unlisted rate is not forced on it. Either way [setRate] is the final authority.
+     * A class 1 setting that lists [rate] is preferred. When none does, an adaptive endpoint
+     * is still asked for it if its EP_GENERAL says it takes a Sampling Frequency control
+     * request: those DACs follow the host's packet cadence, and many (the KTMicro dongles
+     * among them) take 44.1 kHz although their descriptor only lists 48 and 96. Asynchronous
+     * and synchronous endpoints keep to the rates they list. Either way [setRate] is the
+     * final authority.
      */
     fun choose(device: Device, channels: Int, bits: Int, rate: Int, highSpeed: Boolean = device.uacVersion == 2): StreamSetting? {
         val fits = device.streams.filter { it.pcm && it.channels == channels && it.bits >= bits }
@@ -151,7 +161,7 @@ object UsbAudioDescriptors {
                 device.uacVersion == 2 -> true
                 s.rates.isEmpty() -> true
                 s.lists(rate) -> true
-                s.hostClocked -> true
+                s.adaptive && s.frequencyControl -> true
                 else -> false
             }
         }
@@ -166,10 +176,11 @@ object UsbAudioDescriptors {
             .sortedWith(best)
             .firstOrNull()
         if (withHeadroom != null) return withHeadroom
-        // Some adaptive endpoints are sized for exactly one packet per frame, with no
-        // spare byte for the asynchronous feedback headroom: allow the exact fit too.
+        // An adaptive endpoint can be sized for exactly one packet per frame, with no spare
+        // byte for asynchronous feedback. An asynchronous DAC keeps that headroom: it is
+        // clocked by its own feedback, and clamping an exactly-sized packet under-feeds it.
         return canAsk
-            .filter { it.maxPacket >= exactFramesPerPacket(rate, it, highSpeed) * it.frameBytes }
+            .filter { !it.asynchronous && it.maxPacket >= exactFramesPerPacket(rate, it, highSpeed) * it.frameBytes }
             .sortedWith(best)
             .firstOrNull()
     }
@@ -193,6 +204,14 @@ object UsbAudioDescriptors {
     /** The frames a packet carries at [rate] before any feedback headroom. */
     fun exactFramesPerPacket(rate: Int, s: StreamSetting, highSpeed: Boolean): Int =
         kotlin.math.ceil(rate / (1000.0 * packetsPerMs(s, highSpeed))).toInt()
+
+    /** The rate a class 1 GET_CUR reply reports, or null when the reply is shorter than three bytes. */
+    fun rateFromReadBack(bytes: ByteArray, length: Int): Int? =
+        if (length >= 3 && bytes.size >= 3) bytes[0].u() or (bytes[1].u() shl 8) or (bytes[2].u() shl 16) else null
+
+    /** Whether a class 1 GET_CUR reply is a whole three-byte report of [rate]. */
+    fun readBackConfirms(bytes: ByteArray, length: Int, rate: Int): Boolean =
+        length >= 3 && rateFromReadBack(bytes, length) == rate
 
     /** Packets each millisecond: one at full speed; at high speed, 8 for bInterval 1, 4 for 2, and so on. */
     fun packetsPerMs(s: StreamSetting, highSpeed: Boolean): Int =

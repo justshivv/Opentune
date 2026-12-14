@@ -50,6 +50,8 @@ object UsbDirect {
     private val claimed = mutableListOf<UsbInterface>()
     private var rateSet = 0
     private var rateEndpoint = 0
+    private var nextSessionId = 0L
+    private var currentSessionId = 0L
 
     fun init(context: Context) {
         val c = context.applicationContext
@@ -121,7 +123,7 @@ object UsbDirect {
     }
 
     /** What a stream for one song needs: the open connection and the setting chosen. */
-    class Session internal constructor(val fd: Int, val setting: UsbAudioDescriptors.StreamSetting, val highSpeed: Boolean, val rate: Int, val deviceName: String)
+    class Session internal constructor(val id: Long, val fd: Int, val setting: UsbAudioDescriptors.StreamSetting, val highSpeed: Boolean, val rate: Int, val deviceName: String)
 
     /**
      * Gets the DAC ready for a track at [rate] Hz with [bits]-bit samples on
@@ -159,10 +161,11 @@ object UsbDirect {
                 else -> UsbAudioDescriptors.highSpeed(desc)
             }
             val setting = UsbAudioDescriptors.choose(desc, channels, bits, rate, hs) ?: run {
+                currentSessionId = 0
                 _status.value = Status.Failed(name(d), com.opentune.i18n.Tr.f("No {0}-bit format at {1} kHz", bits, rate / 1000.0))
                 return null
             }
-            Log.i(TAG, "DAC ${name(d)}: ${if (hs) "high" else "full"} speed, ${setting.bits}-bit on interface ${setting.interfaceNumber} alt ${setting.alternate}, endpoint ${setting.endpoint}, $rate Hz")
+            Log.i(TAG, "DAC ${name(d)}: ${if (hs) "high" else "full"} speed, ${syncName(setting.sync)}, ${setting.bits}-bit on interface ${setting.interfaceNumber} alt ${setting.alternate}, endpoint ${setting.endpoint}, $rate Hz")
             // The control interface too: with Android's own driver still on it, setting the rate is refused.
             val control = (0 until d.interfaceCount).map(d::getInterface).firstOrNull { it.id == desc.controlInterface && it.alternateSetting == 0 }
             val streaming = (0 until d.interfaceCount).map(d::getInterface).firstOrNull { it.id == setting.interfaceNumber && it.alternateSetting == setting.alternate }
@@ -179,8 +182,10 @@ object UsbDirect {
                 rateSet = rate
                 rateEndpoint = setting.endpoint
             }
+            val id = ++nextSessionId
+            currentSessionId = id
             _status.value = Status.Streaming(name(d), rate, setting.bits)
-            return Session(conn.fileDescriptor, setting, hs, rate, name(d))
+            return Session(id, conn.fileDescriptor, setting, hs, rate, name(d))
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't open the DAC", e)
             _status.value = Status.Failed(name(d), e.message ?: com.opentune.i18n.Tr.t("The DAC couldn't be opened"))
@@ -192,6 +197,8 @@ object UsbDirect {
     /** Back to idle between songs: the DAC keeps its setting, the stream stops. */
     @Synchronized
     fun idle(session: Session) {
+        if (session.id != currentSessionId) return
+        currentSessionId = 0
         val conn = connection ?: return
         val d = device ?: return
         (0 until d.interfaceCount).map(d::getInterface).firstOrNull { it.id == session.setting.interfaceNumber && it.alternateSetting == 0 }
@@ -221,6 +228,7 @@ object UsbDirect {
         described = null
         rateSet = 0
         rateEndpoint = 0
+        currentSessionId = 0
         if (_status.value is Status.Streaming) refresh()
     }
 
@@ -231,6 +239,7 @@ object UsbDirect {
      */
     @Synchronized
     fun streamFailed(session: Session, why: String) {
+        if (session.id != currentSessionId) return
         Log.w(TAG, "Couldn't stream to ${session.deviceName}: $why")
         _status.value = Status.Failed(session.deviceName, why)
         close()
@@ -253,9 +262,33 @@ object UsbDirect {
                 check(got == rate) { com.opentune.i18n.Tr.f("The DAC stayed at {0} kHz", got / 1000.0) }
             }
         } else {
+            if (!s.frequencyControl) {
+                // No sampling-frequency control: an adaptive/synchronous DAC follows the
+                // packets' cadence, so a listed rate needs no request.
+                if (s.lists(rate) || s.adaptive) return
+                error(com.opentune.i18n.Tr.f("The DAC refused {0} kHz", rate / 1000.0))
+            }
             val data = byteArrayOf(rate.toByte(), (rate shr 8).toByte(), (rate shr 16).toByte())
             check(conn.controlTransfer(0x22, 0x01, 0x0100, s.endpoint, data, 3, TIMEOUT) == 3) { com.opentune.i18n.Tr.f("The DAC refused {0} kHz", rate / 1000.0) }
+            // An unlisted rate is a request, not a guarantee: read it back and fall back
+            // if the DAC acknowledged the transfer but stayed on its old clock.
+            if (!s.lists(rate)) {
+                val back = ByteArray(3)
+                val n = conn.controlTransfer(0xA2, 0x81, 0x0100, s.endpoint, back, 3, TIMEOUT)
+                check(UsbAudioDescriptors.readBackConfirms(back, n, rate)) {
+                    val got = UsbAudioDescriptors.rateFromReadBack(back, n)
+                    if (got == null) com.opentune.i18n.Tr.f("The DAC refused {0} kHz", rate / 1000.0)
+                    else com.opentune.i18n.Tr.f("The DAC stayed at {0} kHz", got / 1000.0)
+                }
+            }
         }
+    }
+
+    private fun syncName(sync: Int) = when (sync) {
+        1 -> "async"
+        2 -> "adaptive"
+        3 -> "synchronous"
+        else -> "unknown sync"
     }
 
     private const val TAG = "UsbDirect"
