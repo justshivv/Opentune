@@ -4394,5 +4394,15 @@
 "A new device": "ഒരു പുതിയ ഉപകരണം",
 "Waiting for your other device to let this one in…": "നിങ്ങളുടെ മറ്റ് ഉപകരണം ഇതിനെ ഉള്ളിൽ കടത്തിവിടുന്നതിനായി കാത്തിരിക്കുന്നു…",
 "Nobody answered. Open NepTune on the device that made the link.": "ആരും മറുപടി നൽകിയില്ല. ലിങ്ക് ഉണ്ടാക്കിയ ഉപകരണത്തിൽ NepTune തുറക്കുക.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "ഒരു ലിങ്ക് ഒരു മണിക്കൂറിനുള്ളിൽ ഒരു ഉപകരണത്തെ ഉള്ളിൽ കടത്തിവിടുന്നു, മറുപടി നൽകാൻ ഈ ഫോൺ ഓണായിരിക്കുന്നിടത്തോളം."
+"A link lets one device in, within an hour, while this phone is on to answer.": "ഒരു ലിങ്ക് ഒരു മണിക്കൂറിനുള്ളിൽ ഒരു ഉപകരണത്തെ ഉള്ളിൽ കടത്തിവിടുന്നു, മറുപടി നൽകാൻ ഈ ഫോൺ ഓണായിരിക്കുന്നിടത്തോളം.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "ഒരു ലിങ്ക് ഈ കമ്പ്യൂട്ടറിനോട് നിങ്ങളുടെ ഉപകരണങ്ങളിൽ ചേരാൻ ആവശ്യപ്പെട്ടു. നിങ്ങളുടെ സ്വന്തം ഉപകരണത്തിൽ നിന്നാണ് തുറന്നതെങ്കിൽ മാത്രം തുടരുക: അവയിലൊന്ന് പരിശോധിക്കാൻ ഒരു കോഡ് കാണിക്കും.",
+"Change the account's invite": "അക്കൗണ്ടിന്റെ ക്ഷണം മാറ്റുക",
+"Don't let in": "അകത്തു കയറ്റരുത്",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "മറ്റാരെങ്കിലും NepTune Connect പ്ലേലിസ്റ്റ് കണ്ടിരിക്കാമെങ്കിൽ. നിങ്ങളുടെ ഉപകരണങ്ങൾ ബന്ധിപ്പിച്ചുതന്നെ തുടരും; പുതിയവയെ എന്തായാലും നിങ്ങൾ അകത്തു കയറ്റണം.",
+"Join your devices?": "നിങ്ങളുടെ ഉപകരണങ്ങളിൽ ചേരണോ?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "ഈ കോഡ് കാണിക്കുന്നുണ്ടെങ്കിൽ മാത്രം അകത്തു കയറ്റുക. ഒരു ഉപകരണത്തോടും ചേരാൻ നിങ്ങൾ ആവശ്യപ്പെട്ടില്ലെങ്കിൽ, കയറ്റരുത്.",
+"The account has a new invite": "അക്കൗണ്ടിന് പുതിയ ക്ഷണമുണ്ട്",
+"To let this device in, check that {0} shows the same code:": "ഈ ഉപകരണത്തെ അകത്തു കയറ്റാൻ, {0} ഇതേ കോഡ് കാണിക്കുന്നുണ്ടോ എന്ന് പരിശോധിക്കുക:",
+"your other device": "നിങ്ങളുടെ മറ്റേ ഉപകരണം",
+"{0} wants to join your devices": "{0} നിങ്ങളുടെ ഉപകരണങ്ങളിൽ ചേരാൻ ആഗ്രഹിക്കുന്നു"
 }

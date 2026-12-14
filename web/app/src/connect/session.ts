@@ -63,6 +63,9 @@ export interface Snapshot {
   quality?: string | null;
 }
 
+/** What this version says of a presence's `doors`. */
+export const DOORS = 2;
+
 export interface Device {
   id: string;
   name: string;
@@ -73,6 +76,8 @@ export interface Device {
   receivedAt: number;
   /** When it took the music (see StateMsg.since), on this device's clock. */
   since: number;
+  /** What its presence said of `doors` (messages.ts). */
+  doors?: number;
 }
 
 /**
@@ -588,7 +593,7 @@ export class ConnectSession {
       case 'presence': {
         if (!this.newer(this.lastPresence, msg)) return this.touch(msg.from, now);
         const base: Device = known ?? { id: msg.from, name: msg.name, form: msg.form, lastSeen: now, state: null, receivedAt: 0, since: 0 };
-        this.setDevice({ ...base, name: msg.name, form: msg.form, lastSeen: now });
+        this.setDevice({ ...base, name: msg.name, form: msg.form, lastSeen: now, doors: typeof msg.doors === 'number' ? msg.doors : 0 });
         // A device just arrived: tell it about this one straight away, and learn its clock.
         if (!known) {
           this.sayPresence();
@@ -836,7 +841,7 @@ export class ConnectSession {
 
   private sayPresence(): void {
     this.lastPresenceSent = this.clock();
-    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId });
+    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, doors: DOORS });
   }
 
   private sayState(force = false): void {

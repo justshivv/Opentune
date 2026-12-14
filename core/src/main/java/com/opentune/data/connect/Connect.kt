@@ -129,12 +129,39 @@ object Connect {
         _enabled.value = p.getBoolean("enabled", true)
         // Asked for, never assumed ("account_sync" was a default-on switch before).
         _accountSync.value = if (p.contains("account_consent")) p.getBoolean("account_consent", false) else null
-        _group.value = ConnectGroup.parse(p.getString("secret", null))
+        _group.value = ConnectGroup.parse(sealedGet("secret"))
         _name.value = p.getString("name", null) ?: defaultName(context)
         _sendPicks.value = p.getBoolean("send_picks", false)
         _keepInBackground.value = p.getBoolean("keep_in_background", false)
         _syncPlays.value = p.getBoolean("sync_plays", true)
         rememberWatches()
+    }
+
+    /**
+     * The group's secret, the former ones and the invite links, sealed with a key the phone's
+     * keystore keeps (and out of backups): a backup, or someone reading the app's files, doesn't
+     * carry them off. What a build before this kept in the clear is sealed on first read.
+     */
+    private val sealer by lazy { com.opentune.data.KeystoreSealer("opentune.connect.secrets") }
+
+    private fun sealedGet(key: String): String? {
+        val p = prefs ?: return null
+        p.getString("${key}_sealed", null)?.let { return runCatching { sealer.open(it) }.getOrNull() }
+        val plain = p.getString(key, null) ?: return null
+        sealedPut(key, plain)
+        return plain
+    }
+
+    private fun sealedPut(key: String, value: String?) {
+        val p = prefs ?: return
+        val sealed = value?.let { runCatching { sealer.seal(it) }.getOrNull() }
+        p.edit {
+            remove(key)
+            if (sealed != null) putString("${key}_sealed", sealed)
+            // No keystore to seal with: kept as before, rather than lost.
+            else if (value != null) { remove("${key}_sealed"); putString(key, value) }
+            else remove("${key}_sealed")
+        }
     }
 
     private fun defaultName(context: Context): String =
@@ -249,10 +276,15 @@ object Connect {
 
     /**
      * With account sync on and signed in: joins the group the account keeps the invite
-     * of, by knocking at its door (a device of the group lets this one in), or keeps this
-     * device's group's invite there when the account has none yet. A secret kept there
-     * from before invites is joined as then, and replaced by the invite. [push] puts this
-     * device's group there even when the account has one (a new secret after "Disconnect all").
+     * of, by knocking at its door (a device of the group lets this one in once the person
+     * says so there), or keeps this device's group's invite there when the account has none
+     * yet. [push] puts this device's group there even when the account has one (a new secret
+     * after "Disconnect all").
+     *
+     * A secret kept there from before invites (`v1`, which a device not updated yet writes back)
+     * is joined only by a device in no group yet; a device in another group stays in its own,
+     * and the account gets this one's invite again. Where it was this group's own secret, the
+     * secret is changed once every device here is new enough ([secretSeen]).
      */
     fun syncAccount(push: Boolean = false) {
         if (_accountSync.value != true || !com.opentune.data.account.AccountStore.signedIn.value) return
@@ -260,13 +292,23 @@ object Connect {
             runCatching {
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
                     when (val kept = if (push) null else ConnectAccountSync.read()) {
-                        null -> { ConnectAccountSync.write(ensureGroupOff()); null }
-                        is ConnectAccountSync.Kept.Secret -> { ConnectAccountSync.write(kept.group); kept.group }
+                        null -> { ConnectAccountSync.write(ensureGroupOff(), accountEpoch); null }
+                        is ConnectAccountSync.Kept.Secret -> {
+                            val step = ConnectAccountSync.afterOldSecret(_group.value, kept.group)
+                            if (step.seen) prefs?.edit { putBoolean("secret_seen", true) }
+                            ConnectAccountSync.write(step.write, accountEpoch)
+                            step.join
+                        }
                         is ConnectAccountSync.Kept.Invite -> {
                             val mine = _group.value
-                            if (mine != null && ConnectInvite.forAccount(mine) == kept.invite) null
-                            // Nobody answering (the others asleep) leaves this device as it is, to knock next time.
-                            else ConnectDoor.knock(kept.invite, _name.value)?.group
+                            val epoch = kept.invite.accountEpoch ?: 0
+                            if (mine != null && ConnectInvite.forAccount(mine, epoch) == kept.invite) {
+                                // The account's invite changed on another device: this one's door follows.
+                                if (epoch != accountEpoch) kotlinx.coroutines.withContext(Dispatchers.Main) { setAccountEpoch(epoch) }
+                                null
+                            }
+                            // Nobody letting it in (the others asleep) leaves this device as it is, to knock next time.
+                            else knocking(kept.invite)?.group
                         }
                     }
                 }
@@ -277,17 +319,69 @@ object Connect {
 
     // ---- Invites -------------------------------------------------------------------------------
 
+    /**
+     * Whether this device lets others in (the phone app says so: it has the screens to ask the
+     * person). A TV or a watch doesn't answer knocks: nobody would be asked.
+     */
+    @Volatile var answersKnocks = false
+        set(value) { field = value; main.launch { restart() } }
+
+    private val _knockRequests = MutableStateFlow<List<KnockRequest>>(emptyList())
+    /** Devices knocking at this one's doors, waiting for the person to let them in. */
+    val knockRequests: StateFlow<List<KnockRequest>> = _knockRequests.asStateFlow()
+
+    private val _offers = MutableStateFlow<List<KnockOffer>>(emptyList())
+    /** While this device knocks: the devices offering to let it in, with the code each shows. */
+    val offers: StateFlow<List<KnockOffer>> = _offers.asStateFlow()
+
+    private fun asked(request: KnockRequest) {
+        val decide = KnockRequest(request.id, request.name, request.code) { yes ->
+            _knockRequests.value = _knockRequests.value.filterNot { it.id == request.id }
+            request.decide(yes)
+        }
+        _knockRequests.value = _knockRequests.value.filterNot { it.id == request.id } + decide
+        // Gone unanswered with the offer.
+        main.launch {
+            kotlinx.coroutines.delay(ConnectDoors.KEPT_MS)
+            _knockRequests.value = _knockRequests.value.filterNot { it.id == request.id }
+        }
+    }
+
+    /** Knocks at [invite]'s door, the codes offered shown meanwhile ([offers]). */
+    private suspend fun knocking(invite: ConnectInvite): Joined? = try {
+        ConnectDoor.knock(invite, _name.value) { offer -> _offers.value = _offers.value + offer }
+    } finally {
+        _offers.value = emptyList()
+    }
+
+    /** Which of the account's invites this group uses (see [ConnectInvite.forAccount]): a new one after [newAccountInvite]. */
+    private val accountEpoch: Int get() = prefs?.getInt("account_epoch", 0) ?: 0
+
+    private fun setAccountEpoch(epoch: Int) {
+        prefs?.edit { putInt("account_epoch", epoch) }
+        restart()
+    }
+
+    /**
+     * A new invite in the account, for when the old one may have got out: devices that find
+     * the account's playlist from now on knock at the new one's door. The devices in stay in.
+     */
+    fun newAccountInvite() {
+        setAccountEpoch(accountEpoch + 1)
+        syncAccount(push = true)
+    }
+
     /** The invite links this device made, and the door they're answered at. */
     private val invites by lazy {
         InviteLinks(
-            group = { _group.value }, myName = { _name.value }, enabled = { _enabled.value }, joined = ::joinedNotice,
-            saved = prefs?.getString("invites", null), save = { text -> prefs?.edit { putString("invites", text) } },
+            group = { _group.value }, myName = { _name.value }, enabled = { _enabled.value && answersKnocks }, joined = ::joinedNotice,
+            saved = sealedGet("invites"), save = { text -> sealedPut("invites", text) }, ask = ::asked,
         )
     }
 
     /**
      * A link for another device to join this one's devices, made now: it lets one device in,
-     * within an hour, while this one is on to answer. The group (made now if there's none)
+     * within an hour, once the person lets it in here. The group (made now if there's none)
      * isn't in it, so a chat that keeps the link can't read what the devices say.
      */
     fun newInvite(): ConnectInvite {
@@ -296,11 +390,12 @@ object Connect {
     }
 
     /**
-     * Joins the devices behind [invite]: knocks until one of them lets this device in.
-     * This device's own devices come along, as with a scanned code. Who let it in, or null.
+     * Joins the devices behind [invite]: knocks until one of them lets this device in (the
+     * codes to check are in [offers] meanwhile). This device's own devices come along, as with
+     * a scanned code. Who let it in, or null.
      */
     suspend fun join(invite: ConnectInvite): Joined? {
-        val joined = ConnectDoor.knock(invite, _name.value) ?: return null
+        val joined = knocking(invite) ?: return null
         kotlinx.coroutines.withContext(Dispatchers.Main) { pair(joined.group) }
         return joined
     }
@@ -330,7 +425,7 @@ object Connect {
     fun leave() {
         stopSession()
         _group.value = null
-        prefs?.edit { remove("secret"); remove("former") }
+        sealedPut("secret", null); sealedPut("former", null)
     }
 
     /** [ensureGroup] from a background thread: the group is made, its restart left to the main one. */
@@ -351,7 +446,7 @@ object Connect {
         _group.value = group
         // The old group is listened to for a while longer, for its devices that were off just now.
         val former = if (remember) (listOfNotNull(old?.encoded) + formerSecrets()).filter { it != group.encoded }.distinct().take(MAX_FORMER) else emptyList()
-        prefs?.edit { putString("secret", group.encoded); putString("former", former.joinToString(",")) }
+        sealedPut("secret", group.encoded); sealedPut("former", former.joinToString(","))
         if (bring) session?.let { took = it.tookAt; it.stop(next = group.encoded); session = null }
         restart()
     }
@@ -360,7 +455,7 @@ object Connect {
     /** How often a held remote key repeats through Connect. */
     private const val HELD_EVERY_MS = 150L
 
-    private fun formerSecrets(): List<String> = prefs?.getString("former", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+    private fun formerSecrets(): List<String> = sealedGet("former")?.split(',')?.filter { it.isNotBlank() }.orEmpty()
 
     /** Pairing with another device's code: its group, with this one's devices brought along and kept in the account. */
     fun pair(group: ConnectGroup) {
@@ -581,7 +676,11 @@ object Connect {
             put("since", System.currentTimeMillis() / 1000 - 10)
         }
         val view = MutableStateFlow(ConnectView(myId, _name.value))
-        main.launch { view.collect { _view.value = it } }.also { viewJob = it }
+        val startedAt = System.currentTimeMillis()
+        main.launch {
+            launch { kotlinx.coroutines.delay(SETTLE_MS + 1_000); secretSeen(view.value, startedAt, group) }
+            view.collect { _view.value = it; secretSeen(it, startedAt, group) }
+        }.also { viewJob = it }
         val name = _name.value
         val carried = took
         starting = main.launch {
@@ -590,7 +689,8 @@ object Connect {
             // A watch keeps no history of its own to count.
             val sharing = _syncPlays.value && form != "watch"
             // With account sync on, the account's door is listened at on the same connections.
-            val accountDoor = if (_accountSync.value == true) ConnectInvite.forAccount(group) else null
+            // Only where someone can be asked to let a device in.
+            val accountDoor = if (_accountSync.value == true && answersKnocks) ConnectInvite.forAccount(group, accountEpoch) else null
             val (mail, pool, made) = withContext(Dispatchers.Default) {
                 // The watches' mailbox rides on the same relay connections, under a filter of its own,
                 // as do the plays the devices share.
@@ -616,7 +716,8 @@ object Connect {
             }
             main.launch { box.waiting.collect { _waiting.value = it } }.also { waitingJob = it }
             accountDoorJob = accountDoor?.let { door ->
-                ConnectDoors(pool, { listOf(door) }, { _group.value }, { _name.value }) { _, knock -> joinedNotice(knock); true }.start(mailJobs ?: mailScope())
+                ConnectDoors(pool, { listOf(door) }, { _group.value }, { _name.value }, ask = { _, request -> asked(request) }, letIn = { _, knock -> joinedNotice(knock) })
+                    .start(mailJobs ?: mailScope())
             }
             session = made.also { it.start() }
         }
@@ -629,6 +730,27 @@ object Connect {
     private var starting: Job? = null
 
     private var viewJob: Job? = null
+
+    /** Devices heard this run that don't know invites with a code (see [ConnectMsg.Presence.doors]). */
+    private val oldDevices = mutableSetOf<String>()
+
+    /**
+     * The group's secret got into the account in the clear (a device not updated wrote it there,
+     * or the group came from there): it's changed for a new one once every device heard is new
+     * enough not to write it there again. The devices on now come along, told under the old
+     * secret; one of them does it (the one whose id comes first), a minute into the session.
+     */
+    private fun secretSeen(view: ConnectView, startedAt: Long, group: ConnectGroup) {
+        view.devices.filter { it.doors < ConnectSession.DOORS }.forEach { oldDevices += it.id }
+        if (prefs?.getBoolean("secret_seen", false) != true || group != _group.value) return
+        if (System.currentTimeMillis() - startedAt < SETTLE_MS || oldDevices.isNotEmpty()) return
+        if (view.devices.any { it.id < myId }) return
+        prefs?.edit { putBoolean("secret_seen", false) }
+        com.opentune.data.DebugLog.i("Connect", "the secret was in the account in the clear: changed for a new one")
+        pair(ConnectGroup.generate())
+    }
+
+    private const val SETTLE_MS = 60_000L
     /** Answers knocks at the account's door, on the session's relay connections. */
     private var accountDoorJob: Job? = null
 

@@ -4394,5 +4394,15 @@
 "A new device": "একটি নতুন ডিভাইস",
 "Waiting for your other device to let this one in…": "আপনার অন্য ডিভাইস এটিকে যুক্ত হতে দেওয়ার অপেক্ষায়…",
 "Nobody answered. Open NepTune on the device that made the link.": "কেউ উত্তর দেয়নি। যে ডিভাইসে লিঙ্কটি তৈরি হয়েছে সেখানে NepTune খুলুন।",
-"A link lets one device in, within an hour, while this phone is on to answer.": "একটি লিঙ্ক এক ঘণ্টার মধ্যে একটি ডিভাইসকে যুক্ত হতে দেয়, যতক্ষণ উত্তর দিতে এই ফোনটি চালু থাকে।"
+"A link lets one device in, within an hour, while this phone is on to answer.": "একটি লিঙ্ক এক ঘণ্টার মধ্যে একটি ডিভাইসকে যুক্ত হতে দেয়, যতক্ষণ উত্তর দিতে এই ফোনটি চালু থাকে।",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "একটি লিংক এই কম্পিউটারকে আপনার ডিভাইসগুলোতে যোগ দিতে বলেছে। শুধু তখনই এগোন যদি আপনি এটি আপনার নিজের কোনো ডিভাইস থেকে খুলে থাকেন: সেগুলোর একটিতে মিলিয়ে দেখার জন্য একটি কোড দেখাবে।",
+"Change the account's invite": "অ্যাকাউন্টের আমন্ত্রণ বদলান",
+"Don't let in": "ঢুকতে দেবেন না",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "যদি অন্য কেউ NepTune Connect প্লেলিস্টটি দেখে থাকে। আপনার ডিভাইসগুলো সংযুক্ত থাকবে; নতুন ডিভাইসকে যেকোনো ক্ষেত্রেই আপনাকে ঢুকতে দিতে হবে।",
+"Join your devices?": "আপনার ডিভাইসগুলোতে যোগ দেবেন?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "শুধু এই কোডটি দেখালে তবেই ঢুকতে দিন। আপনি কোনো ডিভাইসকে যোগ দিতে না বললে, দেবেন না।",
+"The account has a new invite": "অ্যাকাউন্টে একটি নতুন আমন্ত্রণ আছে",
+"To let this device in, check that {0} shows the same code:": "এই ডিভাইসটিকে ঢুকতে দিতে, দেখুন {0} একই কোড দেখাচ্ছে কিনা:",
+"your other device": "আপনার অন্য ডিভাইস",
+"{0} wants to join your devices": "{0} আপনার ডিভাইসগুলোতে যোগ দিতে চায়"
 }

@@ -14,22 +14,31 @@ import { ConnectInvite } from './invite';
  */
 export const TITLE = CONNECT_PLAYLIST_TITLE;
 const PREFIX = 'opentune-connect:v2:';
-const INVITE = /opentune-connect:v2:([A-Za-z0-9_-]{43})/;
+/** The invite's bytes, and after a colon which of the account's invites it is (none: the first). */
+const INVITE = /opentune-connect:v2:([A-Za-z0-9_-]{43})(?::([0-9]{1,6}))?/;
 const SECRET = /opentune-connect:v1:([A-Za-z0-9_-]{43})/;
 
-/** What the account keeps: the invite, or (from before invites) the group's secret itself, each base64url. */
-export type Kept = { invite: string } | { secret: string };
+/** What the account keeps: the invite (and which), or (from before invites) the group's secret itself, each base64url. */
+export type Kept = { invite: string; epoch: number } | { secret: string };
 
-export const description = async (group: ConnectGroup) =>
-  `Lets your NepTune devices find each other. Keep it private; deleting it only stops them joining by themselves.\n${PREFIX}${(await ConnectInvite.forAccount(group)).encoded}`;
+export const description = async (group: ConnectGroup, epoch = 0) =>
+  `Lets your NepTune devices find each other. Keep it private; deleting it only stops them joining by themselves.\n${PREFIX}${(await ConnectInvite.forAccount(group, epoch)).bare}${epoch > 0 ? `:${epoch}` : ''}`;
 
 /** What any text from the playlist's page keeps, or null. */
 export function keptIn(text: string): Kept | null {
-  const invite = INVITE.exec(text)?.[1];
-  if (invite) return { invite };
+  const m = INVITE.exec(text);
+  if (m) return { invite: m[1]!, epoch: Number(m[2] ?? 0) };
   const secret = SECRET.exec(text)?.[1];
   return secret ? { secret } : null;
 }
+
+/**
+ * What a browser does on finding a secret from before invites ([kept], which a device not updated yet
+ * writes back) where its own group is [mine], as ConnectAccountSync.afterOldSecret: the group whose
+ * invite goes back in the account, the group to join (only with none of its own), and whether this
+ * group's secret was in the account in the clear (to be changed).
+ */
+export const afterOldSecret = (mine: string | null, kept: string) => ({ write: mine ?? kept, join: mine ? null : kept, seen: !mine || mine === kept });
 
 type Json = Record<string, unknown>;
 const textOf = (v: unknown): string => {
@@ -73,10 +82,10 @@ export async function read(): Promise<Kept | null> {
   return keptIn(JSON.stringify(page.data));
 }
 
-/** Puts [group] in the account: the playlist made if it isn't there, its description changed if it is. */
-export async function write(group: ConnectGroup): Promise<void> {
+/** Puts [group]'s invite in the account: the playlist made if it isn't there, its description changed if it is. */
+export async function write(group: ConnectGroup, epoch = 0): Promise<void> {
   const id = await find();
-  const text = await description(group);
+  const text = await description(group, epoch);
   if (!id) {
     await createPlaylist(TITLE, [], text);
     return;

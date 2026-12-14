@@ -4394,5 +4394,15 @@
 "A new device": "Một thiết bị mới",
 "Waiting for your other device to let this one in…": "Đang chờ thiết bị khác của bạn cho thiết bị này vào…",
 "Nobody answered. Open NepTune on the device that made the link.": "Không ai trả lời. Mở NepTune trên thiết bị đã tạo liên kết.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "Mỗi liên kết cho một thiết bị vào, trong vòng một giờ, khi điện thoại này đang bật để trả lời."
+"A link lets one device in, within an hour, while this phone is on to answer.": "Mỗi liên kết cho một thiết bị vào, trong vòng một giờ, khi điện thoại này đang bật để trả lời.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "Một liên kết yêu cầu máy tính này tham gia các thiết bị của bạn. Chỉ tiếp tục nếu bạn mở nó từ một thiết bị của chính mình: một trong số đó sẽ hiện mã để kiểm tra.",
+"Change the account's invite": "Đổi lời mời của tài khoản",
+"Don't let in": "Không cho vào",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "Nếu người khác có thể đã thấy danh sách phát NepTune Connect. Thiết bị của bạn vẫn được kết nối; thiết bị mới thì dù sao bạn cũng phải tự cho vào.",
+"Join your devices?": "Tham gia các thiết bị của bạn?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "Chỉ cho vào nếu nó hiện mã này. Nếu bạn không yêu cầu thiết bị nào tham gia, đừng cho.",
+"The account has a new invite": "Tài khoản đã có lời mời mới",
+"To let this device in, check that {0} shows the same code:": "Để cho thiết bị này vào, hãy kiểm tra {0} hiện cùng một mã:",
+"your other device": "thiết bị khác của bạn",
+"{0} wants to join your devices": "{0} muốn tham gia các thiết bị của bạn"
 }

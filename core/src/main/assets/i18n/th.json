@@ -4394,5 +4394,15 @@
 "A new device": "อุปกรณ์ใหม่",
 "Waiting for your other device to let this one in…": "กำลังรอให้อุปกรณ์อีกเครื่องของคุณอนุญาตให้เครื่องนี้เข้าร่วม…",
 "Nobody answered. Open NepTune on the device that made the link.": "ไม่มีใครตอบรับ เปิด NepTune บนอุปกรณ์ที่สร้างลิงก์",
-"A link lets one device in, within an hour, while this phone is on to answer.": "ลิงก์หนึ่งลิงก์ให้อุปกรณ์เข้าร่วมได้หนึ่งเครื่องภายในหนึ่งชั่วโมง ขณะที่โทรศัพท์นี้เปิดอยู่เพื่อตอบรับ"
+"A link lets one device in, within an hour, while this phone is on to answer.": "ลิงก์หนึ่งลิงก์ให้อุปกรณ์เข้าร่วมได้หนึ่งเครื่องภายในหนึ่งชั่วโมง ขณะที่โทรศัพท์นี้เปิดอยู่เพื่อตอบรับ",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "ลิงก์ขอให้คอมพิวเตอร์นี้เข้าร่วมอุปกรณ์ของคุณ ดำเนินการต่อเฉพาะเมื่อคุณเปิดจากอุปกรณ์ของคุณเอง: หนึ่งในนั้นจะแสดงรหัสให้ตรวจสอบ",
+"Change the account's invite": "เปลี่ยนคำเชิญของบัญชี",
+"Don't let in": "ไม่อนุญาต",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "หากคนอื่นอาจเห็นเพลย์ลิสต์ NepTune Connect อุปกรณ์ของคุณจะยังเชื่อมต่ออยู่ ส่วนอุปกรณ์ใหม่คุณต้องอนุญาตให้เข้ามาเองไม่ว่ากรณีใด",
+"Join your devices?": "เข้าร่วมอุปกรณ์ของคุณไหม",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "อนุญาตให้เข้ามาเฉพาะเมื่อแสดงรหัสนี้ หากคุณไม่ได้ขอให้อุปกรณ์ใดเข้าร่วม อย่าอนุญาต",
+"The account has a new invite": "บัญชีมีคำเชิญใหม่",
+"To let this device in, check that {0} shows the same code:": "หากต้องการให้อุปกรณ์นี้เข้ามา ให้ตรวจสอบว่า {0} แสดงรหัสเดียวกัน:",
+"your other device": "อุปกรณ์อื่นของคุณ",
+"{0} wants to join your devices": "{0} ต้องการเข้าร่วมอุปกรณ์ของคุณ"
 }

@@ -105,6 +105,8 @@ data class Device(
     val state: State? = null,
     val receivedAt: Long = 0,
     val since: Long = 0,
+    /** What its presence said of [Presence.doors]. */
+    val doors: Int = 0,
 ) {
     /** Where its song is now, counting on from its last state while it moves. */
     fun positionAt(now: Long): Long = state?.let { if (it.playing) it.pos + (now - receivedAt).coerceAtLeast(0) else it.pos } ?: 0
@@ -605,7 +607,7 @@ internal class ConnectSession(
         when (msg) {
             is Presence -> {
                 if (!newer(lastPresence, msg)) return touch(msg.from, now)
-                setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now))
+                setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now, doors = msg.doors))
                 // A device just arrived: tell it about this one straight away, and learn its clock.
                 if (known == null) { sayPresence(); sayState(force = true); ping(msg.from, now) }
             }
@@ -838,7 +840,7 @@ internal class ConnectSession(
 
     private fun sayPresence() {
         lastPresenceSent = clock()
-        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId))
+        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, doors = DOORS))
     }
 
     private fun sayState(force: Boolean = false) {
@@ -906,6 +908,8 @@ internal class ConnectSession(
     private fun newId() = UUID.randomUUID().toString().take(12)
 
     companion object {
+        /** What this version says of [Presence.doors]. */
+        const val DOORS = 2
         /** A remote-control key sent to a TV; its word is the key's name, ":r" added for a held one. */
         const val REMOTE_KEY = "remoteKey"
         /** Text typed on the phone for a TV's search; its word is the text. */

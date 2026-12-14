@@ -4440,5 +4440,15 @@
 "A new device": "Nowe urządzenie",
 "Waiting for your other device to let this one in…": "Czekanie, aż Twoje drugie urządzenie wpuści to…",
 "Nobody answered. Open NepTune on the device that made the link.": "Nikt nie odpowiedział. Otwórz NepTune na urządzeniu, które utworzyło link.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "Link wpuszcza jedno urządzenie, w ciągu godziny, dopóki ten telefon jest włączony, by odpowiedzieć."
+"A link lets one device in, within an hour, while this phone is on to answer.": "Link wpuszcza jedno urządzenie, w ciągu godziny, dopóki ten telefon jest włączony, by odpowiedzieć.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "Link poprosił ten komputer o dołączenie do Twoich urządzeń. Kontynuuj tylko, jeśli otworzyłeś go na jednym ze swoich urządzeń: jedno z nich pokaże kod do sprawdzenia.",
+"Change the account's invite": "Zmień zaproszenie na koncie",
+"Don't let in": "Nie wpuszczaj",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "Jeśli ktoś inny mógł zobaczyć playlistę NepTune Connect. Twoje urządzenia pozostaną połączone; nowe i tak musisz wpuścić sam.",
+"Join your devices?": "Dołączyć do Twoich urządzeń?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "Wpuść je tylko wtedy, gdy pokazuje ten kod. Jeśli nie prosiłeś żadnego urządzenia o dołączenie, nie wpuszczaj.",
+"The account has a new invite": "Konto ma nowe zaproszenie",
+"To let this device in, check that {0} shows the same code:": "Aby wpuścić to urządzenie, sprawdź, czy {0} pokazuje ten sam kod:",
+"your other device": "Twoje drugie urządzenie",
+"{0} wants to join your devices": "{0} chce dołączyć do Twoich urządzeń"
 }

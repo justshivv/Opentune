@@ -272,14 +272,11 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                 val pendingConnect by DesktopConnect.pendingLink.collectAsState()
                 val pendingInvite by DesktopConnect.pendingInvite.collectAsState()
                 val currentConnectGroup by DesktopConnect.group.collectAsState()
-                if (pendingConnect != null || pendingInvite != null) {
-                    // An invite's door stands for the group it leads to: the group itself isn't known until a device lets this one in.
-                    val code = (pendingConnect?.tag ?: pendingInvite!!.tag).take(8).uppercase()
+                if (pendingConnect != null) {
+                    val code = pendingConnect!!.tag.take(8).uppercase()
                     val replacing = currentConnectGroup != null
-                    val confirm = if (pendingConnect != null) DesktopConnect::confirmPendingLink else DesktopConnect::confirmPendingInvite
-                    val dismiss = if (pendingConnect != null) DesktopConnect::dismissPendingLink else DesktopConnect::dismissPendingInvite
                     androidx.compose.material3.AlertDialog(
-                        onDismissRequest = dismiss,
+                        onDismissRequest = DesktopConnect::dismissPendingLink,
                         title = { Text("Pair with a Connect group?") },
                         text = {
                             Text(
@@ -290,13 +287,23 @@ fun DesktopApp(startPanel: SidePanel? = null, startAccountMenu: Boolean = false,
                             )
                         },
                         confirmButton = {
-                            TextButton(onClick = confirm) { Text("Pair") }
+                            TextButton(onClick = DesktopConnect::confirmPendingLink) { Text("Pair") }
                         },
                         dismissButton = {
-                            TextButton(onClick = dismiss) { Text("Cancel") }
+                            TextButton(onClick = DesktopConnect::dismissPendingLink) { Text("Cancel") }
                         },
                     )
+                } else if (pendingInvite != null) {
+                    // An invite doesn't say which group it leads to: that's known once a device lets this one in.
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = DesktopConnect::dismissPendingInvite,
+                        title = { Text("Join your devices?") },
+                        text = { Text("A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.") },
+                        confirmButton = { TextButton(onClick = DesktopConnect::confirmPendingInvite) { Text("Join") } },
+                        dismissButton = { TextButton(onClick = DesktopConnect::dismissPendingInvite) { Text("Cancel") } },
+                    )
                 }
+                ConnectKnocks()
                 // Behind the whole window, so the see-through sidebar and side column take its colour
                 // as well as the page; a source for the top bar's blur under the page's own.
                 Box(Modifier.fillMaxSize().hazeSource(haze, zIndex = 0f)) { WindowBackdrop(song?.thumbnailUrl, clear) }
@@ -1073,4 +1080,61 @@ private suspend fun playLinkedSong(videoId: String) {
     }.getOrDefault(emptyList())
     val song = queue.firstOrNull { it.videoId == videoId } ?: Song(videoId, "Song", "", null)
     Player.playAll(listOf(song) + queue.filter { it.videoId != videoId }, 0)
+}
+
+/**
+ * Letting devices in: a device knocking at one of this computer's invite links waits for the
+ * person here, with the code both screens show; and while this computer knocks itself, the
+ * code to check on the device letting it in.
+ */
+@Composable
+private fun ConnectKnocks() {
+    val requests by DesktopConnect.knockRequests.collectAsState()
+    val offers by DesktopConnect.offers.collectAsState()
+    val request = requests.firstOrNull()
+    if (request != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {},
+            title = { Text(com.opentune.i18n.Tr.f("{0} wants to join your devices", request.name.ifBlank { com.opentune.i18n.Tr.t("A new device") })) },
+            text = {
+                Column {
+                    Text("Let it in only if it shows this code. If you didn't ask a device to join, don't.")
+                    Spacer(Modifier.height(16.dp))
+                    KnockCode(request.code)
+                }
+            },
+            confirmButton = { TextButton(onClick = { request.decide(true) }) { Text("Let in") } },
+            dismissButton = { TextButton(onClick = { request.decide(false) }) { Text("Don't let in") } },
+        )
+        return
+    }
+    var hidden by remember { mutableStateOf(emptySet<String>()) }
+    val shown = offers.filter { it.code !in hidden }
+    if (shown.isEmpty()) return
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { hidden = hidden + shown.map { it.code } },
+        title = { Text("Your devices") },
+        text = {
+            Column {
+                shown.forEach { offer ->
+                    Text(com.opentune.i18n.Tr.f("To let this device in, check that {0} shows the same code:", offer.by.ifBlank { com.opentune.i18n.Tr.t("your other device") }))
+                    Spacer(Modifier.height(12.dp))
+                    KnockCode(offer.code)
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { hidden = hidden + shown.map { it.code } }) { Text("OK") } },
+    )
+}
+
+@Composable
+private fun KnockCode(code: String) {
+    Text(
+        code.chunked(3).joinToString(" "),
+        style = androidx.compose.material3.MaterialTheme.typography.headlineMedium,
+        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+        modifier = Modifier.fillMaxWidth(),
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
 }

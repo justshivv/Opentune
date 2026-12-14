@@ -4394,5 +4394,15 @@
 "A new device": "Yeni bir cihaz",
 "Waiting for your other device to let this one in…": "Diğer cihazınızın bunu içeri almasını bekliyor…",
 "Nobody answered. Open NepTune on the device that made the link.": "Kimse yanıt vermedi. Bağlantıyı oluşturan cihazda NepTune'u açın.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "Bir bağlantı, bir saat içinde bir cihazı içeri alır; yanıt vermesi için bu telefon açık olduğu sürece."
+"A link lets one device in, within an hour, while this phone is on to answer.": "Bir bağlantı, bir saat içinde bir cihazı içeri alır; yanıt vermesi için bu telefon açık olduğu sürece.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "Bir bağlantı bu bilgisayardan cihazlarına katılmasını istedi. Yalnızca kendi cihazlarından birinde açtıysan devam et: bunlardan biri kontrol etmen için bir kod gösterecek.",
+"Change the account's invite": "Hesabın davetini değiştir",
+"Don't let in": "İçeri alma",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "Başka biri NepTune Connect çalma listesini görmüş olabilirse. Cihazların bağlı kalır; yenilerini her durumda senin içeri alman gerekir.",
+"Join your devices?": "Cihazlarına katılsın mı?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "Yalnızca bu kodu gösteriyorsa içeri al. Bir cihazdan katılmasını istemediysen alma.",
+"The account has a new invite": "Hesabın yeni bir daveti var",
+"To let this device in, check that {0} shows the same code:": "Bu cihazı içeri almak için {0} cihazının aynı kodu gösterdiğini kontrol et:",
+"your other device": "diğer cihazın",
+"{0} wants to join your devices": "{0} cihazlarına katılmak istiyor"
 }

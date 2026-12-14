@@ -4463,5 +4463,15 @@
 "A new device": "Een nieuw apparaat",
 "Waiting for your other device to let this one in…": "Wachten tot je andere apparaat dit apparaat binnenlaat…",
 "Nobody answered. Open NepTune on the device that made the link.": "Niemand antwoordde. Open NepTune op het apparaat dat de link heeft gemaakt.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "Een link laat één apparaat binnen, binnen een uur, zolang deze telefoon aanstaat om te antwoorden."
+"A link lets one device in, within an hour, while this phone is on to answer.": "Een link laat één apparaat binnen, binnen een uur, zolang deze telefoon aanstaat om te antwoorden.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "Een link vroeg deze computer om zich bij je apparaten aan te sluiten. Ga alleen verder als je hem vanaf een van je eigen apparaten hebt geopend: een ervan toont een code om te controleren.",
+"Change the account's invite": "Uitnodiging van het account wijzigen",
+"Don't let in": "Niet binnenlaten",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "Als iemand anders de NepTune Connect-afspeellijst gezien kan hebben. Je apparaten blijven verbonden; nieuwe moet je hoe dan ook zelf binnenlaten.",
+"Join your devices?": "Aansluiten bij je apparaten?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "Laat het alleen binnen als het deze code toont. Als je geen apparaat hebt gevraagd om aan te sluiten, doe het dan niet.",
+"The account has a new invite": "Het account heeft een nieuwe uitnodiging",
+"To let this device in, check that {0} shows the same code:": "Controleer om dit apparaat binnen te laten of {0} dezelfde code toont:",
+"your other device": "je andere apparaat",
+"{0} wants to join your devices": "{0} wil zich bij je apparaten aansluiten"
 }

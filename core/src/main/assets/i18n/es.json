@@ -4463,5 +4463,15 @@
 "A new device": "Un dispositivo nuevo",
 "Waiting for your other device to let this one in…": "Esperando a que tu otro dispositivo deje entrar a este…",
 "Nobody answered. Open NepTune on the device that made the link.": "Nadie respondió. Abre NepTune en el dispositivo que creó el enlace.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "Un enlace deja entrar a un dispositivo, en el plazo de una hora, mientras este teléfono esté encendido para responder."
+"A link lets one device in, within an hour, while this phone is on to answer.": "Un enlace deja entrar a un dispositivo, en el plazo de una hora, mientras este teléfono esté encendido para responder.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "Un enlace ha pedido a este ordenador que se una a tus dispositivos. Continúa solo si lo abriste desde uno de tus propios dispositivos: uno de ellos mostrará un código para comprobar.",
+"Change the account's invite": "Cambiar la invitación de la cuenta",
+"Don't let in": "No dejar entrar",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "Si otra persona ha podido ver la playlist NepTune Connect. Tus dispositivos siguen conectados; a los nuevos tendrás que dejarlos entrar de todos modos.",
+"Join your devices?": "¿Unirte a tus dispositivos?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "Déjalo entrar solo si muestra este código. Si no le pediste a ningún dispositivo que se uniera, no lo hagas.",
+"The account has a new invite": "La cuenta tiene una invitación nueva",
+"To let this device in, check that {0} shows the same code:": "Para dejar entrar a este dispositivo, comprueba que {0} muestra el mismo código:",
+"your other device": "tu otro dispositivo",
+"{0} wants to join your devices": "{0} quiere unirse a tus dispositivos"
 }

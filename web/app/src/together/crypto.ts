@@ -185,7 +185,8 @@ export class RoomKey {
     const made = AdmitKem.encapsulate(theirKem);
     if (!made) return null;
     try {
-      return { key: await gcmSeal(await admitKey(shared, made.secret), this.tag, toBase64(this.bytes)), ciphertext: toBase64(made.cipherText) };
+      const key = await admitKeyV2(shared, made.secret, fromHex(publicKeyOf(myPrivate)), fromHex(theirPublic), theirKem, made.cipherText);
+      return { key: await gcmSeal(key, this.tag, toBase64(this.bytes)), ciphertext: toBase64(made.cipherText) };
     } finally {
       made.secret.fill(0);
     }
@@ -209,8 +210,8 @@ export class RoomKey {
         return null;
       }
       const secret = kem?.open(ct);
-      if (!secret) return null;
-      key = await admitKey(shared, secret);
+      if (!secret || !kem) return null;
+      key = await admitKeyV2(shared, secret, fromHex(theirPublic), fromHex(publicKeyOf(myPrivate)), kem.publicKey, ct);
       secret.fill(0);
     }
     const plain = await gcmOpen(key, tag, wrapped);
@@ -224,16 +225,39 @@ export class RoomKey {
   }
 }
 
-/** SHA-256 over the label and ECDH's secret; with ML-KEM's secret, a label of its own and both. */
-async function admitKey(shared: Uint8Array, kem?: Uint8Array): Promise<CryptoKey> {
-  const label = enc.encode(kem ? 'opentune/together/admit/v2' : 'opentune/together/admit');
-  const all = new Uint8Array(label.length + shared.length + (kem?.length ?? 0));
+/** SHA-256 over the label and ECDH's secret: a host from before ML-KEM. */
+async function admitKey(shared: Uint8Array): Promise<CryptoKey> {
+  const label = enc.encode('opentune/together/admit');
+  const all = new Uint8Array(label.length + shared.length);
   all.set(label);
   all.set(shared, label.length);
-  if (kem) all.set(kem, label.length + shared.length);
   const key = aesKey(await sha256(all));
   all.fill(0);
   return key;
+}
+
+/**
+ * ECDH's secret and ML-KEM's together: HKDF-SHA256 over both, its info binding the host's and the
+ * guest's public keys, the guest's ML-KEM key and the ciphertext (RoomKey.admitKey on the phone).
+ */
+async function admitKeyV2(shared: Uint8Array, kem: Uint8Array, host: Uint8Array, guest: Uint8Array, kemPublic: Uint8Array, cipherText: Uint8Array): Promise<CryptoKey> {
+  const label = enc.encode('opentune/together/admit/v2');
+  const [km, kc] = [await sha256(kemPublic), await sha256(cipherText)];
+  const info = new Uint8Array(label.length + 64 + 64);
+  info.set(label);
+  info.set(host, label.length);
+  info.set(guest, label.length + 32);
+  info.set(km, label.length + 64);
+  info.set(kc, label.length + 96);
+  const ikm = new Uint8Array(shared.length + kem.length);
+  ikm.set(shared);
+  ikm.set(kem, shared.length);
+  const base = await crypto.subtle.importKey('raw', ikm as BufferSource, 'HKDF', false, ['deriveKey']);
+  ikm.fill(0);
+  return crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32) as BufferSource, info: info as BufferSource },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+  );
 }
 
 /**

@@ -128,6 +128,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
 
     // An invite link: this phone knocks, and one of the other devices lets it in.
     var knocking by remember { mutableStateOf<com.opentune.data.connect.ConnectInvite?>(null) }
+    val offers by Connect.offers.collectAsState()
     knocking?.let { invite ->
         LaunchedEffect(invite) {
             val joined = Connect.join(invite)
@@ -135,7 +136,8 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
             if (joined != null) Pills.info(Tr.t("This phone is one of your devices now"), context)
             else Pills.error(Tr.t("Nobody answered. Open NepTune on the device that made the link."), context)
         }
-        AlertDialog(
+        // Once a device offers, the code to check takes over (ConnectKnocks).
+        if (offers.isEmpty()) AlertDialog(
             onDismissRequest = {},
             title = { Text("Your devices") },
             text = { Text("Waiting for your other device to let this one in…") },
@@ -235,6 +237,14 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                 { Connect.setAccountSync(it) },
                 summary = "Devices signed in to the same account join by themselves. Keeps a private, empty playlist named NepTune Connect in your library.",
                 icon = ImageVector.vectorResource(AppIcons.Sync),
+            )
+        }
+        if (accountSync == true) item {
+            SettingRow(
+                "Change the account's invite",
+                summary = "If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.",
+                icon = ImageVector.vectorResource(AppIcons.Sync),
+                onClick = { Connect.newAccountInvite(); Pills.info(Tr.t("The account has a new invite"), context) },
             )
         }
         item {
@@ -359,4 +369,61 @@ private fun share(context: Context, text: String) {
 private fun copy(context: Context, text: String) {
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("NepTune", text))
     Pills.info(Tr.t("Copied"), context)
+}
+
+/**
+ * Letting devices in, wherever the app is: a device knocking at one of this phone's doors
+ * (a link it made, or the account's) waits for the person here, with the code both screens
+ * show; and while this phone knocks itself, the code to check on the device letting it in.
+ */
+@Composable
+fun ConnectKnocks() {
+    val requests by Connect.knockRequests.collectAsState()
+    val offers by Connect.offers.collectAsState()
+    val request = requests.firstOrNull()
+    if (request != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(Tr.f("{0} wants to join your devices", request.name.ifBlank { Tr.t("A new device") })) },
+            text = {
+                Column {
+                    Text("Let it in only if it shows this code. If you didn't ask a device to join, don't.")
+                    Spacer(Modifier.height(16.dp))
+                    KnockCode(request.code)
+                }
+            },
+            confirmButton = { TextButton({ request.decide(true) }) { Text("Let in") } },
+            dismissButton = { TextButton({ request.decide(false) }) { Text("Don't let in") } },
+        )
+        return
+    }
+    var hidden by remember { mutableStateOf(emptySet<String>()) }
+    val shown = offers.filter { it.code !in hidden }
+    if (shown.isEmpty()) return
+    AlertDialog(
+        onDismissRequest = { hidden = hidden + shown.map { it.code } },
+        title = { Text("Your devices") },
+        text = {
+            Column {
+                shown.forEach { offer ->
+                    Text(Tr.f("To let this device in, check that {0} shows the same code:", offer.by.ifBlank { Tr.t("your other device") }))
+                    Spacer(Modifier.height(12.dp))
+                    KnockCode(offer.code)
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        },
+        confirmButton = { TextButton({ hidden = hidden + shown.map { it.code } }) { Text("OK") } },
+    )
+}
+
+@Composable
+private fun KnockCode(code: String) {
+    Text(
+        code.chunked(3).joinToString(" "),
+        style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.fillMaxWidth(),
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
 }

@@ -4394,5 +4394,15 @@
 "A new device": "Nové zařízení",
 "Waiting for your other device to let this one in…": "Čeká se, až vaše druhé zařízení toto pustí dovnitř…",
 "Nobody answered. Open NepTune on the device that made the link.": "Nikdo neodpověděl. Otevřete NepTune na zařízení, které odkaz vytvořilo.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "Odkaz pustí dovnitř jedno zařízení, do hodiny, pokud je tento telefon zapnutý a může odpovědět."
+"A link lets one device in, within an hour, while this phone is on to answer.": "Odkaz pustí dovnitř jedno zařízení, do hodiny, pokud je tento telefon zapnutý a může odpovědět.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "Odkaz žádá, aby se tento počítač připojil k vašim zařízením. Pokračujte, jen pokud jste ho otevřeli z některého svého zařízení: jedno z nich ukáže kód ke kontrole.",
+"Change the account's invite": "Změnit pozvánku v účtu",
+"Don't let in": "Nepouštět",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "Pokud mohl playlist NepTune Connect vidět někdo další. Vaše zařízení zůstanou připojená; nová budete muset pustit dovnitř tak jako tak.",
+"Join your devices?": "Připojit k vašim zařízením?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "Pusťte ho dovnitř, jen pokud ukazuje tento kód. Pokud jste žádné zařízení o připojení nežádali, nepouštějte ho.",
+"The account has a new invite": "Účet má novou pozvánku",
+"To let this device in, check that {0} shows the same code:": "Abyste toto zařízení pustili dovnitř, zkontrolujte, že {0} ukazuje stejný kód:",
+"your other device": "vaše druhé zařízení",
+"{0} wants to join your devices": "{0} se chce připojit k vašim zařízením"
 }

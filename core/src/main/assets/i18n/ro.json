@@ -4394,5 +4394,15 @@
 "A new device": "Un dispozitiv nou",
 "Waiting for your other device to let this one in…": "Se așteaptă ca celălalt dispozitiv să-l lase pe acesta să intre…",
 "Nobody answered. Open NepTune on the device that made the link.": "Nu a răspuns nimeni. Deschide NepTune pe dispozitivul care a creat linkul.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "Un link lasă să intre un singur dispozitiv, în decurs de o oră, cât timp acest telefon este pornit ca să răspundă."
+"A link lets one device in, within an hour, while this phone is on to answer.": "Un link lasă să intre un singur dispozitiv, în decurs de o oră, cât timp acest telefon este pornit ca să răspundă.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "Un link a cerut acestui computer să se alăture dispozitivelor tale. Continuă doar dacă l-ai deschis de pe unul dintre dispozitivele tale: unul dintre ele va arăta un cod de verificat.",
+"Change the account's invite": "Schimbă invitația contului",
+"Don't let in": "Nu lăsa să intre",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "Dacă altcineva ar fi putut vedea playlistul NepTune Connect. Dispozitivele tale rămân conectate; pe cele noi va trebui oricum să le lași tu să intre.",
+"Join your devices?": "Te alături dispozitivelor tale?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "Lasă-l să intre doar dacă arată acest cod. Dacă nu ai cerut niciunui dispozitiv să se alăture, nu-l lăsa.",
+"The account has a new invite": "Contul are o invitație nouă",
+"To let this device in, check that {0} shows the same code:": "Ca să lași acest dispozitiv să intre, verifică dacă {0} arată același cod:",
+"your other device": "celălalt dispozitiv al tău",
+"{0} wants to join your devices": "{0} vrea să se alăture dispozitivelor tale"
 }

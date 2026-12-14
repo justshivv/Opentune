@@ -4463,5 +4463,15 @@
 "A new device": "Perangkat baru",
 "Waiting for your other device to let this one in…": "Menunggu perangkat Anda yang lain mengizinkan perangkat ini masuk…",
 "Nobody answered. Open NepTune on the device that made the link.": "Tidak ada yang menjawab. Buka NepTune di perangkat yang membuat tautan.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "Sebuah tautan mengizinkan satu perangkat masuk, dalam satu jam, selama ponsel ini menyala untuk menjawab."
+"A link lets one device in, within an hour, while this phone is on to answer.": "Sebuah tautan mengizinkan satu perangkat masuk, dalam satu jam, selama ponsel ini menyala untuk menjawab.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "Sebuah tautan meminta komputer ini bergabung dengan perangkat Anda. Lanjutkan hanya jika Anda membukanya dari salah satu perangkat Anda sendiri: salah satunya akan menampilkan kode untuk diperiksa.",
+"Change the account's invite": "Ganti undangan akun",
+"Don't let in": "Jangan izinkan masuk",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "Jika orang lain mungkin telah melihat playlist NepTune Connect. Perangkat Anda tetap terhubung; perangkat baru tetap perlu Anda izinkan masuk.",
+"Join your devices?": "Bergabung dengan perangkat Anda?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "Izinkan masuk hanya jika menampilkan kode ini. Jika Anda tidak meminta perangkat untuk bergabung, jangan izinkan.",
+"The account has a new invite": "Akun memiliki undangan baru",
+"To let this device in, check that {0} shows the same code:": "Untuk mengizinkan perangkat ini masuk, periksa bahwa {0} menampilkan kode yang sama:",
+"your other device": "perangkat Anda yang lain",
+"{0} wants to join your devices": "{0} ingin bergabung dengan perangkat Anda"
 }

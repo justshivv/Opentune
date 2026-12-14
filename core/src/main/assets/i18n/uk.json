@@ -4404,5 +4404,15 @@
 "A new device": "Новий пристрій",
 "Waiting for your other device to let this one in…": "Очікування, поки інший ваш пристрій впустить цей…",
 "Nobody answered. Open NepTune on the device that made the link.": "Ніхто не відповів. Відкрийте NepTune на пристрої, який створив посилання.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "Посилання впускає один пристрій протягом години, поки цей телефон увімкнений і може відповісти."
+"A link lets one device in, within an hour, while this phone is on to answer.": "Посилання впускає один пристрій протягом години, поки цей телефон увімкнений і може відповісти.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "Посилання попросило цей комп’ютер приєднатися до ваших пристроїв. Продовжуйте, лише якщо відкрили його на одному зі своїх пристроїв: один із них покаже код для перевірки.",
+"Change the account's invite": "Змінити запрошення акаунта",
+"Don't let in": "Не впускати",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "Якщо хтось інший міг бачити плейлист NepTune Connect. Ваші пристрої залишаться підключеними; нові вам у будь-якому разі доведеться впускати самим.",
+"Join your devices?": "Приєднатися до ваших пристроїв?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "Впускайте, лише якщо він показує цей код. Якщо ви не просили пристрій приєднатися, не впускайте.",
+"The account has a new invite": "Акаунт має нове запрошення",
+"To let this device in, check that {0} shows the same code:": "Щоб впустити цей пристрій, перевірте, що {0} показує той самий код:",
+"your other device": "ваш інший пристрій",
+"{0} wants to join your devices": "{0} хоче приєднатися до ваших пристроїв"
 }

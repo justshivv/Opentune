@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { renderSVG } from 'uqr';
 import { PageHeader } from '@/components/PageHeader';
-import { disconnectAll, ensureGroup, joinByInvite, joinGroup, newInvite, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
+import { disconnectAll, ensureGroup, joinByInvite, joinGroup, newAccountInvite, newInvite, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
 import { DeviceIcon, doing } from '@/connect/parts';
 import { deviceForm } from '@/connect/deviceName';
 import { isDesktop } from '@/desktop/desktop';
@@ -38,6 +38,7 @@ export default function ConnectSettingsPage() {
   const [copied, setCopied] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [knocking, setKnocking] = useState(false);
+  const [inviteChanged, setInviteChanged] = useState(false);
 
   /** An invite link: this browser knocks, and one of the other devices lets it in. */
   const knock = (text: string) => {
@@ -119,7 +120,7 @@ export default function ConnectSettingsPage() {
               {copied ? <Check size={16} /> : <Copy size={16} />}
               {copied ? 'Copied' : 'Copy link'}
             </button>
-            <p className="mt-2 type-callout text-secondary">A link lets one device in, within an hour, while {THIS} is open to answer.</p>
+            <p className="mt-2 type-callout text-secondary">A link lets one device in, within an hour, once you let it in here (keep {THIS} open).</p>
           </div>
         </section>
 
@@ -140,6 +141,14 @@ export default function ConnectSettingsPage() {
             checked={saved.accountSync === true}
             onChange={setAccountSync}
           />
+          {saved.accountSync === true && (
+            <div className="px-4 py-3">
+              <button className={secondary} onClick={() => void newAccountInvite().then(() => setInviteChanged(true))}>Change the account's invite</button>
+              <p className="mt-2 type-callout text-secondary">
+                {inviteChanged ? 'The account has a new invite' : 'If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.'}
+              </p>
+            </div>
+          )}
           <Toggle
             label="Share plays between my devices"
             detail="Replay counts what you play on your phone too, and your phone counts what you play here. Plays are encrypted with your devices' key before they reach the relays."

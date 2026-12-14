@@ -18,7 +18,8 @@ interface Base {
 
 /** Everything a device says to the others; the same JSON as ConnectMsg.kt. */
 export type ConnectMsg =
-  | (Base & { type: 'presence'; name: string; form: string; active?: boolean })
+  /** [doors]: 2 for a device that knows invites with a code to check (older ones say nothing). */
+  | (Base & { type: 'presence'; name: string; form: string; active?: boolean; doors?: number })
   | (Base & {
       type: 'state';
       track?: CTrack | null;

@@ -151,7 +151,8 @@ class RoomKey(internal val bytes: ByteArray, private val tag: String) {
         if (theirKem == null) return WrappedKey(gcmSeal(admitKey(shared), tag, plain))
         val (ciphertext, secret) = AdmitKem.encapsulate(theirKem) ?: return null
         try {
-            return WrappedKey(gcmSeal(admitKey(shared, secret), tag, plain), java.util.Base64.getEncoder().encodeToString(ciphertext))
+            val key = admitKey(shared, secret, Schnorr.publicKey(myPrivate), theirPublic, theirKem, ciphertext)
+            return WrappedKey(gcmSeal(key, tag, plain), java.util.Base64.getEncoder().encodeToString(ciphertext))
         } finally { secret.fill(0) }
     }
 
@@ -169,7 +170,7 @@ class RoomKey(internal val bytes: ByteArray, private val tag: String) {
             val key = if (ciphertext == null) admitKey(shared) else {
                 val ct = runCatching { java.util.Base64.getDecoder().decode(ciphertext) }.getOrNull() ?: return null
                 val secret = kem?.open(ct) ?: return null
-                admitKey(shared, secret).also { secret.fill(0) }
+                admitKey(shared, secret, theirPublic, Schnorr.publicKey(myPrivate), kem.public, ct).also { secret.fill(0) }
             }
             val plain = gcmOpen(key, tag, wrapped) ?: return null
             val bytes = runCatching { java.util.Base64.getDecoder().decode(plain) }.getOrNull()?.takeIf { it.size == 32 } ?: return null
@@ -179,9 +180,24 @@ class RoomKey(internal val bytes: ByteArray, private val tag: String) {
         private fun admitKey(shared: ByteArray) =
             SecretKeySpec(MessageDigest.getInstance("SHA-256").digest("opentune/together/admit".toByteArray() + shared), "AES")
 
-        /** ECDH's secret and ML-KEM's together: SHA-256 over a label of its own, then both. */
-        private fun admitKey(shared: ByteArray, kem: ByteArray) =
-            SecretKeySpec(MessageDigest.getInstance("SHA-256").digest("opentune/together/admit/v2".toByteArray() + shared + kem), "AES")
+        /**
+         * ECDH's secret and ML-KEM's together: HKDF-SHA256 over both, its info binding the host's and
+         * the guest's public keys, the guest's ML-KEM key and the ciphertext, so the key belongs to this
+         * one exchange (Connect's invites bind theirs the same way).
+         */
+        internal fun admitKey(shared: ByteArray, kem: ByteArray, host: ByteArray, guest: ByteArray, kemPublic: ByteArray, ciphertext: ByteArray): SecretKeySpec {
+            fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b)
+            val info = "opentune/together/admit/v2".toByteArray() + host + guest + sha(kemPublic) + sha(ciphertext)
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(ByteArray(32), "HmacSHA256"))
+            val ikm = shared + kem
+            val prk = mac.doFinal(ikm)
+            ikm.fill(0)
+            mac.init(SecretKeySpec(prk, "HmacSHA256"))
+            val okm = mac.doFinal(info + byteArrayOf(1))
+            prk.fill(0)
+            return SecretKeySpec(okm, "AES")
+        }
     }
 }
 

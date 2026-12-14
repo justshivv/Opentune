@@ -5,6 +5,8 @@ import com.opentune.data.connect.ConnectDoor
 import com.opentune.data.connect.ConnectGroup
 import com.opentune.data.connect.ConnectInvite
 import com.opentune.data.connect.InviteLinks
+import com.opentune.data.connect.KnockOffer
+import com.opentune.data.connect.KnockRequest
 import com.opentune.data.connect.ConnectPlayer
 import com.opentune.data.connect.ConnectSession
 import com.opentune.data.connect.ConnectView
@@ -176,10 +178,31 @@ internal object DesktopConnect {
         InviteLinks(
             group = { _group.value }, myName = { myName }, enabled = { _enabled.value },
             joined = { knock -> notice(Tr.f("{0} is one of your devices now", knock.name.ifBlank { Tr.t("A new device") })) },
+            ask = ::asked,
         )
     }
 
-    /** A link that lets one device join this computer's devices, within an hour, while this computer is on to answer. */
+    private val _knockRequests = MutableStateFlow<List<KnockRequest>>(emptyList())
+    /** Devices knocking at this computer's invite links, waiting for the person to let them in. */
+    val knockRequests: StateFlow<List<KnockRequest>> = _knockRequests.asStateFlow()
+
+    private val _offers = MutableStateFlow<List<KnockOffer>>(emptyList())
+    /** While this computer knocks: the devices offering to let it in, with the code each shows. */
+    val offers: StateFlow<List<KnockOffer>> = _offers.asStateFlow()
+
+    private fun asked(request: KnockRequest) {
+        val decide = KnockRequest(request.id, request.name, request.code) { yes ->
+            _knockRequests.value = _knockRequests.value.filterNot { it.id == request.id }
+            request.decide(yes)
+        }
+        _knockRequests.value = _knockRequests.value.filterNot { it.id == request.id } + decide
+        mainScope.launch {
+            kotlinx.coroutines.delay(com.opentune.data.connect.ConnectDoors.KEPT_MS)
+            _knockRequests.value = _knockRequests.value.filterNot { it.id == request.id }
+        }
+    }
+
+    /** A link that lets one device join this computer's devices, within an hour, once the person lets it in here. */
     fun newInvite(): ConnectInvite = invites.create()
 
     private val _pendingInvite = MutableStateFlow<ConnectInvite?>(null)
@@ -206,7 +229,11 @@ internal object DesktopConnect {
     private fun knock(invite: ConnectInvite, bring: Boolean) {
         mainScope.launch {
             notice(Tr.t("Waiting for your other device to let this one in…"))
-            val joined = withContext(Dispatchers.IO) { runCatching { ConnectDoor.knock(invite, myName) }.getOrNull() }
+            val joined = try {
+                withContext(Dispatchers.IO) { runCatching { ConnectDoor.knock(invite, myName) { offer -> _offers.value = _offers.value + offer } }.getOrNull() }
+            } finally {
+                _offers.value = emptyList()
+            }
             if (joined == null) {
                 notice(Tr.t("Nobody answered. Open NepTune on the device that made the link."))
                 return@launch

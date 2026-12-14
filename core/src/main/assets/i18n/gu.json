@@ -4394,5 +4394,15 @@
 "A new device": "એક નવું ઉપકરણ",
 "Waiting for your other device to let this one in…": "તમારું બીજું ઉપકરણ આને અંદર આવવા દે તેની રાહ જોવાઈ રહી છે…",
 "Nobody answered. Open NepTune on the device that made the link.": "કોઈએ જવાબ આપ્યો નહીં. જે ઉપકરણે લિંક બનાવી હતી તેના પર NepTune ખોલો.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "એક લિંક એક કલાકની અંદર એક ઉપકરણને અંદર આવવા દે છે, જ્યાં સુધી જવાબ આપવા આ ફોન ચાલુ હોય."
+"A link lets one device in, within an hour, while this phone is on to answer.": "એક લિંક એક કલાકની અંદર એક ઉપકરણને અંદર આવવા દે છે, જ્યાં સુધી જવાબ આપવા આ ફોન ચાલુ હોય.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "એક લિંકે આ કમ્પ્યુટરને તમારા ઉપકરણોમાં જોડાવા કહ્યું છે. ફક્ત ત્યારે જ આગળ વધો જો તમે તેને તમારા પોતાના કોઈ ઉપકરણમાંથી ખોલી હોય: તેમાંથી એક તપાસવા માટે કોડ બતાવશે.",
+"Change the account's invite": "એકાઉન્ટનું આમંત્રણ બદલો",
+"Don't let in": "અંદર ન આવવા દો",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "જો કોઈ બીજાએ NepTune Connect પ્લેલિસ્ટ જોઈ હોય. તમારા ઉપકરણો જોડાયેલા રહેશે; નવા ઉપકરણોને તમારે કોઈપણ રીતે અંદર આવવા દેવા પડશે.",
+"Join your devices?": "તમારા ઉપકરણોમાં જોડાવું છે?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "ફક્ત ત્યારે જ અંદર આવવા દો જ્યારે તે આ કોડ બતાવે. જો તમે કોઈ ઉપકરણને જોડાવા કહ્યું ન હોય, તો ન દો.",
+"The account has a new invite": "એકાઉન્ટમાં નવું આમંત્રણ છે",
+"To let this device in, check that {0} shows the same code:": "આ ઉપકરણને અંદર આવવા દેવા માટે, તપાસો કે {0} એ જ કોડ બતાવે છે:",
+"your other device": "તમારું બીજું ઉપકરણ",
+"{0} wants to join your devices": "{0} તમારા ઉપકરણોમાં જોડાવા માંગે છે"
 }

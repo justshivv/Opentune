@@ -4463,5 +4463,15 @@
 "A new device": "Μια νέα συσκευή",
 "Waiting for your other device to let this one in…": "Αναμονή να επιτρέψει η άλλη συσκευή σας την είσοδο αυτής…",
 "Nobody answered. Open NepTune on the device that made the link.": "Δεν απάντησε κανείς. Ανοίξτε το NepTune στη συσκευή που δημιούργησε τον σύνδεσμο.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "Ένας σύνδεσμος επιτρέπει την είσοδο μίας συσκευής, μέσα σε μία ώρα, όσο αυτό το τηλέφωνο είναι ανοιχτό για να απαντήσει."
+"A link lets one device in, within an hour, while this phone is on to answer.": "Ένας σύνδεσμος επιτρέπει την είσοδο μίας συσκευής, μέσα σε μία ώρα, όσο αυτό το τηλέφωνο είναι ανοιχτό για να απαντήσει.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "Ένας σύνδεσμος ζήτησε από αυτόν τον υπολογιστή να συνδεθεί με τις συσκευές σας. Συνεχίστε μόνο αν τον ανοίξατε από μια δική σας συσκευή: μία από αυτές θα δείξει έναν κωδικό για έλεγχο.",
+"Change the account's invite": "Αλλαγή πρόσκλησης λογαριασμού",
+"Don't let in": "Να μη μπει",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "Αν κάποιος άλλος μπορεί να είδε τη λίστα NepTune Connect. Οι συσκευές σας μένουν συνδεδεμένες· τις νέες θα πρέπει να τις αφήσετε να μπουν σε κάθε περίπτωση.",
+"Join your devices?": "Σύνδεση με τις συσκευές σας;",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "Αφήστε τη να μπει μόνο αν δείχνει αυτόν τον κωδικό. Αν δεν ζητήσατε από κάποια συσκευή να συνδεθεί, μην το κάνετε.",
+"The account has a new invite": "Ο λογαριασμός έχει νέα πρόσκληση",
+"To let this device in, check that {0} shows the same code:": "Για να αφήσετε αυτήν τη συσκευή να μπει, ελέγξτε ότι η {0} δείχνει τον ίδιο κωδικό:",
+"your other device": "η άλλη σας συσκευή",
+"{0} wants to join your devices": "Η συσκευή {0} θέλει να συνδεθεί με τις συσκευές σας"
 }

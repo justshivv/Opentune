@@ -4463,5 +4463,15 @@
 "A new device": "ஒரு புதிய சாதனம்",
 "Waiting for your other device to let this one in…": "உங்கள் மற்றொரு சாதனம் இதை உள்ளே அனுமதிக்கக் காத்திருக்கிறது…",
 "Nobody answered. Open NepTune on the device that made the link.": "யாரும் பதிலளிக்கவில்லை. இணைப்பை உருவாக்கிய சாதனத்தில் NepTune-ஐத் திறக்கவும்.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "ஓர் இணைப்பு ஒரு மணி நேரத்திற்குள் ஒரு சாதனத்தை உள்ளே அனுமதிக்கும், பதிலளிக்க இந்த ஃபோன் இயக்கத்தில் இருக்கும் வரை."
+"A link lets one device in, within an hour, while this phone is on to answer.": "ஓர் இணைப்பு ஒரு மணி நேரத்திற்குள் ஒரு சாதனத்தை உள்ளே அனுமதிக்கும், பதிலளிக்க இந்த ஃபோன் இயக்கத்தில் இருக்கும் வரை.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "ஒரு இணைப்பு இந்தக் கணினியை உங்கள் சாதனங்களில் சேரக் கேட்டது. உங்கள் சொந்தச் சாதனத்திலிருந்து திறந்திருந்தால் மட்டும் தொடரவும்: அவற்றில் ஒன்று சரிபார்க்க ஒரு குறியீட்டைக் காட்டும்.",
+"Change the account's invite": "கணக்கின் அழைப்பை மாற்று",
+"Don't let in": "உள்ளே அனுமதிக்காதே",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "வேறு யாராவது NepTune Connect பிளேலிஸ்ட்டைப் பார்த்திருக்கக்கூடும் என்றால். உங்கள் சாதனங்கள் இணைந்தே இருக்கும்; புதியவற்றை எப்படியும் நீங்கள்தான் உள்ளே அனுமதிக்க வேண்டும்.",
+"Join your devices?": "உங்கள் சாதனங்களில் சேரவா?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "இந்தக் குறியீட்டைக் காட்டினால் மட்டும் உள்ளே அனுமதிக்கவும். எந்தச் சாதனத்தையும் சேரச் சொல்லவில்லை என்றால், அனுமதிக்க வேண்டாம்.",
+"The account has a new invite": "கணக்கில் புதிய அழைப்பு உள்ளது",
+"To let this device in, check that {0} shows the same code:": "இந்தச் சாதனத்தை உள்ளே அனுமதிக்க, {0} அதே குறியீட்டைக் காட்டுகிறதா எனச் சரிபார்க்கவும்:",
+"your other device": "உங்கள் மற்ற சாதனம்",
+"{0} wants to join your devices": "{0} உங்கள் சாதனங்களில் சேர விரும்புகிறது"
 }

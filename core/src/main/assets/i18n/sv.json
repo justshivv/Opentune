@@ -4463,5 +4463,15 @@
 "A new device": "En ny enhet",
 "Waiting for your other device to let this one in…": "Väntar på att din andra enhet ska släppa in den här…",
 "Nobody answered. Open NepTune on the device that made the link.": "Ingen svarade. Öppna NepTune på enheten som skapade länken.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "En länk släpper in en enhet, inom en timme, medan den här telefonen är på för att svara."
+"A link lets one device in, within an hour, while this phone is on to answer.": "En länk släpper in en enhet, inom en timme, medan den här telefonen är på för att svara.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "En länk bad den här datorn att ansluta till dina enheter. Fortsätt bara om du öppnade den från en av dina egna enheter: en av dem visar en kod att kontrollera.",
+"Change the account's invite": "Byt kontots inbjudan",
+"Don't let in": "Släpp inte in",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "Om någon annan kan ha sett spellistan NepTune Connect. Dina enheter förblir anslutna; nya måste du släppa in i vilket fall som helst.",
+"Join your devices?": "Ansluta till dina enheter?",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "Släpp bara in den om den visar den här koden. Om du inte bett någon enhet att ansluta, gör det inte.",
+"The account has a new invite": "Kontot har en ny inbjudan",
+"To let this device in, check that {0} shows the same code:": "För att släppa in den här enheten, kontrollera att {0} visar samma kod:",
+"your other device": "din andra enhet",
+"{0} wants to join your devices": "{0} vill ansluta till dina enheter"
 }

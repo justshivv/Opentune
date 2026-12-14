@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const account = vi.hoisted(() => ({ read: vi.fn(async () => null), write: vi.fn(async () => undefined) }));
+const account = vi.hoisted(() => ({ read: vi.fn(async () => null), write: vi.fn(async () => undefined), afterOldSecret: vi.fn() }));
 vi.mock('./accountSync', () => account);
 
 describe('keeping the key in the YouTube account', () => {

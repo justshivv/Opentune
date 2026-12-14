@@ -4463,5 +4463,15 @@
 "A new device": "یک دستگاه جدید",
 "Waiting for your other device to let this one in…": "در انتظار اینکه دستگاه دیگرتان اجازهٔ ورود این دستگاه را بدهد…",
 "Nobody answered. Open NepTune on the device that made the link.": "کسی پاسخ نداد. NepTune را در دستگاهی که پیوند را ساخت باز کنید.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "هر پیوند ظرف یک ساعت اجازهٔ ورود یک دستگاه را می‌دهد، تا وقتی این تلفن برای پاسخ دادن روشن باشد."
+"A link lets one device in, within an hour, while this phone is on to answer.": "هر پیوند ظرف یک ساعت اجازهٔ ورود یک دستگاه را می‌دهد، تا وقتی این تلفن برای پاسخ دادن روشن باشد.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "پیوندی از این رایانه خواسته است به دستگاه‌های شما بپیوندد. فقط اگر آن را از یکی از دستگاه‌های خودتان باز کرده‌اید ادامه دهید: یکی از آن‌ها کدی برای بررسی نشان می‌دهد.",
+"Change the account's invite": "تغییر دعوت حساب",
+"Don't let in": "اجازهٔ ورود نده",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "اگر ممکن است کس دیگری فهرست پخش NepTune Connect را دیده باشد. دستگاه‌های شما متصل می‌مانند؛ در هر صورت باید اجازهٔ ورود دستگاه‌های جدید را بدهید.",
+"Join your devices?": "به دستگاه‌هایتان بپیوندید؟",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "فقط اگر این کد را نشان می‌دهد اجازهٔ ورود بدهید. اگر از دستگاهی نخواسته‌اید بپیوندد، اجازه ندهید.",
+"The account has a new invite": "حساب دعوت جدیدی دارد",
+"To let this device in, check that {0} shows the same code:": "برای اجازهٔ ورود این دستگاه، بررسی کنید که {0} همان کد را نشان می‌دهد:",
+"your other device": "دستگاه دیگر شما",
+"{0} wants to join your devices": "{0} می‌خواهد به دستگاه‌های شما بپیوندد"
 }

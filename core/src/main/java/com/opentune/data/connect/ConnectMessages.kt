@@ -43,7 +43,15 @@ sealed interface ConnectMsg {
 
     /** A device that is here, every 30 seconds and when something about it changes. */
     @Serializable @SerialName("presence")
-    data class Presence(override val from: String, override val seq: Long, override val at: Long, val name: String, val form: String, val active: Boolean = false) : ConnectMsg
+    data class Presence(
+        override val from: String, override val seq: Long, override val at: Long, val name: String, val form: String, val active: Boolean = false,
+        /**
+         * Which way of letting devices in it knows: 2 for invites with a code to check (older ones
+         * say nothing). A group whose secret got into the account in the clear changes it once
+         * every device says 2, so none writes it there again.
+         */
+        val doors: Int = 0,
+    ) : ConnectMsg
 
     /** What the device playing is playing. [pos] is the position in ms at [at]; [queue] is what comes after [track]. */
     @Serializable @SerialName("state")

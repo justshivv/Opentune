@@ -4463,5 +4463,15 @@
 "A new device": "جهاز جديد",
 "Waiting for your other device to let this one in…": "في انتظار أن يسمح جهازك الآخر بدخول هذا الجهاز…",
 "Nobody answered. Open NepTune on the device that made the link.": "لم يرد أحد. افتح NepTune على الجهاز الذي أنشأ الرابط.",
-"A link lets one device in, within an hour, while this phone is on to answer.": "يتيح الرابط دخول جهاز واحد خلال ساعة، ما دام هذا الهاتف قيد التشغيل ليرد."
+"A link lets one device in, within an hour, while this phone is on to answer.": "يتيح الرابط دخول جهاز واحد خلال ساعة، ما دام هذا الهاتف قيد التشغيل ليرد.",
+"A link asked this computer to join your devices. Only go on if you opened it from one of your own devices: one of them will show a code to check.": "طلب رابط من هذا الكمبيوتر الانضمام إلى أجهزتك. تابع فقط إذا فتحته من أحد أجهزتك: سيعرض أحدها رمزًا للتحقق منه.",
+"Change the account's invite": "تغيير دعوة الحساب",
+"Don't let in": "لا تسمح بالدخول",
+"If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.": "إذا كان شخص آخر قد رأى قائمة تشغيل NepTune Connect. تبقى أجهزتك متصلة، وتحتاج الأجهزة الجديدة إلى أن تسمح لها بالدخول في كلتا الحالتين.",
+"Join your devices?": "هل تريد الانضمام إلى أجهزتك؟",
+"Let it in only if it shows this code. If you didn't ask a device to join, don't.": "اسمح له بالدخول فقط إذا كان يعرض هذا الرمز. إذا لم تطلب من جهاز الانضمام، فلا تفعل.",
+"The account has a new invite": "أصبح للحساب دعوة جديدة",
+"To let this device in, check that {0} shows the same code:": "للسماح لهذا الجهاز بالدخول، تحقّق من أن {0} يعرض الرمز نفسه:",
+"your other device": "جهازك الآخر",
+"{0} wants to join your devices": "يريد {0} الانضمام إلى أجهزتك"
 }
