@@ -43,3 +43,18 @@ object AddonHealth {
 
     private const val WINDOW = 100
 }
+
+/** The live health of every installed source, keyed by add-on key. */
+object AddonHealthStore {
+    private val state = kotlinx.coroutines.flow.MutableStateFlow<Map<String, AddonHealth.Stats>>(emptyMap())
+    val stats: kotlinx.coroutines.flow.StateFlow<Map<String, AddonHealth.Stats>> =
+        state
+
+    @Synchronized
+    fun record(key: String, success: Boolean, latencyMs: Long) {
+        val current = state.value[key] ?: AddonHealth.Stats()
+        state.value = state.value + (key to current.record(success, latencyMs))
+    }
+
+    fun score(key: String): Int = state.value[key]?.score ?: 50
+}
