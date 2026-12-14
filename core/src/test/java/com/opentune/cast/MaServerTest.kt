@@ -274,6 +274,8 @@ class MaServerTest {
         // On the home network, ws:// stays as it was.
         assertEquals("ws://homeassistant.local:8095/ws", MaClient.wsUrl("homeassistant.local"))
         assertEquals("ws://192.168.1.5:8095/ws", MaClient.wsUrl("192.168.1.5"))
+        assertEquals("wss://homeassistant/ws", MaClient.wsUrl("homeassistant"))
+        assertEquals(Problem.NEEDS_WSS, MaServer.save("ws://homeassistant:8095", "good-token"))
         assertNull(MaServer.save("homeassistant.local:8095", "good-token"))
     }
 
@@ -281,11 +283,13 @@ class MaServerTest {
     @Test fun homeNetworkAddresses() {
         listOf(
             "192.168.1.5", "10.0.0.2", "172.16.0.1", "172.31.255.255", "127.0.0.1", "169.254.10.1", "localhost",
-            "homeassistant", "homeassistant.local", "ma.home.arpa", "nas.internal", "server.lan", "[fe80::1]", "[fd12:3456::1]", "[::1]",
+            "homeassistant.local", "ma.home.arpa", "nas.internal", "server.lan", "[fe80::1]", "[fd12:3456::1]", "[::1]",
         ).forEach { assertTrue(it, MaClient.onHomeNetwork(it)) }
         listOf(
             "8.8.8.8", "203.0.113.5", "172.32.0.1", "192.169.1.1", "11.0.0.1", "ma.example.com", "local.example.com",
             "999.168.1.5", "[2001:db8::1]", "",
+            // A name without a dot: Android may look it up under the network's domain, wherever that is.
+            "homeassistant", "ma",
             // An address written some other way than a plain dotted quad: a lookup may read it as
             // a public one (8.8.8.8, 8.0.0.1), so it isn't taken as the home network.
             "134744072", "0x08080808", "0x8.0x8.0x8.0x8", "010.0.0.1", "10.1", "192.168.010.5",

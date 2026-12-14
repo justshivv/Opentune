@@ -464,9 +464,10 @@ class MaClient(
 
         /**
          * Whether [host] can only be on the home network: a private, link-local or loopback
-         * address, or a name that can't be looked up on the internet (`localhost`, one without a
-         * dot, or one under `.local`, `.home.arpa`, `.internal` or `.lan`). Read as written:
-         * nothing is looked up.
+         * address, or a name that can't be looked up on the internet (`localhost`, or one under
+         * `.local`, `.home.arpa`, `.internal` or `.lan`). Read as written: nothing is looked up.
+         * A name without a dot isn't taken as one: Android may add the network's own domain to
+         * it (`ma` looked up as `ma.isp.example`), so on another network it can lead anywhere.
          */
         internal fun onHomeNetwork(host: String): Boolean {
             val h = host.lowercase().trimEnd('.')
@@ -487,7 +488,7 @@ class MaClient(
                 return b[0] == 10 || b[0] == 127 || b[0] == 172 && b[1] in 16..31 || b[0] == 192 && b[1] == 168 || b[0] == 169 && b[1] == 254
             }
             if (h.isEmpty()) return false
-            return h == "localhost" || '.' !in h || HOME_SUFFIXES.any { h.endsWith(it) }
+            return h == "localhost" || HOME_SUFFIXES.any { h.endsWith(it) }
         }
 
         private val HOME_SUFFIXES = listOf(".local", ".home.arpa", ".internal", ".lan")
