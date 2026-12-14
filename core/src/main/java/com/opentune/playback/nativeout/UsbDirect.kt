@@ -163,6 +163,9 @@ object UsbDirect {
             val setting = UsbAudioDescriptors.choose(desc, channels, bits, rate, hs) ?: run {
                 currentSessionId = 0
                 _status.value = Status.Failed(name(d), com.opentune.i18n.Tr.f("No {0}-bit format at {1} kHz", bits, rate / 1000.0))
+                // Let go of the DAC so Android can route the AudioTrack fallback to it
+                // instead of leaving it claimed and playing out of the phone speaker.
+                close()
                 return null
             }
             Log.i(TAG, "DAC ${name(d)}: ${if (hs) "high" else "full"} speed, ${syncName(setting.sync)}, ${setting.bits}-bit on interface ${setting.interfaceNumber} alt ${setting.alternate}, endpoint ${setting.endpoint}, $rate Hz")
