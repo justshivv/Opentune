@@ -28,6 +28,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +56,7 @@ import com.opentune.ui.components.SheetButton
 import com.opentune.ui.components.SheetTone
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
@@ -102,6 +106,19 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
     val spectral by produceState<SpectralCheck.Report?>(null, downloaded, lossless) {
         value = if (lossless && downloaded != null) SpectralDecoder.check(downloaded) else null
     }
+    // The other downloaded copy of this song, when one exists: the A/B
+    // comparison lives where the question is asked, one tap, no picking.
+    val otherCopy = remember(song?.videoId, song?.title) {
+        val title = song?.title?.let { com.opentune.data.library.Duplicates.normalize(it) }
+        if (title == null) null else com.opentune.data.download.Downloads.entries.value.values
+            .firstOrNull { entry ->
+                entry.song.videoId != song?.videoId &&
+                        com.opentune.data.library.Duplicates.normalize(entry.song.title) == title
+            }?.let { com.opentune.data.download.Downloads.fileFor(it.song.videoId) }
+    }
+    var compareVerdict by remember(song?.videoId) { mutableStateOf<String?>(null) }
+    var comparing by remember(song?.videoId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val size by produceState<Long?>(null, local) {
         value = local?.let { uri ->
             withContext(Dispatchers.IO) {
@@ -165,6 +182,21 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
                     com.opentune.playback.SpatialCheck.State.SYSTEM_OFF -> "Off in system settings"
                     com.opentune.playback.SpatialCheck.State.UNAVAILABLE -> "Not available on this output"
                 })
+                if (downloaded != null && otherCopy != null) {
+                    Box(Modifier.clickable(enabled = !comparing) {
+                        comparing = true
+                        scope.launch {
+                            compareVerdict = SpectralDecoder.compare(downloaded, otherCopy)?.second
+                                ?: "Could not compare these copies"
+                            comparing = false
+                        }
+                    }) {
+                        DetailRow(
+                            ImageVector.vectorResource(AppIcons.GraphicEq), "Compare copies",
+                            compareVerdict ?: if (comparing) "Comparing…" else "Tap to compare",
+                        )
+                    }
+                }
                 DetailRow(ImageVector.vectorResource(AppIcons.Speed), "Bitrate", kbps?.takeIf { it > 0 }?.let { com.opentune.i18n.Tr.f("{0} kbps", it) } ?: "—")
                 DetailRow(ImageVector.vectorResource(AppIcons.CheckCircle), "Channels", when (channels) {
                     null -> "—"

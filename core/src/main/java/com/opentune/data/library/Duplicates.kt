@@ -33,7 +33,7 @@ object Duplicates {
     private val NOISE = Regex("""\b(remaster(ed)?|deluxe|explicit|clean|single|version|edit|mono|stereo)\b""")
     private val NON_WORD = Regex("""[^\p{L}\p{N}]+""")
 
-    internal fun normalize(text: String): String =
+    fun normalize(text: String): String =
         text.lowercase()
             .replace(BRACKETS, " ")
             .replace(FEAT, " ")
