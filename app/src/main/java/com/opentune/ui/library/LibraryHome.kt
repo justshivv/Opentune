@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -318,6 +319,9 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
         }
     }
     var naming by remember { mutableStateOf(false) }
+    var showDuplicates by remember { mutableStateOf(false) }
+    val duplicateGroups = remember(liked) { com.opentune.data.library.Duplicates.find(liked) }
+    if (showDuplicates) DuplicatesSheet(duplicateGroups) { showDuplicates = false }
     if (naming) NewPlaylistDialog(signedIn, onDismiss = { naming = false }) { name, privacy -> naming = false; nav.playlist(LibraryStore.createPlaylist(name, privacy = privacy)) }
     // The page's faces: the page itself, its playlists, its artists, its smart playlists, and Spotify's own.
     var tab by remember { mutableStateOf(0) }
@@ -534,6 +538,11 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
                     nav.podcasts,
                 ),
                 if (radioTab) null else LibraryShortcut(ImageVector.vectorResource(AppIcons.Radio), "Radio", "Live stations", nav.radio),
+                LibraryShortcut(
+                    ImageVector.vectorResource(AppIcons.LibraryMusic), "Duplicates",
+                    if (duplicateGroups.isEmpty()) "None found" else "${duplicateGroups.size} groups",
+                    { showDuplicates = true },
+                ),
             )
             LibraryShortcuts(
                 liked = LibraryShortcut(ImageVector.vectorResource(AppIcons.Favorite), "Liked Music", if (liked.isEmpty()) "Songs you like" else songCount(liked.size), nav.liked),
@@ -2493,4 +2502,43 @@ internal fun songKeys(songs: List<com.opentune.data.model.Song>): List<String> {
 private fun removeWithUndo(id: String, index: Int) {
     val removed = LibraryStore.removeUndoably(id, index) ?: return
     com.opentune.data.Pills.withAction(com.opentune.i18n.Tr.f("Removed \"{0}\"", removed.song.title), "Undo") { LibraryStore.undoRemove(removed) }
+}
+
+/** The same song twice in Liked Music, grouped; removing stays the listener's call. */
+@Composable
+private fun DuplicatesSheet(groups: List<com.opentune.data.library.Duplicates.Group>, onDismiss: () -> Unit) {
+    com.opentune.ui.components.FloatingCard(
+        onDismiss = onDismiss,
+        expandable = true,
+        startExpanded = false,
+        header = {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Text("Duplicates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (groups.isEmpty()) "No duplicates in Liked Music"
+                    else "${groups.size} songs appear more than once",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    ) {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+            groups.forEach { group ->
+                val first = group.songs.first()
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Text("${first.title}  ×${group.songs.size}", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    group.songs.forEach { song ->
+                        Text(
+                            listOfNotNull(song.artist, song.albumName, song.durationText).joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
 }
