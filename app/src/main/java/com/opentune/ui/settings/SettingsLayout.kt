@@ -61,7 +61,7 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "audio", "Sound and quality", "Streaming quality, lossless, loudness, effects and bit-perfect output", AppIcons.GraphicEq,
         listOf(
-            "Streaming quality" to listOf("On Wi-Fi", "On mobile data", "Upgrade quality while playing"),
+            "Streaming quality" to listOf("On Wi-Fi", "On mobile data", "Add-on quality", "Upgrade quality while playing"),
             "Lossless" to listOf("Lossless streaming", "Dolby Atmos", "Audio sources", "Unmetered networks only", "Not on the phone's speaker"),
             "Loudness" to listOf("Loudness normalization", "Volume level", "Normalize on the phone speaker"),
             "Effects" to listOf("Equalizer", "Clarity", "Spatial audio", "System audio effects"),
