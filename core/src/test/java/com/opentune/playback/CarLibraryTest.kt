@@ -40,10 +40,65 @@ class CarLibraryTest {
     }
 
     @Test
-    fun rootHasHomeRecentAndLibrary() = runBlocking {
+    fun rootHasFourTabsWithIcons() = runBlocking {
         val tabs = car.children(CarLibrary.ROOT, null)
-        assertEquals(listOf(CarLibrary.HOME, CarLibrary.RECENT, CarLibrary.LIBRARY), tabs.map { it.mediaId })
+        assertEquals(listOf(CarLibrary.HOME, CarLibrary.LIBRARY, CarLibrary.PODCASTS, CarLibrary.DOWNLOADS), tabs.map { it.mediaId })
         assertTrue(tabs.all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.isPlayable == false })
+        // Android Auto draws a tab's icon from a resource URI.
+        assertTrue(tabs.all { it.mediaMetadata.artworkUri?.scheme == "android.resource" })
+    }
+
+    @Test
+    fun libraryIsAGridWhoseTilesAllHaveArt() = runBlocking {
+        val tab = car.children(CarLibrary.ROOT, null).single { it.mediaId == CarLibrary.LIBRARY }
+        assertEquals(
+            androidx.media3.session.MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM,
+            tab.mediaMetadata.extras?.getInt(androidx.media3.session.MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE),
+        )
+        LibraryStore.createPlaylist("Empty")
+        val tiles = car.libraryItems()
+        // Downloads is a tab of its own now.
+        assertTrue(tiles.none { it.mediaId == CarLibrary.DOWNLOADS })
+        // A grid tile with no artwork shows Android Auto's broken-image triangle.
+        assertTrue(tiles.all { it.mediaMetadata.artworkUri != null })
+        assertEquals("ic_car_library", tiles.single { it.mediaMetadata.title == "Empty" }.mediaMetadata.artworkUri?.lastPathSegment)
+    }
+
+    @Test
+    fun downloadedShowsAllThenEachDownloadedList() = runBlocking {
+        val done = com.opentune.data.download.DownloadState.DONE
+        // First and third on the phone; the second still to come.
+        songs.forEachIndexed { i, s ->
+            val ref = com.opentune.data.library.SongRef(s.videoId, s.title, s.artist, s.thumbnailUrl)
+            com.opentune.data.download.Downloads.put(s.videoId) {
+                com.opentune.data.download.DownloadEntry(ref, if (i == 1) com.opentune.data.download.DownloadState.QUEUED else done, addedAt = i.toLong())
+            }
+        }
+        com.opentune.data.download.DownloadedLists.save("PLmix", "Road trip", "", null, songs.map { it.videoId })
+        // One picked on its own: too few to show as a list, as on the app's Downloads page.
+        com.opentune.data.download.DownloadedLists.noteSongs("PLfew", "Few", "", null, songs.take(1).map { it.videoId })
+        try {
+            val tiles = car.children(CarLibrary.DOWNLOADS, null)
+            assertEquals(listOf(CarLibrary.DOWNLOADS_ALL, "${CarLibrary.DOWNLOADED_LIST}PLmix"), tiles.map { it.mediaId })
+            assertTrue(tiles.all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.artworkUri != null })
+            // A list opens to its downloaded songs, in its own order.
+            val list = car.children("${CarLibrary.DOWNLOADED_LIST}PLmix", null)
+            assertEquals(listOf(songs[0], songs[2]).map { "${CarLibrary.DOWNLOADED_LIST}PLmix|${it.videoId}" }, list.map { it.mediaId })
+        } finally {
+            com.opentune.data.download.DownloadedLists.remove("PLmix")
+            com.opentune.data.download.DownloadedLists.remove("PLfew")
+            songs.forEach { s -> com.opentune.data.download.Downloads.put(s.videoId) { it!!.copy(state = com.opentune.data.download.DownloadState.FAILED) } }
+        }
+    }
+
+    @Test
+    fun aFeedShowsCoverIsOneTheCarMayFetch() {
+        // Followed podcast feeds keep their covers on Apple's or the feed's own host.
+        val cover = "https://example.org/show.jpg"
+        val uri = CarArtwork.uriFor(context, null, cover)
+        assertEquals("content", uri?.scheme)
+        assertTrue(CarArtwork.wasIssued(uri!!.getQueryParameter("u")!!))
+        assertTrue(!CarArtwork.wasIssued("https://example.org/other.jpg"))
     }
 
     @Test
@@ -71,7 +126,7 @@ class CarLibraryTest {
     fun aSongFromALooseRowPlaysAloneForItsRadio() {
         // Home's rows (Quick picks, Listen again), Recent and search results: the tapped song alone,
         // so its radio comes next rather than the row's other, unrelated songs.
-        for (parent in listOf("${CarLibrary.HOME_SHELF}0", "${CarLibrary.HOME_SHELF}11", CarLibrary.RECENT, CarLibrary.SEARCH)) {
+        for (parent in listOf("${CarLibrary.HOME_SHELF}0", "${CarLibrary.HOME_SHELF}11", CarLibrary.RECENT, CarLibrary.SEARCH, "podcast-new", "podcast-show:MPSPx")) {
             val (queue, start) = car.queueFor(parent, songs, 1)
             assertEquals(parent, listOf(songs[1]), queue)
             assertEquals(parent, 0, start)
@@ -80,7 +135,7 @@ class CarLibraryTest {
 
     @Test
     fun aSongFromAListPlaysOnThroughTheList() {
-        for (parent in listOf(CarLibrary.LIKED, CarLibrary.DOWNLOADS, CarLibrary.RADIO, "playlist:p1", "collection:MPREb_x", "artist:UCx", "server-album:7")) {
+        for (parent in listOf(CarLibrary.LIKED, CarLibrary.DOWNLOADS_ALL, "${CarLibrary.DOWNLOADED_LIST}PLx", CarLibrary.RADIO, "playlist:p1", "collection:MPREb_x", "artist:UCx", "server-album:7")) {
             val (queue, start) = car.queueFor(parent, songs, 2)
             assertEquals(parent, songs, queue)
             assertEquals(parent, 2, start)

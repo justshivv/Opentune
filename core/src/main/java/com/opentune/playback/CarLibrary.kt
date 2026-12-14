@@ -13,6 +13,8 @@ import androidx.media3.session.MediaSession
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.MusicRepository
 import com.opentune.data.account.AccountStore
+import com.opentune.data.download.DownloadState
+import com.opentune.data.download.DownloadedLists
 import com.opentune.data.download.Downloads
 import com.opentune.data.history.History
 import com.opentune.data.library.LibraryStore
@@ -26,15 +28,21 @@ import com.opentune.data.model.Song
 import com.opentune.data.model.artworkAt
 import com.opentune.data.subsonic.Subsonic
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 /**
  * What Android Auto (and any other media browser) can browse and play:
  *
- *  - Home: YouTube Music's shelves, each shown as a titled group;
- *  - Recent: this device's listening history;
- *  - Library: Liked, Downloads, your own music server, playlists made in
- *    the app and the account's YouTube playlists;
+ *  - Home: Recently played, then YouTube Music's shelves, each a titled row of tiles;
+ *  - Library: tiles of Liked songs, then playlists, saved albums and playlists,
+ *    radio stations and your own music server, in titled sections;
+ *  - Podcasts: episodes to carry on with, new ones from the shows you follow, and those shows;
+ *  - Downloaded: what's on this phone, which plays with no signal: all of it, then each
+ *    album and playlist downloaded, as tiles;
  *  - search, typed or spoken.
+ *
+ * Each tab carries its own icon (res/drawable/ic_car_*).
  *
  * Albums, playlists and artists open as their own pages. A song carries the
  * list it was shown in (`<parent>|<videoId>`), so tapping it queues that list
@@ -48,6 +56,9 @@ class CarLibrary(private val context: Context) {
 
     /** Every item handed out, so a browser can look one up again by id. */
     private val known = ConcurrentHashMap<String, MediaItem>()
+
+    /** Episodes handed out, so a tapped one is remembered as started and resumes where it was left. */
+    private val episodes = ConcurrentHashMap<String, com.opentune.data.podcasts.PodcastEpisode>()
 
     private var homeCache: Pair<Long, List<HomeShelf>>? = null
 
@@ -64,16 +75,22 @@ class CarLibrary(private val context: Context) {
 
     suspend fun children(parentId: String, browser: MediaSession.ControllerInfo?): List<MediaItem> {
         val items = when {
+            // Four tabs, each with its icon: the most Android Auto shows.
             parentId == ROOT -> listOf(
-                folder(HOME, "Home", browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM),
-                folder(RECENT, "Recent"),
-                folder(LIBRARY, "Library", browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM),
+                tab(HOME, "Home", "ic_car_home", grid = true),
+                tab(LIBRARY, "Library", "ic_car_library", grid = true),
+                tab(PODCASTS, "Podcasts", "ic_car_podcasts", grid = true, playableGrid = false),
+                tab(DOWNLOADS, "Downloaded", "ic_car_downloads", grid = true, playableGrid = false),
             )
+            parentId == DOWNLOADS -> downloadedItems()
+            parentId == DOWNLOADS_ALL -> songs(DOWNLOADS_ALL, Downloads.doneNow().sortedByDescending { it.addedAt }.map { it.song.toSong() })
+            parentId.startsWith(DOWNLOADED_LIST) -> songs(parentId, downloadedSongs(DownloadedLists.get(parentId.removePrefix(DOWNLOADED_LIST))))
+            parentId == PODCASTS -> podcastItems()
+            parentId.startsWith(PODCAST_SHOW) -> showItems(parentId)
             parentId == HOME -> homeItems()
             parentId == RECENT -> songs(RECENT, History.recents(History.records.value, MAX_SONGS))
             parentId == LIBRARY -> libraryItems()
             parentId == LIKED -> songs(LIKED, LibraryStore.liked.value.map { it.toSong() })
-            parentId == DOWNLOADS -> songs(DOWNLOADS, Downloads.doneNow().map { it.song.toSong() })
             // Favourite stations, then others played lately; next and previous change station.
             parentId == RADIO -> songs(RADIO, radioStations().map { it.toSong() })
             parentId.startsWith(PLAYLIST) -> {
@@ -118,6 +135,8 @@ class CarLibrary(private val context: Context) {
             val query = single.requestMetadata.searchQuery
             if (single.mediaId.isEmpty() && query != null) return voice(query)
             val (parent, videoId) = split(single.mediaId) ?: (null to single.mediaId)
+            // An episode keeps its place from now on, and picks up where it was left.
+            episodes[videoId]?.let(com.opentune.data.podcasts.Podcasts::starting)
             if (parent != null) {
                 val songs = listed[parent] ?: run {
                     runCatching { children(parent, null) }
@@ -137,12 +156,12 @@ class CarLibrary(private val context: Context) {
      * The queue for the song at [at] in [songs], tapped in the list [parent]: a list of its own
      * (an album, a playlist, Liked songs, an artist's top songs, the radio stations) plays on from
      * there, in its order. Home's rows of songs (Quick picks, Listen again), Recent and search
-     * results only sit together loosely: the song plays alone, and its radio follows it, as on
+     * results only sit together loosely, and an episode is one thing to hear: the song plays alone, and its radio follows it, as on
      * YouTube Music and in the app. Queued with the rest of such a row, the songs after it had
      * nothing to do with the song playing.
      */
     internal fun queueFor(parent: String, songs: List<Song>, at: Int): Pair<List<Song>, Int> =
-        if (parent.startsWith(HOME_SHELF) || parent == RECENT || parent == SEARCH) listOf(songs[at]) to 0
+        if (parent.startsWith(HOME_SHELF) || parent == RECENT || parent == SEARCH || parent.startsWith(PODCAST_PREFIX)) listOf(songs[at]) to 0
         else songs to at
 
     /** A queue item for anything a controller sends: the app's own, or a browsed song. */
@@ -176,8 +195,12 @@ class CarLibrary(private val context: Context) {
         val now = System.currentTimeMillis()
         val shelves = homeCache?.takeIf { now - it.first < HOME_FRESH_MS }?.second
             ?: com.opentune.data.ContentFilter.shelves(MusicRepository.home() + MusicRepository.homeMore.value).also { homeCache = now to it }
+        // Recently played leads, as tiles; a tapped one plays alone and its radio follows, as from Recent.
+        val recent = History.recents(History.records.value, MAX_SONGS)
+        listed[RECENT] = recent
+        val recentTiles = recent.take(PER_SHELF).map { song(RECENT, it, group = com.opentune.i18n.Tr.t("Recently played")) }
         // Hidden songs are taken off on every read, so hiding one shows at once rather than when the cache runs out.
-        return LibraryStore.hidden.value.shelves(shelves).take(MAX_SHELVES).flatMapIndexed { index, shelf ->
+        return recentTiles + LibraryStore.hidden.value.shelves(shelves).take(MAX_SHELVES).flatMapIndexed { index, shelf ->
             val parent = "$HOME_SHELF$index"
             val shelfSongs = shelf.items.mapNotNull { it.toSongOrNull() }
             listed[parent] = shelfSongs
@@ -193,27 +216,126 @@ class CarLibrary(private val context: Context) {
         }
     }
 
-    private suspend fun libraryItems(): List<MediaItem> = buildList {
+    /**
+     * Your library as tiles in titled sections: Liked songs first, then playlists (made in the
+     * app, then the account's), albums and playlists saved with the heart, radio stations and
+     * your own music server. Downloads has a tab of its own. A tile with no cover (an empty
+     * playlist, the server) gets the Library icon: a grid tile with none shows Android Auto's
+     * broken-image triangle.
+     */
+    internal suspend fun libraryItems(): List<MediaItem> = buildList {
+        val icon = "ic_car_library"
         val liked = LibraryStore.liked.value
-        add(folder(LIKED, "Liked songs", subtitle = com.opentune.i18n.Tr.f("{0} songs", liked.size), artwork = liked.firstOrNull()?.thumbnailUrl))
-        val downloads = Downloads.doneNow()
-        add(folder(DOWNLOADS, "Downloads", subtitle = com.opentune.i18n.Tr.f("{0} songs", downloads.size), artwork = downloads.firstOrNull()?.song?.thumbnailUrl))
+        add(folder(LIKED, "Liked songs", subtitle = com.opentune.i18n.Tr.f("{0} songs", liked.size), artwork = liked.firstOrNull()?.thumbnailUrl, type = MediaMetadata.MEDIA_TYPE_PLAYLIST, fallbackIcon = icon))
         LibraryStore.playlists.value.forEach { p ->
-            add(folder("$PLAYLIST${p.id}", p.name, subtitle = com.opentune.i18n.Tr.f("{0} songs", p.songs.size), artwork = p.songs.firstOrNull()?.thumbnailUrl, type = MediaMetadata.MEDIA_TYPE_PLAYLIST))
-        }
-        if (radioStations().isNotEmpty()) {
-            add(folder(RADIO, "Radio", subtitle = "Your stations", artwork = radioStations().firstOrNull()?.favicon))
-        }
-        Subsonic.server.value?.let { server ->
-            add(folder(SERVER, "Your music server", subtitle = server.url.substringAfter("://"), browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM))
+            add(folder("$PLAYLIST${p.id}", p.name, subtitle = com.opentune.i18n.Tr.f("{0} songs", p.songs.size), artwork = p.songs.firstOrNull()?.thumbnailUrl, type = MediaMetadata.MEDIA_TYPE_PLAYLIST, group = "Playlists", fallbackIcon = icon))
         }
         if (AccountStore.signedIn.value) {
             // One linked to a playlist above is already listed, as that one.
             val account = runCatching { MusicRepository.libraryPlaylists() }.getOrDefault(emptyList())
             com.opentune.data.library.PlaylistLinks.unlinked(account, LibraryStore.playlists.value).forEach { p ->
-                p.browseId?.let { add(browseFolder(it, p.title, p.subtitle, p.thumbnailUrl, null)) }
+                p.browseId?.let { add(browseFolder(it, p.title, p.subtitle, p.thumbnailUrl, "Playlists", fallbackIcon = icon)) }
             }
         }
+        LibraryStore.savedLists.value.forEach { s ->
+            add(browseFolder(s.browseId, s.title, s.subtitle, s.thumbnailUrl, "Saved albums and playlists", fallbackIcon = icon))
+        }
+        if (radioStations().isNotEmpty()) {
+            add(folder(RADIO, "Radio", subtitle = "Your stations", artwork = radioStations().firstOrNull()?.favicon, group = "Radio", fallbackIcon = icon))
+        }
+        Subsonic.server.value?.let { server ->
+            add(folder(SERVER, "Your music server", subtitle = server.url.substringAfter("://"), group = "Your music server", browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM, fallbackIcon = icon))
+        }
+    }
+
+    /**
+     * Downloaded, as playlist tiles: every downloaded song first, then the albums and playlists
+     * downloaded, the same ones the app's Downloads page shows (see [DownloadedLists.shows]).
+     * Each opens to its songs that are on the phone, in the list's own order.
+     */
+    internal fun downloadedItems(): List<MediaItem> {
+        val icon = "ic_car_downloads"
+        val done = Downloads.doneNow().sortedByDescending { it.addedAt }
+        val all = folder(
+            DOWNLOADS_ALL, "All downloads", subtitle = com.opentune.i18n.Tr.f("{0} songs", done.size),
+            artwork = done.firstOrNull()?.song?.thumbnailUrl, type = MediaMetadata.MEDIA_TYPE_PLAYLIST, fallbackIcon = icon,
+        )
+        val entries = Downloads.entries.value
+        val lists = DownloadedLists.lists.value.mapNotNull { l ->
+            val have = downloadedSongs(l).size
+            val kept = l.songIds.count { it in entries }
+            if (!DownloadedLists.shows(l, if (l.whole) kept else have) || have == 0) return@mapNotNull null
+            folder(
+                "$DOWNLOADED_LIST${l.id}", l.title, subtitle = com.opentune.i18n.Tr.f("{0} songs", have),
+                artwork = l.thumbnailUrl, type = MediaMetadata.MEDIA_TYPE_PLAYLIST, group = "Playlists", fallbackIcon = icon,
+            )
+        }
+        return listOf(all) + lists
+    }
+
+    /** A downloaded list's songs that are on the phone, in its order. */
+    private fun downloadedSongs(list: DownloadedLists.Saved?): List<Song> {
+        val entries = Downloads.entries.value
+        return list?.songIds.orEmpty().mapNotNull { id -> entries[id]?.takeIf { it.state == DownloadState.DONE }?.song?.toSong() }
+    }
+
+    /**
+     * Podcasts, as in the app: episodes to carry on with, the newest from the shows you follow,
+     * then those shows as tiles. Following none yet, shows to try from YouTube Music.
+     */
+    private suspend fun podcastItems(): List<MediaItem> = coroutineScope {
+        val podcasts = com.opentune.data.podcasts.Podcasts
+        val following = podcasts.subscriptions.value
+        val latest = async { runCatching { podcasts.latestFromSubscriptions(perShow = 1) }.getOrDefault(emptyList()) }
+        val toTry = async { if (following.isEmpty()) runCatching { podcasts.home().shows }.getOrDefault(emptyList()) else emptyList() }
+        val carryOn = podcasts.inProgress().map { it.episode }.take(PER_SHELF)
+        val newest = latest.await().filter { e -> carryOn.none { it.videoId == e.videoId } }
+        episodes(PODCAST_CONTINUE, carryOn, "Continue listening") +
+            episodes(PODCAST_NEW, newest, "New episodes") +
+            (following.ifEmpty { toTry.await().take(MAX_SONGS) }).map { show ->
+                folder("$PODCAST_SHOW${show.browseId}", show.title, show.author, show.thumbnailUrl, MediaMetadata.MEDIA_TYPE_PODCAST,
+                    group = if (following.isEmpty()) "Shows to try" else "Your shows")
+            }
+    }
+
+    /** A show: its episodes, newest first. */
+    private suspend fun showItems(parentId: String): List<MediaItem> =
+        episodes(parentId, com.opentune.data.podcasts.Podcasts.show(parentId.removePrefix(PODCAST_SHOW)).episodes.take(MAX_SONGS), null)
+
+    /** Episodes as playable items, each with how far it has been heard, which the car draws as a bar. */
+    private fun episodes(parent: String, list: List<com.opentune.data.podcasts.PodcastEpisode>, group: String?): List<MediaItem> {
+        list.forEach { episodes[it.videoId] = it }
+        listed[parent] = list.map { it.toSong() }
+        val progress = com.opentune.data.podcasts.Podcasts.progress.value
+        return list.map { e ->
+            val heard = progress[e.videoId]
+            val status = when {
+                heard == null -> MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_NOT_PLAYED
+                heard.finished -> MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_FULLY_PLAYED
+                heard.positionMs > 0 -> MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_PARTIALLY_PLAYED
+                else -> MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_NOT_PLAYED
+            }
+            song(parent, e.toSong(), group?.let(com.opentune.i18n.Tr::t), type = MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE) {
+                putInt(MediaConstants.EXTRAS_KEY_COMPLETION_STATUS, status)
+                if (status == MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_PARTIALLY_PLAYED) {
+                    putDouble(MediaConstants.EXTRAS_KEY_COMPLETION_PERCENTAGE, heard!!.fraction.toDouble())
+                }
+            }
+        }
+    }
+
+    /** A root tab: its icon, and how its page lays out folders and songs. */
+    private fun tab(id: String, title: String, icon: String, grid: Boolean, playableGrid: Boolean = grid): MediaItem {
+        fun style(g: Boolean) = if (g) MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM else MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+        val built = folder(id, title, browsableStyle = style(grid))
+        return built.buildUpon().setMediaMetadata(
+            built.mediaMetadata.buildUpon()
+                .setArtworkUri(drawableUri(icon))
+                .setExtras(Bundle(built.mediaMetadata.extras ?: Bundle()).apply {
+                    putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, style(playableGrid))
+                })
+                .build(),
+        ).build().also { known[id] = it }
     }
 
     /** Your own server: its newest albums, then its playlists. */
@@ -245,7 +367,13 @@ class CarLibrary(private val context: Context) {
         return songs.take(MAX_SONGS).map { song(parent, it, group) }
     }
 
-    private fun song(parent: String, song: Song, group: String? = null): MediaItem {
+    private fun song(
+        parent: String,
+        song: Song,
+        group: String? = null,
+        type: Int = MediaMetadata.MEDIA_TYPE_MUSIC,
+        extras: Bundle.() -> Unit = {},
+    ): MediaItem {
         val id = "$parent$SEP${song.videoId}"
         return MediaItem.Builder()
             .setMediaId(id)
@@ -257,8 +385,8 @@ class CarLibrary(private val context: Context) {
                     .setArtworkUri(CarArtwork.uriFor(context, song.videoId, song.thumbnailUrl))
                     .setIsPlayable(true)
                     .setIsBrowsable(false)
-                    .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                    .setExtras(groupExtras(group))
+                    .setMediaType(type)
+                    .setExtras(groupExtras(group).apply(extras))
                     .build(),
             )
             .build()
@@ -266,11 +394,11 @@ class CarLibrary(private val context: Context) {
     }
 
     /** An album, playlist or artist: a page of its own. */
-    private fun browseFolder(browseId: String, title: String, subtitle: String, art: String?, group: String?): MediaItem =
+    private fun browseFolder(browseId: String, title: String, subtitle: String, art: String?, group: String?, fallbackIcon: String? = null): MediaItem =
         when (MusicRepository.typeOf(browseId)) {
-            BrowseType.ARTIST -> folder("$ARTIST$browseId", title, subtitle, art, MediaMetadata.MEDIA_TYPE_ARTIST, group)
-            BrowseType.ALBUM -> folder("$COLLECTION$browseId", title, subtitle, art, MediaMetadata.MEDIA_TYPE_ALBUM, group)
-            else -> folder("$COLLECTION$browseId", title, subtitle, art, MediaMetadata.MEDIA_TYPE_PLAYLIST, group)
+            BrowseType.ARTIST -> folder("$ARTIST$browseId", title, subtitle, art, MediaMetadata.MEDIA_TYPE_ARTIST, group, fallbackIcon = fallbackIcon)
+            BrowseType.ALBUM -> folder("$COLLECTION$browseId", title, subtitle, art, MediaMetadata.MEDIA_TYPE_ALBUM, group, fallbackIcon = fallbackIcon)
+            else -> folder("$COLLECTION$browseId", title, subtitle, art, MediaMetadata.MEDIA_TYPE_PLAYLIST, group, fallbackIcon = fallbackIcon)
         }
 
     private fun folder(
@@ -281,6 +409,7 @@ class CarLibrary(private val context: Context) {
         type: Int = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
         group: String? = null,
         browsableStyle: Int? = null,
+        fallbackIcon: String? = null,
     ): MediaItem = MediaItem.Builder()
         .setMediaId(id)
         .setMediaMetadata(
@@ -288,7 +417,7 @@ class CarLibrary(private val context: Context) {
                 // The car draws these itself, so they're put in the app's language here.
                 .setTitle(com.opentune.i18n.Tr.t(title))
                 .setSubtitle(subtitle?.takeIf { it.isNotBlank() }?.let(com.opentune.i18n.Tr::t))
-                .setArtworkUri(CarArtwork.uriFor(context, null, artwork))
+                .setArtworkUri(CarArtwork.uriFor(context, null, artwork) ?: fallbackIcon?.let(::drawableUri))
                 .setIsPlayable(false)
                 .setIsBrowsable(true)
                 .setMediaType(type)
@@ -301,6 +430,11 @@ class CarLibrary(private val context: Context) {
         )
         .build()
         .also { known[id] = it }
+
+    /** One of the app's drawables, as a URI Android Auto can draw. */
+    private fun drawableUri(name: String): Uri =
+        Uri.Builder().scheme(android.content.ContentResolver.SCHEME_ANDROID_RESOURCE)
+            .authority(context.packageName).appendPath("drawable").appendPath(name).build()
 
     private fun groupExtras(group: String?) = Bundle().apply {
         group?.takeIf { it.isNotBlank() }?.let { putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, it) }
@@ -337,6 +471,8 @@ class CarLibrary(private val context: Context) {
         const val LIBRARY = "library"
         const val LIKED = "liked"
         const val DOWNLOADS = "downloads"
+        const val DOWNLOADS_ALL = "downloads-all"
+        internal const val DOWNLOADED_LIST = "downloaded-list:"
         const val SEARCH = "search"
         internal const val HOME_SHELF = "home:"
         private const val PLAYLIST = "playlist:"
@@ -344,6 +480,12 @@ class CarLibrary(private val context: Context) {
         private const val ARTIST = "artist:"
         const val SERVER = "server"
         const val RADIO = "radio"
+        const val PODCASTS = "podcasts"
+        /** Every podcast node starts so, and a tapped episode plays alone. */
+        private const val PODCAST_PREFIX = "podcast"
+        private const val PODCAST_CONTINUE = "podcast-continue"
+        private const val PODCAST_NEW = "podcast-new"
+        private const val PODCAST_SHOW = "podcast-show:"
         private const val SERVER_ALBUM = "server-album:"
         private const val SERVER_PLAYLIST = "server-playlist:"
         private const val SEP = '|'
@@ -362,12 +504,24 @@ class CarLibrary(private val context: Context) {
  * a download's own cover file when there is one, the web image otherwise.
  */
 object CarArtwork {
+    /**
+     * Covers handed to the car this run. A podcast feed's art can be on any host,
+     * so [ArtworkProvider] fetches these too, but only these, so it's still no open proxy.
+     */
+    private val issued: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     fun uriFor(context: Context, videoId: String?, url: String?): Uri? {
         val authority = "${context.packageName}.artwork"
         if (videoId != null && Downloads.artFor(videoId) != null) {
             return Uri.Builder().scheme("content").authority(authority).appendPath("download").appendPath(videoId).build()
         }
         val web = Subsonic.resolveCover(url, CARD_ART_PX)?.artworkAt(CARD_ART_PX) ?: return null
+        if (issued.size > MAX_ISSUED) issued.clear()
+        issued += web
         return Uri.Builder().scheme("content").authority(authority).appendPath("web").appendQueryParameter("u", web).build()
     }
+
+    fun wasIssued(url: String) = url in issued
+
+    private const val MAX_ISSUED = 5000
 }

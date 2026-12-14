@@ -20,9 +20,9 @@ import okhttp3.Request
  * for the items it browses (see [CarArtwork]).
  *
  * `download/<videoId>` is a downloaded song's own cover file. `web?u=<url>`
- * is fetched once into the cache and served from there. Only YouTube's image
- * hosts and your own music server are fetched, so nothing can use this as a
- * general web proxy. The provider isn't exported: the browser that asked
+ * is fetched once into the cache and served from there. Only YouTube's and
+ * Apple's image hosts, your own music server, and covers [CarArtwork] handed
+ * out are fetched, so nothing can use this as a general web proxy. The provider isn't exported: the browser that asked
  * for a list is granted read access to the artwork in it.
  */
 class ArtworkProvider : ContentProvider() {
@@ -45,8 +45,9 @@ class ArtworkProvider : ContentProvider() {
         // https only, except your own server, which may be on a home network.
         if (parsed.scheme != "https" && parsed.host != Subsonic.host()) return null
         val host = parsed.host
-        // YouTube's image hosts, and your own music server's covers.
-        if (ALLOWED_HOSTS.none { host == it || host.endsWith(".$it") } && host != Subsonic.host()) return null
+        // YouTube's and Apple's image hosts, your own music server's covers, and any
+        // cover the car library itself handed out (a podcast feed's art can be anywhere).
+        if (ALLOWED_HOSTS.none { host == it || host.endsWith(".$it") } && host != Subsonic.host() && !CarArtwork.wasIssued(url)) return null
         val context = context ?: return null
         val dir = File(context.cacheDir, "car-art").apply { mkdirs() }
         val file = File(dir, sha1(url))
@@ -73,6 +74,7 @@ class ArtworkProvider : ContentProvider() {
 
     private companion object {
         const val TAG = "ArtworkProvider"
-        val ALLOWED_HOSTS = listOf("googleusercontent.com", "ytimg.com", "ggpht.com")
+        // mzstatic.com: Apple's podcast directory, where followed feed shows' covers come from.
+        val ALLOWED_HOSTS = listOf("googleusercontent.com", "ytimg.com", "ggpht.com", "mzstatic.com")
     }
 }
