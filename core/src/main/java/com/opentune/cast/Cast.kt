@@ -116,7 +116,7 @@ object Cast {
                         CastTarget.Kind.CHROMECAST -> Chromecast(target.name, target.host, target.port).also { it.connect() }
                         CastTarget.Kind.DLNA -> target.dlna!!.let { Dlna(it.name, it.transportUrl, it.renderingUrl) }
                         CastTarget.Kind.MUSIC_ASSISTANT -> target.ma!!.let { ref ->
-                            // A speaker of a server set before (changed in Settings since the list was made): there's no token for it.
+                            // A recent speaker, say, of a server set before: there's no token for it.
                             if (!MaServer.allows(target)) throw MaException(20, "${ref.server} isn't the Music Assistant server set")
                             val client = MaClient.forServer(ref.server)
                             client.retain()
@@ -138,6 +138,7 @@ object Cast {
             }
             if (_session.value?.target == target) {
                 _session.value = Session(target, receiver)
+                RecentCasts.remember(target)
             } else {
                 receiver.close()
             }
