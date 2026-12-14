@@ -158,6 +158,13 @@ internal fun FormatDetailsDialog(song: Song?, format: AudioFormatInfo?, onDismis
                         null -> "Checking…"
                     })
                 }
+                DetailRow(ImageVector.vectorResource(AppIcons.GraphicEq), "Spatial Audio", when (
+                    com.opentune.playback.SpatialCheck.state(context, channels ?: 2, rate ?: 48_000)
+                ) {
+                    com.opentune.playback.SpatialCheck.State.ACTIVE -> "On"
+                    com.opentune.playback.SpatialCheck.State.SYSTEM_OFF -> "Off in system settings"
+                    com.opentune.playback.SpatialCheck.State.UNAVAILABLE -> "Not available on this output"
+                })
                 DetailRow(ImageVector.vectorResource(AppIcons.Speed), "Bitrate", kbps?.takeIf { it > 0 }?.let { com.opentune.i18n.Tr.f("{0} kbps", it) } ?: "—")
                 DetailRow(ImageVector.vectorResource(AppIcons.CheckCircle), "Channels", when (channels) {
                     null -> "—"
