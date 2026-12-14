@@ -98,11 +98,18 @@ data class MaServerInfo(val serverId: String, val version: String, val schema: I
  * A dropped connection is opened again with a doubling wait while anything
  * still uses it, except after the token was refused: then it stays shut, and
  * says why, until the token is changed.
+ *
+ * The token goes only to the server it was saved with: [serverId] is that server's own id, and a
+ * server that says it's another (whatever holds the same address on another network) isn't sent
+ * the token. Before the server has been seen there's no id to check: the first to accept the
+ * token is told to [seen], which keeps its id from then on.
  */
 class MaClient(
     val url: String,
     private val token: () -> String?,
     private val http: OkHttpClient = localClient,
+    private val serverId: () -> String? = { null },
+    private val seen: (String) -> Unit = {},
 ) : MaApi {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w(TAG, "$url: ${e.message}") })
     private val ids = AtomicInteger(1)
@@ -302,6 +309,13 @@ class MaClient(
             if (server.schema in 1 until MIN_SCHEMA) throw MaException(UNSUPPORTED, "Music Assistant 2.7 or newer is needed (this server is ${server.version.ifBlank { "older" }})")
             val key = token()?.trim().orEmpty()
             if (key.isEmpty()) throw MaException(20, "Music Assistant needs an access token")
+            // Said before anything is sent to it: a server that isn't the one the token was saved
+            // with (a stranger's at the same address on hotel Wi-Fi, say) isn't sent the token.
+            val expected = serverId()
+            if (expected != null && server.serverId != expected) {
+                Log.w(TAG, "$url isn't the Music Assistant server the token was saved with; it isn't sent")
+                throw MaException(WRONG_SERVER, com.opentune.i18n.Tr.t("This isn't the Music Assistant server you saved. If it was set up again, test it and save it in Settings."))
+            }
             val ok = send(ws, "auth", JSONObject().put("token", key))
             val accepted = when (ok) {
                 is JSONObject -> ok.optBoolean("authenticated", true)
@@ -310,6 +324,7 @@ class MaClient(
                 else -> true
             }
             if (!accepted) throw MaException(23, "Music Assistant didn't accept the token")
+            if (expected == null && server.serverId.isNotBlank()) seen(server.serverId)
             info = server
             _problem.value = null
             handshake.complete(server)
@@ -383,6 +398,11 @@ class MaClient(
         private const val LINGER_MS = 30_000L
         /** Not an MA error code: a server this client can't speak to at all. */
         private const val UNSUPPORTED = -1
+        /**
+         * Not an MA error code: another server than the one the token was saved with. Not a
+         * refusal: back on the home network, the right one answers at the address again.
+         */
+        const val WRONG_SERVER = -3
         private const val FIRST_RETRY_MS = 1_000L
         private const val MAX_RETRY_MS = 30_000L
 
@@ -398,7 +418,9 @@ class MaClient(
         private val clients = ConcurrentHashMap<String, MaClient>()
 
         /** The one client for the server at [address], shared by every player on it; it signs in only if that's the server set. */
-        fun forServer(address: String): MaClient = wsUrl(address).let { url -> clients.getOrPut(url) { MaClient(url, { MaServer.tokenFor(url) }) } }
+        fun forServer(address: String): MaClient = wsUrl(address).let { url ->
+            clients.getOrPut(url) { MaClient(url, { MaServer.tokenFor(url) }, serverId = { MaServer.serverIdFor(url) }, seen = { MaServer.seen(url, it) }) }
+        }
 
         /**
          * Drops every connection, after the token or server was changed: the next user opens a

@@ -940,6 +940,8 @@ class MusicAssistantTest {
         @Volatile var slow = 0L
         /** The tokens it was sent. */
         val tokens: MutableList<String> = CopyOnWriteArrayList()
+        /** The id it gives when a connection opens: another server at the same address gives another. */
+        @Volatile var serverId = "srv1"
         val port get() = server.localPort
         val url get() = "ws://127.0.0.1:$port/ws"
 
@@ -974,7 +976,7 @@ class MusicAssistantTest {
                 output.write(bytes)
                 output.flush()
             }
-            send("""{"server_id":"srv1","server_version":"2.10.12","schema_version":65,"min_supported_schema_version":28,"homeassistant_addon":true,"onboard_done":true}""")
+            send("""{"server_id":"$serverId","server_version":"2.10.12","schema_version":65,"min_supported_schema_version":28,"homeassistant_addon":true,"onboard_done":true}""")
             while (true) {
                 val head = input.readUnsignedByte()
                 var length = (input.readUnsignedByte() and 0x7f).toLong()

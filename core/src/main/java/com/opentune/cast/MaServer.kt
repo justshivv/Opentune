@@ -17,8 +17,9 @@ import org.json.JSONArray
  * The Music Assistant server to cast through: the address set in Settings and its access
  * token. The token is sealed with a key from the phone's keystore ([KeystoreSealer]), is sent
  * nowhere but the server it was saved with ([tokenFor]), and never shows in the log. Another
- * address needs its token typed again. Servers found on the Wi-Fi are only offered there:
- * anything on it can announce itself as one.
+ * address needs its token typed again. The server's own id is kept with it ([serverIdFor]), so
+ * whatever holds the same address on another network isn't sent the token either. Servers
+ * found on the Wi-Fi are only offered there: anything on it can announce itself as one.
  */
 object MaServer {
     private const val TAG = "Cast"
@@ -29,7 +30,7 @@ object MaServer {
     data class Found(val address: String, val serverId: String?, val version: String?)
 
     /** What "Test connection" learned. */
-    data class Report(val version: String, val players: Int, val youTubeMusic: Boolean)
+    data class Report(val version: String, val players: Int, val youTubeMusic: Boolean, val serverId: String? = null)
 
     /** Why an address and token weren't saved, or can't be tested. */
     enum class Problem(val message: String) {
@@ -38,12 +39,18 @@ object MaServer {
         NEEDS_WSS("A server outside your home network needs a wss:// or https:// address"),
     }
 
-    /** The token, and the server it's for (as [MaClient.wsUrl] writes it); held together, so one is never used with another's. */
-    private class Key(val server: String, val token: String)
+    /**
+     * The token, the address of the server it's for (as [MaClient.wsUrl] writes it) and that
+     * server's own id; held together, so one is never used with another's. [serverId] is null
+     * until the server has been seen.
+     */
+    private class Key(val server: String, val token: String, val serverId: String?)
 
     private var prefs: SharedPreferences? = null
     private var sealer: SecretSealer? = null
     @Volatile private var key: Key? = null
+    /** The address last tested, and the id of the server that answered there. */
+    @Volatile private var tested: Pair<String, String>? = null
 
     private val _address = MutableStateFlow<String?>(null)
     /** The address set in Settings, if one is. */
@@ -73,12 +80,30 @@ object MaServer {
             p.edit().remove("token").apply()
             return
         }
-        key = Key(server, token)
+        key = Key(server, token, p.getString("server_id", null)?.ifBlank { null })
         _hasToken.value = true
     }
 
     /** The token for the server at [url]: only the one set has it. Every connection gets it from here. */
     internal fun tokenFor(url: String): String? = key?.takeIf { it.server == MaClient.wsUrlOrNull(url) }?.token
+
+    /**
+     * The id the server at [url] must give for the token to be sent to it: the one it gave when
+     * it was tested, or when it first accepted the token. Null if there's no token for [url], or
+     * its server hasn't been seen yet.
+     */
+    internal fun serverIdFor(url: String): String? = key?.takeIf { it.server == MaClient.wsUrlOrNull(url) }?.serverId
+
+    /**
+     * The server at [url] accepted the saved token, and hadn't been seen before (saved without a
+     * test, or before ids were kept): from now on only a server giving [id] there is sent it.
+     */
+    @Synchronized internal fun seen(url: String, id: String) {
+        val k = key ?: return
+        if (k.server != MaClient.wsUrlOrNull(url) || k.serverId != null || id.isBlank()) return
+        key = Key(k.server, k.token, id)
+        prefs?.edit()?.putString("server_id", id)?.apply()
+    }
 
     /** Whether the saved token goes with [address]: only if it's the server the token was saved with. */
     fun keepsToken(address: String): Boolean = tokenFor(address) != null
@@ -100,14 +125,18 @@ object MaServer {
      * is still its server. Null once saved; otherwise why not, with nothing changed: an address
      * that can't be one, one off the home network without wss, or another server with no token
      * typed for it. A token is never kept without the server it was typed for.
+     *
+     * The server's id is kept with them: the one that answered when [address] was tested, or else
+     * the one seen there before. With neither, the first server to accept the token is taken.
      */
-    fun save(address: String, newToken: String?): Problem? {
+    @Synchronized fun save(address: String, newToken: String?): Problem? {
         val server = MaClient.wsUrlOrNull(address) ?: return Problem.NOT_AN_ADDRESS
         if (!MaClient.secureEnough(server)) return Problem.NEEDS_WSS
         val typed = newToken?.trim()?.ifBlank { null }
         val t = typed ?: key?.takeIf { it.server == server }?.token ?: return Problem.NEEDS_TOKEN
         val sealed = if (typed != null) sealer?.let { s -> runCatching { s.seal(typed) }.onFailure { Log.w(TAG, "couldn't seal the Music Assistant token") }.getOrNull() } else null
-        key = Key(server, t)
+        val id = tested?.takeIf { it.first == server }?.second ?: key?.takeIf { it.server == server }?.serverId
+        key = Key(server, t, id)
         _address.value = address.trim()
         _hasToken.value = true
         prefs?.edit()?.apply {
@@ -115,17 +144,19 @@ object MaServer {
             // A new token that couldn't be sealed lasts until the app closes; the old one isn't
             // left behind under the new address.
             if (typed != null) { if (sealed != null) putString("token", sealed) else remove("token") }
+            if (id != null) putString("server_id", id) else remove("server_id")
         }?.apply()
         MaClient.forgetAll()
         Cast.dropOtherServers()
         return null
     }
 
-    fun forget() {
+    @Synchronized fun forget() {
         key = null
+        tested = null
         _hasToken.value = false
         _address.value = null
-        prefs?.edit()?.remove("token")?.remove("address")?.apply()
+        prefs?.edit()?.remove("token")?.remove("address")?.remove("server_id")?.apply()
         sealer?.forget()
         // A cast through the server ends with it, rather than going on with commands that can't reach it.
         if (Cast.session.value?.target?.kind == CastTarget.Kind.MUSIC_ASSISTANT) Cast.disconnect()
@@ -135,20 +166,24 @@ object MaServer {
 
     /**
      * Connects to [address], as typed, with [testToken] and reports what's there. With no token
-     * typed, the saved one is used only if [address] is its server; another server isn't sent it.
+     * typed, the saved one is used only if [address] is its server, and it's still that server
+     * ([serverIdFor]); another isn't sent it. The id of the server that answered is kept for [save].
      */
     suspend fun test(address: String, testToken: String?): Result<Report> = withContext(Dispatchers.IO) {
         fun failure(p: Problem) = Result.failure<Report>(MaException(0, com.opentune.i18n.Tr.t(p.message)))
         val url = MaClient.wsUrlOrNull(address) ?: return@withContext failure(Problem.NOT_AN_ADDRESS)
         if (!MaClient.secureEnough(url)) return@withContext failure(Problem.NEEDS_WSS)
-        val token = testToken?.trim()?.ifBlank { null } ?: key?.takeIf { it.server == url }?.token ?: return@withContext failure(Problem.NEEDS_TOKEN)
-        val client = MaClient(url, { token })
+        val typed = testToken?.trim()?.ifBlank { null }
+        val token = typed ?: key?.takeIf { it.server == url }?.token ?: return@withContext failure(Problem.NEEDS_TOKEN)
+        // A token typed for the test goes to whatever answers there, as asked; the saved one only to its server.
+        val client = if (typed != null) MaClient(url, { token }) else MaClient(url, { token }, serverId = { serverIdFor(url) }, seen = { seen(url, it) })
         client.retain()
         try {
             runCatching {
                 val info = client.connect()
+                info.serverId.ifBlank { null }?.let { tested = url to it }
                 val players = (client.call("players/all") as? JSONArray)?.let { MaPlayers.castable(it).size } ?: 0
-                Report(info.version, players, client.hasYouTubeMusic())
+                Report(info.version, players, client.hasYouTubeMusic(), info.serverId.ifBlank { null })
             }
         } finally {
             client.closeNow()

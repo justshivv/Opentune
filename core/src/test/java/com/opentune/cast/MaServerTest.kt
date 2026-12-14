@@ -189,6 +189,64 @@ class MaServerTest {
         }
     }
 
+    /** Signs in to the server set, as the cast sheet does; what it fails with, if it does. */
+    private fun signIn(address: String): Throwable? {
+        val client = MaClient.forServer(address)
+        client.retain()
+        return try {
+            runCatching { runBlocking { client.connect() } }.exceptionOrNull()
+        } finally {
+            client.release()
+        }
+    }
+
+    /**
+     * The saved address, answered by another server (whatever holds it on hotel Wi-Fi): it isn't
+     * sent the token. Back home, the server it was saved with is.
+     */
+    @Test fun anotherServerAtTheSavedAddressIsntSentTheToken() {
+        PretendServer("good-token").use { home ->
+            home.serverId = "home"
+            // Saved without a test: the first server to take the token is the one it's for.
+            assertNull(MaServer.save(home.url, "good-token"))
+            assertNull(MaServer.serverIdFor(home.url))
+            assertNull(signIn(home.url))
+            assertEquals("home", MaServer.serverIdFor(home.url))
+            assertEquals(listOf("good-token"), home.tokens)
+            // Elsewhere, something else answers at the same address.
+            home.serverId = "stranger"
+            MaClient.forgetAll()
+            val away = signIn(home.url)
+            assertTrue("$away", away is MaException && away.code == MaClient.WRONG_SERVER)
+            assertEquals(listOf("good-token"), home.tokens)
+            // Nor does testing with the saved token send it there; a token typed for the test goes, as asked.
+            assertTrue(runBlocking { MaServer.test(home.url, null) }.isFailure)
+            assertEquals(listOf("good-token"), home.tokens)
+            // Not taken as a refusal: back home, it signs in again.
+            home.serverId = "home"
+            assertNull(signIn(home.url))
+            assertEquals(listOf("good-token", "good-token"), home.tokens)
+        }
+    }
+
+    /** Tested, then saved: the server that answered the test is the one the token is for, before it's used. */
+    @Test fun theServerTestedIsTheOneSaved() {
+        PretendServer("good-token").use { home ->
+            home.serverId = "home"
+            assertTrue(runBlocking { MaServer.test(home.url, "good-token") }.isSuccess)
+            assertNull(MaServer.save("http://127.0.0.1:${home.port}", "good-token"))
+            assertEquals("home", MaServer.serverIdFor(home.url))
+            // Set up again, with a new id and token: tested and saved again, the new one is taken.
+            home.serverId = "rebuilt"
+            assertTrue(runBlocking { MaServer.test(home.url, "good-token") }.isSuccess)
+            assertNull(MaServer.save(home.url, "good-token"))
+            assertEquals("rebuilt", MaServer.serverIdFor(home.url))
+            // Another address is another server: nothing is known of it until it's seen.
+            assertNull(MaServer.save("192.168.1.9", "good-token"))
+            assertNull(MaServer.serverIdFor("192.168.1.9"))
+        }
+    }
+
     /** Plain ws:// is for the home network: a server anywhere else needs wss, and a bare name off it gets wss. */
     @Test fun aServerOffTheHomeNetworkNeedsWss() {
         assertEquals(Problem.NEEDS_WSS, MaServer.save("ws://ma.example.com:8095", "good-token"))
@@ -390,6 +448,10 @@ class MaServerTest {
             assertEquals("192.168.1.5", MaServer.address.value)
             assertEquals("good-token", MaServer.tokenFor("ws://192.168.1.5:8095/ws"))
             assertNull(MaServer.tokenFor("192.168.1.6"))
+            // So is the id of the server it was seen with.
+            MaServer.seen("192.168.1.5", "home")
+            restart()
+            assertEquals("home", MaServer.serverIdFor("192.168.1.5"))
             // A new server's token replaces the old one where it's kept, too.
             assertNull(MaServer.save("192.168.1.6", "other-token"))
             restart()
