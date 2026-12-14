@@ -87,7 +87,8 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
                     Text(MaServer.Problem.NEEDS_WSS.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 } else if (url != null && MaClient.cleartext(url)) {
                     Text(
-                        "Over ws:// the token crosses your Wi-Fi unencrypted. Use a wss:// address if your server has one.",
+                        // In Tr.t, so it's found for translating: a text with an address in it isn't otherwise.
+                        com.opentune.i18n.Tr.t("Over ws:// the token crosses your Wi-Fi unencrypted. Use a wss:// address if your server has one."),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
