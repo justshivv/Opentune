@@ -8,7 +8,15 @@ package com.opentune.data.library
  */
 object Duplicates {
 
-    data class Group(val key: String, val songs: List<SongRef>)
+    data class Group(val key: String, val songs: List<SongRef>) {
+        /** The copy worth keeping: the album cut with the fullest label. */
+        val keep: SongRef get() = songs.maxByOrNull { score(it) } ?: songs.first()
+
+        private fun score(song: SongRef): Int =
+            (if (!song.albumName.isNullOrBlank()) 2 else 0) +
+                    (if (!song.durationText.isNullOrBlank()) 1 else 0) +
+                    (if (!song.thumbnailUrl.isNullOrBlank()) 1 else 0)
+    }
 
     /** Groups of two or more that are the same recording wearing different labels. */
     fun find(songs: List<SongRef>): List<Group> =

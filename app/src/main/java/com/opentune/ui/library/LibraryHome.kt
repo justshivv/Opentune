@@ -2537,8 +2537,12 @@ private fun DuplicatesSheet(groups: List<com.opentune.data.library.Duplicates.Gr
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = { LibraryStore.setLiked(song.toSong(), false) }) {
-                                Text("Remove", style = MaterialTheme.typography.labelLarge)
+                            if (song.videoId == group.keep.videoId) {
+                                Text("Keep", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            } else {
+                                TextButton(onClick = { LibraryStore.setLiked(song.toSong(), false) }) {
+                                    Text("Remove", style = MaterialTheme.typography.labelLarge)
+                                }
                             }
                         }
                     }
