@@ -152,7 +152,10 @@ class CarLibrary(private val context: Context) {
         if (single != null) {
             val query = single.requestMetadata.searchQuery
             if (single.mediaId.isEmpty() && query != null) return voice(query)
-            val (parent, videoId) = split(single.mediaId) ?: (null to single.mediaId)
+            val (listedIn, videoId) = split(single.mediaId) ?: (null to single.mediaId)
+            // `downloads` was the list of every download before it became the Downloaded tab;
+            // an id saved from then (what a car last played) still plays on through them all.
+            val parent = if (listedIn == DOWNLOADS) DOWNLOADS_ALL else listedIn
             // After a restart the list is listed again first, which also brings back its episodes.
             val songs = parent?.let {
                 listed[it] ?: run {

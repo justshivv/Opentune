@@ -42,6 +42,12 @@ class ArtworkProvider : ContentProvider() {
     }
 
     private fun cached(url: String): File? {
+        val context = context ?: return null
+        val dir = File(context.cacheDir, "car-art").apply { mkdirs() }
+        val file = File(dir, sha1(url))
+        // Already fetched (so it passed the checks below): served even after a restart, when
+        // the car still shows a feed's cover that [CarArtwork] hasn't handed out again yet.
+        if (file.length() > 0) return file
         val parsed = url.toHttpUrlOrNull() ?: return null
         // https only, except your own server, which may be on a home network.
         if (parsed.scheme != "https" && parsed.host != Subsonic.host()) return null
@@ -49,18 +55,15 @@ class ArtworkProvider : ContentProvider() {
         // YouTube's and Apple's image hosts, your own music server's covers, and any
         // cover the car library itself handed out (a podcast feed's art can be anywhere).
         if (ALLOWED_HOSTS.none { host == it || host.endsWith(".$it") } && host != Subsonic.host() && !CarArtwork.wasIssued(url)) return null
-        val context = context ?: return null
-        val dir = File(context.cacheDir, "car-art").apply { mkdirs() }
-        val file = File(dir, sha1(url))
-        if (file.length() > 0) return file
-        val tmp = File(dir, "${file.name}.tmp")
+        // A file of its own per fetch: the car can ask for one cover twice at once.
+        val tmp = runCatching { File.createTempFile(file.name, ".tmp", dir) }.getOrNull() ?: return null
         return try {
             runCatching {
                 client.newCall(Request.Builder().url(url).build()).execute().use { response ->
                     val body = response.body
                     if (!response.isSuccessful || body == null) return null
                     // Only pictures, and none bigger than a cover ever is.
-                    if (body.contentType()?.type != "image" || body.contentLength() > MAX_BYTES) return null
+                    if (body.contentLength() > MAX_BYTES || !looksLikeImage(body)) return null
                     val whole = tmp.outputStream().use { copyCapped(body.byteStream(), it, MAX_BYTES) }
                     if (!whole) return null
                     tmp.renameTo(file)
@@ -70,6 +73,18 @@ class ArtworkProvider : ContentProvider() {
         } finally {
             tmp.delete()
         }
+    }
+
+    /**
+     * A response typed as an image; or, with no type or a generic one (feed covers on S3 and the like
+     * are often `application/octet-stream`), one whose first bytes are a JPEG, PNG, GIF or WebP.
+     */
+    private fun looksLikeImage(body: okhttp3.ResponseBody): Boolean {
+        val type = body.contentType()
+        if (type?.type == "image") return true
+        if (type != null && "${type.type}/${type.subtype}" !in GENERIC_TYPES) return false
+        val peek = body.source().peek()
+        return isImageHeader(if (peek.request(12)) peek.readByteArray(12) else peek.readByteArray())
     }
 
     private fun sha1(text: String): String =
@@ -102,6 +117,17 @@ class ArtworkProvider : ContentProvider() {
                 if (total > max) return false
                 output.write(buffer, 0, read)
             }
+        }
+
+        private val GENERIC_TYPES = setOf("application/octet-stream", "binary/octet-stream")
+
+        /** Whether [head] starts as a JPEG, PNG, GIF or WebP file does. */
+        fun isImageHeader(head: ByteArray): Boolean {
+            fun at(i: Int, vararg bytes: Int) = head.size >= i + bytes.size && bytes.indices.all { head[i + it] == bytes[it].toByte() }
+            return at(0, 0xFF, 0xD8, 0xFF) ||
+                at(0, 0x89, 'P'.code, 'N'.code, 'G'.code) ||
+                at(0, 'G'.code, 'I'.code, 'F'.code, '8'.code) ||
+                (at(0, 'R'.code, 'I'.code, 'F'.code, 'F'.code) && at(8, 'W'.code, 'E'.code, 'B'.code, 'P'.code))
         }
 
         // mzstatic.com: Apple's podcast directory, where followed feed shows' covers come from.

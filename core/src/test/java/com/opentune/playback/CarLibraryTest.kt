@@ -86,6 +86,11 @@ class CarLibraryTest {
             // A list opens to its downloaded songs, in its own order.
             val list = car.children("${CarLibrary.DOWNLOADED_LIST}PLmix", null)
             assertEquals(listOf(songs[0], songs[2]).map { "${CarLibrary.DOWNLOADED_LIST}PLmix|${it.videoId}" }, list.map { it.mediaId })
+            // An id from before the tab (`downloads|<id>`) still plays on through every download, newest first.
+            val legacy = MediaItem.Builder().setMediaId("${CarLibrary.DOWNLOADS}|${songs[0].videoId}").build()
+            val queue = CarLibrary(context).resolve(listOf(legacy), 0, 0L)
+            assertEquals(listOf(songs[2], songs[0]).map { it.videoId }, queue.mediaItems.map { it.mediaId })
+            assertEquals(1, queue.startIndex)
         } finally {
             com.opentune.data.download.DownloadedLists.remove("PLmix")
             com.opentune.data.download.DownloadedLists.remove("PLfew")
@@ -160,6 +165,17 @@ class CarLibraryTest {
         assertTrue(ArtworkProvider.copyCapped(ByteArray(10).inputStream(), out, 10))
         assertEquals(10, out.size())
         assertTrue(!ArtworkProvider.copyCapped(ByteArray(11).inputStream(), java.io.ByteArrayOutputStream(), 10))
+    }
+
+    @Test
+    fun anUntypedCoverIsKeptOnlyIfItStartsAsAnImage() {
+        fun bytes(vararg b: Int) = ByteArray(b.size) { b[it].toByte() }
+        assertTrue(ArtworkProvider.isImageHeader(bytes(0xFF, 0xD8, 0xFF, 0xE0)))
+        assertTrue(ArtworkProvider.isImageHeader(bytes(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A)))
+        assertTrue(ArtworkProvider.isImageHeader("RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray()))
+        assertTrue(!ArtworkProvider.isImageHeader("<html><body>".toByteArray()))
+        assertTrue(!ArtworkProvider.isImageHeader("RIFF\u0000\u0000\u0000\u0000WAVE".toByteArray()))
+        assertTrue(!ArtworkProvider.isImageHeader(ByteArray(0)))
     }
 
     @Test
