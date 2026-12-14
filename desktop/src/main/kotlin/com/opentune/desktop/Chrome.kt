@@ -524,7 +524,7 @@ private fun ChromeSearchField(
                 cursorBrush = SolidColor(ink),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).typing().onFocusChanged { focused = it.isFocused }
                     .semantics { contentDescription = "Search" }
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

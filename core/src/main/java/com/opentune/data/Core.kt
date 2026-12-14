@@ -18,8 +18,9 @@ import com.opentune.playback.QueueStore
 /** Starts the shared services, in the order they depend on each other. */
 object Core {
     /**
-     * [phone] is false on the watch, which leaves out what only the phone
-     * and TV app does: new-release alerts, update checks and usage counts.
+     * [phone] is false on the TV and the watch, which leave out what only the phone does:
+     * new-release alerts, update checks and usage counts. Every form that can play lossless
+     * keeps the audio add-on catalog fresh (see [usesAudioAddons]); a watch has no add-ons.
      */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun init(app: Application, phone: Boolean = true, form: String = if (phone) "phone" else "tv") {
@@ -45,6 +46,9 @@ object Core {
         com.opentune.data.addons.AddonStore.init(app)
         com.opentune.data.addons.AddonOutput.init(app)
         com.opentune.data.addons.AddonStore.onChanged = com.opentune.data.lossless.ExternalStreams::retryLookups
+        // Lossless comes from the audio add-ons on the TV as well as on the phone: both keep
+        // the catalog fresh, so the TV is not left with none. A watch has no add-ons.
+        if (usesAudioAddons(form)) com.opentune.data.addons.AddonRefreshWorker.schedule(app)
         History.init(app)
         com.opentune.data.history.ListenedCollections.init(app)
         com.opentune.data.covers.ArtistPhotos.init(app)
@@ -62,6 +66,7 @@ object Core {
         com.opentune.data.telegram.Telegram.init(app)
         ListenBrainz.init(app)
         com.opentune.data.discord.DiscordRpc.init(app)
+        com.opentune.cast.MaServer.init(app)
         com.opentune.data.config.HomeDismissals.init(app)
         com.opentune.data.reco.TasteModel.init(app)
         com.opentune.data.reco.ListeningHabits.init(app)
@@ -70,7 +75,6 @@ object Core {
         com.opentune.data.audiobooks.Audiobooks.init(app)
         com.opentune.data.radio.Radio.init(app)
         if (phone) {
-            com.opentune.data.addons.AddonRefreshWorker.schedule(app)
             com.opentune.data.releases.NewReleases.init(app)
             com.opentune.data.UpdateCheck.init(app)
             com.opentune.data.UpdateLock.init(app)
@@ -108,6 +112,12 @@ object Core {
         if (phone) com.opentune.data.releases.ArtistSync.init(app)
         InnerTubeXResolver.init(app)
     }
+
+    /**
+     * Whether this form reads the audio add-on catalog: every form that can stream lossless.
+     * The watch has no add-ons, so it is the one left out.
+     */
+    internal fun usesAudioAddons(form: String): Boolean = form != "watch"
 
     /**
      * Saves at once what's still waiting for its save (each store waits a moment
