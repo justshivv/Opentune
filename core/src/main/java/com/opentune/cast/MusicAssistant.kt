@@ -905,8 +905,11 @@ class MusicAssistant(
         closed = true
         listening?.cancel()
         seeking?.cancel()
+        unreachable?.cancel()
+        // One gone (out of reach, removed, its token refused) has nothing to stop.
+        val reachable = _status.value.state != RemoteState.GONE
         scope.launch {
-            runCatching { queue("player_queues/stop") }
+            if (reachable) runCatching { queue("player_queues/stop") }
             client.release()
             scope.cancel()
         }
@@ -926,7 +929,12 @@ class MusicAssistant(
         Unit
     }
 
-    /** The player went away, or can't be used any more (its token refused): the cast ends. */
+    /** Ends the cast once the server has been out of reach for [UNREACHABLE_MS]; a reconnect in time cancels it. */
+    @Volatile private var unreachable: Job? = null
+    /** [UNREACHABLE_MS], shorter in tests. */
+    internal var unreachableMs = UNREACHABLE_MS
+
+    /** The player went away, or can't be used any more (its token refused, its server out of reach): the cast ends. */
     private fun gone() {
         _status.value = _status.value.copy(state = RemoteState.GONE, at = SystemClock.elapsedRealtime())
     }
@@ -935,7 +943,19 @@ class MusicAssistant(
 
     internal fun onEvent(e: MaEvent) {
         when (e.event) {
-            MaClient.CONNECTED -> scope.launch { refresh() }
+            MaClient.CONNECTED -> {
+                unreachable?.cancel()
+                unreachable = null
+                scope.launch { refresh() }
+            }
+            // The phone left home, or the server went down: the client keeps trying, and a moment's
+            // gap (a Wi-Fi handover) is ridden out; past that the cast ends, as a Chromecast's does,
+            // rather than showing a speaker playing that can't be reached.
+            MaClient.DISCONNECTED -> if (unreachable?.isActive != true) unreachable = scope.launch {
+                delay(unreachableMs)
+                Log.w(TAG, "$name's server has been out of reach for ${unreachableMs / 1000} s; the cast ends")
+                gone()
+            }
             MaClient.REFUSED -> gone()
             "player_updated" -> if (e.objectId == playerId) (e.data as? JSONObject)?.let(::onPlayer)
             "player_removed" -> if (e.objectId == playerId) gone()
@@ -1033,6 +1053,8 @@ class MusicAssistant(
         /** How many songs before the current one are read, in a queue longer than [ITEMS_MAX]. */
         private const val ITEMS_BEFORE = 100
         private const val ITEMS_SETTLE_MS = 300L
+        /** How long the server may be out of reach before the cast ends. */
+        const val UNREACHABLE_MS = 20_000L
 
         /** How a YouTube song is handed to MA's YouTube Music provider, which fetches it itself. */
         fun youTubeUri(videoId: String, provider: String = "ytmusic") = "$provider://track/$videoId"
