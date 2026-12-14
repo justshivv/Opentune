@@ -251,4 +251,13 @@ class SettingsDefaultsTest {
         assertEquals(com.opentune.data.settings.PageButtons.ACCENT, accent.ui.pageButtons)
         assertEquals(com.opentune.data.settings.PageButtons.ACCENT, json.decodeFromString<SettingsState>(json.encodeToString(accent)).ui.pageButtons)
     }
+
+    @Test fun eachListsSortOrderSurvivesABackupAndOlderSettingsHaveNone() {
+        val chosen = SettingsState(listOrders = mapOf("liked" to "A_TO_Z", "playlist:abc" to "DEFAULT"))
+        val back = json.decodeFromString<SettingsState>(json.encodeToString(chosen))
+        assertEquals("A_TO_Z", back.listOrders["liked"])
+        assertEquals("DEFAULT", back.listOrders["playlist:abc"])
+        // Settings saved before lists kept an order have none, so every page opens as it always has.
+        assertTrue(json.decodeFromString<SettingsState>("{}").listOrders.isEmpty())
+    }
 }

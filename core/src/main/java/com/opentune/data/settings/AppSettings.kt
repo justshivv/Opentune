@@ -1199,6 +1199,12 @@ data class SettingsState(
     val ui: InterfaceSettings = InterfaceSettings(),
     val library: LibrarySettings = LibrarySettings(),
     val lyrics: LyricsSettings = LyricsSettings(),
+    /**
+     * The order each list's songs were last sorted by, keyed by the page's own id (a
+     * playlist's id or browse id, Liked, or the device's files), so a list opens as it
+     * was left. Values are the order's name; a list with none opens in its first order.
+     */
+    val listOrders: Map<String, String> = emptyMap(),
     val recentSearches: List<String> = emptyList(),
     /** Searches made in Search's Add-ons tab, kept apart from the YouTube ones. */
     val recentAddonSearches: List<String> = emptyList(),
@@ -1418,6 +1424,12 @@ object AppSettings {
     }
 
     fun setAutoplay(enabled: Boolean) = updatePlayback { it.copy(autoplay = enabled) }
+
+    /** The order saved for the list under [key], or null until one is chosen. */
+    fun listOrder(key: String): String? = _state.value.listOrders[key]
+
+    /** Saves [order] as the order the list under [key] opens in, from now on. */
+    fun setListOrder(key: String, order: String) = update { s -> s.copy(listOrders = s.listOrders + (key to order)) }
 
     fun addRecentSearch(query: String) = update { s ->
         s.copy(recentSearches = (listOf(query) + s.recentSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT))
