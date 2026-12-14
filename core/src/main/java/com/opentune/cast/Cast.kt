@@ -185,6 +185,8 @@ object Cast {
             is MusicAssistant -> receiver.localAddress
             else -> null
         } ?: return@withContext null
+        // A Music Assistant speaker holds its whole queue at once, so its songs stay up for the cast.
+        fun publish(source: CastServer.Source, at: java.net.InetAddress) = CastServer.publish(source, at, inQueue = receiver is MusicAssistant)
         val dlna = receiver is Dlna
         val image = song.thumbnailUrl?.takeIf { it.startsWith("http") }
             ?.let { Subsonic.resolveCover(it) ?: it }
@@ -208,14 +210,14 @@ object Cast {
         if (LocalMusic.isLocal(id)) {
             val uri = trackUri(id)
             val type = context.contentResolver.getType(uri) ?: "audio/mpeg"
-            return@withContext media(CastServer.publish(CastServer.Source.Content(uri, type), host), type)
+            return@withContext media(publish(CastServer.Source.Content(uri, type), host), type)
         }
         if (Subsonic.isSubsonic(id)) {
             val url = Subsonic.streamUrl(id) ?: return@withContext null
             val type = runCatching {
                 Http.client.newCall(Request.Builder().url(url).head().build()).execute().use { it.header("Content-Type") }
             }.getOrNull()?.substringBefore(';')?.takeIf { it.startsWith("audio/") } ?: "audio/mpeg"
-            return@withContext media(CastServer.publish(CastServer.Source.Web(type) { url to emptyMap() }, host), type)
+            return@withContext media(publish(CastServer.Source.Web(type) { url to emptyMap() }, host), type)
         }
         // Music Assistant fetches a YouTube song itself, by its id, so the phone isn't in the way.
         if (receiver is MusicAssistant && com.opentune.data.isYouTubeId(id)) {
@@ -224,7 +226,7 @@ object Cast {
                 if (lookUpNow) Log.i(TAG, "${receiver.name} gets $id from Music Assistant's YouTube Music ($provider)")
                 // Should MA's YouTube Music fail to play it, the song comes through the phone instead,
                 // tagged; the stream is only looked up if it's fetched.
-                val backup = CastServer.publish(
+                val backup = publish(
                     CastServer.Source.Web("audio/mp4", Mp4Tags.Tags(song.title, song.artist, song.albumName)) { fresh ->
                         youtube(id, fresh).first.let { it to StreamResolver.mediaHeadersFor(it) }
                     },
@@ -244,7 +246,7 @@ object Cast {
             val type = typeOf(file.extension)
             if (type != null && !(dlna && type == "audio/webm")) {
                 if (receiver is MusicAssistant) Log.i(TAG, "${receiver.name} gets $id from the download ($type)")
-                return@withContext media(CastServer.publish(CastServer.Source.OnPhone(file, type), host), type)
+                return@withContext media(publish(CastServer.Source.OnPhone(file, type), host), type)
             }
         }
         // A YouTube song: AAC in MP4, which every device plays, through the phone. Not looked up
@@ -256,7 +258,7 @@ object Cast {
         // Music Assistant names a song played from an address by the stream's own tags, so they're written in.
         val tags = if (receiver is MusicAssistant && type == "audio/mp4") Mp4Tags.Tags(song.title, song.artist, song.albumName) else null
         if (receiver is MusicAssistant && lookUpNow) Log.i(TAG, "${receiver.name} gets $id streamed through the phone ($type, ${if (tags != null) "tagged" else "untagged"})")
-        media(CastServer.publish(CastServer.Source.Web(type, tags) { fresh -> youtube(id, fresh).first.let { it to StreamResolver.mediaHeadersFor(it) } }, host), type)
+        media(publish(CastServer.Source.Web(type, tags) { fresh -> youtube(id, fresh).first.let { it to StreamResolver.mediaHeadersFor(it) } }, host), type)
     }
 
     /** Looks up [item]'s stream ahead of time, when it's a YouTube song, so casting it starts at once. */

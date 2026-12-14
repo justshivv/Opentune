@@ -58,8 +58,12 @@ object CastServer {
     private var server: ServerSocket? = null
     private val pool = Executors.newCachedThreadPool()
     private val sources = ConcurrentHashMap<String, Source>()
-    /** What's in [sources], oldest first. */
+    /** A mirrored cast's songs (a Chromecast's, a DLNA renderer's) in [sources], oldest first; [KEPT] at most. */
     private val published = kotlin.collections.ArrayDeque<String>()
+    /** The songs of a Music Assistant speaker's queue in [sources], oldest first; [QUEUE_KEPT] at most. */
+    private val queued = kotlin.collections.ArrayDeque<String>()
+    /** The tagged streams holding their first bytes, oldest first; [PROBES_KEPT] at most. */
+    private val probed = kotlin.collections.ArrayDeque<Source.Web>()
     /** Requests being answered, so stopping can end them too. */
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
     private lateinit var app: Context
@@ -93,21 +97,30 @@ object CastServer {
         server = null
         sources.clear()
         synchronized(published) { published.clear() }
+        synchronized(queued) { queued.clear() }
+        synchronized(probed) { probed.clear() }
         // A device still fetching a song loses it: one the phone can't reach any more
         // would otherwise play on from here, alongside the phone, with nothing to stop it.
         clients.toList().forEach { runCatching { it.close() } }
         clients.clear()
     }
 
-    /** Puts [source] up and returns its address as seen from [host] (the phone's address on the device's network). */
-    fun publish(source: Source, host: InetAddress): String {
+    /**
+     * Puts [source] up and returns its address as seen from [host] (the phone's address on the
+     * device's network). A mirrored cast needs only the song playing and those either side of it
+     * up; a Music Assistant speaker holds a whole queue at once and may play any of it, so a song
+     * for one ([inQueue]) stays up until the cast ends ([stop]), up to [QUEUE_KEPT] of them.
+     */
+    fun publish(source: Source, host: InetAddress, inQueue: Boolean = false): String {
         val port = server?.localPort ?: error("not started")
         val token = UUID.randomUUID().toString().replace("-", "")
         sources[token] = source
-        // The oldest go first. A Music Assistant speaker holds a whole queue of songs at once, to play any of them.
-        synchronized(published) {
-            published += token
-            while (published.size > KEPT) sources.remove(published.removeFirst())
+        val list = if (inQueue) queued else published
+        val most = if (inQueue) QUEUE_KEPT else KEPT
+        // The oldest go first.
+        synchronized(list) {
+            list += token
+            while (list.size > most) sources.remove(list.removeFirst())
         }
         val ext = when (source.contentType) {
             "audio/mp4" -> "m4a"
@@ -215,11 +228,26 @@ object CastServer {
             }
         }.onFailure { Log.d(TAG, "couldn't tag a stream: ${it.message}") }.getOrNull()
         when {
-            made != null -> source.tagged = made
+            made != null -> source.tagged = made.also { hold(source) }
             untaggable || ++source.probeFailures >= PROBE_TRIES -> source.tagged = Source.NONE
         }
         made
     }
+
+    /**
+     * Counts [source] among the streams holding their first bytes: past [PROBES_KEPT], the oldest
+     * lets them go (keeping its header) and fetches them again if it's asked for.
+     */
+    private fun hold(source: Source.Web) = synchronized(probed) {
+        probed += source
+        while (probed.size > PROBES_KEPT) {
+            val old = probed.removeFirst()
+            (old.tagged as? Tagged)?.let { t -> old.tagged = Tagged(t.header, t.replaced, t.upstream, ByteArray(0)) }
+        }
+    }
+
+    /** How many tagged streams hold their first bytes now. */
+    internal fun probesHeld(): Int = synchronized(probed) { probed.count { (it.tagged as? Tagged)?.start?.isNotEmpty() == true } }
 
     private fun sendTagged(out: OutputStream, source: Source.Web, t: Tagged, range: String?, head: Boolean) {
         val span = Ranges.parse(range, t.length)
@@ -342,8 +370,15 @@ object CastServer {
         }
     }
 
-    /** How many songs are up at once: three hand-offs to a Music Assistant speaker, and some over. */
-    private const val KEPT = 160
+    /** How many of a mirrored cast's songs are up at once: the one playing, those either side, and some over. */
+    private const val KEPT = 8
+    /**
+     * How many of a Music Assistant speaker's songs are up at once. They stay for the cast, so
+     * this only bounds a very long one; each is a few hundred bytes until it's played.
+     */
+    private const val QUEUE_KEPT = 2_000
+    /** How many tagged streams hold the [PROBE_BYTES] read to tag them. */
+    private const val PROBES_KEPT = 8
     /** How much of a stream is read to find its header; YouTube's is a few kilobytes. */
     private const val PROBE_BYTES = 64 * 1024
     /** How many times a stream's start is read to tag it, when reading it fails, before it goes untagged. */

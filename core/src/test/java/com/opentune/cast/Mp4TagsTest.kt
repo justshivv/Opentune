@@ -106,6 +106,29 @@ class Mp4TagsTest {
         }
     }
 
+    /** Only the streams tagged last hold their first bytes in memory; an older one fetches them again, and serves the same. */
+    @Test fun onlyTheLatestTaggedStreamsHoldTheirStart() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        CastServer.start(context)
+        try {
+            val original = stream(mdatBytes = 100_000)
+            val file = File.createTempFile("ytaudio", ".m4a").apply { writeBytes(original); deleteOnExit() }
+            val loopback = InetAddress.getLoopbackAddress()
+            val upstream = CastServer.publish(CastServer.Source.OnPhone(file, "audio/mp4"), loopback, inQueue = true)
+            val urls = (1..10).map { CastServer.publish(CastServer.Source.Web("audio/mp4", tags) { upstream to emptyMap() }, loopback, inQueue = true) }
+            val tagged = Mp4Tags.tag(original, tags)!!
+            val expected = tagged.header + original.copyOfRange(tagged.replaced, original.size)
+            val http = OkHttpClient()
+            fun get(url: String) = http.newCall(Request.Builder().url(url).build()).execute().use { it.body!!.bytes() }
+            urls.forEach { assertArrayEquals(expected, get(it)) }
+            assertEquals(8, CastServer.probesHeld())
+            assertArrayEquals(expected, get(urls.first()))
+            assertEquals(8, CastServer.probesHeld())
+        } finally {
+            CastServer.stop()
+        }
+    }
+
     /** A stream whose start couldn't be read once (a dropped connection) is tagged the next time it's asked for. */
     @Test fun aStreamThatFailedToOpenIsTaggedNextTime() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()

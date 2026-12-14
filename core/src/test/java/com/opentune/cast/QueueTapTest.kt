@@ -494,21 +494,21 @@ class QueueTapTest {
         assertEquals(1, ma.sent("player_queues/play"))
     }
 
-    /** Songs that come through the phone can all be fetched from it, not just a few. */
+    /** Songs that come through the phone can all be fetched from it, not just a few, however many hand-offs there are. */
     @Test fun everySongSentCanBeFetched() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         CastServer.start(context)
         try {
             val song = File.createTempFile("song", ".m4a").apply { writeBytes(ByteArray(100)) }
-            fun publish() = CastServer.publish(CastServer.Source.OnPhone(song, "audio/mp4"), InetAddress.getByName("127.0.0.1"))
+            fun publish(inQueue: Boolean = true) = CastServer.publish(CastServer.Source.OnPhone(song, "audio/mp4"), InetAddress.getByName("127.0.0.1"), inQueue)
             fun fetch(url: String) = (URL(url).openConnection() as HttpURLConnection).responseCode
             val urls = (1..MusicAssistantPlayer.HAND_OFF_MAX).map { publish() }
             assertEquals(urls.size, urls.count { fetch(it) == 200 })
-            // Not kept for good: the oldest go, and the newest stay.
-            val later = (1..200).map { publish() }
-            assertEquals(404, fetch(urls.first()))
-            assertEquals(404, fetch(later.first()))
-            assertEquals(50, later.takeLast(50).count { fetch(it) == 200 })
+            // Several hand-offs later, and a mirrored cast's songs coming and going: the first are still there.
+            val later = (1..3 * MusicAssistantPlayer.HAND_OFF_MAX).map { publish() }
+            repeat(20) { publish(inQueue = false) }
+            assertEquals(200, fetch(urls.first()))
+            assertEquals(later.size, later.count { fetch(it) == 200 })
             song.delete()
         } finally {
             CastServer.stop()

@@ -176,6 +176,25 @@ class CastTest {
         }
     }
 
+    /** A mirrored cast keeps only its last few songs up; a Music Assistant speaker's queue stays up, all of it. */
+    @Test fun aSpeakersQueueStaysUpAndAMirroredCastKeepsAFew() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        CastServer.start(context)
+        try {
+            val file = File.createTempFile("song", ".m4a").apply { writeBytes(ByteArray(10)); deleteOnExit() }
+            val loopback = InetAddress.getLoopbackAddress()
+            val http = OkHttpClient()
+            fun code(url: String) = http.newCall(Request.Builder().url(url).head().build()).execute().use { it.code }
+            val queue = (1..200).map { CastServer.publish(CastServer.Source.OnPhone(file, "audio/mp4"), loopback, inQueue = true) }
+            val mirrored = (1..20).map { CastServer.publish(CastServer.Source.OnPhone(file, "audio/mp4"), loopback) }
+            assertEquals(listOf(200), queue.map(::code).distinct())
+            assertEquals(listOf(404), mirrored.take(12).map(::code).distinct())
+            assertEquals(listOf(200), mirrored.takeLast(8).map(::code).distinct())
+        } finally {
+            CastServer.stop()
+        }
+    }
+
     /** A pretend renderer: answers SOAP calls and records which ones came. */
     @Test fun drivesARenderer() {
         val calls = Collections.synchronizedList(mutableListOf<String>())
