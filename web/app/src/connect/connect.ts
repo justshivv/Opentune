@@ -759,7 +759,8 @@ export function joinGroup(text: string, bring = true): boolean {
 /** A new secret: every other device falls out until it's added again. */
 export async function disconnectAll(): Promise<void> {
   const fresh = await ConnectGroup.generate();
-  update({ secret: fresh.encoded });
+  // No former group is kept either: it would tell anyone still there (or anyone with its secret) the new one.
+  update({ secret: fresh.encoded, former: [] });
   restart();
   await syncAccount(true);
 }
