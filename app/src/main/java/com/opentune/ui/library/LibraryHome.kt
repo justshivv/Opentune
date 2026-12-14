@@ -2529,12 +2529,18 @@ private fun DuplicatesSheet(groups: List<com.opentune.data.library.Duplicates.Gr
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Text("${first.title}  ×${group.songs.size}", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     group.songs.forEach { song ->
-                        Text(
-                            listOfNotNull(song.artist, song.albumName, song.durationText).joinToString(" · "),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                listOfNotNull(song.artist, song.albumName, song.durationText).joinToString(" · "),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { LibraryStore.setLiked(song.toSong(), false) }) {
+                                Text("Remove", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
                 }
             }
