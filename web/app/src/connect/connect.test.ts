@@ -3,7 +3,7 @@ import { toHex } from '@/together/crypto';
 import type { NostrEvent } from '@/together/nostr';
 import type { TransportFactory } from '@/together/session';
 import { ConnectGroup, fromBase64Url, hkdf } from './group';
-import { decode, encode, fit, MAX_QUEUE, MAX_SEALED, type ConnectMsg, type CTrack } from './messages';
+import { decode, encode, fit, MAX_QUEUE, MAX_SEALED, queueId, type ConnectMsg, type CTrack } from './messages';
 import { ConnectSession, meant, positionAt, route, type ConnectPlayer, type ConnectView, type Snapshot, type Timings } from './session';
 import vectors from './vectors.json';
 
@@ -745,6 +745,19 @@ describe('the state, kept light', () => {
     stop();
   });
 
+  it('gives a device restarted without a goodbye the queue at once', async () => {
+    const { devs: [a, b], chaos, restart, stop } = await chaotic({ id: 'a', name: 'Phone' }, { id: 'b', name: 'Chrome' });
+    a!.s.queue = [track('y'), track('z')];
+    play(a!, track('x'));
+    await eventually('b sees the queue', () => b!.view!.devices[0]?.state?.queue?.length === 2);
+    // b's tab crashes: no goodbye, so a still knows it and sends no state whole.
+    chaos.rule = (m) => (m.type === 'leave' && m.from === 'b' ? [] : [0]);
+    const again = restart(b!);
+    await eventually('the new b shows the queue', () => again.view?.devices[0]?.state?.queue?.map((t) => t.id).join() === [track('y').id, track('z').id].join(), 1_500);
+    again.session.stop();
+    stop();
+  });
+
   it('says nothing every few seconds while alone', async () => {
     const group = await ConnectGroup.generate();
     const sent: ConnectMsg[] = [];
@@ -836,5 +849,14 @@ describe('where a state goes, as ConnectSession.route', () => {
     expect(sent.length).toBeGreaterThanOrEqual(2);
     expect(sent.length).toBeLessThanOrEqual(4);
     a.stop(); b.stop();
+  });
+});
+
+describe('queueId', () => {
+  it('is the same as the app works out', () => {
+    // core/.../ConnectMessagesTest.kt checks the same values.
+    const t = (c: string): CTrack => ({ id: c.repeat(11), title: c.toUpperCase(), artist: 'X' }) as CTrack;
+    expect(queueId([t('a'), t('b')])).toBe('36bbfb2a');
+    expect(queueId([])).toBe('811c9dc5');
   });
 });

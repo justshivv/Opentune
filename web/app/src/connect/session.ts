@@ -2,7 +2,7 @@ import { newPrivateKey, publicKeyOf } from '@/together/crypto';
 import { RelayPool, signedEvent, type NostrEvent } from '@/together/nostr';
 import { RELAYS, type Transport, type TransportFactory } from '@/together/session';
 import type { ConnectGroup } from './group';
-import { decode, fit, MAX_QUEUE, type Ack, type Command, type ConnectMsg, type CTrack, type SettingsMsg, type StateMsg } from './messages';
+import { decode, fit, MAX_QUEUE, queueId, type Ack, type Command, type ConnectMsg, type CTrack, type SettingsMsg, type StateMsg } from './messages';
 
 export const KIND = 21421;
 export const NOT_ANSWERING = "{0} isn't answering";
@@ -120,6 +120,8 @@ const GUESS_MS = 1_500;
 const PLACE_MS = 3_000;
 /** How far off a pressed place a report can be and still be after it. */
 const PLACE_SLACK_MS = 2_000;
+/** How often a device may be asked for its queue whole. */
+const ASK_FULL_MS = 5_000;
 /** A message's trip is never counted longer than this: one held up longer is late, not news. */
 const MAX_TRANSIT_MS = 5_000;
 const MAX_RTT_MS = 20_000;
@@ -258,6 +260,13 @@ export class ConnectSession {
   private readonly hearsOf = new Map<string, string[]>();
   /** The relays this browser last said it hears on. */
   private hearsSaid = '';
+  /**
+   * Each device's Up Next as it last said it whole: what a state leaving it out means. Kept apart
+   * from what's on screen, which a guess (an entry taken out here) may have changed.
+   */
+  private readonly reported = new Map<string, CTrack[]>();
+  /** When each device was last asked for its queue whole. */
+  private readonly askedFull = new Map<string, number>();
   private ticker: ReturnType<typeof setInterval> | null = null;
   private sending: Promise<void> = Promise.resolve();
   private reading: Promise<void> = Promise.resolve();
@@ -679,6 +688,7 @@ export class ConnectSession {
         this.devices.delete(msg.from);
         this.lite.delete(msg.from);
         this.hearsOf.delete(msg.from);
+        this.reported.delete(msg.from);
         this.offsets.delete(msg.from);
         this.pinged.delete(msg.from);
         this.refresh();
@@ -735,7 +745,10 @@ export class ConnectSession {
       }
       case 'ping':
         this.touch(msg.from, now);
-        if (msg.to === this.myId) this.send({ type: 'pong', from: this.myId, seq: ++this.seq, at: now, to: msg.from, c: msg.c, h: now });
+        if (msg.to === this.myId) {
+          this.send({ type: 'pong', from: this.myId, seq: ++this.seq, at: now, to: msg.from, c: msg.c, h: now });
+          if (msg.full) this.sayState(true);
+        }
         return;
       case 'pong':
         this.touch(msg.from, now);
@@ -748,8 +761,19 @@ export class ConnectSession {
 
   private onState(heard: StateMsg, known: Device | undefined, now: number): void {
     if (!this.newer(this.lastState, heard)) return this.touch(heard.from, now);
-    // A queue left out is the one it sent last.
-    const msg: StateMsg = heard.kept ? { ...heard, queue: known?.state?.queue ?? [], kept: undefined } : heard;
+    // A queue left out is the one it last said whole, if that's the one it means; if not (this device
+    // restarted, or dropped that one a while), what's on screen stays and it's asked for.
+    const last = this.reported.get(heard.from);
+    let msg: StateMsg;
+    if (!heard.kept) {
+      msg = heard;
+      this.reported.set(heard.from, heard.queue ?? []);
+    } else if (last && (heard.qid === undefined || heard.qid === queueId(last))) {
+      msg = { ...heard, queue: last, kept: undefined, qid: undefined };
+    } else {
+      this.askFull(heard.from, now);
+      msg = { ...heard, queue: known?.state?.queue ?? [], kept: undefined, qid: undefined };
+    }
     let st = msg;
     // Something pressed here a moment ago: a report from before it landed doesn't undo it on screen.
     const g0 = this.guesses.get(msg.from);
@@ -766,7 +790,8 @@ export class ConnectSession {
       const confirmed =
         (g.shuffle === undefined || !!msg.shuffle === g.shuffle) && (g.smart === undefined || !!msg.smart === g.smart) &&
         (g.repeat === undefined || (msg.repeat ?? 'off') === g.repeat) && (g.autoplay === undefined || msg.autoplay === g.autoplay) &&
-        (g.queue === undefined || (msg.queue ?? []).map((t) => t.id).join() === g.queue.map((t) => t.id).join());
+        (g.queue === undefined ||
+          (heard.kept ? heard.qid === queueId(g.queue) : (msg.queue ?? []).map((t) => t.id).join() === g.queue.map((t) => t.id).join()));
       if (confirmed) this.guesses.delete(msg.from);
       else {
         st = {
@@ -804,6 +829,15 @@ export class ConnectSession {
     if (!wants(here) || !has(here)) return;
     this.player.pause();
     setTimeout(() => this.localChanged(), 50);
+  }
+
+  /** Asks [id] for its state with the queue whole, at most every few seconds. */
+  private askFull(id: string, now: number): void {
+    if (now - (this.askedFull.get(id) ?? -Infinity) < ASK_FULL_MS) return;
+    this.askedFull.set(id, now);
+    const before = this.pinged.get(id);
+    this.pinged.set(id, { at: now, unanswered: (before?.unanswered ?? 0) + 1 });
+    this.send({ type: 'ping', from: this.myId, seq: ++this.seq, at: now, to: id, c: now, full: true });
   }
 
   private ping(id: string, now: number): void {
@@ -888,6 +922,7 @@ export class ConnectSession {
       this.devices.delete(id);
       this.lite.delete(id);
       this.hearsOf.delete(id);
+      this.reported.delete(id);
       this.offsets.delete(id);
       this.pinged.delete(id);
       gone = true;
@@ -948,7 +983,7 @@ export class ConnectSession {
     this.send({
       type: 'state', from: this.myId, seq: ++this.seq, at: now,
       track: s.track, private: s.private, playing: s.playing, pos: Math.round(s.pos), queue: kept ? [] : queue,
-      ...(kept ? { kept: true } : {}),
+      ...(kept ? { kept: true, qid: queueId(queue) } : {}),
       volume: s.volume, shuffle: s.shuffle, repeat: s.repeat,
       ...(s.smart ? { smart: true } : {}),
       ...(s.canSmart ? { canSmart: true } : {}),

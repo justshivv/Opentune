@@ -45,6 +45,9 @@ export type ConnectMsg =
       wants?: boolean | null;
       // The queue is left out: it's the one this device sent last. Only to devices that said they take it ([lite]).
       kept?: boolean;
+      // With [kept]: which queue was left out (queueId of it). A device whose last whole queue from
+      // this one doesn't match (it restarted, or dropped this one a while) asks for it whole.
+      qid?: string;
     })
   // [mode], for repeat: "off", "all" or "one"; for shuffle, "smart" for smart shuffle.
   // [index], for move: the place in Up Next the entry at [pos] goes to.
@@ -56,7 +59,8 @@ export type ConnectMsg =
   // [settings] is the phone's SettingsState as it saves it; it's read field by field (sharedSettings.ts).
   | (Base & { type: 'settings'; to: string; id: string; name?: string; settings: object })
   | (Base & { type: 'leave'; next?: string })
-  | (Base & { type: 'ping'; to: string; c: number })
+  // [full]: also asks [to] for its state with the queue whole (see the state's qid); older devices ignore it.
+  | (Base & { type: 'ping'; to: string; c: number; full?: boolean })
   | (Base & { type: 'pong'; to: string; c: number; h: number });
 
 export type StateMsg = Extract<ConnectMsg, { type: 'state' }>;
@@ -104,4 +108,14 @@ export async function fit(msg: ConnectMsg, group: ConnectGroup, limit = MAX_SEAL
     sealed = await group.seal(encode(m));
   }
   return sealed;
+}
+
+/** A short id of [queue] (FNV-1a over its ids), for the state's qid; the app works it out the same way. */
+export function queueId(queue: readonly CTrack[]): string {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(queue.map((t) => t.id).join('\n'))) {
+    h ^= b;
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
 }
