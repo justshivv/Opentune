@@ -459,7 +459,7 @@ object Downloads {
             if (entry.exportUri != null) continue
             val file = entry.path?.let(::File)?.takeIf { it.exists() } ?: continue
             if (!DownloadExport.compatible(file)) { skipped++; continue }
-            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), entry.loudnessDb) ?: continue
+            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), entry.loudnessDb?.unaryMinus()) ?: continue
             put(entry.song.videoId) { (it ?: entry).copy(exportUri = uri.toString()) }
             copied++
         }
@@ -710,10 +710,17 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
             }
             val art = runCatching { fetchArt(entry.song.thumbnailUrl.artworkAt(PLAYER_ART_PX), File(dir, "$id.jpg")) }.getOrNull()
+            // An external master's own loudness, measured on the file: the
+            // gain YouTube's figure cannot give for it. Feeds playback
+            // normalization and the exported ReplayGain tag alike.
+            val measuredGain = if (addon != null) {
+                com.opentune.playback.SpectralDecoder.loudness(target)
+                    ?.let { it.integratedLufs - com.opentune.playback.LoudnessCheck.REFERENCE_LUFS }
+            } else null
             publish {
                 it.copy(
                     state = DownloadState.DONE, progress = 1f, path = target.path, artPath = art?.path,
-                    bytes = target.length(), loudnessDb = if (addon == null && !fromSaavn) StreamResolver.loudnessDbFor(id) else null,
+                    bytes = target.length(), loudnessDb = measuredGain ?: if (addon == null && !fromSaavn) StreamResolver.loudnessDbFor(id) else null,
                     source = addon?.provider ?: if (fromSaavn) "JioSaavn · 320 kbps" else null, bits = addon?.bits, sampleRate = addon?.sampleRate,
                     codec = addon?.codec,
                 )
@@ -726,7 +733,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             // A copy in the Music folder for other apps, when asked for and the format allows.
             if (exporting && DownloadExport.compatible(target)) {
-                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id), Downloads.loudnessFor(id))?.let { uri ->
+                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id), Downloads.loudnessFor(id)?.unaryMinus())?.let { uri ->
                     runCatching { publish { it.copy(exportUri = uri.toString()) } }
                 }
             }

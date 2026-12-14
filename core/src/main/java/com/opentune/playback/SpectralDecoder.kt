@@ -9,17 +9,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Feeds [SpectralCheck] real audio: decodes up to twenty seconds from the
- * middle of a downloaded file to mono PCM, off the main thread. The middle,
- * because intros and outros are quiet and would read as a false cliff.
+ * Feeds the analyzers real audio: decodes a stretch from the middle of a
+ * downloaded file to PCM, off the main thread. The middle, because intros
+ * and outros are quiet and would read as a false cliff or a false hush.
  */
 object SpectralDecoder {
 
+    private class Pcm(val samples: FloatArray, val channels: Int, val sampleRate: Int)
+
     suspend fun check(file: File): SpectralCheck.Report? = withContext(Dispatchers.Default) {
-        runCatching { decode(file) }.getOrNull()
+        runCatching {
+            decodePcm(file, stereo = false, seconds = 20)?.let {
+                SpectralCheck.analyze(it.samples, it.sampleRate)
+            }
+        }.getOrNull()
     }
 
-    private fun decode(file: File): SpectralCheck.Report? {
+    /**
+     * The track's own loudness gain, measured on the downloaded file: the
+     * figure YouTube's number cannot give for an external master. Sixty
+     * seconds from the middle, stereo as recorded.
+     */
+    suspend fun loudness(file: File): LoudnessCheck.Report? = withContext(Dispatchers.Default) {
+        runCatching {
+            decodePcm(file, stereo = true, seconds = 60)?.let {
+                LoudnessCheck.analyze(it.samples, it.channels, it.sampleRate)
+            }
+        }.getOrNull()
+    }
+
+    private fun decodePcm(file: File, stereo: Boolean, seconds: Int): Pcm? {
         val extractor = MediaExtractor()
         extractor.setDataSource(file.path)
         var track = -1
@@ -42,10 +61,12 @@ object SpectralDecoder {
         val info = MediaCodec.BufferInfo()
         val samples = ArrayList<Float>(1 shl 20)
         var sampleRate = 0
+        var outChannels = 1
         var inputDone = false
         var outputDone = false
+        fun cap() = seconds * sampleRate * outChannels
         try {
-            while (!outputDone && samples.size < 20 * 48_000) {
+            while (!outputDone && (sampleRate == 0 || samples.size < cap())) {
                 if (!inputDone) {
                     val index = codec.dequeueInputBuffer(10_000)
                     if (index >= 0) {
@@ -66,30 +87,31 @@ object SpectralDecoder {
                         val outFormat = codec.outputFormat
                         sampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         val channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                        outChannels = if (stereo) channels else 1
                         val buffer = codec.getOutputBuffer(outIndex)!!
                         buffer.order(ByteOrder.LITTLE_ENDIAN)
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
                         val encoding = if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
                             outFormat.getInteger(MediaFormat.KEY_PCM_ENCODING) else android.media.AudioFormat.ENCODING_PCM_16BIT
-                        if (encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) {
+                        val read: (Int) -> Float = if (encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) {
                             val floats = buffer.asFloatBuffer()
-                            var i = 0
-                            while (i + channels <= floats.remaining() && samples.size < 20 * sampleRate) {
-                                var sum = 0f
-                                for (ch in 0 until channels) sum += floats.get(i + ch)
-                                samples += sum / channels
-                                i += channels
-                            }
+                            ({ index -> floats.get(index) })
                         } else {
                             val shorts = buffer.asShortBuffer()
-                            var i = 0
-                            while (i + channels <= shorts.remaining() && samples.size < 20 * sampleRate) {
+                            ({ index -> shorts.get(index) / 32768f })
+                        }
+                        val total = info.size / if (encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
+                        var i = 0
+                        while (i + channels <= total && samples.size < cap()) {
+                            if (stereo) {
+                                for (ch in 0 until channels) samples += read(i + ch)
+                            } else {
                                 var sum = 0f
-                                for (ch in 0 until channels) sum += shorts.get(i + ch) / 32768f
+                                for (ch in 0 until channels) sum += read(i + ch)
                                 samples += sum / channels
-                                i += channels
                             }
+                            i += channels
                         }
                         codec.releaseOutputBuffer(outIndex, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
@@ -105,12 +127,8 @@ object SpectralDecoder {
             extractor.release()
         }
         if (sampleRate <= 0 || samples.isEmpty()) return null
-        return SpectralCheck.analyze(samples.toFloatArray(), sampleRate)
-    }
-
-    private fun ArrayList<Float>.toFloatArray(): FloatArray {
-        val out = FloatArray(size)
-        forEachIndexed { index, value -> out[index] = value }
-        return out
+        val out = FloatArray(samples.size)
+        samples.forEachIndexed { index, value -> out[index] = value }
+        return Pcm(out, outChannels, sampleRate)
     }
 }

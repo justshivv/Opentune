@@ -876,7 +876,7 @@ class PlaybackService : MediaLibraryService() {
             var before: com.opentune.playback.nativeout.UsbDirect.Status? = null
             com.opentune.playback.nativeout.UsbDirect.status.collect { now ->
                 val waited = before is com.opentune.playback.nativeout.UsbDirect.Status.NeedsPermission ||
-                    before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac
+                        before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac
                 before = now
                 if (waited && now is com.opentune.playback.nativeout.UsbDirect.Status.Ready &&
                     com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) {
@@ -2045,7 +2045,7 @@ class PlaybackService : MediaLibraryService() {
             delay(STEER_AFTER_MS)
             val ids = tail.map { it.videoId }
             fun unchanged() = player.mediaItemCount == from + ids.size && player.currentMediaItemIndex + 2 == from &&
-                (from until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId } == ids
+                    (from until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId } == ids
             val session = com.opentune.data.reco.ListeningSession.snapshot()
             val ahead = tail.filter { it.queueTier == QueueTier.AUTOPLAY && !it.smartShuffle }
             val now = SystemClock.elapsedRealtime()
@@ -2187,9 +2187,12 @@ class PlaybackService : MediaLibraryService() {
         val pb = AppSettings.playback.value
         if (!pb.loudnessNormalization || BitPerfectUsb.active) return null
         val lossless = item.localConfiguration?.uri?.let(::selectedUri)?.let(::externalStreamKeyOf) != null
-        if (lossless) return null
         val id = item.mediaId
-        val db = StreamResolver.loudnessDbFor(id) ?: Downloads.loudnessFor(id) ?: return null
+        // YouTube's gain belongs to its own master; a lossless file uses
+        // the gain measured on the download itself, when there is one.
+        val db = if (lossless) Downloads.loudnessFor(id)
+        else StreamResolver.loudnessDbFor(id) ?: Downloads.loudnessFor(id)
+        db ?: return null
         val speakerHold = !pb.normalizeOnSpeaker && onPhoneSpeaker()
         return (loudnessGainDb(db, pb.volumeLevel, speakerHold) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
     }
@@ -2203,8 +2206,12 @@ class PlaybackService : MediaLibraryService() {
         val rawUri = player.currentMediaItem?.localConfiguration?.uri
         val pendingSelection = rawUri?.let(::startupToken)?.let { startupSelections[it]?.selected == null } == true
         val lossless = rawUri?.let(::selectedUri)?.let(::externalStreamKeyOf) != null
-        // YouTube's gain belongs to its own master, not the external FLAC.
-        val db = if (lossless) null else id?.let { StreamResolver.loudnessDbFor(it) ?: Downloads.loudnessFor(it) }
+        // YouTube's gain belongs to its own master, not the external FLAC;
+        // the measured download gain is the FLAC's own.
+        val db = id?.let {
+            if (lossless) Downloads.loudnessFor(it)
+            else StreamResolver.loudnessDbFor(it) ?: Downloads.loudnessFor(it)
+        }
         // A track playing from the cache never resolved, so its figure may not
         // be known yet. Look it up once, a moment in, then apply it.
         loudnessRetry?.cancel()
