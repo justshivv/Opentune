@@ -94,6 +94,9 @@ object DiscordRpc {
     private val _card = MutableStateFlow(DiscordCard.DEFAULT)
     /** How the listener's card reads; the app's mark is never part of the choice. */
     val card: StateFlow<DiscordCard> = _card.asStateFlow()
+    private val _now = MutableStateFlow<NowPlaying?>(null)
+    /** The song on the card right now, for the design page's live example. */
+    val now: StateFlow<NowPlaying?> = _now.asStateFlow()
 
     fun setCard(card: DiscordCard) {
         _card.value = card
@@ -207,6 +210,7 @@ object DiscordRpc {
     /** The song playing now, or null when nothing is; the card follows it. */
     fun update(now: NowPlaying?) {
         last = now
+        _now.value = now
         val account = _account.value ?: return
         if (!_enabled.value) return
         pending?.cancel()
@@ -261,7 +265,7 @@ object DiscordRpc {
     }
 
     /** "Paused · 3:39 / 8:27": where a paused song stands, and its length when known. */
-    internal fun pausedState(now: NowPlaying, word: String = "Paused"): String {
+    fun pausedState(now: NowPlaying, word: String = "Paused"): String {
         val at = com.opentune.data.connect.lengthText(now.positionMs.coerceAtLeast(0))
         val label = word.ifBlank { "Paused" }
         return if (now.durationMs > 0) "$label · $at / ${com.opentune.data.connect.lengthText(now.durationMs)}" else "$label · $at"
@@ -296,12 +300,13 @@ object DiscordRpc {
             // first, the same order the card's head shows.
             .put("status_display_type", 0)
             .put("assets", JSONObject().apply {
-                if (image != null) {
-                    put("large_image", image)
-                    // The app's mark on the cover's bottom corner, where Discord badges a card.
-                    put("small_image", externalAsset(token, LOGO_URL) ?: LOGO_URL)
-                    put("small_text", APP_NAME)
-                }
+                // The app's mark is never a choice: it badges the cover's
+                // corner on every card, and a song with no cover of its own
+                // wears the mark as its cover rather than going bare.
+                val logo = externalAsset(token, LOGO_URL) ?: LOGO_URL
+                put("large_image", image ?: logo)
+                put("small_image", logo)
+                put("small_text", APP_NAME)
                 if (now.playing && card.showAlbum) now.album?.takeIf { it.isNotBlank() }?.let { put("large_text", fit(it, TEXT_MAX)) }
             })
         // The timestamps are the card's clock: Discord runs the bar and the

@@ -158,7 +158,8 @@ class PlaybackService : MediaLibraryService() {
 
     /** Shortly after the player settles (a skip fires several events at once), the card is brought up to date. */
     private fun tellDiscord(p: Player) {
-        if (com.opentune.data.discord.DiscordRpc.account.value == null) return
+        // Always recorded, account or not: the card design page's live
+        // example reads the same state, paused from the first moment.
         discordJob?.cancel()
         discordJob = scope.launch {
             delay(DISCORD_SETTLE_MS)
@@ -636,11 +637,12 @@ class PlaybackService : MediaLibraryService() {
             override fun onEvents(p: Player, events: Player.Events) {
                 if (events.containsAny(
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
-                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_TIMELINE_CHANGED,
                     )
                 ) tellDiscord(p)
             }
         })
+        tellDiscord(player)
         // While a song plays, the card is re-anchored on a slow beat: Discord
         // runs its bar from the last timestamps it was given, and over a long
         // song those would otherwise drift from the player's own place.

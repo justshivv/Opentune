@@ -29,10 +29,10 @@ internal val FOLDED_GROUPS = mapOf(
 /** Subsections drawn as a card with no heading over it: the page's title already says what it is. */
 /** Folded groups whose last rows stay visible under the fold: Discord under Spotify's settings. */
 internal val FOLDED_TAIL = mapOf(
-    "Spotify & Discord" to 1,
+    "Spotify & Discord" to 3,
 )
 
-internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates")
+internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates", "Discord card")
 
 /** Subsections whose settings sit side by side in one row instead of stacked: the two developers. */
 internal val SIDE_BY_SIDE_GROUPS = setOf("Developers")
@@ -55,11 +55,16 @@ internal val GROUP_NOTES = mapOf(
  * (SettingsLayoutTest checks it).
  */
 internal val SETTINGS_CATEGORIES = listOf(
+    // Reached from the Discord row, not from the main list.
+    SettingsCategory(
+        "discordcard", "Discord card", "Design how your listening card reads", AppIcons.Animation,
+        listOf("Discord card" to listOf("Card preview", "Design your card")),
+    ),
     SettingsCategory(
         "account", "Account & integrations", "YouTube Music, Spotify, Telegram, scrobbling, Discord and your other devices", AppIcons.Person,
         listOf(
             "YouTube Music" to listOf("YouTube Music account", "Listen as", "Add another account", "Sign out"),
-            "Spotify & Discord" to listOf("Spotify account", "Spotify Canvas", "Behind the title and controls", "Canvas takes the screen", "Canvas lyrics line stays", "Save likes to Spotify", "Spotify mixes on Home", "Show on Discord"),
+            "Spotify & Discord" to listOf("Spotify account", "Spotify Canvas", "Behind the title and controls", "Canvas takes the screen", "Canvas lyrics line stays", "Save likes to Spotify", "Spotify mixes on Home", "Show on Discord", "Show listening card", "Discord card"),
             "More services" to listOf("Last.fm scrobbling", "ListenBrainz", "Music server", "Music Assistant", "Telegram"),
             "Import data" to listOf("Amazon Music"),
             "Other devices" to listOf("Your devices", "Link a device"),
