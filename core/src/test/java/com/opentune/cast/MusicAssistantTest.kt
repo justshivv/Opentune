@@ -16,11 +16,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -55,6 +58,15 @@ class MusicAssistantTest {
         /** How long the commands it gives a time for take to answer. */
         var slow: ((String) -> Long)? = null
         override val events: SharedFlow<MaEvent> = flow
+        private val linkFlow = MutableStateFlow(MaLink(MaLink.State.OPEN, 1))
+        override val link: StateFlow<MaLink> = linkFlow
+
+        /** The connection drops; [reconnect] brings it back. */
+        fun drop() = linkFlow.update { it.copy(state = MaLink.State.LOST) }
+        fun reconnect() = linkFlow.update { MaLink(MaLink.State.OPEN, it.count + 1) }
+        /** Turned away on reconnecting. */
+        fun turnAway() = linkFlow.update { it.copy(state = MaLink.State.REFUSED) }
+
         override suspend fun call(command: String, args: JSONObject): Any? {
             val line = "$command ${args.toString().replace("\\/", "/")}"
             calls += line
@@ -305,7 +317,7 @@ class MusicAssistantTest {
     /** The token turned down on reconnecting, or a command turned down for it: the speaker can't be used, and the cast ends. */
     @Test fun aSpeakerThatCantBeUsedAnyMoreIsGone() {
         val refused = kitchen(FakeMa())
-        refused.onEvent(MaEvent(MaClient.REFUSED, null, null))
+        refused.onLink(MaLink(MaLink.State.REFUSED))
         assertEquals(RemoteState.GONE, refused.status.value.state)
         val ma = FakeMa()
         val kitchen = kitchen(ma)
@@ -318,12 +330,12 @@ class MusicAssistantTest {
     @Test fun aServerOutOfReachEndsTheCast() {
         val ma = FakeMa(queues = playing())
         val kitchen = kitchen(ma).also { it.unreachableMs = 300 }
-        ma.flow.tryEmit(MaEvent(MaClient.DISCONNECTED, null, null))
+        ma.drop()
         Thread.sleep(100)
-        ma.flow.tryEmit(MaEvent(MaClient.CONNECTED, null, null))
+        ma.reconnect()
         Thread.sleep(600)
         assertEquals(RemoteState.PLAYING, kitchen.status.value.state)
-        ma.flow.tryEmit(MaEvent(MaClient.DISCONNECTED, null, null))
+        ma.drop()
         waitUntil { kitchen.status.value.state == RemoteState.GONE }
         assertEquals(RemoteState.GONE, kitchen.status.value.state)
         // Nothing to stop on a server that can't be reached.
@@ -343,7 +355,7 @@ class MusicAssistantTest {
         assertEquals(RemoteState.PLAYING, kitchen.status.value.state)
         assertEquals(0.35f, kitchen.status.value.volume!!, 0.001f)
         // Read again on every reconnect: still read past, and events after it still followed.
-        ma.flow.tryEmit(MaEvent(MaClient.CONNECTED, null, null))
+        ma.reconnect()
         ma.replay("""{"event":"queue_updated","object_id":"media_player.kitchen","data":"not an object"}""")
         ma.replay("""{"event":"player_removed","object_id":"media_player.kitchen"}""")
         waitUntil { kitchen.status.value.state == RemoteState.GONE }
@@ -793,13 +805,13 @@ class MusicAssistantTest {
 
     /** The speaker switched off, taken out of Music Assistant, or its token refused: the cast ends, and the phone has the queue again. */
     @Test fun aSpeakerThatGoesAwayGivesTheQueueBack() {
-        val ways = mapOf(
-            "switched off" to """{"event":"player_updated","object_id":"media_player.kitchen","data":{"player_id":"media_player.kitchen","available":false}}""",
-            "taken out" to """{"event":"player_removed","object_id":"media_player.kitchen"}""",
-            "refused" to """{"event":"${MaClient.REFUSED}"}""",
-            "out of reach" to """{"event":"${MaClient.DISCONNECTED}"}""",
+        val ways = mapOf<String, (FakeMa) -> Unit>(
+            "switched off" to { it.replay("""{"event":"player_updated","object_id":"media_player.kitchen","data":{"player_id":"media_player.kitchen","available":false}}""") },
+            "taken out" to { it.replay("""{"event":"player_removed","object_id":"media_player.kitchen"}""") },
+            "refused" to { it.turnAway() },
+            "out of reach" to { it.drop() },
         )
-        ways.forEach { (way, event) ->
+        ways.forEach { (way, goAway) ->
             withService { session ->
                 val phone = session.player
                 val ma = FakeMa(queues = paused(), items = ITEMS_WITHOUT_ART)
@@ -808,7 +820,7 @@ class MusicAssistantTest {
                 // Moved on while the speaker had it: the phone goes to the same song and place.
                 session.player.seekTo(2, 30_000)
                 assertEquals(way, 2, session.player.currentMediaItemIndex)
-                ma.replay(event)
+                goAway(ma)
                 waitUntil { session.player === phone }
                 assertNull(way, Cast.session.value)
                 assertTrue(way, session.player === phone)
@@ -942,6 +954,8 @@ class MusicAssistantTest {
         val tokens: MutableList<String> = CopyOnWriteArrayList()
         /** The id it gives when a connection opens: another server at the same address gives another. */
         @Volatile var serverId = "srv1"
+        /** How many events it sends once signed in, all at once. */
+        @Volatile var burst = 0
         val port get() = server.localPort
         val url get() = "ws://127.0.0.1:$port/ws"
 
@@ -999,6 +1013,7 @@ class MusicAssistantTest {
                 when (command) {
                     "auth" -> if (json.getJSONObject("args").optString("token") == goodToken) {
                         send("""{"message_id":"$id","result":{"authenticated":true,"user":{"username":"owner"}}}""")
+                        repeat(burst) { send("""{"event":"queue_time_updated","object_id":"media_player.kitchen","data":$it}""") }
                     } else {
                         send("""{"message_id":"$id","error_code":23,"details":"Invalid or expired token"}""")
                     }
@@ -1068,6 +1083,33 @@ class MusicAssistantTest {
                 assertEquals("Invalid or expired token", client.problem.value)
             } finally {
                 client.release()
+            }
+        }
+    }
+
+    /**
+     * More events than the buffer holds, with nothing reading them: the connection dropping, and
+     * coming back, is still seen. As one more event, it would have been dropped with the rest.
+     */
+    @Test fun aBurstOfEventsDoesntHideTheConnectionDropping() {
+        PretendServer("good-token").use { server ->
+            server.burst = 200
+            val client = MaClient(server.url, { "good-token" }, okhttp3.OkHttpClient())
+            client.retain()
+            // Stuck on the first event: the buffer fills behind it, and the rest are dropped.
+            val stuck = CoroutineScope(Dispatchers.IO).launch { client.events.collect { awaitCancellation() } }
+            try {
+                runBlocking { client.connect() }
+                assertEquals(MaLink(MaLink.State.OPEN, 1), client.link.value)
+                waitUntil(500) { false }
+                server.drop()
+                waitUntil { client.link.value.state != MaLink.State.OPEN }
+                assertEquals(MaLink.State.LOST, client.link.value.state)
+                waitUntil { client.link.value == MaLink(MaLink.State.OPEN, 2) }
+                assertEquals(MaLink(MaLink.State.OPEN, 2), client.link.value)
+            } finally {
+                stuck.cancel()
+                client.closeNow()
             }
         }
     }

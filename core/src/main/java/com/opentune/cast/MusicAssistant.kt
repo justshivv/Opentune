@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -46,6 +47,27 @@ import org.json.JSONObject
 /** Something a Music Assistant server said on its own: a player or queue that changed. */
 data class MaEvent(val event: String, val objectId: String?, val data: Any?)
 
+/**
+ * Where a connection to a server stands. Kept as a state, apart from the [MaApi.events]: a burst
+ * of those can fill their buffer, and this is never dropped with them. [count] goes up with every
+ * sign-in, so a reconnect is seen even when the drop before it wasn't.
+ */
+data class MaLink(val state: State, val count: Int = 0) {
+    enum class State {
+        /** Not signed in yet, or shut. */
+        CLOSED,
+        /** Signed in. */
+        OPEN,
+        /** Dropped, and being opened again. */
+        LOST,
+        /** Turned away on reconnecting (the token refused, say): not opened again until that changes. */
+        REFUSED,
+    }
+}
+
+/** A connection that's always there, for an [MaApi] that can't drop. */
+private val ALWAYS_OPEN: StateFlow<MaLink> = MutableStateFlow(MaLink(MaLink.State.OPEN))
+
 /** A command the server turned down, with its error code (20 and up: sign-in problems). */
 class MaException(val code: Int, message: String) : Exception(message) {
     /** The token is missing, wrong or revoked: trying again with it never helps. */
@@ -62,6 +84,8 @@ class MaException(val code: Int, message: String) : Exception(message) {
 /** What [MusicAssistant] needs of a server; a recording stands in for it in tests. */
 interface MaApi {
     val events: SharedFlow<MaEvent>
+    /** Where the connection stands. */
+    val link: StateFlow<MaLink> get() = ALWAYS_OPEN
     /** Sends [command] and waits for its result: a JSONObject, a JSONArray, a plain value or null. */
     suspend fun call(command: String, args: JSONObject = JSONObject()): Any?
     /**
@@ -130,6 +154,9 @@ class MaClient(
 
     private val _events = MutableSharedFlow<MaEvent>(extraBufferCapacity = 64)
     override val events: SharedFlow<MaEvent> = _events
+
+    private val _link = MutableStateFlow(MaLink(MaLink.State.CLOSED))
+    override val link: StateFlow<MaLink> = _link
 
     private val _problem = MutableStateFlow<String?>(null)
     /** Why the server can't be used, when it can't. */
@@ -329,7 +356,7 @@ class MaClient(
             _problem.value = null
             handshake.complete(server)
             // Anything that follows the server refreshes what it knows now.
-            _events.tryEmit(MaEvent(CONNECTED, null, null))
+            _link.update { MaLink(MaLink.State.OPEN, it.count + 1) }
         } catch (e: Exception) {
             if (e is MaException && (e.signIn || e.code == UNSUPPORTED)) {
                 // A refused token, or a server this client can't talk to: no retrying until something changes.
@@ -337,7 +364,7 @@ class MaClient(
                 refusal = e
                 _problem.value = e.message
                 // Turned away on reconnecting: whatever uses the connection can't any more.
-                _events.tryEmit(MaEvent(REFUSED, null, null))
+                _link.update { it.copy(state = MaLink.State.REFUSED) }
             }
             handshake.completeExceptionally(e)
             ws.close(1000, null)
@@ -349,9 +376,9 @@ class MaClient(
         socket = null
         if (!handshake.isCompleted) handshake.completeExceptionally(cause)
         waiting.values.forEach { it.completeExceptionally(MaException(0, "Connection lost")) }
+        _link.update { if (it.state == MaLink.State.OPEN) it.copy(state = MaLink.State.LOST) else it }
         if (refusal != null || users == 0 || retry?.isActive == true) return
         Log.w(TAG, "connection to $url lost; trying again")
-        _events.tryEmit(MaEvent(DISCONNECTED, null, null))
         retry = scope.launch {
             var wait = FIRST_RETRY_MS
             while (users > 0 && refusal == null) {
@@ -368,6 +395,7 @@ class MaClient(
         retry?.cancel()
         socket?.close(1000, null)
         socket = null
+        _link.update { it.copy(state = MaLink.State.CLOSED) }
         ready = null
         providers = null
         providersRead = false
@@ -386,10 +414,6 @@ class MaClient(
         const val SCHEMA = 65
         /** Tokens, and so `auth`, came in with schema 28 (MA 2.7). */
         const val MIN_SCHEMA = 28
-        /** Not sent by the server: the client's own markers for a fresh, a lost or a refused connection. */
-        const val CONNECTED = "opentune_connected"
-        const val DISCONNECTED = "opentune_disconnected"
-        const val REFUSED = "opentune_refused"
         private const val CONNECT_MS = 8_000L
         private const val CALL_MS = 10_000L
         /** How long `play_media` is given: MA looks the songs up before it answers. */
@@ -579,8 +603,11 @@ class MusicAssistant(
 
     /** Starts following the player's queue. */
     suspend fun attach() = withContext(Dispatchers.IO) {
+        opened = client.link.value.count
         // Subscribed before going on, so nothing MA says from here on is missed.
         listening = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            // The connection's state is followed apart from the events, so a burst of those can't push it out.
+            launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { client.link.collect(::onLink) }
             // One event that can't be read is passed over; the ones after it are still followed.
             client.events.collect { e -> runCatching { onEvent(e) }.onFailure { Log.w(TAG, "couldn't read ${e.event} from $name: ${it.message}") } }
         }
@@ -968,6 +995,8 @@ class MusicAssistant(
     @Volatile private var unreachable: Job? = null
     /** [UNREACHABLE_MS], shorter in tests. */
     internal var unreachableMs = UNREACHABLE_MS
+    /** The sign-in ([MaLink.count]) the speaker was last read after. */
+    @Volatile private var opened = 0
 
     /** The player went away, or can't be used any more (its token refused, its server out of reach): the cast ends. */
     private fun gone() {
@@ -976,22 +1005,32 @@ class MusicAssistant(
 
     // ---- What it's doing ---------------------------------------------------------
 
-    internal fun onEvent(e: MaEvent) {
-        when (e.event) {
-            MaClient.CONNECTED -> {
+    internal fun onLink(link: MaLink) {
+        when (link.state) {
+            MaLink.State.OPEN -> {
                 unreachable?.cancel()
                 unreachable = null
-                scope.launch { refresh() }
+                // Signed in again: what changed while it was out is read afresh.
+                if (link.count != opened) {
+                    opened = link.count
+                    scope.launch { refresh() }
+                }
             }
             // The phone left home, or the server went down: the client keeps trying, and a moment's
             // gap (a Wi-Fi handover) is ridden out; past that the cast ends, as a Chromecast's does,
             // rather than showing a speaker playing that can't be reached.
-            MaClient.DISCONNECTED -> if (unreachable?.isActive != true) unreachable = scope.launch {
+            MaLink.State.LOST -> if (unreachable?.isActive != true) unreachable = scope.launch {
                 delay(unreachableMs)
                 Log.w(TAG, "$name's server has been out of reach for ${unreachableMs / 1000} s; the cast ends")
                 gone()
             }
-            MaClient.REFUSED -> gone()
+            MaLink.State.REFUSED -> gone()
+            MaLink.State.CLOSED -> Unit
+        }
+    }
+
+    internal fun onEvent(e: MaEvent) {
+        when (e.event) {
             "player_updated" -> if (e.objectId == playerId) (e.data as? JSONObject)?.let(::onPlayer)
             "player_removed" -> if (e.objectId == playerId) gone()
             "queue_updated" -> if (e.objectId == queueId) (e.data as? JSONObject)?.let(::onQueue)
