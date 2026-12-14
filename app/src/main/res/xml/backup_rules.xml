@@ -10,4 +10,6 @@
     <exclude domain="sharedpref" path="telegram.xml" />
     <exclude domain="sharedpref" path="listenbrainz.xml" />
     <exclude domain="sharedpref" path="music_assistant.xml" />
+    <!-- Devices last cast to: names and addresses on the home network. -->
+    <exclude domain="sharedpref" path="cast.xml" />
 </full-backup-content>
