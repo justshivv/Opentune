@@ -255,7 +255,7 @@ object Connect {
     }
 
     private fun android.content.SharedPreferences.Editor.forgetAddonSync() {
-        listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_kept").forEach(::remove)
+        listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_alone_at", "addons_kept").forEach(::remove)
     }
 
     fun setDeviceName(name: String) {
@@ -861,6 +861,9 @@ internal class PrefsAddonSyncStore(private val prefs: android.content.SharedPref
     override var alone: Boolean
         get() = prefs.getBoolean("addons_alone", false)
         set(value) { prefs.edit().putBoolean("addons_alone", value).apply() }
+    override var aloneAt: Long
+        get() = prefs.getLong("addons_alone_at", 0L)
+        set(value) { prefs.edit().putLong("addons_alone_at", value).apply() }
     override var kept: List<KeptAddon>
         get() = prefs.getString("addons_kept", null)?.let { text ->
             runCatching { AddonMail.json.decodeFromString(KEPT, text) }.getOrNull()

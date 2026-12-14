@@ -189,6 +189,7 @@ class AddonSyncTest {
         override var seenEdit = 0L
         override var settled = false
         override var alone = false
+        override var aloneAt = 0L
         override var kept = emptyList<KeptAddon>()
     }
 
@@ -351,6 +352,50 @@ class AddonSyncTest {
         pc.sync.answer(AddonSyncChoice.BOTH)
         waitFor { relay.list()?.bare() == listOf(own("x"), own("y")) }
         pc.stop()
+    }
+
+    @Test fun aListNeverMergedIsntTakenOverTheGroupsOwn() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), admin("a")))
+        waitFor { relay.kept != null && phone.store.settled }
+        // A PC where the person added an add-on, turned on without hearing the group's list in time:
+        // it says its own, newer by its edit, but never merged with the group's.
+        relay.lateMs = 5_000
+        val pcList = FakeList(emptyList(), ::tick).apply { edit(listOf(own("y"))) }
+        val pc = Device("pc", relay, emptyList(), list = pcList)
+        waitFor { relay.list()?.bare() == listOf(own("y")) }
+        // The phone doesn't take it as an edit and drop x: it asks, its own list untouched.
+        waitFor { phone.sync.question.value != null }
+        assertEquals(listOf(own("x"), admin("a")), phone.list.items.value.bare())
+        phone.sync.answer(AddonSyncChoice.BOTH)
+        waitFor { pc.list.items.value.bare().map { it.ref }.containsAll(listOf(own("x").ref, own("y").ref)) }
+        assertTrue(phone.list.items.value.bare().map { it.ref }.containsAll(listOf(own("x").ref, own("y").ref)))
+        phone.stop(); pc.stop()
+    }
+
+    @Test fun aGroupListComingLateAfterARestartIsAskedAbout() {
+        val relay = Relay()
+        // The PC's add-on, added before the phone's list was last changed.
+        val pcList = FakeList(emptyList(), ::tick).apply { edit(listOf(own("y"))) }
+        val phone = Device("phone", relay, listOf())
+        waitFor { phone.store.settled }
+        phone.list.edit(listOf(own("x")))
+        waitFor { relay.list()?.bare() == listOf(own("x")) }
+        phone.stop()
+        // The PC settles without hearing it, and what it says never reaches the relay.
+        relay.lateMs = 5_000
+        relay.lose = 1
+        val store = Store()
+        val pc = Device("pc", relay, emptyList(), store, pcList)
+        waitFor { store.settled && store.alone }
+        runBlocking { delay(200) }
+        pc.stop()
+        // Restarted, it hears the phone's older list while catching up: asked about, y not dropped.
+        relay.lateMs = 0
+        val back = Device("pc", relay, emptyList(), store, pcList)
+        waitFor { back.sync.question.value != null }
+        assertEquals(listOf(own("y")), back.list.items.value.bare())
+        back.stop()
     }
 
     @Test fun twoDifferentListsAskFirst() {

@@ -221,12 +221,21 @@ class SourcesTest {
         }
     }
 
-    @Test fun theAddonListIsKeptBetweenRuns() {
-        val file = Files.createTempDirectory("opentune").resolve("sources.json").toFile()
-        Addons.useFile(file)
-        Addons.setJioSaavn(false)
-        Addons.useFile(file)
-        assertFalse(Addons.jioSaavn.value)
-        Addons.setJioSaavn(true)
+    @Test fun theAddonListIsKeptBetweenRunsSealed() {
+        val dir = Files.createTempDirectory("opentune").toFile()
+        SecretVault.start(dir, MemoryKeys())
+        val file = java.io.File(dir, "sources.json")
+        // A list from before the vault, in the clear: read, and sealed once read.
+        file.writeText("""{"sources":[{"id":"mine","name":"Mine","url":"https://mine.example/t0ken/manifest.json"}],"jioSaavn":false}""")
+        try {
+            Addons.useFile(file)
+            assertEquals(listOf("mine"), Addons.sources.value.map { it.id })
+            assertTrue(SecretVault.isSealed(file))
+            assertFalse(file.readBytes().toString(Charsets.ISO_8859_1).contains("t0ken"))
+            Addons.setJioSaavn(true)
+            Addons.useFile(file)
+            assertTrue(Addons.jioSaavn.value)
+            assertEquals(listOf("mine"), Addons.sources.value.map { it.id })
+        } finally { dir.deleteRecursively() }
     }
 }

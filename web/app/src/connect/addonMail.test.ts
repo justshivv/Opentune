@@ -62,7 +62,7 @@ describe('the rules, as on the phone', () => {
   });
 
   it('never shares an add-on on the person\'s own network', () => {
-    for (const url of ['http://127.0.0.1:8787/', 'https://localhost:8443/', 'https://localhost.:8443/', 'https://nas.local./', 'https://192.168.1.20/', 'https://10.0.0.2/x/', 'https://172.20.1.1/',
+    for (const url of ['http://127.0.0.1:8787/', 'https://localhost:8443/', 'https://localhost.:8443/', 'https://nas.local./', 'https://nas.local../', 'https://localhost...:8443/', 'https://192.168.1.20/', 'https://10.0.0.2/x/', 'https://172.20.1.1/',
       'https://100.100.1.1/', 'https://169.254.1.1/', 'https://nas.local/', 'https://nas/', 'https://[::1]/', 'https://[fd00::1]/',
       'https://box.lan/', 'https://box.home.arpa/', 'http://addon.example.com/', 'https://user:pw@addon.example.com/']) expect(shareable(url), url).toBe(false);
     for (const url of ['https://addon.example.com/key/abc/', 'https://8.8.8.8/', 'https://172.32.0.1/']) expect(shareable(url), url).toBe(true);
@@ -149,7 +149,7 @@ describe('between devices', () => {
     }
   }
 
-  const store = (): AddonSyncStore => ({ at: 0, seenEdit: 0, settled: false, alone: false, kept: [] });
+  const store = (): AddonSyncStore => ({ at: 0, seenEdit: 0, settled: false, alone: false, aloneAt: 0, kept: [] });
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const until = async (f: () => boolean) => { for (let i = 0; i < 250 && !f(); i++) await wait(10); expect(f()).toBe(true); };
   const bare = (l: SyncedAddon[] | undefined) => l?.map(({ from: _from, ...s }) => s);
@@ -307,6 +307,53 @@ describe('between devices', () => {
     expect(bare(web.items)).toEqual([own('x'), own('y')]);
     await untilKept(relay, [own('x'), own('y')]);
     b.sync.stop();
+  });
+
+  it('doesn\'t take a list that was never merged over the group\'s own', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), admin('a')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    // A PC where the person added an add-on, turned on without hearing the group's list in time: it says its
+    // own, newer by its edit, but never merged with the group's.
+    relay.lateMs = 5_000;
+    const pc = new List([]);
+    pc.set([own('y')]);
+    const b = await device('pc', relay, pc);
+    await untilKept(relay, [own('y')]);
+    // The phone doesn't take it as an edit and drop x: it asks, its own list untouched.
+    await until(() => a.asked() != null);
+    expect(bare(phone.items)).toEqual(bare([own('x'), admin('a')]));
+    await a.sync.answer('both');
+    await until(() => ['x', 'y'].every((k) => pc.items.some((s) => refOf(s) === refOf(own(k)))));
+    a.sync.stop(); b.sync.stop();
+  });
+
+  it('asks about a group list coming late after a reload', async () => {
+    const relay = new Relay();
+    // The browser's add-on, added before the phone's list was last changed.
+    const web = new List([]);
+    web.set([own('y')]);
+    const phone = new List([]);
+    const a = await device('phone', relay, phone);
+    await wait(50);
+    phone.set([own('x')]);
+    await untilKept(relay, [own('x')]);
+    a.sync.stop();
+    // The browser settles without hearing it, and what it says never reaches the relay.
+    relay.lateMs = 5_000;
+    relay.lose = 1;
+    const s = store();
+    const b = await device('web', relay, web, s);
+    await until(() => s.settled && s.alone);
+    await wait(100);
+    b.sync.stop();
+    // Reloaded, it hears the phone's older list while catching up: asked about, y not dropped.
+    relay.lateMs = 0;
+    const back = await device('web', relay, web, s);
+    await until(() => back.asked() != null);
+    expect(bare(web.items)).toEqual([own('y')]);
+    back.sync.stop();
   });
 
   it('doesn\'t offer both together past twenty of the person\'s own', async () => {

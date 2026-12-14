@@ -43,6 +43,11 @@ export interface AddonsBox {
   at: number;
   by: string;
   sources: SyncedAddon[];
+  /**
+   * Said by a device that never had the group's list (it heard none), so never merged with it: the others
+   * combine it with theirs or ask, as on the first share, instead of taking it as an edit.
+   */
+  fresh?: true;
 }
 
 /** What the same add-on is on every device: "admin:<id>" or "url:<base>". */
@@ -99,7 +104,7 @@ function boxOf(value: unknown): AddonsBox | null {
     if (typeof e.from === 'string') out.from = e.from;
     return [out];
   });
-  return { v: 1, at: v.at, by: v.by, sources };
+  return { v: 1, at: v.at, by: v.by, sources, ...(v.fresh === true ? { fresh: true as const } : {}) };
 }
 
 const ADMIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -133,8 +138,8 @@ export function shareable(url: string): boolean {
   } catch {
     return false;
   }
-  // One trailing dot (a fully qualified name, "nas.local.") names the same host: taken off first.
-  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  // Trailing dots (a fully qualified name, "nas.local.", or more of them) name the same host: taken off first.
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (u.protocol !== 'https:' || u.username || u.password || !host.includes('.') || host.includes(':') || PRIVATE_NAME.test(host)) return false;
   const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (!ip) return true;

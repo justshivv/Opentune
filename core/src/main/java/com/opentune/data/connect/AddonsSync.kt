@@ -68,6 +68,8 @@ interface AddonSyncStore {
      * older than this device's turning up afterwards is the person's choice again, not dropped.
      */
     var alone: Boolean
+    /** When this device settled [alone] (its clock); 0 for none. Kept over a restart, as [alone] is. */
+    var aloneAt: Long
     /** The group's add-ons this device can't take, said on as they are. */
     var kept: List<KeptAddon>
 }
@@ -183,19 +185,21 @@ internal class AddonsSync(
         }
     }
 
-    /** When this device settled without the group's list, this run (a list said before it came late). */
-    private var aloneAt: Long? = null
-
     private suspend fun becameReady() {
         val box = latest
-        if (store.settled) return reconcile(again = true)
+        if (store.settled) {
+            // The group's list, older than when this device settled without it, kept on a relay this run
+            // reaches: asked about, as when it comes late in the same run.
+            if (box != null && cameLate(box)) return reopen(box)
+            return reconcile(again = true)
+        }
         if (box != null) return firstTime(box)
         // Nothing kept: this device's list is the group's. One with none of the person's own add-ons
         // (catalog ones only, as a fresh device has) waits for one that has: the group's may be on a
         // relay it can't reach, and saying its own would make the others drop theirs.
         settle()
         store.alone = true
-        aloneAt = clock()
+        store.aloneAt = clock()
         if (mine().any { it.url != null }) {
             // As old as its last change, not as new as now: a list changed later elsewhere still wins.
             store.at = maxOf(store.at, list.editedAt, 1L)
@@ -206,16 +210,25 @@ internal class AddonsSync(
     private suspend fun consider(box: AddonsBox) {
         when {
             !store.settled -> firstTime(latest ?: box)
-            box.by != myId && store.alone && box.at < (aloneAt ?: store.at) -> {
-                // The group's list, made before this device settled without it, came late: the person
-                // picks. Measured against when it settled, not its list's time, which is that of its
-                // last change: the group's may be newer and would drop this device's own unasked.
-                store.settled = false
-                store.alone = false
-                firstTime(box)
-            }
+            cameLate(box) -> reopen(box)
             else -> reconcile()
         }
+    }
+
+    /**
+     * Whether [box] is the group's list, made before this device settled without it: the person picks.
+     * Measured against when it settled, not its list's time, which is that of its last change: the
+     * group's may be newer and would drop this device's own unasked.
+     */
+    private fun cameLate(box: AddonsBox): Boolean =
+        box.by != myId && store.alone && box.at < (store.aloneAt.takeIf { it > 0 } ?: store.at)
+
+    /** Back to the first-time choice over [box]: this device's list and it are combined, or the person asked. */
+    private suspend fun reopen(box: AddonsBox) {
+        store.settled = false
+        store.alone = false
+        store.aloneAt = 0
+        firstTime(box)
     }
 
     /** This device's list and the group's newest made one: whichever was changed last. */
@@ -224,6 +237,9 @@ internal class AddonsSync(
         val box = latest
         when {
             box == null -> if (store.at > 0) say() // The relays forgot it.
+            // A newer list that was never merged with the group's (its device heard none) isn't an edit:
+            // taken, it would drop what this device has and it lacks. Combined, or the person asked.
+            box.at > store.at && box.fresh && box.by != myId -> reopen(box)
             box.at > store.at -> take(box)
             box.at < store.at -> say()
             box.by == myId && again -> say()
@@ -262,6 +278,7 @@ internal class AddonsSync(
     private fun settle() {
         store.settled = true
         store.alone = false
+        store.aloneAt = 0
         store.seenEdit = list.editedAt
         askedAbout = null
         _question.value = null
@@ -311,7 +328,8 @@ internal class AddonsSync(
 
     private fun say() {
         val sources = mine()
-        val box = AddonsBox(at = store.at, by = myId, sources = sources)
+        // Never merged with the group's list (none heard yet): the others combine it, not take it.
+        val box = AddonsBox(at = store.at, by = myId, sources = sources, fresh = store.alone)
         val created = maxOf(clock() / 1000, latestCreated + 1)
         // Not sent (no relay open): said once they're back and through what they keep.
         if (!transport.publish(mail.event(box, created))) return

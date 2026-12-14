@@ -392,6 +392,9 @@ private object DesktopAddonSyncStore : AddonSyncStore {
     override var alone: Boolean
         get() = prefs.getBoolean("addons_alone", false)
         set(value) { prefs.edit().putBoolean("addons_alone", value).apply() }
+    override var aloneAt: Long
+        get() = prefs.getLong("addons_alone_at", 0L)
+        set(value) { prefs.edit().putLong("addons_alone_at", value).apply() }
     /**
      * Add-ons kept for the other devices hold their whole address, which can carry a token: sealed
      * by [SecretVault] beside the computer's own list, not in the plain settings file.
@@ -413,7 +416,7 @@ private object DesktopAddonSyncStore : AddonSyncStore {
 
     fun forget() {
         prefs.edit().apply {
-            listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_kept").forEach { remove(it) }
+            listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_alone_at", "addons_kept").forEach { remove(it) }
         }.apply()
         SecretVault.write(keptFile, null)
     }

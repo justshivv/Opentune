@@ -89,7 +89,11 @@ internal object Addons {
     private val _status = MutableStateFlow("")
     val status: StateFlow<String> = _status.asStateFlow()
 
-    private fun load(): Saved = runCatching { json.decodeFromString<Saved>(file.readText()) }.getOrDefault(Saved())
+    /**
+     * The list, sealed by [SecretVault]: an add-on's address can carry a token, and with Connect the
+     * other devices' add-ons land here too. A list from before, in the clear, is sealed once read.
+     */
+    private fun load(): Saved = runCatching { json.decodeFromString<Saved>(SecretVault.read(file)!!) }.getOrDefault(Saved())
         .let { it.copy(sources = it.sources.filterNot { source -> retired(source.url) }) }
 
     /**
@@ -110,7 +114,7 @@ internal object Addons {
         _lossless.value = next.lossless
         runCatching {
             file.parentFile.mkdirs()
-            file.writeText(json.encodeToString(Saved.serializer(), next))
+            SecretVault.write(file, json.encodeToString(Saved.serializer(), next))
         }
     }
 

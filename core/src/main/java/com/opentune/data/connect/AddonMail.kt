@@ -42,10 +42,13 @@ data class KeptAddon(val after: String? = null, val addon: SyncedAddon)
 
 /**
  * The person's add-on list, in the order sources are asked: the newest one any device saved.
- * [at] is when (the saving device's clock, ms), [by] that device's Connect id.
+ * [at] is when (the saving device's clock, ms), [by] that device's Connect id. [fresh]: said by a
+ * device that never had the group's list (it heard none), so it was never merged with it: the
+ * others don't take it as an edit, they combine it with theirs or ask, as a device does the
+ * first time it shares.
  */
 @Serializable
-data class AddonsBox(val v: Int = 1, val at: Long, val by: String, val sources: List<SyncedAddon>)
+data class AddonsBox(val v: Int = 1, val at: Long, val by: String, val sources: List<SyncedAddon>, val fresh: Boolean = false)
 
 /**
  * The add-on list kept on the relays for every device in the group: one stored event (kind

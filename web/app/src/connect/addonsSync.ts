@@ -29,6 +29,8 @@ export interface AddonSyncStore {
   settled: boolean;
   /** Settled without finding a group list: an older one turning up afterwards is asked about. */
   alone: boolean;
+  /** When this browser settled [alone] (its clock); 0 for none. Kept over a reload, as [alone] is. */
+  aloneAt: number;
   /** The group's add-ons this browser can't take, said on as they are. */
   kept: KeptAddon[];
 }
@@ -41,7 +43,7 @@ export interface AddonArrival { name: string; from?: string }
 /** The lists to choose between, the first time this browser shares. */
 export const useAddonQuestion = create<{ question: AddonSyncQuestion | null }>(() => ({ question: null }));
 
-const KEYS = { at: 'addons-at', seenEdit: 'addons-seen-edit', settled: 'addons-settled', alone: 'addons-alone', kept: 'addons-kept' };
+const KEYS = { at: 'addons-at', seenEdit: 'addons-seen-edit', settled: 'addons-settled', alone: 'addons-alone', aloneAt: 'addons-alone-at', kept: 'addons-kept' };
 /** Kept by earlier versions: the said list in plain text, tokens and all. Removed. */
 const OLD_KEYS = ['addons-taken-at', 'addons-said'];
 
@@ -55,6 +57,8 @@ export const storedSync: AddonSyncStore = {
   set settled(v) { writeStored(KEYS.settled, v); },
   get alone() { return readStored(KEYS.alone) === true; },
   set alone(v) { writeStored(KEYS.alone, v); },
+  get aloneAt() { return Number(readStored(KEYS.aloneAt)) || 0; },
+  set aloneAt(v) { writeStored(KEYS.aloneAt, v); },
   get kept() { const v = readStored(KEYS.kept); return Array.isArray(v) ? (v as KeptAddon[]) : []; },
   set kept(v) { writeStored(KEYS.kept, v); },
 };
@@ -77,6 +81,7 @@ export function forgetAddonSync(): void {
   storedSync.seenEdit = 0;
   storedSync.settled = false;
   storedSync.alone = false;
+  storedSync.aloneAt = 0;
   storedSync.kept = [];
 }
 
@@ -299,29 +304,42 @@ export class AddonsSync {
     if (!this.latest || box.at > this.latest.at || (box.at === this.latest.at && box.by > this.latest.by)) this.latest = box;
     if (!this.ready) return;
     if (!this.store.settled) await this.firstTime(this.latest);
-    else if (box.by !== this.myId && this.store.alone && box.at < (this.aloneAt ?? this.store.at)) {
-      // The group's list, made before this browser settled without it, came late: the person picks. Measured
-      // against when it settled, not its list's time, which is that of its last change: the group's may be
-      // newer and would drop this browser's own unasked.
-      this.store.settled = false;
-      this.store.alone = false;
-      await this.firstTime(box);
-    } else await this.reconcile(false);
+    else if (this.cameLate(box)) await this.reopen(box);
+    else await this.reconcile(false);
   }
 
-  /** When this browser settled without the group's list, this run (a list said before it came late). */
-  private aloneAt: number | null = null;
+  /**
+   * Whether [box] is the group's list, made before this browser settled without it: the person picks.
+   * Measured against when it settled, not its list's time, which is that of its last change: the group's
+   * may be newer and would drop this browser's own unasked.
+   */
+  private cameLate(box: AddonsBox): boolean {
+    return box.by !== this.myId && this.store.alone && box.at < (this.store.aloneAt > 0 ? this.store.aloneAt : this.store.at);
+  }
+
+  /** Back to the first-time choice over [box]: this browser's list and it are combined, or the person asked. */
+  private async reopen(box: AddonsBox): Promise<void> {
+    this.store.settled = false;
+    this.store.alone = false;
+    this.store.aloneAt = 0;
+    await this.firstTime(box);
+  }
 
   private async becameReady(): Promise<void> {
     const box = this.latest;
-    if (this.store.settled) return this.reconcile(true);
+    if (this.store.settled) {
+      // The group's list, older than when this browser settled without it, kept on a relay this visit
+      // reaches: asked about, as when it comes late in the same visit.
+      if (box && this.cameLate(box)) return this.reopen(box);
+      return this.reconcile(true);
+    }
     if (box) return this.firstTime(box);
     // Nothing kept: this browser's list is the group's. One with none of the person's own add-ons (catalog
     // ones only, as a fresh browser has) waits for one that has: the group's may be on a relay it can't
     // reach, and saying its own would make the others drop theirs.
     this.settle();
     this.store.alone = true;
-    this.aloneAt = this.clock();
+    this.store.aloneAt = this.clock();
     if (this.mine().some((s) => s.url)) {
       // As old as its last change, not as new as now: a list changed later elsewhere still wins.
       this.store.at = Math.max(this.store.at, this.list.editedAt(), 1);
@@ -335,6 +353,10 @@ export class AddonsSync {
     const box = this.latest;
     if (!box) {
       if (this.store.at > 0) await this.say(); // The relays forgot it.
+    } else if (box.at > this.store.at && box.fresh && box.by !== this.myId) {
+      // A newer list that was never merged with the group's (its device heard none) isn't an edit: taken, it
+      // would drop what this browser has and it lacks. Combined, or the person asked.
+      await this.reopen(box);
     } else if (box.at > this.store.at) this.take(box);
     else if (box.at < this.store.at) await this.say();
     else if (box.by === this.myId && again) await this.say();
@@ -370,6 +392,7 @@ export class AddonsSync {
   private settle(): void {
     this.store.settled = true;
     this.store.alone = false;
+    this.store.aloneAt = 0;
     this.store.seenEdit = this.list.editedAt();
     this.ask(null);
   }
@@ -420,7 +443,8 @@ export class AddonsSync {
     const pool = this.pool;
     if (!pool) return;
     const sources = this.mine();
-    const box: AddonsBox = { v: 1, at: this.store.at, by: this.myId, sources };
+    // Never merged with the group's list (none heard yet): the others combine it, not take it.
+    const box: AddonsBox = { v: 1, at: this.store.at, by: this.myId, sources, ...(this.store.alone ? { fresh: true as const } : {}) };
     const created = Math.max(Math.floor(this.clock() / 1000), this.latestCreated + 1);
     // Not sent (no relay open): said once they're back and through what they keep.
     if (!pool.publish(await this.mail.event(box, created))) return;
