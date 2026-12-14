@@ -148,7 +148,7 @@ internal val SETTINGS_CATEGORIES = listOf(
         "data", "Downloads and storage", "Download quality, offline songs, music on this phone, space used and backups", AppIcons.Storage,
         listOf(
             "Downloads" to listOf(
-                "Downloaded songs", "Download quality", "Download on Wi-Fi only", "Stream downloaded songs",
+                "Downloaded songs", "Download on like", "Download quality", "Download on Wi-Fi only", "Stream downloaded songs",
                 "Prefer the download when it's as good", "Export compatible downloads",
             ),
             "Smart downloads" to listOf("Smart downloads", "Keep today's mixes offline", "Smart download limit", "Smart download battery"),

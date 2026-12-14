@@ -2176,6 +2176,14 @@ private fun settingsSections(
                                 valueRange = 15f..80f, steps = 12)
                         })
                 },
+                Entry("Download on like", "download like liked automatic") {
+                    ToggleRow(
+                        "Download on like", pb.downloadOnLike,
+                        { v -> AppSettings.updatePlayback { it.copy(downloadOnLike = v) } },
+                        summary = "Liking a song downloads it at once",
+                        icon = ImageVector.vectorResource(AppIcons.Favorite),
+                    )
+                },
                 Entry("Download quality", "offline bitrate") {
                     NavRow("Download quality", { downloadQualityDialog = true }, icon = ImageVector.vectorResource(AppIcons.Download), value = lib.downloadQuality.label)
                 },
