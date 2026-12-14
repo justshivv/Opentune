@@ -344,6 +344,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                     Text("Paste a service URL. Nothing is installed.", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
                 }
             }
+            RegistryStoreSection(onNotice)
             Text(
                 "Signal path shows the format that is actually decoded. Bluetooth may still compress the output.",
                 style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant,
@@ -391,3 +392,61 @@ internal fun AddSourceCard(input: String, onInput: (String) -> Unit, working: Bo
         confirm = "Add source", confirming = "Adding…",
         onConfirm = onAdd, onDismiss = onDismiss,
     )
+
+
+@Composable
+private fun RegistryStoreSection(onNotice: (String?) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var registryUrl by remember { mutableStateOf("") }
+    var entries by remember { mutableStateOf<List<AddonRegistry.Entry>>(emptyList()) }
+    var working by remember { mutableStateOf(false) }
+    var installing by remember { mutableStateOf<String?>(null) }
+    val c = MaterialTheme.colorScheme
+    com.opentune.ui.components.GroupLabel("Community registry")
+    com.opentune.ui.components.GroupCard {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Paste a registry address to browse community sources. A registry only lists addresses; nothing is installed until you tap Install.",
+                style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = registryUrl, onValueChange = { registryUrl = it },
+                label = { Text("Registry URL") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            SmallPill(if (working) "Reading…" else "Browse registry") {
+                if (!working && registryUrl.isNotBlank()) scope.launch {
+                    working = true
+                    try {
+                        entries = AddonRegistryClient.fetch(registryUrl)
+                        if (entries.isEmpty()) onNotice("That registry lists no sources NepTune can read.")
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { onNotice("Couldn't read that registry. Check the address and try again.") }
+                    finally { working = false }
+                }
+            }
+            entries.forEach { entry ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(entry.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        if (entry.description.isNotEmpty()) {
+                            Text(entry.description, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    SmallPill(if (installing == entry.id) "Installing…" else "Install") {
+                        if (installing == null) scope.launch {
+                            installing = entry.id
+                            try {
+                                val name = AddonRegistryClient.install(entry)
+                                onNotice("$name was added to your audio sources.")
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { onNotice("Couldn't install ${entry.name}. Its service may be unreachable.") }
+                            finally { installing = null }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
