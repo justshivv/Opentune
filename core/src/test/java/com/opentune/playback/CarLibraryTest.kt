@@ -8,6 +8,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.opentune.data.history.History
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.model.Song
+import com.opentune.data.podcasts.PodcastEpisode
+import com.opentune.data.podcasts.PodcastShow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -89,6 +91,75 @@ class CarLibraryTest {
             com.opentune.data.download.DownloadedLists.remove("PLfew")
             songs.forEach { s -> com.opentune.data.download.Downloads.put(s.videoId) { it!!.copy(state = com.opentune.data.download.DownloadState.FAILED) } }
         }
+    }
+
+    /** A fixed podcast library: one episode under way, one new, one show followed. */
+    private class FakePodcasts(
+        val shows: List<PodcastShow> = listOf(PodcastShow("MPSPshow", "The Show", "Host", "https://lh3.googleusercontent.com/show")),
+    ) : PodcastSource {
+        val started = PodcastEpisode("epStarted01", "Part one", "The Show", "MPSPshow", "https://lh3.googleusercontent.com/e1")
+        val fresh = PodcastEpisode("epFreshNew2", "Part two", "The Show", "MPSPshow", "https://lh3.googleusercontent.com/e2")
+        override fun following() = shows
+        override fun inProgress() = listOf(started)
+        // The newest of the show is also the one under way; it's listed once, under Continue listening.
+        override suspend fun latest() = listOf(fresh, started)
+        override suspend fun toTry() = listOf(PodcastShow("MPSPtry", "Try me"))
+        override suspend fun episodesOf(browseId: String) = if (browseId == "MPSPshow") listOf(fresh, started) else emptyList()
+    }
+
+    @Test
+    fun podcastsListCarryOnThenNewThenShows() = runBlocking {
+        val fake = FakePodcasts()
+        car.podcasts = fake
+        val items = car.podcastItems()
+        assertEquals(
+            listOf(
+                "${CarLibrary.PODCAST_CONTINUE}|${fake.started.videoId}",
+                "${CarLibrary.PODCAST_NEW}|${fake.fresh.videoId}",
+                "${CarLibrary.PODCAST_SHOW}MPSPshow",
+            ),
+            items.map { it.mediaId },
+        )
+        assertTrue(items.take(2).all { it.mediaMetadata.isPlayable == true })
+        assertEquals(MediaMetadata.MEDIA_TYPE_PODCAST, items[2].mediaMetadata.mediaType)
+        // Following none: shows to try instead.
+        car.podcasts = FakePodcasts(shows = emptyList())
+        assertEquals("${CarLibrary.PODCAST_SHOW}MPSPtry", car.podcastItems().last().mediaId)
+    }
+
+    @Test
+    fun aShowListsItsEpisodes() = runBlocking {
+        val fake = FakePodcasts()
+        car.podcasts = fake
+        val episodes = car.showItems("${CarLibrary.PODCAST_SHOW}MPSPshow")
+        assertEquals(listOf(fake.fresh, fake.started).map { "${CarLibrary.PODCAST_SHOW}MPSPshow|${it.videoId}" }, episodes.map { it.mediaId })
+        assertTrue(episodes.all { it.mediaMetadata.mediaType == MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE })
+    }
+
+    @Test
+    fun aNewEpisodeTappedAfterARestartStillKeepsItsPlace() = runBlocking {
+        // A new CarLibrary is the app after a restart: nothing listed yet, as when Android Auto
+        // plays an episode row it still shows from before.
+        val fresh = CarLibrary(context).apply { podcasts = FakePodcasts() }
+        val tapped = MediaItem.Builder().setMediaId("${CarLibrary.PODCAST_NEW}|epFreshNew2").build()
+        val queue = fresh.resolve(listOf(tapped), 0, 0L)
+        assertEquals(listOf("epFreshNew2"), queue.mediaItems.map { it.mediaId })
+        assertEquals("Part two", queue.mediaItems.single().mediaMetadata.title.toString())
+        assertTrue(com.opentune.data.podcasts.Podcasts.isEpisode("epFreshNew2"))
+    }
+
+    @Test
+    fun theRootIsTrimmedToWhatABrowserCanShow() {
+        assertEquals(4, car.rootTabs(0).size)
+        assertEquals(listOf(CarLibrary.HOME, CarLibrary.LIBRARY, CarLibrary.PODCASTS), car.rootTabs(3).map { it.mediaId })
+    }
+
+    @Test
+    fun artworkBiggerThanTheCapIsRefused() {
+        val out = java.io.ByteArrayOutputStream()
+        assertTrue(ArtworkProvider.copyCapped(ByteArray(10).inputStream(), out, 10))
+        assertEquals(10, out.size())
+        assertTrue(!ArtworkProvider.copyCapped(ByteArray(11).inputStream(), java.io.ByteArrayOutputStream(), 10))
     }
 
     @Test

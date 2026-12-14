@@ -22,8 +22,9 @@ import okhttp3.Request
  * `download/<videoId>` is a downloaded song's own cover file. `web?u=<url>`
  * is fetched once into the cache and served from there. Only YouTube's and
  * Apple's image hosts, your own music server, and covers [CarArtwork] handed
- * out are fetched, so nothing can use this as a general web proxy. The provider isn't exported: the browser that asked
- * for a list is granted read access to the artwork in it.
+ * out are fetched, so nothing can use this as a general web proxy. A fetch must be an image of
+ * at most [MAX_BYTES], and a redirect between https and http isn't followed. The provider isn't
+ * exported: the browser that asked for a list is granted read access to the artwork in it.
  */
 class ArtworkProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
@@ -52,16 +53,23 @@ class ArtworkProvider : ContentProvider() {
         val dir = File(context.cacheDir, "car-art").apply { mkdirs() }
         val file = File(dir, sha1(url))
         if (file.length() > 0) return file
-        return runCatching {
-            Http.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                val body = response.body
-                if (!response.isSuccessful || body == null) return null
-                val tmp = File(dir, "${file.name}.tmp")
-                tmp.outputStream().use { body.byteStream().copyTo(it) }
-                tmp.renameTo(file)
-            }
-            file.takeIf { it.length() > 0 }
-        }.onFailure { Log.w(TAG, "artwork fetch failed", it) }.getOrNull()
+        val tmp = File(dir, "${file.name}.tmp")
+        return try {
+            runCatching {
+                client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                    val body = response.body
+                    if (!response.isSuccessful || body == null) return null
+                    // Only pictures, and none bigger than a cover ever is.
+                    if (body.contentType()?.type != "image" || body.contentLength() > MAX_BYTES) return null
+                    val whole = tmp.outputStream().use { copyCapped(body.byteStream(), it, MAX_BYTES) }
+                    if (!whole) return null
+                    tmp.renameTo(file)
+                }
+                file.takeIf { it.length() > 0 }
+            }.onFailure { Log.w(TAG, "artwork fetch failed", it) }.getOrNull()
+        } finally {
+            tmp.delete()
+        }
     }
 
     private fun sha1(text: String): String =
@@ -72,9 +80,31 @@ class ArtworkProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
-    private companion object {
-        const val TAG = "ArtworkProvider"
+    internal companion object {
+        private const val TAG = "ArtworkProvider"
+        /** No cover is near this; anything bigger isn't one. */
+        const val MAX_BYTES = 5L * 1024 * 1024
+
+        /**
+         * The app's client, but one that won't follow a redirect between https and http, so a
+         * cover asked for over https is never fetched in the clear (or from the home network).
+         */
+        private val client by lazy { Http.client.newBuilder().followSslRedirects(false).build() }
+
+        /** Copies [input] to [output], giving up (false) once it passes [max] bytes. */
+        fun copyCapped(input: java.io.InputStream, output: java.io.OutputStream, max: Long): Boolean {
+            val buffer = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) return true
+                total += read
+                if (total > max) return false
+                output.write(buffer, 0, read)
+            }
+        }
+
         // mzstatic.com: Apple's podcast directory, where followed feed shows' covers come from.
-        val ALLOWED_HOSTS = listOf("googleusercontent.com", "ytimg.com", "ggpht.com", "mzstatic.com")
+        private val ALLOWED_HOSTS = listOf("googleusercontent.com", "ytimg.com", "ggpht.com", "mzstatic.com")
     }
 }

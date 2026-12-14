@@ -62,6 +62,26 @@ class CarLibrary(private val context: Context) {
 
     private var homeCache: Pair<Long, List<HomeShelf>>? = null
 
+    /** Where the Podcasts tab's lists come from; a test puts its own here. */
+    internal var podcasts: PodcastSource = PodcastSource.Live
+
+    /** How many root items each browser can show (EXTRAS_KEY_ROOT_CHILDREN_LIMIT), by package. */
+    private val rootLimits = ConcurrentHashMap<String, Int>()
+
+    /** Notes the root children limit [browser] asked for when it fetched the root. */
+    fun rootRequested(browser: MediaSession.ControllerInfo, hints: Bundle?) {
+        val limit = hints?.getInt(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT, 0) ?: 0
+        if (limit > 0) rootLimits[browser.packageName] = limit else rootLimits.remove(browser.packageName)
+    }
+
+    /** The tabs, trimmed to the first [limit] when a browser shows fewer than four (0: no limit). */
+    internal fun rootTabs(limit: Int): List<MediaItem> = listOf(
+        tab(HOME, "Home", "ic_car_home", grid = true),
+        tab(LIBRARY, "Library", "ic_car_library", grid = true),
+        tab(PODCASTS, "Podcasts", "ic_car_podcasts", grid = true, playableGrid = false),
+        tab(DOWNLOADS, "Downloaded", "ic_car_downloads", grid = true, playableGrid = false),
+    ).let { if (limit > 0) it.take(limit) else it }
+
     fun root(): MediaItem = folder(ROOT, "NepTune", browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
 
     /** Extras for the root: search is supported, folders show as a grid and songs as a list. */
@@ -75,17 +95,15 @@ class CarLibrary(private val context: Context) {
 
     suspend fun children(parentId: String, browser: MediaSession.ControllerInfo?): List<MediaItem> {
         val items = when {
-            // Four tabs, each with its icon: the most Android Auto shows.
-            parentId == ROOT -> listOf(
-                tab(HOME, "Home", "ic_car_home", grid = true),
-                tab(LIBRARY, "Library", "ic_car_library", grid = true),
-                tab(PODCASTS, "Podcasts", "ic_car_podcasts", grid = true, playableGrid = false),
-                tab(DOWNLOADS, "Downloaded", "ic_car_downloads", grid = true, playableGrid = false),
-            )
+            // Four tabs, each with its icon: the most Android Auto shows. Other car systems may show fewer.
+            parentId == ROOT -> rootTabs(browser?.let { rootLimits[it.packageName] } ?: 0)
             parentId == DOWNLOADS -> downloadedItems()
             parentId == DOWNLOADS_ALL -> songs(DOWNLOADS_ALL, Downloads.doneNow().sortedByDescending { it.addedAt }.map { it.song.toSong() })
             parentId.startsWith(DOWNLOADED_LIST) -> songs(parentId, downloadedSongs(DownloadedLists.get(parentId.removePrefix(DOWNLOADED_LIST))))
             parentId == PODCASTS -> podcastItems()
+            // Each episode row on its own, so a tapped episode still resolves after the app restarts.
+            parentId == PODCAST_CONTINUE -> episodes(PODCAST_CONTINUE, carryOn(), CONTINUE_TITLE)
+            parentId == PODCAST_NEW -> episodes(PODCAST_NEW, newest(carryOn()), NEW_TITLE)
             parentId.startsWith(PODCAST_SHOW) -> showItems(parentId)
             parentId == HOME -> homeItems()
             parentId == RECENT -> songs(RECENT, History.recents(History.records.value, MAX_SONGS))
@@ -135,13 +153,16 @@ class CarLibrary(private val context: Context) {
             val query = single.requestMetadata.searchQuery
             if (single.mediaId.isEmpty() && query != null) return voice(query)
             val (parent, videoId) = split(single.mediaId) ?: (null to single.mediaId)
+            // After a restart the list is listed again first, which also brings back its episodes.
+            val songs = parent?.let {
+                listed[it] ?: run {
+                    runCatching { children(it, null) }
+                    listed[it]
+                }
+            }
             // An episode keeps its place from now on, and picks up where it was left.
             episodes[videoId]?.let(com.opentune.data.podcasts.Podcasts::starting)
             if (parent != null) {
-                val songs = listed[parent] ?: run {
-                    runCatching { children(parent, null) }
-                    listed[parent]
-                }
                 val at = songs?.indexOfFirst { it.videoId == videoId } ?: -1
                 if (songs != null && at >= 0) {
                     val (queue, start) = queueFor(parent, songs, at)
@@ -283,24 +304,28 @@ class CarLibrary(private val context: Context) {
      * Podcasts, as in the app: episodes to carry on with, the newest from the shows you follow,
      * then those shows as tiles. Following none yet, shows to try from YouTube Music.
      */
-    private suspend fun podcastItems(): List<MediaItem> = coroutineScope {
-        val podcasts = com.opentune.data.podcasts.Podcasts
-        val following = podcasts.subscriptions.value
-        val latest = async { runCatching { podcasts.latestFromSubscriptions(perShow = 1) }.getOrDefault(emptyList()) }
-        val toTry = async { if (following.isEmpty()) runCatching { podcasts.home().shows }.getOrDefault(emptyList()) else emptyList() }
-        val carryOn = podcasts.inProgress().map { it.episode }.take(PER_SHELF)
-        val newest = latest.await().filter { e -> carryOn.none { it.videoId == e.videoId } }
-        episodes(PODCAST_CONTINUE, carryOn, "Continue listening") +
-            episodes(PODCAST_NEW, newest, "New episodes") +
+    internal suspend fun podcastItems(): List<MediaItem> = coroutineScope {
+        val following = podcasts.following()
+        val toTry = async { if (following.isEmpty()) runCatching { podcasts.toTry() }.getOrDefault(emptyList()) else emptyList() }
+        val carryOn = carryOn()
+        episodes(PODCAST_CONTINUE, carryOn, CONTINUE_TITLE) +
+            episodes(PODCAST_NEW, newest(carryOn), NEW_TITLE) +
             (following.ifEmpty { toTry.await().take(MAX_SONGS) }).map { show ->
                 folder("$PODCAST_SHOW${show.browseId}", show.title, show.author, show.thumbnailUrl, MediaMetadata.MEDIA_TYPE_PODCAST,
                     group = if (following.isEmpty()) "Shows to try" else "Your shows")
             }
     }
 
+    /** Episodes started and not finished, most recent first. */
+    private fun carryOn() = podcasts.inProgress().take(PER_SHELF)
+
+    /** The newest episode of each show followed, less those already under Continue listening. */
+    private suspend fun newest(carryOn: List<com.opentune.data.podcasts.PodcastEpisode>) =
+        runCatching { podcasts.latest() }.getOrDefault(emptyList()).filter { e -> carryOn.none { it.videoId == e.videoId } }
+
     /** A show: its episodes, newest first. */
-    private suspend fun showItems(parentId: String): List<MediaItem> =
-        episodes(parentId, com.opentune.data.podcasts.Podcasts.show(parentId.removePrefix(PODCAST_SHOW)).episodes.take(MAX_SONGS), null)
+    internal suspend fun showItems(parentId: String): List<MediaItem> =
+        episodes(parentId, podcasts.episodesOf(parentId.removePrefix(PODCAST_SHOW)).take(MAX_SONGS), null)
 
     /** Episodes as playable items, each with how far it has been heard, which the car draws as a bar. */
     private fun episodes(parent: String, list: List<com.opentune.data.podcasts.PodcastEpisode>, group: String?): List<MediaItem> {
@@ -483,9 +508,11 @@ class CarLibrary(private val context: Context) {
         const val PODCASTS = "podcasts"
         /** Every podcast node starts so, and a tapped episode plays alone. */
         private const val PODCAST_PREFIX = "podcast"
-        private const val PODCAST_CONTINUE = "podcast-continue"
-        private const val PODCAST_NEW = "podcast-new"
-        private const val PODCAST_SHOW = "podcast-show:"
+        internal const val PODCAST_CONTINUE = "podcast-continue"
+        internal const val PODCAST_NEW = "podcast-new"
+        internal const val PODCAST_SHOW = "podcast-show:"
+        private const val CONTINUE_TITLE = "Continue listening"
+        private const val NEW_TITLE = "New episodes"
         private const val SERVER_ALBUM = "server-album:"
         private const val SERVER_PLAYLIST = "server-playlist:"
         private const val SEP = '|'
