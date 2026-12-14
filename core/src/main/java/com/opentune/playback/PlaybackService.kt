@@ -3475,9 +3475,12 @@ class PlaybackService : MediaLibraryService() {
             applyPreferredDevice()
             // An HDMI or optical output may take Dolby as it is.
             DolbyOutput.refresh(this@PlaybackService)
-            // A DAC plugged in mid-song: the song moves onto it exclusively at once.
-            if (devicesListed && (BitPerfectUsb.wanted || com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) &&
-                addedDevices.orEmpty().any { it.type in USB_OUTPUTS }) {
+            // A DAC plugged in (or returned after the direct driver let go of it) while
+            // USB output is wanted: open the song on it now, not on the phone speaker.
+            val wantsUsb = BitPerfectUsb.wanted ||
+                com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT ||
+                AppSettings.playback.value.preferUsbDac
+            if (devicesListed && wantsUsb && addedDevices.orEmpty().any { it.type in USB_OUTPUTS }) {
                 rebuildOutput(force = true)
             }
             // The callback reports every device already there as it's
@@ -3601,6 +3604,17 @@ class PlaybackService : MediaLibraryService() {
         com.opentune.playback.nativeout.UsbDirect.setWanted(mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT)
         applyLoudness()
         val player = mediaSession?.player as? ExoPlayer ?: return
+        // Refresh the preferred output as well: the direct driver's claim can make the
+        // USB DAC disappear and come back with a new id, and a stale preferred device
+        // would leave the fallback AudioTrack on the phone speaker.
+        val usb = if (pb.preferUsbDac) {
+            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+        } else {
+            null
+        }
+        player.setPreferredAudioDevice(usb)
         openEffectSession(player.audioSessionId)
         val changed = exclusiveWas != null && exclusiveWas != mode
         exclusiveWas = mode
@@ -3657,15 +3671,6 @@ class PlaybackService : MediaLibraryService() {
     /** Route to a USB DAC when one is plugged in and the setting asks for it. */
     private fun applyPreferredDevice() {
         applyBitPerfect()
-        val player = mediaSession?.player as? ExoPlayer ?: return
-        val usb = if (AppSettings.playback.value.preferUsbDac) {
-            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-            }
-        } else {
-            null
-        }
-        player.setPreferredAudioDevice(usb)
     }
 
     // ---- Autoplay ----------------------------------------------------------------
