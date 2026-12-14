@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -103,7 +104,7 @@ class MaClient(
     private val token: () -> String?,
     private val http: OkHttpClient = localClient,
 ) : MaApi {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w(TAG, "$url: ${e.message}") })
     private val ids = AtomicInteger(1)
     private val waiting = ConcurrentHashMap<String, CompletableDeferred<Any?>>()
     private val pieces = ConcurrentHashMap<String, JSONArray>()
@@ -517,7 +518,8 @@ class MusicAssistant(
     private val playerId: String,
     private val client: MaApi,
 ) : Receiver {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // What MA sends is read as it comes: a reply nobody foresaw ends the work it was for, not the app.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w(TAG, "$name: ${e.message}") })
     private val _status = MutableStateFlow(RemoteStatus())
     override val status: StateFlow<RemoteStatus> = _status
     private val _queue = MutableStateFlow(MaQueue())
@@ -549,18 +551,22 @@ class MusicAssistant(
     /** Starts following the player's queue. */
     suspend fun attach() = withContext(Dispatchers.IO) {
         // Subscribed before going on, so nothing MA says from here on is missed.
-        listening = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { client.events.collect(::onEvent) }
+        listening = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            // One event that can't be read is passed over; the ones after it are still followed.
+            client.events.collect { e -> runCatching { onEvent(e) }.onFailure { Log.w(TAG, "couldn't read ${e.event} from $name: ${it.message}") } }
+        }
         refresh()
     }
 
     /** Reads the queue, its songs and the player as they are now. */
     private suspend fun refresh() {
+        // Anything in the lists that isn't an object is passed over.
         runCatching { client.call("player_queues/all") as? JSONArray }.getOrNull()
-            ?.let { all -> (0 until all.length()).map { all.getJSONObject(it) }.firstOrNull { it.optString("queue_id") == queueId } }
+            ?.let { all -> (0 until all.length()).mapNotNull { all.optJSONObject(it) }.firstOrNull { it.optString("queue_id") == queueId } }
             ?.let(::onQueue)
         loadItems()
         runCatching { client.call("players/all") as? JSONArray }.getOrNull()
-            ?.let { all -> (0 until all.length()).map { all.getJSONObject(it) }.firstOrNull { it.optString("player_id") == playerId } }
+            ?.let { all -> (0 until all.length()).mapNotNull { all.optJSONObject(it) }.firstOrNull { it.optString("player_id") == playerId } }
             ?.let(::onPlayer)
     }
 
