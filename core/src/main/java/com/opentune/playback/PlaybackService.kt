@@ -1486,9 +1486,13 @@ class PlaybackService : MediaLibraryService() {
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?,
-        ): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(
-            LibraryResult.ofItem(car.root(), LibraryParams.Builder().setExtras(car.rootExtras()).build()),
-        )
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            // A car system that shows fewer than four tabs says so here; the root's children are trimmed to it.
+            car.rootRequested(browser, params?.extras)
+            return Futures.immediateFuture(
+                LibraryResult.ofItem(car.root(), LibraryParams.Builder().setExtras(car.rootExtras()).build()),
+            )
+        }
 
         override fun onGetItem(
             session: MediaLibrarySession,
