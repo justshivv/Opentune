@@ -69,8 +69,7 @@ internal class WrappedMusic(context: Context) {
     private val calm = CalmMusic()
 
     private var wanted = false
-    private var held = false
-    private var focused = false
+    private val focusState = FocusState()
     private var closed = false
     private var soundtrack: List<Song?> = emptyList()
     private var page = 0
@@ -81,6 +80,8 @@ internal class WrappedMusic(context: Context) {
      */
     private var leads: Map<Int, List<List<Song>>> = emptyMap()
     private var stage = 0
+    /** Whether the moments' songs have been looked up (see [settle]). */
+    private var scouted = false
     /** Waiting for a song before calm music fills in. */
     private var fallback: Job? = null
 
@@ -91,9 +92,7 @@ internal class WrappedMusic(context: Context) {
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(attributes)
         .setOnAudioFocusChangeListener({ change ->
-            // Lost for good or for a while (a call, another app): quiet; back when it's returned.
-            held = change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
-                change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+            focusState.changed(change)
             settle()
         }, main)
         .build()
@@ -104,8 +103,7 @@ internal class WrappedMusic(context: Context) {
         soundtrack = list
         this.leads = leads
         Log.d(SongDeck.TAG, "Soundtrack: ${list.mapIndexed { i, s -> "$i=${s?.videoId}" }}, leads: ${leads.mapValues { (_, l) -> l.map { c -> c.map { s -> "${s.videoId} (${s.title} - ${s.artist})" } } }}")
-        // The moments get two seconds each: a song that won't play has to be known well before.
-        songs.scout(leads.values.flatten().flatten())
+        scouted = false
         settle()
     }
 
@@ -137,10 +135,8 @@ internal class WrappedMusic(context: Context) {
     fun setAudible(on: Boolean) {
         if (closed) return
         wanted = on
-        if (on && !focused) {
-            focused = true
-            held = audio?.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        }
+        // Asked again whenever it isn't held: after a loss for good, Android never gives it back by itself.
+        if (focusState.shouldAsk(on)) focusState.answered(audio?.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
         settle()
     }
 
@@ -153,7 +149,7 @@ internal class WrappedMusic(context: Context) {
         var left = 2
         val done = {
             if (--left == 0) {
-                if (focused) audio?.abandonAudioFocusRequest(focus)
+                if (focusState.asked) audio?.abandonAudioFocusRequest(focus)
                 scope.cancel()
                 then()
             }
@@ -165,7 +161,13 @@ internal class WrappedMusic(context: Context) {
     /** Puts what plays in line with what's wanted: the page's song, calm music, or neither. */
     private fun settle() {
         if (closed) return
-        val on = wanted && !held
+        val on = wanted && !focusState.held
+        // The songs' addresses are looked up once the music is wanted, not on opening the story.
+        if (on && !scouted) {
+            scouted = true
+            // The moments get two seconds each: a song that won't play has to be known well before.
+            songs.scout(leads.values.flatten().flatten())
+        }
         val own = soundtrack.getOrNull(page)
         val lead = leadsOf(page)
         val teasing = !hiding && stage < lead.size
@@ -204,7 +206,7 @@ internal class WrappedMusic(context: Context) {
             fallback == null -> fallback = scope.launch {
                 delay(FALLBACK_MS)
                 fallback = null
-                if (wanted && !held && !songs.sounding) calm.setAudible(true)
+                if (wanted && !focusState.held && !songs.sounding) calm.setAudible(true)
             }
         }
     }
@@ -254,7 +256,10 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
     var playing: Song? = null
         private set
 
-    fun failed(song: Song): Boolean = song.videoId in broken || song.videoId in unplayable
+    fun failed(song: Song): Boolean = song.videoId in broken
+
+    /** Whether [song] would be streamed rather than played from the phone. */
+    private fun streamed(song: Song): Boolean = trackUri(song.videoId).let { videoIdOf(it) != null && !isUpgradedUri(it) }
 
     /** Songs not ready in time for a moment of a few seconds (see [play]). */
     private val late = HashSet<String>()
@@ -269,8 +274,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
      */
     fun scout(songs: List<Song>) {
         for (song in songs.distinctBy { it.videoId }) {
-            val uri = trackUri(song.videoId)
-            if (videoIdOf(uri) == null || isUpgradedUri(uri)) continue
+            if (!streamed(song)) continue
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     runCatching { StreamResolver.resolve(song.videoId) }.onFailure { e ->
@@ -278,10 +282,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
                         Log.w(TAG, "${song.videoId} (${song.title}) won't play: ${e.message}")
                     }.isSuccess
                 }
-                if (!ok) {
-                    unplayable += song.videoId
-                    if (broken.add(song.videoId)) onChange()
-                }
+                if (!ok && broken.add(song.videoId)) onChange()
             }
         }
     }
@@ -325,6 +326,11 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
             fade(null, WrappedTune.OUT_MS)
             sides.forEach { it.player.pause() }
             report()
+            // What comes after the hush (the song under a face-down card) gets ready meanwhile.
+            for (n in ahead.distinctBy { it.videoId }) {
+                if (failed(n) || sides.any { it.song?.videoId == n.videoId }) continue
+                load(spare(ahead) ?: break, n)
+            }
             return
         }
         // A song that wouldn't play: the one before plays on, if there is one.
@@ -491,7 +497,7 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
                 override fun onPlayerError(error: PlaybackException) {
                     val side = sides.firstOrNull { it.player === player } ?: return
                     Log.w(TAG, "Couldn't play ${side.song?.videoId}", error)
-                    side.song?.let { broken += it.videoId; unplayable += it.videoId }
+                    side.song?.let { broken += it.videoId }
                     side.song = null
                     report()
                     onChange()
@@ -510,8 +516,6 @@ private class SongDeck(private val context: Context, private val scope: Coroutin
         const val MAX_SIDES = 5
         /** How long a moment's song may take to start before the next of its artist's songs takes its place. */
         const val MOMENT_WAIT_MS = 300L
-        /** Songs found not to play, remembered while the app runs, so the next story doesn't wait on them. */
-        val unplayable: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
         const val LYRICS_WAIT_MS = 1_200L
     }
 }
@@ -731,5 +735,37 @@ internal object WrappedTune {
         if (fullMs <= 0) return target
         val by = elapsedMs.coerceAtLeast(0).toFloat() / fullMs
         return if (x < target) minOf(target, x + by) else maxOf(target, x - by)
+    }
+}
+
+/**
+ * Who holds the audio for [WrappedMusic]. [held]: someone else has it, so the music stays quiet.
+ * After a loss for good Android never hands it back, so it's asked for again the next time the
+ * music is wanted.
+ */
+internal class FocusState {
+    /** Whether it has been asked for and not lost for good since. */
+    var asked = false
+        private set
+    /** Whether something else has it now: the music stays quiet. */
+    var held = false
+        private set
+
+    /** Whether to ask for it now that the music is [on] or not. */
+    fun shouldAsk(on: Boolean): Boolean = on && !asked
+
+    /** What Android answered when it was asked for. */
+    fun answered(granted: Boolean) {
+        asked = granted
+        held = !granted
+    }
+
+    /** One of AudioManager's focus changes. */
+    fun changed(change: Int) {
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> held = false
+            AudioManager.AUDIOFOCUS_LOSS -> { held = true; asked = false }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> held = true
+        }
     }
 }
