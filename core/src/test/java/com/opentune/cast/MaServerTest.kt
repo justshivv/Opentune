@@ -7,23 +7,9 @@ import android.net.nsd.NsdServiceInfo
 import androidx.test.core.app.ApplicationProvider
 import com.opentune.cast.MaServer.Problem
 import com.opentune.cast.MusicAssistantTest.PretendServer
-import java.io.InputStream
-import java.io.OutputStream
+import com.opentune.data.account.FakeSealer
 import java.net.InetAddress
-import java.security.Key
-import java.security.KeyStoreSpi
-import java.security.Provider
-import java.security.SecureRandom
-import java.security.Security
-import java.security.cert.Certificate
-import java.security.spec.AlgorithmParameterSpec
-import java.util.Collections
-import java.util.Date
-import java.util.Enumeration
 import java.util.concurrent.CopyOnWriteArrayList
-import javax.crypto.KeyGeneratorSpi
-import javax.crypto.SecretKey
-import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -307,18 +293,18 @@ class MaServerTest {
         }
     }
 
-    /** Kept on the phone and read again when the app starts: the token is still only its server's. */
+    /** Kept on the phone, sealed, and read again when the app starts: the token is still only its server's. */
     @Test fun theTokenIsForItsServerAfterARestart() {
         val prefs = MaServer::class.java.getDeclaredField("prefs").apply { isAccessible = true }
         val key = MaServer::class.java.getDeclaredField("key").apply { isAccessible = true }
         val saved = context.getSharedPreferences("music_assistant", Context.MODE_PRIVATE)
+        val sealer = FakeSealer()
         fun restart() {
             key.set(MaServer, null)
-            MaServer.init(context)
+            MaServer.init(context, sealer)
         }
-        Security.addProvider(PretendKeyStore())
         try {
-            MaServer.init(context)
+            MaServer.init(context, sealer)
             assertNull(MaServer.save("192.168.1.5", "good-token"))
             assertFalse("good-token" in saved.all.toString())
             restart()
@@ -345,48 +331,22 @@ class MaServerTest {
             restart()
             assertNull(MaServer.address.value)
             assertNull(MaServer.tokenFor("my server"))
+            // Sealed with a key that's gone (a backup restored on another phone): dropped, not read.
+            assertNull(MaServer.save("192.168.1.7", "good-token"))
+            sealer.key = 2
+            restart()
+            assertFalse(MaServer.hasToken.value)
+            assertNull(MaServer.tokenFor("192.168.1.7"))
+            // Forgotten, the key goes with it.
+            sealer.key = 1
+            assertNull(MaServer.save("192.168.1.7", "good-token"))
+            MaServer.forget()
+            assertEquals(1, sealer.forgotten)
+            assertTrue(saved.all.isEmpty())
         } finally {
             MaServer.forget()
             prefs.set(MaServer, null)
-            Security.removeProvider("AndroidKeyStore")
-        }
-    }
-
-    /** The phone's keystore, as far as [MaServer] uses it; it isn't there off a phone. */
-    class PretendKeyStore : Provider("AndroidKeyStore", 1.0, "for tests") {
-        init {
-            put("KeyStore.AndroidKeyStore", Store::class.java.name)
-            put("KeyGenerator.AES", Generator::class.java.name)
-        }
-
-        class Generator : KeyGeneratorSpi() {
-            override fun engineInit(random: SecureRandom?) = Unit
-            override fun engineInit(params: AlgorithmParameterSpec?, random: SecureRandom?) = Unit
-            override fun engineInit(size: Int, random: SecureRandom?) = Unit
-            override fun engineGenerateKey(): SecretKey = SecretKeySpec(ByteArray(16).also { SecureRandom().nextBytes(it) }, "AES").also { made = it }
-        }
-
-        class Store : KeyStoreSpi() {
-            override fun engineGetKey(alias: String?, password: CharArray?): Key? = made
-            override fun engineDeleteEntry(alias: String?) { made = null }
-            override fun engineLoad(stream: InputStream?, password: CharArray?) = Unit
-            override fun engineStore(stream: OutputStream?, password: CharArray?) = Unit
-            override fun engineGetCertificateChain(alias: String?): Array<Certificate>? = null
-            override fun engineGetCertificate(alias: String?): Certificate? = null
-            override fun engineGetCreationDate(alias: String?): Date? = null
-            override fun engineSetKeyEntry(alias: String?, key: Key?, password: CharArray?, chain: Array<out Certificate>?) = Unit
-            override fun engineSetKeyEntry(alias: String?, key: ByteArray?, chain: Array<out Certificate>?) = Unit
-            override fun engineSetCertificateEntry(alias: String?, cert: Certificate?) = Unit
-            override fun engineAliases(): Enumeration<String> = Collections.emptyEnumeration()
-            override fun engineContainsAlias(alias: String?) = made != null
-            override fun engineSize() = if (made != null) 1 else 0
-            override fun engineIsKeyEntry(alias: String?) = made != null
-            override fun engineIsCertificateEntry(alias: String?) = false
-            override fun engineGetCertificateAlias(cert: Certificate?): String? = null
-        }
-
-        companion object {
-            @Volatile private var made: SecretKey? = null
+            MaServer::class.java.getDeclaredField("sealer").apply { isAccessible = true }.set(MaServer, null)
         }
     }
 }

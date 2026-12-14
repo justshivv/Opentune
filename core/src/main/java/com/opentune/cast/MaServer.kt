@@ -2,15 +2,9 @@ package com.opentune.cast
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import com.opentune.data.DebugLog as Log
-import java.security.KeyStore
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
+import com.opentune.data.KeystoreSealer
+import com.opentune.data.SecretSealer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,14 +15,15 @@ import org.json.JSONArray
 
 /**
  * The Music Assistant server to cast through: the address set in Settings and its access
- * token. The token is kept encrypted with a key from the phone's keystore, is sent nowhere but
- * the server it was saved with ([tokenFor]), and never shows in the log. Another address needs
- * its token typed again. Servers found on the Wi-Fi are only offered there:
+ * token. The token is sealed with a key from the phone's keystore ([KeystoreSealer]), is sent
+ * nowhere but the server it was saved with ([tokenFor]), and never shows in the log. Another
+ * address needs its token typed again. Servers found on the Wi-Fi are only offered there:
  * anything on it can announce itself as one.
  */
 object MaServer {
     private const val TAG = "Cast"
-    private const val KEY_ALIAS = "opentune-music-assistant"
+    /** The keystore key the token is sealed with. */
+    const val KEY_ALIAS = "opentune.music-assistant.token"
 
     /** A server found on the Wi-Fi, from its `_mass._tcp` announcement; [address] as it would be typed. */
     data class Found(val address: String, val serverId: String?, val version: String?)
@@ -46,6 +41,7 @@ object MaServer {
     private class Key(val server: String, val token: String)
 
     private var prefs: SharedPreferences? = null
+    private var sealer: SecretSealer? = null
     @Volatile private var key: Key? = null
 
     private val _address = MutableStateFlow<String?>(null)
@@ -59,17 +55,18 @@ object MaServer {
     private val _hasToken = MutableStateFlow(false)
     val hasToken: StateFlow<Boolean> = _hasToken.asStateFlow()
 
-    fun init(context: Context) {
+    fun init(context: Context, sealer: SecretSealer = KeystoreSealer(KEY_ALIAS)) {
+        this.sealer = sealer
         key = null
         _hasToken.value = false
-        val p = context.getSharedPreferences("music_assistant", Context.MODE_PRIVATE)
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
         _address.value = p.getString("address", null)?.takeIf { MaClient.wsUrlOrNull(it) != null }
         val sealed = p.getString("token", null) ?: return
         // A token is only ever kept with its server: without one it's no use, and goes.
         val server = _address.value?.let(MaClient::wsUrlOrNull)
         val token = server?.let {
-            runCatching { open(sealed) }.onFailure { Log.w(TAG, "couldn't read the saved Music Assistant token") }.getOrNull()
+            runCatching { sealer.open(sealed) }.onFailure { Log.w(TAG, "couldn't read the saved Music Assistant token") }.getOrNull()
         }
         if (server == null || token == null) {
             p.edit().remove("token").apply()
@@ -107,7 +104,7 @@ object MaServer {
         val server = MaClient.wsUrlOrNull(address) ?: return Problem.NOT_AN_ADDRESS
         val typed = newToken?.trim()?.ifBlank { null }
         val t = typed ?: key?.takeIf { it.server == server }?.token ?: return Problem.NEEDS_TOKEN
-        val sealed = if (typed != null) runCatching { seal(typed) }.onFailure { Log.w(TAG, "couldn't seal the Music Assistant token") }.getOrNull() else null
+        val sealed = if (typed != null) sealer?.let { s -> runCatching { s.seal(typed) }.onFailure { Log.w(TAG, "couldn't seal the Music Assistant token") }.getOrNull() } else null
         key = Key(server, t)
         _address.value = address.trim()
         _hasToken.value = true
@@ -127,7 +124,7 @@ object MaServer {
         _hasToken.value = false
         _address.value = null
         prefs?.edit()?.remove("token")?.remove("address")?.apply()
-        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(KEY_ALIAS) }
+        sealer?.forget()
         // A cast through the server ends with it, rather than going on with commands that can't reach it.
         if (Cast.session.value?.target?.kind == CastTarget.Kind.MUSIC_ASSISTANT) Cast.disconnect()
         MaClient.forgetAll()
@@ -155,29 +152,7 @@ object MaServer {
         }
     }
 
-    // ---- Keeping the token ---------------------------------------------------------------
-
-    private fun sealingKey(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .build())
-        }.generateKey()
-    }
-
-    private fun seal(text: String): String {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, sealingKey()) }
-        return Base64.encodeToString(cipher.iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-    }
-
-    private fun open(sealed: String): String {
-        val bytes = Base64.decode(sealed, Base64.NO_WRAP)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, sealingKey(), GCMParameterSpec(128, bytes, 0, 12)) }
-        return String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
-    }
+    private const val PREFS = "music_assistant"
 }
 
 /** A Music Assistant player, as the cast sheet lists it. */
