@@ -38,6 +38,36 @@ object SpectralDecoder {
         }.getOrNull()
     }
 
+    /**
+     * Two files of one song, decoded from their middles and measured
+     * against each other, with each side's spectral top for the verdict.
+     */
+    suspend fun compare(a: File, b: File): Pair<AudioCompare.Report, String>? =
+        withContext(Dispatchers.Default) {
+            runCatching {
+                val pcmA = decodePcm(a, stereo = false, seconds = 30) ?: return@runCatching null
+                val pcmB = decodePcm(b, stereo = false, seconds = 30) ?: return@runCatching null
+                val samplesB = if (pcmB.sampleRate == pcmA.sampleRate) pcmB.samples
+                else resample(pcmB.samples, pcmB.sampleRate, pcmA.sampleRate)
+                val report = AudioCompare.compare(pcmA.samples, samplesB, pcmA.sampleRate * 2)
+                    ?: return@runCatching null
+                val cutoffA = SpectralCheck.analyze(pcmA.samples, pcmA.sampleRate).cutoffHz
+                val cutoffB = SpectralCheck.analyze(pcmB.samples, pcmB.sampleRate).cutoffHz
+                report to CompareVerdict.describe(report, cutoffA, cutoffB)
+            }.getOrNull()
+        }
+
+    private fun resample(samples: FloatArray, fromRate: Int, toRate: Int): FloatArray {
+        val out = FloatArray((samples.size.toLong() * toRate / fromRate).toInt())
+        for (i in out.indices) {
+            val at = i.toDouble() * fromRate / toRate
+            val index = at.toInt().coerceAtMost(samples.size - 2)
+            val fraction = (at - index).toFloat()
+            out[i] = samples[index] * (1 - fraction) + samples[index + 1] * fraction
+        }
+        return out
+    }
+
     private fun decodePcm(file: File, stereo: Boolean, seconds: Int): Pcm? {
         val extractor = MediaExtractor()
         extractor.setDataSource(file.path)
