@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.After
@@ -207,11 +208,20 @@ class ConnectSessionTest {
         return got
     }
 
-    /** A device from before [ConnectMsg.Presence.lite]: says it's here, and nothing else. */
+    /**
+     * A device from before [ConnectMsg.Presence.lite]: says it's here, and nothing else; again every
+     * [Timings.presenceMs], as a real one does, so a slow machine doesn't see it go between tests' steps.
+     */
     private fun oldDevice(id: String) {
         val key = com.opentune.data.together.Schnorr.newPrivateKey()
-        val hello = ConnectMsg.Presence(id, 1, System.currentTimeMillis(), name = "Old", form = "web")
-        hub.deliver(NostrEvent.signed(key, ConnectSession.KIND, listOf(listOf("t", group.tag)), ConnectMsg.fit(hello, group)))
+        scope.launch {
+            var seq = 0L
+            while (true) {
+                val hello = ConnectMsg.Presence(id, ++seq, System.currentTimeMillis(), name = "Old", form = "web")
+                hub.deliver(NostrEvent.signed(key, ConnectSession.KIND, listOf(listOf("t", group.tag)), ConnectMsg.fit(hello, group)))
+                delay(fast.presenceMs)
+            }
+        }
     }
 
     private val r = (1..8).map { "wss://r$it" }
