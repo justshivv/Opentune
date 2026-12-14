@@ -457,6 +457,57 @@ class ConnectSessionTest {
         eventually("the new b shows a's queue", ms = 1_500) { again.view.value.controlling?.state?.queue == listOf(track('y'), track('z')) }
     }
 
+    @Test fun aQueueCutToFitIsNamedAsItWentSoItIsntAskedForAgain() {
+        val slow = fast.copy(queueMs = 60_000)
+        val a = Dev("a", "Phone", timings = slow).start()
+        val b = Dev("b", "Chrome", timings = slow).start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        // A hundred long-titled songs: more than fits under the relays' limit, so fit() cuts the queue.
+        val long = (0 until ConnectMsg.MAX_QUEUE).map { CTrack("%011d".format(it), "Song $it " + "x".repeat(900), "Artist") }
+        onLoop { a.player.track = track('x'); a.player.queue = long; a.player.playing = true; a.session.localChanged() }
+        eventually("b has the queue, cut") { (b.view.value.controlling?.state?.queue?.size ?: 0) in 1 until long.size }
+        val before = hub.routes.size
+        Thread.sleep(slow.stateMs * 10)
+        val later = hub.routes.toList().drop(before)
+        assertTrue("states without the queue went", later.any { it.first == "a" && (it.second as? ConnectMsg.State)?.kept == true })
+        assertTrue("b never asked for it whole", later.none { it.first == "b" && (it.second as? ConnectMsg.Ping)?.full == true })
+        assertTrue("a didn't send it whole again", later.none { it.first == "a" && (it.second as? ConnectMsg.State)?.let { st -> !st.kept && st.queue.isNotEmpty() } == true })
+    }
+
+    @Test fun aDeviceHeardAgainIsAskedForItsStateWhole() {
+        val a = Dev("a", "Phone").start()
+        val b = Dev("b", "Chrome").start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        // a is paused: it says nothing unasked. b goes deaf long enough to drop it, then hears again.
+        onLoop { a.player.track = track('x'); a.player.queue = listOf(track('y')); a.player.playing = false; a.session.localChanged() }
+        eventually("b sees a") { b.view.value.controlling?.state?.track == track('x') || b.view.value.devices.any { it.id == "a" && it.state?.track == track('x') } }
+        hub.deaf += "b"
+        eventually("b drops a") { b.others().isEmpty() }
+        hub.deaf -= "b"
+        val before = hub.routes.size
+        eventually("b asks a for its state whole") { hub.routes.toList().drop(before).any { it.first == "b" && (it.second as? ConnectMsg.Ping)?.let { p -> p.to == "a" && p.full } == true } }
+        eventually("and has it again") { b.view.value.devices.any { it.id == "a" && it.state?.track == track('x') } }
+    }
+
+    @Test fun aGoodbyeEndsTheStatesToADroppedInbox() {
+        val a = Dev("a", "Phone").start()
+        val b = Dev("b", "Chrome").start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        onLoop { a.player.track = track('x'); a.player.playing = true; a.session.localChanged() }
+        // b goes silent: a drops it, and keeps sending to its inbox a while.
+        hub.rule = { m -> if (m.from == "b" && m !is ConnectMsg.Leave) emptyList() else listOf(0L) }
+        eventually("a drops b", ms = 5_000) { a.others().isEmpty() }
+        val box = b.inbox
+        eventually("states still go to b's inbox") { hub.filedAs.toList().any { it.first == "a" && it.second is ConnectMsg.State && box in it.third } }
+        // Then b says goodbye: nothing more for it.
+        onLoop { b.session.stop() }
+        eventually("a heard the goodbye") { hub.routes.toList().any { it.first == "b" && it.second is ConnectMsg.Leave } }
+        Thread.sleep(200)
+        val after = hub.filedAs.size
+        Thread.sleep(fast.stateMs * 5)
+        assertTrue(hub.filedAs.toList().drop(after).none { it.first == "a" && box in it.third })
+    }
+
     @Test fun aRemoveThatFailsThereBringsTheQueueBack() {
         val slow = fast.copy(queueMs = 60_000)
         val a = Dev("a", "Phone", timings = slow).start()

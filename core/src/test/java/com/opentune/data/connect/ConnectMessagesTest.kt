@@ -46,7 +46,6 @@ class ConnectMessagesTest {
         for (m in all) assertEquals(m, ConnectMsg.decode(ConnectMsg.encode(m)))
     }
 
-    /** The web player writes these by hand; this pins the format both sides use. */
     @Test fun aQueuesIdIsTheSameOnTheWeb() {
         // web/app/src/connect/connect.test.ts checks the same values.
         val q = listOf(CTrack("a".repeat(11), "A", "X"), CTrack("b".repeat(11), "B", "X"))
@@ -54,6 +53,7 @@ class ConnectMessagesTest {
         assertEquals("811c9dc5", ConnectMsg.queueId(emptyList()))
     }
 
+    /** The web player writes these by hand; this pins the format both sides use. */
     @Test fun theWireFormatIsPinned() {
         assertEquals(
             Command("a", 1, 2, to = "b", id = "c", action = "seek", pos = 5000),

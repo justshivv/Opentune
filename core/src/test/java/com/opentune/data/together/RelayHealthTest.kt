@@ -32,14 +32,21 @@ class RelayHealthTest {
         val t = 1_000_000L
         RelayHealth.passedOn("wss://a", 200, t)
         RelayHealth.passedOn("wss://b", 200, t)
-        // a takes events and stops passing them on: each missed echo counts as very slow.
-        repeat(3) { RelayHealth.passedOn("wss://a", RelayHealth.MISSED_MS, t + 1_000) }
+        // a takes events and stops passing them on: put after the others.
+        RelayHealth.missed("wss://a", t + 1_000)
         assertEquals(listOf("wss://b", "wss://c", "wss://a"), RelayHealth.ranked(urls, t + 2_000))
-        // Ten minutes on, that says nothing: a is as good as unmeasured again, and so is b.
-        assertEquals(urls, RelayHealth.ranked(urls, t + 11 * 60_000L))
+        // Quick OKs between the checks don't make up for it: it stays last until an event comes back.
+        repeat(10) { RelayHealth.passedOn("wss://a", 50, t + 3_000 + it) }
+        assertEquals(listOf("wss://b", "wss://c", "wss://a"), RelayHealth.ranked(urls, t + 4_000))
+        RelayHealth.delivered("wss://a")
+        assertEquals(urls, RelayHealth.ranked(urls, t + 5_000))
+        // Ten minutes on, a measurement says nothing: a is as good as unmeasured again, and so is b.
+        RelayHealth.passedOn("wss://a", 9_000, t + 6_000)
+        RelayHealth.missed("wss://c", t + 6_000)
+        assertEquals(urls, RelayHealth.ranked(urls, t + 17 * 60_000L))
         // A fresh measurement then starts over instead of averaging in the old one.
-        RelayHealth.passedOn("wss://a", 300, t + 12 * 60_000L)
-        assertEquals(urls, RelayHealth.ranked(urls, t + 12 * 60_000L))
+        RelayHealth.passedOn("wss://a", 300, t + 18 * 60_000L)
+        assertEquals(urls, RelayHealth.ranked(urls, t + 18 * 60_000L))
     }
 
     @Test fun aWaitAskedForIsRead() {

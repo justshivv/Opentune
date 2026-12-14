@@ -218,16 +218,21 @@ sealed interface ConnectMsg {
          * [msg] sealed for [group], its queue cut from the end until it fits a relay's limit; for
          * settings, their biggest optional parts left out one by one (see [SharedSettings.lighter]).
          */
-        fun fit(msg: ConnectMsg, group: ConnectGroup, limit: Int = MAX_SEALED): String {
+        fun fit(msg: ConnectMsg, group: ConnectGroup, limit: Int = MAX_SEALED): String = fitted(msg, group, limit).first
+
+        /** As [fit], with the message as it was sealed: its queue, cut to fit, is what the receiver gets. */
+        fun fitted(msg: ConnectMsg, group: ConnectGroup, limit: Int = MAX_SEALED): Pair<String, ConnectMsg> {
             if (msg is Settings) {
                 var sealed = group.seal(encode(msg))
-                val doc = msg.settings as? JsonObject ?: return sealed
+                val doc = msg.settings as? JsonObject ?: return sealed to msg
                 var step = 0
+                var m: ConnectMsg = msg
                 while (sealed.length > limit) {
                     val lighter = SharedSettings.lighter(doc, step++) ?: break
-                    sealed = group.seal(encode(msg.copy(settings = lighter)))
+                    m = msg.copy(settings = lighter)
+                    sealed = group.seal(encode(m))
                 }
-                return sealed
+                return sealed to m
             }
             var m = trimmed(msg, MAX_QUEUE)
             var sealed = group.seal(encode(m))
@@ -237,7 +242,7 @@ sealed interface ConnectMsg {
                 m = trimmed(m, size * 3 / 4)
                 sealed = group.seal(encode(m))
             }
-            return sealed
+            return sealed to m
         }
 
         private fun queueOf(m: ConnectMsg) = when (m) {

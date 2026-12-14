@@ -223,9 +223,8 @@ class RelayPool(
         when ((msg.getOrNull(0) as? JsonPrimitive)?.contentOrNull) {
             "EVENT" -> {
                 val event = (msg.getOrNull(2) as? JsonObject)?.let(NostrEvent::parse) ?: return
-                // One of this pool's own, back from the relay: how long the relay took to pass it on.
                 // One of this pool's own, back: the relay passes events on (its speed is its OK's).
-                synchronized(recent) { awaiting[event.id]?.remove(url) }
+                if (synchronized(recent) { awaiting[event.id]?.remove(url) } != null) RelayHealth.delivered(url)
                 val fresh = synchronized(seen) { seen.put(event.id, Unit) == null }
                 if (fresh) _events.tryEmit(event)
             }
@@ -338,7 +337,7 @@ class RelayPool(
             val comesBack = event.tags.any { t -> t.size >= 2 && t[0] == "t" && t[1] in heardTags }
             if (comesBack && to.isNotEmpty()) awaiting[event.id] = to.associateWithTo(HashMap()) { now }
         }
-        overdue.forEach(RelayHealth::missed)
+        overdue.forEach { RelayHealth.missed(it, now) }
     }
 
     /** Sends [event] to every connected relay that takes it; false if none is connected. */
@@ -466,10 +465,13 @@ object RelayHealth {
     /** How long each relay takes to pass an event on, as measured here (smoothed), in ms, and when last measured. */
     private val delay = HashMap<String, Double>()
     private val measuredAt = HashMap<String, Long>()
+    /**
+     * When each relay last kept one of this device's events from coming back: it takes events (its OK
+     * may be quick) and doesn't pass them on. Kept apart from its speed, and until one comes back.
+     */
+    private val missedAt = HashMap<String, Long>()
     /** A measurement this old says nothing any more: the relay counts as not yet measured. */
     private const val STALE_MS = 10 * 60_000L
-    /** What an event a relay never passed back counts as: very slow. */
-    const val MISSED_MS = 10_000L
     const val MAX_MS = 6 * 3_600_000L
     private const val TROUBLE_MS = 3_600_000L
     /** Up to this, a relay counts as quick: differences below it (where in the world a device is) change nothing. */
@@ -486,18 +488,26 @@ object RelayHealth {
         measuredAt[url] = now
     }
 
-    /** [url] didn't pass one of this device's events back in time: counted as very slow. */
-    fun missed(url: String) = passedOn(url, MISSED_MS)
+    /**
+     * [url] didn't pass one of this device's events back in time: it's put after the relays that do,
+     * whatever its OKs say, until an event comes back from it ([delivered]) or the mark grows stale.
+     */
+    @Synchronized fun missed(url: String, now: Long = System.currentTimeMillis()) { missedAt[url] = now }
+
+    /** One of this device's events came back from [url]: it passes them on. */
+    @Synchronized fun delivered(url: String) { missedAt.remove(url) }
 
     /**
      * [urls] best first, as met here: those that refused something in the last hour last, then
-     * those slow to pass an event on (over [QUICK_MS], and over [SLOW_MS] after those), and among
+     * those that kept an event from coming back ([missed]), then those slow to take an event
+     * (their OK over [QUICK_MS], and over [SLOW_MS] after those), and among
      * the rest the order they came in (the least likely to be out of reach first). Speed only
      * counts in those broad steps: a relay a little quicker from here isn't better for it.
      */
     @Synchronized fun ranked(urls: List<String>, now: Long = System.currentTimeMillis()): List<String> =
         urls.withIndex().sortedWith(compareBy(
             { (_, u) -> lastRefused[u]?.let { now - it < TROUBLE_MS } == true },
+            { (_, u) -> missedAt[u]?.let { now - it < STALE_MS } == true },
             { (_, u) -> delay[u]?.takeIf { now - (measuredAt[u] ?: 0) < STALE_MS }?.let { if (it <= QUICK_MS) 0 else if (it <= SLOW_MS) 1 else 2 } ?: 0 },
             { it.index },
         )).map { it.value }
@@ -528,5 +538,5 @@ object RelayHealth {
     }
 
     /** For tests. */
-    @Synchronized fun reset() { marks.clear(); lastRefused.clear(); delay.clear(); measuredAt.clear() }
+    @Synchronized fun reset() { marks.clear(); lastRefused.clear(); delay.clear(); measuredAt.clear(); missedAt.clear() }
 }

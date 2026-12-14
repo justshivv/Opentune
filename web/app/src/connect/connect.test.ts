@@ -877,6 +877,30 @@ describe('where a state goes, as ConnectSession.route', () => {
     a.stop(); b2.stop();
   });
 
+  it('names a queue cut to fit as it went, so it isn’t asked for whole every time', async () => {
+    const group = await ConnectGroup.generate();
+    const sent: ConnectMsg[] = [];
+    const transport = bus(0, { group, rule: (m) => { sent.push(m); return [0]; } });
+    const pa = fakePlayer(); const pb = fakePlayer();
+    let vb: ConnectView | null = null;
+    const a = new ConnectSession(group, 'a', 'Phone', 'web', pa.player, () => {}, () => {}, fast, transport);
+    const b = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, (v) => { vb = v; }, () => {}, fast, transport);
+    a.start(); b.start();
+    // A hundred long-titled songs: more than fits under the relays' limit, so fit() cuts the queue.
+    pa.s.queue = Array.from({ length: MAX_QUEUE }, (_, i) => ({ id: String(i).padStart(11, '0'), title: `Song ${i} ${'x'.repeat(900)}`, artist: 'Artist' }));
+    play({ s: pa.s, session: a }, track('x'));
+    await eventually('b has the queue, cut', () => {
+      const n = (vb as ConnectView | null)?.devices[0]?.state?.queue?.length ?? 0;
+      return n > 0 && n < MAX_QUEUE;
+    });
+    const before = sent.length;
+    await wait(fast.stateMs * 10);
+    const later = sent.slice(before);
+    expect(later.some((m) => m.from === 'a' && m.type === 'state' && m.kept)).toBe(true);
+    expect(later.some((m) => m.from === 'b' && m.type === 'ping' && m.full)).toBe(false);
+    a.stop(); b.stop();
+  });
+
   it('goes to the others’ inboxes, so it doesn’t come back; under the group’s tag with an old device', async () => {
     const group = await ConnectGroup.generate();
     const listeners = new Map<(e: NostrEvent) => void, string[]>();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { accepted, connectAfter, GIVE_UP_AFTER, isDeadRelay, mayPublish, MISSED_MS, noteRefusal, passedOn, ranked, RelayPool, refusalOf, resetRelayHealth, retryAfter } from './nostr';
+import { accepted, connectAfter, GIVE_UP_AFTER, delivered, isDeadRelay, mayPublish, missed, noteRefusal, passedOn, ranked, RelayPool, refusalOf, resetRelayHealth, retryAfter } from './nostr';
 
 /** A socket to a relay that is down: it closes as soon as it's made. */
 class DeadSocket {
@@ -72,10 +72,17 @@ it('counts a relay that stops passing events on as slow, and lets old measuremen
   const t = 1_000_000;
   passedOn('wss://a', 200, t);
   passedOn('wss://b', 200, t);
-  for (let i = 0; i < 3; i++) passedOn('wss://a', MISSED_MS, t + 1_000);
+  missed('wss://a', t + 1_000);
   expect(ranked(urls, t + 2_000)).toEqual(['wss://b', 'wss://c', 'wss://a']);
-  // Ten minutes on, that says nothing: a is as good as unmeasured again.
-  expect(ranked(urls, t + 11 * 60_000)).toEqual(urls);
-  passedOn('wss://a', 300, t + 12 * 60_000);
-  expect(ranked(urls, t + 12 * 60_000)).toEqual(urls);
+  // Quick OKs between the checks don't make up for it: it stays last until an event comes back.
+  for (let i = 0; i < 10; i++) passedOn('wss://a', 50, t + 3_000 + i);
+  expect(ranked(urls, t + 4_000)).toEqual(['wss://b', 'wss://c', 'wss://a']);
+  delivered('wss://a');
+  expect(ranked(urls, t + 5_000)).toEqual(urls);
+  // Ten minutes on, a measurement says nothing: a is as good as unmeasured again.
+  passedOn('wss://a', 9_000, t + 6_000);
+  missed('wss://c', t + 6_000);
+  expect(ranked(urls, t + 17 * 60_000)).toEqual(urls);
+  passedOn('wss://a', 300, t + 18 * 60_000);
+  expect(ranked(urls, t + 18 * 60_000)).toEqual(urls);
 });

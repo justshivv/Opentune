@@ -45,6 +45,7 @@ export function resetRelayHealth(): void {
   failures.clear();
   everOpened.clear();
   marks.clear();
+  missedAt.clear();
   lastRefused.clear();
   delays.clear();
   measuredAt.clear();
@@ -99,8 +100,6 @@ const delays = new Map<string, number>();
 const measuredAt = new Map<string, number>();
 /** A measurement this old says nothing any more: the relay counts as not yet measured. */
 const STALE_MS = 10 * 60_000;
-/** What an event a relay never passed back counts as: very slow. */
-export const MISSED_MS = 10_000;
 /** How long a relay has to pass one of this browser's events back before it counts as missed. */
 const ECHO_WAIT_MS = 8_000;
 const TROUBLE_MS = 3_600_000;
@@ -115,19 +114,27 @@ export function passedOn(url: string, ms: number, now = Date.now()): void {
   delays.set(url, d === undefined ? m : d * 0.7 + m * 0.3);
   measuredAt.set(url, now);
 }
-/** [url] didn't pass one of this browser's events back in time: counted as very slow. */
-export const missed = (url: string, now = Date.now()) => passedOn(url, MISSED_MS, now);
+/**
+ * When each relay last kept one of this browser's events from coming back: it takes events (its OK may
+ * be quick) and doesn't pass them on. Kept apart from its speed, and until one comes back.
+ */
+const missedAt = new Map<string, number>();
+/** [url] didn't pass one of this browser's events back in time: put after those that do until one comes back. */
+export const missed = (url: string, now = Date.now()) => void missedAt.set(url, now);
+/** One of this browser's events came back from [url]: it passes them on. */
+export const delivered = (url: string) => void missedAt.delete(url);
 /**
  * [urls] best first, as met here: those that refused something in the last hour last, then those slow
  * to pass an event on (in broad steps only), and among the rest the order they came in. As RelayHealth.ranked.
  */
 export const ranked = (urls: string[], now = Date.now()) => {
   const trouble = (u: string) => (now - (lastRefused.get(u) ?? -Infinity) < TROUBLE_MS ? 1 : 0);
+  const lost = (u: string) => (now - (missedAt.get(u) ?? -Infinity) < STALE_MS ? 1 : 0);
   const slow = (u: string) => {
     const d = now - (measuredAt.get(u) ?? -Infinity) < STALE_MS ? delays.get(u) : undefined;
     return d === undefined || d <= QUICK_MS ? 0 : d <= SLOW_MS ? 1 : 2;
   };
-  return urls.map((u, i) => ({ u, i })).sort((a, b) => trouble(a.u) - trouble(b.u) || slow(a.u) - slow(b.u) || a.i - b.i).map((x) => x.u);
+  return urls.map((u, i) => ({ u, i })).sort((a, b) => trouble(a.u) - trouble(b.u) || lost(a.u) - lost(b.u) || slow(a.u) - slow(b.u) || a.i - b.i).map((x) => x.u);
 };
 export const mayPublish = (url: string, now = Date.now()) => now >= (marks.get(url)?.until ?? 0);
 export const connectAfter = (url: string) => { const m = marks.get(url); return m?.disconnect ? m.until : 0; };
@@ -273,7 +280,7 @@ export class RelayPool {
     const event = eventOf(msg[2]);
     if (!event) return;
     // One of this pool's own, back from the relay: it passes events on (its speed is its OK's).
-    this.awaiting.get(event.id)?.delete(url);
+    if (this.awaiting.get(event.id)?.delete(url)) delivered(url);
     if (this.seen.has(event.id)) return;
     this.remember(event.id);
     this.onEvent(event);

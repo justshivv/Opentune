@@ -2,7 +2,7 @@ import { newPrivateKey, publicKeyOf, toHex } from '@/together/crypto';
 import { RelayPool, signedEvent, type NostrEvent } from '@/together/nostr';
 import { RELAYS, type Transport, type TransportFactory } from '@/together/session';
 import type { ConnectGroup } from './group';
-import { decode, fit, MAX_QUEUE, queueId, type Ack, type Command, type ConnectMsg, type CTrack, type SettingsMsg, type StateMsg } from './messages';
+import { decode, fitted, MAX_QUEUE, queueId, type Ack, type Command, type ConnectMsg, type CTrack, type SettingsMsg, type StateMsg } from './messages';
 
 export const KIND = 21421;
 export const NOT_ANSWERING = "{0} isn't answering";
@@ -283,6 +283,8 @@ export class ConnectSession {
   private readonly askedFull = new Map<string, number>();
   private ticker: ReturnType<typeof setInterval> | null = null;
   private sending: Promise<void> = Promise.resolve();
+  /** The id of the queue the last whole state carried, as cut to fit: what the others keep. */
+  private sentQid: string | null = null;
   private reading: Promise<void> = Promise.resolve();
   private stopped = false;
   /** When each device left behind in a former group was last told to follow. */
@@ -692,7 +694,9 @@ export class ConnectSession {
         if (!known || restarted) {
           this.sayPresence();
           this.sayState(true);
-          this.ping(msg.from, now);
+          // The ping asks for its state whole too: one paused, restarted or back after it was dropped
+          // for silence says nothing unasked, and has no queue id here to compare.
+          this.ping(msg.from, now, true);
         }
         return;
       }
@@ -714,6 +718,8 @@ export class ConnectSession {
         this.lite.delete(msg.from);
         this.hearsOf.delete(msg.from);
         this.withInbox.delete(msg.from);
+        // Gone for good: no more states kept going to the inbox it had when dropped for silence.
+        this.droppedInboxes.delete(msg.from);
         this.reported.delete(msg.from);
         this.offsets.delete(msg.from);
         this.pinged.delete(msg.from);
@@ -866,10 +872,10 @@ export class ConnectSession {
     this.send({ type: 'ping', from: this.myId, seq: ++this.seq, at: now, to: id, c: now, full: true });
   }
 
-  private ping(id: string, now: number): void {
+  private ping(id: string, now: number, full = false): void {
     const before = this.pinged.get(id);
     this.pinged.set(id, { at: now, unanswered: (before?.unanswered ?? 0) + 1 });
-    this.send({ type: 'ping', from: this.myId, seq: ++this.seq, at: now, to: id, c: now });
+    this.send({ type: 'ping', from: this.myId, seq: ++this.seq, at: now, to: id, c: now, ...(full ? { full: true } : {}) });
   }
 
   private clockHeard(from: string, c: number, h: number, now: number): void {
@@ -1066,7 +1072,12 @@ export class ConnectSession {
     this.sending = this.sending.then(async () => {
       try {
         const tags = inboxes ?? [to.tag];
-        const event = await signedEvent(this.key, KIND, tags.map((t) => ['t', t]), await fit(m, to));
+        // A state without its queue names the queue as the others got it, not as it was before fit()
+        // cut it: else the id never matches, and they ask for the whole state every time.
+        const msg = m.type === 'state' && m.kept && this.sentQid ? { ...m, qid: this.sentQid } : m;
+        const { sealed, msg: went } = await fitted(msg, to);
+        if (went.type === 'state' && !went.kept && to === this.group) this.sentQid = queueId(went.queue ?? []);
+        const event = await signedEvent(this.key, KIND, tags.map((t) => ['t', t]), sealed);
         if (relays && this.pool?.publishTo) this.pool.publishTo(event, relays);
         else this.pool?.publish(event);
       } catch {

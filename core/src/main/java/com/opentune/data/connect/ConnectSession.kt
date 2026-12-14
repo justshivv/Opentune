@@ -292,7 +292,6 @@ internal class ConnectSession(
     )
     private val guesses = HashMap<String, Guess>()
 
-    /** Notes a change pressed here for [id], on top of the ones still waiting to show in its reports. */
     /**
      * An entry taken out or moved here didn't happen there (refused, or no answer): the queue
      * the device last said goes back on screen, rather than the guess staying until its next
@@ -306,6 +305,7 @@ internal class ConnectSession(
         setDevice(d.copy(state = st.copy(queue = last)))
     }
 
+    /** Notes a change pressed here for [id], on top of the ones still waiting to show in its reports. */
     private fun guess(id: String, playing: Boolean? = null, shuffle: Boolean? = null, smart: Boolean? = null, repeat: String? = null, autoplay: Boolean? = null, queue: List<CTrack>? = null) {
         val now = clock()
         val before = guesses[id] ?: Guess()
@@ -376,10 +376,16 @@ internal class ConnectSession(
         }
         // Not in [jobs]: it has to outlive stop() long enough to send the goodbye.
         scope.launch(Dispatchers.Default) {
+            // The id of the queue the last whole state carried, as cut to fit: what the others keep.
+            var sentQid: String? = null
             for (out in outbox) {
-                val m = out.msg
+                var m = out.msg
                 val start = System.nanoTime()
-                val sealed = ConnectMsg.fit(m, out.group)
+                // A state without its queue names the queue as the others got it, not as it was before
+                // fit() cut it: else the id never matches, and they ask for the whole state every time.
+                if (m is State && m.kept && sentQid != null) m = m.copy(qid = sentQid)
+                val (sealed, went) = ConnectMsg.fitted(m, out.group)
+                if (went is State && !went.kept && out.group === group) sentQid = ConnectMsg.queueId(went.queue)
                 val event = NostrEvent.signed(key, KIND, out.tags.map { listOf("t", it) }, sealed)
                 val signed = System.nanoTime()
                 val sent = out.relays?.let { transport.publish(event, it) } ?: transport.publish(event)
@@ -678,7 +684,9 @@ internal class ConnectSession(
                 if (restarted) reported -= msg.from
                 setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now))
                 // A device just arrived: tell it about this one straight away, and learn its clock.
-                if (known == null || restarted) { sayPresence(); sayState(force = true); ping(msg.from, now) }
+                // The ping asks for its state whole too: one paused, restarted or back after it was
+                // dropped for silence says nothing unasked, and has no queue id here to compare.
+                if (known == null || restarted) { sayPresence(); sayState(force = true); ping(msg.from, now, full = true) }
             }
             is State -> onState(msg, known, now)
             is Leave -> {
@@ -694,6 +702,8 @@ internal class ConnectSession(
                 lite.remove(msg.from)
                 hearsOf.remove(msg.from)
                 inboxes.remove(msg.from)
+                // Gone for good: no more states kept going to the inbox it had when dropped for silence.
+                droppedInboxes.remove(msg.from)
                 reported.remove(msg.from)
                 offsets.remove(msg.from)
                 pinged.remove(msg.from)
@@ -822,10 +832,10 @@ internal class ConnectSession(
         send(ConnectMsg.Ping(myId, ++seq, now, to = id, c = now, full = true))
     }
 
-    private fun ping(id: String, now: Long) {
+    private fun ping(id: String, now: Long, full: Boolean = false) {
         val before = pinged[id]
         pinged[id] = Pinged(now, (before?.unanswered ?: 0) + 1)
-        send(ConnectMsg.Ping(myId, ++seq, now, to = id, c = now))
+        send(ConnectMsg.Ping(myId, ++seq, now, to = id, c = now, full = full))
     }
 
     private fun clockHeard(p: ConnectMsg.Pong, now: Long) {

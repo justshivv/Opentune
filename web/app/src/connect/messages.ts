@@ -99,6 +99,11 @@ const queueSize = (m: ConnectMsg) => (m.type === 'state' || m.type === 'transfer
 
 /** [msg] sealed for [group], its queue cut from the end until it fits a relay's limit. */
 export async function fit(msg: ConnectMsg, group: ConnectGroup, limit = MAX_SEALED): Promise<string> {
+  return (await fitted(msg, group, limit)).sealed;
+}
+
+/** As [fit], with the message as it was sealed: its queue, cut to fit, is what the receiver gets. */
+export async function fitted(msg: ConnectMsg, group: ConnectGroup, limit = MAX_SEALED): Promise<{ sealed: string; msg: ConnectMsg }> {
   let m = trimmed(msg, MAX_QUEUE);
   let sealed = await group.seal(encode(m));
   while (sealed.length > limit) {
@@ -107,7 +112,7 @@ export async function fit(msg: ConnectMsg, group: ConnectGroup, limit = MAX_SEAL
     m = trimmed(m, Math.floor((size * 3) / 4));
     sealed = await group.seal(encode(m));
   }
-  return sealed;
+  return { sealed, msg: m };
 }
 
 /** A short id of [queue] (FNV-1a over its ids), for the state's qid; the app works it out the same way. */
