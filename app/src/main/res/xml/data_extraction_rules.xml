@@ -11,6 +11,7 @@
         <exclude domain="sharedpref" path="subsonic.xml" />
         <exclude domain="sharedpref" path="telegram.xml" />
         <exclude domain="sharedpref" path="listenbrainz.xml" />
+        <exclude domain="sharedpref" path="music_assistant.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="audio_addons.xml" />
@@ -20,5 +21,6 @@
         <exclude domain="sharedpref" path="subsonic.xml" />
         <exclude domain="sharedpref" path="telegram.xml" />
         <exclude domain="sharedpref" path="listenbrainz.xml" />
+        <exclude domain="sharedpref" path="music_assistant.xml" />
     </device-transfer>
 </data-extraction-rules>
