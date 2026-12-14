@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
  * Connects a Music Assistant server, so its players (and the speakers Home Assistant
  * knows) show in Play on. With none set, the servers found on the Wi-Fi are there to pick
  * from; the access token is made in Music Assistant's settings and kept encrypted on this phone.
+ * The saved token stays with its server: another address needs its token typed in.
  */
 @Composable
 fun MusicAssistantDialog(onDismiss: () -> Unit) {
@@ -40,6 +41,8 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
     val found by MaServer.found.collectAsState()
     val saved by MaServer.hasToken.collectAsState()
     var address by remember { mutableStateOf(MaServer.address.value.orEmpty()) }
+    // Only the server the token was saved with keeps it; another address needs its own.
+    val tokenKept = saved && MaServer.keepsToken(address)
     var token by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
@@ -70,14 +73,14 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
                 }
                 OutlinedTextField(
                     token, { token = it; result = null },
-                    label = { Text(if (saved) "Access token (saved)" else "Access token") },
-                    placeholder = { if (saved) Text("Leave empty to keep the saved one") },
+                    label = { Text(if (tokenKept) "Access token (saved)" else "Access token") },
+                    placeholder = { if (tokenKept) Text("Leave empty to keep the saved one") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                SheetButton("Test connection", loading = busy, enabled = !busy && address.isNotBlank() && (token.isNotBlank() || saved), onClick = {
+                SheetButton("Test connection", loading = busy, enabled = !busy && address.isNotBlank() && (token.isNotBlank() || tokenKept), onClick = {
                     busy = true
                     error = null
                     result = null
@@ -103,9 +106,10 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
         confirmButton = {
             SheetButton(
                 text = "Save",
-                enabled = !busy && address.isNotBlank() && (token.isNotBlank() || saved),
+                enabled = !busy && address.isNotBlank() && (token.isNotBlank() || tokenKept),
                 onClick = {
-                    if (MaServer.save(address, token.ifBlank { null })) onDismiss() else error = com.opentune.i18n.Tr.t("That address can't be read")
+                    val problem = MaServer.save(address, token.ifBlank { null })
+                    if (problem == null) onDismiss() else error = com.opentune.i18n.Tr.t(problem.message)
                 },
             )
         },

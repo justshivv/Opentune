@@ -21,9 +21,10 @@ import org.json.JSONArray
 
 /**
  * The Music Assistant server to cast through: the address set in Settings and its access
- * token. The token is kept encrypted with a key from the phone's keystore, is sent nowhere
- * but that server ([tokenFor]), and never shows in the log. Servers found on the Wi-Fi are
- * only offered there: anything on it can announce itself as one.
+ * token. The token is kept encrypted with a key from the phone's keystore, is sent nowhere but
+ * the server it was saved with ([tokenFor]), and never shows in the log. Another address needs
+ * its token typed again. Servers found on the Wi-Fi are only offered there:
+ * anything on it can announce itself as one.
  */
 object MaServer {
     private const val TAG = "Cast"
@@ -35,8 +36,14 @@ object MaServer {
     /** What "Test connection" learned. */
     data class Report(val version: String, val players: Int, val youTubeMusic: Boolean)
 
+    /** Why an address and token weren't saved, or can't be tested. */
+    enum class Problem(val message: String) {
+        NOT_AN_ADDRESS("That address can't be read"),
+        NEEDS_TOKEN("Enter the access token for this server"),
+    }
+
     /** The token, and the server it's for (as [MaClient.wsUrl] writes it); held together, so one is never used with another's. */
-    private class Key(val server: String?, val token: String)
+    private class Key(val server: String, val token: String)
 
     private var prefs: SharedPreferences? = null
     @Volatile private var key: Key? = null
@@ -53,20 +60,30 @@ object MaServer {
     val hasToken: StateFlow<Boolean> = _hasToken.asStateFlow()
 
     fun init(context: Context) {
+        key = null
+        _hasToken.value = false
         val p = context.getSharedPreferences("music_assistant", Context.MODE_PRIVATE)
         prefs = p
         _address.value = p.getString("address", null)?.takeIf { MaClient.wsUrlOrNull(it) != null }
         val sealed = p.getString("token", null) ?: return
-        val token = runCatching { open(sealed) }.onFailure {
-            Log.w(TAG, "couldn't read the saved Music Assistant token")
+        // A token is only ever kept with its server: without one it's no use, and goes.
+        val server = _address.value?.let(MaClient::wsUrlOrNull)
+        val token = server?.let {
+            runCatching { open(sealed) }.onFailure { Log.w(TAG, "couldn't read the saved Music Assistant token") }.getOrNull()
+        }
+        if (server == null || token == null) {
             p.edit().remove("token").apply()
-        }.getOrNull() ?: return
-        key = Key(_address.value?.let(MaClient::wsUrlOrNull), token)
+            return
+        }
+        key = Key(server, token)
         _hasToken.value = true
     }
 
     /** The token for the server at [url]: only the one set has it. Every connection gets it from here. */
-    internal fun tokenFor(url: String): String? = key?.takeIf { it.server != null && it.server == MaClient.wsUrlOrNull(url) }?.token
+    internal fun tokenFor(url: String): String? = key?.takeIf { it.server == MaClient.wsUrlOrNull(url) }?.token
+
+    /** Whether the saved token goes with [address]: only if it's the server the token was saved with. */
+    fun keepsToken(address: String): Boolean = tokenFor(address) != null
 
     /** Whether [target] can be cast to as things are set: a Music Assistant player only if it's on the server set. */
     fun allows(target: CastTarget): Boolean = target.ma?.let { tokenFor(it.server) != null } ?: true
@@ -81,23 +98,28 @@ object MaServer {
     }
 
     /**
-     * Keeps [address] and [newToken] (null: keep the saved one). False, with nothing changed,
-     * for an address that can't be one: a token is never kept without the server it's for.
+     * Keeps [address] and [newToken], or the saved token when [newToken] is empty and [address]
+     * is still its server. Null once saved; otherwise why not, with nothing changed: an address
+     * that can't be one, or another server with no token typed for it. A token is never kept
+     * without the server it was typed for.
      */
-    fun save(address: String, newToken: String?): Boolean {
-        val server = MaClient.wsUrlOrNull(address) ?: return false
-        val a = address.trim()
-        val t = if (newToken != null) newToken.trim().ifBlank { null } else key?.token
-        key = t?.let { Key(server, it) }
-        _address.value = a
-        _hasToken.value = t != null
+    fun save(address: String, newToken: String?): Problem? {
+        val server = MaClient.wsUrlOrNull(address) ?: return Problem.NOT_AN_ADDRESS
+        val typed = newToken?.trim()?.ifBlank { null }
+        val t = typed ?: key?.takeIf { it.server == server }?.token ?: return Problem.NEEDS_TOKEN
+        val sealed = if (typed != null) runCatching { seal(typed) }.onFailure { Log.w(TAG, "couldn't seal the Music Assistant token") }.getOrNull() else null
+        key = Key(server, t)
+        _address.value = address.trim()
+        _hasToken.value = true
         prefs?.edit()?.apply {
-            putString("address", a)
-            if (newToken != null) { if (t == null) remove("token") else putString("token", seal(t)) }
+            putString("address", address.trim())
+            // A new token that couldn't be sealed lasts until the app closes; the old one isn't
+            // left behind under the new address.
+            if (typed != null) { if (sealed != null) putString("token", sealed) else remove("token") }
         }?.apply()
         MaClient.forgetAll()
         Cast.dropOtherServers()
-        return true
+        return null
     }
 
     fun forget() {
@@ -112,10 +134,14 @@ object MaServer {
         Cast.dropOtherServers()
     }
 
-    /** Connects to [address], as typed, with [testToken] (null: the saved one) and reports what's there. */
+    /**
+     * Connects to [address], as typed, with [testToken] and reports what's there. With no token
+     * typed, the saved one is used only if [address] is its server; another server isn't sent it.
+     */
     suspend fun test(address: String, testToken: String?): Result<Report> = withContext(Dispatchers.IO) {
-        val url = MaClient.wsUrlOrNull(address) ?: return@withContext Result.failure(MaException(0, com.opentune.i18n.Tr.t("That address can't be read")))
-        val token = testToken?.trim()?.ifBlank { null } ?: key?.token
+        fun failure(p: Problem) = Result.failure<Report>(MaException(0, com.opentune.i18n.Tr.t(p.message)))
+        val url = MaClient.wsUrlOrNull(address) ?: return@withContext failure(Problem.NOT_AN_ADDRESS)
+        val token = testToken?.trim()?.ifBlank { null } ?: key?.takeIf { it.server == url }?.token ?: return@withContext failure(Problem.NEEDS_TOKEN)
         val client = MaClient(url, { token })
         client.retain()
         try {

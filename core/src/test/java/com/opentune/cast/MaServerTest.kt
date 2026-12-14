@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import androidx.test.core.app.ApplicationProvider
+import com.opentune.cast.MaServer.Problem
 import com.opentune.cast.MusicAssistantTest.PretendServer
 import java.io.InputStream
 import java.io.OutputStream
@@ -117,7 +118,7 @@ class MaServerTest {
         PretendServer("good-token").use { mine ->
             PretendServer("good-token").use { stranger ->
                 announce("127.0.0.1", stranger.port)
-                assertTrue(MaServer.save("127.0.0.1:${mine.port}", "good-token"))
+                assertNull(MaServer.save("127.0.0.1:${mine.port}", "good-token"))
                 scope.launch { Cast.findServers(context) }
                 scope.launch { Cast.findMusicAssistant() }
                 waitUntil { listed().size == 2 }
@@ -142,31 +143,64 @@ class MaServerTest {
             assertEquals(setOf("http://127.0.0.1:${stranger.port}", "https://ma.example.com"), MaServer.found.value.map { it.address }.toSet())
             assertEquals(0, stranger.connections.get())
             // Picked, it's the server set.
-            assertTrue(MaServer.save("http://127.0.0.1:${stranger.port}", "good-token"))
+            assertNull(MaServer.save("http://127.0.0.1:${stranger.port}", "good-token"))
             assertEquals("good-token", MaServer.tokenFor(stranger.url))
         }
     }
 
-    /** A token isn't kept without the server it's for, and one already kept isn't lost to a slip. */
+    /** A token isn't kept without the server it's for, one already kept isn't lost to a slip, and another server needs its own. */
     @Test fun aTokenIsNotKeptWithoutItsServer() {
         listOf("", "  ", "my server", "http://", "living_room:8095", "ws://[", "fe80::1:8095", "ftp://192.168.1.5").forEach { typed ->
-            assertFalse(typed, MaServer.save(typed, "good-token"))
+            assertEquals(typed, Problem.NOT_AN_ADDRESS, MaServer.save(typed, "good-token"))
             assertFalse(typed, MaServer.hasToken.value)
             assertNull(typed, MaServer.address.value)
             assertNull(typed, MaServer.tokenFor(typed))
         }
-        assertTrue(MaServer.save("192.168.1.5", "good-token"))
-        assertFalse(MaServer.save("my server", "other-token"))
+        // A server with no token is no use: nothing is saved.
+        assertEquals(Problem.NEEDS_TOKEN, MaServer.save("192.168.1.5", null))
+        assertNull(MaServer.address.value)
+        assertNull(MaServer.save("192.168.1.5", "good-token"))
+        assertEquals(Problem.NOT_AN_ADDRESS, MaServer.save("my server", "other-token"))
         assertEquals("192.168.1.5", MaServer.address.value)
         assertEquals("good-token", MaServer.tokenFor("http://192.168.1.5:8095/"))
-        // The server moved: typed in again, it keeps the token, and the old address loses it.
-        assertTrue(MaServer.save("192.168.1.6", null))
-        assertEquals("good-token", MaServer.tokenFor("192.168.1.6"))
+        // The same server written another way keeps it.
+        assertTrue(MaServer.keepsToken("HTTP://192.168.1.5:8095/"))
+        assertNull(MaServer.save("ws://192.168.1.5:8095/ws", null))
+        assertEquals("good-token", MaServer.tokenFor("192.168.1.5"))
+        // Another address doesn't: its token has to be typed, and the saved one stays where it was.
+        assertFalse(MaServer.keepsToken("192.168.1.6"))
+        assertEquals(Problem.NEEDS_TOKEN, MaServer.save("192.168.1.6", null))
+        assertEquals("ws://192.168.1.5:8095/ws", MaServer.address.value)
+        assertNull(MaServer.tokenFor("192.168.1.6"))
+        assertNull(MaServer.save("192.168.1.6", "other-token"))
+        assertEquals("other-token", MaServer.tokenFor("192.168.1.6"))
         assertNull(MaServer.tokenFor("192.168.1.5"))
         // Another port is another server.
         assertNull(MaServer.tokenFor("192.168.1.6:9000"))
         MaServer.forget()
         assertNull(MaServer.tokenFor("192.168.1.6"))
+    }
+
+    /** Test connection with no token typed sends the saved one only to its own server. */
+    @Test fun testingAnotherServerDoesntSendTheSavedToken() {
+        PretendServer("good-token").use { mine ->
+            PretendServer("good-token").use { stranger ->
+                assertNull(MaServer.save(mine.url, "good-token"))
+                // Typed in, or picked from those found on the Wi-Fi, with the token left empty.
+                val other = runBlocking { MaServer.test("127.0.0.1:${stranger.port}", null) }
+                assertTrue(other.isFailure)
+                assertEquals(Problem.NEEDS_TOKEN.message, other.exceptionOrNull()?.message)
+                giveItTime()
+                assertEquals(0, stranger.connections.get())
+                // Its own server, however it's written, is sent it.
+                val report = runBlocking { MaServer.test("http://127.0.0.1:${mine.port}/", null) }
+                assertTrue("$report", report.isSuccess)
+                assertEquals(listOf("good-token"), mine.tokens)
+                // A token typed for the test goes to the address tested.
+                assertTrue(runBlocking { MaServer.test("127.0.0.1:${stranger.port}", "good-token") }.isSuccess)
+                assertEquals(listOf("good-token"), stranger.tokens)
+            }
+        }
     }
 
     /** An address that can't be one fails the test of it, rather than ending the app. */
@@ -180,7 +214,7 @@ class MaServerTest {
     @Test fun aSpeakerOnAnotherServerDoesntGetTheToken() {
         PretendServer("new-token").use { old ->
             PretendServer("new-token").use { mine ->
-                MaServer.save(mine.url, "new-token")
+                assertNull(MaServer.save(mine.url, "new-token"))
                 assertFalse(MaServer.allows(speakerOn(old.url)))
                 Cast.connect(context, speakerOn(old.url))
                 waitUntil { Cast.session.value == null }
@@ -285,21 +319,28 @@ class MaServerTest {
         Security.addProvider(PretendKeyStore())
         try {
             MaServer.init(context)
-            MaServer.save("192.168.1.5", "good-token")
+            assertNull(MaServer.save("192.168.1.5", "good-token"))
             assertFalse("good-token" in saved.all.toString())
             restart()
             assertTrue(MaServer.hasToken.value)
             assertEquals("192.168.1.5", MaServer.address.value)
             assertEquals("good-token", MaServer.tokenFor("ws://192.168.1.5:8095/ws"))
             assertNull(MaServer.tokenFor("192.168.1.6"))
-            // As an earlier build could leave it, with no address: kept, for no server until one is set.
+            // A new server's token replaces the old one where it's kept, too.
+            assertNull(MaServer.save("192.168.1.6", "other-token"))
+            restart()
+            assertEquals("other-token", MaServer.tokenFor("192.168.1.6"))
+            assertNull(MaServer.tokenFor("192.168.1.5"))
+            // Kept with no address, as an earlier build could leave it: no server, so no token.
             saved.edit().remove("address").commit()
             restart()
             assertNull(MaServer.address.value)
-            assertNull(MaServer.tokenFor("192.168.1.5"))
-            MaServer.save("192.168.1.7", null)
-            assertEquals("good-token", MaServer.tokenFor("192.168.1.7"))
+            assertFalse(MaServer.hasToken.value)
+            assertFalse(saved.contains("token"))
+            assertEquals(Problem.NEEDS_TOKEN, MaServer.save("192.168.1.7", null))
+            assertNull(MaServer.tokenFor("192.168.1.7"))
             // Nor with one that can't be read.
+            assertNull(MaServer.save("192.168.1.7", "good-token"))
             saved.edit().putString("address", "my server").commit()
             restart()
             assertNull(MaServer.address.value)
