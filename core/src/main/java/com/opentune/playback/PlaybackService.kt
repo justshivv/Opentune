@@ -1976,8 +1976,11 @@ class PlaybackService : MediaLibraryService() {
                 return@launch
             }
             if (!skipped) return@launch
+            // Read on the main thread: ExoPlayer must only be touched here, not inside
+            // the background steer computation below.
+            val style = styleTarget(player)
             val order = withContext(Dispatchers.Default) {
-                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), styleTarget(player))
+                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), style)
             } ?: return@launch
             if (!unchanged()) return@launch
             // Moved into place one at a time, so each song keeps its item (and what's loaded of it).
