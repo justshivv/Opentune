@@ -228,6 +228,9 @@ class MaServerTest {
         listOf(
             "8.8.8.8", "203.0.113.5", "172.32.0.1", "192.169.1.1", "11.0.0.1", "ma.example.com", "local.example.com",
             "999.168.1.5", "[2001:db8::1]", "",
+            // An address written some other way than a plain dotted quad: a lookup may read it as
+            // a public one (8.8.8.8, 8.0.0.1), so it isn't taken as the home network.
+            "134744072", "0x08080808", "0x8.0x8.0x8.0x8", "010.0.0.1", "10.1", "192.168.010.5",
         ).forEach { assertFalse(it, MaClient.onHomeNetwork(it)) }
     }
 

@@ -455,7 +455,11 @@ class MaClient(
                 return ip.isLoopbackAddress || ip.isLinkLocalAddress || ip.isSiteLocalAddress || unique
             }
             val parts = h.split('.')
-            if (parts.size == 4 && parts.all { it.isNotEmpty() && it.length <= 3 && it.all(Char::isDigit) }) {
+            // Every part a number: an address. Only a plain dotted quad is read here. Any other way
+            // of writing one (134744072, 0x8080808, 010.0.0.1) a lookup may read as another address
+            // than it seems, so it isn't taken as the home network.
+            if (parts.all { NUMBER.matches(it) }) {
+                if (parts.size != 4 || parts.any { it.length > 3 || it.length > 1 && it[0] == '0' || !it.all(Char::isDigit) }) return false
                 val b = parts.map { it.toInt() }
                 if (b.any { it > 255 }) return false
                 return b[0] == 10 || b[0] == 127 || b[0] == 172 && b[1] in 16..31 || b[0] == 192 && b[1] == 168 || b[0] == 169 && b[1] == 254
@@ -465,6 +469,8 @@ class MaClient(
         }
 
         private val HOME_SUFFIXES = listOf(".local", ".home.arpa", ".internal", ".lan")
+        /** One part of an address written as numbers: decimal, octal or hex. */
+        private val NUMBER = Regex("0x[0-9a-f]*|[0-9]+")
     }
 }
 
