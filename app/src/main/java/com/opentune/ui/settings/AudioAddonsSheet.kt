@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -192,7 +193,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                             paused -> "Paused by its owner for now"
                             blocked -> "Needs a supported wired, USB or HDMI output"
                             !addon.enabled -> "Off"
-                            else -> com.opentune.i18n.Tr.f("Lossless · {0}", if (addon.manifest.downloads) "Streaming & downloads" else "Streaming only")
+                            else -> com.opentune.i18n.Tr.f("Lossless · {0}", if (addon.manifest.downloads) "streaming & downloads" else "streaming only")
                         }
                         val tone = when {
                             addon.ownerOff || availability[addon.key] == false -> Tone.Bad
@@ -202,6 +203,9 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                             else -> Tone.Good
                         }
                         val on = addon.enabled && !addon.ownerOff
+                        // The official add-on, while on, wears its own card: a deep AerTune
+                        // gradient with a fine light edge, apart from every other source.
+                        val official = on && FirstPartyAddonAuth.isAerTune(addon.base)
                         Column(Modifier.fillMaxWidth()
                             .onSizeChanged { rowHeights[addon.key] = it.height }
                             .zIndex(if (dragging) 1f else 0f)
@@ -211,14 +215,20 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                 shape = cardShape
                                 clip = false
                             }
-                            .background(
-                                // Only a row being dragged has a card of its own, lifted off the list. At rest
-                                // the rows sit on the group's card (on the page itself in the Poster layout),
-                                // so no row shows its own rounded corners against the next.
-                                if (dragging || lift > 0f) c.surfaceContainerHighest.copy(alpha = lift.coerceIn(0f, 1f)) else Color.Transparent,
-                                AppShapes.large,
+                            .then(
+                                if (official) Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .clip(AppShapes.large)
+                                    .background(Brush.horizontalGradient(listOf(Color(0xFF171430), Color(0xFF1E1A40), Color(0xFF241F4A))))
+                                    .border(1.dp, Color(0xFF8B7FF0).copy(alpha = 0.35f), AppShapes.large)
+                                else Modifier.background(
+                                    // Only a row being dragged has a card of its own, lifted off the list. At rest
+                                    // the rows sit on the group's card (on the page itself in the Poster layout),
+                                    // so no row shows its own rounded corners against the next.
+                                    if (dragging || lift > 0f) c.surfaceContainerHighest.copy(alpha = lift.coerceIn(0f, 1f)) else Color.Transparent,
+                                    AppShapes.large,
+                                )
                             )) {
-                            if (index > 0) com.opentune.ui.components.RowDivider()
+                            if (index > 0 && !official) com.opentune.ui.components.RowDivider()
                             Row(
                                 Modifier.fillMaxWidth().clickable { expanded = if (expanded == addon.key) null else addon.key }.padding(start = 20.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -234,7 +244,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                 Spacer(Modifier.width(16.dp))
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(addon.manifest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                        Text(addon.manifest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = if (official) Color.White else c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                         if (addon.admin) {
                                             Text("Admin", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = c.tertiary,
                                                 modifier = Modifier.padding(start = 8.dp).background(c.tertiary.copy(alpha = 0.16f), AppShapes.extraSmall).padding(horizontal = 6.dp, vertical = 1.dp))
@@ -251,7 +261,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                             Tone.Bad -> c.error
                                         }))
                                         Spacer(Modifier.width(6.dp))
-                                        Text(status, style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+                                        Text(status, style = MaterialTheme.typography.bodyMedium, color = if (official) Color(0xFFCFC8FF) else c.onSurfaceVariant)
                                     }
                                 }
                                 Spacer(Modifier.width(8.dp))
