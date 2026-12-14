@@ -170,6 +170,7 @@ class UsbAudioDescriptorsTest {
         assertEquals(24, UsbAudioDescriptors.choose(d, 2, 24, 96_000)!!.bits)
         // A rate the endpoint cannot carry is still refused.
         assertNull(UsbAudioDescriptors.choose(d, 2, 16, 192_000))
+        assertNull(UsbAudioDescriptors.choose(d, 2, 24, 192_000))
     }
 
     @Test fun adaptivePacketsAreExactlySized() {
