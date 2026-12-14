@@ -125,6 +125,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
     var draggingKey by remember { mutableStateOf<String?>(null) }
     var draggedTop by remember { mutableFloatStateOf(0f) }
     val availability by AddonRefresh.availability.collectAsState()
+    val health by com.opentune.data.addons.AddonHealthStore.stats.collectAsState()
     val scope = rememberCoroutineScope()
     val haptics = com.opentune.ui.components.rememberHaptics()
     var expanded by remember { mutableStateOf<String?>(null) }
@@ -288,6 +289,12 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                             }
                             if (expanded == addon.key) Column(Modifier.padding(start = 68.dp, end = 20.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(if (addon.admin) "Added by the admin" else AddonProtocol.url(addon.base).host, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+                                Text(
+                                    health[addon.key]?.takeIf { it.attempts > 0 }?.let {
+                                        "Health ${it.score}/100 · ${(it.successRate * 100).toInt()}% answered · ${it.averageLatencyMs} ms average"
+                                    } ?: "Health: no answers yet",
+                                    style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant,
+                                )
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     SmallPill("Check now") { scope.launch {
                                         if (!AddonStore.usable(addon)) { checks = checks + (addon.key to "Off, or waiting for a supported output"); return@launch }
