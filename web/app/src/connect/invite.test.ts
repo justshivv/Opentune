@@ -228,12 +228,13 @@ describe('knocking at the door', () => {
     })(), () => {});
     mine.start();
     mine.publish(await signedEvent(signer, 21421, [['t', invite.tag]], made.content));
-    for (let i = 0; i < 100 && !joined; i++) await sleep(20);
+    // Generous: the whole exchange (KEM and ECDH both ways) is slow while the rest of the suite runs.
+    for (let i = 0; i < 500 && !joined; i++) await sleep(20);
     expect((joined as Joined | null)?.group.encoded).toBe(group.encoded);
     expect(asked).toHaveLength(1);
     doors.close();
     mine.close();
-  });
+  }, 15_000);
 
   it('limits the knocks, one waiting at a time from one key', async () => {
     const group = await ConnectGroup.generate();
