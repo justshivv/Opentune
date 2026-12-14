@@ -534,6 +534,10 @@ class PlaybackService : MediaLibraryService() {
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .setSpatializationBehavior(
+                        if (AppSettings.playback.value.systemSpatialAudio) C.SPATIALIZATION_BEHAVIOR_AUTO
+                        else C.SPATIALIZATION_BEHAVIOR_NEVER
+                    )
                     .build(),
                 /* handleAudioFocus= */ true,
             )
