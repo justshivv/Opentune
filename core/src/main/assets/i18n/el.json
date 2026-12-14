@@ -4473,5 +4473,11 @@
 "The account has a new invite": "Ο λογαριασμός έχει νέα πρόσκληση",
 "To let this device in, check that {0} shows the same code:": "Για να αφήσετε αυτήν τη συσκευή να μπει, ελέγξτε ότι η {0} δείχνει τον ίδιο κωδικό:",
 "your other device": "η άλλη σας συσκευή",
-"{0} wants to join your devices": "Η συσκευή {0} θέλει να συνδεθεί με τις συσκευές σας"
+"{0} wants to join your devices": "Η συσκευή {0} θέλει να συνδεθεί με τις συσκευές σας",
+"This link no longer works. Make a new one on your other device.": "Αυτός ο σύνδεσμος δεν λειτουργεί πια. Δημιουργήστε νέο στην άλλη συσκευή σας.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Το κλειδί των συσκευών σας βρισκόταν χωρίς κρυπτογράφηση στον λογαριασμό σας στο YouTube, γι’ αυτό άλλαξε. Αφήστε ξανά τις άλλες συσκευές σας να μπουν όταν χτυπήσουν.",
+"Save your devices' key unencrypted?": "Αποθήκευση του κλειδιού των συσκευών σας χωρίς κρυπτογράφηση;",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "Αυτό το τηλέφωνο δεν μπορεί να κρυπτογραφήσει το κλειδί που συνδέει τις συσκευές σας. Αποθηκεύστε το χωρίς κρυπτογράφηση ή κρατήστε το μόνο μέχρι να κλείσει το NepTune και συνδέστε ξανά τις συσκευές σας την επόμενη φορά.",
+"Save it": "Αποθήκευση",
+"Only until it closes": "Μόνο μέχρι να κλείσει"
 }

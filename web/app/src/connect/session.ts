@@ -76,8 +76,10 @@ export interface Device {
   receivedAt: number;
   /** When it took the music (see StateMsg.since), on this device's clock. */
   since: number;
-  /** What its presence said of `doors` (messages.ts). */
+  /** What its presence said of `doors` (messages.ts); none before one was heard (a state can come first). */
   doors?: number;
+  /** Its presence says it found the group's secret in the account in the clear. */
+  seen?: boolean;
 }
 
 /**
@@ -216,6 +218,8 @@ export class ConnectSession {
    * it (empty if it has none); answered later with [answer]. Unset, each is answered "unsupported".
    */
   onSettings: ((msg: SettingsMsg, name: string) => void) | null = null;
+  /** Whether this browser found the group's secret in the account in the clear: said in its presence (`seen`). */
+  secretSeen: () => boolean = () => false;
 
   constructor(
     readonly group: ConnectGroup,
@@ -593,7 +597,7 @@ export class ConnectSession {
       case 'presence': {
         if (!this.newer(this.lastPresence, msg)) return this.touch(msg.from, now);
         const base: Device = known ?? { id: msg.from, name: msg.name, form: msg.form, lastSeen: now, state: null, receivedAt: 0, since: 0 };
-        this.setDevice({ ...base, name: msg.name, form: msg.form, lastSeen: now, doors: typeof msg.doors === 'number' ? msg.doors : 0 });
+        this.setDevice({ ...base, name: msg.name, form: msg.form, lastSeen: now, doors: typeof msg.doors === 'number' ? msg.doors : 0, seen: msg.seen === true });
         // A device just arrived: tell it about this one straight away, and learn its clock.
         if (!known) {
           this.sayPresence();
@@ -841,7 +845,7 @@ export class ConnectSession {
 
   private sayPresence(): void {
     this.lastPresenceSent = this.clock();
-    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, doors: DOORS });
+    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, doors: DOORS, ...(this.secretSeen() ? { seen: true } : {}) });
   }
 
   private sayState(force = false): void {

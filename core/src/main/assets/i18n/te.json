@@ -4473,5 +4473,11 @@
 "The account has a new invite": "ఖాతాకు కొత్త ఆహ్వానం ఉంది",
 "To let this device in, check that {0} shows the same code:": "ఈ పరికరాన్ని లోపలికి అనుమతించడానికి, {0} అదే కోడ్ చూపిస్తోందో లేదో చూడండి:",
 "your other device": "మీ మరో పరికరం",
-"{0} wants to join your devices": "{0} మీ పరికరాల్లో చేరాలనుకుంటోంది"
+"{0} wants to join your devices": "{0} మీ పరికరాల్లో చేరాలనుకుంటోంది",
+"This link no longer works. Make a new one on your other device.": "ఈ లింక్ ఇక పనిచేయదు. మీ మరో పరికరంలో కొత్త లింక్ తయారు చేయండి.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "మీ పరికరాల కీ మీ YouTube ఖాతాలో ఎన్‌క్రిప్షన్ లేకుండా ఉంది, అందుకే దాన్ని మార్చాం. మీ ఇతర పరికరాలు తలుపు తట్టినప్పుడు వాటిని మళ్లీ లోపలికి రానివ్వండి.",
+"Save your devices' key unencrypted?": "పరికరాల కీని ఎన్‌క్రిప్షన్ లేకుండా సేవ్ చేయాలా?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "మీ పరికరాలను కలిపే కీని ఈ ఫోన్ ఎన్‌క్రిప్ట్ చేయలేదు. దాన్ని ఎన్‌క్రిప్షన్ లేకుండా సేవ్ చేయండి, లేదా NepTune మూసే వరకు మాత్రమే ఉంచి తర్వాతిసారి పరికరాలను మళ్లీ కలపండి.",
+"Save it": "సేవ్ చేయి",
+"Only until it closes": "మూసే వరకు మాత్రమే"
 }

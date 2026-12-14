@@ -51,6 +51,11 @@ sealed interface ConnectMsg {
          * every device says 2, so none writes it there again.
          */
         val doors: Int = 0,
+        /**
+         * This device found the group's secret in the account in the clear, and means to change it
+         * ([ConnectSession] hears it from the others too, so one of them does, not every one).
+         */
+        val seen: Boolean = false,
     ) : ConnectMsg
 
     /** What the device playing is playing. [pos] is the position in ms at [at]; [queue] is what comes after [track]. */

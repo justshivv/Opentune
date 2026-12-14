@@ -4404,5 +4404,11 @@
 "The account has a new invite": "Contul are o invitație nouă",
 "To let this device in, check that {0} shows the same code:": "Ca să lași acest dispozitiv să intre, verifică dacă {0} arată același cod:",
 "your other device": "celălalt dispozitiv al tău",
-"{0} wants to join your devices": "{0} vrea să se alăture dispozitivelor tale"
+"{0} wants to join your devices": "{0} vrea să se alăture dispozitivelor tale",
+"This link no longer works. Make a new one on your other device.": "Acest link nu mai funcționează. Creează unul nou pe celălalt dispozitiv.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Cheia dispozitivelor tale era necriptată în contul tău YouTube, așa că a fost schimbată. Lasă-ți din nou celelalte dispozitive să intre când bat la ușă.",
+"Save your devices' key unencrypted?": "Salvezi cheia dispozitivelor tale necriptată?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "Acest telefon nu poate cripta cheia care îți leagă dispozitivele. Salveaz-o necriptată sau păstreaz-o doar până se închide NepTune și leagă din nou dispozitivele data viitoare.",
+"Save it": "Salvează",
+"Only until it closes": "Doar până la închidere"
 }

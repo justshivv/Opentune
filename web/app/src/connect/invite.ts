@@ -11,7 +11,12 @@ const dec = new TextDecoder();
 const ENCODED = /^([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{22})$/;
 const APP_LINK = 'opentune://connect/invite#';
 const INFO = 'OpenTune connect invite v2';
-const CODE = 'OpenTune connect code v2';
+const CODE = 'OpenTune connect code v3';
+const COMMIT = 'OpenTune connect commit v3';
+const NONCE = 'connect/nonce';
+const REVEAL = 'connect/reveal';
+const OUTDATED = 'connect/outdated';
+export const NONCE_SIZE = 16;
 const KNOCK = 'connect/knock';
 const OFFER = 'connect/offer';
 const ANSWER = 'connect/answer';
@@ -152,6 +157,9 @@ export interface Knock {
   kem: Uint8Array;
 }
 
+/** The knock as a whole: its id and both its keys, so another knock under the same id is another one (Knock.key). */
+export const knockKey = async (k: Knock) => `${k.id}|${toBase64Url(k.ecdh)}|${toBase64Url(await sha256(k.kem))}`;
+
 /** What a knock got: the group, and the name of the device that let this one in. */
 export interface Joined {
   group: ConnectGroup;
@@ -172,12 +180,19 @@ export interface KnockRequest {
   decide: (letIn: boolean) => void;
 }
 
-/** The six digits both screens show, from both sides' keys (ConnectDoor.code). */
-export async function code(knockEcdh: Uint8Array, knockKem: Uint8Array, answerEcdh: Uint8Array, cipherText: Uint8Array, id: string): Promise<string> {
-  const d = await sha256(enc.encode(CODE), knockEcdh, await sha256(knockKem), answerEcdh, await sha256(cipherText), enc.encode(id));
+/** The six digits both screens show, from both sides' keys and both nonces (ConnectDoor.code). */
+export async function code(
+  knockEcdh: Uint8Array, knockKem: Uint8Array, answerEcdh: Uint8Array, cipherText: Uint8Array, id: string,
+  knockNonce: Uint8Array, offerNonce: Uint8Array,
+): Promise<string> {
+  const d = await sha256(enc.encode(CODE), knockEcdh, await sha256(knockKem), answerEcdh, await sha256(cipherText), enc.encode(id), knockNonce, offerNonce);
   const n = ((d[0]! << 24) >>> 0) + (d[1]! << 16) + (d[2]! << 8) + d[3]!;
   return String(n % 1_000_000).padStart(6, '0');
 }
+
+/** What an offer commits to before it hears the knocking device's nonce: its keys and its own nonce (ConnectDoor.commitment). */
+export const commitment = async (answerEcdh: Uint8Array, cipherText: Uint8Array, nonce: Uint8Array) =>
+  sha256(enc.encode(COMMIT), answerEcdh, await sha256(cipherText), nonce);
 
 /**
  * The key the group's secret is sealed in: HKDF-SHA256 with the knock's P-256 key then the answer's
@@ -202,7 +217,7 @@ export async function groupKey(
   );
 }
 
-type Field = 'k' | 'o' | 'a';
+type Field = 'k' | 'o' | 'a' | 'n' | 'r' | 'x';
 
 async function seal(invite: ConnectInvite, field: Field, value: unknown, purpose: string): Promise<string> {
   const sealed = await shareSeal(await invite.doorKey(), enc.encode(JSON.stringify(value)), purpose);
@@ -243,11 +258,23 @@ export async function readKnock(invite: ConnectInvite, content: string): Promise
   return { id, name: (text(o, 'name') ?? '').slice(0, 60), ecdh: e, kem: m };
 }
 
-/** A device of the group's offer to a knock: the code, the offer event, and the answer once the person lets it in. */
+/** What [Offer.reveal] gave: the code, the reveal event, and whether this was the first time. */
+export interface Revealed {
+  code: string;
+  event: NostrEvent;
+  first: boolean;
+}
+
+/**
+ * A device of the group's offer to a knock: the offer event now, the reveal and the code once the knocking
+ * device's nonce comes ([reveal]: the first nonce is the one), and the answer once the person lets it in.
+ */
 export interface Offer {
   knock: Knock;
-  code: string;
   offer: NostrEvent;
+  ecdh: Uint8Array;
+  code: () => string | null;
+  reveal: (nonce: Uint8Array) => Promise<Revealed | null>;
   answer: () => Promise<NostrEvent | null>;
 }
 
@@ -256,72 +283,166 @@ export async function offer(invite: ConnectInvite, knock: Knock, group: ConnectG
   if (!made) return null;
   const pair = await crypto.subtle.generateKey(ecdh, false, ['deriveBits']);
   const mine = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const nonce = crypto.getRandomValues(new Uint8Array(NONCE_SIZE));
   const fields = { to: knock.id, name: myName, e: toBase64Url(mine), c: toBase64Url(made.cipherText) };
-  const shown = await code(knock.ecdh, knock.kem, mine, made.cipherText, knock.id);
-  const offerEvent = await signedEvent(signer, KIND, [['t', invite.tag]], await seal(invite, 'o', fields, OFFER));
-  let answered: Promise<NostrEvent | null> | null = null;
-  const answer = () => (answered ??= (async () => {
-    try {
-      const key = await groupKey(pair.privateKey, knock.ecdh, knock.ecdh, mine, made.secret, knock.kem, made.cipherText, knock.id, invite);
-      const s = await shareSeal(key, group.secret, GROUP);
-      return await signedEvent(signer, KIND, [['t', invite.tag]], await seal(invite, 'a', { ...fields, s: toBase64Url(s) }, ANSWER));
-    } catch {
-      return null;
-    } finally {
-      made.secret.fill(0);
+  const h = await commitment(mine, made.cipherText, nonce);
+  const offerEvent = await signedEvent(signer, KIND, [['t', invite.tag]], await seal(invite, 'o', { ...fields, h: toBase64Url(h) }, OFFER));
+  let heard: Uint8Array | null = null;
+  let revealed: Promise<{ code: string; event: NostrEvent }> | null = null;
+  let shown: string | null = null;
+  const reveal = async (theirs: Uint8Array): Promise<Revealed | null> => {
+    if (heard) {
+      if (!sameBytes(heard, theirs) || !revealed) return null;
+      const r = await revealed;
+      return { ...r, first: false };
     }
-  })());
-  return { knock, code: shown, offer: offerEvent, answer };
+    heard = theirs.slice();
+    revealed = (async () => ({
+      code: await code(knock.ecdh, knock.kem, mine, made.cipherText, knock.id, theirs, nonce),
+      event: await signedEvent(signer, KIND, [['t', invite.tag]], await seal(invite, 'r', { to: knock.id, e: toBase64Url(mine), n: toBase64Url(nonce) }, REVEAL)),
+    }))();
+    const r = await revealed;
+    shown = r.code;
+    return { ...r, first: true };
+  };
+  let answered: Promise<NostrEvent | null> | null = null;
+  const answer = () => {
+    // None before the code was shown.
+    if (!shown) return Promise.resolve(null);
+    return (answered ??= (async () => {
+      try {
+        const key = await groupKey(pair.privateKey, knock.ecdh, knock.ecdh, mine, made.secret, knock.kem, made.cipherText, knock.id, invite);
+        const s = await shareSeal(key, group.secret, GROUP);
+        return await signedEvent(signer, KIND, [['t', invite.tag]], await seal(invite, 'a', { ...fields, s: toBase64Url(s) }, ANSWER));
+      } catch {
+        return null;
+      } finally {
+        made.secret.fill(0);
+      }
+    })());
+  };
+  return { knock, offer: offerEvent, ecdh: mine, code: () => shown, reveal, answer };
 }
 
-/** A knock made: what's sent, the one-use keys only this device holds, and the codes it has shown. */
+/** A knocking device's nonce for one offer: the knock, the offer it's for (its P-256 key), the nonce. */
+export interface Nonce {
+  id: string;
+  of: Uint8Array;
+  n: Uint8Array;
+}
+
+/** The nonce in an event's [content] at [invite]'s door, or null for anything else. */
+export async function readNonce(invite: ConnectInvite, content: string): Promise<Nonce | null> {
+  const o = await open(invite, content, 'n', NONCE);
+  if (!o) return null;
+  const id = text(o, 'id');
+  const of = bytes(o, 'e');
+  const n = bytes(o, 'n');
+  if (!id || id.length < 16 || id.length > 64 || !isEcdh(of) || !n || n.length !== NONCE_SIZE) return null;
+  return { id, of, n };
+}
+
+/** Tells the device behind [knock] that [invite] leads to a group this device is no longer in. */
+export async function outdated(invite: ConnectInvite, knock: Knock, signer: Uint8Array): Promise<NostrEvent> {
+  return signedEvent(signer, KIND, [['t', invite.tag]], await seal(invite, 'x', { to: knock.id }, OUTDATED));
+}
+
+/** An offer heard: who, its keys and commitment, the Nostr key it came from, this device's nonce for it, its code once revealed. */
+export interface Offered {
+  by: string;
+  e: Uint8Array;
+  c: Uint8Array;
+  h: Uint8Array;
+  from: string;
+  n: Uint8Array;
+  code: string | null;
+}
+
+/** A knock made: what's sent, the one-use keys only this device holds, and the offers it heard (by their P-256 key). */
 export interface Knocking {
   id: string;
   ecdh: CryptoKeyPair;
   ecdhPublic: Uint8Array;
   kem: AdmitKem;
   content: string;
+  offers: Map<string, Offered>;
   shown: Set<string>;
+  /** A fresh nonce for each offer (fixed ones in tests). */
+  nonces: () => Uint8Array;
+  /** Whether a device said the invite leads to a group it's no longer in. */
+  outdated: boolean;
 }
 
-/** A knock; [keys] (an ECDH pair, its public key, an ML-KEM pair, an id) for tests. */
+/** A knock; [keys] (an ECDH pair, its public key, an ML-KEM pair, an id, and the nonces) for tests. */
 export async function knocking(
   invite: ConnectInvite, myName: string,
-  keys?: { pair: CryptoKeyPair; pub: Uint8Array; kem: AdmitKem; id: string },
+  keys?: { pair: CryptoKeyPair; pub: Uint8Array; kem: AdmitKem; id: string; nonces?: () => Uint8Array },
 ): Promise<Knocking> {
   const id = keys?.id ?? toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
   const pair = keys?.pair ?? (await crypto.subtle.generateKey(ecdh, false, ['deriveBits']));
   const pub = keys?.pub ?? new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
   const kem = keys?.kem ?? AdmitKem.generate();
   const content = await seal(invite, 'k', { id, name: myName, e: toBase64Url(pub), m: toBase64Url(kem.publicKey) }, KNOCK);
-  return { id, ecdh: pair, ecdhPublic: pub, kem, content, shown: new Set() };
-}
-
-/** An offer to [knock] in an event's [content]: who, and the code; null for anything else. */
-export async function readOffer(invite: ConnectInvite, knock: Knocking, content: string): Promise<KnockOffer | null> {
-  const o = await open(invite, content, 'o', OFFER);
-  if (!o || text(o, 'to') !== knock.id) return null;
-  const e = bytes(o, 'e');
-  const c = bytes(o, 'c');
-  if (!isEcdh(e) || !c || c.length !== AdmitKem.CIPHERTEXT_SIZE) return null;
-  const shown = await code(knock.ecdhPublic, knock.kem.publicKey, e, c, knock.id);
-  knock.shown.add(shown);
-  return { by: (text(o, 'name') ?? '').slice(0, 60), code: shown };
+  const nonces = keys?.nonces ?? (() => crypto.getRandomValues(new Uint8Array(NONCE_SIZE)));
+  return { id, ecdh: pair, ecdhPublic: pub, kem, content, offers: new Map(), shown: new Set(), nonces, outdated: false };
 }
 
 /**
- * The group in an answer's [content] to [knock], or null for anything else: an answer whose code
- * this device didn't show, or whose group isn't the one [invite] leads to.
+ * An offer to [knock] in [event]: the nonce event to send back for it, signed by [signer] (the same nonce
+ * again for an offer heard before); null for anything else.
  */
-export async function readAnswer(invite: ConnectInvite, knock: Knocking, content: string): Promise<Joined | null> {
-  const o = await open(invite, content, 'a', ANSWER);
+export async function readOffer(invite: ConnectInvite, knock: Knocking, event: NostrEvent, signer: Uint8Array): Promise<NostrEvent | null> {
+  const o = await open(invite, event.content, 'o', OFFER);
+  if (!o || text(o, 'to') !== knock.id) return null;
+  const e = bytes(o, 'e');
+  const c = bytes(o, 'c');
+  const h = bytes(o, 'h');
+  if (!isEcdh(e) || !c || c.length !== AdmitKem.CIPHERTEXT_SIZE || !h || h.length !== 32) return null;
+  const key = toBase64Url(e);
+  let offered = knock.offers.get(key);
+  if (!offered) {
+    offered = { by: (text(o, 'name') ?? '').slice(0, 60), e, c, h, from: event.pubkey, n: knock.nonces(), code: null };
+    knock.offers.set(key, offered);
+  }
+  // Another offer under a key heard before (someone replaying it, changed): not answered.
+  if (offered.from !== event.pubkey || !sameBytes(offered.c, c) || !sameBytes(offered.h, h)) return null;
+  return signedEvent(signer, KIND, [['t', invite.tag]], await seal(invite, 'n', { id: knock.id, e: key, n: toBase64Url(offered.n) }, NONCE));
+}
+
+/** A reveal for [knock] in [event]: the offer's code to show once its commitment checks; null for anything else. */
+export async function readReveal(invite: ConnectInvite, knock: Knocking, event: NostrEvent): Promise<KnockOffer | null> {
+  const o = await open(invite, event.content, 'r', REVEAL);
+  if (!o || text(o, 'to') !== knock.id) return null;
+  const offered = knock.offers.get(text(o, 'e') ?? '');
+  const n = bytes(o, 'n');
+  if (!offered || offered.from !== event.pubkey || !n || n.length !== NONCE_SIZE) return null;
+  if (!sameBytes(await commitment(offered.e, offered.c, n), offered.h)) return null;
+  const shown = await code(knock.ecdhPublic, knock.kem.publicKey, offered.e, offered.c, knock.id, offered.n, n);
+  offered.code = shown;
+  knock.shown.add(shown);
+  return { by: offered.by, code: shown };
+}
+
+/** Whether [event] says, to [knock], that the invite leads to a group the device answering is no longer in. */
+export async function readOutdated(invite: ConnectInvite, knock: Knocking, event: NostrEvent): Promise<boolean> {
+  const o = await open(invite, event.content, 'x', OUTDATED);
+  return !!o && text(o, 'to') === knock.id;
+}
+
+/**
+ * The group in an answer to [knock] in [event], or null for anything else: an answer from a device whose
+ * code this device didn't show, or whose group isn't the one [invite] leads to.
+ */
+export async function readAnswer(invite: ConnectInvite, knock: Knocking, event: NostrEvent): Promise<Joined | null> {
+  const o = await open(invite, event.content, 'a', ANSWER);
   if (!o || text(o, 'to') !== knock.id) return null;
   const theirs = bytes(o, 'e');
   const c = bytes(o, 'c');
   const s = bytes(o, 's');
   if (!isEcdh(theirs) || !c || !s) return null;
   // Only from the device whose code the person was shown.
-  if (!knock.shown.has(await code(knock.ecdhPublic, knock.kem.publicKey, theirs, c, knock.id))) return null;
+  const offered = knock.offers.get(toBase64Url(theirs));
+  if (!offered?.code || offered.from !== event.pubkey || !sameBytes(offered.c, c) || !knock.shown.has(offered.code)) return null;
   const kemSecret = knock.kem.open(c);
   if (!kemSecret) return null;
   try {
@@ -347,15 +468,24 @@ const filter = (tags: string[]) => ({ kinds: [KIND], '#t': tags, since: Math.flo
 export async function knock(
   invite: ConnectInvite, myName: string, offered: (o: KnockOffer) => void = () => {},
   transport: TransportFactory = relays, waitMs = KNOCK_MS, signal?: AbortSignal,
+  /** Told when a device of the group says the link leads to a group it's no longer in. */
+  outdated: () => void = () => {},
 ): Promise<Joined | null> {
   const made = await knocking(invite, myName);
   const signer = newPrivateKey();
   let done: (j: Joined | null) => void = () => {};
   const result = new Promise<Joined | null>((resolve) => (done = resolve));
   const told = new Set<string>();
-  const pool = transport(filter([invite.tag]), (e) => {
+  let pool: Transport | null = null;
+  pool = transport(filter([invite.tag]), (e) => {
     void (async () => {
-      const o = await readOffer(invite, made, e.content);
+      // An offer: this browser's nonce for it goes back (again for one heard before, in case it was lost).
+      const nonce = await readOffer(invite, made, e, signer);
+      if (nonce) {
+        pool?.publish(nonce);
+        return;
+      }
+      const o = await readReveal(invite, made, e);
       if (o) {
         if (!told.has(o.code)) {
           told.add(o.code);
@@ -363,7 +493,14 @@ export async function knock(
         }
         return;
       }
-      const j = await readAnswer(invite, made, e.content);
+      if (await readOutdated(invite, made, e)) {
+        if (!made.outdated) {
+          made.outdated = true;
+          outdated();
+        }
+        return;
+      }
+      const j = await readAnswer(invite, made, e);
       if (j) done(j);
     })();
   }, () => {});
@@ -386,20 +523,31 @@ export async function knock(
 export const NEW_EVERY_MS = 5_000;
 export const MAX_WAITING = 3;
 export const MAX_AN_HOUR = 20;
+/** So many new knocks an hour from one Nostr key, one of them waiting at a time. */
+export const MAX_FROM_AN_HOUR = 3;
 /** How long an offer waits for the person, and an answer is said again, before it's dropped. */
 export const KEPT_MS = 5 * 60_000;
+const HOUR_MS = 3_600_000;
+
+interface Waiting { invite: ConnectInvite; offer: Offer; from: string; at: number; answered: boolean }
 
 /**
- * Answers knocks at the doors of [invites]: a new knock gets an offer, and [ask] puts it to the
- * person; let in, [allow] checks it once more (a link lets one device in) and it gets the secret.
- * A knock said again gets the same offer or answer. Knocks are limited as ConnectDoors.kt's are.
+ * Answers knocks at the doors of [invites]: a new knock gets an offer; once its device's nonce comes, the
+ * reveal, and [ask] puts it to the person with the code. Let in, [allow] checks it once more (a link lets
+ * one device in) and it gets the secret. A knock or nonce said again gets the same offer, reveal or answer.
+ * Knocks are told apart by their id and both keys, the rest of an exchange is taken only from the Nostr key
+ * that knocked, and they're limited as ConnectDoors.kt's are. A knock at a link that leads to a group this
+ * browser is no longer in is told so.
  */
 export class ConnectDoors {
   private pool: Transport | null = null;
-  private readonly waiting = new Map<string, { invite: ConnectInvite; offer: Offer; at: number; answered: boolean }>();
+  /** By knockKey. */
+  private readonly waiting = new Map<string, Waiting>();
   private readonly refused = new Set<string>();
   private readonly making = new Set<string>();
   private readonly newAt = new Map<string, number[]>();
+  private readonly fromAt = new Map<string, number[]>();
+  private readonly toldOutdated = new Set<string>();
   private readonly signer = newPrivateKey();
 
   constructor(
@@ -411,6 +559,8 @@ export class ConnectDoors {
     private readonly letIn: (invite: ConnectInvite, knock: Knock) => void = () => {},
     private readonly transport: TransportFactory = relays,
     private readonly clock: () => number = Date.now,
+    /** False only in tests: someone else's door, answering with a group the invite doesn't lead to. */
+    private readonly checksGroup = true,
   ) {}
 
   /** Listens at the doors of the invites as they are now; again after they change. */
@@ -429,54 +579,97 @@ export class ConnectDoors {
   }
 
   private async handle(e: NostrEvent): Promise<void> {
-    const pool = this.pool;
     const tag = e.tags.find((t) => t[0] === 't')?.[1];
     const invite = this.invites().find((i) => i.tag === tag);
-    if (!pool || !invite) return;
+    if (!this.pool || !invite) return;
     const knock = await readKnock(invite, e.content);
-    if (!knock) return;
+    if (knock) return this.knocked(invite, knock, e.pubkey);
+    const n = await readNonce(invite, e.content);
+    if (n) return this.nonce(n, e.pubkey);
+  }
+
+  private async knocked(invite: ConnectInvite, knock: Knock, from: string): Promise<void> {
+    const pool = this.pool;
+    if (!pool) return;
+    const key = await knockKey(knock);
     const now = this.clock();
-    for (const [id, w] of this.waiting) if (now - w.at > KEPT_MS) this.waiting.delete(id);
-    if (this.refused.has(knock.id) || this.making.has(knock.id)) return;
-    const again = this.waiting.get(knock.id);
+    this.prune(now);
+    if (this.refused.has(key) || this.making.has(key)) return;
+    const again = this.waiting.get(key);
     if (again) {
+      if (again.from !== from) return;
       const event = again.answered ? await again.offer.answer() : again.offer.offer;
       if (event) pool.publish(event);
       return;
     }
-    if (!this.admitNew(invite, now)) return;
-    this.making.add(knock.id);
+    this.making.add(key);
     try {
       const group = await this.group();
-      if (!group || !this.allow(invite, knock)) return;
+      if (!group) return;
+      // A link made before the group's secret changed: it can't let anyone in, and the device is told why.
+      if (this.checksGroup && !(await invite.leadsTo(group))) {
+        if (!this.toldOutdated.has(key)) {
+          this.toldOutdated.add(key);
+          pool.publish(await outdated(invite, knock, this.signer));
+        }
+        return;
+      }
+      if (!this.admitNew(invite, from, now) || !this.allow(invite, knock)) return;
       const made = await offer(invite, knock, group, this.myName(), this.signer);
       if (!made) return;
-      this.waiting.set(knock.id, { invite, offer: made, at: now, answered: false });
+      this.waiting.set(key, { invite, offer: made, from, at: now, answered: false });
       pool.publish(made.offer);
-      this.ask(invite, { id: knock.id, name: knock.name, code: made.code, decide: (yes) => void this.decide(knock.id, yes) });
     } finally {
-      this.making.delete(knock.id);
+      this.making.delete(key);
     }
   }
 
-  /** Whether a new knock at [invite]'s door is heard now, by the limits; counted if it is. */
-  private admitNew(invite: ConnectInvite, now: number): boolean {
-    if ([...this.waiting.values()].filter((w) => !w.answered).length >= MAX_WAITING) return false;
-    const times = (this.newAt.get(invite.tag) ?? []).filter((t) => now - t <= 3_600_000);
+  /** A knocking device's nonce for an offer of this browser's: the reveal goes back, and the first time the person is asked. */
+  private async nonce(n: Nonce, from: string): Promise<void> {
+    const found = [...this.waiting].find(([, w]) => w.offer.knock.id === n.id && sameBytes(w.offer.ecdh, n.of));
+    if (!found) return;
+    const [key, w] = found;
+    // Only from the device that knocked.
+    if (w.from !== from) return;
+    const revealed = await w.offer.reveal(n.n);
+    if (!revealed) return;
+    this.pool?.publish(revealed.event);
+    const knock = w.offer.knock;
+    if (revealed.first) this.ask(w.invite, { id: knock.id, name: knock.name, code: revealed.code, decide: (yes) => void this.decide(key, yes) });
+  }
+
+  /** Whether a new knock at [invite]'s door from [from] is heard now, by the limits; counted if it is. */
+  private admitNew(invite: ConnectInvite, from: string, now: number): boolean {
+    const open = [...this.waiting.values()].filter((w) => !w.answered);
+    if (open.length >= MAX_WAITING) return false;
+    // One key's knocks: one waiting at a time, a few an hour, before they count against the door's.
+    if (open.some((w) => w.from === from)) return false;
+    const mine = (this.fromAt.get(from) ?? []).filter((t) => now - t <= HOUR_MS);
+    if (mine.length >= MAX_FROM_AN_HOUR) return false;
+    const times = (this.newAt.get(invite.tag) ?? []).filter((t) => now - t <= HOUR_MS);
     this.newAt.set(invite.tag, times);
     const last = times[times.length - 1];
     if (times.length >= MAX_AN_HOUR || (last !== undefined && now - last < NEW_EVERY_MS)) return false;
     times.push(now);
+    mine.push(now);
+    this.fromAt.set(from, mine);
     return true;
   }
 
-  private async decide(id: string, yes: boolean): Promise<void> {
-    const w = this.waiting.get(id);
+  private prune(now: number): void {
+    for (const [key, w] of this.waiting) if (now - w.at > KEPT_MS) this.waiting.delete(key);
+    if (this.refused.size > 64) this.refused.clear();
+    if (this.toldOutdated.size > 64) this.toldOutdated.clear();
+    for (const [key, times] of this.fromAt) if (!times.length || now - times[times.length - 1]! > HOUR_MS) this.fromAt.delete(key);
+    while (this.fromAt.size > 256) this.fromAt.delete(this.fromAt.keys().next().value!);
+  }
+
+  private async decide(key: string, yes: boolean): Promise<void> {
+    const w = this.waiting.get(key);
     if (!w || w.answered) return;
     if (!yes || !this.allow(w.invite, w.offer.knock)) {
-      this.waiting.delete(id);
-      this.refused.add(id);
-      if (this.refused.size > 64) this.refused.clear();
+      this.waiting.delete(key);
+      this.refused.add(key);
       return;
     }
     const event = await w.offer.answer();

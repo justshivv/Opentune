@@ -1,13 +1,13 @@
 import { fromBase64Url, toBase64Url } from '@opentune/shared/share';
 import { describe, expect, it } from 'vitest';
-import { AdmitKem, newPrivateKey } from '@/together/crypto';
+import { AdmitKem, newPrivateKey, publicKeyOf } from '@/together/crypto';
 import { signedEvent, type NostrEvent } from '@/together/nostr';
 import type { TransportFactory } from '@/together/session';
 import { afterOldSecret, description, keptIn } from './accountSync';
 import { ConnectGroup } from './group';
 import {
-  ConnectDoors, ConnectInvite, groupKey, knock, knocking, MAX_WAITING, NEW_EVERY_MS, offer, readAnswer, readKnock, readOffer,
-  type Knock, type KnockOffer, type KnockRequest,
+  ConnectDoors, ConnectInvite, groupKey, knock, knocking, MAX_WAITING, NEW_EVERY_MS, NONCE_SIZE, offer, readAnswer, readKnock, readNonce, readOffer,
+  readReveal, type Joined, type Knock, type KnockOffer, type KnockRequest,
 } from './invite';
 import VECTOR from './inviteVector.json';
 
@@ -29,13 +29,24 @@ function hub() {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** One-use keys for a knock, for tests that give its id. */
+async function freshKeys() {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  const pub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  return { pair, pub, kem: AdmitKem.generate() };
+}
+
 /** A door of [g] at [invite]'s, answering each knock put to the person with [decide] (yes by default; null: not yet). */
-function door(transport: TransportFactory, invite: ConnectInvite, g: ConnectGroup, asked: KnockRequest[] = [], decide: (r: KnockRequest) => boolean | null = () => true) {
+function door(
+  transport: TransportFactory, invite: ConnectInvite, g: ConnectGroup, asked: KnockRequest[] = [], decide: (r: KnockRequest) => boolean | null = () => true,
+  /** Someone else's door: it answers with [g] whatever the invite leads to. */
+  rogue = false, clock: () => number = Date.now,
+) {
   const doors = new ConnectDoors(() => [invite], async () => g, () => 'Pixel 9', (_i, r) => {
     asked.push(r);
     const yes = decide(r);
     if (yes !== null) r.decide(yes);
-  }, undefined, undefined, transport);
+  }, undefined, undefined, transport, clock, !rogue);
   doors.open();
   return doors;
 }
@@ -45,8 +56,15 @@ async function vectorKnocking(invite: ConnectInvite) {
   const pub = fromBase64Url(VECTOR.e);
   const jwk: JsonWebKey = { kty: 'EC', crv: 'P-256', d: VECTOR.d, x: toBase64Url(pub.slice(1, 33)), y: toBase64Url(pub.slice(33)) };
   const priv = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
-  return knocking(invite, 'Laptop', { pair: { privateKey: priv, publicKey: priv }, pub, kem: AdmitKem.generate(fromBase64Url(VECTOR.kemSeed)), id: VECTOR.id });
+  const nonce = fromBase64Url(VECTOR.nonce);
+  return knocking(invite, 'Laptop', { pair: { privateKey: priv, publicKey: priv }, pub, kem: AdmitKem.generate(fromBase64Url(VECTOR.kemSeed)), id: VECTOR.id, nonces: () => nonce.slice() });
 }
+
+/** An event as the relays pass it on, signed by [pubkey]. */
+const eventOf = (content: string, pubkey: string, tag: string): NostrEvent => ({ id: '', pubkey, created_at: 0, kind: 21421, tags: [['t', tag]], content, sig: '' });
+/** The offers a door made, each once. */
+const offersIn = (kept: NostrEvent[]) => new Set(kept.filter((e) => e.content.includes('"o"')).map((e) => e.id)).size;
+const pubOf = (key: Uint8Array) => publicKeyOf(key);
 
 describe('invites, as the app makes them', () => {
   it('opens the offer and the answer the app made, with the same code', async () => {
@@ -57,8 +75,11 @@ describe('invites, as the app makes them', () => {
     expect((await ConnectInvite.forAccount(group)).bare).toBe(VECTOR.account);
     expect((await ConnectInvite.forAccount(group, 3)).bare).toBe(VECTOR.account3);
     const made = await vectorKnocking(invite);
-    expect(await readOffer(invite, made, VECTOR.offer)).toEqual({ by: VECTOR.by, code: VECTOR.code });
-    const joined = await readAnswer(invite, made, VECTOR.answer);
+    // The offer: this browser's nonce goes back for it.
+    const sent = await readOffer(invite, made, eventOf(VECTOR.offer, VECTOR.pubkey, invite.tag), newPrivateKey());
+    expect(toBase64Url((await readNonce(invite, sent!.content))!.n)).toBe(VECTOR.nonce);
+    expect(await readReveal(invite, made, eventOf(VECTOR.reveal, VECTOR.pubkey, invite.tag))).toEqual({ by: VECTOR.by, code: VECTOR.code });
+    const joined = await readAnswer(invite, made, eventOf(VECTOR.answer, VECTOR.pubkey, invite.tag));
     expect(joined?.group.encoded).toBe(group.encoded);
     expect(joined?.by).toBe(VECTOR.by);
   });
@@ -134,45 +155,123 @@ describe('knocking at the door', () => {
     const theirs = await ConnectGroup.generate();
     for (const invite of [await ConnectInvite.generate(group), await ConnectInvite.forAccount(group), await ConnectInvite.forAccount(group, 2)]) {
       const { transport, kept } = hub();
-      const doors = door(transport, invite, theirs);
+      const doors = door(transport, invite, theirs, [], () => true, true);
       expect(await knock(invite, 'Laptop', undefined, transport, 1_500)).toBeNull();
       doors.close();
       expect(kept.some((e) => e.content.includes('"a"'))).toBe(true);
     }
   });
 
-  it('turns down an answer whose code it never showed', async () => {
+  it('shows a code only once both nonces are in, and takes the answer only after it', async () => {
     const group = await ConnectGroup.generate();
     const invite = await ConnectInvite.generate(group);
     const made = await knocking(invite, 'Laptop');
     const k = (await readKnock(invite, made.content)) as Knock;
     const o = (await offer(invite, k, group, 'Pixel 9', newPrivateKey()))!;
+    // Before the knocking browser's nonce, the door has no code to show and no answer to give.
+    expect(o.code()).toBeNull();
+    expect(await o.answer()).toBeNull();
+    const n = (await readNonce(invite, (await readOffer(invite, made, o.offer, newPrivateKey()))!.content))!;
+    expect(n.id).toBe(k.id);
+    const revealed = (await o.reveal(n.n))!;
+    expect(revealed.first).toBe(true);
+    // The same nonce again gets the same reveal; another one, nothing: the code is made once.
+    expect((await o.reveal(n.n))?.code).toBe(revealed.code);
+    expect(await o.reveal(new Uint8Array(NONCE_SIZE))).toBeNull();
     const answer = (await o.answer())!;
-    expect(await readAnswer(invite, made, answer.content)).toBeNull();
-    expect((await readOffer(invite, made, o.offer.content))?.code).toBe(o.code);
-    expect((await readAnswer(invite, made, answer.content))?.group.encoded).toBe(group.encoded);
+    expect(await readAnswer(invite, made, answer)).toBeNull();
+    expect(await readReveal(invite, made, { ...revealed.event, pubkey: pubOf(newPrivateKey()) })).toBeNull();
+    expect(await readReveal(invite, made, revealed.event)).toEqual({ by: 'Pixel 9', code: revealed.code });
+    expect((await readAnswer(invite, made, answer))?.group.encoded).toBe(group.encoded);
+    expect(await readAnswer(invite, made, { ...answer, pubkey: pubOf(newPrivateKey()) })).toBeNull();
   });
 
-  it('limits the knocks', async () => {
+  it('someone with the invite can’t make the codes match', async () => {
+    // An onlooker knocks under the device's id with keys of its own and offers the device keys of its own:
+    // it offers before it knows the device's nonce, and the door's code hangs on the door's nonce.
+    const group = await ConnectGroup.generate();
+    const invite = await ConnectInvite.generate(group);
+    const device = await knocking(invite, 'Laptop');
+    const seen = (await readKnock(invite, device.content))!;
+    const onlooker = await knocking(invite, 'Laptop', { ...(await freshKeys()), id: seen.id });
+    const doorOffer = (await offer(invite, (await readKnock(invite, onlooker.content))!, group, 'Pixel 9', newPrivateKey()))!;
+    const toDoor = (await readOffer(invite, onlooker, doorOffer.offer, newPrivateKey()))!;
+    const doorCode = (await doorOffer.reveal((await readNonce(invite, toDoor.content))!.n))!.code;
+    const fake = (await offer(invite, seen, await ConnectGroup.generate(), 'Pixel 9', newPrivateKey()))!;
+    const toFake = (await readOffer(invite, device, fake.offer, newPrivateKey()))!;
+    const deviceCode = (await readReveal(invite, device, (await fake.reveal((await readNonce(invite, toFake.content))!.n))!.event))!.code;
+    expect(deviceCode).not.toBe(doorCode);
+  });
+
+  it('a knock under another device’s id is another knock', async () => {
     const group = await ConnectGroup.generate();
     const invite = await ConnectInvite.generate(group);
     const { transport } = hub();
     let now = 1_000_000;
     const asked: KnockRequest[] = [];
-    const doors = new ConnectDoors(() => [invite], async () => group, () => 'Pixel 9', (_i, r) => void asked.push(r), undefined, undefined, transport, () => now);
-    doors.open();
-    const signer = newPrivateKey();
+    const doors = door(transport, invite, group, asked, () => true, false, () => now);
     const pool = transport({}, () => {}, () => {});
-    const send = async () => pool.publish(await signedEvent(signer, 21421, [['t', invite.tag]], (await knocking(invite, 'Someone')).content));
-    for (let i = 0; i < 5; i++) await send();
-    await sleep(300);
+    // Someone knocks first under an id, with keys of its own, and says no more.
+    const first = await knocking(invite, 'Laptop', { ...(await freshKeys()), id: 'the-device-id-0123' });
+    pool.publish(await signedEvent(newPrivateKey(), 21421, [['t', invite.tag]], first.content));
+    await sleep(200);
+    now += NEW_EVERY_MS;
+    // The device's own knock under that id: an offer of its own, and in.
+    const made = await knocking(invite, 'Laptop', { ...(await freshKeys()), id: 'the-device-id-0123' });
+    const signer = newPrivateKey();
+    let joined: Joined | null = null;
+    const mine = transport({}, (e) => void (async () => {
+      const n = await readOffer(invite, made, e, signer);
+      if (n) return mine.publish(n);
+      await readReveal(invite, made, e);
+      joined ??= await readAnswer(invite, made, e);
+    })(), () => {});
+    mine.start();
+    mine.publish(await signedEvent(signer, 21421, [['t', invite.tag]], made.content));
+    for (let i = 0; i < 100 && !joined; i++) await sleep(20);
+    expect((joined as Joined | null)?.group.encoded).toBe(group.encoded);
     expect(asked).toHaveLength(1);
+    doors.close();
+    mine.close();
+  });
+
+  it('limits the knocks, one waiting at a time from one key', async () => {
+    const group = await ConnectGroup.generate();
+    const invite = await ConnectInvite.generate(group);
+    const { transport, kept } = hub();
+    let now = 1_000_000;
+    const doors = door(transport, invite, group, [], () => null, false, () => now);
+    const pool = transport({}, () => {}, () => {});
+    const send = async (key: Uint8Array) => pool.publish(await signedEvent(key, 21421, [['t', invite.tag]], (await knocking(invite, 'Someone')).content));
+    for (let i = 0; i < 5; i++) await send(newPrivateKey());
+    await sleep(300);
+    expect(offersIn(kept)).toBe(1);
+    const one = newPrivateKey();
+    now += NEW_EVERY_MS;
+    await send(one);
+    await sleep(150);
+    now += NEW_EVERY_MS;
+    await send(one);
+    await sleep(150);
+    expect(offersIn(kept)).toBe(2);
     for (let i = 0; i < 5; i++) {
       now += NEW_EVERY_MS;
-      await send();
+      await send(newPrivateKey());
       await sleep(100);
     }
-    expect(asked).toHaveLength(MAX_WAITING);
+    expect(offersIn(kept)).toBe(MAX_WAITING);
+    doors.close();
+  });
+
+  it('says so when a link was made before the secret changed', async () => {
+    const group = await ConnectGroup.generate();
+    const invite = await ConnectInvite.generate(group);
+    const { transport, kept } = hub();
+    const doors = door(transport, invite, await ConnectGroup.generate());
+    let outdated = false;
+    expect(await knock(invite, 'Laptop', undefined, transport, 1_000, undefined, () => { outdated = true; })).toBeNull();
+    expect(outdated).toBe(true);
+    expect(kept.some((e) => e.content.includes('"o"') || e.content.includes('"a"'))).toBe(false);
     doors.close();
   });
 

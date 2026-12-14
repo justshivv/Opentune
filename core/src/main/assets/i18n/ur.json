@@ -4473,5 +4473,11 @@
 "The account has a new invite": "اکاؤنٹ میں نیا دعوت نامہ ہے",
 "To let this device in, check that {0} shows the same code:": "اس آلے کو اندر آنے دینے کے لیے، دیکھیں کہ {0} وہی کوڈ دکھا رہا ہے:",
 "your other device": "آپ کا دوسرا آلہ",
-"{0} wants to join your devices": "{0} آپ کے آلات میں شامل ہونا چاہتا ہے"
+"{0} wants to join your devices": "{0} آپ کے آلات میں شامل ہونا چاہتا ہے",
+"This link no longer works. Make a new one on your other device.": "یہ لنک اب کام نہیں کرتا۔ اپنے دوسرے آلے پر نیا لنک بنائیں۔",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "آپ کے آلات کی کلید آپ کے YouTube اکاؤنٹ میں بغیر خفیہ کاری کے موجود تھی، اس لیے اسے بدل دیا گیا۔ جب آپ کے دوسرے آلات دستک دیں تو انہیں دوبارہ اندر آنے دیں۔",
+"Save your devices' key unencrypted?": "آلات کی کلید بغیر خفیہ کاری کے محفوظ کریں؟",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "یہ فون آپ کے آلات کو جوڑنے والی کلید کو خفیہ نہیں کر سکتا۔ اسے بغیر خفیہ کاری کے محفوظ کریں، یا صرف NepTune بند ہونے تک رکھیں اور اگلی بار آلات دوبارہ جوڑیں۔",
+"Save it": "محفوظ کریں",
+"Only until it closes": "صرف بند ہونے تک"
 }

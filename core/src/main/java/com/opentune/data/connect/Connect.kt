@@ -144,8 +144,18 @@ object Connect {
      */
     private val sealer by lazy { com.opentune.data.KeystoreSealer("opentune.connect.secrets") }
 
+    /** What couldn't be sealed (the keystore failed) and the person hasn't let be kept in the clear: held until the app closes. */
+    private val unsealed = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val _askUnsealed = MutableStateFlow(false)
+    /**
+     * The keystore couldn't seal the group's secret: whether to keep it unencrypted is the person's
+     * to say ([keepUnsealed]). Until then, and if they say no, it's held only while the app runs.
+     */
+    val askUnsealed: StateFlow<Boolean> = _askUnsealed.asStateFlow()
+
     private fun sealedGet(key: String): String? {
         val p = prefs ?: return null
+        unsealed[key]?.let { return it }
         p.getString("${key}_sealed", null)?.let { return runCatching { sealer.open(it) }.getOrNull() }
         val plain = p.getString(key, null) ?: return null
         sealedPut(key, plain)
@@ -155,13 +165,39 @@ object Connect {
     private fun sealedPut(key: String, value: String?) {
         val p = prefs ?: return
         val sealed = value?.let { runCatching { sealer.seal(it) }.getOrNull() }
+        if (value != null && sealed == null) {
+            // No keystore to seal with: kept in the clear only if the person said so; asked once.
+            when (p.getString("unsealed_ok", null)) {
+                "yes" -> { unsealed.remove(key); p.edit { remove("${key}_sealed"); putString(key, value) } }
+                "no" -> { unsealed[key] = value; p.edit { remove(key); remove("${key}_sealed") } }
+                // Not asked yet: held, and what's in the clear from before is left as it is until then.
+                else -> { unsealed[key] = value; _askUnsealed.value = true }
+            }
+            return
+        }
+        unsealed.remove(key)
         p.edit {
             remove(key)
-            if (sealed != null) putString("${key}_sealed", sealed)
-            // No keystore to seal with: kept as before, rather than lost.
-            else if (value != null) { remove("${key}_sealed"); putString(key, value) }
-            else remove("${key}_sealed")
+            if (sealed != null) putString("${key}_sealed", sealed) else remove("${key}_sealed")
         }
+    }
+
+    /**
+     * The person's answer to [askUnsealed]: [keep] saves what couldn't be sealed unencrypted, as
+     * before; otherwise it's held only while the app runs, and devices are linked again next time.
+     */
+    fun keepUnsealed(keep: Boolean) {
+        val p = prefs ?: return
+        p.edit { putString("unsealed_ok", if (keep) "yes" else "no") }
+        _askUnsealed.value = false
+        val held = unsealed.toMap()
+        p.edit {
+            for ((key, value) in held) {
+                remove("${key}_sealed")
+                if (keep) putString(key, value) else remove(key)
+            }
+        }
+        if (keep) unsealed.clear()
     }
 
     private fun defaultName(context: Context): String =
@@ -291,11 +327,22 @@ object Connect {
         main.launch {
             runCatching {
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    when (val kept = if (push) null else ConnectAccountSync.read()) {
+                    val read = ConnectAccountSync.read()
+                    // Which of the account's invites the group uses never goes down: a device that just
+                    // joined (by a link, at 0) takes the group's, rather than putting an old one back.
+                    (read as? ConnectAccountSync.Kept.Invite)?.let { k ->
+                        val epoch = k.invite.accountEpoch ?: 0
+                        val mine = _group.value
+                        if (mine != null && epoch > accountEpoch && ConnectInvite.forAccount(mine, epoch) == k.invite) {
+                            kotlinx.coroutines.withContext(Dispatchers.Main) { setAccountEpoch(epoch) }
+                        }
+                    }
+                    when (val kept = if (push) null else read) {
                         null -> { ConnectAccountSync.write(ensureGroupOff(), accountEpoch); null }
                         is ConnectAccountSync.Kept.Secret -> {
                             val step = ConnectAccountSync.afterOldSecret(_group.value, kept.group)
-                            if (step.seen) prefs?.edit { putBoolean("secret_seen", true) }
+                            // Kept for that group only: once this device is in another, it's nothing to change.
+                            if (step.seen) prefs?.edit { putString("secret_seen_tag", kept.group.tag); remove("secret_seen") }
                             ConnectAccountSync.write(step.write, accountEpoch)
                             step.join
                         }
@@ -303,12 +350,14 @@ object Connect {
                             val mine = _group.value
                             val epoch = kept.invite.accountEpoch ?: 0
                             if (mine != null && ConnectInvite.forAccount(mine, epoch) == kept.invite) {
-                                // The account's invite changed on another device: this one's door follows.
-                                if (epoch != accountEpoch) kotlinx.coroutines.withContext(Dispatchers.Main) { setAccountEpoch(epoch) }
+                                // An older invite of this group's, put back by a device that missed the change
+                                // (it may be the one that got out): the newer one goes back.
+                                if (epoch < accountEpoch) ConnectAccountSync.write(mine, accountEpoch)
                                 null
                             }
                             // Nobody letting it in (the others asleep) leaves this device as it is, to knock next time.
-                            else knocking(kept.invite)?.group
+                            // Let in, it takes the group's invite number with the group.
+                            else knocking(kept.invite)?.group?.also { prefs?.edit { putInt("account_epoch", epoch) } }
                         }
                     }
                 }
@@ -347,9 +396,17 @@ object Connect {
         }
     }
 
+    /**
+     * Whether the last knock heard that its link leads to a group the device that made it is no
+     * longer in (the group's secret changed since): a new link is needed, rather than another try.
+     */
+    @Volatile var lastLinkOutdated = false
+        private set
+
     /** Knocks at [invite]'s door, the codes offered shown meanwhile ([offers]). */
     private suspend fun knocking(invite: ConnectInvite): Joined? = try {
-        ConnectDoor.knock(invite, _name.value) { offer -> _offers.value = _offers.value + offer }
+        lastLinkOutdated = false
+        ConnectDoor.knock(invite, _name.value, outdated = { lastLinkOutdated = true }) { offer -> _offers.value = _offers.value + offer }
     } finally {
         _offers.value = emptyList()
     }
@@ -705,6 +762,7 @@ object Connect {
                     former = former,
                     took = carried,
                     remoteInput = ::takeRemote,
+                    secretSeen = { prefs?.getString("secret_seen_tag", null) == group.tag },
                 )
                 Triple(mail, pool, made)
             }
@@ -737,17 +795,27 @@ object Connect {
     /**
      * The group's secret got into the account in the clear (a device not updated wrote it there,
      * or the group came from there): it's changed for a new one once every device heard is new
-     * enough not to write it there again. The devices on now come along, told under the old
-     * secret; one of them does it (the one whose id comes first), a minute into the session.
+     * enough not to write it there again, a minute into the session. Of the devices that found it
+     * there (each says so in its presence), the one whose id comes first does it.
+     *
+     * Whoever copied the old secret can read anything said under it, so the new one isn't: the old
+     * group is let go of as with [disconnectAll], and the account gets the new group's invite. The
+     * other devices find it there and knock, and the person lets each in with its code.
      */
     private fun secretSeen(view: ConnectView, startedAt: Long, group: ConnectGroup) {
-        view.devices.filter { it.doors < ConnectSession.DOORS }.forEach { oldDevices += it.id }
-        if (prefs?.getBoolean("secret_seen", false) != true || group != _group.value) return
+        // A device counts as old once its presence says so, and new again once one says otherwise (updated);
+        // one only heard in a state so far isn't counted either way.
+        for (d in view.devices) {
+            val doors = d.doors ?: continue
+            if (doors < ConnectSession.DOORS) oldDevices += d.id else oldDevices -= d.id
+        }
+        if (prefs?.getString("secret_seen_tag", null) != group.tag || group != _group.value) return
         if (System.currentTimeMillis() - startedAt < SETTLE_MS || oldDevices.isNotEmpty()) return
-        if (view.devices.any { it.id < myId }) return
-        prefs?.edit { putBoolean("secret_seen", false) }
+        if (view.devices.any { it.seen && it.id < myId }) return
+        prefs?.edit { remove("secret_seen_tag") }
         com.opentune.data.DebugLog.i("Connect", "the secret was in the account in the clear: changed for a new one")
-        pair(ConnectGroup.generate())
+        disconnectAll()
+        com.opentune.data.Pills.info(Tr.t("Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock."))
     }
 
     private const val SETTLE_MS = 60_000L

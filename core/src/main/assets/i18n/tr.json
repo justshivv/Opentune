@@ -4404,5 +4404,11 @@
 "The account has a new invite": "Hesabın yeni bir daveti var",
 "To let this device in, check that {0} shows the same code:": "Bu cihazı içeri almak için {0} cihazının aynı kodu gösterdiğini kontrol et:",
 "your other device": "diğer cihazın",
-"{0} wants to join your devices": "{0} cihazlarına katılmak istiyor"
+"{0} wants to join your devices": "{0} cihazlarına katılmak istiyor",
+"This link no longer works. Make a new one on your other device.": "Bu bağlantı artık çalışmıyor. Diğer cihazınızda yeni bir tane oluşturun.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Cihazlarınızın anahtarı YouTube hesabınızda şifrelenmeden duruyordu, bu yüzden değiştirildi. Diğer cihazlarınız kapıyı çaldığında onları yeniden içeri alın.",
+"Save your devices' key unencrypted?": "Cihazlarınızın anahtarı şifrelenmeden kaydedilsin mi?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "Bu telefon, cihazlarınızı bağlayan anahtarı şifreleyemiyor. Anahtarı şifrelenmeden kaydedin ya da yalnızca NepTune kapanana kadar tutun ve cihazlarınızı bir dahaki sefere yeniden bağlayın.",
+"Save it": "Kaydet",
+"Only until it closes": "Yalnızca kapanana kadar"
 }

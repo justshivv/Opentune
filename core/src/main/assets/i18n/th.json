@@ -4404,5 +4404,11 @@
 "The account has a new invite": "บัญชีมีคำเชิญใหม่",
 "To let this device in, check that {0} shows the same code:": "หากต้องการให้อุปกรณ์นี้เข้ามา ให้ตรวจสอบว่า {0} แสดงรหัสเดียวกัน:",
 "your other device": "อุปกรณ์อื่นของคุณ",
-"{0} wants to join your devices": "{0} ต้องการเข้าร่วมอุปกรณ์ของคุณ"
+"{0} wants to join your devices": "{0} ต้องการเข้าร่วมอุปกรณ์ของคุณ",
+"This link no longer works. Make a new one on your other device.": "ลิงก์นี้ใช้ไม่ได้แล้ว สร้างลิงก์ใหม่บนอุปกรณ์อีกเครื่องของคุณ",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "คีย์ของอุปกรณ์ของคุณอยู่ในบัญชี YouTube โดยไม่ได้เข้ารหัส จึงมีการเปลี่ยนคีย์ใหม่ ให้อุปกรณ์อื่นของคุณเข้ามาอีกครั้งเมื่อมีการเคาะ",
+"Save your devices' key unencrypted?": "บันทึกคีย์ของอุปกรณ์โดยไม่เข้ารหัสหรือไม่",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "โทรศัพท์นี้เข้ารหัสคีย์ที่เชื่อมอุปกรณ์ของคุณไม่ได้ บันทึกคีย์โดยไม่เข้ารหัส หรือเก็บไว้เฉพาะจนกว่า NepTune จะปิด แล้วเชื่อมอุปกรณ์ใหม่ในครั้งถัดไป",
+"Save it": "บันทึก",
+"Only until it closes": "จนกว่าจะปิดเท่านั้น"
 }

@@ -134,6 +134,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
             val joined = Connect.join(invite)
             knocking = null
             if (joined != null) Pills.info(Tr.t("This phone is one of your devices now"), context)
+            else if (Connect.lastLinkOutdated) Pills.error(Tr.t("This link no longer works. Make a new one on your other device."), context)
             else Pills.error(Tr.t("Nobody answered. Open NepTune on the device that made the link."), context)
         }
         // Once a device offers, the code to check takes over (ConnectKnocks).
@@ -378,6 +379,18 @@ private fun copy(context: Context, text: String) {
  */
 @Composable
 fun ConnectKnocks() {
+    // The keystore couldn't seal the key that links the devices: kept in the clear only if the person says so.
+    val askUnsealed by Connect.askUnsealed.collectAsState()
+    if (askUnsealed) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Save your devices' key unencrypted?") },
+            text = { Text("This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.") },
+            confirmButton = { TextButton({ Connect.keepUnsealed(true) }) { Text("Save it") } },
+            dismissButton = { TextButton({ Connect.keepUnsealed(false) }) { Text("Only until it closes") } },
+        )
+        return
+    }
     val requests by Connect.knockRequests.collectAsState()
     val offers by Connect.offers.collectAsState()
     val request = requests.firstOrNull()

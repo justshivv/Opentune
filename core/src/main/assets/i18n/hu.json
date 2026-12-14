@@ -4473,5 +4473,11 @@
 "The account has a new invite": "A fióknak új meghívója van",
 "To let this device in, check that {0} shows the same code:": "Az eszköz beengedéséhez ellenőrizd, hogy {0} ugyanezt a kódot mutatja:",
 "your other device": "a másik eszközöd",
-"{0} wants to join your devices": "{0} csatlakozna az eszközeidhez"
+"{0} wants to join your devices": "{0} csatlakozna az eszközeidhez",
+"This link no longer works. Make a new one on your other device.": "Ez a link már nem működik. Készíts újat a másik eszközödön.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Az eszközeid kulcsa titkosítatlanul volt a YouTube-fiókodban, ezért lecseréltük. Engedd be újra a többi eszközödet, amikor kopognak.",
+"Save your devices' key unencrypted?": "Titkosítás nélkül mented az eszközeid kulcsát?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "Ez a telefon nem tudja titkosítani az eszközeidet összekötő kulcsot. Mentsd titkosítás nélkül, vagy tartsd meg csak a NepTune bezárásáig, és legközelebb kösd össze újra az eszközeidet.",
+"Save it": "Mentés",
+"Only until it closes": "Csak bezárásig"
 }

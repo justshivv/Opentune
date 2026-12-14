@@ -134,7 +134,10 @@ class ConnectInvite(
 }
 
 /** A device knocking: its name and the one-use keys the answer is sealed for. */
-class Knock internal constructor(val id: String, val name: String, internal val ecdh: ByteArray, internal val kem: ByteArray)
+class Knock internal constructor(val id: String, val name: String, internal val ecdh: ByteArray, internal val kem: ByteArray) {
+    /** The knock as a whole: its id and both its keys, so another knock under the same id is another one. */
+    internal val key: String get() = id + "|" + PairingCrypto.encode(ecdh) + "|" + PairingCrypto.encode(MessageDigest.getInstance("SHA-256").digest(kem))
+}
 
 /** What a knock got: the group, and the name of the device that let this one in. */
 class Joined(val group: ConnectGroup, val by: String)
@@ -152,21 +155,36 @@ class KnockRequest internal constructor(val id: String, val name: String, val co
 
 /**
  * The knocking and the answering at a [ConnectInvite]'s door. The web player does the same (invite.ts).
+ * Every message is sealed in the door's key, and each side takes the rest of the exchange only from
+ * the Nostr key that began its part of it.
  *
- * Knock, sealed in the door's key: `{id, name, e: P-256 key, m: ML-KEM-768 key}`.
- * Offer, sealed in it too: `{to: id, name, e: P-256 key, c: ML-KEM ciphertext}`: both sides show
- * [code] of the two, and the person lets the device in where the offer came from.
+ * Knock: `{id, name, e: P-256 key, m: ML-KEM-768 key}`.
+ * Offer: `{to: id, name, e: P-256 key, c: ML-KEM ciphertext, h}`, `h` a commitment ([commitment]) to
+ * those and a nonce of the offering device's, kept back.
+ * Nonce: `{id, e: the offer's P-256 key, n}`, the knocking device's own nonce for that offer, fresh.
+ * Reveal: `{to: id, e, n}`, the offer's nonce: the knocking device checks it against `h`.
+ * Both sides then show [code], of both sides' keys and both nonces, and the person lets the device in
+ * where the offer came from. As in Bluetooth's numeric comparison, the offering side commits before it
+ * knows the other's nonce, and the other picks its nonce before it sees the offer's: nobody in the
+ * middle can choose keys to make the two codes match, beyond a chance in a million.
  * Answer, then: the offer's fields and `s`, the group's secret sealed in HKDF-SHA256(salt: the
  * knock's P-256 key then the answer's, input: ECDH's x, then ML-KEM's secret, then the invite,
  * info: [INFO], SHA-256 of the knock's ML-KEM key, SHA-256 of the ciphertext, the knock's id).
+ * Outdated: `{to: id}`, from a device whose group a link no longer leads to (the secret changed since
+ * it was made): the knocking device says so if nobody lets it in.
  */
 object ConnectDoor {
     private const val KNOCK = "connect/knock"
     private const val OFFER = "connect/offer"
     private const val ANSWER = "connect/answer"
     private const val GROUP = "connect/group"
+    private const val NONCE = "connect/nonce"
+    private const val REVEAL = "connect/reveal"
+    private const val OUTDATED = "connect/outdated"
     internal const val INFO = "OpenTune connect invite v2"
-    private const val CODE = "OpenTune connect code v2"
+    private const val CODE = "OpenTune connect code v3"
+    private const val COMMIT = "OpenTune connect commit v3"
+    internal const val NONCE_SIZE = 16
 
     /** How long a device knocks before giving up: the others may be asleep, or the person slow to let it in. */
     const val KNOCK_MS = 180_000L
@@ -190,12 +208,19 @@ object ConnectDoor {
 
     private fun sha256(vararg parts: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").run { parts.forEach(::update); digest() }
 
-    /** The six digits both screens show, from both sides' keys: someone else knocking or offering makes others. */
-    fun code(knockEcdh: ByteArray, knockKem: ByteArray, answerEcdh: ByteArray, ciphertext: ByteArray, id: String): String {
-        val d = sha256(CODE.toByteArray(UTF_8), knockEcdh, sha256(knockKem), answerEcdh, sha256(ciphertext), id.toByteArray(UTF_8))
+    /**
+     * The six digits both screens show, from both sides' keys and both nonces: someone else knocking
+     * or offering makes others, and nobody can pick keys to make a code they want ([commitment]).
+     */
+    fun code(knockEcdh: ByteArray, knockKem: ByteArray, answerEcdh: ByteArray, ciphertext: ByteArray, id: String, knockNonce: ByteArray, offerNonce: ByteArray): String {
+        val d = sha256(CODE.toByteArray(UTF_8), knockEcdh, sha256(knockKem), answerEcdh, sha256(ciphertext), id.toByteArray(UTF_8), knockNonce, offerNonce)
         val n = ((d[0].toLong() and 0xff) shl 24) or ((d[1].toLong() and 0xff) shl 16) or ((d[2].toLong() and 0xff) shl 8) or (d[3].toLong() and 0xff)
         return (n % 1_000_000).toString().padStart(6, '0')
     }
+
+    /** What an offer commits to before it hears the knocking device's nonce: its keys and its own nonce. */
+    internal fun commitment(answerEcdh: ByteArray, ciphertext: ByteArray, nonce: ByteArray): ByteArray =
+        sha256(COMMIT.toByteArray(UTF_8), answerEcdh, sha256(ciphertext), nonce)
 
     /** The key the group's secret is sealed in, from one side's ECDH key and both sides' public keys. */
     internal fun groupKey(
@@ -240,27 +265,68 @@ object ConnectDoor {
     }
 
     /**
-     * A device of the group's offer to [knock]: its keys, the code they make, and the two events
-     * (the offer now, the answer once the person lets it in). Null when the knock's keys aren't usable.
+     * A device of the group's offer to [knock]: the offer event now, the reveal and the code once the
+     * knocking device's nonce comes ([reveal]), and the answer once the person lets it in.
+     * Null from [offer] when the knock's keys aren't usable.
      */
-    internal class Offer(val knock: Knock, val code: String, val offer: NostrEvent, private val answering: () -> NostrEvent?) {
+    internal class Offer(
+        val knock: Knock, val offer: NostrEvent, val ecdh: ByteArray,
+        private val revealing: (ByteArray) -> Pair<String, NostrEvent>, private val answering: () -> NostrEvent?,
+    ) {
+        /** What [reveal] gave: the code, the reveal event, and whether this was the first time. */
+        class Revealed(val code: String, val event: NostrEvent, val first: Boolean)
+
+        private var heard: ByteArray? = null
+        private var revealed: Pair<String, NostrEvent>? = null
         private var made: NostrEvent? = null
-        /** The answer, made once (the secret sealed then, the keys dropped). */
-        @Synchronized fun answer(): NostrEvent? = made ?: answering()?.also { made = it }
+
+        /** The code once revealed; null before. */
+        val code: String? @Synchronized get() = revealed?.first
+
+        /**
+         * The reveal for the knocking device's [nonce]. The first nonce heard is the one: the same again
+         * gets the same reveal, another gets nothing (the code is made once).
+         */
+        @Synchronized fun reveal(nonce: ByteArray): Revealed? {
+            heard?.let { before ->
+                val r = revealed ?: return null
+                return if (MessageDigest.isEqual(before, nonce)) Revealed(r.first, r.second, false) else null
+            }
+            heard = nonce.copyOf()
+            return revealing(nonce).also { revealed = it }.let { Revealed(it.first, it.second, true) }
+        }
+
+        /** The answer, made once (the secret sealed then, the keys dropped); none before the code was shown. */
+        @Synchronized fun answer(): NostrEvent? {
+            if (revealed == null) return null
+            return made ?: answering()?.also { made = it }
+        }
     }
 
     internal fun offer(invite: ConnectInvite, knock: Knock, group: ConnectGroup, myName: String, signer: ByteArray): Offer? {
         val (ciphertext, kemSecret) = AdmitKem.encapsulate(knock.kem) ?: return null
         val pair = ShareCrypto.keyPair()
         val mine = ShareCrypto.raw(pair.public as ECPublicKey)
+        val nonce = ByteArray(NONCE_SIZE).also(random::nextBytes)
         val fields = buildJsonObject {
             put("to", knock.id)
             put("name", myName)
             put("e", PairingCrypto.encode(mine))
             put("c", PairingCrypto.encode(ciphertext))
         }
-        val code = code(knock.ecdh, knock.kem, mine, ciphertext, knock.id)
-        return Offer(knock, code, event(invite, signer, seal(invite, "o", fields.toString(), OFFER))) {
+        val offered = JsonObject(fields + ("h" to JsonPrimitive(PairingCrypto.encode(commitment(mine, ciphertext, nonce)))))
+        return Offer(
+            knock, event(invite, signer, seal(invite, "o", offered.toString(), OFFER)), mine,
+            revealing = { theirs ->
+                val shown = code(knock.ecdh, knock.kem, mine, ciphertext, knock.id, theirs, nonce)
+                val text = buildJsonObject {
+                    put("to", knock.id)
+                    put("e", PairingCrypto.encode(mine))
+                    put("n", PairingCrypto.encode(nonce))
+                }.toString()
+                shown to event(invite, signer, seal(invite, "r", text, REVEAL))
+            },
+        ) {
             val key = runCatching { groupKey(pair.private, knock.ecdh, knock.ecdh, mine, kemSecret, knock.kem, ciphertext, knock.id, invite) }.getOrNull()
             kemSecret.fill(0)
             key?.let {
@@ -271,13 +337,42 @@ object ConnectDoor {
         }
     }
 
-    /** A knock made: what's sent, the one-use keys only this device holds, and the codes it has shown. */
-    internal class Knocking(val id: String, val ecdh: java.security.KeyPair, val ecdhPublic: ByteArray, val kem: AdmitKem, val content: String) {
-        val shown: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+    /** A knocking device's nonce for one offer: the knock, the offer it's for (its P-256 key), the nonce. */
+    internal class Nonce(val id: String, val of: ByteArray, val n: ByteArray)
+
+    /** The nonce in an event's [content] at [invite]'s door, or null for anything else. */
+    internal fun readNonce(invite: ConnectInvite, content: String): Nonce? {
+        val o = open(invite, content, "n", NONCE) ?: return null
+        val id = o.text("id")?.takeIf { it.length in 16..64 } ?: return null
+        val of = o.bytes("e")?.takeIf { it.size == 65 && it[0] == 4.toByte() } ?: return null
+        val n = o.bytes("n")?.takeIf { it.size == NONCE_SIZE } ?: return null
+        return Nonce(id, of, n)
     }
 
-    internal fun knocking(invite: ConnectInvite, myName: String): Knocking {
-        val id = PairingCrypto.encode(ByteArray(16).also(random::nextBytes))
+    /** Tells the device behind [knock] that [invite] leads to a group this device is no longer in. */
+    internal fun outdated(invite: ConnectInvite, knock: Knock, signer: ByteArray): NostrEvent =
+        event(invite, signer, seal(invite, "x", buildJsonObject { put("to", knock.id) }.toString(), OUTDATED))
+
+    /** A knock made: what's sent, the one-use keys only this device holds, and the offers it heard. */
+    internal class Knocking(
+        val id: String, val ecdh: java.security.KeyPair, val ecdhPublic: ByteArray, val kem: AdmitKem, val content: String,
+        /** A fresh nonce for each offer (fixed ones in tests). */
+        private val nonces: () -> ByteArray = { ByteArray(NONCE_SIZE).also(random::nextBytes) },
+    ) {
+        /** An offer heard: who, its keys and commitment, the Nostr key it came from, this device's nonce for it, and its code once revealed. */
+        class Offered(val by: String, val e: ByteArray, val c: ByteArray, val h: ByteArray, val from: String, val n: ByteArray) {
+            @Volatile var code: String? = null
+        }
+        /** By the offer's P-256 key: the first offer under a key is the one. */
+        val offers = java.util.concurrent.ConcurrentHashMap<String, Offered>()
+        val shown: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+        /** Whether a device said the invite leads to a group it's no longer in. */
+        @Volatile var outdated = false
+        internal fun newNonce() = nonces()
+    }
+
+    /** A knock; [id] given only in tests (someone knocking under another device's id). */
+    internal fun knocking(invite: ConnectInvite, myName: String, id: String = PairingCrypto.encode(ByteArray(16).also(random::nextBytes))): Knocking {
         val ecdh = ShareCrypto.keyPair()
         val pub = ShareCrypto.raw(ecdh.public as ECPublicKey)
         val kem = AdmitKem.generate()
@@ -290,29 +385,60 @@ object ConnectDoor {
         return Knocking(id, ecdh, pub, kem, seal(invite, "k", text, KNOCK))
     }
 
-    /** An offer to [knock] in an event's [content]: who, and the code; null for anything else. */
-    internal fun readOffer(invite: ConnectInvite, knock: Knocking, content: String): KnockOffer? {
-        val o = open(invite, content, "o", OFFER) ?: return null
+    /**
+     * An offer to [knock] in [event]: the nonce event to send back for it, signed by [signer] (the same
+     * nonce again for an offer heard before); null for anything else.
+     */
+    internal fun readOffer(invite: ConnectInvite, knock: Knocking, event: NostrEvent, signer: ByteArray): NostrEvent? {
+        val o = open(invite, event.content, "o", OFFER) ?: return null
         if (o.text("to") != knock.id) return null
         val e = o.bytes("e")?.takeIf { it.size == 65 && it[0] == 4.toByte() } ?: return null
         val c = o.bytes("c")?.takeIf { it.size == AdmitKem.CIPHERTEXT_SIZE } ?: return null
-        val code = code(knock.ecdhPublic, knock.kem.public, e, c, knock.id)
-        knock.shown += code
-        return KnockOffer(o.text("name").orEmpty().take(60), code)
+        val h = o.bytes("h")?.takeIf { it.size == 32 } ?: return null
+        val key = PairingCrypto.encode(e)
+        val offered = knock.offers.computeIfAbsent(key) { Knocking.Offered(o.text("name").orEmpty().take(60), e, c, h, event.pubkey, knock.newNonce()) }
+        // Another offer under a key heard before (someone replaying it, changed): not answered.
+        if (offered.from != event.pubkey || !MessageDigest.isEqual(offered.c, c) || !MessageDigest.isEqual(offered.h, h)) return null
+        val text = buildJsonObject {
+            put("id", knock.id)
+            put("e", key)
+            put("n", PairingCrypto.encode(offered.n))
+        }.toString()
+        return event(invite, signer, seal(invite, "n", text, NONCE))
     }
 
+    /** A reveal for [knock] in [event]: the offer's code to show once its commitment checks; null for anything else. */
+    internal fun readReveal(invite: ConnectInvite, knock: Knocking, event: NostrEvent): KnockOffer? {
+        val o = open(invite, event.content, "r", REVEAL) ?: return null
+        if (o.text("to") != knock.id) return null
+        val offered = knock.offers[o.text("e") ?: return null] ?: return null
+        if (offered.from != event.pubkey) return null
+        val n = o.bytes("n")?.takeIf { it.size == NONCE_SIZE } ?: return null
+        if (!MessageDigest.isEqual(commitment(offered.e, offered.c, n), offered.h)) return null
+        val code = code(knock.ecdhPublic, knock.kem.public, offered.e, offered.c, knock.id, offered.n, n)
+        offered.code = code
+        knock.shown += code
+        return KnockOffer(offered.by, code)
+    }
+
+    /** Whether [event] says, to [knock], that the invite leads to a group the device answering is no longer in. */
+    internal fun readOutdated(invite: ConnectInvite, knock: Knocking, event: NostrEvent): Boolean =
+        open(invite, event.content, "x", OUTDATED)?.text("to") == knock.id
+
     /**
-     * The group in an answer's [content] to [knock], or null for anything else: an answer whose
-     * code this device didn't show, or whose group isn't the one [invite] leads to.
+     * The group in an answer to [knock] in [event], or null for anything else: an answer from a device
+     * whose code this device didn't show, or whose group isn't the one [invite] leads to.
      */
-    internal fun readAnswer(invite: ConnectInvite, knock: Knocking, content: String): Joined? {
-        val o = open(invite, content, "a", ANSWER) ?: return null
+    internal fun readAnswer(invite: ConnectInvite, knock: Knocking, event: NostrEvent): Joined? {
+        val o = open(invite, event.content, "a", ANSWER) ?: return null
         if (o.text("to") != knock.id) return null
         return runCatching {
             val theirs = o.bytes("e")!!
             val c = o.bytes("c")!!
             // Only from the device whose code the person was shown.
-            if (code(knock.ecdhPublic, knock.kem.public, theirs, c, knock.id) !in knock.shown) return null
+            val offered = knock.offers[PairingCrypto.encode(theirs)] ?: return null
+            val code = offered.code ?: return null
+            if (offered.from != event.pubkey || !MessageDigest.isEqual(offered.c, c) || code !in knock.shown) return null
             val kemSecret = knock.kem.open(c) ?: return null
             val key = try {
                 groupKey(knock.ecdh.private, theirs, knock.ecdhPublic, theirs, kemSecret, knock.kem.public, c, knock.id, invite)
@@ -330,10 +456,14 @@ object ConnectDoor {
      * for up to [KNOCK_MS]. Each offer is told to [offered] (its code for the screen). The group
      * and who let this one in, or null when nobody did.
      */
-    suspend fun knock(invite: ConnectInvite, myName: String, offered: (KnockOffer) -> Unit = {}): Joined? =
-        knock(invite, myName, transportFor(listOf(invite.tag)), KNOCK_MS, offered)
+    suspend fun knock(invite: ConnectInvite, myName: String, outdated: () -> Unit = {}, offered: (KnockOffer) -> Unit = {}): Joined? =
+        knock(invite, myName, transportFor(listOf(invite.tag)), KNOCK_MS, outdated, offered)
 
-    internal suspend fun knock(invite: ConnectInvite, myName: String, transport: RoomTransport, waitMs: Long, offered: (KnockOffer) -> Unit = {}): Joined? {
+    /** As [knock]; [outdated] is told when a device of the group says the link leads to a group it's no longer in. */
+    internal suspend fun knock(
+        invite: ConnectInvite, myName: String, transport: RoomTransport, waitMs: Long,
+        outdated: () -> Unit = {}, offered: (KnockOffer) -> Unit = {},
+    ): Joined? {
         // Off the main thread: on a watch the first elliptic-curve key takes seconds.
         val (knock, signer) = withContext(Dispatchers.Default) { knocking(invite, myName) to Schnorr.newPrivateKey() }
         transport.start()
@@ -344,8 +474,11 @@ object ConnectDoor {
                 val listen = launch(Dispatchers.Default) {
                     transport.events.collect { e ->
                         if (got.isCompleted) return@collect
-                        readOffer(invite, knock, e.content)?.let { if (told.add(it.code)) offered(it) }
-                            ?: readAnswer(invite, knock, e.content)?.let { got.complete(it) }
+                        // An offer: this device's nonce for it goes back (again for one heard before, in case it was lost).
+                        readOffer(invite, knock, e, signer)?.let { transport.publish(it); return@collect }
+                        readReveal(invite, knock, e)?.let { if (told.add(it.code)) offered(it); return@collect }
+                        if (readOutdated(invite, knock, e)) { if (!knock.outdated) { knock.outdated = true; outdated() }; return@collect }
+                        readAnswer(invite, knock, e)?.let { got.complete(it) }
                     }
                 }
                 val resend = launch { while (true) { transport.publish(event(invite, signer, knock.content)); delay(RESEND_MS) } }
@@ -361,12 +494,16 @@ object ConnectDoor {
 
 /**
  * Answers knocks at the doors of [invites], on [transport]: a pool of its own, or Connect's.
- * A new knock gets an offer, and [ask] puts it to the person ([KnockRequest]); let in, [allow]
- * checks it once more (a link lets one device in) and it gets the group's secret. A knock said
- * again gets the same offer or answer, so a device that missed one still gets it.
+ * A new knock gets an offer; once its device's nonce comes, the reveal, and [ask] puts it to the
+ * person with the code ([KnockRequest]). Let in, [allow] checks it once more (a link lets one
+ * device in) and it gets the group's secret. A knock or nonce said again gets the same offer,
+ * reveal or answer, so a device that missed one still gets it. Knocks are told apart by their
+ * id and both their keys, and the rest of an exchange is taken only from the Nostr key that knocked.
  *
  * Knocks are limited: one new one a door every [NEW_EVERY_MS], [MAX_WAITING] waiting for the
- * person at once, [MAX_AN_HOUR] a door an hour. The rest are let be, unanswered.
+ * person at once, [MAX_AN_HOUR] a door an hour, and [MAX_FROM_AN_HOUR] an hour from one Nostr key,
+ * one of them waiting at a time. The rest are let be, unanswered. A knock at a link that leads to a
+ * group this device is no longer in is told so.
  */
 internal class ConnectDoors(
     private val transport: RoomTransport,
@@ -377,12 +514,18 @@ internal class ConnectDoors(
     private val allow: (ConnectInvite, Knock) -> Boolean = { _, _ -> true },
     private val letIn: (ConnectInvite, Knock) -> Unit = { _, _ -> },
     private val clock: () -> Long = System::currentTimeMillis,
+    /** False only in tests: someone else's door, answering with a group the invite doesn't lead to. */
+    private val checksGroup: Boolean = true,
 ) {
-    private class Waiting(val invite: ConnectInvite, val offer: ConnectDoor.Offer, val at: Long, var answered: Boolean = false)
+    private class Waiting(val invite: ConnectInvite, val offer: ConnectDoor.Offer, val from: String, val at: Long, var answered: Boolean = false)
 
+    /** By [Knock.key]. */
     private val waiting = LinkedHashMap<String, Waiting>()
     private val refused = mutableSetOf<String>()
     private val newAt = HashMap<String, ArrayDeque<Long>>()
+    /** New knocks heard from each Nostr key, by when. */
+    private val fromAt = LinkedHashMap<String, ArrayDeque<Long>>()
+    private val toldOutdated = mutableSetOf<String>()
     private val signer by lazy { Schnorr.newPrivateKey() }
 
     fun start(scope: CoroutineScope): Job = scope.launch(Dispatchers.Default) {
@@ -392,49 +535,80 @@ internal class ConnectDoors(
     private fun handle(e: NostrEvent) {
         val tag = ConnectDoor.tagOf(e) ?: return
         val invite = invites().firstOrNull { it.tag == tag } ?: return
-        val knock = ConnectDoor.readKnock(invite, e.content) ?: return
+        ConnectDoor.readKnock(invite, e.content)?.let { return knocked(invite, it, e.pubkey) }
+        ConnectDoor.readNonce(invite, e.content)?.let { return nonce(it, e.pubkey) }
+    }
+
+    private fun knocked(invite: ConnectInvite, knock: Knock, from: String) {
         val now = clock()
         val again = synchronized(this) {
             prune(now)
-            if (knock.id in refused) return
-            waiting[knock.id]
+            if (knock.key in refused) return
+            waiting[knock.key]
         }
         if (again != null) {
+            if (again.from != from) return
             (if (again.answered) again.offer.answer() else again.offer.offer)?.let(transport::publish)
             return
         }
-        if (!admitNew(invite, now)) return
         val g = group() ?: return
+        // A link made before the group's secret changed: it can't let anyone in, and the device is told why.
+        if (checksGroup && !invite.leadsTo(g)) {
+            if (synchronized(this) { toldOutdated.add(knock.key) }) transport.publish(ConnectDoor.outdated(invite, knock, signer))
+            return
+        }
+        if (!admitNew(invite, from, now)) return
         if (!allow(invite, knock)) return
         val offer = ConnectDoor.offer(invite, knock, g, myName(), signer) ?: return
-        synchronized(this) { waiting[knock.id] = Waiting(invite, offer, now) }
+        synchronized(this) { waiting[knock.key] = Waiting(invite, offer, from, now) }
         transport.publish(offer.offer)
-        ask(invite, KnockRequest(knock.id, knock.name, offer.code) { yes -> decide(knock.id, yes) })
     }
 
-    /** Whether a new knock at [invite]'s door is heard now, by the limits; counted if it is. */
-    @Synchronized private fun admitNew(invite: ConnectInvite, now: Long): Boolean {
+    /** A knocking device's nonce for an offer of this one's: the reveal goes back, and the first time the person is asked. */
+    private fun nonce(n: ConnectDoor.Nonce, from: String) {
+        val (key, w) = synchronized(this) {
+            waiting.entries.firstOrNull { (_, w) -> w.offer.knock.id == n.id && MessageDigest.isEqual(w.offer.ecdh, n.of) }?.toPair()
+        } ?: return
+        // Only from the device that knocked.
+        if (w.from != from) return
+        val revealed = w.offer.reveal(n.n) ?: return
+        transport.publish(revealed.event)
+        val knock = w.offer.knock
+        if (revealed.first) ask(w.invite, KnockRequest(knock.id, knock.name, revealed.code) { yes -> decide(key, yes) })
+    }
+
+    /** Whether a new knock at [invite]'s door from [from] is heard now, by the limits; counted if it is. */
+    @Synchronized private fun admitNew(invite: ConnectInvite, from: String, now: Long): Boolean {
         if (waiting.values.count { !it.answered } >= MAX_WAITING) return false
+        // One key's knocks: one waiting at a time, a few an hour, before they count against the door's.
+        if (waiting.values.any { !it.answered && it.from == from }) return false
+        val mine = fromAt.getOrPut(from) { ArrayDeque() }
+        while (mine.isNotEmpty() && now - mine.first() > HOUR_MS) mine.removeFirst()
+        if (mine.size >= MAX_FROM_AN_HOUR) return false
         val times = newAt.getOrPut(invite.tag) { ArrayDeque() }
         while (times.isNotEmpty() && now - times.first() > HOUR_MS) times.removeFirst()
         if (times.size >= MAX_AN_HOUR || (times.isNotEmpty() && now - times.last() < NEW_EVERY_MS)) return false
         times.addLast(now)
+        mine.addLast(now)
         return true
     }
 
     @Synchronized private fun prune(now: Long) {
         waiting.values.removeAll { now - it.at > KEPT_MS }
         if (refused.size > 64) refused.clear()
+        if (toldOutdated.size > 64) toldOutdated.clear()
+        fromAt.values.removeAll { it.isEmpty() || now - it.last() > HOUR_MS }
+        while (fromAt.size > 256) fromAt.remove(fromAt.keys.first())
     }
 
-    private fun decide(id: String, yes: Boolean) {
+    private fun decide(key: String, yes: Boolean) {
         val w = synchronized(this) {
-            val w = waiting[id] ?: return
+            val w = waiting[key] ?: return
             if (w.answered) return
-            if (!yes) { waiting.remove(id); refused += id; return }
+            if (!yes) { waiting.remove(key); refused += key; return }
             w
         }
-        if (!allow(w.invite, w.offer.knock)) { synchronized(this) { waiting.remove(id); refused += id }; return }
+        if (!allow(w.invite, w.offer.knock)) { synchronized(this) { waiting.remove(key); refused += key }; return }
         val answer = w.offer.answer() ?: return
         synchronized(this) { w.answered = true }
         letIn(w.invite, w.offer.knock)
@@ -445,6 +619,7 @@ internal class ConnectDoors(
         const val NEW_EVERY_MS = 5_000L
         const val MAX_WAITING = 3
         const val MAX_AN_HOUR = 20
+        const val MAX_FROM_AN_HOUR = 3
         private const val HOUR_MS = 3_600_000L
         /** How long an offer waits for the person, and an answer is said again, before it's dropped. */
         const val KEPT_MS = 5 * 60_000L
@@ -532,7 +707,8 @@ class InviteLinks(
         val now = System.currentTimeMillis()
         return synchronized(pending) {
             val p = pending.firstOrNull { it.invite == invite && it.expires > now } ?: return@synchronized false
-            p.usedBy == null || p.usedBy == knock.id
+            // The device let in, and none other under its id: the knock's keys too.
+            p.usedBy == null || p.usedBy == knock.key
         }
     }
 
@@ -540,7 +716,7 @@ class InviteLinks(
     private fun letIn(invite: ConnectInvite, knock: Knock) {
         val first = synchronized(pending) {
             val p = pending.firstOrNull { it.invite == invite } ?: return
-            (p.usedBy == null).also { if (it) { p.usedBy = knock.id; p.usedAt = System.currentTimeMillis() } }
+            (p.usedBy == null).also { if (it) { p.usedBy = knock.key; p.usedAt = System.currentTimeMillis() } }
         }
         if (first) { persist(); joined(knock) }
     }

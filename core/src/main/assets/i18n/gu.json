@@ -4404,5 +4404,11 @@
 "The account has a new invite": "એકાઉન્ટમાં નવું આમંત્રણ છે",
 "To let this device in, check that {0} shows the same code:": "આ ઉપકરણને અંદર આવવા દેવા માટે, તપાસો કે {0} એ જ કોડ બતાવે છે:",
 "your other device": "તમારું બીજું ઉપકરણ",
-"{0} wants to join your devices": "{0} તમારા ઉપકરણોમાં જોડાવા માંગે છે"
+"{0} wants to join your devices": "{0} તમારા ઉપકરણોમાં જોડાવા માંગે છે",
+"This link no longer works. Make a new one on your other device.": "આ લિંક હવે કામ કરતી નથી. તમારા બીજા ઉપકરણ પર નવી લિંક બનાવો.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "તમારા ઉપકરણોની કી તમારા YouTube એકાઉન્ટમાં એન્ક્રિપ્શન વગર હતી, તેથી તે બદલવામાં આવી. તમારા બીજા ઉપકરણો દરવાજો ખખડાવે ત્યારે તેમને ફરીથી અંદર આવવા દો.",
+"Save your devices' key unencrypted?": "ઉપકરણોની કી એન્ક્રિપ્શન વગર સાચવવી છે?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "આ ફોન તમારા ઉપકરણોને જોડતી કી એન્ક્રિપ્ટ કરી શકતો નથી. તેને એન્ક્રિપ્શન વગર સાચવો, અથવા ફક્ત NepTune બંધ થાય ત્યાં સુધી રાખો અને આગલી વખતે ઉપકરણોને ફરીથી જોડો.",
+"Save it": "સાચવો",
+"Only until it closes": "ફક્ત બંધ થાય ત્યાં સુધી"
 }

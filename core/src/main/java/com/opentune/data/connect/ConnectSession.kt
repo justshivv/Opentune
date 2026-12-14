@@ -105,8 +105,10 @@ data class Device(
     val state: State? = null,
     val receivedAt: Long = 0,
     val since: Long = 0,
-    /** What its presence said of [Presence.doors]. */
-    val doors: Int = 0,
+    /** What its presence said of [Presence.doors]; null before one was heard (a state can come first). */
+    val doors: Int? = null,
+    /** What its presence said of [Presence.seen]. */
+    val seen: Boolean = false,
 ) {
     /** Where its song is now, counting on from its last state while it moves. */
     fun positionAt(now: Long): Long = state?.let { if (it.playing) it.pos + (now - receivedAt).coerceAtLeast(0) else it.pos } ?: 0
@@ -187,6 +189,8 @@ internal class ConnectSession(
      * device that takes none: each is answered "unsupported" at once.
      */
     private val settingsOffered: ((offer: Settings, name: String) -> Unit)? = null,
+    /** Whether this device found the group's secret in the account in the clear ([Presence.seen]). */
+    private val secretSeen: () -> Boolean = { false },
 ) {
     private val key = Schnorr.newPrivateKey()
     private val myPub = Schnorr.publicKey(key).toHex()
@@ -607,7 +611,7 @@ internal class ConnectSession(
         when (msg) {
             is Presence -> {
                 if (!newer(lastPresence, msg)) return touch(msg.from, now)
-                setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now, doors = msg.doors))
+                setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now, doors = msg.doors, seen = msg.seen))
                 // A device just arrived: tell it about this one straight away, and learn its clock.
                 if (known == null) { sayPresence(); sayState(force = true); ping(msg.from, now) }
             }
@@ -840,7 +844,7 @@ internal class ConnectSession(
 
     private fun sayPresence() {
         lastPresenceSent = clock()
-        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, doors = DOORS))
+        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, doors = DOORS, seen = secretSeen()))
     }
 
     private fun sayState(force: Boolean = false) {

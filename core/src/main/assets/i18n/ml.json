@@ -4404,5 +4404,11 @@
 "The account has a new invite": "അക്കൗണ്ടിന് പുതിയ ക്ഷണമുണ്ട്",
 "To let this device in, check that {0} shows the same code:": "ഈ ഉപകരണത്തെ അകത്തു കയറ്റാൻ, {0} ഇതേ കോഡ് കാണിക്കുന്നുണ്ടോ എന്ന് പരിശോധിക്കുക:",
 "your other device": "നിങ്ങളുടെ മറ്റേ ഉപകരണം",
-"{0} wants to join your devices": "{0} നിങ്ങളുടെ ഉപകരണങ്ങളിൽ ചേരാൻ ആഗ്രഹിക്കുന്നു"
+"{0} wants to join your devices": "{0} നിങ്ങളുടെ ഉപകരണങ്ങളിൽ ചേരാൻ ആഗ്രഹിക്കുന്നു",
+"This link no longer works. Make a new one on your other device.": "ഈ ലിങ്ക് ഇനി പ്രവർത്തിക്കില്ല. നിങ്ങളുടെ മറ്റൊരു ഉപകരണത്തിൽ പുതിയൊരെണ്ണം ഉണ്ടാക്കുക.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "നിങ്ങളുടെ ഉപകരണങ്ങളുടെ കീ നിങ്ങളുടെ YouTube അക്കൗണ്ടിൽ എൻക്രിപ്ഷൻ ഇല്ലാതെയായിരുന്നു, അതിനാൽ അത് മാറ്റി. നിങ്ങളുടെ മറ്റ് ഉപകരണങ്ങൾ വാതിലിൽ മുട്ടുമ്പോൾ അവയെ വീണ്ടും അകത്തേക്ക് കയറ്റുക.",
+"Save your devices' key unencrypted?": "ഉപകരണങ്ങളുടെ കീ എൻക്രിപ്ഷൻ ഇല്ലാതെ സംരക്ഷിക്കണോ?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "നിങ്ങളുടെ ഉപകരണങ്ങളെ ബന്ധിപ്പിക്കുന്ന കീ ഈ ഫോണിന് എൻക്രിപ്റ്റ് ചെയ്യാനാകില്ല. അത് എൻക്രിപ്ഷൻ ഇല്ലാതെ സംരക്ഷിക്കുക, അല്ലെങ്കിൽ NepTune അടയ്ക്കുന്നതുവരെ മാത്രം സൂക്ഷിച്ച് അടുത്ത തവണ ഉപകരണങ്ങൾ വീണ്ടും ബന്ധിപ്പിക്കുക.",
+"Save it": "സംരക്ഷിക്കുക",
+"Only until it closes": "അടയ്ക്കുന്നതുവരെ മാത്രം"
 }

@@ -4473,5 +4473,11 @@
 "The account has a new invite": "கணக்கில் புதிய அழைப்பு உள்ளது",
 "To let this device in, check that {0} shows the same code:": "இந்தச் சாதனத்தை உள்ளே அனுமதிக்க, {0} அதே குறியீட்டைக் காட்டுகிறதா எனச் சரிபார்க்கவும்:",
 "your other device": "உங்கள் மற்ற சாதனம்",
-"{0} wants to join your devices": "{0} உங்கள் சாதனங்களில் சேர விரும்புகிறது"
+"{0} wants to join your devices": "{0} உங்கள் சாதனங்களில் சேர விரும்புகிறது",
+"This link no longer works. Make a new one on your other device.": "இந்த இணைப்பு இனி வேலை செய்யாது. உங்கள் மற்ற சாதனத்தில் புதிய இணைப்பை உருவாக்குங்கள்.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "உங்கள் சாதனங்களின் சாவி உங்கள் YouTube கணக்கில் மறையாக்கம் இல்லாமல் இருந்தது, எனவே அது மாற்றப்பட்டது. உங்கள் மற்ற சாதனங்கள் கதவைத் தட்டும்போது அவற்றை மீண்டும் உள்ளே விடுங்கள்.",
+"Save your devices' key unencrypted?": "சாதனங்களின் சாவியை மறையாக்கம் இல்லாமல் சேமிக்கவா?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "உங்கள் சாதனங்களை இணைக்கும் சாவியை இந்தத் தொலைபேசியால் மறையாக்க முடியாது. அதை மறையாக்கம் இல்லாமல் சேமியுங்கள், அல்லது NepTune மூடப்படும் வரை மட்டும் வைத்திருந்து அடுத்த முறை சாதனங்களை மீண்டும் இணையுங்கள்.",
+"Save it": "சேமி",
+"Only until it closes": "மூடும் வரை மட்டும்"
 }

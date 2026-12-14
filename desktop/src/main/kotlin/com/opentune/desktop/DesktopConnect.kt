@@ -229,13 +229,14 @@ internal object DesktopConnect {
     private fun knock(invite: ConnectInvite, bring: Boolean) {
         mainScope.launch {
             notice(Tr.t("Waiting for your other device to let this one in…"))
+            var outdated = false
             val joined = try {
-                withContext(Dispatchers.IO) { runCatching { ConnectDoor.knock(invite, myName) { offer -> _offers.value = _offers.value + offer } }.getOrNull() }
+                withContext(Dispatchers.IO) { runCatching { ConnectDoor.knock(invite, myName, outdated = { outdated = true }) { offer -> _offers.value = _offers.value + offer } }.getOrNull() }
             } finally {
                 _offers.value = emptyList()
             }
             if (joined == null) {
-                notice(Tr.t("Nobody answered. Open NepTune on the device that made the link."))
+                notice(if (outdated) Tr.t("This link no longer works. Make a new one on your other device.") else Tr.t("Nobody answered. Open NepTune on the device that made the link."))
                 return@launch
             }
             join(joined.group, bring = bring)

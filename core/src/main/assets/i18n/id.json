@@ -4473,5 +4473,11 @@
 "The account has a new invite": "Akun memiliki undangan baru",
 "To let this device in, check that {0} shows the same code:": "Untuk mengizinkan perangkat ini masuk, periksa bahwa {0} menampilkan kode yang sama:",
 "your other device": "perangkat Anda yang lain",
-"{0} wants to join your devices": "{0} ingin bergabung dengan perangkat Anda"
+"{0} wants to join your devices": "{0} ingin bergabung dengan perangkat Anda",
+"This link no longer works. Make a new one on your other device.": "Tautan ini tidak berfungsi lagi. Buat yang baru di perangkat Anda yang lain.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Kunci perangkat Anda tersimpan tanpa enkripsi di akun YouTube Anda, jadi kunci itu diganti. Izinkan perangkat Anda yang lain masuk lagi saat mereka mengetuk.",
+"Save your devices' key unencrypted?": "Simpan kunci perangkat Anda tanpa enkripsi?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "Ponsel ini tidak dapat mengenkripsi kunci yang menghubungkan perangkat Anda. Simpan tanpa enkripsi, atau simpan hanya sampai NepTune ditutup dan hubungkan perangkat Anda lagi lain kali.",
+"Save it": "Simpan",
+"Only until it closes": "Hanya sampai ditutup"
 }

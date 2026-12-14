@@ -4404,5 +4404,11 @@
 "The account has a new invite": "Tài khoản đã có lời mời mới",
 "To let this device in, check that {0} shows the same code:": "Để cho thiết bị này vào, hãy kiểm tra {0} hiện cùng một mã:",
 "your other device": "thiết bị khác của bạn",
-"{0} wants to join your devices": "{0} muốn tham gia các thiết bị của bạn"
+"{0} wants to join your devices": "{0} muốn tham gia các thiết bị của bạn",
+"This link no longer works. Make a new one on your other device.": "Liên kết này không còn hoạt động. Hãy tạo liên kết mới trên thiết bị kia của bạn.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Khóa của các thiết bị của bạn nằm trong tài khoản YouTube mà không được mã hóa, nên khóa đã được đổi. Hãy cho các thiết bị khác vào lại khi chúng gõ cửa.",
+"Save your devices' key unencrypted?": "Lưu khóa của các thiết bị mà không mã hóa?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "Điện thoại này không thể mã hóa khóa liên kết các thiết bị của bạn. Hãy lưu khóa mà không mã hóa, hoặc chỉ giữ đến khi NepTune đóng và liên kết lại các thiết bị vào lần sau.",
+"Save it": "Lưu",
+"Only until it closes": "Chỉ đến khi đóng"
 }

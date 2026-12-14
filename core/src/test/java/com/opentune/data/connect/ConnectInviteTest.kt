@@ -5,6 +5,7 @@ import com.opentune.data.account.ShareCrypto
 import com.opentune.data.together.AdmitKem
 import com.opentune.data.together.NostrEvent
 import com.opentune.data.together.RoomTransport
+import com.opentune.data.together.toHex
 import java.security.KeyPair
 import java.security.interfaces.ECPublicKey
 import kotlinx.coroutines.GlobalScope
@@ -45,9 +46,17 @@ class ConnectInviteTest {
 
     private val group = ConnectGroup.generate()
 
-    /** A door of [g] at [invite]'s; [decide] answers each knock put to the person (yes by default). */
-    private fun door(hub: Hub, invite: ConnectInvite, g: ConnectGroup = group, asked: MutableList<KnockRequest> = mutableListOf(), decide: (KnockRequest) -> Boolean? = { true }) =
-        ConnectDoors(hub.transport(), { listOf(invite) }, { g }, { "Pixel 9" }, ask = { _, r -> synchronized(asked) { asked += r }; decide(r)?.let(r::decide) }).start(GlobalScope)
+    /**
+     * A door of [g] at [invite]'s; [decide] answers each knock put to the person (yes by default).
+     * With [rogue], someone else's: it answers with [g] whatever the invite leads to.
+     */
+    private fun door(hub: Hub, invite: ConnectInvite, g: ConnectGroup = group, asked: MutableList<KnockRequest> = mutableListOf(), rogue: Boolean = false, clock: () -> Long = System::currentTimeMillis, decide: (KnockRequest) -> Boolean? = { true }) =
+        ConnectDoors(hub.transport(), { listOf(invite) }, { g }, { "Pixel 9" }, ask = { _, r -> synchronized(asked) { asked += r }; decide(r)?.let(r::decide) }, clock = clock, checksGroup = !rogue).start(GlobalScope)
+
+    private fun newKey() = com.opentune.data.together.Schnorr.newPrivateKey()
+    private fun pubOf(key: ByteArray) = com.opentune.data.together.Schnorr.publicKey(key).toHex()
+    /** The offers a door made, each once. */
+    private fun offers(hub: Hub) = hub.kept.filter { "\"o\"" in it.content }.map { it.id }.toSet().size
 
     @Test fun aDeviceTheyLetInJoinsAndBothShowTheSameCode() = runBlocking {
         val hub = Hub()
@@ -85,7 +94,7 @@ class ConnectInviteTest {
         val theirs = ConnectGroup.generate()
         for (invite in listOf(ConnectInvite.generate(group), ConnectInvite.forAccount(group), ConnectInvite.forAccount(group, 2))) {
             val hub = Hub()
-            val open = door(hub, invite, g = theirs)
+            val open = door(hub, invite, g = theirs, rogue = true)
             assertNull(ConnectDoor.knock(invite, "Laptop", hub.transport(), 3_000))
             open.cancel()
             // The answer did come: it's what the device turned down.
@@ -99,35 +108,103 @@ class ConnectInviteTest {
         open.cancel()
     }
 
-    @Test fun anAnswerWithACodeTheDeviceDidntShowIsntTaken() {
+    @Test fun theCodeComesOnlyOnceBothNoncesAreInAndTheAnswerAfterIt() {
         val invite = ConnectInvite.generate(group)
+        val doorKey = newKey()
         val knocking = ConnectDoor.knocking(invite, "Laptop")
         val knock = ConnectDoor.readKnock(invite, knocking.content)!!
-        val offer = ConnectDoor.offer(invite, knock, group, "Pixel 9", com.opentune.data.together.Schnorr.newPrivateKey())!!
+        val offer = ConnectDoor.offer(invite, knock, group, "Pixel 9", doorKey)!!
+        // Before the knocking device's nonce, the door has no code to show and no answer to give.
+        assertNull(offer.code)
+        assertNull(offer.answer())
+        val nonce = ConnectDoor.readNonce(invite, ConnectDoor.readOffer(invite, knocking, offer.offer, newKey())!!.content)!!
+        assertEquals(knock.id, nonce.id)
+        val revealed = offer.reveal(nonce.n)!!
+        assertTrue(revealed.first)
+        // The same nonce again gets the same reveal; another one, nothing: the code is made once.
+        assertEquals(revealed.code, offer.reveal(nonce.n)?.code)
+        assertNull(offer.reveal(ByteArray(ConnectDoor.NONCE_SIZE)))
         val answer = offer.answer()!!
-        // The offer never reached the device: its code wasn't shown, so its answer isn't taken.
-        assertNull(ConnectDoor.readAnswer(invite, knocking, answer.content))
-        assertEquals(offer.code, ConnectDoor.readOffer(invite, knocking, offer.offer.content)?.code)
-        assertEquals(group, ConnectDoor.readAnswer(invite, knocking, answer.content)?.group)
+        // Its code not shown here yet: the answer isn't taken.
+        assertNull(ConnectDoor.readAnswer(invite, knocking, answer))
+        // A reveal from another key than the offer's isn't taken either.
+        assertNull(ConnectDoor.readReveal(invite, knocking, revealed.event.copy(pubkey = pubOf(newKey()))))
+        assertEquals(KnockOffer("Pixel 9", revealed.code), ConnectDoor.readReveal(invite, knocking, revealed.event))
+        assertEquals(group, ConnectDoor.readAnswer(invite, knocking, answer)?.group)
+        // Nor an answer from another key than the offer's.
+        assertNull(ConnectDoor.readAnswer(invite, knocking, answer.copy(pubkey = pubOf(newKey()))))
+    }
+
+    @Test fun someoneWithTheInviteCantMakeTheCodesMatch() {
+        // An onlooker reads a device's knock, knocks at the door under its id with keys of its own, and
+        // offers the device keys of its own in turn. It has to offer before it knows the device's nonce,
+        // and the door's code depends on the door's nonce it can't know before sending its own: the two
+        // codes match only by chance, one in a million.
+        val invite = ConnectInvite.generate(group)
+        val device = ConnectDoor.knocking(invite, "Laptop")
+        val seen = ConnectDoor.readKnock(invite, device.content)!!
+        val onlooker = ConnectDoor.knocking(invite, "Laptop", id = seen.id)
+        val doorOffer = ConnectDoor.offer(invite, ConnectDoor.readKnock(invite, onlooker.content)!!, group, "Pixel 9", newKey())!!
+        val toDoor = ConnectDoor.readOffer(invite, onlooker, doorOffer.offer, newKey())!!
+        val doorCode = doorOffer.reveal(ConnectDoor.readNonce(invite, toDoor.content)!!.n)!!.code
+        val fake = ConnectDoor.offer(invite, seen, ConnectGroup.generate(), "Pixel 9", newKey())!!
+        val toFake = ConnectDoor.readOffer(invite, device, fake.offer, newKey())!!
+        val deviceCode = ConnectDoor.readReveal(invite, device, fake.reveal(ConnectDoor.readNonce(invite, toFake.content)!!.n)!!.event)!!.code
+        assertNotEquals(doorCode, deviceCode)
+    }
+
+    @Test fun aKnockUnderAnotherDevicesIdIsAnotherKnock() = runBlocking {
+        val hub = Hub()
+        val invite = ConnectInvite.generate(group)
+        var now = 1_000_000L
+        val asked = mutableListOf<KnockRequest>()
+        val open = door(hub, invite, asked = asked, clock = { now })
+        // Someone knocks first under the id the device will use, with keys of its own, and says no more.
+        val knocking = ConnectDoor.knocking(invite, "Laptop")
+        val first = ConnectDoor.knocking(invite, "Laptop", id = knocking.id)
+        hub.transport().publish(ConnectDoor.event(invite, newKey(), first.content))
+        delay(300)
+        now += ConnectDoors.NEW_EVERY_MS
+        // The device's own knock isn't taken for it: it gets an offer of its own, and in.
+        val joined = async { ConnectDoor.knock(invite, "Laptop", hub.transport(), 10_000) }
+        assertEquals(group, joined.await()?.group)
+        assertEquals(1, synchronized(asked) { asked.size })
+        open.cancel()
     }
 
     @Test fun knocksAreLimited() = runBlocking {
         val hub = Hub()
         val invite = ConnectInvite.generate(group)
         var now = 1_000_000L
-        val asked = mutableListOf<KnockRequest>()
-        val doors = ConnectDoors(hub.transport(), { listOf(invite) }, { group }, { "Pixel 9" }, ask = { _, r -> synchronized(asked) { asked += r } }, clock = { now })
-        val open = doors.start(GlobalScope)
-        val signer = com.opentune.data.together.Schnorr.newPrivateKey()
-        fun knock() = hub.transport().publish(ConnectDoor.event(invite, signer, ConnectDoor.knocking(invite, "Someone").content))
+        val open = door(hub, invite, clock = { now }) { null }
+        fun knock(key: ByteArray) = hub.transport().publish(ConnectDoor.event(invite, key, ConnectDoor.knocking(invite, "Someone").content))
         // Many at once: one heard.
-        repeat(5) { knock() }
+        repeat(5) { knock(newKey()) }
         delay(500)
-        assertEquals(1, synchronized(asked) { asked.size })
+        assertEquals(1, offers(hub))
+        // One key: no other while its first is waiting.
+        val one = newKey()
+        now += ConnectDoors.NEW_EVERY_MS
+        knock(one); delay(200)
+        now += ConnectDoors.NEW_EVERY_MS
+        knock(one); delay(200)
+        assertEquals(2, offers(hub))
         // One every few seconds: no more than three waiting for the person.
-        repeat(5) { now += ConnectDoors.NEW_EVERY_MS; knock(); delay(150) }
+        repeat(5) { now += ConnectDoors.NEW_EVERY_MS; knock(newKey()); delay(150) }
         delay(300)
-        assertEquals(ConnectDoors.MAX_WAITING, synchronized(asked) { asked.size })
+        assertEquals(ConnectDoors.MAX_WAITING, offers(hub))
+        open.cancel()
+    }
+
+    @Test fun aLinkMadeBeforeTheSecretChangedSaysSo() = runBlocking {
+        val hub = Hub()
+        val invite = ConnectInvite.generate(group)
+        // The group's secret changed since the link was made.
+        val open = door(hub, invite, g = ConnectGroup.generate())
+        var outdated = false
+        assertNull(ConnectDoor.knock(invite, "Laptop", hub.transport(), 2_000, outdated = { outdated = true }))
+        assertTrue(outdated)
+        assertFalse(hub.kept.any { "\"o\"" in it.content || "\"a\"" in it.content })
         open.cancel()
     }
 
@@ -180,7 +257,7 @@ class ConnectInviteTest {
         val onlooker = ConnectDoor.knocking(invite, "Onlooker")
         for (a in answers) {
             // Their own keys don't fit the answer.
-            assertNull(ConnectDoor.readAnswer(invite, onlooker, a.content))
+            assertNull(ConnectDoor.readAnswer(invite, onlooker, a))
             // Nor does ECDH alone, all a broken P-256 would give: ML-KEM's secret is missing.
             val opened = openAnswer(invite, a.content)
             val theirs = PairingCrypto.decode(opened["e"]!!.jsonPrimitive.content)
@@ -223,12 +300,17 @@ class ConnectInviteTest {
         assertEquals(s("account"), ConnectInvite.forAccount(group).bare)
         assertEquals(s("account3"), ConnectInvite.forAccount(group, 3).bare)
         val pub = PairingCrypto.decode(s("e"))
+        val nonce = PairingCrypto.decode(s("nonce"))
         val knocking = ConnectDoor.Knocking(
             s("id"), KeyPair(ShareCrypto.publicKey(pub), ShareCrypto.privateKey(PairingCrypto.decode(s("d")))), pub,
-            AdmitKem.fromSeed(PairingCrypto.decode(s("kemSeed"))), "",
+            AdmitKem.fromSeed(PairingCrypto.decode(s("kemSeed"))), "", nonces = { nonce.copyOf() },
         )
-        assertEquals(KnockOffer(s("by"), s("code")), ConnectDoor.readOffer(invite, knocking, s("offer")))
-        val joined = ConnectDoor.readAnswer(invite, knocking, s("answer"))
+        fun event(content: String) = NostrEvent("", s("pubkey"), 0, ConnectSession.KIND, listOf(listOf("t", invite.tag)), content, "")
+        // The offer: this device's nonce goes back for it.
+        val sent = ConnectDoor.readNonce(invite, ConnectDoor.readOffer(invite, knocking, event(s("offer")), com.opentune.data.together.Schnorr.newPrivateKey())!!.content)!!
+        assertArrayEquals(nonce, sent.n)
+        assertEquals(KnockOffer(s("by"), s("code")), ConnectDoor.readReveal(invite, knocking, event(s("reveal"))))
+        val joined = ConnectDoor.readAnswer(invite, knocking, event(s("answer")))
         assertEquals(group, joined?.group)
         assertEquals(s("by"), joined?.by)
     }

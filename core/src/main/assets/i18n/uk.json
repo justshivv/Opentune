@@ -4414,5 +4414,11 @@
 "The account has a new invite": "Акаунт має нове запрошення",
 "To let this device in, check that {0} shows the same code:": "Щоб впустити цей пристрій, перевірте, що {0} показує той самий код:",
 "your other device": "ваш інший пристрій",
-"{0} wants to join your devices": "{0} хоче приєднатися до ваших пристроїв"
+"{0} wants to join your devices": "{0} хоче приєднатися до ваших пристроїв",
+"This link no longer works. Make a new one on your other device.": "Це посилання більше не працює. Створіть нове на іншому пристрої.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Ключ ваших пристроїв зберігався у вашому акаунті YouTube у відкритому вигляді, тому його змінено. Впустіть свої інші пристрої знову, коли вони постукають.",
+"Save your devices' key unencrypted?": "Зберегти ключ ваших пристроїв без шифрування?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "Цей телефон не може зашифрувати ключ, що з’єднує ваші пристрої. Збережіть його без шифрування або тримайте лише до закриття NepTune і наступного разу з’єднайте пристрої знову.",
+"Save it": "Зберегти",
+"Only until it closes": "Лише до закриття"
 }

@@ -4473,5 +4473,11 @@
 "The account has a new invite": "أصبح للحساب دعوة جديدة",
 "To let this device in, check that {0} shows the same code:": "للسماح لهذا الجهاز بالدخول، تحقّق من أن {0} يعرض الرمز نفسه:",
 "your other device": "جهازك الآخر",
-"{0} wants to join your devices": "يريد {0} الانضمام إلى أجهزتك"
+"{0} wants to join your devices": "يريد {0} الانضمام إلى أجهزتك",
+"This link no longer works. Make a new one on your other device.": "هذا الرابط لم يعد يعمل. أنشئ رابطًا جديدًا على جهازك الآخر.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "كان مفتاح أجهزتك محفوظًا دون تشفير في حسابك على YouTube، لذلك تم تغييره. اسمح لأجهزتك الأخرى بالدخول مجددًا عندما تطرق الباب.",
+"Save your devices' key unencrypted?": "هل تريد حفظ مفتاح أجهزتك دون تشفير؟",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "لا يستطيع هذا الهاتف تشفير المفتاح الذي يربط أجهزتك. احفظه دون تشفير، أو احتفظ به فقط حتى يُغلق NepTune ثم اربط أجهزتك من جديد في المرة القادمة.",
+"Save it": "حفظه",
+"Only until it closes": "حتى الإغلاق فقط"
 }

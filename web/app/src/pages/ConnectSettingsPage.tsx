@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { renderSVG } from 'uqr';
 import { PageHeader } from '@/components/PageHeader';
-import { disconnectAll, ensureGroup, joinByInvite, joinGroup, newAccountInvite, newInvite, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
+import { disconnectAll, ensureGroup, joinByInvite, joinGroup, lastLinkOutdated, newAccountInvite, newInvite, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
 import { DeviceIcon, doing } from '@/connect/parts';
 import { deviceForm } from '@/connect/deviceName';
 import { isDesktop } from '@/desktop/desktop';
@@ -46,7 +46,7 @@ export default function ConnectSettingsPage() {
     setError('');
     void joinByInvite(text).then((joined) => {
       setKnocking(false);
-      if (!joined) setError('Nobody answered. Open NepTune on the device that made the link.');
+      if (!joined) setError(lastLinkOutdated() ? 'This link no longer works. Make a new one on your other device.' : 'Nobody answered. Open NepTune on the device that made the link.');
     });
   };
 

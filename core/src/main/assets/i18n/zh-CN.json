@@ -4473,5 +4473,11 @@
 "The account has a new invite": "账号已有新的邀请",
 "To let this device in, check that {0} shows the same code:": "要让此设备加入，请确认 {0} 显示相同的代码：",
 "your other device": "你的另一台设备",
-"{0} wants to join your devices": "{0} 想加入你的设备"
+"{0} wants to join your devices": "{0} 想加入你的设备",
+"This link no longer works. Make a new one on your other device.": "此链接已失效。请在你的另一台设备上新建一个。",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "你的设备密钥以明文形式存放在你的 YouTube 账号中，因此已更换。其他设备敲门时，请再次让它们加入。",
+"Save your devices' key unencrypted?": "以不加密的方式保存设备密钥？",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "这部手机无法加密连接你各台设备的密钥。可以不加密保存，或只保留到 NepTune 关闭，下次再重新连接设备。",
+"Save it": "保存",
+"Only until it closes": "仅保留到关闭"
 }

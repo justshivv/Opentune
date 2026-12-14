@@ -4473,5 +4473,11 @@
 "The account has a new invite": "Kontot har en ny inbjudan",
 "To let this device in, check that {0} shows the same code:": "För att släppa in den här enheten, kontrollera att {0} visar samma kod:",
 "your other device": "din andra enhet",
-"{0} wants to join your devices": "{0} vill ansluta till dina enheter"
+"{0} wants to join your devices": "{0} vill ansluta till dina enheter",
+"This link no longer works. Make a new one on your other device.": "Den här länken fungerar inte längre. Skapa en ny på din andra enhet.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Nyckeln för dina enheter låg okrypterad i ditt YouTube-konto, så den har bytts. Släpp in dina andra enheter igen när de knackar på.",
+"Save your devices' key unencrypted?": "Spara nyckeln för dina enheter okrypterad?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "Den här telefonen kan inte kryptera nyckeln som kopplar ihop dina enheter. Spara den okrypterad, eller behåll den bara tills NepTune stängs och koppla ihop enheterna igen nästa gång.",
+"Save it": "Spara den",
+"Only until it closes": "Bara tills den stängs"
 }

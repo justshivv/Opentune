@@ -4473,5 +4473,11 @@
 "The account has a new invite": "계정에 새 초대가 있습니다",
 "To let this device in, check that {0} shows the same code:": "이 기기를 들여보내려면 {0}에 같은 코드가 표시되는지 확인하세요:",
 "your other device": "내 다른 기기",
-"{0} wants to join your devices": "{0}이(가) 내 기기에 참여하려고 합니다"
+"{0} wants to join your devices": "{0}이(가) 내 기기에 참여하려고 합니다",
+"This link no longer works. Make a new one on your other device.": "이 링크는 더 이상 작동하지 않습니다. 다른 기기에서 새 링크를 만드세요.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "기기 키가 YouTube 계정에 암호화되지 않은 상태로 있어서 키를 변경했습니다. 다른 기기가 노크하면 다시 들여보내 주세요.",
+"Save your devices' key unencrypted?": "기기 키를 암호화하지 않고 저장할까요?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "이 휴대전화는 기기를 연결하는 키를 암호화할 수 없습니다. 암호화하지 않고 저장하거나, NepTune을 닫을 때까지만 보관하고 다음에 기기를 다시 연결하세요.",
+"Save it": "저장",
+"Only until it closes": "닫을 때까지만"
 }

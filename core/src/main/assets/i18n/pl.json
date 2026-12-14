@@ -4450,5 +4450,11 @@
 "The account has a new invite": "Konto ma nowe zaproszenie",
 "To let this device in, check that {0} shows the same code:": "Aby wpuścić to urządzenie, sprawdź, czy {0} pokazuje ten sam kod:",
 "your other device": "Twoje drugie urządzenie",
-"{0} wants to join your devices": "{0} chce dołączyć do Twoich urządzeń"
+"{0} wants to join your devices": "{0} chce dołączyć do Twoich urządzeń",
+"This link no longer works. Make a new one on your other device.": "Ten link już nie działa. Utwórz nowy na swoim drugim urządzeniu.",
+"Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Klucz Twoich urządzeń był niezaszyfrowany na Twoim koncie YouTube, więc został zmieniony. Wpuść ponownie swoje inne urządzenia, gdy zapukają.",
+"Save your devices' key unencrypted?": "Zapisać klucz Twoich urządzeń bez szyfrowania?",
+"This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.": "Ten telefon nie może zaszyfrować klucza, który łączy Twoje urządzenia. Zapisz go bez szyfrowania albo zachowaj tylko do zamknięcia NepTune i połącz urządzenia ponownie następnym razem.",
+"Save it": "Zapisz",
+"Only until it closes": "Tylko do zamknięcia"
 }

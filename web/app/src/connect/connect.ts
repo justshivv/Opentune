@@ -39,10 +39,11 @@ interface Saved {
   /** Which of the account's invites the group uses (ConnectInvite.forAccount): a new one after newAccountInvite. */
   accountEpoch: number;
   /**
-   * The group's secret got into the account in the clear (a device not updated wrote it there): it's
-   * changed for a new one once every device heard knows invites with a code (see secretSeen).
+   * The tag of a group whose secret this browser found in the account in the clear (a device not updated
+   * wrote it there): it's changed for a new one once every device heard knows invites with a code (see
+   * secretSeen). Only for that group: in another one, there's nothing to change.
    */
-  secretSeen: boolean;
+  secretSeenTag: string | null;
 }
 
 
@@ -63,7 +64,7 @@ function load(): Saved {
     former: saved.former ?? [],
     syncPlays: saved.syncPlays ?? true,
     accountEpoch: saved.accountEpoch ?? 0,
-    secretSeen: saved.secretSeen ?? false,
+    secretSeenTag: saved.secretSeenTag ?? null,
   };
 }
 
@@ -295,21 +296,29 @@ const SETTLE_MS = 60_000;
 
 /**
  * The group's secret got into the account in the clear (a device not updated wrote it there): it's
- * changed for a new one once every device heard is new enough not to write it there again. The
- * devices on now come along, told under the old secret; one of them does it (the one whose id
- * comes first), a minute into the session. As Connect.secretSeen on the phone.
+ * changed for a new one once every device heard is new enough not to write it there again, a minute into
+ * the session. Of the devices that found it there (each says so in its presence), the one whose id comes
+ * first does it. As Connect.secretSeen on the phone.
+ *
+ * Whoever copied the old secret can read anything said under it, so the new one isn't: the old group is let
+ * go of as with disconnectAll, and the account gets the new group's invite. The other devices find it there
+ * and knock, and the person lets each in with its code.
  */
 function secretSeen(view: ConnectView, startedAt: number, group: ConnectGroup): void {
-  for (const d of view.devices) if ((d.doors ?? 0) < DOORS) oldDevices.add(d.id);
+  // A device counts as old once its presence says so, and new again once one says otherwise (updated); one
+  // only heard in a state so far isn't counted either way.
+  for (const d of view.devices) {
+    if (d.doors === undefined) continue;
+    if (d.doors < DOORS) oldDevices.add(d.id);
+    else oldDevices.delete(d.id);
+  }
   const { saved } = useConnect.getState();
-  if (!saved.secretSeen || saved.secret !== group.encoded) return;
+  if (saved.secretSeenTag !== group.tag || saved.secret !== group.encoded) return;
   if (Date.now() - startedAt < SETTLE_MS || oldDevices.size) return;
-  if (view.devices.some((d) => d.id < saved.id)) return;
-  update({ secretSeen: false });
-  void ConnectGroup.generate().then((fresh) => {
-    joinGroup(fresh.encoded);
-    void syncAccount(true);
-  });
+  if (view.devices.some((d) => d.seen && d.id < saved.id)) return;
+  update({ secretSeenTag: null });
+  void disconnectAll();
+  notice('Your devices\' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.', '');
 }
 
 /** (Re)starts Connect from what's saved: on load, and after any change to the group or the switch. */
@@ -332,6 +341,7 @@ function restart(): void {
     }, notice, undefined, undefined, undefined, (secret) => joinGroup(secret, false), former, took);
     setTimeout(() => { const v = useConnect.getState().view; if (session === s && v) secretSeen(v, startedAt, group); }, SETTLE_MS + 1_000);
     s.onSettings = (msg, name) => offerSettings(msg.from, msg.id, name, msg.settings);
+    s.secretSeen = () => useConnect.getState().saved.secretSeenTag === group.tag;
     session = s;
     s.start();
     if (saved.syncPlays) {
@@ -626,9 +636,17 @@ export async function newAccountInvite(): Promise<void> {
 }
 
 /** Knocks at [invite]'s door, the codes offered shown meanwhile (knockOffers). */
+/**
+ * Whether the last knock heard that its link leads to a group the device that made it is no longer in (the
+ * group's secret changed since): a new link is needed, rather than another try.
+ */
+let linkOutdated = false;
+export const lastLinkOutdated = () => linkOutdated;
+
 async function knocking(invite: ConnectInvite, signal?: AbortSignal): Promise<Joined | null> {
+  linkOutdated = false;
   try {
-    return await knock(invite, useConnect.getState().saved.name, (o) => useConnect.setState((s) => ({ knockOffers: [...s.knockOffers, o] })), undefined, undefined, signal);
+    return await knock(invite, useConnect.getState().saved.name, (o) => useConnect.setState((s) => ({ knockOffers: [...s.knockOffers, o] })), undefined, undefined, signal, () => { linkOutdated = true; });
   } finally {
     useConnect.setState({ knockOffers: [] });
   }
@@ -659,14 +677,23 @@ export async function syncAccount(push = false): Promise<void> {
   try {
     // YouTube.js comes with it; loaded only when the account is used.
     const { afterOldSecret, read, write: writeToAccount } = await import('./accountSync');
-    const kept = push ? null : await read();
-    const { accountEpoch } = useConnect.getState().saved;
+    const accountKept = await read();
     const mine = await ConnectGroup.fromText(useConnect.getState().saved.secret);
+    // Which of the account's invites the group uses never goes down: a browser that just joined (by a link,
+    // at 0) takes the group's, rather than putting an old one back.
+    if (accountKept && !('secret' in accountKept) && mine && accountKept.epoch > useConnect.getState().saved.accountEpoch
+      && (await ConnectInvite.forAccount(mine, accountKept.epoch)).bare === accountKept.invite) {
+      update({ accountEpoch: accountKept.epoch });
+      void reopenDoors();
+    }
+    const kept = push ? null : accountKept;
+    const { accountEpoch } = useConnect.getState().saved;
     if (kept && 'secret' in kept) {
       const theirs = await ConnectGroup.fromText(kept.secret);
       if (!theirs) return;
       const step = afterOldSecret(mine?.encoded ?? null, theirs.encoded);
-      if (step.seen) update({ secretSeen: true });
+      // Kept for that group only: once this browser is in another, it's nothing to change.
+      if (step.seen) update({ secretSeenTag: theirs.tag });
       // Joined only with no group of its own: an old device in another group isn't followed.
       if (step.join) joinGroup(step.join);
       const write = await ConnectGroup.fromText(step.write);
@@ -675,17 +702,19 @@ export async function syncAccount(push = false): Promise<void> {
     }
     if (kept) {
       if (mine && (await ConnectInvite.forAccount(mine, kept.epoch)).bare === kept.invite) {
-        // The account's invite changed on another device: this browser's door follows.
-        if (kept.epoch !== accountEpoch) {
-          update({ accountEpoch: kept.epoch });
-          void reopenDoors();
-        }
+        // An older invite of this group's, put back by a device that missed the change (it may be the one that
+        // got out): the newer one goes back.
+        if (kept.epoch < accountEpoch) await writeToAccount(mine, accountEpoch);
         return;
       }
       // Nobody letting it in (the others asleep) leaves this browser as it is, to knock next time.
       const invite = await ConnectInvite.ofAccount(kept.invite, kept.epoch);
       const joined = invite && (await knocking(invite));
-      if (joined) joinGroup(joined.group.encoded);
+      if (joined) {
+        // Let in, it takes the group's invite number with the group.
+        update({ accountEpoch: kept.epoch });
+        joinGroup(joined.group.encoded);
+      }
       return;
     }
     await writeToAccount(await ensureGroup(), accountEpoch);
