@@ -43,6 +43,7 @@ class SharedSettingsTest {
             lyrics = s.lyrics.copy(floating = true, offsets = mapOf("aaaaaaaaaaa" to 100L, "bbbbbbbbbbb" to 200L)),
             recentSearches = listOf("daft punk"),
             recentAddonSearches = listOf("flac"),
+            listOrders = mapOf("liked" to "A_TO_Z"),
         )
     }
 
@@ -60,6 +61,7 @@ class SharedSettingsTest {
             library = s.library.copy(localFolder = null, songCacheMb = 512, smartDownloads = false, exportDownloads = false, hideExplicit = true),
             lyrics = s.lyrics.copy(floating = false, preferWordSynced = false, offsets = mapOf("bbbbbbbbbbb" to -50L, "ccccccccccc" to 300L), chosen = mapOf("ccccccccccc" to LyricsSource.LRCLIB)),
             recentSearches = listOf("the phone's"),
+            listOrders = mapOf("liked" to "ARTIST", "playlist:abc" to "DEFAULT"),
         )
     }
 
@@ -111,6 +113,7 @@ class SharedSettingsTest {
         assertEquals(true, m.lyrics.floating)
         assertEquals(listOf("daft punk"), m.recentSearches)
         assertEquals(listOf("flac"), m.recentAddonSearches)
+        assertEquals(mapOf("liked" to "A_TO_Z"), m.listOrders)
         // The songs' own lyrics offsets and sources are joined, the phone's over this computer's.
         assertEquals(mapOf("aaaaaaaaaaa" to 100L, "bbbbbbbbbbb" to -50L, "ccccccccccc" to 300L), m.lyrics.offsets)
         assertEquals(mapOf("ccccccccccc" to LyricsSource.LRCLIB), m.lyrics.chosen)
@@ -132,8 +135,9 @@ class SharedSettingsTest {
         val doc = SharedSettings.document(phone)
         assertFalse("recentSearches" in doc)
         assertFalse("recentAddonSearches" in doc)
+        assertFalse("listOrders" in doc)
         val saved = AppSettings.json.encodeToJsonElement(SettingsState.serializer(), phone).jsonObject
-        assertEquals(JsonObject(saved - "recentSearches" - "recentAddonSearches"), doc)
+        assertEquals(JsonObject(saved - "recentSearches" - "recentAddonSearches" - "listOrders"), doc)
         // Saved names, as the web player reads them.
         assertEquals("true", doc["playback"]!!.jsonObject["autoplayOn"]!!.jsonPrimitive.content)
     }
