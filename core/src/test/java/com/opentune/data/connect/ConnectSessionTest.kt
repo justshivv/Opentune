@@ -264,8 +264,16 @@ class ConnectSessionTest {
         // Only states without the queue go to a few relays: one with it goes everywhere, in case a
         // relay picked stopped passing things on.
         val states = hub.routes.filter { it.first == "a" && it.second is ConnectMsg.State }
-        assertTrue(states.all { (it.second as ConnectMsg.State).kept == (it.third != null) })
+        assertTrue(states.filter { it.third != null }.all { (it.second as ConnectMsg.State).kept })
         assertTrue(states.any { it.third == null })
+        // A pause is a change: everywhere, as a paused device says nothing after it.
+        val paused = hub.routes.size
+        onLoop { a.player.playing = false; a.session.localChanged() }
+        eventually("the pause went out") { hub.routes.drop(paused).any { it.first == "a" && (it.second as? ConnectMsg.State)?.playing == false } }
+        val pause = hub.routes.drop(paused).first { it.first == "a" && (it.second as? ConnectMsg.State)?.playing == false }
+        assertTrue("kept, but a change", (pause.second as ConnectMsg.State).kept)
+        assertEquals(null, pause.third)
+        onLoop { a.player.playing = true; a.session.localChanged() }
         // Commands and presence still go everywhere.
         assertTrue(hub.routes.filter { it.second is ConnectMsg.Presence }.all { it.third == null })
         eventually("b follows a") { b.view.value.controlling?.state?.track == track('x') }
@@ -394,6 +402,36 @@ class ConnectSessionTest {
         onLoop { a.player.queue = a.player.queue + track('w'); a.session.localChanged() }
         eventually("the new queue reaches b") { b.view.value.controlling?.state?.queue?.size == 3 }
         assertTrue("the change went out whole", sent.any { !it.kept && it.queue.size == 3 })
+    }
+
+    @Test fun aDeviceRestartedWithoutAGoodbyeGetsTheQueueAtOnce() {
+        // The queue goes whole again only every minute: the new b mustn't wait for that.
+        val slow = fast.copy(queueMs = 60_000)
+        val a = Dev("a", "Phone", timings = slow).start()
+        val b = Dev("b", "Chrome", timings = slow).start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        onLoop { a.player.track = track('x'); a.player.queue = listOf(track('y'), track('z')); a.player.playing = true; a.session.localChanged() }
+        eventually("b sees a's queue") { b.view.value.controlling?.state?.queue?.size == 2 }
+        // b's process dies: no goodbye, and a still knows it, so it sends no state whole.
+        hub.rule = { m -> if (m is ConnectMsg.Leave && m.from == "b") emptyList() else listOf(0L) }
+        onLoop { b.session.stop() }
+        val again = Dev("b", "Chrome", timings = slow).start()
+        eventually("the new b shows a's queue", ms = 1_500) { again.view.value.controlling?.state?.queue == listOf(track('y'), track('z')) }
+    }
+
+    @Test fun aRemoveThatFailsThereBringsTheQueueBack() {
+        val slow = fast.copy(queueMs = 60_000)
+        val a = Dev("a", "Phone", timings = slow).start()
+        val b = Dev("b", "Chrome", timings = slow).start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        onLoop { a.player.track = track('x'); a.player.queue = listOf(track('p'), track('q'), track('r')); a.player.playing = true; a.session.localChanged() }
+        eventually("b sees a's queue") { b.view.value.controlling?.state?.queue?.size == 3 }
+        // Taken out on b at once; a has no such song, so it refuses.
+        onLoop { b.session.removeOn("a", 0, track('n')) }
+        eventually("the queue a said comes back on b") { b.view.value.controlling?.state?.queue?.map { it.id.first() } == listOf('p', 'q', 'r') }
+        Thread.sleep(slow.stateMs * 4)
+        assertEquals("states without the queue keep it", listOf('p', 'q', 'r'), onLoop { b.view.value.controlling?.state?.queue?.map { it.id.first() } })
+        assertEquals(listOf('p', 'q', 'r'), a.player.queue.map { it.id.first() })
     }
 
     @Test fun aDeviceTooOldToTakeAStateWithoutItsQueueGetsItEveryTime() {

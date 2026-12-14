@@ -16,6 +16,8 @@ class RelayHealthTest {
         assertEquals(Refusal.Unwelcome, Refusal.of("Policy violated and pubkey is not in our web of trust."))
         // NIP-01's prefixes.
         assertEquals(Refusal.Duplicate, Refusal.of("duplicate: already have this event"))
+        // Nobody listening for an ephemeral event: no fault of this device's.
+        assertEquals(Refusal.Duplicate, Refusal.of("mute: no one was listening to your ephemeral event and it wasn't handled in any way, it was ignored"))
         assertEquals(Refusal.RateLimited, Refusal.of("rate-limited: slow down there chief"))
         assertEquals(Refusal.Banned, Refusal.of("blocked: you are banned from posting here"))
         assertEquals(Refusal.AuthRequired, Refusal.of("auth-required: we only accept events from registered users"))
@@ -23,6 +25,21 @@ class RelayHealthTest {
         assertEquals(Refusal.Unwelcome, Refusal.of("restricted: not allowed to write"))
         assertEquals(Refusal.Invalid, Refusal.of("invalid: event too large"))
         assertEquals(Refusal.Other, Refusal.of("error: could not connect to the database"))
+    }
+
+    @Test fun aRelayThatStopsPassingEventsOnIsSlowAndOldMeasurementsFade() {
+        val urls = listOf("wss://a", "wss://b", "wss://c")
+        val t = 1_000_000L
+        RelayHealth.passedOn("wss://a", 200, t)
+        RelayHealth.passedOn("wss://b", 200, t)
+        // a takes events and stops passing them on: each missed echo counts as very slow.
+        repeat(3) { RelayHealth.passedOn("wss://a", RelayHealth.MISSED_MS, t + 1_000) }
+        assertEquals(listOf("wss://b", "wss://c", "wss://a"), RelayHealth.ranked(urls, t + 2_000))
+        // Ten minutes on, that says nothing: a is as good as unmeasured again, and so is b.
+        assertEquals(urls, RelayHealth.ranked(urls, t + 11 * 60_000L))
+        // A fresh measurement then starts over instead of averaging in the old one.
+        RelayHealth.passedOn("wss://a", 300, t + 12 * 60_000L)
+        assertEquals(urls, RelayHealth.ranked(urls, t + 12 * 60_000L))
     }
 
     @Test fun aWaitAskedForIsRead() {

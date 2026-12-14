@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { accepted, connectAfter, GIVE_UP_AFTER, isDeadRelay, mayPublish, noteRefusal, RelayPool, refusalOf, resetRelayHealth, retryAfter } from './nostr';
+import { accepted, connectAfter, GIVE_UP_AFTER, isDeadRelay, mayPublish, MISSED_MS, noteRefusal, passedOn, ranked, RelayPool, refusalOf, resetRelayHealth, retryAfter } from './nostr';
 
 /** A socket to a relay that is down: it closes as soon as it's made. */
 class DeadSocket {
@@ -45,6 +45,8 @@ it('reads why a relay refused, as the app does', () => {
   expect(refusalOf('banned: too many rate-limit violations, try again later')).toBe('banned');
   expect(refusalOf('Policy violated and pubkey is not in our web of trust.')).toBe('unwelcome');
   expect(refusalOf('duplicate: already have this event')).toBe('duplicate');
+  // Nobody listening for an ephemeral event: no fault of this browser's.
+  expect(refusalOf("mute: no one was listening to your ephemeral event and it wasn't handled in any way, it was ignored")).toBe('duplicate');
   expect(refusalOf('rate-limited: slow down there chief')).toBe('rateLimited');
   expect(refusalOf('auth-required: we only accept events from registered users')).toBe('authRequired');
   expect(refusalOf('pow: difficulty 26 is less than 30')).toBe('unwelcome');
@@ -62,4 +64,18 @@ it('lets go of a relay that banned it, and waits longer each time', () => {
   expect(noteRefusal('wss://r.example', 'banned', null, first.until + 1)!.pause).toBe(2 * first.pause);
   accepted('wss://r.example');
   expect(connectAfter('wss://r.example')).toBe(0);
+});
+
+it('counts a relay that stops passing events on as slow, and lets old measurements fade', () => {
+  resetRelayHealth();
+  const urls = ['wss://a', 'wss://b', 'wss://c'];
+  const t = 1_000_000;
+  passedOn('wss://a', 200, t);
+  passedOn('wss://b', 200, t);
+  for (let i = 0; i < 3; i++) passedOn('wss://a', MISSED_MS, t + 1_000);
+  expect(ranked(urls, t + 2_000)).toEqual(['wss://b', 'wss://c', 'wss://a']);
+  // Ten minutes on, that says nothing: a is as good as unmeasured again.
+  expect(ranked(urls, t + 11 * 60_000)).toEqual(urls);
+  passedOn('wss://a', 300, t + 12 * 60_000);
+  expect(ranked(urls, t + 12 * 60_000)).toEqual(urls);
 });

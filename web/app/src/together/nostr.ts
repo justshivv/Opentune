@@ -47,6 +47,7 @@ export function resetRelayHealth(): void {
   marks.clear();
   lastRefused.clear();
   delays.clear();
+  measuredAt.clear();
 }
 
 /**
@@ -60,11 +61,12 @@ export function refusalOf(reason: string): Refusal {
   const r = reason.toLowerCase();
   const prefix = r.includes(':') ? r.slice(0, r.indexOf(':')).trim() : '';
   const has = (...words: string[]) => words.some((w) => r.includes(w));
-  if (prefix === 'duplicate') return 'duplicate';
+  // "mute:": nobody was listening for an ephemeral event, as is usual for Connect's: no fault.
+  if (prefix === 'duplicate' || prefix === 'mute') return 'duplicate';
   if (prefix === 'auth-required') return 'authRequired';
   if (prefix === 'blocked' || prefix === 'banned' || has('banned', 'blocked', 'blacklist')) return 'banned';
   if (prefix === 'rate-limited' || has('rate-limit', 'rate limit', 'ratelimit', 'too many', 'too fast', 'slow down')) return 'rateLimited';
-  if (prefix === 'pow' || prefix === 'restricted' || prefix === 'mute' ||
+  if (prefix === 'pow' || prefix === 'restricted' ||
     has('web of trust', 'wot', 'not allowed', 'whitelist', 'allowlist', 'paid', 'payment', 'policy', 'proof of work', 'not accepted', 'unauthorized')) return 'unwelcome';
   if (has('auth')) return 'authRequired';
   if (prefix === 'invalid' || has('too large', 'too big', 'too old', 'in the future', 'expired')) return 'invalid';
@@ -92,25 +94,39 @@ interface Mark { until: number; pause: number; disconnect: boolean; why: Refusal
 const marks = new Map<string, Mark>();
 /** When each relay last turned something away: one that did lately is picked after the others. */
 const lastRefused = new Map<string, number>();
-/** How long each relay takes to pass an event on, as measured here (smoothed), in ms. */
+/** How long each relay takes to pass an event on, as measured here (smoothed), in ms, and when last measured. */
 const delays = new Map<string, number>();
+const measuredAt = new Map<string, number>();
+/** A measurement this old says nothing any more: the relay counts as not yet measured. */
+const STALE_MS = 10 * 60_000;
+/** What an event a relay never passed back counts as: very slow. */
+export const MISSED_MS = 10_000;
+/** How long a relay has to pass one of this browser's events back before it counts as missed. */
+const ECHO_WAIT_MS = 8_000;
 const TROUBLE_MS = 3_600_000;
 /** Up to this a relay counts as quick (differences below it, from where in the world a browser is, change nothing); up to SLOW_MS slow. */
 const QUICK_MS = 1_500;
 const SLOW_MS = 5_000;
 /** [url] passed one of this browser's events back after [ms]. */
-export function passedOn(url: string, ms: number): void {
+export function passedOn(url: string, ms: number, now = Date.now()): void {
   const m = Math.min(Math.max(ms, 0), 60_000);
-  const d = delays.get(url);
+  // An old measurement weighs nothing: a relay that changed is seen for what it is now.
+  const d = now - (measuredAt.get(url) ?? -Infinity) < STALE_MS ? delays.get(url) : undefined;
   delays.set(url, d === undefined ? m : d * 0.7 + m * 0.3);
+  measuredAt.set(url, now);
 }
+/** [url] didn't pass one of this browser's events back in time: counted as very slow. */
+export const missed = (url: string, now = Date.now()) => passedOn(url, MISSED_MS, now);
 /**
  * [urls] best first, as met here: those that refused something in the last hour last, then those slow
  * to pass an event on (in broad steps only), and among the rest the order they came in. As RelayHealth.ranked.
  */
 export const ranked = (urls: string[], now = Date.now()) => {
   const trouble = (u: string) => (now - (lastRefused.get(u) ?? -Infinity) < TROUBLE_MS ? 1 : 0);
-  const slow = (u: string) => { const d = delays.get(u); return d === undefined || d <= QUICK_MS ? 0 : d <= SLOW_MS ? 1 : 2; };
+  const slow = (u: string) => {
+    const d = now - (measuredAt.get(u) ?? -Infinity) < STALE_MS ? delays.get(u) : undefined;
+    return d === undefined || d <= QUICK_MS ? 0 : d <= SLOW_MS ? 1 : 2;
+  };
   return urls.map((u, i) => ({ u, i })).sort((a, b) => trouble(a.u) - trouble(b.u) || slow(a.u) - slow(b.u) || a.i - b.i).map((x) => x.u);
 };
 export const mayPublish = (url: string, now = Date.now()) => now >= (marks.get(url)?.until ?? 0);
@@ -136,6 +152,8 @@ export function noteRefusal(url: string, why: Refusal, asked: number | null = nu
 }
 
 const AUTH_KIND = 22242;
+/** How long after a relay closes the subscription it is asked again. */
+const RESUBSCRIBE_MS = 30_000;
 
 export class RelayPool {
   private sockets = new Map<string, WebSocket>();
@@ -150,8 +168,12 @@ export class RelayPool {
   private authed = new Set<string>();
   /** The events sent lately, by id: one a relay wanted a login for goes again once logged in. */
   private recent = new Map<string, string>();
-  /** When each of the events sent lately went out, by id. */
-  private sentAt = new Map<string, number>();
+  /**
+   * The events sent lately that should come back (on a tag this pool listens on), by id: each relay sent
+   * to, and when. One that doesn't pass it back in ECHO_WAIT_MS counts as slow: a relay that takes events
+   * and stops passing them on must not look quick.
+   */
+  private awaiting = new Map<string, Map<string, number>>();
   private authKey: Uint8Array | null = null;
 
   constructor(
@@ -228,15 +250,23 @@ export class RelayPool {
     // The subscription itself turned away: what's said is read the same way.
     if (Array.isArray(msg) && msg[0] === 'CLOSED') {
       this.unsubscribed.add(url);
-      if (typeof msg[2] === 'string' && msg[2].trim()) void this.refused(url, msg[2], this.subscription());
+      const reason = typeof msg[2] === 'string' ? msg[2] : '';
+      // Closed for anything but a login it took, or a relay let go of: subscribed again in a while,
+      // or nothing would be heard there until the next reconnect.
+      void (reason.trim() ? this.refused(url, reason, this.subscription()) : Promise.resolve(false)).then((handled) => {
+        if (!handled) this.resubscribeLater(url);
+      });
       return;
     }
     if (!Array.isArray(msg) || msg[0] !== 'EVENT') return;
     const event = eventOf(msg[2]);
     if (!event) return;
     // One of this pool's own, back from the relay: how long the relay took to pass it on.
-    const sent = this.sentAt.get(event.id);
-    if (sent !== undefined) passedOn(url, Date.now() - sent);
+    const sent = this.awaiting.get(event.id)?.get(url);
+    if (sent !== undefined) {
+      this.awaiting.get(event.id)!.delete(url);
+      passedOn(url, Date.now() - sent);
+    }
     if (this.seen.has(event.id)) return;
     this.remember(event.id);
     this.onEvent(event);
@@ -256,33 +286,58 @@ export class RelayPool {
    * subscription refused) goes again; anything else is noted, and a relay that won't have this
    * browser is let go of altogether.
    */
-  private async refused(url: string, reason: string, resend: string | null): Promise<void> {
+  private async refused(url: string, reason: string, resend: string | null): Promise<boolean> {
     const why = refusalOf(reason);
-    if (why === 'duplicate') return;
+    if (why === 'duplicate') return false;
     const ws = this.sockets.get(url);
     if (why === 'authRequired' && !this.authed.has(url) && this.challenges.has(url) && ws) {
       this.authed.add(url);
       this.authKey ??= newPrivateKey();
       const auth = await signedEvent(this.authKey, AUTH_KIND, [['relay', url], ['challenge', this.challenges.get(url)!]], '');
-      if (ws.readyState !== WebSocket.OPEN) return;
+      if (ws.readyState !== WebSocket.OPEN) return false;
       ws.send(JSON.stringify(['AUTH', auth]));
       if (resend) {
         // The subscription asked for again: heard on once more.
         if (resend === this.subscription()) this.unsubscribed.delete(url);
         ws.send(resend);
       }
-      return;
+      return true;
     }
     // A login already given (or none possible) and still refused: it doesn't want this browser.
     const mark = noteRefusal(url, why === 'authRequired' ? 'unwelcome' : why, retryAfter(reason));
     if (mark?.disconnect) ws?.close(1000);
+    return !!mark?.disconnect;
+  }
+
+  /** Asks [url] for the events again in a while, on the same connection if it's still open. */
+  private resubscribeLater(url: string): void {
+    const ws = this.sockets.get(url);
+    if (!ws) return;
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      if (!this.closed && this.sockets.get(url) === ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(this.subscription());
+        this.unsubscribed.delete(url);
+      }
+    }, RESUBSCRIBE_MS);
+    this.timers.add(timer);
   }
 
   private sent(id: string, frame: string, now: number): void {
     this.recent.set(id, frame);
-    this.sentAt.set(id, now);
     if (this.recent.size > 32) this.recent.delete(this.recent.keys().next().value!);
-    if (this.sentAt.size > 32) this.sentAt.delete(this.sentAt.keys().next().value!);
+  }
+
+  /** Notes that [event], sent to [to] at [now], should come back from each, and counts the ones overdue. */
+  private await(event: NostrEvent, to: string[], now: number): void {
+    for (const [id, sent] of this.awaiting) {
+      for (const [url, at] of sent) if (now - at > ECHO_WAIT_MS) { sent.delete(url); missed(url, now); }
+      if (!sent.size) this.awaiting.delete(id);
+    }
+    const tags = (this.filter['#t'] as string[] | undefined) ?? [];
+    const comesBack = event.tags.some((t) => t[0] === 't' && tags.includes(t[1] ?? ''));
+    if (comesBack && to.length) this.awaiting.set(event.id, new Map(to.map((u) => [u, now])));
+    if (this.awaiting.size > 64) this.awaiting.delete(this.awaiting.keys().next().value!);
   }
 
   /** The relays heard on now, the best of them (by [ranked]) first. */
@@ -305,6 +360,7 @@ export class RelayPool {
     this.remember(event.id); // our own copy coming back isn't news
     const frame = JSON.stringify(['EVENT', event]);
     this.sent(event.id, frame, now);
+    this.await(event, relays.filter((u) => this.open.has(u) && mayPublish(u, now) && this.sockets.get(u)?.readyState === WebSocket.OPEN), now);
     targets.forEach((ws) => ws.send(frame));
     return true;
   }
@@ -315,16 +371,17 @@ export class RelayPool {
     const frame = JSON.stringify(['EVENT', event]);
     const now = Date.now();
     this.sent(event.id, frame, now);
-    let sent = false;
+    const to: string[] = [];
     for (const url of this.open) {
       if (!mayPublish(url, now)) continue;
       const ws = this.sockets.get(url);
       if (ws?.readyState === WebSocket.OPEN) {
         ws.send(frame);
-        sent = true;
+        to.push(url);
       }
     }
-    return sent;
+    this.await(event, to, now);
+    return to.length > 0;
   }
 
   close(): void {
