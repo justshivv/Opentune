@@ -9,4 +9,5 @@
     <exclude domain="sharedpref" path="subsonic.xml" />
     <exclude domain="sharedpref" path="telegram.xml" />
     <exclude domain="sharedpref" path="listenbrainz.xml" />
+    <exclude domain="sharedpref" path="music_assistant.xml" />
 </full-backup-content>

@@ -3,7 +3,11 @@ package com.opentune.cast
 import android.os.SystemClock
 import kotlinx.coroutines.flow.StateFlow
 
-/** Something that plays what's cast to it: a Chromecast or a DLNA renderer. */
+/**
+ * Something that plays what's cast to it: a Chromecast, a DLNA renderer or a Music Assistant
+ * player. [CastMirror][com.opentune.playback.CastMirror] keeps the first two in step with the
+ * phone's player; Music Assistant keeps the queue itself once handed it (see [MusicAssistant]).
+ */
 interface Receiver {
     val name: String
 
@@ -35,6 +39,8 @@ data class CastMedia(
     val durationMs: Long,
     /** A radio station, with no end. */
     val live: Boolean = false,
+    /** Another address for the same song, for a receiver that can't play [url] (Music Assistant's YouTube Music failing). */
+    val fallbackUrl: String? = null,
 )
 
 enum class RemoteState { IDLE, LOADING, BUFFERING, PLAYING, PAUSED, FINISHED, ERROR, GONE }
