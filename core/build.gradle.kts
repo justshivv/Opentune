@@ -126,15 +126,16 @@ dependencies {
     api("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.11.0")
 
     // ---- Innertube (YouTube Music) client: Ktor + kotlinx.serialization ----
-    api("io.ktor:ktor-client-core:3.5.2")
-    api("io.ktor:ktor-client-okhttp:3.5.2")
-    api("io.ktor:ktor-client-content-negotiation:3.5.2")
-    api("io.ktor:ktor-serialization-kotlinx-json:3.5.2")
+    api("io.ktor:ktor-client-core:3.6.2")
+    api("io.ktor:ktor-client-okhttp:3.6.2")
+    api("io.ktor:ktor-client-content-negotiation:3.6.2")
+    api("io.ktor:ktor-serialization-kotlinx-json:3.6.2")
 
     // ---- InnerTubeX: a second stream extractor (client catalog, cipher tiers, PoTokens) ----
-    // Ktor and serialization above are held at its versions.
+    // Ktor and serialization above are held at the versions it pulls in (0.14.0: Ktor 3.6.2,
+    // kotlinx.serialization 1.13.0), so no Ktor module is left on an older one.
     api("com.github.MetrolistGroup.innertubex:innertubex-android:v0.14.0")
-    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+    api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
 
     // ---- Stream resolution: NewPipe solves YouTube's signature + `n` throttling ----
     // Pinned to v0.26.3: the newer v0.26.4's player-JS parser fails to parse
