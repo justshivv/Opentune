@@ -45,6 +45,8 @@ it('reads why a relay refused, as the app does', () => {
   expect(refusalOf('banned: too many rate-limit violations, try again later')).toBe('banned');
   expect(refusalOf('Policy violated and pubkey is not in our web of trust.')).toBe('unwelcome');
   expect(refusalOf('duplicate: already have this event')).toBe('duplicate');
+  // Nobody listening for an ephemeral event: no fault of this browser's.
+  expect(refusalOf("mute: no one was listening to your ephemeral event and it wasn't handled in any way, it was ignored")).toBe('duplicate');
   expect(refusalOf('rate-limited: slow down there chief')).toBe('rateLimited');
   expect(refusalOf('auth-required: we only accept events from registered users')).toBe('authRequired');
   expect(refusalOf('pow: difficulty 26 is less than 30')).toBe('unwelcome');

@@ -232,6 +232,13 @@ internal class ConnectSession(
     private var queueSentAt = 0L
     /** The devices that take a state without its queue (see [Presence.lite]). */
     private val lite = HashSet<String>()
+    /**
+     * Each device's Up Next as it last said it whole: what a state leaving it out means. Kept
+     * apart from what's on screen, which a guess (an entry taken out here) may have changed.
+     */
+    private val reported = HashMap<String, List<CTrack>>()
+    /** When each device was last asked for its queue whole. */
+    private val askedFull = HashMap<String, Long>()
 
     /** When this device took the music, for the next session here to carry on from. */
     val tookAt: Long get() = mineAt
@@ -260,6 +267,19 @@ internal class ConnectSession(
     private val guesses = HashMap<String, Guess>()
 
     /** Notes a change pressed here for [id], on top of the ones still waiting to show in its reports. */
+    /**
+     * An entry taken out or moved here didn't happen there (refused, or no answer): the queue
+     * the device last said goes back on screen, rather than the guess staying until its next
+     * full state.
+     */
+    private fun unguessQueue(id: String) {
+        guesses[id]?.let { guesses[id] = it.copy(queue = null) }
+        val d = devices[id] ?: return
+        val st = d.state ?: return
+        val last = reported[id] ?: return
+        setDevice(d.copy(state = st.copy(queue = last)))
+    }
+
     private fun guess(id: String, playing: Boolean? = null, shuffle: Boolean? = null, smart: Boolean? = null, repeat: String? = null, autoplay: Boolean? = null, queue: List<CTrack>? = null) {
         val now = clock()
         val before = guesses[id] ?: Guess()
@@ -499,7 +519,7 @@ internal class ConnectSession(
     /** Takes entry [at] ([track]) out of [deviceId]'s Up Next. */
     fun removeOn(deviceId: String, at: Int, track: CTrack) {
         showQueue(deviceId) { q -> q.indexAt(at, track)?.let { i -> q.filterIndexed { j, _ -> j != i } } }
-        command(deviceId, "remove", pos = at.toLong(), track = track) { ack -> if (!ack.ok) guesses.remove(deviceId) }
+        command(deviceId, "remove", pos = at.toLong(), track = track) { ack -> if (!ack.ok) unguessQueue(deviceId) }
     }
 
     /** Moves entry [from] of [deviceId]'s Up Next, [track], to place [to]. Shown at once. */
@@ -509,7 +529,7 @@ internal class ConnectSession(
             if (to !in q.indices || to == i) return@showQueue null
             q.toMutableList().apply { add(to, removeAt(i)) }
         }
-        command(deviceId, "move", pos = from.toLong(), value = to.toFloat(), track = track) { ack -> if (!ack.ok) guesses.remove(deviceId) }
+        command(deviceId, "move", pos = from.toLong(), value = to.toFloat(), track = track) { ack -> if (!ack.ok) unguessQueue(deviceId) }
     }
 
     private fun List<CTrack>.indexAt(at: Int, track: CTrack): Int? =
@@ -631,6 +651,7 @@ internal class ConnectSession(
                 leftAt[msg.from] = msg.seq
                 devices.remove(msg.from)
                 lite.remove(msg.from)
+                reported.remove(msg.from)
                 offsets.remove(msg.from)
                 pinged.remove(msg.from)
                 refresh()
@@ -675,7 +696,10 @@ internal class ConnectSession(
             }
             is Ping -> {
                 touch(msg.from, now)
-                if (msg.to == myId) send(Pong(myId, ++seq, now, to = msg.from, c = msg.c, h = now))
+                if (msg.to == myId) {
+                    send(Pong(myId, ++seq, now, to = msg.from, c = msg.c, h = now))
+                    if (msg.full) sayState(force = true)
+                }
             }
             is Pong -> {
                 touch(msg.from, now)
@@ -686,8 +710,17 @@ internal class ConnectSession(
 
     private fun onState(heard: State, known: Device?, now: Long) {
         if (!newer(lastState, heard)) return touch(heard.from, now)
-        // A queue left out is the one it sent last.
-        val msg = if (heard.kept) heard.copy(queue = known?.state?.queue.orEmpty(), kept = false) else heard
+        // A queue left out is the one it last said whole, if that's the one it means; if not (this
+        // device restarted, or dropped that one a while), what's on screen stays and it's asked for.
+        val last = reported[heard.from]
+        val msg = when {
+            !heard.kept -> heard.also { reported[it.from] = it.queue }
+            last != null && (heard.qid == null || heard.qid == ConnectMsg.queueId(last)) -> heard.copy(queue = last, kept = false)
+            else -> {
+                askFull(heard.from, now)
+                heard.copy(queue = known?.state?.queue.orEmpty(), kept = false)
+            }
+        }
         var st: State = msg
         // Something pressed here a moment ago: a report from before it landed doesn't undo it on screen.
         guesses[msg.from]?.let { g0 ->
@@ -702,7 +735,7 @@ internal class ConnectSession(
             }
             val confirmed = (g.shuffle == null || msg.shuffle == g.shuffle) && (g.smart == null || msg.smart == g.smart) &&
                 (g.repeat == null || msg.repeat == g.repeat) && (g.autoplay == null || msg.autoplay == g.autoplay) &&
-                (g.queue == null || msg.queue.map { it.id } == g.queue.map { it.id })
+                (g.queue == null || (if (heard.kept) heard.qid == ConnectMsg.queueId(g.queue) else msg.queue.map { it.id } == g.queue.map { it.id }))
             if (confirmed) guesses.remove(msg.from) else {
                 st = msg.copy(shuffle = g.shuffle ?: msg.shuffle, smart = g.smart ?: msg.smart, repeat = g.repeat ?: msg.repeat,
                     autoplay = g.autoplay ?: msg.autoplay, queue = g.queue ?: msg.queue)
@@ -735,6 +768,15 @@ internal class ConnectSession(
         Log.i(TAG, "${d.id} took the music after this device; pausing here")
         player.pause()
         scope.launch { delay(SETTLE_MS); localChanged() }
+    }
+
+    /** Asks [id] for its state with the queue whole, at most every few seconds. */
+    private fun askFull(id: String, now: Long) {
+        if (now - (askedFull[id] ?: Long.MIN_VALUE / 2) < ASK_FULL_MS) return
+        askedFull[id] = now
+        val before = pinged[id]
+        pinged[id] = Pinged(now, (before?.unanswered ?: 0) + 1)
+        send(ConnectMsg.Ping(myId, ++seq, now, to = id, c = now, full = true))
     }
 
     private fun ping(id: String, now: Long) {
@@ -835,7 +877,7 @@ internal class ConnectSession(
         // and dropping the device playing made a watch's buttons play the watch's own song.
         val gone = if (view.value.relays == 0) emptyList() else devices.values.filter { now - it.lastSeen > timings.goneMs }.map { it.id }
         if (gone.isNotEmpty()) {
-            gone.forEach { devices.remove(it); lite.remove(it); offsets.remove(it); pinged.remove(it) }
+            gone.forEach { devices.remove(it); lite.remove(it); reported.remove(it); offsets.remove(it); pinged.remove(it) }
             refresh()
         }
         if (now - lastPresenceSent >= timings.presenceMs) sayPresence()
@@ -870,7 +912,7 @@ internal class ConnectSession(
         val kept = !force && queue == queueSent && now - queueSentAt < timings.queueMs &&
             devices.isNotEmpty() && devices.keys.all { it in lite }
         if (!kept) { queueSent = queue; queueSentAt = now }
-        send(State(myId, ++seq, now, track = s.track, private = s.private, playing = s.playing, pos = s.pos, queue = if (kept) emptyList() else queue, volume = s.volume, shuffle = s.shuffle, smart = s.smart, canSmart = s.canSmart, repeat = s.repeat, autoplay = s.autoplay, since = mineAt.takeIf { it > 0 }, quality = s.quality, wants = meant(s), kept = kept))
+        send(State(myId, ++seq, now, track = s.track, private = s.private, playing = s.playing, pos = s.pos, queue = if (kept) emptyList() else queue, volume = s.volume, shuffle = s.shuffle, smart = s.smart, canSmart = s.canSmart, repeat = s.repeat, autoplay = s.autoplay, since = mineAt.takeIf { it > 0 }, quality = s.quality, wants = meant(s), kept = kept, qid = if (kept) ConnectMsg.queueId(queue) else null))
     }
 
     private fun send(m: ConnectMsg, to: ConnectGroup = group) {
@@ -952,6 +994,8 @@ internal class ConnectSession(
         private const val PLACE_MS = 3_000L
         /** How far off a pressed place a report can be and still be after it. */
         private const val PLACE_SLACK_MS = 2_000L
+        /** How often a device may be asked for its queue whole. */
+        private const val ASK_FULL_MS = 5_000L
         /** A message's trip is never counted longer than this: one held up longer is late, not news. */
         private const val MAX_TRANSIT_MS = 5_000L
         private const val MAX_RTT_MS = 20_000L

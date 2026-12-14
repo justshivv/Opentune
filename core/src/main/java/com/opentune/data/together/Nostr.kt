@@ -222,7 +222,10 @@ class RelayPool(
             // The subscription itself turned away: what's said is read the same way.
             "CLOSED" -> {
                 val reason = (msg.getOrNull(2) as? JsonPrimitive)?.contentOrNull.orEmpty()
-                if (reason.isBlank()) Log.w(TAG, "$url: $text") else refused(url, reason, resend = subscription())
+                val handled = if (reason.isBlank()) { Log.w(TAG, "$url: $text"); false } else refused(url, reason, resend = subscription())
+                // Closed for anything but a login it took, or a relay let go of: subscribed again in a
+                // while, or nothing would be heard there until the next reconnect.
+                if (!handled) resubscribeLater(url)
             }
             "NOTICE" -> Log.w(TAG, "$url: $text")
         }
@@ -235,9 +238,9 @@ class RelayPool(
      * for is given and [resend] (the event or subscription refused) goes again; anything else is
      * left to [RelayHealth], and a relay that won't have this device is let go of altogether.
      */
-    private fun refused(url: String, reason: String, resend: String?) {
+    private fun refused(url: String, reason: String, resend: String?): Boolean {
         val why = Refusal.of(reason)
-        if (why == Refusal.Duplicate) return
+        if (why == Refusal.Duplicate) return false
         if (why == Refusal.AuthRequired) {
             val challenge = synchronized(open) { challenges[url]?.takeIf { authed.add(url) } }
             val ws = synchronized(sockets) { sockets[url] }
@@ -246,14 +249,25 @@ class RelayPool(
                 ws.send(buildJsonArray { add(JsonPrimitive("AUTH")); add(auth.toJson()) }.toString())
                 resend?.let(ws::send)
                 Log.i(TAG, "$url asked for a login: given, and sent again")
-                return
+                return true
             }
         }
         // A login already given (or none possible) and still refused: it doesn't want this device.
-        val mark = RelayHealth.refused(url, if (why == Refusal.AuthRequired) Refusal.Unwelcome else why, Refusal.retryAfter(reason)) ?: return
+        val mark = RelayHealth.refused(url, if (why == Refusal.AuthRequired) Refusal.Unwelcome else why, Refusal.retryAfter(reason)) ?: return false
         val next = if (mark.pauseMs > 0) "; tried again in ${mark.pauseMs / 1000} s" else ""
         Log.w(TAG, "$url refused (${why.name}): \"$reason\"$next")
         if (mark.disconnect) synchronized(sockets) { sockets[url] }?.close(1000, null)
+        return mark.disconnect
+    }
+
+    /** Asks [url] for the group's events again in a while, on the same connection if it's still open. */
+    private fun resubscribeLater(url: String) {
+        val ws = synchronized(sockets) { sockets[url] } ?: return
+        scope.launch {
+            delay(RESUBSCRIBE_MS)
+            val still = synchronized(sockets) { sockets[url] } === ws && synchronized(open) { url in open }
+            if (still && !closed) ws.send(subscription())
+        }
     }
 
     /** Sends [event] to every connected relay that takes it; false if none is connected. */
@@ -303,6 +317,8 @@ class RelayPool(
         /** Failed connections in a row after which a relay counts as down, and its pause then. */
         private const val DOWN_AFTER = 6
         private const val DOWN_MS = 15 * 60_000L
+        /** How long after a relay closes the subscription it is asked again. */
+        private const val RESUBSCRIBE_MS = 30_000L
     }
 }
 
@@ -334,11 +350,12 @@ enum class Refusal {
             val prefix = r.substringBefore(':', "").trim()
             fun has(vararg words: String) = words.any { it in r }
             return when {
-                prefix == "duplicate" -> Duplicate
+                // "mute:": nobody was listening for an ephemeral event, as is usual for Connect's: no fault.
+                prefix == "duplicate" || prefix == "mute" -> Duplicate
                 prefix == "auth-required" -> AuthRequired
                 prefix == "blocked" || prefix == "banned" || has("banned", "blocked", "blacklist") -> Banned
                 prefix == "rate-limited" || has("rate-limit", "rate limit", "ratelimit", "too many", "too fast", "slow down") -> RateLimited
-                prefix == "pow" || prefix == "restricted" || prefix == "mute" ||
+                prefix == "pow" || prefix == "restricted" ||
                     has("web of trust", "wot", "not allowed", "whitelist", "allowlist", "paid", "payment", "policy", "proof of work", "not accepted", "unauthorized") -> Unwelcome
                 has("auth") -> AuthRequired
                 prefix == "invalid" || has("too large", "too big", "too old", "in the future", "expired") -> Invalid

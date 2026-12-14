@@ -58,11 +58,12 @@ export function refusalOf(reason: string): Refusal {
   const r = reason.toLowerCase();
   const prefix = r.includes(':') ? r.slice(0, r.indexOf(':')).trim() : '';
   const has = (...words: string[]) => words.some((w) => r.includes(w));
-  if (prefix === 'duplicate') return 'duplicate';
+  // "mute:": nobody was listening for an ephemeral event, as is usual for Connect's: no fault.
+  if (prefix === 'duplicate' || prefix === 'mute') return 'duplicate';
   if (prefix === 'auth-required') return 'authRequired';
   if (prefix === 'blocked' || prefix === 'banned' || has('banned', 'blocked', 'blacklist')) return 'banned';
   if (prefix === 'rate-limited' || has('rate-limit', 'rate limit', 'ratelimit', 'too many', 'too fast', 'slow down')) return 'rateLimited';
-  if (prefix === 'pow' || prefix === 'restricted' || prefix === 'mute' ||
+  if (prefix === 'pow' || prefix === 'restricted' ||
     has('web of trust', 'wot', 'not allowed', 'whitelist', 'allowlist', 'paid', 'payment', 'policy', 'proof of work', 'not accepted', 'unauthorized')) return 'unwelcome';
   if (has('auth')) return 'authRequired';
   if (prefix === 'invalid' || has('too large', 'too big', 'too old', 'in the future', 'expired')) return 'invalid';
@@ -110,6 +111,8 @@ export function noteRefusal(url: string, why: Refusal, asked: number | null = nu
 }
 
 const AUTH_KIND = 22242;
+/** How long after a relay closes the subscription it is asked again. */
+const RESUBSCRIBE_MS = 30_000;
 
 export class RelayPool {
   private sockets = new Map<string, WebSocket>();
@@ -196,7 +199,12 @@ export class RelayPool {
     }
     // The subscription itself turned away: what's said is read the same way.
     if (Array.isArray(msg) && msg[0] === 'CLOSED') {
-      if (typeof msg[2] === 'string' && msg[2].trim()) void this.refused(url, msg[2], this.subscription());
+      const reason = typeof msg[2] === 'string' ? msg[2] : '';
+      // Closed for anything but a login it took, or a relay let go of: subscribed again in a while,
+      // or nothing would be heard there until the next reconnect.
+      void (reason.trim() ? this.refused(url, reason, this.subscription()) : Promise.resolve(false)).then((handled) => {
+        if (!handled) this.resubscribeLater(url);
+      });
       return;
     }
     if (!Array.isArray(msg) || msg[0] !== 'EVENT') return;
@@ -220,22 +228,34 @@ export class RelayPool {
    * subscription refused) goes again; anything else is noted, and a relay that won't have this
    * browser is let go of altogether.
    */
-  private async refused(url: string, reason: string, resend: string | null): Promise<void> {
+  private async refused(url: string, reason: string, resend: string | null): Promise<boolean> {
     const why = refusalOf(reason);
-    if (why === 'duplicate') return;
+    if (why === 'duplicate') return false;
     const ws = this.sockets.get(url);
     if (why === 'authRequired' && !this.authed.has(url) && this.challenges.has(url) && ws) {
       this.authed.add(url);
       this.authKey ??= newPrivateKey();
       const auth = await signedEvent(this.authKey, AUTH_KIND, [['relay', url], ['challenge', this.challenges.get(url)!]], '');
-      if (ws.readyState !== WebSocket.OPEN) return;
+      if (ws.readyState !== WebSocket.OPEN) return false;
       ws.send(JSON.stringify(['AUTH', auth]));
       if (resend) ws.send(resend);
-      return;
+      return true;
     }
     // A login already given (or none possible) and still refused: it doesn't want this browser.
     const mark = noteRefusal(url, why === 'authRequired' ? 'unwelcome' : why, retryAfter(reason));
     if (mark?.disconnect) ws?.close(1000);
+    return !!mark?.disconnect;
+  }
+
+  /** Asks [url] for the events again in a while, on the same connection if it's still open. */
+  private resubscribeLater(url: string): void {
+    const ws = this.sockets.get(url);
+    if (!ws) return;
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      if (!this.closed && this.sockets.get(url) === ws && ws.readyState === WebSocket.OPEN) ws.send(this.subscription());
+    }, RESUBSCRIBE_MS);
+    this.timers.add(timer);
   }
 
   /** Sends [event] to every connected relay that takes it; false if none is connected. */

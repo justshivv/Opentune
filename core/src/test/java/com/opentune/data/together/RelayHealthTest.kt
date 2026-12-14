@@ -16,6 +16,8 @@ class RelayHealthTest {
         assertEquals(Refusal.Unwelcome, Refusal.of("Policy violated and pubkey is not in our web of trust."))
         // NIP-01's prefixes.
         assertEquals(Refusal.Duplicate, Refusal.of("duplicate: already have this event"))
+        // Nobody listening for an ephemeral event: no fault of this device's.
+        assertEquals(Refusal.Duplicate, Refusal.of("mute: no one was listening to your ephemeral event and it wasn't handled in any way, it was ignored"))
         assertEquals(Refusal.RateLimited, Refusal.of("rate-limited: slow down there chief"))
         assertEquals(Refusal.Banned, Refusal.of("blocked: you are banned from posting here"))
         assertEquals(Refusal.AuthRequired, Refusal.of("auth-required: we only accept events from registered users"))

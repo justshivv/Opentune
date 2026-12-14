@@ -210,6 +210,36 @@ class ConnectSessionTest {
         assertTrue("the change went out whole", sent.any { !it.kept && it.queue.size == 3 })
     }
 
+    @Test fun aDeviceRestartedWithoutAGoodbyeGetsTheQueueAtOnce() {
+        // The queue goes whole again only every minute: the new b mustn't wait for that.
+        val slow = fast.copy(queueMs = 60_000)
+        val a = Dev("a", "Phone", timings = slow).start()
+        val b = Dev("b", "Chrome", timings = slow).start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        onLoop { a.player.track = track('x'); a.player.queue = listOf(track('y'), track('z')); a.player.playing = true; a.session.localChanged() }
+        eventually("b sees a's queue") { b.view.value.controlling?.state?.queue?.size == 2 }
+        // b's process dies: no goodbye, and a still knows it, so it sends no state whole.
+        hub.rule = { m -> if (m is ConnectMsg.Leave && m.from == "b") emptyList() else listOf(0L) }
+        onLoop { b.session.stop() }
+        val again = Dev("b", "Chrome", timings = slow).start()
+        eventually("the new b shows a's queue", ms = 1_500) { again.view.value.controlling?.state?.queue == listOf(track('y'), track('z')) }
+    }
+
+    @Test fun aRemoveThatFailsThereBringsTheQueueBack() {
+        val slow = fast.copy(queueMs = 60_000)
+        val a = Dev("a", "Phone", timings = slow).start()
+        val b = Dev("b", "Chrome", timings = slow).start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        onLoop { a.player.track = track('x'); a.player.queue = listOf(track('p'), track('q'), track('r')); a.player.playing = true; a.session.localChanged() }
+        eventually("b sees a's queue") { b.view.value.controlling?.state?.queue?.size == 3 }
+        // Taken out on b at once; a has no such song, so it refuses.
+        onLoop { b.session.removeOn("a", 0, track('n')) }
+        eventually("the queue a said comes back on b") { b.view.value.controlling?.state?.queue?.map { it.id.first() } == listOf('p', 'q', 'r') }
+        Thread.sleep(slow.stateMs * 4)
+        assertEquals("states without the queue keep it", listOf('p', 'q', 'r'), onLoop { b.view.value.controlling?.state?.queue?.map { it.id.first() } })
+        assertEquals(listOf('p', 'q', 'r'), a.player.queue.map { it.id.first() })
+    }
+
     @Test fun aDeviceTooOldToTakeAStateWithoutItsQueueGetsItEveryTime() {
         val a = Dev("a", "Phone").start()
         oldDevice("old")

@@ -94,6 +94,12 @@ sealed interface ConnectMsg {
          * up to a hundred others each time.
          */
         val kept: Boolean = false,
+        /**
+         * With [kept]: which queue was left out ([queueId] of it). A device whose last full
+         * queue from this one doesn't match (it restarted, or dropped this one a while) asks
+         * for it whole instead of showing the wrong one.
+         */
+        val qid: String? = null,
     ) : ConnectMsg
 
     /** Asks device [to] to do [action]: play, pause, next, previous, seek, volume, shuffle, repeat, autoplay, playTrack, addToQueue, jump or remove. */
@@ -162,7 +168,15 @@ sealed interface ConnectMsg {
 
     /** Clock check: [c] is the asker's clock. */
     @Serializable @SerialName("ping")
-    data class Ping(override val from: String, override val seq: Long, override val at: Long, val to: String, val c: Long) : ConnectMsg
+    data class Ping(
+        override val from: String,
+        override val seq: Long,
+        override val at: Long,
+        val to: String,
+        val c: Long,
+        /** Also asks [to] for its state with the queue whole (see [State.qid]); older devices ignore it. */
+        val full: Boolean = false,
+    ) : ConnectMsg
 
     /** The answer to a [Ping]: [h] is the answering device's clock. */
     @Serializable @SerialName("pong")
@@ -174,6 +188,16 @@ sealed interface ConnectMsg {
         private val json = Json { classDiscriminator = "type"; ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
 
         fun encode(msg: ConnectMsg): String = json.encodeToString(serializer(), msg)
+        /** A short id of [queue] (FNV-1a over its ids), for [State.qid]; the web works it out the same way. */
+        fun queueId(queue: List<CTrack>): String {
+            var h = 0x811c9dc5.toInt()
+            for (b in queue.joinToString("\n") { it.id }.encodeToByteArray()) {
+                h = h xor (b.toInt() and 0xff)
+                h *= 0x01000193
+            }
+            return "%08x".format(h)
+        }
+
         fun decode(text: String): ConnectMsg? = runCatching { json.decodeFromString(serializer(), text) }.getOrNull()
 
         /**
