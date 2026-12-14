@@ -860,12 +860,11 @@ class PlaybackService : MediaLibraryService() {
             var before: com.opentune.playback.nativeout.UsbDirect.Status? = null
             com.opentune.playback.nativeout.UsbDirect.status.collect { now ->
                 val waited = before is com.opentune.playback.nativeout.UsbDirect.Status.NeedsPermission ||
-                    before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac ||
-                    before is com.opentune.playback.nativeout.UsbDirect.Status.Failed
+                    before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac
                 before = now
                 if (waited && now is com.opentune.playback.nativeout.UsbDirect.Status.Ready &&
                     com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) {
-                    (mediaSession?.player as? ExoPlayer)?.let(::reopenOutput)
+                    rebuildOutput(force = true)
                 }
             }
         }
@@ -1743,9 +1742,6 @@ class PlaybackService : MediaLibraryService() {
         override fun onTracksChanged(tracks: Tracks) {
             val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
                 ?.let { g -> (0 until g.length).firstOrNull(g::isTrackSelected)?.let(g::getTrackFormat) } ?: return
-            // The DAC is asked for the master's depth, not the decoder's container:
-            // a 24-bit FLAC can reach the sink as float, which would look like 32-bit.
-            BitPerfectUsb.sourceBits = (LosslessAudioPolicy.streamInfo(format)?.bits ?: 32).coerceIn(16, 32)
             val item = mediaSession?.player?.currentMediaItem
             val rendition = item?.localConfiguration?.uri?.let(::externalStreamKeyOf)?.let { ExternalStreams.get(item.mediaId, it) }
             // During a replacement the tracks callback can still describe the old AAC/Opus
@@ -3482,7 +3478,7 @@ class PlaybackService : MediaLibraryService() {
             // A DAC plugged in mid-song: the song moves onto it exclusively at once.
             if (devicesListed && (BitPerfectUsb.wanted || com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) &&
                 addedDevices.orEmpty().any { it.type in USB_OUTPUTS }) {
-                (mediaSession?.player as? ExoPlayer)?.let(::reopenOutput)
+                rebuildOutput(force = true)
             }
             // The callback reports every device already there as it's
             // registered; only one that turns up afterwards is a connection.
@@ -3592,8 +3588,8 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Turns exclusive USB output on or off. With [reopen], a song already
-     * playing has its output opened again where it is (a seek in place does
-     * it), so the change is heard now and not from the next song.
+     * playing has its sink rebuilt at the same place, so the change is heard
+     * now and not from the next song.
      */
     private fun applyBitPerfect(reopen: Boolean = false) {
         val pb = AppSettings.playback.value
@@ -3608,7 +3604,7 @@ class PlaybackService : MediaLibraryService() {
         openEffectSession(player.audioSessionId)
         val changed = exclusiveWas != null && exclusiveWas != mode
         exclusiveWas = mode
-        if (reopen && (changed || mode != com.opentune.data.settings.BitPerfectOutput.OFF)) reopenOutput(player)
+        if (reopen && (changed || mode != com.opentune.data.settings.BitPerfectOutput.OFF)) rebuildOutput(force = true)
     }
 
     private fun stretching(): Boolean = isStretched(
@@ -3616,31 +3612,18 @@ class PlaybackService : MediaLibraryService() {
     )
 
     /**
-     * The player's output set up afresh at the same place, for a change in
-     * whether the song is stretched: a seek keeps the output as it is, so the
-     * player is stopped and prepared again. Only when float could be in use.
+     * The player's output set up afresh at the same place: a seek keeps the sink as
+     * it is, so the player is stopped and prepared again. Used for a change in
+     * whether the song is stretched (only when float could be in use), and forced
+     * for a route or bit-perfect change that must open a new sink now.
      */
-    private fun rebuildOutput() {
+    private fun rebuildOutput(force: Boolean = false) {
         val player = mediaSession?.player as? ExoPlayer ?: return
         val pb = AppSettings.playback.value
-        if (!pb.floatOutput && !pb.bitPerfectUsb && pb.bitPerfectOutput == com.opentune.data.settings.BitPerfectOutput.OFF) return
+        if (!force && !pb.floatOutput && !pb.bitPerfectUsb && pb.bitPerfectOutput == com.opentune.data.settings.BitPerfectOutput.OFF) return
         if (player.currentMediaItem == null) return
         if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
         val at = player.currentPosition
-        player.stop()
-        player.prepare()
-        player.seekTo(at)
-    }
-
-    /** The song's output closed and opened again at the same place, so it opens on the current route. */
-    private fun reopenOutput(player: ExoPlayer) {
-        if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
-        if (player.currentMediaItem == null) return
-        val at = player.currentPosition
-        // A seek alone only flushes the AudioTrack it already has; it never asks the
-        // output provider for a new one. Stop and prepare so a newly granted DAC (or
-        // one just plugged in) really gets picked up, instead of waiting for the next
-        // song or a restart.
         player.stop()
         player.prepare()
         player.seekTo(at)

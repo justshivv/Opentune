@@ -50,6 +50,8 @@ object UsbDirect {
     private val claimed = mutableListOf<UsbInterface>()
     private var rateSet = 0
     private var rateEndpoint = 0
+    private var nextSessionId = 0L
+    private var currentSessionId = 0L
 
     fun init(context: Context) {
         val c = context.applicationContext
@@ -121,7 +123,7 @@ object UsbDirect {
     }
 
     /** What a stream for one song needs: the open connection and the setting chosen. */
-    class Session internal constructor(val fd: Int, val setting: UsbAudioDescriptors.StreamSetting, val highSpeed: Boolean, val rate: Int, val deviceName: String)
+    class Session internal constructor(val id: Long, val fd: Int, val setting: UsbAudioDescriptors.StreamSetting, val highSpeed: Boolean, val rate: Int, val deviceName: String)
 
     /**
      * Gets the DAC ready for a track at [rate] Hz with [bits]-bit samples on
@@ -159,6 +161,7 @@ object UsbDirect {
                 else -> UsbAudioDescriptors.highSpeed(desc)
             }
             val setting = UsbAudioDescriptors.choose(desc, channels, bits, rate, hs) ?: run {
+                currentSessionId = 0
                 _status.value = Status.Failed(name(d), com.opentune.i18n.Tr.f("No {0}-bit format at {1} kHz", bits, rate / 1000.0))
                 return null
             }
@@ -179,8 +182,10 @@ object UsbDirect {
                 rateSet = rate
                 rateEndpoint = setting.endpoint
             }
+            val id = ++nextSessionId
+            currentSessionId = id
             _status.value = Status.Streaming(name(d), rate, setting.bits)
-            return Session(conn.fileDescriptor, setting, hs, rate, name(d))
+            return Session(id, conn.fileDescriptor, setting, hs, rate, name(d))
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't open the DAC", e)
             _status.value = Status.Failed(name(d), e.message ?: com.opentune.i18n.Tr.t("The DAC couldn't be opened"))
@@ -192,6 +197,8 @@ object UsbDirect {
     /** Back to idle between songs: the DAC keeps its setting, the stream stops. */
     @Synchronized
     fun idle(session: Session) {
+        if (session.id != currentSessionId) return
+        currentSessionId = 0
         val conn = connection ?: return
         val d = device ?: return
         (0 until d.interfaceCount).map(d::getInterface).firstOrNull { it.id == session.setting.interfaceNumber && it.alternateSetting == 0 }
@@ -221,6 +228,7 @@ object UsbDirect {
         described = null
         rateSet = 0
         rateEndpoint = 0
+        currentSessionId = 0
         if (_status.value is Status.Streaming) refresh()
     }
 
@@ -231,6 +239,7 @@ object UsbDirect {
      */
     @Synchronized
     fun streamFailed(session: Session, why: String) {
+        if (session.id != currentSessionId) return
         Log.w(TAG, "Couldn't stream to ${session.deviceName}: $why")
         _status.value = Status.Failed(session.deviceName, why)
         close()

@@ -199,7 +199,7 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
                     directMode -> when (val d = direct) {
                         is UsbDirect.Status.Streaming -> "Bit-perfect" to com.opentune.i18n.Tr.f("{0}, {1} {2}-bit", d.device, khz(d.rate), d.bits)
                         is UsbDirect.Status.Failed -> "Bit-perfect" to d.why
-                        is UsbDirect.Status.NeedsPermission -> "Bit-perfect" to com.opentune.i18n.Tr.f("Tap to allow {0}", d.device)
+                        is UsbDirect.Status.NeedsPermission -> "Bit-perfect" to com.opentune.i18n.Tr.f("Needs USB access: {0}", d.device)
                         UsbDirect.Status.NoDac -> "Bit-perfect" to "Waiting for a USB DAC"
                         is UsbDirect.Status.Ready -> "Bit-perfect" to d.device
                         UsbDirect.Status.Off -> "Bit-perfect" to "USB driver not started"
