@@ -89,8 +89,11 @@ class CarLibraryTest {
             // An id from before the tab (`downloads|<id>`) still plays on through every download, newest first.
             val legacy = MediaItem.Builder().setMediaId("${CarLibrary.DOWNLOADS}|${songs[0].videoId}").build()
             val queue = CarLibrary(context).resolve(listOf(legacy), 0, 0L)
-            assertEquals(listOf(songs[2], songs[0]).map { it.videoId }, queue.mediaItems.map { it.mediaId })
-            assertEquals(1, queue.startIndex)
+            // (Other tests may leave downloads of their own in the store, so the whole list is read from it.)
+            val all = com.opentune.data.download.Downloads.doneNow().sortedByDescending { it.addedAt }.map { it.song.videoId }
+            assertEquals(all, queue.mediaItems.map { it.mediaId })
+            assertTrue(all.indexOf(songs[2].videoId) < all.indexOf(songs[0].videoId))
+            assertEquals(all.indexOf(songs[0].videoId), queue.startIndex)
         } finally {
             com.opentune.data.download.DownloadedLists.remove("PLmix")
             com.opentune.data.download.DownloadedLists.remove("PLfew")
