@@ -256,15 +256,28 @@ fun SettingsScreen(
                             }
                         } else {
                             GroupCard(if (motion.reduceAnimation) Modifier else Modifier.animateContentSize(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow))) {
-                                rows.take(shown ?: rows.size).forEachIndexed { i, row ->
+                                // A folded group may keep a tail visible under the fold
+                                // (Discord below Spotify's tucked settings).
+                                val tailCount = (FOLDED_TAIL[group] ?: 0).coerceAtMost(rows.size)
+                                val tail = if (shown != null) tailCount.coerceAtMost((rows.size - shown).coerceAtLeast(0)) else 0
+                                // Open with a tail: the fold row sits above the tail, not under it.
+                                val body = if (shown == null && tailCount > 0 && FOLDED_GROUPS[group] != null) rows.dropLast(tailCount) else rows.take(shown ?: rows.size)
+                                body.forEachIndexed { i, row ->
                                     if (i > 0) RowDivider()
                                     row.entry.content()
                                 }
-                                if (FOLDED_GROUPS[group]?.let { it < rows.size } == true) {
+                                // No fold row when nothing is actually hidden: a disconnected
+                                // Spotify leaves only its account row and the Discord tail.
+                                val hidden = rows.size - (FOLDED_GROUPS[group] ?: 0) - tail
+                                if (FOLDED_GROUPS[group]?.let { it < rows.size } == true && hidden > 0) {
                                     RowDivider()
-                                    SeeMoreRow(open = shown == null, hidden = rows.size - (FOLDED_GROUPS[group] ?: 0)) {
+                                    SeeMoreRow(open = shown == null, hidden = hidden) {
                                         unfolded = if (group in unfolded) unfolded - group else unfolded + group
                                     }
+                                }
+                                if (tail > 0 || (shown == null && tailCount > 0 && FOLDED_GROUPS[group] != null)) rows.takeLast(maxOf(tail, tailCount)).forEach { row ->
+                                    RowDivider()
+                                    row.entry.content()
                                 }
                             }
                         }
@@ -1814,24 +1827,29 @@ private fun settingsSections(
                     }
                 },
                 // Shown once Spotify is connected; before that the Spotify row above says what it adds.
-                if (spotifyConnected) Entry("Spotify", "spotify canvas video loop background likes mixes home") {
+                if (spotifyConnected) Entry("Spotify Canvas", "spotify canvas video loop background") {
                     ToggleRow("Spotify Canvas", ui.spotifyCanvas, { v -> AppSettings.updateUi { it.copy(spotifyCanvas = v) } }, summary = "Loops the song's Spotify Canvas behind the player", icon = ImageVector.vectorResource(AppIcons.Animation),
                         enabled = !reduced, disabledReason = "Off while Reduce animation is on")
-                    RowDivider()
+                } else null,
+                if (spotifyConnected) Entry("Behind the title and controls", "spotify canvas shade look") {
                     // How a Canvas is shaded, so only while one can play.
                     SettingRow("Behind the title and controls", summary = ui.canvasLook.summary, icon = ImageVector.vectorResource(AppIcons.BlurOn),
                         enabled = ui.spotifyCanvas && !reduced, disabledReason = if (reduced) "Off while Reduce animation is on" else "Only with Spotify Canvas on", below = {
                             PillSegmented(com.opentune.data.settings.CanvasLook.entries, ui.canvasLook, { it.label }, { v -> AppSettings.updateUi { it.copy(canvasLook = v) } })
                         })
-                    RowDivider()
+                } else null,
+                if (spotifyConnected) Entry("Canvas takes the screen", "spotify canvas focus screen") {
                     ToggleRow("Canvas takes the screen", ui.canvasFocus, { v -> AppSettings.updateUi { it.copy(canvasFocus = v) } }, summary = "While a Canvas plays, the controls slide down after a few seconds, leaving the title. Swipe up or tap to bring them back.", icon = ImageVector.vectorResource(AppIcons.Animation),
                         enabled = ui.spotifyCanvas && !reduced, disabledReason = if (reduced) "Off while Reduce animation is on" else "Only with Spotify Canvas on")
-                    RowDivider()
+                } else null,
+                if (spotifyConnected) Entry("Canvas lyrics line stays", "spotify canvas lyrics line") {
                     ToggleRow("Lyrics line stays", ui.canvasLyricsLine, { v -> AppSettings.updateUi { it.copy(canvasLyricsLine = v) } }, summary = "While a Canvas takes the screen, the current lyrics line stays under the title instead of sliding away with the controls.", icon = ImageVector.vectorResource(AppIcons.Lyrics),
                         enabled = ui.spotifyCanvas && ui.canvasFocus && !reduced, disabledReason = if (reduced) "Off while Reduce animation is on" else if (!ui.spotifyCanvas) "Only with Spotify Canvas on" else "Only with Canvas takes the screen on")
-                    RowDivider()
+                } else null,
+                if (spotifyConnected) Entry("Save likes to Spotify", "spotify likes save") {
                     ToggleRow("Save likes to Spotify", ui.spotifySaveLikes, { v -> AppSettings.updateUi { it.copy(spotifySaveLikes = v) } }, summary = "Saves your likes to Spotify, without adding plays", icon = ImageVector.vectorResource(AppIcons.Favorite))
-                    RowDivider()
+                } else null,
+                if (spotifyConnected) Entry("Spotify mixes on Home", "spotify mixes home playlists") {
                     ToggleRow("Spotify mixes on Home", ui.spotifyMixes, { v -> AppSettings.updateUi { it.copy(spotifyMixes = v) } }, summary = "Your Spotify mixes and playlists, played from YouTube Music", icon = ImageVector.vectorResource(AppIcons.Album))
                 } else null,
                 Entry("Animated covers on Wi-Fi only", "mobile data metered save data wifi animated covers canvas video") {

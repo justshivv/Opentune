@@ -17,6 +17,8 @@ internal class SettingsCategory(
  * tapped, by heading. Search always shows every match.
  */
 internal val FOLDED_GROUPS = mapOf(
+    "Spotify & Discord" to 1,
+    "More services" to 1,
     "Seek bar" to 2,
     "Between songs" to 3,
     "Pages" to 3,
@@ -25,6 +27,11 @@ internal val FOLDED_GROUPS = mapOf(
 )
 
 /** Subsections drawn as a card with no heading over it: the page's title already says what it is. */
+/** Folded groups whose last rows stay visible under the fold: Discord under Spotify's settings. */
+internal val FOLDED_TAIL = mapOf(
+    "Spotify & Discord" to 1,
+)
+
 internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates")
 
 /** Subsections whose settings sit side by side in one row instead of stacked: the two developers. */
@@ -52,7 +59,8 @@ internal val SETTINGS_CATEGORIES = listOf(
         "account", "Account & integrations", "YouTube Music, Spotify, Telegram, scrobbling, Discord and your other devices", AppIcons.Person,
         listOf(
             "YouTube Music" to listOf("YouTube Music account", "Listen as", "Add another account", "Sign out"),
-            "Connected services" to listOf("Spotify account", "Spotify", "Show on Discord", "Last.fm scrobbling", "ListenBrainz", "Music server", "Music Assistant", "Telegram"),
+            "Spotify & Discord" to listOf("Spotify account", "Spotify Canvas", "Behind the title and controls", "Canvas takes the screen", "Canvas lyrics line stays", "Save likes to Spotify", "Spotify mixes on Home", "Show on Discord"),
+            "More services" to listOf("Last.fm scrobbling", "ListenBrainz", "Music server", "Music Assistant", "Telegram"),
             "Import data" to listOf("Amazon Music"),
             "Other devices" to listOf("Your devices", "Link a device"),
             "Links" to listOf("Open YouTube Music links"),
