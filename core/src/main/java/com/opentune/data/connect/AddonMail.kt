@@ -116,7 +116,8 @@ object AddonSyncRules {
     fun shareable(url: String): Boolean {
         val u = runCatching { java.net.URI(url) }.getOrNull() ?: return false
         if (!u.scheme.equals("https", ignoreCase = true) || u.rawUserInfo != null) return false
-        val host = u.host?.lowercase()?.removeSurrounding("[", "]") ?: return false
+        // One trailing dot (a fully qualified name, "nas.local.") names the same host: taken off first.
+        val host = u.host?.lowercase()?.removeSurrounding("[", "]")?.removeSuffix(".") ?: return false
         if (!host.contains('.') || host.contains(':') || PRIVATE_NAME.containsMatchIn(host)) return false
         val ip = IPV4.matchEntire(host)?.groupValues?.drop(1)?.map { it.toInt() } ?: return true
         val (a, b) = ip

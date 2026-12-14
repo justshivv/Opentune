@@ -848,6 +848,7 @@ internal class ConnectionConnectPlayer(private val source: () -> PlayerConnectio
 
 /** [AddonSyncStore] in Connect's preferences. */
 internal class PrefsAddonSyncStore(private val prefs: android.content.SharedPreferences) : AddonSyncStore {
+    init { com.opentune.data.addons.AddonStore.keptForOthers = { kept.count { it.addon.url != null } } }
     override var at: Long
         get() = prefs.getLong("addons_at", 0L)
         set(value) { prefs.edit().putLong("addons_at", value).apply() }

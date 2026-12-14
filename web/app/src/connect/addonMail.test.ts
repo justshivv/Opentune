@@ -62,7 +62,7 @@ describe('the rules, as on the phone', () => {
   });
 
   it('never shares an add-on on the person\'s own network', () => {
-    for (const url of ['http://127.0.0.1:8787/', 'https://localhost:8443/', 'https://192.168.1.20/', 'https://10.0.0.2/x/', 'https://172.20.1.1/',
+    for (const url of ['http://127.0.0.1:8787/', 'https://localhost:8443/', 'https://localhost.:8443/', 'https://nas.local./', 'https://192.168.1.20/', 'https://10.0.0.2/x/', 'https://172.20.1.1/',
       'https://100.100.1.1/', 'https://169.254.1.1/', 'https://nas.local/', 'https://nas/', 'https://[::1]/', 'https://[fd00::1]/',
       'https://box.lan/', 'https://box.home.arpa/', 'http://addon.example.com/', 'https://user:pw@addon.example.com/']) expect(shareable(url), url).toBe(false);
     for (const url of ['https://addon.example.com/key/abc/', 'https://8.8.8.8/', 'https://172.32.0.1/']) expect(shareable(url), url).toBe(true);
@@ -272,6 +272,25 @@ describe('between devices', () => {
     await until(() => tv.items.length === 2);
     await untilKept(relay, [own('x'), admin('a')]);
     b.sync.stop();
+  });
+
+  it('a device that hears nothing doesn\'t wipe the others while they\'re online', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), admin('a')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    // A fresh TV with published add-ons only, that can't get the kept list in time: it says nothing.
+    relay.lateMs = 5_000;
+    const said = relay.said;
+    const tv = new List([admin('a')]);
+    const b = await device('tv', relay, tv);
+    await wait(400);
+    expect(relay.said).toBe(said);
+    expect(bare(phone.items)).toEqual(bare([own('x'), admin('a')]));
+    // Once the phone says its list again (a change), the TV takes it.
+    phone.set([own('x'), own('y'), admin('a')]);
+    await until(() => tv.items.length === 3);
+    a.sync.stop(); b.sync.stop();
   });
 
   it('asks first when both have their own add-ons, also when the group\'s list comes late', async () => {

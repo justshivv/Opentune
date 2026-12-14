@@ -6,7 +6,7 @@ import { toast } from '@/components/toastStore';
 import { readStored, writeStored } from '@/reco/storage';
 import { RelayPool, type NostrEvent } from '@/together/nostr';
 import { RELAYS } from '@/together/session';
-import { AddonMail, apply, canCombine, clean, keptOf, merged, same, shareable, withKept, type AddonsBox, type KeptAddon, type SyncedAddon } from './addonMail';
+import { AddonMail, apply, canCombine, clean, keptOf, merged, refOf, same, shareable, withKept, type AddonsBox, type KeptAddon, type SyncedAddon } from './addonMail';
 
 /** A device's own add-on list, as AddonsSync reads and changes it. */
 export interface SyncedAddonList {
@@ -299,23 +299,32 @@ export class AddonsSync {
     if (!this.latest || box.at > this.latest.at || (box.at === this.latest.at && box.by > this.latest.by)) this.latest = box;
     if (!this.ready) return;
     if (!this.store.settled) await this.firstTime(this.latest);
-    else if (box.by !== this.myId && this.store.alone && box.at < this.store.at) {
-      // The group's list came after this browser settled without it: the person picks.
+    else if (box.by !== this.myId && this.store.alone && box.at < (this.aloneAt ?? this.store.at)) {
+      // The group's list, made before this browser settled without it, came late: the person picks. Measured
+      // against when it settled, not its list's time, which is that of its last change: the group's may be
+      // newer and would drop this browser's own unasked.
       this.store.settled = false;
       this.store.alone = false;
       await this.firstTime(box);
     } else await this.reconcile(false);
   }
 
+  /** When this browser settled without the group's list, this run (a list said before it came late). */
+  private aloneAt: number | null = null;
+
   private async becameReady(): Promise<void> {
     const box = this.latest;
     if (this.store.settled) return this.reconcile(true);
     if (box) return this.firstTime(box);
-    // Nothing kept: this browser's list is the group's. One with nothing to share waits for one that has.
+    // Nothing kept: this browser's list is the group's. One with none of the person's own add-ons (catalog
+    // ones only, as a fresh browser has) waits for one that has: the group's may be on a relay it can't
+    // reach, and saying its own would make the others drop theirs.
     this.settle();
     this.store.alone = true;
-    if (this.mine().length) {
-      this.store.at = Math.max(this.store.at, this.clock());
+    this.aloneAt = this.clock();
+    if (this.mine().some((s) => s.url)) {
+      // As old as its last change, not as new as now: a list changed later elsewhere still wins.
+      this.store.at = Math.max(this.store.at, this.list.editedAt(), 1);
       await this.say();
     }
   }
@@ -347,8 +356,10 @@ export class AddonsSync {
     if (same(theirs, mine)) {
       this.settle();
       this.store.at = Math.max(box.at, this.latest?.at ?? 0);
-    } else if (!mine.some((s) => s.url != null) || !theirs.some((s) => s.url != null)) {
-      // Only one side has add-ons of the person's own: nothing to choose, both are kept.
+    } else if (!mine.some((s) => s.url != null) || !theirs.some((s) => s.url != null) ||
+      mine.filter((s) => s.url != null).every((m) => theirs.some((t) => refOf(t) === refOf(m)))) {
+      // Only one side has add-ons of the person's own, or the group's already has all of this browser's:
+      // nothing to choose, both are kept.
       this.settle();
       await this.combine(box);
     } else {

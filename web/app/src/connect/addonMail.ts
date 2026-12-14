@@ -133,7 +133,8 @@ export function shareable(url: string): boolean {
   } catch {
     return false;
   }
-  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  // One trailing dot (a fully qualified name, "nas.local.") names the same host: taken off first.
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (u.protocol !== 'https:' || u.username || u.password || !host.includes('.') || host.includes(':') || PRIVATE_NAME.test(host)) return false;
   const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (!ip) return true;

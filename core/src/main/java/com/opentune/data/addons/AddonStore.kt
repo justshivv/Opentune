@@ -28,6 +28,11 @@ internal object RetiredSources {
 }
 
 object AddonStore {
+    /**
+     * The person's own add-ons this device keeps only for the others (synced, not usable here): they
+     * count against the 20 as well, or the list said would be longer than the others take.
+     */
+    @Volatile var keptForOthers: () -> Int = { 0 }
     private var preferences: android.content.SharedPreferences? = null
     private val state = MutableStateFlow<List<AudioAddon>>(emptyList())
     val addons = state.asStateFlow()
@@ -70,7 +75,7 @@ object AddonStore {
         // second copy of the same source.
         val old = state.value.firstOrNull { it.base == normalized }
             ?: state.value.firstOrNull { !it.admin && it.manifest.id == manifest.id }
-        require(old != null || state.value.count { !it.admin } < 20) { "You can add up to 20 audio add-ons." }
+        require(old != null || state.value.count { !it.admin } + keptForOthers() < 20) { "You can add up to 20 audio add-ons." }
         save(if (old == null) state.value + AudioAddon(UUID.randomUUID().toString(), normalized, manifest)
         else state.value.map { if (it.key == old.key) it.copy(base = normalized, manifest = if (it.admin) manifest.copy(name = it.manifest.name) else manifest) else it })
         edited()

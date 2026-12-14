@@ -4,6 +4,7 @@ import { currentConfig } from '@/config/remote';
 import { endpoint, flacInfo, manifestOf, matches, publicHttps, qualityParams, type Addon, type CatalogTrack, type Recording } from '@opentune/shared/addons';
 import { BridgeCallError } from '@opentune/shared/bridge';
 import { getBridge } from '@/extension/bridge';
+import { readStored } from '@/reco/storage';
 import { fetchPublished, isRetiredSource, mergeCatalog } from './catalog';
 import { askHost } from './hostAccess';
 import { needsVerification, verificationHeaders } from './verification';
@@ -133,12 +134,21 @@ export class HttpError extends Error {
     super(`returned HTTP ${status}${reason ? `: ${reason}` : ''}`);
   }
 }
+/**
+ * The person's own add-ons this browser keeps only for the other devices (connect/addonsSync.ts's
+ * "addons-kept"): they count against the 20 as well, or the list said would be longer than the others take.
+ */
+export function keptForOthers(): number {
+  const kept = readStored('addons-kept');
+  return Array.isArray(kept) ? kept.filter((k) => (k as { addon?: { url?: unknown } })?.addon?.url != null).length : 0;
+}
 export async function addSource(raw: string): Promise<void> {
   const url = endpoint(raw, 'manifest.json');
   if (isRetiredSource(url)) throw new Error('NepTune no longer offers this source');
   const manifest = manifestOf(await fetchJson(url));
   const { sources, edit } = useAddons.getState();
-  if (sources.filter(s => !s.admin).length >= 20) throw new Error('Up to 20 sources can be added');
+  // The person's own add-ons kept here only for the other devices count as well.
+  if (sources.filter(s => !s.admin).length + keptForOthers() >= 20) throw new Error('Up to 20 sources can be added');
   if (sources.some(x => x.url === url)) throw new Error('This source is already added');
   edit([...sources, { id: crypto.randomUUID(), name: manifest.name, url, enabled: true }]);
 }

@@ -377,6 +377,7 @@ private object DesktopAddonList : SyncedAddonList {
 
 /** What this computer remembers about the add-on list it shares, beside Connect's own settings. */
 private object DesktopAddonSyncStore : AddonSyncStore {
+    init { Addons.keptForOthers = { kept.count { it.addon.url != null } } }
     private val prefs by lazy { appContext.getSharedPreferences("connect_desktop", 0) }
     private val KEPT = kotlinx.serialization.builtins.ListSerializer(com.opentune.data.connect.KeptAddon.serializer())
     override var at: Long
@@ -391,16 +392,30 @@ private object DesktopAddonSyncStore : AddonSyncStore {
     override var alone: Boolean
         get() = prefs.getBoolean("addons_alone", false)
         set(value) { prefs.edit().putBoolean("addons_alone", value).apply() }
+    /**
+     * Add-ons kept for the other devices hold their whole address, which can carry a token: sealed
+     * by [SecretVault] beside the computer's own list, not in the plain settings file.
+     */
+    private val keptFile get() = java.io.File(System.getProperty("user.home"), ".opentune/addons-kept.json")
+
     override var kept: List<com.opentune.data.connect.KeptAddon>
-        get() = prefs.getString("addons_kept", null)?.let { text ->
-            runCatching { com.opentune.data.connect.AddonMail.json.decodeFromString(KEPT, text) }.getOrNull()
-        }.orEmpty()
-        set(value) { prefs.edit().putString("addons_kept", com.opentune.data.connect.AddonMail.json.encodeToString(KEPT, value)).apply() }
+        get() {
+            // Once, from where a build before this one kept them in the clear.
+            prefs.getString("addons_kept", null)?.let { old ->
+                if (SecretVault.read(keptFile) == null) SecretVault.write(keptFile, old)
+                prefs.edit().remove("addons_kept").apply()
+            }
+            return SecretVault.read(keptFile)?.let { text ->
+                runCatching { com.opentune.data.connect.AddonMail.json.decodeFromString(KEPT, text) }.getOrNull()
+            }.orEmpty()
+        }
+        set(value) { SecretVault.write(keptFile, if (value.isEmpty()) null else com.opentune.data.connect.AddonMail.json.encodeToString(KEPT, value)) }
 
     fun forget() {
         prefs.edit().apply {
             listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_kept").forEach { remove(it) }
         }.apply()
+        SecretVault.write(keptFile, null)
     }
 }
 

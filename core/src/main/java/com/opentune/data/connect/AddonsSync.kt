@@ -183,15 +183,22 @@ internal class AddonsSync(
         }
     }
 
+    /** When this device settled without the group's list, this run (a list said before it came late). */
+    private var aloneAt: Long? = null
+
     private suspend fun becameReady() {
         val box = latest
         if (store.settled) return reconcile(again = true)
         if (box != null) return firstTime(box)
-        // Nothing kept: this device's list is the group's. One with nothing to share waits for one that has.
+        // Nothing kept: this device's list is the group's. One with none of the person's own add-ons
+        // (catalog ones only, as a fresh device has) waits for one that has: the group's may be on a
+        // relay it can't reach, and saying its own would make the others drop theirs.
         settle()
         store.alone = true
-        if (mine().isNotEmpty()) {
-            store.at = maxOf(store.at, clock())
+        aloneAt = clock()
+        if (mine().any { it.url != null }) {
+            // As old as its last change, not as new as now: a list changed later elsewhere still wins.
+            store.at = maxOf(store.at, list.editedAt, 1L)
             say()
         }
     }
@@ -199,8 +206,10 @@ internal class AddonsSync(
     private suspend fun consider(box: AddonsBox) {
         when {
             !store.settled -> firstTime(latest ?: box)
-            box.by != myId && store.alone && box.at < store.at -> {
-                // The group's list came after this device settled without it: the person picks.
+            box.by != myId && store.alone && box.at < (aloneAt ?: store.at) -> {
+                // The group's list, made before this device settled without it, came late: the person
+                // picks. Measured against when it settled, not its list's time, which is that of its
+                // last change: the group's may be newer and would drop this device's own unasked.
                 store.settled = false
                 store.alone = false
                 firstTime(box)
@@ -239,8 +248,10 @@ internal class AddonsSync(
                 settle()
                 store.at = maxOf(box.at, latest?.at ?: 0L)
             }
-            // Only one side has add-ons of the person's own: nothing to choose, both are kept.
-            mine.none { it.url != null } || theirs.none { it.url != null } -> { settle(); combine(box) }
+            // Only one side has add-ons of the person's own, or the group's already has all of this
+            // device's: nothing to choose, both are kept.
+            mine.none { it.url != null } || theirs.none { it.url != null } ||
+                mine.filter { it.url != null }.all { m -> theirs.any { it.ref == m.ref } } -> { settle(); combine(box) }
             else -> {
                 askedAbout = box
                 _question.value = AddonSyncQuestion(theirs.size, mine.size, AddonSyncRules.canCombine(theirs, mine))

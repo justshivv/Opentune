@@ -103,6 +103,8 @@ class AddonSyncTest {
             "http://127.0.0.1:8787/", "https://localhost:8443/", "https://192.168.1.20/", "https://10.0.0.2/x/", "https://172.20.1.1/",
             "https://100.100.1.1/", "https://169.254.1.1/", "https://nas.local/", "https://nas/", "https://[::1]/", "https://[fd00::1]/",
             "https://box.lan/", "https://box.home.arpa/", "http://addon.example.com/", "https://user:pw@addon.example.com/",
+            // A trailing dot names the same host.
+            "https://localhost.:8443/", "https://nas.local./",
         ).forEach { assertFalse(it, AddonSyncRules.shareable(it)) }
         listOf("https://addon.example.com/key/abc/", "https://8.8.8.8/", "https://172.32.0.1/").forEach { assertTrue(it, AddonSyncRules.shareable(it)) }
     }
@@ -316,6 +318,25 @@ class AddonSyncTest {
         waitFor { tv.list.items.value.bare() == listOf(own("x"), admin("a")) }
         waitFor { relay.list()?.bare() == listOf(own("x"), admin("a")) }
         tv.stop()
+    }
+
+    @Test fun aDeviceThatHearsNothingDoesntWipeTheOthersWhileTheyreOnline() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), admin("a")))
+        waitFor { relay.kept != null && phone.store.settled }
+        // A fresh TV with published add-ons only, that can't get the kept list in time (on a relay
+        // it can't reach, say) while the phone is still online: it says nothing of its own.
+        relay.lateMs = 5_000
+        val said = relay.said
+        val tv = Device("tv", relay, listOf(admin("a")))
+        waitFor { tv.store.settled }
+        runBlocking { delay(400) }
+        assertEquals(said, relay.said)
+        assertEquals(listOf(own("x"), admin("a")), phone.list.items.value.bare())
+        // Once the phone says its list again (a change), the TV takes it.
+        phone.list.edit(listOf(own("x"), own("y"), admin("a")))
+        waitFor { tv.list.items.value.bare() == listOf(own("x"), own("y"), admin("a")) }
+        phone.stop(); tv.stop()
     }
 
     @Test fun aGroupListComingLateIsAskedAboutWhenBothHaveTheirOwn() {

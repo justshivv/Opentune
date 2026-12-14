@@ -144,12 +144,16 @@ internal object Addons {
     }
 
     /** Adds the listener's own add-on, after reading its manifest. */
+    /** The person's own add-ons kept here only for the other devices (Connect's add-on sync). */
+    @Volatile var keptForOthers: () -> Int = { 0 }
+
     suspend fun add(raw: String) {
         val url = manifestUrl(raw)
         require(!retired(url)) { "NepTune no longer offers this source." }
         val manifest = AddonProtocol.manifest(text(url))
         val now = saved.value.sources
-        require(now.count { !it.admin } < 20) { "Up to 20 sources can be added" }
+        // The person's own add-ons kept here only for the other devices count as well.
+        require(now.count { !it.admin } + keptForOthers() < 20) { "Up to 20 sources can be added" }
         require(now.none { it.url == url }) { "This source is already added" }
         edit { it.copy(sources = it.sources + Source(UUID.randomUUID().toString(), manifest.name, url)) }
     }
