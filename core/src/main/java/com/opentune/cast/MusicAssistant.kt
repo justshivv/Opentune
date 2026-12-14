@@ -86,7 +86,9 @@ data class MaServerInfo(val serverId: String, val version: String, val schema: I
 }
 
 /**
- * One Music Assistant server, over its WebSocket API at `ws://<host>:8095/ws`.
+ * One Music Assistant server, over its WebSocket API at `ws://<host>:8095/ws` on the home
+ * network, or `wss://` anywhere ([secureEnough]): the token isn't sent over plain `ws://` to
+ * a server that may be across the internet.
  * The server speaks first with its [MaServerInfo]; from schema 28 on (MA 2.7)
  * nothing else is answered until an `auth` command with a token has been
  * accepted. Replies come back with the `message_id` they answer; a long list
@@ -132,7 +134,8 @@ class MaClient(
     override val localAddress: InetAddress? by lazy {
         runCatching {
             val uri = URI(url)
-            DatagramSocket().use { it.connect(InetAddress.getByName(uri.host), if (uri.port > 0) uri.port else PORT); it.localAddress }
+            val port = if (uri.port > 0) uri.port else if (uri.scheme == "wss") 443 else PORT
+            DatagramSocket().use { it.connect(InetAddress.getByName(uri.host), port); it.localAddress }
         }.getOrNull()
     }
 
@@ -183,6 +186,13 @@ class MaClient(
     /** Opens the connection (signing in) if it isn't, and returns what the server said. */
     suspend fun connect(): MaServerInfo = opening.withLock {
         refusal?.let { if (it.code == UNSUPPORTED || refusedToken == token()?.trim()) throw it }
+        if (!secureEnough(url)) {
+            // Not even opened: the token would follow over plain ws://, maybe across the internet.
+            val e = MaException(UNSUPPORTED, com.opentune.i18n.Tr.t("A server outside your home network needs a wss:// or https:// address"))
+            refusal = e
+            _problem.value = e.message
+            throw e
+        }
         ready?.takeIf { it.isCompleted && !it.isCancelled && socket != null }?.let { return@withLock it.await() }
         val handshake = CompletableDeferred<MaServerInfo>()
         ready = handshake
@@ -375,9 +385,13 @@ class MaClient(
         private const val FIRST_RETRY_MS = 1_000L
         private const val MAX_RETRY_MS = 30_000L
 
-        /** Straight to the server, never through a proxy: it's on the home network. */
-        private val localClient: OkHttpClient by lazy {
-            Http.client.newBuilder().proxy(java.net.Proxy.NO_PROXY).pingInterval(30, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
+        /**
+         * Straight to the server, never through a proxy. Redirects aren't followed: one on the
+         * WebSocket upgrade would take the `auth` message, and the token in it, to another host.
+         */
+        internal val localClient: OkHttpClient by lazy {
+            Http.client.newBuilder().proxy(java.net.Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
+                .pingInterval(30, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
         }
 
         private val clients = ConcurrentHashMap<String, MaClient>()
@@ -397,13 +411,18 @@ class MaClient(
         /** [wsUrl], or null for an address that can't be one. */
         fun wsUrlOrNull(address: String): String? = runCatching { wsUrl(address) }.getOrNull()
 
-        /** `ws://host:8095/ws` from what someone typed or the server announced: a host, host:port or an http(s) address. */
+        /**
+         * The WebSocket address from what someone typed or the server announced: a host, host:port
+         * or an http(s) or ws(s) address. A bare host is `ws://host:8095/ws` on the home network
+         * and `wss://host/ws` anywhere else.
+         */
         fun wsUrl(address: String): String {
             val a = address.trim()
             val rest = a.substringAfter("://").trimEnd('/')
             // In any case: a phone's keyboard starts a line with a capital.
             val uri = when (a.substringBefore("://", "").lowercase()) {
-                "", "ws", "http" -> URI("ws://$rest")
+                "" -> URI("ws://$rest").let { bare -> if (bare.host != null && !onHomeNetwork(bare.host)) URI("wss://$rest") else bare }
+                "ws", "http" -> URI("ws://$rest")
                 "wss", "https" -> URI("wss://$rest")
                 else -> throw IllegalArgumentException("Not a server's address")
             }
@@ -412,6 +431,39 @@ class MaClient(
             val path = uri.path.orEmpty().removeSuffix("/ws").trimEnd('/')
             return "${uri.scheme}://$host$port$path/ws"
         }
+
+        /** Whether [url] (as [wsUrl] writes it) sends the token unencrypted: plain `ws://`. */
+        fun cleartext(url: String): Boolean = url.startsWith("ws://")
+
+        /** Whether the token may go to [url]: over `wss://` anywhere, over plain `ws://` only on the home network. */
+        fun secureEnough(url: String): Boolean =
+            !cleartext(url) || runCatching { URI(url).host }.getOrNull()?.let(::onHomeNetwork) == true
+
+        /**
+         * Whether [host] can only be on the home network: a private, link-local or loopback
+         * address, or a name that can't be looked up on the internet (`localhost`, one without a
+         * dot, or one under `.local`, `.home.arpa`, `.internal` or `.lan`). Read as written:
+         * nothing is looked up.
+         */
+        internal fun onHomeNetwork(host: String): Boolean {
+            val h = host.lowercase().trimEnd('.')
+            if (h.startsWith("[")) {
+                // URI checked it's an IPv6 address, so reading it looks nothing up.
+                val ip = runCatching { InetAddress.getByName(h.removePrefix("[").removeSuffix("]")) }.getOrNull() ?: return false
+                val unique = (ip.address.firstOrNull()?.toInt()?.and(0xfe)) == 0xfc
+                return ip.isLoopbackAddress || ip.isLinkLocalAddress || ip.isSiteLocalAddress || unique
+            }
+            val parts = h.split('.')
+            if (parts.size == 4 && parts.all { it.isNotEmpty() && it.length <= 3 && it.all(Char::isDigit) }) {
+                val b = parts.map { it.toInt() }
+                if (b.any { it > 255 }) return false
+                return b[0] == 10 || b[0] == 127 || b[0] == 172 && b[1] in 16..31 || b[0] == 192 && b[1] == 168 || b[0] == 169 && b[1] == 254
+            }
+            if (h.isEmpty()) return false
+            return h == "localhost" || '.' !in h || HOME_SUFFIXES.any { h.endsWith(it) }
+        }
+
+        private val HOME_SUFFIXES = listOf(".local", ".home.arpa", ".internal", ".lan")
     }
 }
 

@@ -21,6 +21,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.opentune.cast.Cast
+import com.opentune.cast.MaClient
 import com.opentune.cast.MaServer
 import com.opentune.ui.components.FloatingDialog
 import com.opentune.ui.components.SheetButton
@@ -43,6 +44,8 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
     var address by remember { mutableStateOf(MaServer.address.value.orEmpty()) }
     // Only the server the token was saved with keeps it; another address needs its own.
     val tokenKept = saved && MaServer.keepsToken(address)
+    val url = MaClient.wsUrlOrNull(address)
+    val needsWss = url != null && !MaClient.secureEnough(url)
     var token by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
@@ -80,7 +83,16 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                SheetButton("Test connection", loading = busy, enabled = !busy && address.isNotBlank() && (token.isNotBlank() || tokenKept), onClick = {
+                if (needsWss) {
+                    Text(MaServer.Problem.NEEDS_WSS.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                } else if (url != null && MaClient.cleartext(url)) {
+                    Text(
+                        "Over ws:// the token crosses your Wi-Fi unencrypted. Use a wss:// address if your server has one.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                SheetButton("Test connection", loading = busy, enabled = !busy && !needsWss && address.isNotBlank() && (token.isNotBlank() || tokenKept), onClick = {
                     busy = true
                     error = null
                     result = null
@@ -106,7 +118,7 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
         confirmButton = {
             SheetButton(
                 text = "Save",
-                enabled = !busy && address.isNotBlank() && (token.isNotBlank() || tokenKept),
+                enabled = !busy && !needsWss && address.isNotBlank() && (token.isNotBlank() || tokenKept),
                 onClick = {
                     val problem = MaServer.save(address, token.ifBlank { null })
                     if (problem == null) onDismiss() else error = com.opentune.i18n.Tr.t(problem.message)

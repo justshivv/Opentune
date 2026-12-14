@@ -10,6 +10,7 @@ import com.opentune.cast.MusicAssistantTest.PretendServer
 import com.opentune.data.account.FakeSealer
 import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -185,6 +186,82 @@ class MaServerTest {
                 // A token typed for the test goes to the address tested.
                 assertTrue(runBlocking { MaServer.test("127.0.0.1:${stranger.port}", "good-token") }.isSuccess)
                 assertEquals(listOf("good-token"), stranger.tokens)
+            }
+        }
+    }
+
+    /** Plain ws:// is for the home network: a server anywhere else needs wss, and a bare name off it gets wss. */
+    @Test fun aServerOffTheHomeNetworkNeedsWss() {
+        assertEquals(Problem.NEEDS_WSS, MaServer.save("ws://ma.example.com:8095", "good-token"))
+        assertEquals(Problem.NEEDS_WSS, MaServer.save("http://203.0.113.5:8095", "good-token"))
+        assertFalse(MaServer.hasToken.value)
+        assertNull(MaServer.address.value)
+        assertEquals("wss://ma.example.com/ws", MaClient.wsUrl("ma.example.com"))
+        assertEquals("wss://ma.example.com:8443/ws", MaClient.wsUrl("ma.example.com:8443"))
+        assertNull(MaServer.save("ma.example.com", "good-token"))
+        assertEquals("good-token", MaServer.tokenFor("https://ma.example.com/"))
+        assertNull(MaServer.save("https://ma.example.com/mass", "good-token"))
+        // Tested, it isn't even opened.
+        val tested = runBlocking { MaServer.test("ws://203.0.113.5:8095", "good-token") }
+        assertEquals(Problem.NEEDS_WSS.message, tested.exceptionOrNull()?.message)
+        // Nor by a client made for one some other way.
+        val client = MaClient("ws://203.0.113.5:8095/ws", { "good-token" })
+        client.retain()
+        try {
+            val failure = runCatching { runBlocking { client.connect() } }.exceptionOrNull()
+            assertTrue("$failure", failure is MaException)
+            assertEquals(Problem.NEEDS_WSS.message, client.problem.value)
+        } finally {
+            client.closeNow()
+        }
+        // On the home network, ws:// stays as it was.
+        assertEquals("ws://homeassistant.local:8095/ws", MaClient.wsUrl("homeassistant.local"))
+        assertEquals("ws://192.168.1.5:8095/ws", MaClient.wsUrl("192.168.1.5"))
+        assertNull(MaServer.save("homeassistant.local:8095", "good-token"))
+    }
+
+    /** What counts as the home network, read from the address alone. */
+    @Test fun homeNetworkAddresses() {
+        listOf(
+            "192.168.1.5", "10.0.0.2", "172.16.0.1", "172.31.255.255", "127.0.0.1", "169.254.10.1", "localhost",
+            "homeassistant", "homeassistant.local", "ma.home.arpa", "nas.internal", "server.lan", "[fe80::1]", "[fd12:3456::1]", "[::1]",
+        ).forEach { assertTrue(it, MaClient.onHomeNetwork(it)) }
+        listOf(
+            "8.8.8.8", "203.0.113.5", "172.32.0.1", "192.169.1.1", "11.0.0.1", "ma.example.com", "local.example.com",
+            "999.168.1.5", "[2001:db8::1]", "",
+        ).forEach { assertFalse(it, MaClient.onHomeNetwork(it)) }
+    }
+
+    /** A redirect on the WebSocket upgrade isn't followed: the token doesn't go where it points. */
+    @Test fun aRedirectDoesntTakeTheToken() {
+        PretendServer("good-token").use { target ->
+            val redirector = java.net.ServerSocket(0)
+            val asked = AtomicInteger()
+            kotlin.concurrent.thread(isDaemon = true) {
+                while (!redirector.isClosed) {
+                    val s = runCatching { redirector.accept() }.getOrNull() ?: break
+                    asked.incrementAndGet()
+                    runCatching {
+                        val input = s.getInputStream().bufferedReader()
+                        while (input.readLine().orEmpty().isNotEmpty()) Unit
+                        s.getOutputStream().write("HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:${target.port}/ws\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                        s.getOutputStream().flush()
+                    }
+                    runCatching { s.close() }
+                }
+            }
+            redirector.use {
+                val client = MaClient("ws://127.0.0.1:${redirector.localPort}/ws", { "good-token" }, MaClient.localClient)
+                client.retain()
+                try {
+                    assertTrue(runCatching { runBlocking { client.connect() } }.isFailure)
+                } finally {
+                    client.closeNow()
+                }
+                // Asked, maybe again on retrying, and never sent on.
+                assertTrue(asked.get() >= 1)
+                assertEquals(0, target.connections.get())
+                assertEquals(emptyList<String>(), target.tokens)
             }
         }
     }

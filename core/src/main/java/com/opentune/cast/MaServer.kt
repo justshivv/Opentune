@@ -35,6 +35,7 @@ object MaServer {
     enum class Problem(val message: String) {
         NOT_AN_ADDRESS("That address can't be read"),
         NEEDS_TOKEN("Enter the access token for this server"),
+        NEEDS_WSS("A server outside your home network needs a wss:// or https:// address"),
     }
 
     /** The token, and the server it's for (as [MaClient.wsUrl] writes it); held together, so one is never used with another's. */
@@ -97,11 +98,12 @@ object MaServer {
     /**
      * Keeps [address] and [newToken], or the saved token when [newToken] is empty and [address]
      * is still its server. Null once saved; otherwise why not, with nothing changed: an address
-     * that can't be one, or another server with no token typed for it. A token is never kept
-     * without the server it was typed for.
+     * that can't be one, one off the home network without wss, or another server with no token
+     * typed for it. A token is never kept without the server it was typed for.
      */
     fun save(address: String, newToken: String?): Problem? {
         val server = MaClient.wsUrlOrNull(address) ?: return Problem.NOT_AN_ADDRESS
+        if (!MaClient.secureEnough(server)) return Problem.NEEDS_WSS
         val typed = newToken?.trim()?.ifBlank { null }
         val t = typed ?: key?.takeIf { it.server == server }?.token ?: return Problem.NEEDS_TOKEN
         val sealed = if (typed != null) sealer?.let { s -> runCatching { s.seal(typed) }.onFailure { Log.w(TAG, "couldn't seal the Music Assistant token") }.getOrNull() } else null
@@ -138,6 +140,7 @@ object MaServer {
     suspend fun test(address: String, testToken: String?): Result<Report> = withContext(Dispatchers.IO) {
         fun failure(p: Problem) = Result.failure<Report>(MaException(0, com.opentune.i18n.Tr.t(p.message)))
         val url = MaClient.wsUrlOrNull(address) ?: return@withContext failure(Problem.NOT_AN_ADDRESS)
+        if (!MaClient.secureEnough(url)) return@withContext failure(Problem.NEEDS_WSS)
         val token = testToken?.trim()?.ifBlank { null } ?: key?.takeIf { it.server == url }?.token ?: return@withContext failure(Problem.NEEDS_TOKEN)
         val client = MaClient(url, { token })
         client.retain()
