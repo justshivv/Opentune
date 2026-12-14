@@ -143,10 +143,16 @@ class RelayPool(
     private val recent = object : LinkedHashMap<String, String>(32, .75f, false) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 32
     }
-    /** When each of the events sent lately went out, by id (under [recent]'s lock). */
-    private val sentAt = object : LinkedHashMap<String, Long>(32, .75f, false) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 32
+    /**
+     * The events sent lately that should come back (on a tag this pool listens on), by id: each relay
+     * sent to, and when (under [recent]'s lock). One that doesn't pass it back in [ECHO_WAIT_MS] counts
+     * as slow: a relay that takes events and stops passing them on must not look quick.
+     */
+    private val awaiting = object : LinkedHashMap<String, MutableMap<String, Long>>(32, .75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableMap<String, Long>>?) = size > 64
     }
+    /** The tags this pool's subscription listens on: an event on one of them comes back. */
+    private val heardTags: Set<String> = filters.flatMap { f -> (f["#t"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty() }.toSet()
     /** A key of this pool's own, to log in with where a relay asks. */
     private val authKey by lazy { Schnorr.newPrivateKey() }
     @Volatile private var closed = false
@@ -214,7 +220,7 @@ class RelayPool(
             "EVENT" -> {
                 val event = (msg.getOrNull(2) as? JsonObject)?.let(NostrEvent::parse) ?: return
                 // One of this pool's own, back from the relay: how long the relay took to pass it on.
-                synchronized(recent) { sentAt[event.id] }?.let { RelayHealth.passedOn(url, System.currentTimeMillis() - it) }
+                synchronized(recent) { awaiting[event.id]?.remove(url) }?.let { RelayHealth.passedOn(url, System.currentTimeMillis() - it) }
                 val fresh = synchronized(seen) { seen.put(event.id, Unit) == null }
                 if (fresh) _events.tryEmit(event)
             }
@@ -302,9 +308,26 @@ class RelayPool(
         if (targets.isEmpty()) return publish(event)
         synchronized(seen) { seen[event.id] = Unit } // our own copy coming back isn't news
         val frame = buildJsonArray { add(JsonPrimitive("EVENT")); add(event.toJson()) }.toString()
-        synchronized(recent) { recent[event.id] = frame; sentAt[event.id] = now }
+        synchronized(recent) { recent[event.id] = frame }
+        await(event, chosen, now)
         targets.forEach { it.send(frame) }
         return true
+    }
+
+    /** Notes that [event], sent to [to] at [now], should come back from each, and counts the ones overdue. */
+    private fun await(event: NostrEvent, to: Collection<String>, now: Long) {
+        val overdue = ArrayList<String>()
+        synchronized(recent) {
+            val it = awaiting.values.iterator()
+            while (it.hasNext()) {
+                val sent = it.next()
+                sent.entries.removeAll { (url, at) -> (now - at > ECHO_WAIT_MS).also { late -> if (late) overdue += url } }
+                if (sent.isEmpty()) it.remove()
+            }
+            val comesBack = event.tags.any { t -> t.size >= 2 && t[0] == "t" && t[1] in heardTags }
+            if (comesBack && to.isNotEmpty()) awaiting[event.id] = to.associateWithTo(HashMap()) { now }
+        }
+        overdue.forEach(RelayHealth::missed)
     }
 
     /** Sends [event] to every connected relay that takes it; false if none is connected. */
@@ -312,10 +335,10 @@ class RelayPool(
         synchronized(seen) { seen[event.id] = Unit } // our own copy coming back isn't news
         val frame = buildJsonArray { add(JsonPrimitive("EVENT")); add(event.toJson()) }.toString()
         val now = System.currentTimeMillis()
-        synchronized(recent) { recent[event.id] = frame; sentAt[event.id] = now }
-        val targets = synchronized(open) { open.toList() }
-            .filter { RelayHealth.mayPublish(it, now) }
-            .mapNotNull { synchronized(sockets) { sockets[it] } }
+        synchronized(recent) { recent[event.id] = frame }
+        val chosen = synchronized(open) { open.toList() }.filter { RelayHealth.mayPublish(it, now) }
+        val targets = chosen.mapNotNull { synchronized(sockets) { sockets[it] } }
+        await(event, chosen, now)
         targets.forEach { it.send(frame) }
         return targets.isNotEmpty()
     }
@@ -356,6 +379,8 @@ class RelayPool(
         private const val DOWN_MS = 15 * 60_000L
         /** How long after a relay closes the subscription it is asked again. */
         private const val RESUBSCRIBE_MS = 30_000L
+        /** How long a relay has to pass one of this device's events back before it counts as missed. */
+        private const val ECHO_WAIT_MS = 8_000L
     }
 }
 
@@ -427,8 +452,13 @@ object RelayHealth {
     private val marks = HashMap<String, Mark>()
     /** When each relay last turned something away: one that did lately is picked after the others. */
     private val lastRefused = HashMap<String, Long>()
-    /** How long each relay takes to pass an event on, as measured here (smoothed), in ms. */
+    /** How long each relay takes to pass an event on, as measured here (smoothed), in ms, and when last measured. */
     private val delay = HashMap<String, Double>()
+    private val measuredAt = HashMap<String, Long>()
+    /** A measurement this old says nothing any more: the relay counts as not yet measured. */
+    private const val STALE_MS = 10 * 60_000L
+    /** What an event a relay never passed back counts as: very slow. */
+    const val MISSED_MS = 10_000L
     const val MAX_MS = 6 * 3_600_000L
     private const val TROUBLE_MS = 3_600_000L
     /** Up to this, a relay counts as quick: differences below it (where in the world a device is) change nothing. */
@@ -437,10 +467,16 @@ object RelayHealth {
     private const val SLOW_MS = 5_000.0
 
     /** [url] passed one of this device's events back after [ms]. */
-    @Synchronized fun passedOn(url: String, ms: Long) {
+    @Synchronized fun passedOn(url: String, ms: Long, now: Long = System.currentTimeMillis()) {
         val m = ms.coerceIn(0, 60_000).toDouble()
-        delay[url] = delay[url]?.let { it * 0.7 + m * 0.3 } ?: m
+        // An old measurement weighs less the older it is: a relay that changed is seen for what it is now.
+        val before = delay[url]?.takeIf { now - (measuredAt[url] ?: 0) < STALE_MS }
+        delay[url] = before?.let { it * 0.7 + m * 0.3 } ?: m
+        measuredAt[url] = now
     }
+
+    /** [url] didn't pass one of this device's events back in time: counted as very slow. */
+    fun missed(url: String) = passedOn(url, MISSED_MS)
 
     /**
      * [urls] best first, as met here: those that refused something in the last hour last, then
@@ -451,7 +487,7 @@ object RelayHealth {
     @Synchronized fun ranked(urls: List<String>, now: Long = System.currentTimeMillis()): List<String> =
         urls.withIndex().sortedWith(compareBy(
             { (_, u) -> lastRefused[u]?.let { now - it < TROUBLE_MS } == true },
-            { (_, u) -> delay[u]?.let { if (it <= QUICK_MS) 0 else if (it <= SLOW_MS) 1 else 2 } ?: 0 },
+            { (_, u) -> delay[u]?.takeIf { now - (measuredAt[u] ?: 0) < STALE_MS }?.let { if (it <= QUICK_MS) 0 else if (it <= SLOW_MS) 1 else 2 } ?: 0 },
             { it.index },
         )).map { it.value }
 
@@ -481,5 +517,5 @@ object RelayHealth {
     }
 
     /** For tests. */
-    @Synchronized fun reset() { marks.clear(); lastRefused.clear(); delay.clear() }
+    @Synchronized fun reset() { marks.clear(); lastRefused.clear(); delay.clear(); measuredAt.clear() }
 }

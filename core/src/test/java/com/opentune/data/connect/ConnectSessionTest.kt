@@ -252,8 +252,16 @@ class ConnectSessionTest {
         // Only states without the queue go to a few relays: one with it goes everywhere, in case a
         // relay picked stopped passing things on.
         val states = hub.routes.filter { it.first == "a" && it.second is ConnectMsg.State }
-        assertTrue(states.all { (it.second as ConnectMsg.State).kept == (it.third != null) })
+        assertTrue(states.filter { it.third != null }.all { (it.second as ConnectMsg.State).kept })
         assertTrue(states.any { it.third == null })
+        // A pause is a change: everywhere, as a paused device says nothing after it.
+        val paused = hub.routes.size
+        onLoop { a.player.playing = false; a.session.localChanged() }
+        eventually("the pause went out") { hub.routes.drop(paused).any { it.first == "a" && (it.second as? ConnectMsg.State)?.playing == false } }
+        val pause = hub.routes.drop(paused).first { it.first == "a" && (it.second as? ConnectMsg.State)?.playing == false }
+        assertTrue("kept, but a change", (pause.second as ConnectMsg.State).kept)
+        assertEquals(null, pause.third)
+        onLoop { a.player.playing = true; a.session.localChanged() }
         // Commands and presence still go everywhere.
         assertTrue(hub.routes.filter { it.second is ConnectMsg.Presence }.all { it.third == null })
         eventually("b follows a") { b.view.value.controlling?.state?.track == track('x') }

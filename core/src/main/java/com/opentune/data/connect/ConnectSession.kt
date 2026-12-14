@@ -910,7 +910,7 @@ internal class ConnectSession(
             // On mobile data, less often: the others count the place on by themselves, and a change
             // (a pause, a skip, a seek) still goes out at once.
             val since = now - lastStateSent
-            if (since >= timings.stateMs && (since >= timings.meteredStateMs || !metered())) sayState()
+            if (since >= timings.stateMs && (since >= timings.meteredStateMs || !metered())) sayState(periodic = true)
         }
         // A relay lost here: the others hear of it now, not at the next presence, so that what they
         // send this device stops going where it no longer hears. So too while it hears on fewer
@@ -936,7 +936,8 @@ internal class ConnectSession(
         send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, lite = true, hears = hearsSaid.ifEmpty { null }))
     }
 
-    private fun sayState(force: Boolean = false) {
+    /** [periodic]: only the place in the song, said again every few seconds; anything else is a change. */
+    private fun sayState(force: Boolean = false, periodic: Boolean = false) {
         val s = player.snapshot() ?: return
         mine = s
         if (s.track == null && !s.private && !force) return
@@ -949,10 +950,11 @@ internal class ConnectSession(
         val kept = !force && queue == queueSent && now - queueSentAt < timings.queueMs &&
             devices.isNotEmpty() && devices.keys.all { it in lite }
         if (!kept) { queueSent = queue; queueSentAt = now }
-        // Only the states that leave the queue out go to a few relays. One with the queue (when it
-        // changes, a device comes, and every [Timings.queueMs]) goes to all of them, in case a relay
-        // picked stopped passing things on without closing: no device is left behind longer than that.
-        val relays = if (kept) route(transport.reachable(), devices.keys.map { hearsOf[it] }) else null
+        // Only the states said every few seconds, leaving the queue out, go to a few relays. A change (a
+        // pause, a skip, a seek: a paused device says nothing after it) and one with the queue (when it
+        // changes, a device comes, and every [Timings.queueMs]) go to all of them, so neither is lost
+        // with the few, and a relay picked that stopped passing things on leaves nobody behind long.
+        val relays = if (kept && periodic) route(transport.reachable(), devices.keys.map { hearsOf[it] }) else null
         send(State(myId, ++seq, now, track = s.track, private = s.private, playing = s.playing, pos = s.pos, queue = if (kept) emptyList() else queue, volume = s.volume, shuffle = s.shuffle, smart = s.smart, canSmart = s.canSmart, repeat = s.repeat, autoplay = s.autoplay, since = mineAt.takeIf { it > 0 }, quality = s.quality, wants = meant(s), kept = kept, qid = if (kept) ConnectMsg.queueId(queue) else null), relays = relays)
     }
 
@@ -1023,8 +1025,6 @@ internal class ConnectSession(
         const val FORWARD_MS = 60_000L
         /** How many relays each device should hear a state on, where there are that many. */
         const val ROUTE_COPIES = 2
-        /** A presence goes out this soon after the last when the relays this device hears on changed. */
-
         /**
          * The relays a state goes to: as few as give every device [copies] it hears on and this one can
          * reach (all such, where there are fewer). [reach] is this device's, best for it first; [hears]

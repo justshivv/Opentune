@@ -27,6 +27,21 @@ class RelayHealthTest {
         assertEquals(Refusal.Other, Refusal.of("error: could not connect to the database"))
     }
 
+    @Test fun aRelayThatStopsPassingEventsOnIsSlowAndOldMeasurementsFade() {
+        val urls = listOf("wss://a", "wss://b", "wss://c")
+        val t = 1_000_000L
+        RelayHealth.passedOn("wss://a", 200, t)
+        RelayHealth.passedOn("wss://b", 200, t)
+        // a takes events and stops passing them on: each missed echo counts as very slow.
+        repeat(3) { RelayHealth.passedOn("wss://a", RelayHealth.MISSED_MS, t + 1_000) }
+        assertEquals(listOf("wss://b", "wss://c", "wss://a"), RelayHealth.ranked(urls, t + 2_000))
+        // Ten minutes on, that says nothing: a is as good as unmeasured again, and so is b.
+        assertEquals(urls, RelayHealth.ranked(urls, t + 11 * 60_000L))
+        // A fresh measurement then starts over instead of averaging in the old one.
+        RelayHealth.passedOn("wss://a", 300, t + 12 * 60_000L)
+        assertEquals(urls, RelayHealth.ranked(urls, t + 12 * 60_000L))
+    }
+
     @Test fun aWaitAskedForIsRead() {
         assertEquals(30_000L, Refusal.retryAfter("rate-limited: try again in 30 seconds"))
         assertEquals(5 * 60_000L, Refusal.retryAfter("slow down, retry after 5 min"))

@@ -820,7 +820,16 @@ describe('where a state goes, as ConnectSession.route', () => {
     await eventually('routed states', () => sent.filter((s) => s.from === 'a' && s.m.type === 'state' && s.to).length >= 2);
     const states = sent.filter((s) => s.from === 'a' && s.m.type === 'state');
     expect(states.filter((s) => s.to).at(-1)!.to).toEqual([r[3], r[4]]);
-    for (const s of states) expect(!!(s.m as { kept?: boolean }).kept).toBe(s.to !== null);
+    for (const s of states.filter((x) => x.to)) expect(!!(s.m as { kept?: boolean }).kept).toBe(true);
+    // A pause is a change: everywhere, as a paused device says nothing after it.
+    const before = sent.length;
+    pa.s.playing = false;
+    a.localChanged();
+    await eventually('the pause went out', () => sent.slice(before).some((s) => s.from === 'a' && s.m.type === 'state' && !s.m.playing));
+    const pause = sent.slice(before).find((s) => s.from === 'a' && s.m.type === 'state' && !s.m.playing)!;
+    expect(pause.to).toBeNull();
+    pa.s.playing = true;
+    a.localChanged();
     const presences = () => sent.filter((s) => s.from === 'b' && s.m.type === 'presence').length;
     await wait(300);
     const n = presences();

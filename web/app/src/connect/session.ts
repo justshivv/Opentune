@@ -934,7 +934,7 @@ export class ConnectSession {
     if (this.mine?.playing && this.devices.size > 0) {
       // On mobile data, less often: the others count the place on by themselves, and a change still goes out at once.
       const since = now - this.lastStateSent;
-      if (since >= this.timings.stateMs && (since >= (this.timings.meteredStateMs ?? METERED_STATE_MS) || !this.metered())) this.sayState();
+      if (since >= this.timings.stateMs && (since >= (this.timings.meteredStateMs ?? METERED_STATE_MS) || !this.metered())) this.sayState(false, true);
     }
     // A relay lost here: the others hear of it now, so that what they send stops going where this browser no
     // longer hears. So too while it hears on fewer than two and finds another. A relay only found waits for the
@@ -962,7 +962,8 @@ export class ConnectSession {
     this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, lite: true, ...(hears.length ? { hears } : {}) });
   }
 
-  private sayState(force = false): void {
+  /** [periodic]: only the place in the song, said again every few seconds; anything else is a change. */
+  private sayState(force = false, periodic = false): void {
     const s = this.player.snapshot();
     if (!s) return;
     this.mine = s;
@@ -991,10 +992,11 @@ export class ConnectSession {
       ...(this.mineAt > 0 ? { since: this.mineAt } : {}),
       ...(s.quality ? { quality: s.quality } : {}),
       wants: wants(s),
-    // Only the states that leave the queue out go to a few relays. One with the queue (when it changes, a device
-    // comes, and every queueMs) goes to all of them, in case a relay picked stopped passing things on without
-    // closing: no device is left behind longer than that.
-    }, this.group, kept ? route(this.pool?.reachable?.() ?? [], [...this.devices.keys()].map((id) => this.hearsOf.get(id))) : null);
+    // Only the states said every few seconds, leaving the queue out, go to a few relays. A change (a pause, a
+    // skip, a seek: a paused device says nothing after it) and one with the queue (when it changes, a device
+    // comes, and every queueMs) go to all of them, so neither is lost with the few, and a relay picked that
+    // stopped passing things on leaves nobody behind long.
+    }, this.group, kept && periodic ? route(this.pool?.reachable?.() ?? [], [...this.devices.keys()].map((id) => this.hearsOf.get(id))) : null);
   }
 
   /** A device heard in a former group: told, at most once a minute, to come over to this one. */
