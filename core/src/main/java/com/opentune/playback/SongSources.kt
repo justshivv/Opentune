@@ -31,7 +31,7 @@ import kotlinx.coroutines.runBlocking
  * as the main player does and share its cache.
  */
 @OptIn(UnstableApi::class)
-internal class SongSources(context: Context) {
+class SongSources(context: Context) {
     // The same OkHttp client Innertube and the stream resolver use — a
     // stream URL is bound to the connection context of the request that
     // minted it, so a separate HTTP stack here risks a 403 on playback.

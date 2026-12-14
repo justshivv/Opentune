@@ -1,6 +1,8 @@
 package com.opentune.cast
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -84,11 +87,18 @@ object Cast {
     private var scanJob: Job? = null
     private var connectJob: Job? = null
 
-    /** Looks for devices for a while, adding them to [devices] as they answer. */
+    /**
+     * Looks for devices for a while, adding them to [devices] as they answer. [devices] starts
+     * empty each time: a device an earlier search found may be on another network now, and
+     * something else at its address.
+     */
     fun scan(context: Context) {
-        if (scanJob?.isActive == true) return
         val app = context.applicationContext
+        watchNetwork(app)
+        if (scanJob?.isActive == true) return
+        newScan()
         scanJob = scope.launch {
+            val me = coroutineContext.job
             _scanning.value = true
             try {
                 val chromecasts = launch { findChromecasts(app) }
@@ -99,9 +109,48 @@ object Cast {
                 renderers.cancel()
                 assistant.cancel()
             } finally {
-                _scanning.value = false
+                // A search cancelled for one on a new network doesn't end that one.
+                if (scanJob === me) _scanning.value = false
             }
         }
+    }
+
+    /** What earlier searches found is forgotten: only what the one starting now finds is listed. */
+    internal fun newScan() {
+        _devices.value = emptyList()
+    }
+
+    private var appContext: Context? = null
+    /** The handle of the network the devices in [devices] were found on. */
+    private var network: Long? = null
+
+    /** Starts a new search whenever the phone moves to another network (once set up, for good). */
+    private fun watchNetwork(app: Context) {
+        if (appContext != null) return
+        appContext = app
+        val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val handle = network.networkHandle
+                    scope.launch { onNetwork(handle) }
+                }
+            })
+        }.onFailure { Log.w(TAG, "couldn't watch the network: ${it.message}") }
+    }
+
+    /**
+     * The phone is on the network [handle] now. On another than before, what was found is
+     * forgotten, and a search running is started again here.
+     */
+    internal fun onNetwork(handle: Long) {
+        val before = network
+        network = handle
+        if (before == null || before == handle) return
+        val searching = scanJob?.isActive == true
+        scanJob?.cancel()
+        newScan()
+        if (searching) appContext?.let(::scan)
     }
 
     fun connect(context: Context, target: CastTarget) {
@@ -116,7 +165,7 @@ object Cast {
                         CastTarget.Kind.CHROMECAST -> Chromecast(target.name, target.host, target.port).also { it.connect() }
                         CastTarget.Kind.DLNA -> target.dlna!!.let { Dlna(it.name, it.transportUrl, it.renderingUrl) }
                         CastTarget.Kind.MUSIC_ASSISTANT -> target.ma!!.let { ref ->
-                            // A speaker of a server set before (changed in Settings since the list was made): there's no token for it.
+                            // A recent speaker, say, of a server set before: there's no token for it.
                             if (!MaServer.allows(target)) throw MaException(20, "${ref.server} isn't the Music Assistant server set")
                             val client = MaClient.forServer(ref.server)
                             client.retain()
@@ -138,6 +187,7 @@ object Cast {
             }
             if (_session.value?.target == target) {
                 _session.value = Session(target, receiver)
+                RecentCasts.remember(target)
             } else {
                 receiver.close()
             }
@@ -295,7 +345,7 @@ object Cast {
      * Adds a device found. A speaker Music Assistant has taken in is listed once, as its
      * Music Assistant player, so Home Assistant sees what plays on it.
      */
-    private fun add(target: CastTarget) {
+    internal fun add(target: CastTarget) {
         _devices.update { list ->
             val ma = target.kind == CastTarget.Kind.MUSIC_ASSISTANT
             if (!ma && list.any { it.kind == CastTarget.Kind.MUSIC_ASSISTANT && MaPlayers.sameName(it.name, target.name) }) return@update list
