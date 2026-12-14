@@ -1369,6 +1369,7 @@ private fun settingsSections(
                 Entry("Spatial audio", "stereo widen immersive") {
                     ToggleRow("Spatial audio", pb.spatialAudio, { v -> AppSettings.updatePlayback { it.copy(spatialAudio = v) } }, summary = "Widens stereo tracks for a more open sound", icon = ImageVector.vectorResource(AppIcons.SurroundSound), beta = true)
                     ToggleRow("System spatial audio", pb.systemSpatialAudio, { v -> AppSettings.updatePlayback { it.copy(systemSpatialAudio = v) } }, summary = "Lets the phone spatialize songs on outputs that support it; applies from the next song", icon = ImageVector.vectorResource(AppIcons.SurroundSound))
+                    ToggleRow("DSD over PCM (DoP)", pb.dsdOverPcm, { v -> AppSettings.updatePlayback { it.copy(dsdOverPcm = v) } }, summary = "Only if your DAC explicitly supports DoP. An incompatible device may play noise; leave off for ordinary USB headsets", icon = ImageVector.vectorResource(AppIcons.Usb))
                 },
                 Entry("Equalizer", "eq bands tone balance bass treble") {
                     NavRow("Equalizer", onOpenEqualizer, summary = "Fifteen bands, tone and balance", icon = ImageVector.vectorResource(AppIcons.Equalizer))

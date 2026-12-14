@@ -465,6 +465,11 @@ data class PlaybackSettings(
     val spatialAudio: Boolean = false,
     /** Let the system's own spatial audio process songs where it can. */
     val systemSpatialAudio: Boolean = false,
+    /**
+     * DSD over PCM to a USB DAC. Off unless the DAC explicitly supports
+     * DoP: an incompatible device plays it as noise.
+     */
+    val dsdOverPcm: Boolean = false,
     /** The "Clarity" tone curve in the app's DSP. */
     val clarity: Boolean = false,
     /**
