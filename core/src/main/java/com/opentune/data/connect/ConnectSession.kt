@@ -249,6 +249,11 @@ internal class ConnectSession(
     private val hearsOf = HashMap<String, List<String>>()
     /** The inbox each device said it listens under too (see [tagsFor]). */
     private val inboxes = HashMap<String, String>()
+    /**
+     * Devices dropped after a silence, by id: their inbox and when. The states still go there a
+     * while, as they went on following the group's tag before inboxes, until they say they're here.
+     */
+    private val droppedInboxes = HashMap<String, Pair<String, Long>>()
     /** Where [id] last said it hears (tests). */
     internal fun heardOn(id: String): List<String>? = hearsOf[id]
     /** The relays this device last said it hears on. */
@@ -665,10 +670,15 @@ internal class ConnectSession(
                 val hears = msg.hears?.distinct()
                 if (hears.isNullOrEmpty()) hearsOf -= msg.from else hearsOf[msg.from] = hears
                 val box = msg.inbox?.takeIf { it.matches(INBOX) }
+                // A new inbox is a new session there (a restart, perhaps without a goodbye): it knows
+                // nothing of this device, and what went to the old inbox is lost.
+                val restarted = known != null && box != null && inboxes[msg.from].let { it != null && it != box }
                 if (box != null) inboxes[msg.from] = box else inboxes -= msg.from
+                droppedInboxes -= msg.from
+                if (restarted) reported -= msg.from
                 setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now))
                 // A device just arrived: tell it about this one straight away, and learn its clock.
-                if (known == null) { sayPresence(); sayState(force = true); ping(msg.from, now) }
+                if (known == null || restarted) { sayPresence(); sayState(force = true); ping(msg.from, now) }
             }
             is State -> onState(msg, known, now)
             is Leave -> {
@@ -910,7 +920,10 @@ internal class ConnectSession(
         // and dropping the device playing made a watch's buttons play the watch's own song.
         val gone = if (view.value.relays == 0) emptyList() else devices.values.filter { now - it.lastSeen > timings.goneMs }.map { it.id }
         if (gone.isNotEmpty()) {
-            gone.forEach { devices.remove(it); lite.remove(it); hearsOf.remove(it); inboxes.remove(it); reported.remove(it); offsets.remove(it); pinged.remove(it) }
+            gone.forEach { id ->
+                inboxes[id]?.let { droppedInboxes[id] = it to now }
+                devices.remove(id); lite.remove(id); hearsOf.remove(id); inboxes.remove(id); reported.remove(id); offsets.remove(id); pinged.remove(id)
+            }
             refresh()
         }
         if (now - lastPresenceSent >= timings.presenceMs) sayPresence()
@@ -989,7 +1002,13 @@ internal class ConnectSession(
             is State -> devices.keys.toList()
             else -> emptyList()
         }
-        return if (to.isNotEmpty() && to.all { it in inboxes }) to.map { inboxes.getValue(it) } else listOf(group.tag)
+        if (to.isEmpty() || !to.all { it in inboxes }) return listOf(group.tag)
+        val boxes = to.map { inboxes.getValue(it) }
+        if (m !is State) return boxes
+        // A device dropped after a silence still gets the states a while, until it's heard again.
+        val now = clock()
+        droppedInboxes.values.removeAll { (_, at) -> now - at > DROPPED_KEEP_MS }
+        return (boxes + droppedInboxes.values.map { it.first }).distinct()
     }
 
     /** A device heard in a former group: told, at most once a minute, to come over to this one. */
@@ -1114,6 +1133,8 @@ internal class ConnectSession(
         private const val PLACE_MS = 3_000L
         /** How far off a pressed place a report can be and still be after it. */
         private const val PLACE_SLACK_MS = 2_000L
+        /** How long a device dropped after a silence still gets the states in its inbox. */
+        private const val DROPPED_KEEP_MS = 120_000L
         /** How often a device may be asked for its queue whole. */
         private const val ASK_FULL_MS = 5_000L
         /** A message's trip is never counted longer than this: one held up longer is late, not news. */

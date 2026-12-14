@@ -143,6 +143,10 @@ class RelayPool(
     private val recent = object : LinkedHashMap<String, String>(32, .75f, false) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 32
     }
+    /** The events sent lately, by id: each relay sent to, and when, until it answers OK (under [recent]'s lock). */
+    private val answering = object : LinkedHashMap<String, MutableMap<String, Long>>(32, .75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableMap<String, Long>>?) = size > 64
+    }
     /**
      * The events sent lately that should come back (on a tag this pool listens on), by id: each relay
      * sent to, and when (under [recent]'s lock). One that doesn't pass it back in [ECHO_WAIT_MS] counts
@@ -220,7 +224,8 @@ class RelayPool(
             "EVENT" -> {
                 val event = (msg.getOrNull(2) as? JsonObject)?.let(NostrEvent::parse) ?: return
                 // One of this pool's own, back from the relay: how long the relay took to pass it on.
-                synchronized(recent) { awaiting[event.id]?.remove(url) }?.let { RelayHealth.passedOn(url, System.currentTimeMillis() - it) }
+                // One of this pool's own, back: the relay passes events on (its speed is its OK's).
+                synchronized(recent) { awaiting[event.id]?.remove(url) }
                 val fresh = synchronized(seen) { seen.put(event.id, Unit) == null }
                 if (fresh) _events.tryEmit(event)
             }
@@ -228,7 +233,12 @@ class RelayPool(
                 val id = (msg.getOrNull(1) as? JsonPrimitive)?.contentOrNull.orEmpty()
                 val reason = (msg.getOrNull(3) as? JsonPrimitive)?.contentOrNull.orEmpty()
                 when ((msg.getOrNull(2) as? JsonPrimitive)?.content) {
-                    "true" -> RelayHealth.accepted(url)
+                    "true" -> {
+                        RelayHealth.accepted(url)
+                        // How long the relay took to take it: its speed, measured on every event sent, as
+                        // most no longer come back here (they go to the other devices' inboxes).
+                        synchronized(recent) { answering[id]?.remove(url) }?.let { RelayHealth.passedOn(url, System.currentTimeMillis() - it) }
+                    }
                     "false" -> refused(url, reason, resend = synchronized(recent) { recent[id] })
                 }
             }
@@ -324,6 +334,7 @@ class RelayPool(
                 sent.entries.removeAll { (url, at) -> (now - at > ECHO_WAIT_MS).also { late -> if (late) overdue += url } }
                 if (sent.isEmpty()) it.remove()
             }
+            if (to.isNotEmpty()) answering[event.id] = to.associateWithTo(HashMap()) { now }
             val comesBack = event.tags.any { t -> t.size >= 2 && t[0] == "t" && t[1] in heardTags }
             if (comesBack && to.isNotEmpty()) awaiting[event.id] = to.associateWithTo(HashMap()) { now }
         }

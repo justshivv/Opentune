@@ -283,6 +283,34 @@ class ConnectSessionTest {
         eventually("a state to every relay") { hub.routes.drop(before).any { it.first == "a" && it.second is ConnectMsg.State && it.third == null } }
     }
 
+    @Test fun aNewInboxIsANewDeviceSoAPausedOneIsHeardAfterARestartWithoutAGoodbye() {
+        val a = Dev("a", "Phone").start()
+        val b = Dev("b", "Chrome").start()
+        eventually("connected") { a.others() == setOf("b") && b.others() == setOf("a") }
+        onLoop { a.player.track = track('x'); a.player.queue = listOf(track('y'), track('z')); a.player.playing = false; a.session.localChanged() }
+        eventually("b sees a") { b.view.value.devices.firstOrNull()?.state?.queue?.size == 2 }
+        // b's process dies: no goodbye. a is paused, so it says nothing more on its own.
+        hub.rule = { m -> if (m is ConnectMsg.Leave && m.from == "b") emptyList() else listOf(0L) }
+        onLoop { b.session.stop() }
+        val again = Dev("b", "Chrome").start()
+        eventually("the new b is told about a at once", ms = 1_000) {
+            again.view.value.devices.firstOrNull()?.state?.let { it.track == track('x') && it.queue == listOf(track('y'), track('z')) } == true
+        }
+    }
+
+    @Test fun aDeviceDroppedAfterASilenceStillGetsTheStatesAWhile() {
+        val a = Dev("a", "Phone").start()
+        val b = Dev("b", "Chrome").start()
+        val c = Dev("c", "TV").start()
+        eventually("connected") { a.others() == setOf("b", "c") }
+        onLoop { a.player.track = track('x'); a.player.playing = true; a.session.localChanged() }
+        // c's network goes quiet: a hears nothing from it and drops it.
+        hub.rule = { m -> if (m.from == "c") emptyList() else listOf(0L) }
+        eventually("a drops c") { a.others() == setOf("b") }
+        val before = hub.filedAs.size
+        eventually("a state still to c's inbox") { hub.filedAs.toList().drop(before).any { it.first == "a" && it.second is ConnectMsg.State && c.inbox in it.third } }
+    }
+
     @Test fun aStateGoesToTheOthersInboxesSoItDoesNotComeBack() {
         val a = Dev("a", "Phone").start()
         val b = Dev("b", "Chrome").start()

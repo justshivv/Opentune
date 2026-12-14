@@ -174,6 +174,8 @@ export class RelayPool {
    * and stops passing them on must not look quick.
    */
   private awaiting = new Map<string, Map<string, number>>();
+  /** The events sent lately, by id: each relay sent to, and when, until it answers OK. */
+  private answering = new Map<string, Map<string, number>>();
   private authKey: Uint8Array | null = null;
 
   constructor(
@@ -239,7 +241,16 @@ export class RelayPool {
       return;
     }
     if (Array.isArray(msg) && msg[0] === 'OK') {
-      if (msg[2] === true) accepted(url);
+      if (msg[2] === true) {
+        accepted(url);
+        // How long the relay took to take it: its speed, measured on every event sent, as most no longer
+        // come back here (they go to the other devices' inboxes).
+        const at = this.answering.get(String(msg[1]))?.get(url);
+        if (at !== undefined) {
+          this.answering.get(String(msg[1]))!.delete(url);
+          passedOn(url, Date.now() - at);
+        }
+      }
       else if (msg[2] === false) void this.refused(url, typeof msg[3] === 'string' ? msg[3] : '', this.recent.get(String(msg[1])) ?? null);
       return;
     }
@@ -261,12 +272,8 @@ export class RelayPool {
     if (!Array.isArray(msg) || msg[0] !== 'EVENT') return;
     const event = eventOf(msg[2]);
     if (!event) return;
-    // One of this pool's own, back from the relay: how long the relay took to pass it on.
-    const sent = this.awaiting.get(event.id)?.get(url);
-    if (sent !== undefined) {
-      this.awaiting.get(event.id)!.delete(url);
-      passedOn(url, Date.now() - sent);
-    }
+    // One of this pool's own, back from the relay: it passes events on (its speed is its OK's).
+    this.awaiting.get(event.id)?.delete(url);
     if (this.seen.has(event.id)) return;
     this.remember(event.id);
     this.onEvent(event);
@@ -336,6 +343,8 @@ export class RelayPool {
     }
     const tags = (this.filter['#t'] as string[] | undefined) ?? [];
     const comesBack = event.tags.some((t) => t[0] === 't' && tags.includes(t[1] ?? ''));
+    if (to.length) this.answering.set(event.id, new Map(to.map((u) => [u, now])));
+    if (this.answering.size > 64) this.answering.delete(this.answering.keys().next().value!);
     if (comesBack && to.length) this.awaiting.set(event.id, new Map(to.map((u) => [u, now])));
     if (this.awaiting.size > 64) this.awaiting.delete(this.awaiting.keys().next().value!);
   }

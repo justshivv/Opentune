@@ -122,6 +122,8 @@ const PLACE_MS = 3_000;
 const PLACE_SLACK_MS = 2_000;
 /** How often a device may be asked for its queue whole. */
 const ASK_FULL_MS = 5_000;
+/** How long a device dropped after a silence still gets the states in its inbox. */
+const DROPPED_KEEP_MS = 120_000;
 /** A message's trip is never counted longer than this: one held up longer is late, not news. */
 const MAX_TRANSIT_MS = 5_000;
 const MAX_RTT_MS = 20_000;
@@ -260,6 +262,11 @@ export class ConnectSession {
   private readonly hearsOf = new Map<string, string[]>();
   /** The inbox each device said it listens under too (see inboxFor). */
   private readonly withInbox = new Map<string, string>();
+  /**
+   * Devices dropped after a silence, by id: their inbox and when. The states still go there a while, as
+   * they went on following the group's tag before inboxes, until they say they're here.
+   */
+  private readonly droppedInboxes = new Map<string, { inbox: string; at: number }>();
   /**
    * The tag this session listens under besides the group's, as ConnectSession.newInbox in the app: random, new
    * each time, so nothing a relay sees ties it to this browser across sessions. Its presence names it.
@@ -670,12 +677,19 @@ export class ConnectSession {
         else this.lite.delete(msg.from);
         if (Array.isArray(msg.hears) && msg.hears.length) this.hearsOf.set(msg.from, [...new Set(msg.hears.filter((h) => typeof h === 'string'))]);
         else this.hearsOf.delete(msg.from);
-        if (typeof msg.inbox === 'string' && /^[0-9a-f]{32}$/.test(msg.inbox)) this.withInbox.set(msg.from, msg.inbox);
+        const box = typeof msg.inbox === 'string' && /^[0-9a-f]{32}$/.test(msg.inbox) ? msg.inbox : null;
+        // A new inbox is a new session there (a restart, perhaps without a goodbye): it knows nothing of
+        // this browser, and what went to the old inbox is lost.
+        const before = this.withInbox.get(msg.from);
+        const restarted = !!known && !!box && before !== undefined && before !== box;
+        if (box) this.withInbox.set(msg.from, box);
         else this.withInbox.delete(msg.from);
+        this.droppedInboxes.delete(msg.from);
+        if (restarted) this.reported.delete(msg.from);
         const base: Device = known ?? { id: msg.from, name: msg.name, form: msg.form, lastSeen: now, state: null, receivedAt: 0, since: 0 };
         this.setDevice({ ...base, name: msg.name, form: msg.form, lastSeen: now });
         // A device just arrived: tell it about this one straight away, and learn its clock.
-        if (!known) {
+        if (!known || restarted) {
           this.sayPresence();
           this.sayState(true);
           this.ping(msg.from, now);
@@ -934,6 +948,8 @@ export class ConnectSession {
       this.devices.delete(id);
       this.lite.delete(id);
       this.hearsOf.delete(id);
+      const box = this.withInbox.get(id);
+      if (box) this.droppedInboxes.set(id, { inbox: box, at: now });
       this.withInbox.delete(id);
       this.reported.delete(id);
       this.offsets.delete(id);
@@ -1034,7 +1050,13 @@ export class ConnectSession {
    */
   private inboxFor(m: ConnectMsg): string[] | null {
     const to = m.type === 'state' ? [...this.devices.keys()] : 'to' in m && typeof m.to === 'string' ? [m.to] : [];
-    return to.length && to.every((id) => this.withInbox.has(id)) ? to.map((id) => this.withInbox.get(id)!) : null;
+    if (!to.length || !to.every((id) => this.withInbox.has(id))) return null;
+    const boxes = to.map((id) => this.withInbox.get(id)!);
+    if (m.type !== 'state') return boxes;
+    // A device dropped after a silence still gets the states a while, until it's heard again.
+    const now = this.clock();
+    for (const [id, d] of this.droppedInboxes) if (now - d.at > DROPPED_KEEP_MS) this.droppedInboxes.delete(id);
+    return [...new Set([...boxes, ...[...this.droppedInboxes.values()].map((d) => d.inbox)])];
   }
 
   /** Sends [m] in group [to], to [relays] only, or all of them when null. */

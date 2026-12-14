@@ -840,6 +840,43 @@ describe('where a state goes, as ConnectSession.route', () => {
     await eventually('b says where it hears now', () => presences() > n);
     a.stop(); b.stop();
   });
+  it('takes a new inbox for a new device, so a paused one is heard after a restart without a goodbye', async () => {
+    const group = await ConnectGroup.generate();
+    const listeners = new Map<(e: NostrEvent) => void, string[]>();
+    const quiet = new Set<string>();
+    const tagsOf = (e: NostrEvent) => e.tags.filter((t) => t[0] === 't').map((t) => t[1]!);
+    const linked = (id: string): TransportFactory => (filter, onEvent, onConnected) => ({
+      start: () => { listeners.set(onEvent, (filter['#t'] as string[]) ?? []); setTimeout(() => onConnected(1), 0); },
+      publish: (e: NostrEvent) => {
+        if (!quiet.has(id)) listeners.forEach((tags, l) => { if (tagsOf(e).some((t) => tags.includes(t))) setTimeout(() => l(e), 2); });
+        return true;
+      },
+      close: () => listeners.delete(onEvent),
+    });
+    const pa = fakePlayer(); const pb = fakePlayer();
+    let vb: ConnectView | null = null;
+    const a = new ConnectSession(group, 'a', 'Phone', 'web', pa.player, () => {}, () => {}, fast, linked('a'));
+    const b = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, (v) => { vb = v; }, () => {}, fast, linked('b'));
+    a.start(); b.start();
+    pa.s.queue = [track('y'), track('z')];
+    play({ s: pa.s, session: a }, track('x'));
+    pa.s.playing = false;
+    a.localChanged();
+    await eventually('b sees a', () => (vb as ConnectView | null)?.devices[0]?.state?.queue?.length === 2);
+    // b's tab crashes: no goodbye. a is paused, so it says nothing more on its own.
+    quiet.add('b');
+    b.stop();
+    quiet.delete('b');
+    let v2: ConnectView | null = null;
+    const b2 = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, (v) => { v2 = v; }, () => {}, fast, linked('b'));
+    b2.start();
+    await eventually('the new b is told about a at once', () => {
+      const st = (v2 as ConnectView | null)?.devices[0]?.state;
+      return st?.track?.id === track('x').id && st.queue?.map((t) => t.id).join() === [track('y').id, track('z').id].join();
+    }, 1_000);
+    a.stop(); b2.stop();
+  });
+
   it('goes to the others’ inboxes, so it doesn’t come back; under the group’s tag with an old device', async () => {
     const group = await ConnectGroup.generate();
     const listeners = new Map<(e: NostrEvent) => void, string[]>();
