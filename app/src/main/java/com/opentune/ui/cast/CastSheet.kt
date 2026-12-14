@@ -39,7 +39,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +50,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.opentune.cast.Cast
 import com.opentune.cast.CastTarget
-import com.opentune.cast.MaServer
 import com.opentune.ui.components.FloatingCard
 import com.opentune.ui.components.rememberHaptics
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -70,9 +68,6 @@ fun CastSheet(onDismiss: () -> Unit) {
     val devices by Cast.devices.collectAsState()
     val scanning by Cast.scanning.collectAsState()
     val session by Cast.session.collectAsState()
-    val recentSaved by com.opentune.cast.RecentCasts.list.collectAsState()
-    val server by MaServer.address.collectAsState()
-    val signedIn by MaServer.hasToken.collectAsState()
     LaunchedEffect(Unit) { Cast.scan(context) }
     FloatingCard(onDismiss = onDismiss, title = "Play on", icon = ImageVector.vectorResource(AppIcons.Cast), expandable = true, fullFraction = 1f) {
         Column(Modifier.verticalScroll(rememberScrollState()).animateContentSize().padding(bottom = 12.dp)) {
@@ -110,30 +105,9 @@ fun CastSheet(onDismiss: () -> Unit) {
                     }
                 }
             }
-            // The devices last cast to, at once and above the rest, as found again when they have
-            // been (the search has their current address); the one playing now is in the card above.
-            // A speaker of a Music Assistant server that isn't set any more can't be cast to, and is left out.
-            val recent = remember(recentSaved, devices, session, server, signedIn) {
-                recentSaved.map { r -> devices.firstOrNull { it.id == r.id } ?: r }.filter { it.id != session?.target?.id && MaServer.allows(it) }
-            }
-            val recentIds = recent.mapTo(HashSet()) { it.id }
-            val assistant = devices.filter { it.kind == CastTarget.Kind.MUSIC_ASSISTANT && it.id !in recentIds }
-            val others = devices.filter { it.kind != CastTarget.Kind.MUSIC_ASSISTANT && it.id !in recentIds }
-            if (recent.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(ImageVector.vectorResource(AppIcons.History), null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Recent", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                recent.forEach { d ->
-                    // Not found by a search that has finished: it may be off, or on another network.
-                    val missing = !scanning && devices.none { it.id == d.id }
-                    DeviceRow(d, false, note = if (missing) "Not found just now" else null) {
-                        haptics.press()
-                        Cast.connect(context, d)
-                    }
-                }
-            }
+            // A Music Assistant server's speakers first, under its name; then the rest.
+            val assistant = devices.filter { it.kind == CastTarget.Kind.MUSIC_ASSISTANT }
+            val others = devices.filter { it.kind != CastTarget.Kind.MUSIC_ASSISTANT }
             if (assistant.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(ImageVector.vectorResource(AppIcons.Dns), null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
@@ -189,7 +163,7 @@ fun CastSheet(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun DeviceRow(device: CastTarget, current: Boolean, note: String? = null, onClick: () -> Unit) {
+private fun DeviceRow(device: CastTarget, current: Boolean, onClick: () -> Unit) {
     val tv = device.kind == CastTarget.Kind.DLNA && Regex("tv|bravia|samsung|lg|webos|tizen|android", RegexOption.IGNORE_CASE).containsMatchIn(device.name + " " + device.model.orEmpty())
     val icon = when {
         device.kind == CastTarget.Kind.CHROMECAST && device.model?.contains("speaker", true) != true && device.model?.contains("home", true) != true && device.model?.contains("nest audio", true) != true -> ImageVector.vectorResource(AppIcons.Cast)
@@ -216,7 +190,7 @@ private fun DeviceRow(device: CastTarget, current: Boolean, note: String? = null
         Column(Modifier.weight(1f)) {
             Text(device.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                listOfNotNull(note, device.model, when (device.kind) {
+                listOfNotNull(device.model, when (device.kind) {
                     CastTarget.Kind.CHROMECAST -> "Chromecast"
                     CastTarget.Kind.DLNA -> "DLNA"
                     CastTarget.Kind.MUSIC_ASSISTANT -> "Music Assistant"

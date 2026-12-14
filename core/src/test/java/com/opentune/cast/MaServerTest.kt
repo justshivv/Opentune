@@ -62,7 +62,6 @@ class MaServerTest {
         Cast.disconnect()
         MaServer.forget()
         MaServer.forgetFound()
-        RecentCasts.list.value.forEach { RecentCasts.forget(it.id) }
         PretendNsd.announced.clear()
     }
 
@@ -293,7 +292,6 @@ class MaServerTest {
                 waitUntil { Cast.session.value?.receiver != null || Cast.session.value == null }
                 assertEquals(listOf("new-token"), mine.tokens)
                 assertEquals(speaker, Cast.session.value?.target)
-                assertEquals(listOf(speaker.id), RecentCasts.list.value.map { it.id })
             }
         }
     }
