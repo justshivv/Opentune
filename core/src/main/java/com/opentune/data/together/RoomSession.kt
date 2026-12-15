@@ -60,6 +60,15 @@ internal interface RoomTransport {
     val catchUp: StateFlow<CatchUp> get() = NO_CATCH_UP
     fun start()
     fun publish(event: NostrEvent): Boolean
+    /**
+     * Sends [event] only to those of [relays] it may go to now; to every relay ([publish]) when
+     * none of them is open. False if none took it.
+     */
+    fun publish(event: NostrEvent, relays: Collection<String>): Boolean = publish(event)
+    /** The relays this device hears on now (open, subscribed), in the pool's order; empty where it can't tell. */
+    fun hearing(): List<String> = emptyList()
+    /** The relays an event may go to now (open, not refusing), the most dependable first; empty where it can't tell. */
+    fun reachable(): List<String> = emptyList()
     fun close()
     /** Reconnects now to the relays it's waiting to try again. */
     fun wake() {}

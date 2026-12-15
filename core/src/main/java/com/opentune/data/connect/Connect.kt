@@ -566,9 +566,10 @@ object Connect {
         val player = connection ?: return
         if (!_enabled.value) return
         val former = formerSecrets().mapNotNull(ConnectGroup::parse).filter { it != group }
+        val inbox = ConnectSession.newInbox()
         val filter = buildJsonObject {
             put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
-            put("#t", JsonArray((listOf(group) + former).map { JsonPrimitive(it.tag) }))
+            put("#t", JsonArray(ConnectSession.listenTags(group, inbox, former).map { JsonPrimitive(it) }))
             put("since", System.currentTimeMillis() / 1000 - 10)
         }
         val view = MutableStateFlow(ConnectView(myId, _name.value))
@@ -597,6 +598,8 @@ object Connect {
                     former = former,
                     took = carried,
                     remoteInput = ::takeRemote,
+                    metered = { com.opentune.data.settings.AppSettings.onMeteredNetwork() },
+                    inbox = inbox,
                 )
                 Triple(mail, pool, made)
             }

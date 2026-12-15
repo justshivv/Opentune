@@ -117,6 +117,14 @@ class PlaybackService : MediaLibraryService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var castMirror: CastMirror? = null
+    /** The phone's own player; the session's, except while a Music Assistant speaker has the queue. */
+    private var localPlayer: ExoPlayer? = null
+    /** The session's player while a Music Assistant speaker has the queue. */
+    private var maPlayer: MusicAssistantPlayer? = null
+    /** What the session had before the speaker took the queue (the phone's player, as the session wraps it), to give back. */
+    private var phoneShown: Player? = null
+    /** Ends the cast if the Music Assistant speaker goes away, or can't be used any more. */
+    private var maGone: Job? = null
     private var radioJob: Job? = null
     private var radioSeed: String? = null
     /** The radio job is waiting before its next round, so a connection coming back can start it at once. */
@@ -150,7 +158,8 @@ class PlaybackService : MediaLibraryService() {
 
     /** Shortly after the player settles (a skip fires several events at once), the card is brought up to date. */
     private fun tellDiscord(p: Player) {
-        if (com.opentune.data.discord.DiscordRpc.account.value == null) return
+        // Always recorded, account or not: the card design page's live
+        // example reads the same state, paused from the first moment.
         discordJob?.cancel()
         discordJob = scope.launch {
             delay(DISCORD_SETTLE_MS)
@@ -526,6 +535,10 @@ class PlaybackService : MediaLibraryService() {
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .setSpatializationBehavior(
+                        if (AppSettings.playback.value.systemSpatialAudio) C.SPATIALIZATION_BEHAVIOR_AUTO
+                        else C.SPATIALIZATION_BEHAVIOR_NEVER
+                    )
                     .build(),
                 /* handleAudioFocus= */ true,
             )
@@ -624,11 +637,12 @@ class PlaybackService : MediaLibraryService() {
             override fun onEvents(p: Player, events: Player.Events) {
                 if (events.containsAny(
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
-                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_TIMELINE_CHANGED,
                     )
                 ) tellDiscord(p)
             }
         })
+        tellDiscord(player)
         // While a song plays, the card is re-anchored on a slow beat: Discord
         // runs its bar from the last timestamps it was given, and over a long
         // song those would otherwise drift from the player's own place.
@@ -763,11 +777,19 @@ class PlaybackService : MediaLibraryService() {
         )
         transportFades = fades
         dsp.meter = true
-        // Casting: the device follows this player while one is connected.
+        // Casting: the device follows this player while one is connected; a Music Assistant
+        // speaker takes the queue over instead, and the session shows the speaker (handOff).
         castMirror = CastMirror(context, player, scope)
+        localPlayer = player
         scope.launch {
             com.opentune.cast.Cast.session.map { it?.receiver }.distinctUntilChanged().collect { r ->
-                if (r != null) castMirror?.attach(r) else castMirror?.detach()
+                if (r is com.opentune.cast.MusicAssistant) {
+                    castMirror?.detach(resume = false)
+                    handOff(r)
+                } else {
+                    handBack()
+                    if (r != null) castMirror?.attach(r) else castMirror?.detach()
+                }
             }
         }
         scope.launch {
@@ -860,7 +882,7 @@ class PlaybackService : MediaLibraryService() {
             var before: com.opentune.playback.nativeout.UsbDirect.Status? = null
             com.opentune.playback.nativeout.UsbDirect.status.collect { now ->
                 val waited = before is com.opentune.playback.nativeout.UsbDirect.Status.NeedsPermission ||
-                    before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac
+                        before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac
                 before = now
                 if (waited && now is com.opentune.playback.nativeout.UsbDirect.Status.Ready &&
                     com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) {
@@ -1320,6 +1342,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        handBack(resume = false)
         // The card comes down with the service, and the session closes with it,
         // now: a socket left to die on its own keeps the card up until Discord's
         // heartbeat gives up on it, the best part of a minute.
@@ -1486,9 +1509,13 @@ class PlaybackService : MediaLibraryService() {
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?,
-        ): ListenableFuture<LibraryResult<MediaItem>> = Futures.immediateFuture(
-            LibraryResult.ofItem(car.root(), LibraryParams.Builder().setExtras(car.rootExtras()).build()),
-        )
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            // A car system that shows fewer than four tabs says so here; the root's children are trimmed to it.
+            car.rootRequested(browser, params?.extras)
+            return Futures.immediateFuture(
+                LibraryResult.ofItem(car.root(), LibraryParams.Builder().setExtras(car.rootExtras()).build()),
+            )
+        }
 
         override fun onGetItem(
             session: MediaLibrarySession,
@@ -1559,6 +1586,77 @@ class PlaybackService : MediaLibraryService() {
                 .setSlots(CommandButton.SLOT_OVERFLOW)
                 .build(),
         )
+    }
+
+    /**
+     * Gives the queue to the Music Assistant speaker [r], which keeps it from then on: the phone's
+     * songs if it's playing (or the speaker has nothing of its own), held until played if it's
+     * paused, or else the speaker's own (joining what it plays). The phone's player stops, and the
+     * session's player shows the speaker, so the app, the notification and the volume keys drive it.
+     */
+    private fun handOff(r: com.opentune.cast.MusicAssistant) {
+        val local = localPlayer ?: return
+        val session = mediaSession ?: return
+        handBack(resume = false)
+        val speaker = MusicAssistantPlayer(r, scope) { item, lookUpNow -> com.opentune.cast.Cast.mediaFor(this, item, r, lookUpNow) }
+        val songs = (0 until local.mediaItemCount).map(local::getMediaItemAt)
+        // Playing, not just paused: a queue left paused on the speaker (yesterday's, say) is no reason to drop the phone's.
+        val speakerBusy = r.queue.value.playing && r.items.value.isNotEmpty()
+        when {
+            songs.isEmpty() -> Unit
+            local.playWhenReady -> speaker.handOff(songs, local.currentMediaItemIndex, local.currentPosition)
+            speakerBusy -> Log.i(TAG, "${r.name} is playing already; joining its queue")
+            else -> speaker.stage(songs, local.currentMediaItemIndex, local.currentPosition)
+        }
+        local.pause()
+        maPlayer = speaker
+        phoneShown = session.player
+        session.player = speaker
+        refreshButtons()
+        // Switched off, taken out of Music Assistant, or its token refused: the cast ends, and the phone
+        // takes the queue back, paused, as from any device that drops out (see CastMirror): one out of
+        // reach may still be playing, so the phone doesn't start up out loud over it.
+        maGone = scope.launch {
+            r.status.first { it.state == com.opentune.cast.RemoteState.GONE }
+            Log.w(TAG, "${r.name} went away while casting; the phone stays paused")
+            maGone = null
+            handBack(resume = false)
+            com.opentune.cast.Cast.lost(r)
+        }
+    }
+
+    /**
+     * Takes the queue back from the Music Assistant speaker: the phone goes to the speaker's song
+     * and place, in its own queue if the song is there, or else in the speaker's, and plays on if
+     * the speaker was playing and [resume].
+     */
+    private fun handBack(resume: Boolean = true) {
+        maGone?.cancel()
+        maGone = null
+        val speaker = maPlayer ?: return
+        maPlayer = null
+        val local = localPlayer
+        val playing = speaker.playWhenReady
+        val current = speaker.currentMediaItem
+        val position = speaker.currentPosition
+        val songs = (0 until speaker.mediaItemCount).map(speaker::getMediaItemAt)
+        mediaSession?.player = phoneShown ?: local ?: speaker
+        phoneShown = null
+        speaker.release()
+        refreshButtons()
+        // Only a song the phone can play itself; one from another of the speaker's services can't.
+        if (local == null || current?.localConfiguration == null) return
+        val here = (0 until local.mediaItemCount)
+            .filter { local.getMediaItemAt(it).mediaId == current.mediaId }
+            .minByOrNull { kotlin.math.abs(it - local.currentMediaItemIndex) }
+        if (here != null) {
+            local.seekTo(here, position)
+        } else {
+            val playable = songs.filter { it.localConfiguration != null }
+            local.setMediaItems(playable, playable.indexOf(current).coerceAtLeast(0), position)
+        }
+        if (local.playbackState == Player.STATE_IDLE) local.prepare()
+        if (resume && playing) local.play()
     }
 
     /**
@@ -1953,7 +2051,7 @@ class PlaybackService : MediaLibraryService() {
             delay(STEER_AFTER_MS)
             val ids = tail.map { it.videoId }
             fun unchanged() = player.mediaItemCount == from + ids.size && player.currentMediaItemIndex + 2 == from &&
-                (from until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId } == ids
+                    (from until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId } == ids
             val session = com.opentune.data.reco.ListeningSession.snapshot()
             val ahead = tail.filter { it.queueTier == QueueTier.AUTOPLAY && !it.smartShuffle }
             val now = SystemClock.elapsedRealtime()
@@ -2095,9 +2193,12 @@ class PlaybackService : MediaLibraryService() {
         val pb = AppSettings.playback.value
         if (!pb.loudnessNormalization || BitPerfectUsb.active) return null
         val lossless = item.localConfiguration?.uri?.let(::selectedUri)?.let(::externalStreamKeyOf) != null
-        if (lossless) return null
         val id = item.mediaId
-        val db = StreamResolver.loudnessDbFor(id) ?: Downloads.loudnessFor(id) ?: return null
+        // YouTube's gain belongs to its own master; a lossless file uses
+        // the gain measured on the download itself, when there is one.
+        val db = if (lossless) Downloads.loudnessFor(id)
+        else StreamResolver.loudnessDbFor(id) ?: Downloads.loudnessFor(id)
+        db ?: return null
         val speakerHold = !pb.normalizeOnSpeaker && onPhoneSpeaker()
         return (loudnessGainDb(db, pb.volumeLevel, speakerHold) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
     }
@@ -2111,8 +2212,12 @@ class PlaybackService : MediaLibraryService() {
         val rawUri = player.currentMediaItem?.localConfiguration?.uri
         val pendingSelection = rawUri?.let(::startupToken)?.let { startupSelections[it]?.selected == null } == true
         val lossless = rawUri?.let(::selectedUri)?.let(::externalStreamKeyOf) != null
-        // YouTube's gain belongs to its own master, not the external FLAC.
-        val db = if (lossless) null else id?.let { StreamResolver.loudnessDbFor(it) ?: Downloads.loudnessFor(it) }
+        // YouTube's gain belongs to its own master, not the external FLAC;
+        // the measured download gain is the FLAC's own.
+        val db = id?.let {
+            if (lossless) Downloads.loudnessFor(it)
+            else StreamResolver.loudnessDbFor(it) ?: Downloads.loudnessFor(it)
+        }
         // A track playing from the cache never resolved, so its figure may not
         // be known yet. Look it up once, a moment in, then apply it.
         loudnessRetry?.cancel()
@@ -3505,6 +3610,8 @@ class PlaybackService : MediaLibraryService() {
      * new device the moment it appears, so this doesn't start on the speaker.
      */
     private fun resumeOnConnect() {
+        // The phone's own output connecting has nothing to do with a speaker that has the queue.
+        if (maPlayer != null) return
         val player = mediaSession?.player ?: return
         if (!AppSettings.playback.value.resumeOnConnect || player.mediaItemCount == 0 || player.playWhenReady) return
         Log.i(TAG, "Output device connected; resuming")
@@ -3569,6 +3676,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun onMusicVolume() {
+        // The volume keys move the speaker's volume then, not the phone's.
+        if (maPlayer != null) return
         val player = mediaSession?.player ?: return
         val volume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: return
         if (!AppSettings.playback.value.pauseAtZeroVolume) {

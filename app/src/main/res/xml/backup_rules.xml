@@ -9,4 +9,10 @@
     <exclude domain="sharedpref" path="subsonic.xml" />
     <exclude domain="sharedpref" path="telegram.xml" />
     <exclude domain="sharedpref" path="listenbrainz.xml" />
+    <!-- InnerTubeX caches: the solved player and its config, fetched again when missing. -->
+    <exclude domain="sharedpref" path="innertubex_player_config.xml" />
+    <exclude domain="file" path="innertubex_players/" />
+    <exclude domain="sharedpref" path="music_assistant.xml" />
+    <!-- Devices last cast to: names and addresses on the home network. -->
+    <exclude domain="sharedpref" path="cast.xml" />
 </full-backup-content>

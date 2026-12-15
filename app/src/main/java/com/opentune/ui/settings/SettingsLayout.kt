@@ -17,6 +17,8 @@ internal class SettingsCategory(
  * tapped, by heading. Search always shows every match.
  */
 internal val FOLDED_GROUPS = mapOf(
+    "Spotify & Discord" to 1,
+    "More services" to 1,
     "Seek bar" to 2,
     "Between songs" to 3,
     "Pages" to 3,
@@ -25,7 +27,12 @@ internal val FOLDED_GROUPS = mapOf(
 )
 
 /** Subsections drawn as a card with no heading over it: the page's title already says what it is. */
-internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates")
+/** Folded groups whose last rows stay visible under the fold: Discord under Spotify's settings. */
+internal val FOLDED_TAIL = mapOf(
+    "Spotify & Discord" to 3,
+)
+
+internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates", "Discord card")
 
 /** Subsections whose settings sit side by side in one row instead of stacked: the two developers. */
 internal val SIDE_BY_SIDE_GROUPS = setOf("Developers")
@@ -48,11 +55,17 @@ internal val GROUP_NOTES = mapOf(
  * (SettingsLayoutTest checks it).
  */
 internal val SETTINGS_CATEGORIES = listOf(
+    // Reached from the Discord row, not from the main list.
+    SettingsCategory(
+        "discordcard", "Discord card", "Design how your listening card reads", AppIcons.Animation,
+        listOf("Discord card" to listOf("Card preview", "Design your card")),
+    ),
     SettingsCategory(
         "account", "Account & integrations", "YouTube Music, Spotify, Telegram, scrobbling, Discord and your other devices", AppIcons.Person,
         listOf(
             "YouTube Music" to listOf("YouTube Music account", "Listen as", "Add another account", "Sign out"),
-            "Connected services" to listOf("Spotify account", "Spotify", "Show on Discord", "Last.fm scrobbling", "ListenBrainz", "Music server", "Telegram"),
+            "Spotify & Discord" to listOf("Spotify account", "Spotify Canvas", "Behind the title and controls", "Canvas takes the screen", "Canvas lyrics line stays", "Save likes to Spotify", "Spotify mixes on Home", "Show on Discord", "Show listening card", "Discord card"),
+            "More services" to listOf("Last.fm scrobbling", "ListenBrainz", "Music server", "Music Assistant", "Telegram"),
             "Import data" to listOf("Amazon Music"),
             "Other devices" to listOf("Your devices", "Link a device"),
             "Links" to listOf("Open YouTube Music links"),
@@ -61,7 +74,7 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "audio", "Sound and quality", "Streaming quality, lossless, loudness, effects and bit-perfect output", AppIcons.GraphicEq,
         listOf(
-            "Streaming quality" to listOf("On Wi-Fi", "On mobile data", "Upgrade quality while playing"),
+            "Streaming quality" to listOf("On Wi-Fi", "On mobile data", "Add-on quality", "Upgrade quality while playing"),
             "Lossless" to listOf("Lossless streaming", "Dolby Atmos", "Audio sources", "Unmetered networks only", "Not on the phone's speaker"),
             "Loudness" to listOf("Loudness normalization", "Volume level", "Normalize on the phone speaker"),
             "Effects" to listOf("Equalizer", "Clarity", "Spatial audio", "System audio effects"),
@@ -135,7 +148,7 @@ internal val SETTINGS_CATEGORIES = listOf(
         "data", "Downloads and storage", "Download quality, offline songs, music on this phone, space used and backups", AppIcons.Storage,
         listOf(
             "Downloads" to listOf(
-                "Downloaded songs", "Download quality", "Download on Wi-Fi only", "Stream downloaded songs",
+                "Downloaded songs", "Download on like", "Download quality", "Download on Wi-Fi only", "Stream downloaded songs",
                 "Prefer the download when it's as good", "Export compatible downloads",
             ),
             "Smart downloads" to listOf("Smart downloads", "Keep today's mixes offline", "Smart download limit", "Smart download battery"),
@@ -170,6 +183,9 @@ internal val SETTINGS_CATEGORIES = listOf(
 )
 
 /** How the main Settings page groups its pages: what's yours, how it sounds, how it looks, the app. */
+/** Pages opened from a row on another page rather than from the main list: page to the page that opens it. */
+internal val NESTED_PAGES = mapOf("discordcard" to "account")
+
 internal val SETTINGS_HOME = listOf(
     "You" to listOf("account", "history"),
     "Listening" to listOf("audio", "playback", "lyrics"),
@@ -192,6 +208,7 @@ internal val SECTION_HOME = mapOf(
     "Storage" to "data",
     "Your data" to "data",
     "Your music server" to "account",
+    "Music Assistant" to "account",
     "Telegram" to "account",
     "Last.fm (optional)" to "account",
     "Discord" to "account",
