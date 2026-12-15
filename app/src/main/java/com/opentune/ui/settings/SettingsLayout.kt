@@ -183,6 +183,9 @@ internal val SETTINGS_CATEGORIES = listOf(
 )
 
 /** How the main Settings page groups its pages: what's yours, how it sounds, how it looks, the app. */
+/** Pages opened from a row on another page rather than from the main list: page to the page that opens it. */
+internal val NESTED_PAGES = mapOf("discordcard" to "account")
+
 internal val SETTINGS_HOME = listOf(
     "You" to listOf("account", "history"),
     "Listening" to listOf("audio", "playback", "lyrics"),
