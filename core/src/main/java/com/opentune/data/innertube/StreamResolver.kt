@@ -359,11 +359,9 @@ object StreamResolver {
         // The picture is picked for the connection asking: a stream this
         // network cannot feed only stalls, so the best format here is the
         // heaviest the connection can sustain, not the tallest one going.
-        val ceiling = if (cap > VideoQuality.AUTO) Int.MAX_VALUE
-        else minOf(AppSettings.videoCeilingKbps(), videoStepCaps[videoId] ?: Int.MAX_VALUE)
+        val ceiling = videoCeiling(videoId, cap)
         videoUrls[videoId]?.let { url ->
-            val kbps = videoKbps[videoId]
-            if ((videoCaps[videoId] ?: VideoQuality.AUTO) == cap && (kbps == null || kbps <= ceiling)) return url
+            if (heldVideoFits(videoId, cap, ceiling)) return url
             // The held picture is heavier than this connection, or another
             // size was chosen: forget it and resolve again.
             forgetVideo(videoId)
@@ -379,9 +377,7 @@ object StreamResolver {
                 rankVideoForPlayback(response, ceiling, cap)
             })?.let { it.url to it.kbps }
         } ?: return null
-        videoUrls[videoId] = picked.first
-        videoKbps[videoId] = picked.second
-        videoCaps[videoId] = cap
+        holdVideo(videoId, picked.first, picked.second, cap)
         VideoAvailability.remember(videoId, true)
         return picked.first
     }
@@ -402,6 +398,43 @@ object StreamResolver {
         videoUrls.remove(videoId)
         videoKbps.remove(videoId)
         videoCaps.remove(videoId)
+    }
+
+    /**
+     * Whether a held picture for [videoId] can be reused at [cap] and [ceiling]
+     * without resolving again. A held URL is tied to the size it was resolved for
+     * and rejected when it is heavier than the connection asking now.
+     */
+    internal fun heldVideoFits(videoId: String, cap: Int, ceiling: Int): Boolean {
+        if (!videoUrls.containsKey(videoId)) return false
+        if ((videoCaps[videoId] ?: VideoQuality.AUTO) != cap) return false
+        val kbps = videoKbps[videoId]
+        return kbps == null || kbps <= ceiling
+    }
+
+    /** Whether a probed picture URL is already held for [videoId], following an art track's link. */
+    fun hasHeldVideo(videoId: String): Boolean = videoUrls.containsKey(links[videoId]?.videoId ?: videoId)
+
+    /**
+     * Resolves and holds [videoId]'s picture at the size and connection ceiling
+     * it would play at, so the first Video tap reuses it instead of resolving
+     * again. Does nothing when a URL is already held.
+     */
+    suspend fun prefetchVideo(videoId: String) {
+        if (hasHeldVideo(videoId)) return
+        resolveVideo(videoId, cap = VideoQuality.now())
+    }
+
+    /** The bitrate ceiling for [videoId]'s picture at [cap], matching what [resolveVideo] applies. */
+    private fun videoCeiling(videoId: String, cap: Int): Int =
+        if (cap > VideoQuality.AUTO) Int.MAX_VALUE
+        else minOf(AppSettings.videoCeilingKbps(), videoStepCaps[videoId] ?: Int.MAX_VALUE)
+
+    /** Holds a probed picture URL, its bitrate and the size it was chosen for. */
+    internal fun holdVideo(videoId: String, url: String, kbps: Int, cap: Int) {
+        videoUrls[videoId] = url
+        videoKbps[videoId] = kbps
+        videoCaps[videoId] = cap
     }
 
     /**
@@ -483,9 +516,7 @@ object StreamResolver {
                     return@repeat
                 }
                 TrackLog.d(TAG, "InnerTubeX served video for $videoId via ${found.clientName} at ${found.kbps} kbps, ${rung}p")
-                videoUrls[videoId] = found.url
-                videoKbps[videoId] = found.kbps
-                videoCaps[videoId] = cap
+                holdVideo(videoId, found.url, found.kbps, cap)
                 return found
             }
             InnerTubeXResolver.exclude(videoId, found.profileId)
@@ -1610,22 +1641,24 @@ object StreamResolver {
 
     private suspend fun checkVideo(videoId: String): Boolean {
         unplayableReason(videoId)?.let { return false }
+        // Resolve at the size and connection ceiling a Video tap would use, so
+        // the held URL is reused by that tap instead of resolving a second time.
+        val cap = VideoQuality.now()
+        val ceiling = videoCeiling(videoId, cap)
         // Asked first, for the same reason as in [resolveVideo]: this
         // engine's streams are the ones that play in a flagged session.
-        if (innerTubeXVideo(videoId) != null) return true
+        if (innerTubeXVideo(videoId, ceiling, cap) != null) return true
         var answered = false
         var offered = false
         val stream = playerStream(videoId, select = { response ->
             answered = true
             rememberVideo(response)
-            val only = rankVideoFormats(response).filter { !it.muxed }
-            if (only.isNotEmpty()) offered = true
-            only
+            val pictures = rankVideoForPlayback(response, ceiling, cap)
+            if (pictures.isNotEmpty()) offered = true
+            pictures
         })
         if (stream != null) {
-            videoUrls[videoId] = stream.url
-            videoKbps[videoId] = stream.kbps
-            videoCaps[videoId] = VideoQuality.AUTO
+            holdVideo(videoId, stream.url, stream.kbps, cap)
             return true
         }
         if (answered && !offered) noVideo += videoId
