@@ -21,7 +21,7 @@ kotlin {
     }
     sourceSets {
         commonMain.dependencies {
-            api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
+            api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
         }
         jvmMain.dependencies {
             // ML-KEM (FIPS 203) for letting people into a Listen Together room (see RoomKey).

@@ -44,7 +44,28 @@ sealed interface ConnectMsg {
     /** A device that is here, every 30 seconds and when something about it changes. */
     @Serializable @SerialName("presence")
     data class Presence(
-        override val from: String, override val seq: Long, override val at: Long, val name: String, val form: String, val active: Boolean = false,
+        override val from: String,
+        override val seq: Long,
+        override val at: Long,
+        val name: String,
+        val form: String,
+        val active: Boolean = false,
+        /** Takes a [State] that leaves its queue out ([State.kept]); devices too old to say need it in every one. */
+        val lite: Boolean = false,
+        /**
+         * The relays it hears on now, the ones that suit it best first (as it measures them). A state
+         * goes only to some of them, picked to suit every device (see ConnectSession.route); a device
+         * that doesn't say (one too old to) is sent everything on every relay.
+         */
+        val hears: List<String>? = null,
+        /**
+         * A tag it listens under too, made up afresh each time Connect starts there: a message for it
+         * alone, or a state for the others, goes there instead of under the group's tag, so it isn't
+         * sent back to the device that sent it. Being new each time, it ties nothing a relay sees to
+         * the same device across its restarts. A device that doesn't say (one too old to) is sent
+         * everything under the group's tag, as before.
+         */
+        val inbox: String? = null,
         /**
          * Which way of letting devices in it knows: 2 for invites with a code to check (older ones
          * say nothing). A group whose secret got into the account in the clear changes it once
@@ -92,6 +113,18 @@ sealed interface ConnectMsg {
          * from devices too old to say: they're taken at [playing].
          */
         val wants: Boolean? = null,
+        /**
+         * The queue is left out: it's the one this device sent last. Sent only to devices that
+         * said they take it (see [Presence.lite]), so a song's every few seconds don't carry
+         * up to a hundred others each time.
+         */
+        val kept: Boolean = false,
+        /**
+         * With [kept]: which queue was left out ([queueId] of it). A device whose last full
+         * queue from this one doesn't match (it restarted, or dropped this one a while) asks
+         * for it whole instead of showing the wrong one.
+         */
+        val qid: String? = null,
     ) : ConnectMsg
 
     /** Asks device [to] to do [action]: play, pause, next, previous, seek, volume, shuffle, repeat, autoplay, playTrack, addToQueue, jump or remove. */
@@ -160,7 +193,15 @@ sealed interface ConnectMsg {
 
     /** Clock check: [c] is the asker's clock. */
     @Serializable @SerialName("ping")
-    data class Ping(override val from: String, override val seq: Long, override val at: Long, val to: String, val c: Long) : ConnectMsg
+    data class Ping(
+        override val from: String,
+        override val seq: Long,
+        override val at: Long,
+        val to: String,
+        val c: Long,
+        /** Also asks [to] for its state with the queue whole (see [State.qid]); older devices ignore it. */
+        val full: Boolean = false,
+    ) : ConnectMsg
 
     /** The answer to a [Ping]: [h] is the answering device's clock. */
     @Serializable @SerialName("pong")
@@ -172,22 +213,37 @@ sealed interface ConnectMsg {
         private val json = Json { classDiscriminator = "type"; ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false }
 
         fun encode(msg: ConnectMsg): String = json.encodeToString(serializer(), msg)
+        /** A short id of [queue] (FNV-1a over its ids), for [State.qid]; the web works it out the same way. */
+        fun queueId(queue: List<CTrack>): String {
+            var h = 0x811c9dc5.toInt()
+            for (b in queue.joinToString("\n") { it.id }.encodeToByteArray()) {
+                h = h xor (b.toInt() and 0xff)
+                h *= 0x01000193
+            }
+            return "%08x".format(h)
+        }
+
         fun decode(text: String): ConnectMsg? = runCatching { json.decodeFromString(serializer(), text) }.getOrNull()
 
         /**
          * [msg] sealed for [group], its queue cut from the end until it fits a relay's limit; for
          * settings, their biggest optional parts left out one by one (see [SharedSettings.lighter]).
          */
-        fun fit(msg: ConnectMsg, group: ConnectGroup, limit: Int = MAX_SEALED): String {
+        fun fit(msg: ConnectMsg, group: ConnectGroup, limit: Int = MAX_SEALED): String = fitted(msg, group, limit).first
+
+        /** As [fit], with the message as it was sealed: its queue, cut to fit, is what the receiver gets. */
+        fun fitted(msg: ConnectMsg, group: ConnectGroup, limit: Int = MAX_SEALED): Pair<String, ConnectMsg> {
             if (msg is Settings) {
                 var sealed = group.seal(encode(msg))
-                val doc = msg.settings as? JsonObject ?: return sealed
+                val doc = msg.settings as? JsonObject ?: return sealed to msg
                 var step = 0
+                var m: ConnectMsg = msg
                 while (sealed.length > limit) {
                     val lighter = SharedSettings.lighter(doc, step++) ?: break
-                    sealed = group.seal(encode(msg.copy(settings = lighter)))
+                    m = msg.copy(settings = lighter)
+                    sealed = group.seal(encode(m))
                 }
-                return sealed
+                return sealed to m
             }
             var m = trimmed(msg, MAX_QUEUE)
             var sealed = group.seal(encode(m))
@@ -197,7 +253,7 @@ sealed interface ConnectMsg {
                 m = trimmed(m, size * 3 / 4)
                 sealed = group.seal(encode(m))
             }
-            return sealed
+            return sealed to m
         }
 
         private fun queueOf(m: ConnectMsg) = when (m) {

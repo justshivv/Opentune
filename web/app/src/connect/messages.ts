@@ -18,8 +18,11 @@ interface Base {
 
 /** Everything a device says to the others; the same JSON as ConnectMsg.kt. */
 export type ConnectMsg =
-  /** [doors]: 2 for a device that knows invites with a code to check (older ones say nothing). */
-  | (Base & { type: 'presence'; name: string; form: string; active?: boolean; doors?: number; seen?: boolean })
+  // [lite]: takes a state that leaves its queue out ([kept]); devices too old to say need it in every one.
+  // [hears]: the relays it hears on now; a state goes only to some of them (see route in session.ts).
+  // [doors]: 2 for a device that knows invites with a code to check (older ones say nothing); [seen]: it
+  // found the group's secret in the account in the clear.
+  | (Base & { type: 'presence'; name: string; form: string; active?: boolean; lite?: boolean; hears?: string[] | null; inbox?: string | null; doors?: number; seen?: boolean })
   | (Base & {
       type: 'state';
       track?: CTrack | null;
@@ -42,6 +45,11 @@ export type ConnectMsg =
       quality?: string | null;
       // Meant to play, stalled or not; [playing] is whether it moves. Missing from devices too old to say.
       wants?: boolean | null;
+      // The queue is left out: it's the one this device sent last. Only to devices that said they take it ([lite]).
+      kept?: boolean;
+      // With [kept]: which queue was left out (queueId of it). A device whose last whole queue from
+      // this one doesn't match (it restarted, or dropped this one a while) asks for it whole.
+      qid?: string;
     })
   // [mode], for repeat: "off", "all" or "one"; for shuffle, "smart" for smart shuffle.
   // [index], for move: the place in Up Next the entry at [pos] goes to.
@@ -53,7 +61,8 @@ export type ConnectMsg =
   // [settings] is the phone's SettingsState as it saves it; it's read field by field (sharedSettings.ts).
   | (Base & { type: 'settings'; to: string; id: string; name?: string; settings: object })
   | (Base & { type: 'leave'; next?: string })
-  | (Base & { type: 'ping'; to: string; c: number })
+  // [full]: also asks [to] for its state with the queue whole (see the state's qid); older devices ignore it.
+  | (Base & { type: 'ping'; to: string; c: number; full?: boolean })
   | (Base & { type: 'pong'; to: string; c: number; h: number });
 
 export type StateMsg = Extract<ConnectMsg, { type: 'state' }>;
@@ -92,6 +101,11 @@ const queueSize = (m: ConnectMsg) => (m.type === 'state' || m.type === 'transfer
 
 /** [msg] sealed for [group], its queue cut from the end until it fits a relay's limit. */
 export async function fit(msg: ConnectMsg, group: ConnectGroup, limit = MAX_SEALED): Promise<string> {
+  return (await fitted(msg, group, limit)).sealed;
+}
+
+/** As [fit], with the message as it was sealed: its queue, cut to fit, is what the receiver gets. */
+export async function fitted(msg: ConnectMsg, group: ConnectGroup, limit = MAX_SEALED): Promise<{ sealed: string; msg: ConnectMsg }> {
   let m = trimmed(msg, MAX_QUEUE);
   let sealed = await group.seal(encode(m));
   while (sealed.length > limit) {
@@ -100,5 +114,15 @@ export async function fit(msg: ConnectMsg, group: ConnectGroup, limit = MAX_SEAL
     m = trimmed(m, Math.floor((size * 3) / 4));
     sealed = await group.seal(encode(m));
   }
-  return sealed;
+  return { sealed, msg: m };
+}
+
+/** A short id of [queue] (FNV-1a over its ids), for the state's qid; the app works it out the same way. */
+export function queueId(queue: readonly CTrack[]): string {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(queue.map((t) => t.id).join('\n'))) {
+    h ^= b;
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
 }

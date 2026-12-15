@@ -321,9 +321,10 @@ internal object DesktopConnect {
         stopSessionOnMain()
         invites.reopen()
         val former = formerSecrets().mapNotNull(ConnectGroup::parse).filter { it != g }
+        val inbox = ConnectSession.newInbox()
         val filter = buildJsonObject {
             put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
-            put("#t", JsonArray((listOf(g) + former).map { JsonPrimitive(it.tag) }))
+            put("#t", JsonArray(ConnectSession.listenTags(g, inbox, former).map { JsonPrimitive(it) }))
             put("since", System.currentTimeMillis() / 1000 - 10)
         }
         val stateFlow = MutableStateFlow(ConnectView(myId, myName))
@@ -347,6 +348,7 @@ internal object DesktopConnect {
                     moved = { secret -> ConnectGroup.parse(secret)?.let { join(it, bring = false) } },
                     former = former,
                     took = carried,
+                    inbox = inbox,
                 )
             }
             session = made

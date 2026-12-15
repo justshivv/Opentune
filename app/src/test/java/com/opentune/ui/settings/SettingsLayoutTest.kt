@@ -6,10 +6,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsLayoutTest {
-    /** A page left off the main list can only be reached by searching. */
+    /** A page left off the main list can only be reached by searching, unless a row on a listed page opens it. */
     @Test fun everyPageIsOnTheMainList() {
         val listed = SETTINGS_HOME.flatMap { it.second }
-        assertEquals(SETTINGS_CATEGORIES.map { it.key }.sorted(), listed.sorted())
+        assertEquals(SETTINGS_CATEGORIES.map { it.key }.sorted(), (listed + NESTED_PAGES.keys).sorted())
+        assertEquals("nested pages also on the main list", emptySet<String>(), NESTED_PAGES.keys.intersect(listed.toSet()))
+        assertEquals("nested pages opened from a page that isn't listed", emptySet<String>(), NESTED_PAGES.values.toSet() - listed.toSet())
     }
 
     /** Every setting on the Settings screen has a page and a group; none falls into a "More" pile. */

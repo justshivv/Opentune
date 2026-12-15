@@ -10,15 +10,20 @@ import { RelayPool, signedEvent, type NostrEvent } from './nostr';
  */
 
 export const KIND = 21420;
+/**
+ * The relays every pool connects to, the ones least likely to be out of reach first, as
+ * Together.RELAYS in the app (which says why this order): only where a browser starts, as each then
+ * ranks them by what it meets itself. The same eight as in every version.
+ */
 export const RELAYS = [
   'wss://relay.primal.net',
   'wss://relay.snort.social',
-  'wss://relay.damus.io',
-  'wss://nos.lol',
-  'wss://nostr.mom',
-  'wss://relay.nostr.net',
-  'wss://nostr-pub.wellorder.net',
   'wss://offchain.pub',
+  'wss://nos.lol',
+  'wss://relay.nostr.net',
+  'wss://relay.damus.io',
+  'wss://nostr.mom',
+  'wss://nostr-pub.wellorder.net',
 ];
 
 /** A song as a room passes it around: enough for another device to play it. */
@@ -112,6 +117,12 @@ export interface RoomPlayer {
 export interface Transport {
   start(): void;
   publish(event: NostrEvent): boolean;
+  /** Sends [event] only to those of [relays] it may go to now; to every relay when none of them is open. */
+  publishTo?(event: NostrEvent, relays: string[]): boolean;
+  /** The relays this browser hears on now (open, subscribed), in the pool's order. */
+  hearing?(): string[];
+  /** The relays an event may go to now (open, not refusing), the most dependable first. */
+  reachable?(): string[];
   close(): void;
 }
 export type TransportFactory = (filter: Record<string, unknown>, onEvent: (e: NostrEvent) => void, onConnected: (n: number) => void) => Transport;
