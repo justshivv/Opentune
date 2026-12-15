@@ -33,15 +33,32 @@ import kotlinx.serialization.json.put
  */
 object Together {
     const val KIND = 21420
+    /**
+     * The relays every pool connects to, the ones least likely to be out of reach first. It's only
+     * where a device starts: each one then ranks them by what it meets itself, wherever in the world
+     * it is (see RelayHealth), and where only some of them are needed (Connect's state, see
+     * ConnectSession.route) the devices pick the ones that suit them all.
+     *
+     * The order, as of December 2026, measured from 31 places in Europe, the Americas, Africa, Asia
+     * and Oceania: relay.primal.net and relay.snort.social took these events and answered in under a
+     * second from nearly all of them, and no antivirus flags them; offchain.pub took them from all
+     * but one (it turns away keys it doesn't trust now and then); nos.lol is up nearly always and
+     * flagged by none, but shares its address with nostr.mom, so antivirus software that blocks that
+     * one blocks it too; relay.nostr.net takes them, in two to three seconds from many places outside
+     * Europe; relay.damus.io is flagged as malicious by several antivirus vendors and bans an address
+     * that sends a lot; nostr.mom is flagged by a few; nostr-pub.wellorder.net answered from nowhere.
+     * The same eight as in every version: a device still connects to all of them, so older ones are
+     * heard and hear it.
+     */
     val RELAYS = listOf(
         "wss://relay.primal.net",
         "wss://relay.snort.social",
-        "wss://relay.damus.io",
-        "wss://nos.lol",
-        "wss://nostr.mom",
-        "wss://relay.nostr.net",
-        "wss://nostr-pub.wellorder.net",
         "wss://offchain.pub",
+        "wss://nos.lol",
+        "wss://relay.nostr.net",
+        "wss://relay.damus.io",
+        "wss://nostr.mom",
+        "wss://nostr-pub.wellorder.net",
     )
 
     enum class Phase { Connecting, FindingHost, Waiting, Live, LostHost, Ended }
