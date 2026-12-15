@@ -52,7 +52,9 @@ app.setName('NepTune');
 
 const RENDERER = join(__dirname, '..', 'renderer');
 const PRELOAD = join(__dirname, '..', 'preload', 'index.cjs');
-const ICON = join(__dirname, '..', '..', 'build', 'icon.png');
+const ICON = app.isPackaged
+  ? join(process.resourcesPath, 'build', 'icon.png')
+  : join(__dirname, '..', '..', 'build', 'icon.png');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -359,8 +361,12 @@ if (!app.requestSingleInstanceLock()) {
 
   function createTray(): Tray | null {
     try {
-      const icon = nativeImage.createFromPath(ICON).resize({ width: 18, height: 18 });
-      const t = new Tray(icon);
+      const img = nativeImage.createFromPath(ICON);
+      if (img.isEmpty()) {
+        console.error(`[tray] icon missing or unreadable at ${ICON}`);
+        return null;
+      }
+      const t = new Tray(img);
       t.setToolTip('NepTune');
       const command = (name: 'play-pause' | 'next' | 'previous') => () => window?.webContents.send('desktop:command', name);
       t.setContextMenu(

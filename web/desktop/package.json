@@ -102,6 +102,12 @@
         "libsecret-1-0"
       ]
     },
-    "publish": null
+    "publish": null,
+    "extraResources": [
+      {
+        "from": "build/icon.png",
+        "to": "build/icon.png"
+      }
+    ]
   }
 }
