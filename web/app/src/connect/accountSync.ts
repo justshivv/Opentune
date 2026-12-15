@@ -17,28 +17,42 @@ const PREFIX = 'opentune-connect:v2:';
 /** The invite's bytes, and after a colon which of the account's invites it is (none: the first). */
 const INVITE = /opentune-connect:v2:([A-Za-z0-9_-]{43})(?::([0-9]{1,6}))?/;
 const SECRET = /opentune-connect:v1:([A-Za-z0-9_-]{43})/;
+/**
+ * Groups left because their secret got out (their tags, which say nothing of the secret): their devices that
+ * come back follow without telling anyone under them, and don't change them again. Older versions read only
+ * the lines above, and ignore this one. As ConnectAccountSync.kt.
+ */
+const LEFT_PREFIX = 'opentune-connect:left:';
+const LEFT = /opentune-connect:left:([0-9a-f]{32}(?:,[0-9a-f]{32}){0,7})/;
+const TAG = /^[0-9a-f]{32}$/;
+/** How many left groups the account names (the newest). */
+export const MAX_LEFT = 8;
 
 /** What the account keeps: the invite (and which), or (from before invites) the group's secret itself, each base64url. */
-export type Kept = { invite: string; epoch: number } | { secret: string };
+export type Kept = { invite: string; epoch: number; left: string[] } | { secret: string };
 
-export const description = async (group: ConnectGroup, epoch = 0) =>
-  `Lets your NepTune devices find each other. Keep it private; deleting it only stops them joining by themselves.\n${PREFIX}${(await ConnectInvite.forAccount(group, epoch)).bare}${epoch > 0 ? `:${epoch}` : ''}`;
+export async function description(group: ConnectGroup, epoch = 0, left: string[] = []): Promise<string> {
+  const named = left.filter((t, i) => TAG.test(t) && left.indexOf(t) === i).slice(-MAX_LEFT);
+  return `Lets your NepTune devices find each other. Keep it private; deleting it only stops them joining by themselves.\n${PREFIX}${(await ConnectInvite.forAccount(group, epoch)).bare}${epoch > 0 ? `:${epoch}` : ''}`
+    + (named.length ? `\n${LEFT_PREFIX}${named.join(',')}` : '');
+}
 
 /** What any text from the playlist's page keeps, or null. */
 export function keptIn(text: string): Kept | null {
   const m = INVITE.exec(text);
-  if (m) return { invite: m[1]!, epoch: Number(m[2] ?? 0) };
+  if (m) return { invite: m[1]!, epoch: Number(m[2] ?? 0), left: LEFT.exec(text)?.[1]?.split(',') ?? [] };
   const secret = SECRET.exec(text)?.[1];
   return secret ? { secret } : null;
 }
 
 /**
  * What a browser does on finding a secret from before invites ([kept], which a device not updated yet
- * writes back) where its own group is [mine], as ConnectAccountSync.afterOldSecret: the group whose
- * invite goes back in the account, the group to join (only with none of its own), and whether this
- * group's secret was in the account in the clear (to be changed).
+ * writes back) where its own group is [mine] (made first if it had none), as ConnectAccountSync.afterOldSecret:
+ * its own group's invite goes back in the account, and whether this group's secret was in the account in the
+ * clear (to be changed). The secret found is never joined: it was in the clear, and may be one left because of
+ * that, written back by a device that missed the change.
  */
-export const afterOldSecret = (mine: string | null, kept: string) => ({ write: mine ?? kept, join: mine ? null : kept, seen: !mine || mine === kept });
+export const afterOldSecret = (mine: string, kept: string) => ({ write: mine, seen: mine === kept });
 
 type Json = Record<string, unknown>;
 const textOf = (v: unknown): string => {
@@ -83,9 +97,9 @@ export async function read(): Promise<Kept | null> {
 }
 
 /** Puts [group]'s invite in the account: the playlist made if it isn't there, its description changed if it is. */
-export async function write(group: ConnectGroup, epoch = 0): Promise<void> {
+export async function write(group: ConnectGroup, epoch = 0, left: string[] = []): Promise<void> {
   const id = await find();
-  const text = await description(group, epoch);
+  const text = await description(group, epoch, left);
   if (!id) {
     await createPlaylist(TITLE, [], text);
     return;

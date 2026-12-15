@@ -372,6 +372,12 @@ object ConnectDoor {
     }
 
     /** A knock; [id] given only in tests (someone knocking under another device's id). */
+    /**
+     * How many offers one knock answers (a group's devices that are on, each with one). Anyone with the
+     * invite can offer too, and each offer answered is one more code they could choose to reveal.
+     */
+    const val MAX_OFFERS = 3
+
     internal fun knocking(invite: ConnectInvite, myName: String, id: String = PairingCrypto.encode(ByteArray(16).also(random::nextBytes))): Knocking {
         val ecdh = ShareCrypto.keyPair()
         val pub = ShareCrypto.raw(ecdh.public as ECPublicKey)
@@ -396,7 +402,11 @@ object ConnectDoor {
         val c = o.bytes("c")?.takeIf { it.size == AdmitKem.CIPHERTEXT_SIZE } ?: return null
         val h = o.bytes("h")?.takeIf { it.size == 32 } ?: return null
         val key = PairingCrypto.encode(e)
-        val offered = knock.offers.computeIfAbsent(key) { Knocking.Offered(o.text("name").orEmpty().take(60), e, c, h, event.pubkey, knock.newNonce()) }
+        // A few offers at most: each one answered is a code someone could pick to show, out of all they sent.
+        val offered = synchronized(knock.offers) {
+            knock.offers[key] ?: if (knock.offers.size >= MAX_OFFERS) return null
+            else Knocking.Offered(o.text("name").orEmpty().take(60), e, c, h, event.pubkey, knock.newNonce()).also { knock.offers[key] = it }
+        }
         // Another offer under a key heard before (someone replaying it, changed): not answered.
         if (offered.from != event.pubkey || !MessageDigest.isEqual(offered.c, c) || !MessageDigest.isEqual(offered.h, h)) return null
         val text = buildJsonObject {

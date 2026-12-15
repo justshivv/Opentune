@@ -6,7 +6,7 @@ import type { TransportFactory } from '@/together/session';
 import { afterOldSecret, description, keptIn } from './accountSync';
 import { ConnectGroup } from './group';
 import {
-  ConnectDoors, ConnectInvite, groupKey, knock, knocking, MAX_WAITING, NEW_EVERY_MS, NONCE_SIZE, offer, readAnswer, readKnock, readNonce, readOffer,
+  ConnectDoors, ConnectInvite, groupKey, knock, knocking, MAX_OFFERS, MAX_WAITING, NEW_EVERY_MS, NONCE_SIZE, offer, readAnswer, readKnock, readNonce, readOffer,
   readReveal, type Joined, type Knock, type KnockOffer, type KnockRequest,
 } from './invite';
 import VECTOR from './inviteVector.json';
@@ -186,6 +186,22 @@ describe('knocking at the door', () => {
     expect(await readAnswer(invite, made, { ...answer, pubkey: pubOf(newPrivateKey()) })).toBeNull();
   });
 
+  it('answers only a few offers to one knock', async () => {
+    // Someone with the invite sends offer after offer, to reveal only the one whose code matches.
+    const group = await ConnectGroup.generate();
+    const invite = await ConnectInvite.generate(group);
+    const made = await knocking(invite, 'Laptop');
+    const k = (await readKnock(invite, made.content))!;
+    const offers = [];
+    for (let i = 0; i < MAX_OFFERS + 2; i++) offers.push((await offer(invite, k, await ConnectGroup.generate(), 'Pixel 9', newPrivateKey()))!);
+    const nonces = [];
+    for (const o of offers) nonces.push(await readOffer(invite, made, o.offer, newPrivateKey()));
+    expect(nonces.filter(Boolean)).toHaveLength(MAX_OFFERS);
+    expect(nonces.slice(MAX_OFFERS).every((n) => n === null)).toBe(true);
+    // One already answered is answered again (a nonce lost on the way).
+    expect(await readOffer(invite, made, offers[0]!.offer, newPrivateKey())).not.toBeNull();
+  });
+
   it('someone with the invite can’t make the codes match', async () => {
     // An onlooker knocks under the device's id with keys of its own and offers the device keys of its own:
     // it offers before it knows the device's nonce, and the door's code hangs on the door's nonce.
@@ -288,12 +304,15 @@ describe('knocking at the door', () => {
 describe('the account', () => {
   it('keeps which invite, and an old device doesn’t win it', async () => {
     const group = await ConnectGroup.generate();
-    expect(keptIn(await description(group, 4))).toEqual({ invite: (await ConnectInvite.forAccount(group, 4)).bare, epoch: 4 });
-    expect(keptIn(await description(group))).toEqual({ invite: (await ConnectInvite.forAccount(group)).bare, epoch: 0 });
+    expect(keptIn(await description(group, 4))).toEqual({ invite: (await ConnectInvite.forAccount(group, 4)).bare, epoch: 4, left: [] });
+    expect(keptIn(await description(group))).toEqual({ invite: (await ConnectInvite.forAccount(group)).bare, epoch: 0, left: [] });
+    // Groups left because their secret got out are named beside the invite; anything that isn't a tag is dropped.
+    const gone = (await ConnectGroup.generate()).tag;
+    expect(keptIn(await description(group, 2, [gone, 'not a tag', gone]))).toEqual({ invite: (await ConnectInvite.forAccount(group, 2)).bare, epoch: 2, left: [gone] });
     expect(keptIn(`opentune-connect:v1:${group.encoded}`)).toEqual({ secret: group.encoded });
     const other = (await ConnectGroup.generate()).encoded;
-    expect(afterOldSecret(group.encoded, group.encoded)).toEqual({ write: group.encoded, join: null, seen: true });
-    expect(afterOldSecret(other, group.encoded)).toEqual({ write: other, join: null, seen: false });
-    expect(afterOldSecret(null, group.encoded)).toEqual({ write: group.encoded, join: group.encoded, seen: true });
+    // The secret found is never joined: this browser's own group's invite goes back.
+    expect(afterOldSecret(group.encoded, group.encoded)).toEqual({ write: group.encoded, seen: true });
+    expect(afterOldSecret(other, group.encoded)).toEqual({ write: other, seen: false });
   });
 });

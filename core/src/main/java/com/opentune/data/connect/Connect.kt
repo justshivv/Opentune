@@ -170,8 +170,9 @@ object Connect {
             when (p.getString("unsealed_ok", null)) {
                 "yes" -> { unsealed.remove(key); p.edit { remove("${key}_sealed"); putString(key, value) } }
                 "no" -> { unsealed[key] = value; p.edit { remove(key); remove("${key}_sealed") } }
-                // Not asked yet: held, and what's in the clear from before is left as it is until then.
-                else -> { unsealed[key] = value; _askUnsealed.value = true }
+                // Not asked yet: held, and nothing older left on disk, sealed or not: after a restart, an
+                // old secret there (one left because it got out, perhaps) would be taken up again.
+                else -> { unsealed[key] = value; p.edit { remove(key); remove("${key}_sealed") }; _askUnsealed.value = true }
             }
             return
         }
@@ -337,14 +338,15 @@ object Connect {
                             kotlinx.coroutines.withContext(Dispatchers.Main) { setAccountEpoch(epoch) }
                         }
                     }
+                    (read as? ConnectAccountSync.Kept.Invite)?.left?.let(::noteLeft)
                     when (val kept = if (push) null else read) {
-                        null -> { ConnectAccountSync.write(ensureGroupOff(), accountEpoch); null }
+                        null -> { ConnectAccountSync.write(ensureGroupOff(), accountEpoch, leftTags()); null }
                         is ConnectAccountSync.Kept.Secret -> {
-                            val step = ConnectAccountSync.afterOldSecret(_group.value, kept.group)
+                            val step = ConnectAccountSync.afterOldSecret(ensureGroupOff(), kept.group)
                             // Kept for that group only: once this device is in another, it's nothing to change.
                             if (step.seen) prefs?.edit { putString("secret_seen_tag", kept.group.tag); remove("secret_seen") }
-                            ConnectAccountSync.write(step.write, accountEpoch)
-                            step.join
+                            ConnectAccountSync.write(step.write, accountEpoch, leftTags())
+                            null
                         }
                         is ConnectAccountSync.Kept.Invite -> {
                             val mine = _group.value
@@ -352,7 +354,7 @@ object Connect {
                             if (mine != null && ConnectInvite.forAccount(mine, epoch) == kept.invite) {
                                 // An older invite of this group's, put back by a device that missed the change
                                 // (it may be the one that got out): the newer one goes back.
-                                if (epoch < accountEpoch) ConnectAccountSync.write(mine, accountEpoch)
+                                if (epoch < accountEpoch) ConnectAccountSync.write(mine, accountEpoch, leftTags())
                                 null
                             }
                             // Nobody letting it in (the others asleep) leaves this device as it is, to knock next time.
@@ -361,7 +363,13 @@ object Connect {
                         }
                     }
                 }
-            }.onSuccess { kept -> if (kept != null && kept != _group.value) join(kept) }
+            }.onSuccess { kept ->
+                if (kept == null || kept == _group.value) return@onSuccess
+                // Away from a group left because its secret got out: nothing is said under it (whoever has
+                // that secret would hear where everyone went), and it isn't listened to any more.
+                val leaving = _group.value?.tag?.let { it in leftTags() } == true
+                join(kept, bring = !leaving, remember = !leaving)
+            }
                 .onFailure { com.opentune.data.DebugLog.w("Connect", "account sync: ${it.message}") }
         }
     }
@@ -424,8 +432,14 @@ object Connect {
      * the account's playlist from now on knock at the new one's door. The devices in stay in.
      */
     fun newAccountInvite() {
-        setAccountEpoch(accountEpoch + 1)
-        syncAccount(push = true)
+        main.launch {
+            // Past the account's too: on a device that missed an earlier change, its own number + 1 could
+            // be the account's, and the "new" invite would be the same one.
+            val kept = runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { ConnectAccountSync.read() } }.getOrNull()
+            val there = (kept as? ConnectAccountSync.Kept.Invite)?.invite?.accountEpoch ?: 0
+            setAccountEpoch(maxOf(accountEpoch, there) + 1)
+            syncAccount(push = true)
+        }
     }
 
     /** The invite links this device made, and the door they're answered at. */
@@ -518,6 +532,20 @@ object Connect {
     fun pair(group: ConnectGroup) {
         join(group)
         syncAccount(push = true)
+    }
+
+    /** The tags of groups left because their secret got out, as the account named them (newest last). */
+    private fun leftTags(): List<String> = prefs?.getString("left_tags", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+
+    /** Groups the account names as left ([ConnectAccountSync.Kept.Invite.left]), kept here to write back with the invite. */
+    private fun noteLeft(tags: Collection<String>) {
+        val all = (leftTags() + tags).distinct().takeLast(ConnectAccountSync.MAX_LEFT)
+        if (all == leftTags()) return
+        prefs?.edit {
+            putString("left_tags", all.joinToString(","))
+            // This device's group was left (another device changed the secret): it follows, and doesn't change it too.
+            if (prefs?.getString("secret_seen_tag", null) in all) remove("secret_seen_tag")
+        }
     }
 
     /** A new secret: every other device falls out until it's added again. */
@@ -794,6 +822,8 @@ object Connect {
 
     /** Devices heard this run that don't know invites with a code (see [ConnectMsg.Presence.doors]). */
     private val oldDevices = mutableSetOf<String>()
+    /** The group [oldDevices] were heard in. */
+    private var oldDevicesIn: String? = null
 
     /**
      * The group's secret got into the account in the clear (a device not updated wrote it there,
@@ -806,6 +836,8 @@ object Connect {
      * other devices find it there and knock, and the person lets each in with its code.
      */
     private fun secretSeen(view: ConnectView, startedAt: Long, group: ConnectGroup) {
+        // What was heard in another group says nothing of this one.
+        if (oldDevicesIn != group.tag) { oldDevices.clear(); oldDevicesIn = group.tag }
         // A device counts as old once its presence says so, and new again once one says otherwise (updated);
         // one only heard in a state so far isn't counted either way.
         for (d in view.devices) {
@@ -815,9 +847,42 @@ object Connect {
         if (prefs?.getString("secret_seen_tag", null) != group.tag || group != _group.value) return
         if (System.currentTimeMillis() - startedAt < SETTLE_MS || oldDevices.isNotEmpty()) return
         if (view.devices.any { it.seen && it.id < myId }) return
-        prefs?.edit { remove("secret_seen_tag") }
+        if (rotating) return
+        rotating = true
+        main.launch {
+            try { rotate(group) } finally { rotating = false }
+        }
+    }
+
+    @Volatile private var rotating = false
+
+    /**
+     * Changes the secret of [group], which got into the account in the clear. The account is read
+     * first: when another device already left the group (it names it as left), this one follows that
+     * device's group rather than making one more. Otherwise the account gets the new group's invite
+     * and names [group] as left *before* this device goes, so a device of [group] that comes back
+     * (or wakes when this one leaves) reads that and follows instead of changing it again.
+     */
+    private suspend fun rotate(group: ConnectGroup) {
+        val read = runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { ConnectAccountSync.read() } }
+            .onFailure { com.opentune.data.DebugLog.w("Connect", "secret change: ${it.message}") }.getOrNull() ?: return
+        (read as? ConnectAccountSync.Kept.Invite)?.left?.let(::noteLeft)
+        if (group.tag in leftTags()) {
+            prefs?.edit { remove("secret_seen_tag") }
+            syncAccount()
+            return
+        }
+        if (_group.value != group) return
+        val fresh = ConnectGroup.generate()
+        val left = (leftTags() + group.tag).distinct().takeLast(ConnectAccountSync.MAX_LEFT)
+        val written = runCatching { kotlinx.coroutines.withContext(Dispatchers.IO) { ConnectAccountSync.write(fresh, accountEpoch, left) } }
+            .onFailure { com.opentune.data.DebugLog.w("Connect", "secret change: ${it.message}") }.isSuccess
+        // Not in the account (offline, signed out): tried again next session, rather than leaving the others no way to follow.
+        if (!written || _group.value != group) return
+        prefs?.edit { putString("left_tags", left.joinToString(",")); remove("secret_seen_tag") }
         com.opentune.data.DebugLog.i("Connect", "the secret was in the account in the clear: changed for a new one")
-        disconnectAll()
+        // Nobody is told where it went: the devices left behind find the new group's invite in the account.
+        join(fresh, bring = false, remember = false)
         com.opentune.data.Pills.info(Tr.t("Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock."))
     }
 

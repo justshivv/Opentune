@@ -23,6 +23,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -133,6 +134,19 @@ class ConnectInviteTest {
         assertEquals(group, ConnectDoor.readAnswer(invite, knocking, answer)?.group)
         // Nor an answer from another key than the offer's.
         assertNull(ConnectDoor.readAnswer(invite, knocking, answer.copy(pubkey = pubOf(newKey()))))
+    }
+
+    @Test fun aKnockAnswersOnlyAFewOffers() {
+        // Someone with the invite sends offer after offer, to reveal only the one whose code matches.
+        val invite = ConnectInvite.generate(group)
+        val knocking = ConnectDoor.knocking(invite, "Laptop")
+        val knock = ConnectDoor.readKnock(invite, knocking.content)!!
+        val offers = List(ConnectDoor.MAX_OFFERS + 2) { ConnectDoor.offer(invite, knock, ConnectGroup.generate(), "Pixel 9", newKey())!! }
+        val nonces = offers.map { ConnectDoor.readOffer(invite, knocking, it.offer, newKey()) }
+        assertEquals(ConnectDoor.MAX_OFFERS, nonces.count { it != null })
+        assertTrue(nonces.drop(ConnectDoor.MAX_OFFERS).all { it == null })
+        // One already answered is answered again (a nonce lost on the way).
+        assertNotNull(ConnectDoor.readOffer(invite, knocking, offers[0].offer, newKey()))
     }
 
     @Test fun someoneWithTheInviteCantMakeTheCodesMatch() {
@@ -345,13 +359,18 @@ class ConnectInviteTest {
         // What a device from before invites writes back.
         val old = ConnectAccountSync.keptIn("opentune-connect:v1:${group.encoded}") as ConnectAccountSync.Kept.Secret
         assertEquals(group, old.group)
-        // This group's own secret: the invite goes back, nothing is joined, and the secret is to change.
-        assertEquals(ConnectAccountSync.OldSecret(group, null, true), ConnectAccountSync.afterOldSecret(group, old.group))
-        // An old device in another group: this device stays in its own, and its invite goes back.
+        // This group's own secret: the invite goes back, and the secret is to change.
+        assertEquals(ConnectAccountSync.OldSecret(group, true), ConnectAccountSync.afterOldSecret(group, old.group))
+        // An old device in another group (one left because its secret got out, perhaps): never joined, this
+        // device's own group's invite goes back.
         val other = ConnectGroup.generate()
-        assertEquals(ConnectAccountSync.OldSecret(other, null, false), ConnectAccountSync.afterOldSecret(other, old.group))
-        // A device in no group yet joins it, as before invites.
-        assertEquals(ConnectAccountSync.OldSecret(group, group, true), ConnectAccountSync.afterOldSecret(null, old.group))
+        assertEquals(ConnectAccountSync.OldSecret(other, false), ConnectAccountSync.afterOldSecret(other, old.group))
+        // Groups left because their secret got out are named beside the invite; anything that isn't a tag is dropped.
+        val gone = ConnectGroup.generate().tag
+        val named = ConnectAccountSync.keptIn(ConnectAccountSync.description(group, 2, listOf(gone, "not a tag", gone))) as ConnectAccountSync.Kept.Invite
+        assertEquals(setOf(gone), named.left)
+        assertEquals(ConnectInvite.forAccount(group, 2), named.invite)
+        assertEquals(emptySet<String>(), kept.left)
     }
 
     private fun openAnswer(invite: ConnectInvite, content: String): JsonObject {

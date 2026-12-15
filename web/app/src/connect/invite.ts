@@ -17,6 +17,11 @@ const NONCE = 'connect/nonce';
 const REVEAL = 'connect/reveal';
 const OUTDATED = 'connect/outdated';
 export const NONCE_SIZE = 16;
+/**
+ * How many offers one knock answers (a group's devices that are on, each with one). Anyone with the invite can
+ * offer too, and each offer answered is one more code they could choose to reveal. As ConnectDoor.MAX_OFFERS.
+ */
+export const MAX_OFFERS = 3;
 const KNOCK = 'connect/knock';
 const OFFER = 'connect/offer';
 const ANSWER = 'connect/answer';
@@ -400,6 +405,8 @@ export async function readOffer(invite: ConnectInvite, knock: Knocking, event: N
   if (!isEcdh(e) || !c || c.length !== AdmitKem.CIPHERTEXT_SIZE || !h || h.length !== 32) return null;
   const key = toBase64Url(e);
   let offered = knock.offers.get(key);
+  // A few offers at most: each one answered is a code someone could pick to show, out of all they sent.
+  if (!offered && knock.offers.size >= MAX_OFFERS) return null;
   if (!offered) {
     offered = { by: (text(o, 'name') ?? '').slice(0, 60), e, c, h, from: event.pubkey, n: knock.nonces(), code: null };
     knock.offers.set(key, offered);

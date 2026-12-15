@@ -715,7 +715,7 @@ describe('the group kept in the YouTube account', () => {
     const g = await ConnectGroup.generate();
     const text = await description(g);
     expect(text).not.toContain(g.encoded);
-    expect(keptIn(JSON.stringify({ header: { description: { runs: [{ text }] } } }))).toEqual({ invite: (await ConnectInvite.forAccount(g)).bare, epoch: 0 });
+    expect(keptIn(JSON.stringify({ header: { description: { runs: [{ text }] } } }))).toEqual({ invite: (await ConnectInvite.forAccount(g)).bare, epoch: 0, left: [] });
     // A secret kept from before invites is still read.
     expect(keptIn(`opentune-connect:v1:${g.encoded}`)).toEqual({ secret: g.encoded });
     expect(keptIn('{"header":{"description":"just a playlist"}}')).toBeNull();

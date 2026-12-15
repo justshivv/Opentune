@@ -385,7 +385,7 @@ fun ConnectKnocks() {
         AlertDialog(
             onDismissRequest = {},
             title = { Text("Save your devices' key unencrypted?") },
-            text = { Text("This phone can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.") },
+            text = { Text("This device can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.") },
             confirmButton = { TextButton({ Connect.keepUnsealed(true) }) { Text("Save it") } },
             dismissButton = { TextButton({ Connect.keepUnsealed(false) }) { Text("Only until it closes") } },
         )
