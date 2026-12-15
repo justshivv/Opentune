@@ -291,7 +291,15 @@ class PlaybackService : MediaLibraryService() {
     private fun warmVideoPicture(id: String) {
         if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id)) return
         scope.launch(Dispatchers.IO) {
-            runCatching { StreamResolver.resolveVideo(id, videoHeightFor(id)) }
+            runCatching {
+                StreamResolver.resolveVideo(id, videoHeightFor(id))
+                // And the picture's opening into the cache, so the switch
+                // starts from the phone instead of the network.
+                val factory = preloadCache ?: return@runCatching
+                val spec = androidx.media3.datasource.DataSpec.Builder()
+                    .setUri(videoOnlyUri(id, height = videoHeightFor(id))).setPosition(0).setLength(4_000_000).build()
+                androidx.media3.datasource.cache.CacheWriter(factory.createDataSource(), spec, null, null).cache()
+            }
         }
     }
 
