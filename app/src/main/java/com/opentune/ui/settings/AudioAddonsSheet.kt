@@ -228,10 +228,9 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                 clip = false
                             }
                             .then(
-                                if (official) Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                if (official) Modifier
                                     .clip(AppShapes.large)
                                     .background(Brush.horizontalGradient(if (officialLight) listOf(Color(0xFFE6E1FF), Color(0xFFDCD4FF), Color(0xFFCFC4FF)) else listOf(Color(0xFF171430), Color(0xFF1E1A40), Color(0xFF241F4A))))
-                                    .border(1.dp, Color(0xFF8B7FF0).copy(alpha = 0.35f), AppShapes.large)
                                 else Modifier.background(
                                     // Only a row being dragged has a card of its own, lifted off the list. At rest
                                     // the rows sit on the group's card (on the page itself in the Poster layout),
