@@ -195,13 +195,18 @@ fun SubtitleLine(
     style: TextStyle = MaterialTheme.typography.bodyMedium,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     textAlign: TextAlign? = null,
+    machineMade: Boolean = false,
 ) {
-    if (!explicit) {
+    if (!explicit && !machineMade) {
         Text(text, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, style = style, color = color, textAlign = textAlign)
         return
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (textAlign == TextAlign.Center) Arrangement.Center else Arrangement.Start) {
-        ExplicitBadge(color = color)
+        if (explicit) ExplicitBadge(color = color)
+        if (machineMade) {
+            if (explicit) Spacer(Modifier.width(6.dp))
+            AiBadge(color = color)
+        }
         if (text.isNotBlank()) {
             Spacer(Modifier.width(6.dp))
             Text(text, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style, color = color)
