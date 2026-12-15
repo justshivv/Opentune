@@ -243,8 +243,9 @@ object Connect {
     fun setSyncAddons(on: Boolean) {
         if (_syncAddons.value == on) return
         _syncAddons.value = on
-        // Turned on again, the lists are compared again: the group's may have changed meanwhile.
-        prefs?.edit { putBoolean("sync_addons", on); if (on) forgetAddonSync() }
+        // Turned on again, the lists are compared again: the group's may have changed meanwhile. Turned off,
+        // the add-ons held only for the other devices go too, and stop counting against the 20.
+        prefs?.edit { putBoolean("sync_addons", on); forgetAddonSync() }
         restart()
     }
 

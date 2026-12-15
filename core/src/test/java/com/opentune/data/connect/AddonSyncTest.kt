@@ -373,6 +373,55 @@ class AddonSyncTest {
         phone.stop(); pc.stop()
     }
 
+    @Test fun aRemovalOnTheFirstDeviceIsTakenByOneThatJoinedWithTheSameList() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), own("y")))
+        waitFor { relay.kept != null && phone.store.settled }
+        // Another device joins with the same list: it says nothing, so the phone never hears one.
+        val web = Device("web", relay, listOf(own("x"), own("y")))
+        waitFor { web.store.settled }
+        // The phone removes y, then x: each is an edit, taken without asking.
+        phone.list.edit(listOf(own("x")))
+        waitFor { web.list.items.value.bare() == listOf(own("x")) }
+        phone.list.edit(emptyList())
+        waitFor { web.list.items.value.bare().isEmpty() }
+        assertNull(web.sync.question.value)
+        phone.stop(); web.stop()
+    }
+
+    @Test fun aRemovalOnTheFirstDeviceIsntUndoneByOneThatCombined() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), admin("a")))
+        waitFor { relay.kept != null && phone.store.settled }
+        // A TV with only catalog add-ons combines and says the combined list as the newest.
+        val tv = Device("tv", relay, listOf(admin("b")))
+        waitFor { tv.store.settled && tv.list.items.value.bare().any { it.ref == own("x").ref } }
+        waitFor { relay.list()?.any { it.ref == admin("b").ref } == true }
+        runBlocking { delay(300) }
+        // The phone removes x: the TV takes it, and x doesn't come back on the phone.
+        phone.list.edit(phone.list.items.value.filter { it.ref != own("x").ref })
+        waitFor { tv.list.items.value.bare().none { it.ref == own("x").ref } }
+        runBlocking { delay(500) }
+        assertTrue(phone.list.items.value.bare().none { it.ref == own("x").ref })
+        assertNull(tv.sync.question.value)
+        phone.stop(); tv.stop()
+    }
+
+    @Test fun aListFromFarAheadIsTakenAsFromALittleAhead() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x")))
+        waitFor { relay.kept != null && phone.store.settled }
+        // Someone with the secret (or a wrong clock) says a list from years ahead.
+        val mail = AddonMail(secret)
+        relay.Link().publish(mail.event(AddonsBox(at = now + 10L * 365 * 24 * 3600_000, by = "zz", sources = listOf(own("y"))), now / 1000 + 1))
+        waitFor { phone.list.items.value.bare() == listOf(own("y")) }
+        // A change made here a little later still wins.
+        now += 11 * 60_000L
+        phone.list.edit(listOf(own("z")))
+        waitFor { relay.list()?.bare() == listOf(own("z")) }
+        phone.stop()
+    }
+
     @Test fun aGroupListComingLateAfterARestartIsAskedAbout() {
         val relay = Relay()
         // The PC's add-on, added before the phone's list was last changed.

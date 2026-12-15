@@ -177,9 +177,10 @@ internal object DesktopConnect {
         mainScope.launch {
             if (_syncAddons.value == on) return@launch
             _syncAddons.value = on
-            // Turned on again, the lists are compared again: the group's may have changed meanwhile.
+            // Turned on again, the lists are compared again: the group's may have changed meanwhile. Turned
+            // off, the add-ons held only for the other devices go too, and stop counting against the 20.
             prefs.edit().putBoolean(KEY_SYNC_ADDONS, on).apply()
-            if (on) DesktopAddonSyncStore.forget()
+            DesktopAddonSyncStore.forget()
             if (_enabled.value && _group.value != null) startSessionOnMain()
         }
     }
@@ -292,7 +293,8 @@ internal object DesktopConnect {
         val nameAtStart = myName
         val carried = took
         viewJob = mainScope.launch { stateFlow.collect { _view.value = it } }
-        val sharingAddons = _syncAddons.value
+        // Not while the add-on list couldn't be opened: what would be said is an empty list, not the person's.
+        val sharingAddons = _syncAddons.value && !Addons.unreadable
         starting = mainScope.launch {
             // Key generation runs off the main thread; the session itself runs on mainScope (Dispatchers.Main).
             var addonMail: AddonMail? = null

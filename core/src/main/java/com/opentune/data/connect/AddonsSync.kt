@@ -120,7 +120,10 @@ internal class AddonsSync(
     fun start() {
         jobs += scope.launch {
             transport.events.collect { event ->
-                val box = mail.open(event) ?: return@collect
+                val opened = mail.open(event) ?: return@collect
+                // A list from far ahead of this clock (a wrong clock, or a forged one) is taken as from a
+                // little ahead: it can't outrank every change made here for good.
+                val box = opened.at.coerceAtMost(clock() + AHEAD_MS).let { if (it == opened.at) opened else opened.copy(at = it) }
                 lock.withLock {
                     latestCreated = maxOf(latestCreated, event.createdAt)
                     if (latest.let { it == null || box.at > it.at || (box.at == it.at && box.by > it.by) }) latest = box
@@ -328,8 +331,10 @@ internal class AddonsSync(
 
     private fun say() {
         val sources = mine()
-        // Never merged with the group's list (none heard yet): the others combine it, not take it.
-        val box = AddonsBox(at = store.at, by = myId, sources = sources, fresh = store.alone)
+        // The list this device settled alone with, unchanged since and never merged with the group's
+        // (none heard yet): the others combine it, not take it. A change made since is an edit like any.
+        val fresh = store.alone && store.aloneAt > 0 && store.at <= store.aloneAt
+        val box = AddonsBox(at = store.at, by = myId, sources = sources, fresh = fresh)
         val created = maxOf(clock() / 1000, latestCreated + 1)
         // Not sent (no relay open): said once they're back and through what they keep.
         if (!transport.publish(mail.event(box, created))) return
@@ -342,5 +347,7 @@ internal class AddonsSync(
 
     private companion object {
         const val TAG = "AddonsSync"
+        /** How far ahead of this device's clock a list's time is believed. */
+        const val AHEAD_MS = 10 * 60_000L
     }
 }

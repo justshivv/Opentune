@@ -178,6 +178,9 @@ const arrivalToast = (a: AddonArrival) => toast(a.from ? `New audio add-on from 
  * said before the relays have told what they keep, after every reconnect. The first time, two
  * different lists wait for the person's pick.
  */
+/** How far ahead of this device's clock a list's time is believed. */
+const AHEAD_MS = 10 * 60_000;
+
 export class AddonsSync {
   private pool: AddonsTransport | null = null;
   private ready = false;
@@ -298,7 +301,10 @@ export class AddonsSync {
   }
 
   private async onEvent(event: NostrEvent): Promise<void> {
-    const box = await this.mail.open(event);
+    const opened = await this.mail.open(event);
+    // A list from far ahead of this clock (a wrong clock, or a forged one) is taken as from a little ahead:
+    // it can't outrank every change made here for good.
+    const box = opened && opened.at > this.clock() + AHEAD_MS ? { ...opened, at: this.clock() + AHEAD_MS } : opened;
     if (!box) return;
     this.latestCreated = Math.max(this.latestCreated, event.created_at);
     if (!this.latest || box.at > this.latest.at || (box.at === this.latest.at && box.by > this.latest.by)) this.latest = box;
@@ -443,8 +449,10 @@ export class AddonsSync {
     const pool = this.pool;
     if (!pool) return;
     const sources = this.mine();
-    // Never merged with the group's list (none heard yet): the others combine it, not take it.
-    const box: AddonsBox = { v: 1, at: this.store.at, by: this.myId, sources, ...(this.store.alone ? { fresh: true as const } : {}) };
+    // The list this browser settled alone with, unchanged since and never merged with the group's (none
+    // heard yet): the others combine it, not take it. A change made since is an edit like any.
+    const fresh = this.store.alone && this.store.aloneAt > 0 && this.store.at <= this.store.aloneAt;
+    const box: AddonsBox = { v: 1, at: this.store.at, by: this.myId, sources, ...(fresh ? { fresh: true as const } : {}) };
     const created = Math.max(Math.floor(this.clock() / 1000), this.latestCreated + 1);
     // Not sent (no relay open): said once they're back and through what they keep.
     if (!pool.publish(await this.mail.event(box, created))) return;

@@ -484,8 +484,9 @@ export function setSyncPlays(on: boolean): void {
 
 export function setSyncAddons(on: boolean): void {
   if (on === useConnect.getState().saved.syncAddons) return;
-  // Turned on again, the lists are compared again: the group's may have changed meanwhile.
-  if (on) forgetAddonSync();
+  // Turned on again, the lists are compared again: the group's may have changed meanwhile. Turned off, the
+  // add-ons held only for the other devices go too, and stop counting against the 20.
+  forgetAddonSync();
   update({ syncAddons: on });
   restart();
 }

@@ -75,6 +75,13 @@ internal object Addons {
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private var file = File(System.getProperty("user.home"), ".opentune/sources.json")
+    /**
+     * Whether the saved list couldn't be opened this run ([load]): it's left as it is on disk, changes made
+     * meanwhile last until quitting, and Connect doesn't share an empty list in its place. Declared before
+     * the list, as it's set while that loads.
+     */
+    @Volatile var unreadable = false
+        private set
     private val saved = MutableStateFlow(load())
 
     private val _sources = MutableStateFlow(saved.value.sources)
@@ -93,8 +100,16 @@ internal object Addons {
      * The list, sealed by [SecretVault]: an add-on's address can carry a token, and with Connect the
      * other devices' add-ons land here too. A list from before, in the clear, is sealed once read.
      */
-    private fun load(): Saved = runCatching { json.decodeFromString<Saved>(SecretVault.read(file)!!) }.getOrDefault(Saved())
-        .let { it.copy(sources = it.sources.filterNot { source -> retired(source.url) }) }
+    private fun load(): Saved {
+        val text = SecretVault.read(file)
+        // Sealed, and the key isn't here this run (a locked keyring that didn't answer in time): what's
+        // in it is still the list. Nothing is written over it, and nothing is said to the other devices.
+        unreadable = text == null && SecretVault.isSealed(file)
+        if (unreadable) System.err.println("[addons] the list is sealed and couldn't be opened: kept as it is")
+        return runCatching { json.decodeFromString<Saved>(text!!) }.getOrDefault(Saved())
+            .let { it.copy(sources = it.sources.filterNot { source -> retired(source.url) }) }
+    }
+
 
     /**
      * A Monochrome source saved before it was removed: dropped from the list, so songs play from the others.
@@ -112,6 +127,7 @@ internal object Addons {
         _sources.value = next.sources
         _jioSaavn.value = next.jioSaavn
         _lossless.value = next.lossless
+        if (unreadable) return
         runCatching {
             file.parentFile.mkdirs()
             SecretVault.write(file, json.encodeToString(Saved.serializer(), next))
@@ -147,10 +163,10 @@ internal object Addons {
         _edits.tryEmit(Unit)
     }
 
-    /** Adds the listener's own add-on, after reading its manifest. */
     /** The person's own add-ons kept here only for the other devices (Connect's add-on sync). */
     @Volatile var keptForOthers: () -> Int = { 0 }
 
+    /** Adds the listener's own add-on, after reading its manifest. */
     suspend fun add(raw: String) {
         val url = manifestUrl(raw)
         require(!retired(url)) { "NepTune no longer offers this source." }

@@ -329,6 +329,62 @@ describe('between devices', () => {
     a.sync.stop(); b.sync.stop();
   });
 
+  it('a removal on the first device is taken by one that joined with the same list', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), own('y')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    // Another device joins with the same list: it says nothing, so the phone never hears one.
+    const web = new List([own('x'), own('y')]);
+    const b = await device('web', relay, web);
+    await wait(100);
+    // The phone removes y, then x: each is an edit, taken without asking.
+    phone.set([own('x')]);
+    await until(() => web.items.length === 1);
+    phone.set([]);
+    await until(() => web.items.length === 0);
+    expect(b.asked()).toBeNull();
+    a.sync.stop(); b.sync.stop();
+  });
+
+  it('a removal on the first device isn\'t undone by one that combined', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), admin('a')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    // A TV with only catalog add-ons combines and says the combined list as the newest.
+    const tv = new List([admin('b')]);
+    const b = await device('tv', relay, tv);
+    await until(() => tv.items.some((s) => refOf(s) === refOf(own('x'))));
+    await wait(100);
+    // The phone removes x: the TV takes it, and x doesn't come back on the phone.
+    phone.set(phone.items.filter((s) => refOf(s) !== refOf(own('x'))));
+    await until(() => !tv.items.some((s) => refOf(s) === refOf(own('x'))));
+    await wait(200);
+    expect(phone.items.some((s) => refOf(s) === refOf(own('x')))).toBe(false);
+    expect(b.asked()).toBeNull();
+    a.sync.stop(); b.sync.stop();
+  });
+
+  it('takes a list from far ahead as from a little ahead', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    // Someone with the secret (or a wrong clock) says a list from years ahead.
+    const mail = await AddonMail.of(secret());
+    const pool = relay.factory({}, () => {}, () => {}, () => {});
+    pool.start();
+    pool.publish(await mail.event({ v: 1, at: now + 10 * 365 * 24 * 3600_000, by: 'zz', sources: [own('y')] }, Math.floor(now / 1000) + 1));
+    await until(() => phone.items.length === 1 && refOf(phone.items[0]!) === refOf(own('y')));
+    // A change made here a little later still wins.
+    now += 11 * 60_000;
+    phone.set([own('z')]);
+    await untilKept(relay, [own('z')]);
+    a.sync.stop();
+    pool.close();
+  });
+
   it('asks about a group list coming late after a reload', async () => {
     const relay = new Relay();
     // The browser's add-on, added before the phone's list was last changed.

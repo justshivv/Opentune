@@ -43,14 +43,16 @@ private fun KeyringChoice(onDismiss: () -> Unit) {
     ) {
         Column {
             Text(
-                "NepTune keeps your sign-ins (YouTube Music, Last.fm, Subsonic) encrypted with a key from your " +
-                    "system's keyring, and none answered on this computer.",
+                "NepTune keeps your sign-ins (YouTube Music, Last.fm, Subsonic) and your list of add-ons, whose " +
+                    "addresses can hold a password, encrypted with a key from your system's keyring, and none " +
+                    "answered on this computer.",
                 style = PageType.cardLine, color = PageInk.grey,
             )
             Spacer(Modifier.height(10.dp))
             Text(
                 "You can keep them in files in your home folder that only your user can read, but they won't be " +
-                    "encrypted. Or keep them only until you quit NepTune and sign in again next time.",
+                    "encrypted. Or keep them only until you quit NepTune: you'll sign in and add your add-ons " +
+                    "again next time.",
                 style = PageType.cardLine, color = PageInk.grey,
             )
             if (com.sun.jna.Platform.isLinux()) {
