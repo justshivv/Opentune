@@ -54,7 +54,11 @@ class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutpu
             if (BitPerfectUsb.jackMixerOffers(config.sampleRate, channels)) return super.getAudioOutput(config)
             val opened = runCatching { AAudioExclusiveOutput.open(config, channels, bits, deviceId = jack.id, name = "Headphone jack") }
                 .onFailure { Log.w("NativeOutput", "Couldn't open the headphone jack exclusively", it) }.getOrNull()
-            return opened ?: super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+            if (opened != null) {
+                onBitPerfectOpening?.invoke()
+                return opened
+            }
+            return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
         }
         val out = runCatching {
             when (mode) {
@@ -62,12 +66,22 @@ class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutpu
                 else -> AAudioExclusiveOutput.open(config, channels, bits)
             }
         }.onFailure { Log.w("NativeOutput", "Couldn't open the bit-perfect output", it) }.getOrNull()
-        return out ?: super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+        if (out != null) {
+            onBitPerfectOpening?.invoke()
+            return out
+        }
+        return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
     }
 
     companion object {
         /** The bit-perfect path chosen in Settings. */
         @Volatile var mode: BitPerfectOutput = BitPerfectOutput.OFF
+        /**
+         * Called on the playback thread as a native bit-perfect output opens, before
+         * any samples reach it, so the service can put its software gain in place
+         * synchronously instead of waiting for a status flow update.
+         */
+        @Volatile var onBitPerfectOpening: (() -> Unit)? = null
         private val CARRIERS = setOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT)
 
         internal fun encodingFor(bytes: Int) = when (bytes) {

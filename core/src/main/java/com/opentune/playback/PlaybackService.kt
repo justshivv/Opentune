@@ -844,6 +844,7 @@ class PlaybackService : MediaLibraryService() {
             am.registerAudioDeviceCallback(deviceCallback, null)
             am.registerAudioPlaybackCallback(otherAudioCallback, null)
         }
+        com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectOpening = bitPerfectOpeningHook
         scope.launch {
             AppSettings.playback.map { it.preferUsbDac }.distinctUntilChanged().collect { applyPreferredDevice() }
         }
@@ -1316,6 +1317,9 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        if (com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectOpening === bitPerfectOpeningHook) {
+            com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectOpening = null
+        }
         // The card comes down with the service, and the session closes with it,
         // now: a socket left to die on its own keeps the card up until Discord's
         // heartbeat gives up on it, the best part of a minute.
@@ -3590,6 +3594,9 @@ class PlaybackService : MediaLibraryService() {
 
     private var exclusiveWas: com.opentune.data.settings.BitPerfectOutput? = null
 
+    /** Put the bit-perfect software gain in place synchronously as a native output opens. */
+    private val bitPerfectOpeningHook: () -> Unit = { applyDspParams(forceBitPerfect = true) }
+
     /** Pending resume after handing the USB DAC from the direct driver back to Android's audio stack. */
     private var usbHandoffJob: Job? = null
 
@@ -3638,11 +3645,11 @@ class PlaybackService : MediaLibraryService() {
      * synchronously before a direct sink opens keeps the first samples from
      * bursting out at full scale when switching from Off while a song plays.
      */
-    private fun applyDspParams() {
+    private fun applyDspParams(forceBitPerfect: Boolean = false) {
         val pb = AppSettings.playback.value
         val sound = AppSettings.sound.value
         val eq = AppSettings.equalizer.value
-        val params = if (bitPerfectDspActive()) {
+        val params = if (forceBitPerfect || bitPerfectDspActive()) {
             DspParams(outputGainDb = audioManager?.let(BitPerfectUsb::softwareGainDb) ?: 0f)
         } else {
             // Bit-perfect means nothing but the volume touches the samples. Saving an
