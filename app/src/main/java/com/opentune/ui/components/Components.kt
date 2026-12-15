@@ -479,7 +479,7 @@ internal fun SongPreview(song: Song) {
         Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(52.dp))
         Column(Modifier.weight(1f)) {
             Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-            SubtitleLine(listOfNotNull(song.artist.takeIf { it.isNotBlank() }, song.durationText).joinToString(" • "), explicit = song.isExplicit == true, machineMade = com.opentune.data.settings.AppSettings.playback.value.aiShield == "MARK" && com.opentune.data.library.AiShield.judge(song.title, song.artist, videoId = song.videoId) != com.opentune.data.library.AiVerdict.CLEAN)
+            SubtitleLine(listOfNotNull(song.artist.takeIf { it.isNotBlank() }, song.durationText).joinToString(" • "), explicit = song.isExplicit == true, machineMade = com.opentune.data.settings.AppSettings.playback.value.aiShield == "MARK" && com.opentune.data.library.AiShield.judge(song.title, song.artist, hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.value, allowed = com.opentune.data.library.AiShieldStore.allowed.value, videoId = song.videoId) != com.opentune.data.library.AiVerdict.CLEAN)
         }
         Icon(ImageVector.vectorResource(AppIcons.MoreVert), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
