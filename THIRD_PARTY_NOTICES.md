@@ -39,7 +39,9 @@ GPLv3 license. The InnerTubeX glue and the PoToken WebView
 (`data/innertube/InnerTubeXResolver.kt`, `data/innertube/potoken/`,
 `assets/po_token.html`) also come from BitChord; the PoToken code follows
 NewPipe's design. [InnerTubeX](https://github.com/MetrolistGroup/innertubex)
-by MetrolistGroup and [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)
+by MetrolistGroup, its JavaScript interpreter
+[quackjs](https://github.com/MetrolistGroup/quackjs) and
+[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor)
 are used as libraries under GPLv3. Liquid Glass uses Kyant's
 [backdrop](https://github.com/Kyant0/AndroidLiquidGlass) library, and
 frosted glass uses [Haze](https://github.com/chrisbanes/haze). The

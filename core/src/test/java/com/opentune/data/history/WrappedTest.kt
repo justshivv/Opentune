@@ -128,4 +128,15 @@ class WrappedTest {
         assertEquals(245_000, Wrapped.listenedMs(PlayRecord("x", "t", "a", durationText = "4:05", playedAt = 0)))
         assertEquals(180_000, Wrapped.listenedMs(PlayRecord("x", "t", "a", playedAt = 0)))
     }
+
+    @Test fun theTopArtistsPagePlaysAnotherOfTheirSongsThanTheTopSong() {
+        // "a" is played most and is the top artist's, who also has "b": their page plays "b".
+        val records = List(5) { play("a", "Ann", 2 + it, 10) } + List(3) { play("b", "Ann", 2 + it, 12) } + play("c", "Cy", 3, 9)
+        val s = Wrapped.summarize(records, at(1, 0), at(31, 0), utc)
+        assertEquals("a", s.topSongs.first().song?.videoId)
+        assertEquals("b", s.topArtists.first().song?.videoId)
+        // An artist with only the top song keeps it.
+        val only = Wrapped.summarize(List(4) { play("a", "Ann", 2 + it, 10) } + play("c", "Cy", 3, 9), at(1, 0), at(31, 0), utc)
+        assertEquals("a", only.topArtists.first().song?.videoId)
+    }
 }

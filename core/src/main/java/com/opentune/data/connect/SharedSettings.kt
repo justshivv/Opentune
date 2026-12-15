@@ -13,17 +13,17 @@ import kotlinx.serialization.json.JsonObject
  * Plain Kotlin, so the desktop compiles it as it is.
  */
 object SharedSettings {
-    /** The parts of [SettingsState] another device may take; the searches stay where they were made. */
+    /** The parts of [SettingsState] another device may take; the searches and each device's list orders stay where they were made. */
     private val SECTIONS = setOf("theme", "sound", "equalizer", "playback", "ui", "library", "lyrics")
-    private val SEARCHES = setOf("recentSearches", "recentAddonSearches")
+    private val LOCAL = setOf("recentSearches", "recentAddonSearches", "listOrders")
 
     /** As many songs' own lyrics offsets and sources as AppSettings keeps. */
     private const val MAX_PER_SONG = 500
 
-    /** [state] as it's sent: the document AppSettings saves and exports, without the searches. */
+    /** [state] as it's sent: the document AppSettings saves and exports, without the searches or list orders. */
     fun document(state: SettingsState): JsonObject {
         val all = AppSettings.json.encodeToJsonElement(SettingsState.serializer(), state) as JsonObject
-        return JsonObject(all.filterKeys { it !in SEARCHES })
+        return JsonObject(all.filterKeys { it !in LOCAL })
     }
 
     /**
@@ -80,6 +80,7 @@ object SharedSettings {
      * belongs to this device. Kept as they are here:
      *
      * - The searches: recentSearches, recentAddonSearches.
+     * - The order each list was sorted by: listOrders.
      * - theme: dynamicColor (the wallpaper's colours, a phone's own), the seed colour when the
      *   sender uses its wallpaper's (its seed then isn't what it shows), and the imported font
      *   (customFontId and customFontName name a file on this device; a sender's CUSTOM font
@@ -119,6 +120,7 @@ object SharedSettings {
         return incoming.copy(
             recentSearches = current.recentSearches,
             recentAddonSearches = current.recentAddonSearches,
+            listOrders = current.listOrders,
             theme = inTheme.copy(
                 dynamicColor = t.dynamicColor,
                 seedColor = if (inTheme.dynamicColor) t.seedColor else inTheme.seedColor,

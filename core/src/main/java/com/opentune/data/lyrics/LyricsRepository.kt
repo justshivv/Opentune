@@ -86,6 +86,17 @@ object LyricsRepository {
             runCatching { json.decodeFromString(Lyrics.serializer(), f.readText()) }.getOrNull()
         }?.let { LyricsQuality.tidy(it, durationMs) }
 
+    /** The downloaded song's lyrics as plain text, for embedding in an exported copy. */
+    fun offlineText(videoId: String): String? {
+        val found = offlineFile(videoId)?.takeIf { it.exists() }?.let { f ->
+            runCatching { json.decodeFromString(Lyrics.serializer(), f.readText()) }.getOrNull()
+        } ?: return null
+        return when (found) {
+            is Lyrics.Plain -> found.text
+            is Lyrics.Synced -> found.lines.joinToString("\n") { it.text }
+        }.takeIf { it.isNotBlank() }
+    }
+
     /** Fetches and keeps the lyrics for a downloaded song; called by the download job. */
     suspend fun saveOffline(videoId: String, title: String, artist: String, durationMs: Long) {
         val f = offlineFile(videoId) ?: return

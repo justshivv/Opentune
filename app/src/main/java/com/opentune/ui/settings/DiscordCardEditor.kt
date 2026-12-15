@@ -1,0 +1,230 @@
+package com.opentune.ui.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.opentune.data.discord.DiscordCard
+import com.opentune.data.discord.DiscordRpc
+import com.opentune.ui.components.AppSwitch
+import com.opentune.ui.components.ChoiceSheet
+import com.opentune.ui.components.GroupCard
+import com.opentune.ui.components.PageHeader
+import com.opentune.ui.components.GroupLabel
+import com.opentune.ui.components.NavRow
+import com.opentune.ui.components.RowDivider
+import com.opentune.ui.components.ToggleRow
+import com.opentune.ui.theme.AppIcons
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.opentune.ui.theme.Text
+
+/**
+ * The Discord card, designed by its owner: a live example drawn the way
+ * Discord draws it, over the words and switches that shape it. The app's
+ * mark on the cover's corner is part of the example and of every card;
+ * nothing here can take it off.
+ */
+@Composable
+internal fun DiscordCardPreview() {
+    val card by DiscordRpc.card.collectAsState()
+    var picking by remember { mutableStateOf<String?>(null) }
+    val live by DiscordRpc.now.collectAsState()
+    var tick by remember { mutableStateOf(0L) }
+    androidx.compose.runtime.LaunchedEffect(live?.playing, live?.videoId) {
+        tick = 0L
+        while (live?.playing == true) {
+            kotlinx.coroutines.delay(500)
+            tick += (500 * (live?.rate ?: 1f)).toLong()
+        }
+    }
+    val sample = (live?.let { it.copy(positionMs = (it.positionMs + tick).coerceAtMost(if (it.durationMs > 0) it.durationMs else Long.MAX_VALUE)) }) ?: DiscordRpc.NowPlaying(
+        videoId = "", title = "Tell Me Something I Don't Know", artist = "aerluc",
+        album = "Single", artworkUrl = null, durationMs = 140_000, positionMs = 28_000,
+        rate = 1f, playing = true, quality = "127 kbps · 48 kHz",
+    )
+    Column {
+        GroupLabel("Live preview")
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            // The live example, in Discord's own dress.
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFF2B2D31)).padding(16.dp),
+            ) {
+                Text(
+                    "Listening to " + card.fill(card.heading, sample),
+                    color = Color(0xFFDBDEE1), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        com.opentune.ui.components.Artwork(
+                            sample.artworkUrl, Modifier.size(64.dp), RoundedCornerShape(8.dp),
+                        )
+                        // The app's mark, badged on the corner. Always.
+                        com.opentune.ui.components.Artwork(
+                            "https://raw.githubusercontent.com/justshivv/Opentune/main/site/icon-512.png",
+                            Modifier.align(Alignment.BottomEnd)
+                                .offset(x = 4.dp, y = 4.dp).size(26.dp), CircleShape,
+                        )
+                    }
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(
+                            card.fill(card.details, sample),
+                            color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            if (sample.playing) card.fill(card.state, sample)
+                            else DiscordRpc.pausedState(sample, card.pausedText),
+                            color = Color(0xFFB5BAC1), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (card.showProgress && sample.playing) {
+                    Spacer(Modifier.height(14.dp))
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF4E5058))) {
+                        Box(Modifier.fillMaxWidth(if (sample.durationMs > 0) (sample.positionMs.toFloat() / sample.durationMs).coerceIn(0f, 1f) else 0f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF5865F2)))
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Text(clockText(sample.positionMs), color = Color(0xFFB5BAC1), fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text(clockText(sample.durationMs), color = Color(0xFFB5BAC1), fontSize = 13.sp)
+                    }
+                }
+                if (card.showButtons && sample.playing) {
+                    Spacer(Modifier.height(12.dp))
+                    Row {
+                        listOf("Listen on YouTube Music", "Get NepTune").forEach { label ->
+                            Box(
+                                Modifier.padding(end = 8.dp).clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFF4E5058)).padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) { Text(label, color = Color.White, fontSize = 13.sp, maxLines = 1) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DiscordCardEditor() {
+    val card by DiscordRpc.card.collectAsState()
+    val cardOn by DiscordRpc.enabled.collectAsState()
+    var picking by remember { mutableStateOf<String?>(null) }
+    Column {
+        GroupLabel("Activity content")
+        GroupCard {
+            NavRow("Activity name", { picking = "heading" }, summary = labelOf(card.heading), icon = ImageVector.vectorResource(AppIcons.FormatSize), enabled = cardOn)
+            RowDivider()
+            NavRow("Activity details", { picking = "details" }, summary = labelOf(card.details), icon = ImageVector.vectorResource(AppIcons.MusicNote), enabled = cardOn)
+            RowDivider()
+            NavRow("Activity state", { picking = "state" }, summary = labelOf(card.state), icon = ImageVector.vectorResource(AppIcons.PlayCircle), enabled = cardOn)
+            RowDivider()
+            NavRow("Paused word", { picking = "paused" }, summary = card.pausedText, icon = ImageVector.vectorResource(AppIcons.Schedule), enabled = cardOn)
+        }
+        GroupLabel("Image and extras")
+        GroupCard {
+            ToggleRow("Show quality", card.showQuality, { DiscordRpc.setCard(card.copy(showQuality = it)) }, icon = ImageVector.vectorResource(AppIcons.HighQuality), enabled = cardOn)
+            RowDivider()
+            ToggleRow("Show album", card.showAlbum, { DiscordRpc.setCard(card.copy(showAlbum = it)) }, icon = ImageVector.vectorResource(AppIcons.Album), enabled = cardOn)
+            RowDivider()
+            ToggleRow("Show buttons", card.showButtons, { DiscordRpc.setCard(card.copy(showButtons = it)) }, icon = ImageVector.vectorResource(AppIcons.TouchApp), enabled = cardOn)
+            RowDivider()
+            ToggleRow("Show progress", card.showProgress, { DiscordRpc.setCard(card.copy(showProgress = it)) }, icon = ImageVector.vectorResource(AppIcons.LineWeight), enabled = cardOn)
+        }
+        GroupLabel("Reset")
+        GroupCard {
+            NavRow(
+                "Reset card", { DiscordRpc.setCard(DiscordCard.DEFAULT) },
+                summary = "Back to the original design. The NepTune mark stays on the cover, always.",
+                icon = ImageVector.vectorResource(AppIcons.Autorenew),
+                enabled = cardOn && card != DiscordCard.DEFAULT,
+            )
+        }
+    }
+    picking?.let { which ->
+        val options = when (which) {
+            "paused" -> listOf("Paused", "On pause", "Taking a break", "Stopped").map { it to it }
+            else -> LINE_OPTIONS
+        }
+        val current = when (which) {
+            "heading" -> card.heading; "details" -> card.details; "state" -> card.state; else -> card.pausedText
+        }
+        ChoiceSheet(
+            title = when (which) { "heading" -> "Activity name"; "details" -> "Activity details"; "state" -> "Activity state"; else -> "Paused word" },
+            options = options.map { it.second },
+            selected = current,
+            label = { value -> options.firstOrNull { it.second == value }?.first ?: value },
+            onSelect = { value ->
+                DiscordRpc.setCard(when (which) {
+                    "heading" -> card.copy(heading = value)
+                    "details" -> card.copy(details = value)
+                    "state" -> card.copy(state = value)
+                    else -> card.copy(pausedText = value)
+                })
+            },
+            onDismiss = { picking = null },
+        )
+    }
+}
+
+private val LINE_OPTIONS = listOf(
+    "Song title" to "{title}",
+    "Artist name" to "{artist}",
+    "Album name" to "{album}",
+    "NepTune" to "{app}",
+    "NepTune · Song title" to "{app} · {title}",
+    "Artist · Quality" to "{artist} · {quality}",
+)
+
+private fun labelOf(template: String): String =
+    LINE_OPTIONS.firstOrNull { it.second == template }?.first ?: template
+
+private fun clockText(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0)
+    return "%d:%02d".format(total / 60, total % 60)
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+internal fun DiscordCardScreen(contentPadding: androidx.compose.foundation.layout.PaddingValues, onBack: () -> Unit) {
+    androidx.activity.compose.BackHandler { onBack() }
+    androidx.compose.foundation.lazy.LazyColumn(
+        contentPadding = contentPadding,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item { PageHeader("Discord card", onBack = onBack) }
+        stickyHeader {
+            Box(Modifier.background(MaterialTheme.colorScheme.background).padding(top = 12.dp, bottom = 12.dp)) {
+                DiscordCardPreview()
+            }
+        }
+        item { DiscordCardEditor() }
+    }
+}
