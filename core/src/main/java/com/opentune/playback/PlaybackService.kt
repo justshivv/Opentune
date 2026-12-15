@@ -4111,6 +4111,7 @@ class PlaybackService : MediaLibraryService() {
             player.seekTo(index, at)
             player.prepare()
             PlaybackRequests.report("The video kept stopping, so its quality stepped down to match the connection")
+            stepUpVideo(item.mediaId)
         }
     }
 
