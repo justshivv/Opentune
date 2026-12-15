@@ -1810,6 +1810,9 @@ class PlaybackService : MediaLibraryService() {
                 scheduleUpgrade()
                 prefetchAhead()
                 mediaItem?.mediaId?.let { warmVideoPicture(it) }
+                (mediaSession?.player as? ExoPlayer)?.let { p ->
+                    p.upcomingPlayOrder().getOrNull(1)?.let { warmVideoPicture(p.getMediaItemAt(it).mediaId) }
+                }
             }
             // After this callback, not inside it: the queue changes under it otherwise.
             if (!swap) scope.launch(Dispatchers.Main) { dropPlayedHandQueued() }
