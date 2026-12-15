@@ -246,7 +246,7 @@ class PlaybackService : MediaLibraryService() {
         val uri = if (on) {
             videoAudioStash = id to (item.localConfiguration?.uri ?: trackUri(id))
             videoModeSongId = id
-            videoStreamUri(id, height = videoHeightFor(id))
+            videoStreamUri(id, height = 360)
         } else {
             if (videoModeSongId == id) videoModeSongId = null
             audioUriFor(id).also { if (videoAudioStash?.first == id) videoAudioStash = null }
@@ -261,6 +261,25 @@ class PlaybackService : MediaLibraryService() {
         player.replaceMediaItem(index, item.buildUpon().setUri(uri).build())
         if (position > 0) player.seekTo(index, position)
         if (playing) player.play()
+        if (on) stepUpVideo(id)
+    }
+
+    /** After the light start plays, climb to the listener's chosen size. */
+    private fun stepUpVideo(id: String) {
+        scope.launch {
+            delay(8_000)
+            val player = mediaSession?.player as? ExoPlayer ?: return@launch
+            val item = player.currentMediaItem ?: return@launch
+            if (item.mediaId != id || videoModeSongId != id) return@launch
+            val chosen = videoHeightFor(id)
+            if (chosen == 360) return@launch
+            val index = player.currentMediaItemIndex
+            val position = player.currentPosition
+            val playing = player.isPlaying
+            player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(id, height = chosen)).build())
+            if (position > 0) player.seekTo(index, position)
+            if (playing) player.play()
+        }
     }
 
     /**
@@ -292,12 +311,12 @@ class PlaybackService : MediaLibraryService() {
         if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id)) return
         scope.launch(Dispatchers.IO) {
             runCatching {
-                StreamResolver.resolveVideo(id, videoHeightFor(id))
+                StreamResolver.resolveVideo(id, 360)
                 // And the picture's opening into the cache, so the switch
                 // starts from the phone instead of the network.
                 val factory = preloadCache ?: return@runCatching
                 val spec = androidx.media3.datasource.DataSpec.Builder()
-                    .setUri(videoOnlyUri(id, height = videoHeightFor(id))).setPosition(0).setLength(4_000_000).build()
+                    .setUri(videoOnlyUri(id, height = 360)).setPosition(0).build()
                 androidx.media3.datasource.cache.CacheWriter(factory.createDataSource(), spec, null, null).cache()
             }
         }
