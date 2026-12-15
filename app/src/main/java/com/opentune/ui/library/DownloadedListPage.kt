@@ -137,8 +137,10 @@ fun DownloadedListScreen(
     val search = remember(id) { PlaylistSearch() }
     val searching = search.open
     val query = search.query
-    // A downloaded list keeps the list's own order; it has no "Recently added" to offer.
-    var order by androidx.compose.runtime.saveable.rememberSaveable(id) { mutableStateOf(ListOrder.DEFAULT) }
+    // A downloaded list keeps the list's own order; it has no "Recently added" to offer. An order
+    // picked here is kept for this download, as on the online list.
+    val orderKey = "downloaded:$id"
+    var order by com.opentune.ui.browse.rememberListOrder(orderKey, ListOrder.DEFAULT)
     var sortOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
@@ -252,7 +254,7 @@ fun DownloadedListScreen(
                             }
                             Box {
                                 IconButton(onClick = { sortOpen = true }) { Icon(ImageVector.vectorResource(AppIcons.Sort), "Sort") }
-                                ListSortMenu(sortOpen, order, includeRecent = false, onPick = { order = it; sortOpen = false }, onDismiss = { sortOpen = false })
+                                ListSortMenu(sortOpen, order, includeRecent = false, orderKey = orderKey, onPick = { order = it; sortOpen = false }, onDismiss = { sortOpen = false })
                             }
                             IconButton(onClick = { moreOpen = true }) { Icon(ImageVector.vectorResource(AppIcons.MoreHoriz), "More") }
                         }

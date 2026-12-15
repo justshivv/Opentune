@@ -20,7 +20,6 @@ import com.opentune.data.settings.ThemeMode
 import com.opentune.data.settings.ThemeSettings
 import com.opentune.ui.theme.OpenTuneTheme
 import org.junit.Assert.assertEquals
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,7 +40,6 @@ class AccountPageTest {
 
     private val context get() = ApplicationProvider.getApplicationContext<android.app.Application>()
 
-    @Ignore("Upstream fix/crossfade-automix currently fails this test; test-only APK branch")
     @Test fun servicesShareOneCardAndSpotifyOptionsWaitForSpotify() {
         AppSettings.init(context)
         LibraryStore.init(context)
@@ -56,7 +54,16 @@ class AccountPageTest {
         compose.waitForIdle()
         compose.onNodeWithText("Sign in").assertExists()
         val list = compose.onNode(hasScrollToNodeAction())
-        list.performScrollToNode(hasText("Connected services", ignoreCase = true))
+        list.performScrollToNode(hasText("Spotify & Discord", ignoreCase = true))
+        list.performScrollToNode(hasText("More services", ignoreCase = true))
+        // "More services" shows its first row until it's opened.
+        val seeMore = Regex("""See \d+ more""")
+        val fold = androidx.compose.ui.test.SemanticsMatcher("a See N more row") { n ->
+            n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }.orEmpty().any { seeMore.matches(it.text) }
+        }
+        list.performScrollToNode(fold)
+        compose.onNode(fold).performClick()
+        compose.waitForIdle()
         list.performScrollToNode(hasText("Music server"))
         // The old separate Disconnect rows are gone; disconnecting is on each service's own row.
         compose.onAllNodesWithText("Disconnect Discord").assertCountEquals(0)

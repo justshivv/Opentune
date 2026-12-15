@@ -463,6 +463,13 @@ data class PlaybackSettings(
     val skipSilence: Boolean = false,
     /** Mid/side stereo widening. */
     val spatialAudio: Boolean = false,
+    /** Let the system's own spatial audio process songs where it can. */
+    val systemSpatialAudio: Boolean = false,
+    /**
+     * DSD over PCM to a USB DAC. Off unless the DAC explicitly supports
+     * DoP: an incompatible device plays it as noise.
+     */
+    val dsdOverPcm: Boolean = false,
     /** The "Clarity" tone curve in the app's DSP. */
     val clarity: Boolean = false,
     /**
@@ -542,6 +549,10 @@ data class PlaybackSettings(
     val mobileVideoQuality: Int = 0,
     /** Community FLAC lookup runs after playback starts. Downloads remain YouTube audio. */
     val losslessStreaming: Boolean = false,
+    /** Liking a song downloads it at once. Off until the listener asks. */
+    val downloadOnLike: Boolean = false,
+    /** Quality asked of add-on sources: AUTO, HI_RES, LOSSLESS or HIGH (see QualityPolicy). */
+    val addonQuality: String = "AUTO",
     /** No longer read: its default let FLAC stream on mobile data. See [losslessWifiOnly]. */
     val losslessUnmeteredOnly: Boolean = false,
     /**
@@ -1199,6 +1210,12 @@ data class SettingsState(
     val ui: InterfaceSettings = InterfaceSettings(),
     val library: LibrarySettings = LibrarySettings(),
     val lyrics: LyricsSettings = LyricsSettings(),
+    /**
+     * The order each list's songs were last sorted by, keyed by the page's own id (a
+     * playlist's id or browse id, Liked, or the device's files), so a list opens as it
+     * was left. Values are the order's name; a list with none opens in its first order.
+     */
+    val listOrders: Map<String, String> = emptyMap(),
     val recentSearches: List<String> = emptyList(),
     /** Searches made in Search's Add-ons tab, kept apart from the YouTube ones. */
     val recentAddonSearches: List<String> = emptyList(),
@@ -1418,6 +1435,12 @@ object AppSettings {
     }
 
     fun setAutoplay(enabled: Boolean) = updatePlayback { it.copy(autoplay = enabled) }
+
+    /** The order saved for the list under [key], or null until one is chosen. */
+    fun listOrder(key: String): String? = _state.value.listOrders[key]
+
+    /** Saves [order] as the order the list under [key] opens in, from now on. */
+    fun setListOrder(key: String, order: String) = update { s -> s.copy(listOrders = s.listOrders + (key to order)) }
 
     fun addRecentSearch(query: String) = update { s ->
         s.copy(recentSearches = (listOf(query) + s.recentSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT))

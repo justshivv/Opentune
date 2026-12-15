@@ -33,10 +33,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
@@ -88,6 +89,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
+import kotlinx.coroutines.delay
 
 // ---- Type and motion ---------------------------------------------------------
 
@@ -717,20 +719,28 @@ internal fun GenresSlide(s: Wrapped.Summary, look: Palette, still: Boolean) {
 
 // ---- 6. The top artist, revealed ---------------------------------------------
 
+/** How long each name from further down stays before the top artist's. */
+internal const val TEASE_MS = 2_000
+
 @Composable
 internal fun TopArtistSlide(s: Wrapped.Summary, look: Palette, still: Boolean) {
     val top = s.topArtists.firstOrNull() ?: return
     // A name or two from further down goes by before the first is shown.
+    // Each stays long enough for a moment of their song (see WrappedTune.teasers).
     val teasers = s.topArtists.drop(1).take(2).mapIndexed { i, e -> i + 2 to e }.reversed()
-    val reveal = 500 + teasers.size * 850
+    val reveal = 500 + teasers.size * TEASE_MS
     val t = timeline(reveal + 2_400, still) {
-        teasers.indices.forEach { at(500 + it * 850, Cue.TICK) }
+        teasers.indices.forEach { at(500 + it * TEASE_MS, Cue.TICK) }
         // The photo lands with a thud, its specks scatter, the name comes up.
         at(reveal, Cue.THUD)
         at(reveal + 250, Cue.SPARKLE)
         at(reveal + 500, Cue.TICK)
     }
     val orbit = loop(16_000, still)
+    // Which name is up (the top artist once revealed), for the music to follow.
+    val stage = if (t >= reveal) teasers.size else teasers.indices.lastOrNull { t >= 500 + it * TEASE_MS } ?: 0
+    val mode = LocalStoryMode.current
+    LaunchedEffect(stage) { mode.onStage(stage) }
     StoryLayout(
         heading = { room -> Heading("The artist you played most", t, room.k) },
         foot = { room ->
@@ -746,12 +756,12 @@ internal fun TopArtistSlide(s: Wrapped.Summary, look: Palette, still: Boolean) {
         val k = room.k
         val side = minOf(maxWidth * 1.02f, maxHeight)
         teasers.forEachIndexed { i, (rank, e) ->
-            val at = 500 + i * 850
-            val a = step(t, at, 250) * (1f - step(t, at + 600, 250))
+            val at = 500 + i * TEASE_MS
+            val a = step(t, at, 250) * (1f - step(t, at + TEASE_MS - 250, 250))
             if (a > 0f) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.graphicsLayer { alpha = a; translationX = (1f - a) * 16.dp.toPx() * if (t > at + 600) -1 else 1 },
+                    modifier = Modifier.graphicsLayer { alpha = a; translationX = (1f - a) * 16.dp.toPx() * if (t > at + TEASE_MS - 250) -1 else 1 },
                 ) {
                     Text("#$rank", style = type(72.sp * k, FontWeight.ExtraBold, look.accent))
                     Text(e.title, style = type(34.sp * k, FontWeight.SemiBold, Color.White.copy(alpha = 0.85f)), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -869,11 +879,21 @@ private fun RankSlide(title: String, items: List<Rank>, firstRank: Int, round: B
 @Composable
 internal fun TopSongSlide(s: Wrapped.Summary, look: Palette, still: Boolean) {
     val song = s.topSongs.firstOrNull() ?: return
-    val flipAt = 2_300
-    val t = timeline(flipAt + 2_200, still) {
-        // The card turns over with a quick rise into a click.
-        at(flipAt, Cue.RISE)
-        at(flipAt + 500, Cue.TICK)
+    val mode = LocalStoryMode.current
+    // The card turns over on its own after a moment, or at once when it's tapped.
+    var flipAt by remember { mutableIntStateOf(2_300) }
+    val t = timeline(2_300 + 2_200, still)
+    val shown = t >= flipAt
+    val now by rememberUpdatedState(t)
+    LaunchedEffect(shown) {
+        if (!shown) return@LaunchedEffect
+        mode.onReveal()
+        // A quick rise into a click as it turns (a tap has had its own already).
+        if (!still && !mode.still && flipAt == 2_300) {
+            mode.feel?.invoke(Cue.RISE)
+            delay(500)
+            mode.feel?.invoke(Cue.TICK)
+        }
     }
     val wobble = loop(1_100, still || t >= flipAt, 0f)
     val orbit = loop(20_000, still)
@@ -913,7 +933,19 @@ internal fun TopSongSlide(s: Wrapped.Summary, look: Palette, still: Boolean) {
             val angle = 180f * flip
             val corner = RoundedCornerShape(14.dp * k)
             Box(
-                Modifier.fillMaxSize(0.86f).graphicsLayer {
+                Modifier.fillMaxSize(0.86f)
+                    .then(
+                        // The question mark asks to be tapped: a tap turns it over, rather than turning the page.
+                        if (shown) Modifier else Modifier.pointerInput(Unit) {
+                            detectTapGestures {
+                                if (now < flipAt) {
+                                    mode.feel?.invoke(Cue.CLICK)
+                                    flipAt = now.toInt()
+                                }
+                            }
+                        },
+                    )
+                    .graphicsLayer {
                     rotationY = angle
                     cameraDistance = 14f * density
                     rotationZ = if (t < flipAt) sin(wobble * 2f * PI.toFloat()) * 5f else 0f

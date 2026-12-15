@@ -660,7 +660,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, onSearch: () -
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(onSurface),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).typing()
                     .then(androidx.compose.ui.Modifier.chromeLabel("Search"))
                     .onPreviewKeyEvent { e ->
                         if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&

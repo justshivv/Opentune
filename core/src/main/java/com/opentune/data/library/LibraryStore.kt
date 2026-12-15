@@ -324,7 +324,10 @@ object LibraryStore {
     private var saved: com.opentune.data.SavedFile? = null
 
     @OptIn(FlowPreview::class)
+    private var appContext: Context? = null
+
     fun init(context: Context) {
+        appContext = context.applicationContext
         val f = com.opentune.data.SavedFile(File(context.filesDir, "library.json"), "LibraryStore").also { saved = it }
         // A library that won't read is kept aside, never saved over with an empty one.
         synchronized(credited) { credited.clear() }
@@ -458,6 +461,9 @@ object LibraryStore {
         }
         // And in Spotify's Liked Songs, when Spotify is connected.
         com.opentune.data.spotify.SpotifyLikes.liked(song, liked)
+        if (liked && com.opentune.data.settings.AppSettings.playback.value.downloadOnLike) {
+            appContext?.let { com.opentune.data.download.Downloads.enqueue(it, song) }
+        }
     }
 
     // Every change to a playlist below is made here at once and, for one kept
