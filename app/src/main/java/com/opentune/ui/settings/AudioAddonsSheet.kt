@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -132,6 +133,16 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
     var expanded by remember { mutableStateOf<String?>(null) }
     var checks by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val c = MaterialTheme.colorScheme
+    // The page lives in a dialog window, so its bars follow the page background here.
+    val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+    val darkIcons = c.background.luminance() > 0.5f
+    androidx.compose.runtime.DisposableEffect(dialogWindow, darkIcons) {
+        val controller = dialogWindow?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
+        val old = controller?.isAppearanceLightStatusBars
+        controller?.isAppearanceLightStatusBars = darkIcons
+        controller?.isAppearanceLightNavigationBars = darkIcons
+        onDispose { if (old != null) controller?.isAppearanceLightStatusBars = old }
+    }
     Surface(Modifier.fillMaxSize(), color = c.background) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
