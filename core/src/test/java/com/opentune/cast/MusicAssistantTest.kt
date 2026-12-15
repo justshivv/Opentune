@@ -954,6 +954,8 @@ class MusicAssistantTest {
         val tokens: MutableList<String> = CopyOnWriteArrayList()
         /** The id it gives when a connection opens: another server at the same address gives another. */
         @Volatile var serverId = "srv1"
+        @Volatile var authReply = """{"authenticated":true,"user":{"username":"owner"}}"""
+        @Volatile var invalidPlayers = false
         /** How many events it sends once signed in, all at once. */
         @Volatile var burst = 0
         val port get() = server.localPort
@@ -1012,12 +1014,16 @@ class MusicAssistantTest {
                 if (command == "auth") tokens += json.getJSONObject("args").optString("token")
                 when (command) {
                     "auth" -> if (json.getJSONObject("args").optString("token") == goodToken) {
-                        send("""{"message_id":"$id","result":{"authenticated":true,"user":{"username":"owner"}}}""")
+                        send("""{"message_id":"$id","result":$authReply}""")
                         repeat(burst) { send("""{"event":"queue_time_updated","object_id":"media_player.kitchen","data":$it}""") }
                     } else {
                         send("""{"message_id":"$id","error_code":23,"details":"Invalid or expired token"}""")
                     }
                     "players/all" -> {
+                        if (invalidPlayers) {
+                            send("""{"message_id":"$id","result":{}}""")
+                            continue
+                        }
                         Thread.sleep(slow)
                         send("""{"message_id":"$id","result":[{"player_id":"a","name":"Kitchen"}],"partial":true}""")
                         send("""{"message_id":"$id","result":[{"player_id":"b","name":"Lounge"}]}""")

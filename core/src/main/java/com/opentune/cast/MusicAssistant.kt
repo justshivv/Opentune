@@ -104,7 +104,7 @@ interface MaApi {
 data class MaServerInfo(val serverId: String, val version: String, val schema: Int, val minSchema: Int) {
     companion object {
         fun from(json: JSONObject) = MaServerInfo(
-            json.optString("server_id"), json.optString("server_version"),
+            (json.opt("server_id") as? String).orEmpty(), json.optString("server_version"),
             json.optInt("schema_version"), json.optInt("min_supported_schema_version"),
         )
     }
@@ -125,15 +125,13 @@ data class MaServerInfo(val serverId: String, val version: String, val schema: I
  *
  * The token goes only to the server it was saved with: [serverId] is that server's own id, and a
  * server that says it's another (whatever holds the same address on another network) isn't sent
- * the token. Before the server has been seen there's no id to check: the first to accept the
- * token is told to [seen], which keeps its id from then on.
+ * the token. Only an explicit Settings test may establish the initial server identity.
  */
 class MaClient(
     val url: String,
     private val token: () -> String?,
     private val http: OkHttpClient = localClient,
     private val serverId: () -> String? = { null },
-    private val seen: (String) -> Unit = {},
 ) : MaApi {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w(TAG, "$url: ${e.message}") })
     private val ids = AtomicInteger(1)
@@ -341,17 +339,12 @@ class MaClient(
             val expected = serverId()
             if (expected != null && server.serverId != expected) {
                 Log.w(TAG, "$url isn't the Music Assistant server the token was saved with; it isn't sent")
-                throw MaException(WRONG_SERVER, com.opentune.i18n.Tr.t("This isn't the Music Assistant server you saved. If it was set up again, test it and save it in Settings."))
+                throw MaException(WRONG_SERVER, com.opentune.i18n.Tr.t("This isn't the Music Assistant server you saved. If it was set up again, test it on your home Wi-Fi and save it in Settings."))
             }
             val ok = send(ws, "auth", JSONObject().put("token", key))
-            val accepted = when (ok) {
-                is JSONObject -> ok.optBoolean("authenticated", true)
-                is Boolean -> ok
-                null -> false
-                else -> true
+            if (ok !is JSONObject || ok.opt("authenticated") != true) {
+                throw MaException(23, "Music Assistant didn't accept the token")
             }
-            if (!accepted) throw MaException(23, "Music Assistant didn't accept the token")
-            if (expected == null && server.serverId.isNotBlank()) seen(server.serverId)
             info = server
             _problem.value = null
             handshake.complete(server)
@@ -443,7 +436,13 @@ class MaClient(
 
         /** The one client for the server at [address], shared by every player on it; it signs in only if that's the server set. */
         fun forServer(address: String): MaClient = wsUrl(address).let { url ->
-            clients.getOrPut(url) { MaClient(url, { MaServer.tokenFor(url) }, serverId = { MaServer.serverIdFor(url) }, seen = { MaServer.seen(url, it) }) }
+            clients.getOrPut(url) {
+                MaClient(url, { MaServer.tokenFor(url) }, serverId = {
+                    MaServer.serverIdFor(url) ?: throw MaException(20, com.opentune.i18n.Tr.t(
+                        "Test and save Music Assistant on your home Wi-Fi before casting."
+                    ))
+                })
+            }
         }
 
         /**

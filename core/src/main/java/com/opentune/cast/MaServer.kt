@@ -30,7 +30,13 @@ object MaServer {
     data class Found(val address: String, val serverId: String?, val version: String?)
 
     /** What "Test connection" learned. */
-    data class Report(val version: String, val players: Int, val youTubeMusic: Boolean, val serverId: String? = null)
+    class Report internal constructor(
+        val version: String,
+        val players: Int,
+        val youTubeMusic: Boolean,
+        val serverId: String,
+        internal val server: String,
+    )
 
     /** Why an address and token weren't saved, or can't be tested. */
     enum class Problem(val message: String) {
@@ -42,15 +48,13 @@ object MaServer {
     /**
      * The token, the address of the server it's for (as [MaClient.wsUrl] writes it) and that
      * server's own id; held together, so one is never used with another's. [serverId] is null
-     * until the server has been seen.
+     * until a successful Settings test is saved.
      */
     private class Key(val server: String, val token: String, val serverId: String?)
 
     private var prefs: SharedPreferences? = null
     private var sealer: SecretSealer? = null
     @Volatile private var key: Key? = null
-    /** The address last tested, and the id of the server that answered there. */
-    @Volatile private var tested: Pair<String, String>? = null
 
     private val _address = MutableStateFlow<String?>(null)
     /** The address set in Settings, if one is. */
@@ -87,23 +91,8 @@ object MaServer {
     /** The token for the server at [url]: only the one set has it. Every connection gets it from here. */
     internal fun tokenFor(url: String): String? = key?.takeIf { it.server == MaClient.wsUrlOrNull(url) }?.token
 
-    /**
-     * The id the server at [url] must give for the token to be sent to it: the one it gave when
-     * it was tested, or when it first accepted the token. Null if there's no token for [url], or
-     * its server hasn't been seen yet.
-     */
+    /** Only a successful Settings test can establish a server identity. */
     internal fun serverIdFor(url: String): String? = key?.takeIf { it.server == MaClient.wsUrlOrNull(url) }?.serverId
-
-    /**
-     * The server at [url] accepted the saved token, and hadn't been seen before (saved without a
-     * test, or before ids were kept): from now on only a server giving [id] there is sent it.
-     */
-    @Synchronized internal fun seen(url: String, id: String) {
-        val k = key ?: return
-        if (k.server != MaClient.wsUrlOrNull(url) || k.serverId != null || id.isBlank()) return
-        key = Key(k.server, k.token, id)
-        prefs?.edit()?.putString("server_id", id)?.apply()
-    }
 
     /** Whether the saved token goes with [address]: only if it's the server the token was saved with. */
     fun keepsToken(address: String): Boolean = tokenFor(address) != null
@@ -126,16 +115,15 @@ object MaServer {
      * that can't be one, one off the home network without wss, or another server with no token
      * typed for it. A token is never kept without the server it was typed for.
      *
-     * The server's id is kept with them: the one that answered when [address] was tested, or else
-     * the one seen there before. With neither, the first server to accept the token is taken.
+     * Pass the completed test from this dialog only while its inputs are unchanged.
      */
-    @Synchronized fun save(address: String, newToken: String?): Problem? {
+    @Synchronized fun save(address: String, newToken: String?, report: Report? = null): Problem? {
         val server = MaClient.wsUrlOrNull(address) ?: return Problem.NOT_AN_ADDRESS
         if (!MaClient.secureEnough(server)) return Problem.NEEDS_WSS
         val typed = newToken?.trim()?.ifBlank { null }
         val t = typed ?: key?.takeIf { it.server == server }?.token ?: return Problem.NEEDS_TOKEN
         val sealed = if (typed != null) sealer?.let { s -> runCatching { s.seal(typed) }.onFailure { Log.w(TAG, "couldn't seal the Music Assistant token") }.getOrNull() } else null
-        val id = tested?.takeIf { it.first == server }?.second ?: key?.takeIf { it.server == server }?.serverId
+        val id = report?.takeIf { it.server == server }?.serverId ?: key?.takeIf { it.server == server }?.serverId
         key = Key(server, t, id)
         _address.value = address.trim()
         _hasToken.value = true
@@ -153,7 +141,6 @@ object MaServer {
 
     @Synchronized fun forget() {
         key = null
-        tested = null
         _hasToken.value = false
         _address.value = null
         prefs?.edit()?.remove("token")?.remove("address")?.remove("server_id")?.apply()
@@ -174,16 +161,18 @@ object MaServer {
         val url = MaClient.wsUrlOrNull(address) ?: return@withContext failure(Problem.NOT_AN_ADDRESS)
         if (!MaClient.secureEnough(url)) return@withContext failure(Problem.NEEDS_WSS)
         val typed = testToken?.trim()?.ifBlank { null }
-        val token = typed ?: key?.takeIf { it.server == url }?.token ?: return@withContext failure(Problem.NEEDS_TOKEN)
+        val saved = key?.takeIf { typed == null && it.server == url }
+        val token = typed ?: saved?.token ?: return@withContext failure(Problem.NEEDS_TOKEN)
         // A token typed for the test goes to whatever answers there, as asked; the saved one only to its server.
-        val client = if (typed != null) MaClient(url, { token }) else MaClient(url, { token }, serverId = { serverIdFor(url) }, seen = { seen(url, it) })
+        val client = MaClient(url, { token }, serverId = { saved?.serverId })
         client.retain()
         try {
             runCatching {
                 val info = client.connect()
-                info.serverId.ifBlank { null }?.let { tested = url to it }
-                val players = (client.call("players/all") as? JSONArray)?.let { MaPlayers.castable(it).size } ?: 0
-                Report(info.version, players, client.hasYouTubeMusic(), info.serverId.ifBlank { null })
+                if (info.serverId.isBlank()) throw MaException(0, "Music Assistant returned no server ID")
+                val players = client.call("players/all") as? JSONArray
+                    ?: throw MaException(0, "Music Assistant returned an invalid player list")
+                Report(info.version, MaPlayers.castable(players).size, client.hasYouTubeMusic(), info.serverId, url)
             }
         } finally {
             client.closeNow()

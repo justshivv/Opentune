@@ -104,7 +104,7 @@ class MaServerTest {
         PretendServer("good-token").use { mine ->
             PretendServer("good-token").use { stranger ->
                 announce("127.0.0.1", stranger.port)
-                assertNull(MaServer.save("127.0.0.1:${mine.port}", "good-token"))
+                saveVerified("127.0.0.1:${mine.port}", "good-token")
                 scope.launch { Cast.findServers(context) }
                 scope.launch { Cast.findMusicAssistant() }
                 waitUntil { listed().size == 2 }
@@ -189,6 +189,46 @@ class MaServerTest {
         }
     }
 
+    // Arrange an already verified server for tests that count automatic connections.
+    private fun saveVerified(url: String, token: String, id: String = "srv1") {
+        val report = MaServer.Report("2.10", 0, false, id, MaClient.wsUrl(url))
+        assertNull(MaServer.save(url, token, report))
+    }
+
+    @Test fun upgradeRequiresAnExplicitTestAndSave() {
+        PretendServer("good-token").use { home ->
+            assertNull(MaServer.save(home.url, "good-token"))
+            assertTrue(signIn(home.url) is MaException)
+            assertTrue(home.tokens.isEmpty())
+            assertNull(MaServer.serverIdFor(home.url))
+            val report = runBlocking { MaServer.test(home.url, null) }.getOrThrow()
+            assertNull(MaServer.serverIdFor(home.url))
+            assertNull(MaServer.save(home.url, null, report))
+            assertEquals(home.serverId, MaServer.serverIdFor(home.url))
+            assertNull(signIn(home.url))
+            assertEquals(2, home.tokens.size)
+        }
+    }
+
+    @Test fun incompleteTestsCannotReplaceTheSavedIdentity() {
+        PretendServer("good-token").use { home ->
+            saveVerified(home.url, "good-token", "original")
+            for (reply in listOf("{}", "true", """{"authenticated":"true"}""", """{"authenticated":false}""")) {
+                home.authReply = reply
+                assertTrue(reply, runBlocking { MaServer.test(home.url, "good-token") }.isFailure)
+            }
+            assertFalse("players/all" in home.commands)
+            home.authReply = """{"authenticated":true}"""
+            home.invalidPlayers = true
+            assertTrue(runBlocking { MaServer.test(home.url, "good-token") }.isFailure)
+            home.invalidPlayers = false
+            home.serverId = ""
+            assertTrue(runBlocking { MaServer.test(home.url, "good-token") }.isFailure)
+            assertNull(MaServer.save(home.url, null))
+            assertEquals("original", MaServer.serverIdFor(home.url))
+        }
+    }
+
     /** Signs in to the server set, as the cast sheet does; what it fails with, if it does. */
     private fun signIn(address: String): Throwable? {
         val client = MaClient.forServer(address)
@@ -207,9 +247,7 @@ class MaServerTest {
     @Test fun anotherServerAtTheSavedAddressIsntSentTheToken() {
         PretendServer("good-token").use { home ->
             home.serverId = "home"
-            // Saved without a test: the first server to take the token is the one it's for.
-            assertNull(MaServer.save(home.url, "good-token"))
-            assertNull(MaServer.serverIdFor(home.url))
+            saveVerified(home.url, "good-token", "home")
             assertNull(signIn(home.url))
             assertEquals("home", MaServer.serverIdFor(home.url))
             assertEquals(listOf("good-token"), home.tokens)
@@ -233,16 +271,16 @@ class MaServerTest {
     @Test fun theServerTestedIsTheOneSaved() {
         PretendServer("good-token").use { home ->
             home.serverId = "home"
-            assertTrue(runBlocking { MaServer.test(home.url, "good-token") }.isSuccess)
-            assertNull(MaServer.save("http://127.0.0.1:${home.port}", "good-token"))
+            val first = runBlocking { MaServer.test(home.url, "good-token") }.getOrThrow()
+            assertNull(MaServer.save("http://127.0.0.1:${home.port}", "good-token", first))
             assertEquals("home", MaServer.serverIdFor(home.url))
             // Set up again, with a new id and token: tested and saved again, the new one is taken.
             home.serverId = "rebuilt"
-            assertTrue(runBlocking { MaServer.test(home.url, "good-token") }.isSuccess)
-            assertNull(MaServer.save(home.url, "good-token"))
+            val rebuilt = runBlocking { MaServer.test(home.url, "good-token") }.getOrThrow()
+            assertNull(MaServer.save(home.url, "good-token", rebuilt))
             assertEquals("rebuilt", MaServer.serverIdFor(home.url))
             // Another address is another server: nothing is known of it until it's seen.
-            assertNull(MaServer.save("192.168.1.9", "good-token"))
+            assertNull(MaServer.save("192.168.1.9", "good-token", rebuilt))
             assertNull(MaServer.serverIdFor("192.168.1.9"))
         }
     }
@@ -341,7 +379,7 @@ class MaServerTest {
     @Test fun aSpeakerOnAnotherServerDoesntGetTheToken() {
         PretendServer("new-token").use { old ->
             PretendServer("new-token").use { mine ->
-                assertNull(MaServer.save(mine.url, "new-token"))
+                saveVerified(mine.url, "new-token")
                 assertFalse(MaServer.allows(speakerOn(old.url)))
                 Cast.connect(context, speakerOn(old.url))
                 waitUntil { Cast.session.value == null }
@@ -381,7 +419,7 @@ class MaServerTest {
     @Test fun reconnectingDoesntSendAnotherServersToken() {
         PretendServer("old-token").use { old ->
             PretendServer("new-token").use { mine ->
-                MaServer.save(old.url, "old-token")
+                saveVerified(old.url, "old-token")
                 val client = MaClient.forServer(old.url)
                 client.retain()
                 try {
@@ -402,7 +440,7 @@ class MaServerTest {
     /** Players of a server that isn't set any more aren't left in Play on, where they'd stand in for the device itself. */
     @Test fun playersGoWithTheirServer() {
         PretendServer("good-token").use { mine ->
-            MaServer.save(mine.url, "good-token")
+            saveVerified(mine.url, "good-token")
             scope.launch { Cast.findMusicAssistant() }
             waitUntil { listed().size == 2 }
             assertEquals(listOf("Kitchen", "Lounge"), listed())
@@ -411,7 +449,7 @@ class MaServerTest {
             assertEquals(listOf("Kitchen", "Lounge"), listed())
             MaServer.save("192.168.1.5", "good-token")
             assertEquals(emptyList<String>(), listed())
-            MaServer.save(mine.url, "good-token")
+            saveVerified(mine.url, "good-token")
             scope.launch { Cast.findMusicAssistant() }
             waitUntil { listed().size == 2 }
             MaServer.forget()
@@ -423,7 +461,7 @@ class MaServerTest {
     @Test fun playersThatComeTooLateAreLeftOut() {
         PretendServer("good-token").use { old ->
             old.slow = 700
-            MaServer.save(old.url, "good-token")
+            saveVerified(old.url, "good-token")
             val asking = scope.async { Cast.findMusicAssistant() }
             waitUntil { "players/all" in old.commands }
             MaServer.save("192.168.1.5", "good-token")
@@ -453,7 +491,7 @@ class MaServerTest {
             assertEquals("good-token", MaServer.tokenFor("ws://192.168.1.5:8095/ws"))
             assertNull(MaServer.tokenFor("192.168.1.6"))
             // So is the id of the server it was seen with.
-            MaServer.seen("192.168.1.5", "home")
+            saveVerified("192.168.1.5", "good-token", "home")
             restart()
             assertEquals("home", MaServer.serverIdFor("192.168.1.5"))
             // A new server's token replaces the old one where it's kept, too.
