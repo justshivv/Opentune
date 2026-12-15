@@ -21,7 +21,7 @@ object ContentFilter {
             !(hide && song.isExplicit == true) &&
                     com.opentune.data.library.AiShield.shows(
                         com.opentune.data.library.AiShield.judge(
-                            song.title, song.artist,
+                            song.title, song.artist, markedByYouTube = song.videoId in com.opentune.data.library.AiShieldStore.marked.value,
                             hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.value,
                             allowed = com.opentune.data.library.AiShieldStore.allowed.value,
                             videoId = song.videoId,

@@ -309,7 +309,7 @@ fun SongMenuSheet(
                     }
                 }
             }
-            if (com.opentune.data.library.AiShield.judge(song.title, song.artist, hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.value, allowed = com.opentune.data.library.AiShieldStore.allowed.value, videoId = song.videoId) != com.opentune.data.library.AiVerdict.CLEAN) {
+            if (com.opentune.data.library.AiShield.judge(song.title, song.artist, markedByYouTube = song.videoId in com.opentune.data.library.AiShieldStore.marked.value, hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.value, allowed = com.opentune.data.library.AiShieldStore.allowed.value, videoId = song.videoId) != com.opentune.data.library.AiVerdict.CLEAN) {
                 MenuRow(ImageVector.vectorResource(AppIcons.Visibility), "This is not machine-made") {
                     com.opentune.data.library.AiShieldStore.allowSong(song.videoId, listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" \u2022 ")); close()
                 }

@@ -481,7 +481,7 @@ private fun Results(
                 state.data.filter { r ->
                     val song = when (r) { is SearchResult.TopTrack -> r.song; is SearchResult.Track -> r.song; else -> null }
                     song == null || com.opentune.data.library.AiShield.shows(
-                        com.opentune.data.library.AiShield.judge(song.title, song.artist, hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.value, allowed = com.opentune.data.library.AiShieldStore.allowed.value, videoId = song.videoId), shieldMode)
+                        com.opentune.data.library.AiShield.judge(song.title, song.artist, markedByYouTube = song.videoId in com.opentune.data.library.AiShieldStore.marked.value, hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.value, allowed = com.opentune.data.library.AiShieldStore.allowed.value, videoId = song.videoId), shieldMode)
                 }.groupBy(::sectionOf).toList()
             }
             val topSongs = remember(state.data) {
