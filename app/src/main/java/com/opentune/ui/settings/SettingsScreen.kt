@@ -2184,6 +2184,20 @@ private fun settingsSections(
                         icon = ImageVector.vectorResource(AppIcons.Favorite),
                     )
                 },
+                Entry("Machine-made songs", "ai generated shield hide mark") {
+                    SettingRow(
+                        "Machine-made songs",
+                        summary = "Songs made by a machine, not a person",
+                        beta = true,
+                        below = {
+                            com.opentune.ui.components.PillSegmented(
+                                listOf("HIDE", "MARK", "ALLOW"), pb.aiShield,
+                                { when (it) { "HIDE" -> "Hide"; "MARK" -> "Mark"; else -> "Allow" } },
+                                { v -> AppSettings.updatePlayback { it.copy(aiShield = v) } },
+                            )
+                        },
+                    )
+                },
                 Entry("Download quality", "offline bitrate") {
                     NavRow("Download quality", { downloadQualityDialog = true }, icon = ImageVector.vectorResource(AppIcons.Download), value = lib.downloadQuality.label)
                 },
