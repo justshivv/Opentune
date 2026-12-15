@@ -29,4 +29,8 @@ object AiShield {
         if (patterns.any { it in hay }) return AiVerdict.SUSPECT
         return AiVerdict.CLEAN
     }
+
+    /** Whether [verdict] shows under the listener's [mode]: HIDE, MARK or ALLOW. */
+    fun shows(verdict: AiVerdict, mode: String): Boolean =
+        mode != "HIDE" || verdict == AiVerdict.CLEAN
 }
