@@ -13,6 +13,7 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.Timeline
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.opentune.cast.Cast
 import com.opentune.cast.CastMedia
 import com.opentune.cast.MaItem
 import com.opentune.cast.MusicAssistant
@@ -136,10 +137,18 @@ class MusicAssistantPlayer(
                 handed.clear()
                 itemsById.clear()
             }
-            // Each song goes as soon as it's ready, the first looked up now; the rest are looked up only when the speaker fetches them.
+            // The resume position belongs to the selected item. Never seek a later song to it.
+            val first = prepared(songs.first(), true)
+            if (first == null) {
+                local = local?.copy(play = false, sending = false)
+                pendingPlay = null
+                Cast.say(com.opentune.i18n.Tr.t("Couldn't cast this song. Try again or choose another song."))
+                handler.post { invalidateState() }
+                return@launch
+            }
             val ready = flow {
                 songs.forEachIndexed { i, item ->
-                    val media = prepared(item, i == 0) ?: return@forEachIndexed
+                    val media = if (i == 0) first else prepared(item, false) ?: return@forEachIndexed
                     synchronized(handed) { handed += media to item }
                     emit(media)
                 }

@@ -554,6 +554,35 @@ class MusicAssistantTest {
         }
     }
 
+    @Test fun failedFirstTrackKeepsThePhoneQueuePausedForRetry() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        var fail = true
+        val player = MusicAssistantPlayer(kitchen, scope) { item, _ ->
+            if (fail && item.mediaId == "bbbbbbbbbb2") null else media(item.mediaId)
+        }
+        try {
+            val songs = listOf("aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3").map(::phoneSong)
+            player.handOff(songs, 1, 90_000)
+            waitUntil { !player.playWhenReady }
+            assertFalse(player.playWhenReady)
+            assertEquals(3, player.mediaItemCount)
+            assertEquals(1, player.currentMediaItemIndex)
+            assertEquals(90_000L, player.currentPosition)
+            assertTrue(ma.sent("player_queues/play_media").isEmpty())
+            assertTrue(ma.sent("player_queues/seek").isEmpty())
+
+            fail = false
+            player.play()
+            waitUntil { ma.sent("player_queues/play_media").isNotEmpty() }
+            assertTrue(ma.sent("player_queues/play_media").first().contains("bbbbbbbbbb2"))
+        } finally {
+            player.release()
+            scope.cancel()
+        }
+    }
+
     /** The first song goes as soon as it's ready, not once all the songs are (a music server's each take a request). */
     @Test fun theFirstSongGoesBeforeTheRestAreReady() {
         val ma = FakeMa()
