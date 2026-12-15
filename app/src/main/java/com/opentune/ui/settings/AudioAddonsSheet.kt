@@ -217,6 +217,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                         // The official add-on, while on, wears its own card: a deep AerTune
                         // gradient with a fine light edge, apart from every other source.
                         val official = on && FirstPartyAddonAuth.isAerTune(addon.base)
+                        val officialLight = c.background.luminance() > 0.5f
                         Column(Modifier.fillMaxWidth()
                             .onSizeChanged { rowHeights[addon.key] = it.height }
                             .zIndex(if (dragging) 1f else 0f)
@@ -229,7 +230,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                             .then(
                                 if (official) Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     .clip(AppShapes.large)
-                                    .background(Brush.horizontalGradient(listOf(Color(0xFF171430), Color(0xFF1E1A40), Color(0xFF241F4A))))
+                                    .background(Brush.horizontalGradient(if (officialLight) listOf(Color(0xFFE6E1FF), Color(0xFFDCD4FF), Color(0xFFCFC4FF)) else listOf(Color(0xFF171430), Color(0xFF1E1A40), Color(0xFF241F4A))))
                                     .border(1.dp, Color(0xFF8B7FF0).copy(alpha = 0.35f), AppShapes.large)
                                 else Modifier.background(
                                     // Only a row being dragged has a card of its own, lifted off the list. At rest
@@ -255,7 +256,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                 Spacer(Modifier.width(16.dp))
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(addon.manifest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = if (official) Color.White else c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                        Text(addon.manifest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = if (official && !officialLight) Color.White else c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                         if (addon.admin) {
                                             Text("Admin", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = c.tertiary,
                                                 modifier = Modifier.padding(start = 8.dp).background(c.tertiary.copy(alpha = 0.16f), AppShapes.extraSmall).padding(horizontal = 6.dp, vertical = 1.dp))
@@ -272,7 +273,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                             Tone.Bad -> c.error
                                         }))
                                         Spacer(Modifier.width(6.dp))
-                                        Text(status, style = MaterialTheme.typography.bodyMedium, color = if (official) Color(0xFFCFC8FF) else c.onSurfaceVariant)
+                                        Text(status, style = MaterialTheme.typography.bodyMedium, color = if (official) (if (officialLight) Color(0xFF4A3FA3) else Color(0xFFCFC8FF)) else c.onSurfaceVariant)
                                     }
                                 }
                                 Spacer(Modifier.width(8.dp))
