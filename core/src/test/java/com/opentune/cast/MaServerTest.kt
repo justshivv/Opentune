@@ -198,7 +198,8 @@ class MaServerTest {
     @Test fun upgradeRequiresAnExplicitTestAndSave() {
         PretendServer("good-token").use { home ->
             assertNull(MaServer.save(home.url, "good-token"))
-            assertTrue(signIn(home.url) is MaException)
+            val failure = signIn(home.url)
+            assertTrue(failure is MaException && failure.code == MaClient.WRONG_SERVER)
             assertTrue(home.tokens.isEmpty())
             assertNull(MaServer.serverIdFor(home.url))
             val report = runBlocking { MaServer.test(home.url, null) }.getOrThrow()

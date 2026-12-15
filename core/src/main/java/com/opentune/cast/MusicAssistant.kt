@@ -438,7 +438,7 @@ class MaClient(
         fun forServer(address: String): MaClient = wsUrl(address).let { url ->
             clients.getOrPut(url) {
                 MaClient(url, { MaServer.tokenFor(url) }, serverId = {
-                    MaServer.serverIdFor(url) ?: throw MaException(20, com.opentune.i18n.Tr.t(
+                    MaServer.serverIdFor(url) ?: throw MaException(WRONG_SERVER, com.opentune.i18n.Tr.t(
                         "Test and save Music Assistant on your home Wi-Fi before casting."
                     ))
                 })
