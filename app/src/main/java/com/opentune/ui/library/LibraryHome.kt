@@ -1392,6 +1392,14 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     val artists = remember(list) { com.opentune.data.download.DownloadGroups.byArtist(list) }
     val albums = remember(list) { com.opentune.data.download.DownloadGroups.byAlbum(list) }
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(DownloadsTab.SONGS) }
+    var tabMenuOpen by remember { mutableStateOf(false) }
+    val search = remember { com.opentune.ui.browse.PlaylistSearch() }
+    val searching = search.open
+    val query = search.query
+    var order by com.opentune.ui.browse.rememberListOrder("downloads", com.opentune.ui.browse.ListOrder.RECENT)
+    var sortOpen by remember { mutableStateOf(false) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var reordering by remember { mutableStateOf(false) }
     // An artist or album opened from its tab, by its key; its songs show in place of the tab.
     var opened by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val group = when (tab) {
@@ -1406,6 +1414,34 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
         val byId = list.associateBy { it.song.videoId }
         ids.mapNotNull { byId[it] } + list.filter { it.song.videoId !in ids }
     } ?: list
+    val shownFiltered = remember(shownSongs, query, order) {
+        val q = query.trim()
+        val found = if (q.isEmpty()) shownSongs else shownSongs.filter { it.song.title.contains(q, true) || it.song.artist.contains(q, true) }
+        when (order) {
+            com.opentune.ui.browse.ListOrder.A_TO_Z -> found.sortedBy { it.song.title.lowercase() }
+            com.opentune.ui.browse.ListOrder.Z_TO_A -> found.sortedByDescending { it.song.title.lowercase() }
+            else -> found
+        }
+    }
+    var fileSeconds by remember { mutableStateOf(0L) }
+    LaunchedEffect(list) {
+        fileSeconds = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            list.sumOf { e ->
+                val likedDurations = LibraryStore.liked.value.associate { it.videoId to it.durationText }
+                val text = e.song.durationText ?: likedDurations[e.song.videoId]
+                val parts = text?.split(':')?.mapNotNull { it.trim().toLongOrNull() }
+                if (parts != null) when (parts.size) { 1 -> parts[0]; 2 -> parts[0] * 60 + parts[1]; 3 -> parts[0] * 3_600 + parts[1] * 60 + parts[2]; else -> 0L }
+                else e.path?.let { path ->
+                    runCatching {
+                        val r = android.media.MediaMetadataRetriever()
+                        r.setDataSource(path)
+                        val ms = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                        r.release(); ms / 1000
+                    }.getOrDefault(0L)
+                } ?: 0L
+            }
+        }
+    }
     val ready = remember(shownSongs) { shownSongs.filter { it.state == DownloadState.DONE }.map { it.song.toSong() } }
     val queueName = group?.title ?: "Downloads"
     // Songs can be picked together, as on a playlist: long-press one and Select, then remove
@@ -1428,140 +1464,267 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
         }
     }
     LaunchedEffect(tab, group?.key) { selection.clear() }
-    androidx.compose.runtime.CompositionLocalProvider(com.opentune.ui.components.LocalSongSelection provides selection) {
-        Box(Modifier.fillMaxSize()) {
-            LazyColumn(state = listState, contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
-                if (group != null) {
-                    item(key = "group-head") {
-                        PageHeader(group.title, onBack = { opened = null })
-                        val count = com.opentune.i18n.Tr.f("{0} songs", group.entries.size)
-                        Text(
-                            listOfNotNull(group.artist, count).joinToString(" · "),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp),
-                        )
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val heroHeightPx = with(density) { com.opentune.ui.browse.collectionHeroHeight().toPx() }
+    val barHeightPx = with(density) { 56.dp.toPx() }
+    val barSolid by remember(heroHeightPx, barHeightPx) {
+        androidx.compose.runtime.derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > heroHeightPx - barHeightPx
+        }
+    }
+    val band = com.opentune.ui.components.rememberRubberBand()
+    com.opentune.ui.browse.ListPageTint(coverUrl = list.firstOrNull()?.song?.thumbnailUrl, seed = LIKED_SEED) {
+        if (moreOpen) DownloadsMoreSheet(ready, list.firstOrNull()?.song?.thumbnailUrl, actions, reordering, { reordering = it }) { moreOpen = false }
+        androidx.compose.runtime.CompositionLocalProvider(com.opentune.ui.components.LocalSongSelection provides selection) { com.opentune.ui.components.PageBackdropScope {
+            com.opentune.ui.components.GlassPage(Modifier.fillMaxSize(), overlay = {
+                if (group == null) com.opentune.ui.browse.PlaylistSearchHeader(search) {
+                    val returning = com.opentune.ui.browse.rememberSearchReturn(search, listState) { i, o -> i > 0 || o > heroHeightPx - barHeightPx }
+                    val topSolid = searching || barSolid || returning
+                    TopNavBar(com.opentune.ui.theme.tr("Downloads"), topSolid, onBack) {
+                        Row(Modifier.height(48.dp).then(if (topSolid) Modifier else Modifier.glass(androidx.compose.foundation.shape.CircleShape)).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { if (searching) search.close() else search.open = true }) {
+                                Icon(if (searching) ImageVector.vectorResource(AppIcons.Close) else ImageVector.vectorResource(AppIcons.Search), "Search this list")
+                            }
+                            Box {
+                                IconButton(onClick = { sortOpen = true }) { Icon(ImageVector.vectorResource(AppIcons.Sort), "Sort") }
+                                androidx.compose.material3.DropdownMenu(sortOpen, { sortOpen = false }, shape = AppShapes.large) {
+                                    DownloadsTab.entries.forEach { t ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(com.opentune.ui.theme.tr(t.label), fontWeight = if (t == tab) FontWeight.SemiBold else null) },
+                                            trailingIcon = if (t == tab) ({ Icon(ImageVector.vectorResource(AppIcons.Check), null) }) else null,
+                                            onClick = { tab = t; opened = null; sortOpen = false },
+                                        )
+                                    }
+                                    androidx.compose.material3.HorizontalDivider()
+                                    listOf(
+                                        com.opentune.ui.browse.ListOrder.RECENT to "Recently downloaded",
+                                        com.opentune.ui.browse.ListOrder.A_TO_Z to "A to Z",
+                                        com.opentune.ui.browse.ListOrder.Z_TO_A to "Z to A",
+                                    ).forEach { (o, label) ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = { Text(com.opentune.ui.theme.tr(label), fontWeight = if (o == order) FontWeight.SemiBold else null) },
+                                            trailingIcon = if (o == order) ({ Icon(ImageVector.vectorResource(AppIcons.Check), null) }) else null,
+                                            onClick = { order = o; sortOpen = false },
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(onClick = { moreOpen = true }) { Icon(ImageVector.vectorResource(AppIcons.MoreHoriz), "More") }
+                        }
                     }
-                } else {
-                    item { PageHeader(com.opentune.ui.theme.tr("Downloads"), onBack = onBack) }
-                    if (list.isEmpty()) {
+                }
+                com.opentune.ui.components.SongSelectionBar(
+                    selection,
+                    rows = selectionRows,
+                    onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    onRemove = { ids ->
+                        ids.forEach { Downloads.remove(context, it) }
+                        com.opentune.data.Pills.done(
+                            if (ids.size == 1) com.opentune.i18n.Tr.t("Removed 1 download") else com.opentune.i18n.Tr.f("Removed {0} downloads", ids.size),
+                            context,
+                        )
+                    },
+                    removeLabel = "Remove download",
+                    offerDownload = false,
+                )
+            }) {
+                com.opentune.ui.browse.ListPageWash()
+                com.opentune.ui.browse.ListPageList(
+                    state = listState,
+                    band = band,
+                    contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
+                    modifier = Modifier.fillMaxSize(),
+                    headerKey = "downloads-hero",
+                    header = {
+                        if (group != null) {
+                            Column {
+                                PageHeader(group.title, onBack = { opened = null })
+                                val count = com.opentune.i18n.Tr.f("{0} songs", group.entries.size)
+                                Text(
+                                    listOfNotNull(group.artist, count).joinToString(" · "),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                )
+                            }
+                        } else {
+                            Column {
+                                val latest = list.firstOrNull()?.song
+                                com.opentune.ui.browse.ListHero(
+                                    cover = { m ->
+                                        Artwork(latest?.thumbnailUrl?.artworkAt(com.opentune.data.model.PLAYER_ART_PX), m, shape = androidx.compose.ui.graphics.RectangleShape)
+                                    },
+                                    footPadding = 18.dp,
+                                    band = band,
+                                    listState = listState,
+                                ) {
+                                    Text(
+                                        com.opentune.ui.theme.tr("Downloads"),
+                                        style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    if (list.isNotEmpty()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            com.opentune.i18n.Tr.f("{0} songs", list.size) + "  \u2022  " + formatTotalDuration(fileSeconds),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Spacer(Modifier.height(18.dp))
+                                        com.opentune.ui.browse.ListPlayRow(
+                                            enabled = ready.isNotEmpty(),
+                                            saved = false,
+                                            onPlay = { actions.playAll(ready, 0, false, queueName) },
+                                            onShuffle = { actions.playAll(ready, 0, true, queueName) },
+                                            onSmartShuffle = { actions.smartShuffle(ready, queueName) },
+                                            showPause = actions.queueSource == queueName && actions.currentVideoId != null && actions.isSounding,
+                                            onToggle = if (actions.queueSource == queueName && actions.currentVideoId != null) actions.togglePlayPause else null,
+                                            busy = actions.queueSource == queueName && actions.currentVideoId != null && actions.isPlaying && !actions.isSounding,
+                                            onSave = null,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    if (group == null && list.isEmpty()) {
                         item {
                             MessageState(ImageVector.vectorResource(AppIcons.Download), "No downloads yet", Modifier.padding(top = 32.dp), message = "Pick Download from any song's menu to keep it for offline listening.")
                         }
-                        return@LazyColumn
+                        return@ListPageList
                     }
-                    item {
-                        com.opentune.ui.components.PillSegmented(DownloadsTab.entries, tab, { it.label }, { tab = it; opened = null },
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
-                    }
-                }
-                when {
-                    group != null -> Unit
-                    tab == DownloadsTab.PLAYLISTS -> {
-                        if (lists.isEmpty()) item {
-                            MessageState(ImageVector.vectorResource(AppIcons.QueueMusic), "No playlists downloaded", Modifier.padding(top = 32.dp),
-                                message = "Download a playlist or album from its page, or more than five of its songs, and it shows here.")
-                        }
-                        items(lists, key = { "list:${it.first.id}" }) { (l, have) ->
-                            PlaylistRow(
-                                l.thumbnailUrl, l.title,
-                                if (l.whole) com.opentune.i18n.Tr.f("{0} of {1} downloaded · plays offline", have, l.songIds.size)
-                                else com.opentune.i18n.Tr.f("{0} songs downloaded · plays offline", have),
-                                { onOpenList(l.id) }, Modifier.animateItem(),
-                            )
-                        }
-                        return@LazyColumn
-                    }
-                    tab == DownloadsTab.ARTISTS || tab == DownloadsTab.ALBUMS -> {
-                        val groups = if (tab == DownloadsTab.ARTISTS) artists else albums
-                        if (groups.isEmpty()) item {
-                            MessageState(ImageVector.vectorResource(if (tab == DownloadsTab.ARTISTS) AppIcons.Person else AppIcons.Album),
-                                if (tab == DownloadsTab.ARTISTS) "No artists yet" else "No albums yet", Modifier.padding(top = 32.dp),
-                                message = "Songs saved with no album named don't show here; they're all under Songs.")
-                        }
-                        items(groups, key = { "${tab.name}:${it.key}" }) { g ->
-                            val count = com.opentune.i18n.Tr.f("{0} songs", g.entries.size)
-                            PlaylistRow(
-                                g.art, g.title,
-                                if (tab == DownloadsTab.ALBUMS) listOfNotNull(g.artist, count).joinToString(" · ") else count,
-                                {
-                                    opened = g.key
-                                    selection.clear()
-                                },
-                                Modifier.animateItem(),
-                                cover = if (tab == DownloadsTab.ARTISTS) ({
-                                    Artwork(g.art?.artworkAt(CARD_ART_PX), Modifier.size(56.dp), androidx.compose.foundation.shape.CircleShape)
-                                }) else null,
-                            )
-                        }
-                        return@LazyColumn
-                    }
-                }
-                item {
-                    PlayButtons(
-                        onPlay = { actions.playAll(ready, 0, false, queueName) },
-                        onShuffle = { actions.playAll(ready, 0, true, queueName) },
-                        showPause = actions.queueSource == queueName && actions.currentVideoId != null && actions.isSounding,
-                        onToggle = if (actions.queueSource == queueName && actions.currentVideoId != null) actions.togglePlayPause else null,
-                        busy = actions.queueSource == queueName && actions.currentVideoId != null && actions.isPlaying && !actions.isSounding,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    )
-                }
-                itemsIndexed(shownSongs, key = { _, e -> e.song.videoId }) { index, e ->
-                    val song = e.song.toSong()
-                    ReorderableItem(reorderableState, key = e.song.videoId) { isDragging ->
-                        Row(
-                            Modifier
-                                .background(if (isDragging) MaterialTheme.colorScheme.surfaceContainerHighest else androidx.compose.ui.graphics.Color.Transparent),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.weight(1f)) {
-                                SongListItem(
-                                    song = if (e.state == DownloadState.FAILED) song.copy(durationText = "Failed · tap to retry") else song,
-                                    onClick = {
-                                        when (e.state) {
-                                            DownloadState.DONE -> actions.playAll(ready, ready.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0), false, queueName)
-                                            DownloadState.FAILED -> Downloads.retry(context, song.videoId)
-                                            else -> Unit
-                                        }
-                                    },
-                                    isCurrent = song.videoId == actions.currentVideoId,
-                                    isPlaying = actions.isPlaying,
-                                    onPlayNext = { actions.playNext(song) },
-                                    onAddToQueue = { actions.addToQueue(song) },
-                                    tag = if (e.state == DownloadState.DONE) ({ DownloadQualityTag(e) }) else null,
+                    when {
+                        group != null -> Unit
+                        tab == DownloadsTab.PLAYLISTS -> {
+                            if (lists.isEmpty()) item {
+                                MessageState(ImageVector.vectorResource(AppIcons.QueueMusic), "No playlists downloaded", Modifier.padding(top = 32.dp),
+                                    message = "Download a playlist or album from its page, or more than five of its songs, and it shows here.")
+                            }
+                            items(lists, key = { "list:${it.first.id}" }) { (l, have) ->
+                                PlaylistRow(
+                                    l.thumbnailUrl, l.title,
+                                    if (l.whole) com.opentune.i18n.Tr.f("{0} of {1} downloaded · plays offline", have, l.songIds.size)
+                                    else com.opentune.i18n.Tr.f("{0} songs downloaded · plays offline", have),
+                                    { onOpenList(l.id) }, Modifier.animateItem(),
                                 )
                             }
-                            if (group == null && shownSongs.size > 1) {
-                                Icon(
-                                    ImageVector.vectorResource(AppIcons.DragHandle), null,
-                                    Modifier.size(48.dp).longPressDraggableHandle().padding(12.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            return@ListPageList
+                        }
+                        tab == DownloadsTab.ARTISTS || tab == DownloadsTab.ALBUMS -> {
+                            val groups = if (tab == DownloadsTab.ARTISTS) artists else albums
+                            if (groups.isEmpty()) item {
+                                MessageState(ImageVector.vectorResource(if (tab == DownloadsTab.ARTISTS) AppIcons.Person else AppIcons.Album),
+                                    if (tab == DownloadsTab.ARTISTS) "No artists yet" else "No albums yet", Modifier.padding(top = 32.dp),
+                                    message = "Songs saved with no album named don't show here; they're all under Songs.")
+                            }
+                            items(groups, key = { "${tab.name}:${it.key}" }) { g ->
+                                val count = com.opentune.i18n.Tr.f("{0} songs", g.entries.size)
+                                PlaylistRow(
+                                    g.art, g.title,
+                                    if (tab == DownloadsTab.ALBUMS) listOfNotNull(g.artist, count).joinToString(" · ") else count,
+                                    {
+                                        opened = g.key
+                                        selection.clear()
+                                    },
+                                    Modifier.animateItem(),
+                                    cover = if (tab == DownloadsTab.ARTISTS) ({
+                                        Artwork(g.art?.artworkAt(CARD_ART_PX), Modifier.size(56.dp), androidx.compose.foundation.shape.CircleShape)
+                                    }) else null,
                                 )
+                            }
+                            return@ListPageList
+                        }
+                    }
+                    if (group != null) item {
+                        PlayButtons(
+                            onPlay = { actions.playAll(ready, 0, false, queueName) },
+                            onShuffle = { actions.playAll(ready, 0, true, queueName) },
+                            showPause = actions.queueSource == queueName && actions.currentVideoId != null && actions.isSounding,
+                            onToggle = if (actions.queueSource == queueName && actions.currentVideoId != null) actions.togglePlayPause else null,
+                            busy = actions.queueSource == queueName && actions.currentVideoId != null && actions.isPlaying && !actions.isSounding,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
+                    itemsIndexed(shownFiltered, key = { _, e -> e.song.videoId }) { index, e ->
+                        val song = e.song.toSong()
+                        ReorderableItem(reorderableState, key = e.song.videoId) { isDragging ->
+                            Row(
+                                Modifier
+                                    .background(if (isDragging) MaterialTheme.colorScheme.surfaceContainerHighest else androidx.compose.ui.graphics.Color.Transparent),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.weight(1f)) {
+                                    SongListItem(
+                                        song = if (e.state == DownloadState.FAILED) song.copy(durationText = "Failed · tap to retry") else song,
+                                        onClick = {
+                                            when (e.state) {
+                                                DownloadState.DONE -> actions.playAll(ready, ready.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0), false, queueName)
+                                                DownloadState.FAILED -> Downloads.retry(context, song.videoId)
+                                                else -> Unit
+                                            }
+                                        },
+                                        isCurrent = song.videoId == actions.currentVideoId,
+                                        isPlaying = actions.isPlaying,
+                                        onPlayNext = { actions.playNext(song) },
+                                        onAddToQueue = { actions.addToQueue(song) },
+                                        tag = if (e.state == DownloadState.DONE) ({ DownloadQualityTag(e) }) else null,
+                                    )
+                                }
+                                if (group == null && reordering && shownSongs.size > 1) {
+                                    Icon(
+                                        ImageVector.vectorResource(AppIcons.DragHandle), null,
+                                        Modifier.size(48.dp).longPressDraggableHandle().padding(12.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-            com.opentune.ui.components.SongSelectionBar(
-                selection,
-                rows = selectionRows,
-                onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
-                modifier = Modifier.align(Alignment.TopCenter),
-                onRemove = { ids ->
-                    ids.forEach { Downloads.remove(context, it) }
-                    com.opentune.data.Pills.done(
-                        if (ids.size == 1) com.opentune.i18n.Tr.t("Removed 1 download") else com.opentune.i18n.Tr.f("Removed {0} downloads", ids.size),
-                        context,
-                    )
-                },
-                removeLabel = "Remove download",
-                offerDownload = false,
-            )
-        }
+        } }
     }
     // Opening a group or going back to its tab starts at the top.
     LaunchedEffect(group?.key) { listState.scrollToItem(0) }
+}
+
+
+@Composable
+private fun DownloadsMoreSheet(songs: List<Song>, cover: String?, actions: SongActions, reordering: Boolean, onReordering: (Boolean) -> Unit, onDismiss: () -> Unit) {
+    com.opentune.ui.components.FloatingCard(
+        onDismiss = onDismiss,
+        contentPadding = PaddingValues(0.dp),
+        expandable = true,
+        startExpanded = false,
+        fullFraction = 1f,
+        header = {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Artwork(cover?.artworkAt(CARD_ART_PX), Modifier.size(56.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(com.opentune.ui.theme.tr("Downloads"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(com.opentune.ui.share.ListShare.countLine(songs.size), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+            }
+            androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        },
+    ) {
+        val card = com.opentune.ui.components.LocalFloatingCard.current
+        val close: () -> Unit = { card?.close() ?: onDismiss() }
+        Column {
+            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.PlaylistPlay), "Play next") { close(); songs.asReversed().forEach(actions.playNext) }
+            com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.QueueMusic), "Add to queue") { close(); songs.forEach(actions.addToQueue) }
+            com.opentune.ui.components.MenuRow(
+                ImageVector.vectorResource(AppIcons.DragHandle),
+                if (reordering) "Done reordering" else "Reorder songs",
+            ) { onReordering(!reordering); close() }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
 }
 
 /**
