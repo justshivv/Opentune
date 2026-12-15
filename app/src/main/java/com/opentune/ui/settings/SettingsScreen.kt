@@ -2188,6 +2188,7 @@ private fun settingsSections(
                     SettingRow(
                         "Machine-made songs",
                         summary = "Songs made by a machine, not a person",
+                        icon = ImageVector.vectorResource(AppIcons.FilterAlt),
                         beta = true,
                         below = {
                             com.opentune.ui.components.PillSegmented(
