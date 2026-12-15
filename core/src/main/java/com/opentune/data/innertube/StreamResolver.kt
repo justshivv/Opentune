@@ -352,9 +352,14 @@ object StreamResolver {
      * [VideoQuality.AUTO] leaves the choice to the connection, as before.
      */
     suspend fun resolveVideo(videoId: String, cap: Int = VideoQuality.AUTO): String? {
-        init
         // An art track's picture is its linked music video's.
         links[videoId]?.let { return resolveVideo(it.videoId, cap) }
+        // A refused video URL fails fast on the player's own retries, until the listener taps Video again.
+        if (isVideoPlaybackRefused(videoId)) {
+            TrackLog.d(TAG, "Video for $videoId was refused in playback; not resolving it again until asked")
+            return null
+        }
+        init
         unplayableReason(videoId)?.let { return null }
         // The picture is picked for the connection asking: a stream this
         // network cannot feed only stalls, so the best format here is the
@@ -379,9 +384,7 @@ object StreamResolver {
                 rankVideoForPlayback(response, ceiling, cap)
             })?.let { it.url to it.kbps }
         } ?: return null
-        videoUrls[videoId] = picked.first
-        videoKbps[videoId] = picked.second
-        videoCaps[videoId] = cap
+        holdVideo(videoId, picked.first, picked.second, cap)
         VideoAvailability.remember(videoId, true)
         return picked.first
     }
@@ -403,6 +406,31 @@ object StreamResolver {
         videoKbps.remove(videoId)
         videoCaps.remove(videoId)
     }
+
+    /** Holds a probed picture URL, its bitrate and the size it was chosen for. */
+    internal fun holdVideo(videoId: String, url: String, kbps: Int, cap: Int) {
+        videoUrls[videoId] = url
+        videoKbps[videoId] = kbps
+        videoCaps[videoId] = cap
+    }
+
+    /**
+     * Clears the playback-refusal hold for [videoId], so an explicit Video tap
+     * resolves again. For an art track the held URL is under its linked video's id.
+     */
+    fun clearVideoRefusal(videoId: String) {
+        videoPlaybackRefused.remove(videoId)
+        links[videoId]?.let { videoPlaybackRefused.remove(it.videoId) }
+    }
+
+    /** Whether [videoId]'s held URL was refused during playback and is waiting for a fresh tap. */
+    internal fun isVideoPlaybackRefused(videoId: String): Boolean = videoId in videoPlaybackRefused
+
+    /** Visible for tests: whether a probed URL is currently held for [videoId]. */
+    internal fun holdsResolvedVideo(videoId: String): Boolean = videoUrls.containsKey(videoId)
+
+    /** Visible for tests: whether [client] has been stood down for [videoId]. */
+    internal fun isClientStoodDown(videoId: String, client: PlayerClient): Boolean = isStoodDown(videoId, client)
 
     /**
      * Steps [videoId]'s picture down after a stall: the held stream is
@@ -483,9 +511,7 @@ object StreamResolver {
                     return@repeat
                 }
                 TrackLog.d(TAG, "InnerTubeX served video for $videoId via ${found.clientName} at ${found.kbps} kbps, ${rung}p")
-                videoUrls[videoId] = found.url
-                videoKbps[videoId] = found.kbps
-                videoCaps[videoId] = cap
+                holdVideo(videoId, found.url, found.kbps, cap)
                 return found
             }
             InnerTubeXResolver.exclude(videoId, found.profileId)
@@ -1558,6 +1584,13 @@ object StreamResolver {
     /** The video-only formats each song's picture is offered in, for the quality list. */
     private val videoOffers = ConcurrentHashMap<String, List<VideoOffer>>()
 
+    /**
+     * Songs whose held video URL was refused during playback. The player retries
+     * opening the failed source on its own; this makes those retries fail at once
+     * instead of walking every client again, until the listener taps Video again.
+     */
+    private val videoPlaybackRefused = ConcurrentHashMap.newKeySet<String>()
+
     /** The picture heights asked of InnerTubeX in turn when its best is over the connection's ceiling. */
     private val VIDEO_HEIGHTS = listOf(1080, 720, 480)
 
@@ -1623,9 +1656,7 @@ object StreamResolver {
             only
         })
         if (stream != null) {
-            videoUrls[videoId] = stream.url
-            videoKbps[videoId] = stream.kbps
-            videoCaps[videoId] = VideoQuality.AUTO
+            holdVideo(videoId, stream.url, stream.kbps, VideoQuality.AUTO)
             return true
         }
         if (answered && !offered) noVideo += videoId
@@ -2253,8 +2284,8 @@ object StreamResolver {
         if (url.toHttpUrlOrNull()?.host?.endsWith("googlevideo.com") != true) return
         // A refused video URL is dropped too, so the next play re-resolves it
         // instead of failing on the same dead address.
-        videoUrls.filterValues { it == url }.keys.forEach { videoKbps.remove(it); videoCaps.remove(it) }
-        videoUrls.entries.removeAll { it.value == url }
+        val refusedVideos = videoUrls.filterValues { it == url }.keys.toList()
+        refusedVideos.forEach(::forgetVideo)
         // A URL InnerTubeX minted is its refusal, not one of [CLIENTS]': it
         // excludes that client variant, and the next track starts on our walk.
         InnerTubeXResolver.onRefused(url)?.let { videoId ->
@@ -2262,6 +2293,10 @@ object StreamResolver {
             if (engine == Engine.INNERTUBEX) {
                 engine = Engine.OWN
                 switchedAt = SystemClock.elapsedRealtime()
+            }
+            if (refusedVideos.isNotEmpty()) {
+                refusedVideos.forEach { videoPlaybackRefused.add(it) }
+                TrackLog.w(TAG, "Video $videoId refused in playback; failing its retries until asked again")
             }
             return
         }
@@ -2272,6 +2307,16 @@ object StreamResolver {
         recent.entries.firstOrNull { it.value.url == url }?.key?.let { videoId ->
             recent.remove(videoId)
             standDown(videoId, client)
+        }
+        if (refusedVideos.isNotEmpty()) {
+            // A walk-minted video URL can pass its probe and still be refused when
+            // the player opens it. Stand that client down for this video and fail
+            // the player's retries at once instead of minting the same dead URL again.
+            refusedVideos.forEach { videoId ->
+                standDown(videoId, client)
+                videoPlaybackRefused.add(videoId)
+            }
+            TrackLog.w(TAG, "${client.clientName} video URL refused in playback; standing it down for ${refusedVideos.joinToString()}")
         }
         // Independent of that lookup on purpose: standing down the preference
         // is what breaks the loop, and it must still happen if the URL has

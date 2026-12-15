@@ -243,6 +243,8 @@ class PlaybackService : MediaLibraryService() {
         // build the item again.
         val alreadyVideo = item.localConfiguration?.uri?.let { isVideoUri(it) || isVideoOnlyUri(it) } == true
         if (on == alreadyVideo) return
+        // An explicit tap asks to try the video again after a refused playback attempt.
+        if (on) StreamResolver.clearVideoRefusal(id)
         val uri = if (on) {
             videoAudioStash = id to (item.localConfiguration?.uri ?: trackUri(id))
             videoModeSongId = id
