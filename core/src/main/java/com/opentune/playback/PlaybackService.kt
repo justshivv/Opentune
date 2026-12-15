@@ -283,6 +283,18 @@ class PlaybackService : MediaLibraryService() {
      * the switch's own swap, and the swap is marked so the transition it
      * causes is not mistaken for a new listen or a new start.
      */
+    /**
+     * Resolves the playing song's picture ahead of time, quietly, so switching
+     * to video finds its address ready instead of asking then. Audio only:
+     * nothing is downloaded and nothing about playback changes.
+     */
+    private fun warmVideoPicture(id: String) {
+        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id)) return
+        scope.launch(Dispatchers.IO) {
+            runCatching { StreamResolver.resolveVideo(id, videoHeightFor(id)) }
+        }
+    }
+
     private fun healVideoMode() {
         val id = videoModeSongId ?: return
         val player = mediaSession?.player as? ExoPlayer ?: return
@@ -1770,6 +1782,7 @@ class PlaybackService : MediaLibraryService() {
                 warmJob?.cancel()
                 scheduleUpgrade()
                 prefetchAhead()
+                mediaItem?.mediaId?.let { warmVideoPicture(it) }
             }
             // After this callback, not inside it: the queue changes under it otherwise.
             if (!swap) scope.launch(Dispatchers.Main) { dropPlayedHandQueued() }
@@ -2074,8 +2087,9 @@ class PlaybackService : MediaLibraryService() {
                 return@launch
             }
             if (!skipped) return@launch
+            val target = styleTarget(player)
             val order = withContext(Dispatchers.Default) {
-                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), styleTarget(player))
+                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), target)
             } ?: return@launch
             if (!unchanged()) return@launch
             // Moved into place one at a time, so each song keeps its item (and what's loaded of it).
