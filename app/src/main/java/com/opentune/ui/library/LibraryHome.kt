@@ -1540,9 +1540,12 @@ internal fun DownloadQualityTag(entry: com.opentune.data.download.DownloadEntry)
         val dolby = tier == com.opentune.data.download.DownloadedCopy.Tier.DOLBY || tier == com.opentune.data.download.DownloadedCopy.Tier.DOLBY_ATMOS
         if (dolby || tier == com.opentune.data.download.DownloadedCopy.Tier.HI_RES || tier == com.opentune.data.download.DownloadedCopy.Tier.LOSSLESS) {
             // Dolby's own logo for a Dolby file, the lossless wave for a lossless one.
-            Icon(
-                ImageVector.vectorResource(if (dolby) AppIcons.Dolby else AppIcons.GraphicEq), null,
-                Modifier.size(if (dolby) 14.dp else 11.dp).padding(end = 1.dp), tint = colors.primary,
+            if (dolby) Icon(
+                ImageVector.vectorResource(AppIcons.Dolby), null,
+                Modifier.size(14.dp).padding(end = 1.dp), tint = colors.primary,
+            ) else Icon(
+                androidx.compose.ui.res.painterResource(com.opentune.R.drawable.lossless_mark), null,
+                Modifier.size(width = 15.dp, height = 9.dp), tint = colors.primary,
             )
             Spacer(Modifier.width(2.dp))
         }
