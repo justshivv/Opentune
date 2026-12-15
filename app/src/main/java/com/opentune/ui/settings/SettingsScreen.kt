@@ -2187,7 +2187,11 @@ private fun settingsSections(
                 Entry("Machine-made songs", "ai generated shield hide mark") {
                     SettingRow(
                         "Machine-made songs",
-                        summary = "Songs made by a machine, not a person",
+                        summary = run {
+                            val hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.collectAsState().value.size
+                            if (hiddenChannels == 0) "Songs made by a machine, not a person"
+                            else com.opentune.i18n.Tr.f("{0} channels hidden by you", hiddenChannels)
+                        },
                         icon = ImageVector.vectorResource(AppIcons.FilterAlt),
                         beta = true,
                         below = {
