@@ -82,7 +82,14 @@ object UsbDirect {
 
     fun setWanted(on: Boolean) {
         wanted = on
-        if (!on) { close(); _status.value = Status.Off } else refresh()
+        if (!on) {
+            _status.value = Status.Off
+            // If a stream is still open, let its output stop and close first
+            // (see idle), so interfaces are released with no URBs in flight.
+            if (currentSessionId == 0L) close()
+        } else {
+            refresh()
+        }
     }
 
     /** A USB device with an audio streaming interface: a DAC, or a headset with one inside. */
@@ -206,6 +213,12 @@ object UsbDirect {
         val d = device ?: return
         (0 until d.interfaceCount).map(d::getInterface).firstOrNull { it.id == session.setting.interfaceNumber && it.alternateSetting == 0 }
             ?.let { runCatching { conn.setInterface(it) } }
+        // The output was switched off while this stream was open: hand the DAC
+        // back to the kernel now that the native transfers have stopped.
+        if (!wanted) {
+            close()
+            return
+        }
         // The stream is no longer running: don't leave the pipeline saying it is.
         if (_status.value is Status.Streaming) _status.value = Status.Ready(session.deviceName)
     }
@@ -230,8 +243,11 @@ object UsbDirect {
         // until it's replugged, leaving every fallback AudioTrack on the phone speaker.
         val streaming = claimed.filter { it.interfaceSubclass == 2 }
         val rest = claimed.filter { it.interfaceSubclass != 2 }
-        streaming.forEach { runCatching { conn?.releaseInterface(it) } }
-        rest.forEach { runCatching { conn?.releaseInterface(it) } }
+        val streamingOk = streaming.map { runCatching { conn?.releaseInterface(it) }.getOrDefault(false) }
+        val restOk = rest.map { runCatching { conn?.releaseInterface(it) }.getOrDefault(false) }
+        if (claimed.isNotEmpty()) {
+            Log.i(TAG, "Released streaming ${streaming.map { it.id }} $streamingOk, then control ${rest.map { it.id }} $restOk")
+        }
         claimed.clear()
         runCatching { conn?.close() }
         connection = null
