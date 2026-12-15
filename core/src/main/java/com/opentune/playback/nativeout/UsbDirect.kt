@@ -223,7 +223,15 @@ object UsbDirect {
                     ?.let { runCatching { conn.setInterface(it) } }
             }
         }
-        claimed.forEach { runCatching { conn?.releaseInterface(it) } }
+        // Release streaming interfaces before the control interface. The kernel's
+        // snd-usb-audio probe creates the playback stream when the control interface
+        // is rebound, and skips streaming interfaces still claimed by usbfs for good.
+        // Releasing control first therefore wedges the DAC out of Android's mixer
+        // until it's replugged, leaving every fallback AudioTrack on the phone speaker.
+        val streaming = claimed.filter { it.interfaceSubclass == 2 }
+        val rest = claimed.filter { it.interfaceSubclass != 2 }
+        streaming.forEach { runCatching { conn?.releaseInterface(it) } }
+        rest.forEach { runCatching { conn?.releaseInterface(it) } }
         claimed.clear()
         runCatching { conn?.close() }
         connection = null
