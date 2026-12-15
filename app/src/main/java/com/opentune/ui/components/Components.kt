@@ -167,6 +167,25 @@ fun ExplicitBadge(modifier: Modifier = Modifier, color: Color = MaterialTheme.co
     }
 }
 
+/**
+ * The machine-made mark: a small "AI" pill in front of a subtitle, in the
+ * explicit badge's own dress. Read out as "Machine-made".
+ */
+@Composable
+fun AiBadge(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Box(
+        modifier
+            .height(15.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(color.copy(alpha = 0.22f))
+            .padding(horizontal = 4.dp)
+            .semantics { contentDescription = "Machine-made" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("AI", color = color, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold, style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)))
+    }
+}
+
 /** A one-line subtitle with the explicit mark in front when [explicit]. */
 @Composable
 fun SubtitleLine(
