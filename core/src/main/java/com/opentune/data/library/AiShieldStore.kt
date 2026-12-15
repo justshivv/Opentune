@@ -14,6 +14,9 @@ object AiShieldStore {
     /** Allowed songs by video id, with the name the listener saw when allowing. */
     private val _allowedSongs = MutableStateFlow<Map<String, String>>(emptyMap())
     val allowedSongs: StateFlow<Map<String, String>> = _allowedSongs
+    /** Songs YouTube itself disclosed as machine-made, learned while playing. */
+    private val _marked = MutableStateFlow<Set<String>>(emptySet())
+    val marked: StateFlow<Set<String>> = _marked
     private var prefs: android.content.SharedPreferences? = null
 
     fun init(context: Context) {
@@ -27,6 +30,7 @@ object AiShieldStore {
                 if (cut <= 0) null else entry.substring(0, cut) to entry.substring(cut + 1)
             }.toMap()
         _allowedSongs.value = _allowed.value.associateWith { labels[it].orEmpty() }
+        _marked.value = prefs?.getStringSet("marked", emptySet()) ?: emptySet()
     }
 
     fun hideChannel(artist: String) { _hidden.value = _hidden.value + artist; save() }
@@ -44,10 +48,17 @@ object AiShieldStore {
         save()
     }
 
+    fun markSong(videoId: String) {
+        if (videoId in _marked.value) return
+        _marked.value = _marked.value + videoId
+        save()
+    }
+
     private fun save() {
         prefs?.edit()
             ?.putStringSet("hidden", _hidden.value)
             ?.putStringSet("allowed", _allowed.value)
+            ?.putStringSet("marked", _marked.value)
             ?.putStringSet(
                 "allowed_labels",
                 _allowedSongs.value.entries
