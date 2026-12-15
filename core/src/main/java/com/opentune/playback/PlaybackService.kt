@@ -3590,6 +3590,37 @@ class PlaybackService : MediaLibraryService() {
 
     private var exclusiveWas: com.opentune.data.settings.BitPerfectOutput? = null
 
+    /** Pending resume after handing the USB DAC from the direct driver back to Android's audio stack. */
+    private var usbHandoffJob: Job? = null
+
+    /**
+     * Stops the current direct output now so UsbDirect releases the DAC, then
+     * prepares the fallback output once Android has had time to re-register the
+     * USB audio sink. Opening the fallback AudioTrack immediately can attach it
+     * to a USB route whose kernel stream is not back yet, leaving it silent
+     * while the player clock keeps running.
+     */
+    private fun rebuildOutputAfterUsbHandoff() {
+        val player = mediaSession?.player as? ExoPlayer ?: return
+        if (player.currentMediaItem == null) return
+        if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
+        val id = player.currentMediaItem?.mediaId
+        val at = player.currentPosition
+        usbHandoffJob?.cancel()
+        Log.i(TAG, "Handing USB DAC back to Android; rebuilding output after ${USB_HANDOFF_SETTLE_MS} ms at $at ms")
+        player.stop()
+        usbHandoffJob = scope.launch {
+            delay(USB_HANDOFF_SETTLE_MS)
+            if (player.currentMediaItem?.mediaId != id) return@launch
+            val state = player.playbackState
+            if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) {
+                Log.i(TAG, "Rebuilding output after USB handoff at $at ms")
+                player.prepare()
+                player.seekTo(at)
+            }
+        }
+    }
+
     /** Whether the active output is bit-perfect, so the DSP should apply only the software volume. */
     private fun bitPerfectDspActive(): Boolean {
         if (BitPerfectUsb.status.value is BitPerfectUsb.Status.Active) return true
@@ -3631,6 +3662,10 @@ class PlaybackService : MediaLibraryService() {
     private fun applyBitPerfect(reopen: Boolean = false) {
         val pb = AppSettings.playback.value
         val mode = pb.bitPerfectMode
+        val directWasHeld = com.opentune.playback.nativeout.UsbDirect.status.value.let {
+            it is com.opentune.playback.nativeout.UsbDirect.Status.Ready ||
+                it is com.opentune.playback.nativeout.UsbDirect.Status.Streaming
+        }
         com.opentune.playback.nativeout.NativeOutputProvider.mode = mode
         // The jack goes the same way as a USB DAC where Android 14 offers its bit-perfect mixer for it.
         BitPerfectUsb.setJack(mode == com.opentune.data.settings.BitPerfectOutput.HEADPHONE_JACK)
@@ -3657,7 +3692,12 @@ class PlaybackService : MediaLibraryService() {
         exclusiveWas = mode
         val rebuild = reopen && (changed || mode != com.opentune.data.settings.BitPerfectOutput.OFF)
         Log.i(TAG, "Bit-perfect mode=$mode preferredUsb=${usb?.let { "${it.productName}:${it.id}" }} changed=$changed rebuild=$rebuild")
-        if (rebuild) rebuildOutput(force = true)
+        if (rebuild) {
+            val handedToAndroidUsb = directWasHeld && mode != com.opentune.data.settings.BitPerfectOutput.USB_DIRECT &&
+                mode != com.opentune.data.settings.BitPerfectOutput.BUILT_IN &&
+                mode != com.opentune.data.settings.BitPerfectOutput.HEADPHONE_JACK
+            if (handedToAndroidUsb) rebuildOutputAfterUsbHandoff() else rebuildOutput(force = true)
+        }
     }
 
     private fun stretching(): Boolean = isStretched(
@@ -4294,6 +4334,8 @@ class PlaybackService : MediaLibraryService() {
         const val ADDON_RETRIES = 2
         /** Paused this long, the player is stopped until Play (see [releaseWhenIdle]). */
         const val IDLE_RELEASE_MS = 10 * 60_000L
+        /** Time Android's audio stack needs to see a USB DAC again after the direct driver releases it. */
+        const val USB_HANDOFF_SETTLE_MS = 500L
         /** Songs ahead looked up at once; the nearest go first. */
         const val PREFETCH_AT_ONCE = 2
         /** How long the queue has to rest on a song before the ones after it are looked up. */
