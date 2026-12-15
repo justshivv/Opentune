@@ -43,13 +43,10 @@ import kotlinx.coroutines.delay
 
 /** What the pill says about [status]; null when there's nothing to say. */
 internal fun ytmSyncLine(status: YtmSync.Status, justFinished: Boolean): String? = when {
-    status.running && status.checking -> Tr.t("Checking YouTube Music for changes…")
     status.running && status.current != null && status.count > 1 -> Tr.f("Updating {0} · {1} of {2}", status.current, status.index, status.count)
     status.running && status.current != null -> Tr.f("Updating {0}", status.current)
-    status.running -> Tr.t("Checking YouTube Music for changes…")
     // A check that failed says why, and stays until the next one.
     status.error != null -> Tr.t(status.error.orEmpty())
-    justFinished && status.error == null && status.changed == 0 -> Tr.t("Up to date with YouTube Music")
     justFinished && status.error == null && status.changed == 1 -> Tr.t("1 song updated")
     justFinished && status.error == null -> Tr.f("{0} songs updated", status.changed)
     else -> null
