@@ -241,7 +241,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                             )) {
                             if (index > 0 && !official) com.opentune.ui.components.RowDivider()
                             Row(
-                                Modifier.fillMaxWidth().clickable { expanded = if (expanded == addon.key) null else addon.key }.padding(start = 20.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
+                                Modifier.fillMaxWidth().clickable { expanded = if (expanded == addon.key) null else addon.key }.padding(start = 20.dp, end = if (addons.size > 1) 4.dp else 20.dp, top = 14.dp, bottom = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 // Its place in the order, filled while it's in use.
@@ -277,7 +277,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 com.opentune.ui.components.AppSwitch(on, { AddonStore.enable(addon.key, it) }, enabled = !addon.ownerOff)
-                                Icon(ImageVector.vectorResource(AppIcons.DragHandle), null, Modifier.size(48.dp)
+                                if (addons.size > 1) Icon(ImageVector.vectorResource(AppIcons.DragHandle), null, Modifier.size(48.dp)
                                     .semantics {
                                         contentDescription = com.opentune.i18n.Tr.f("Reorder {0}", addon.manifest.name)
                                         customActions = listOf(
