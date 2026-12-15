@@ -463,6 +463,13 @@ data class PlaybackSettings(
     val skipSilence: Boolean = false,
     /** Mid/side stereo widening. */
     val spatialAudio: Boolean = false,
+    /** Let the system's own spatial audio process songs where it can. */
+    val systemSpatialAudio: Boolean = false,
+    /**
+     * DSD over PCM to a USB DAC. Off unless the DAC explicitly supports
+     * DoP: an incompatible device plays it as noise.
+     */
+    val dsdOverPcm: Boolean = false,
     /** The "Clarity" tone curve in the app's DSP. */
     val clarity: Boolean = false,
     /**
@@ -542,6 +549,10 @@ data class PlaybackSettings(
     val mobileVideoQuality: Int = 0,
     /** Community FLAC lookup runs after playback starts. Downloads remain YouTube audio. */
     val losslessStreaming: Boolean = false,
+    /** Liking a song downloads it at once. Off until the listener asks. */
+    val downloadOnLike: Boolean = false,
+    /** Quality asked of add-on sources: AUTO, HI_RES, LOSSLESS or HIGH (see QualityPolicy). */
+    val addonQuality: String = "AUTO",
     /** No longer read: its default let FLAC stream on mobile data. See [losslessWifiOnly]. */
     val losslessUnmeteredOnly: Boolean = false,
     /**
