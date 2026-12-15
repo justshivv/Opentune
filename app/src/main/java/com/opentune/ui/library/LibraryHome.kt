@@ -14,7 +14,14 @@ import androidx.compose.animation.core.animateTo
 import com.opentune.ui.components.pinnedToTop
 import com.opentune.ui.components.menuClickable
 import androidx.compose.foundation.background
+import sh.calvin.reorderable.rememberReorderableLazyListState
+import sh.calvin.reorderable.ReorderableItem
+import kotlin.math.roundToInt
+import androidx.compose.ui.zIndex
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.platform.testTag
@@ -1394,7 +1401,11 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     }
     androidx.activity.compose.BackHandler(enabled = group != null) { opened = null }
     // The songs shown, which Play, Shuffle and a tap play: a group's, or all of them.
-    val shownSongs = group?.entries ?: list
+    var localOrder by remember { mutableStateOf<List<String>?>(null) }
+    val shownSongs = group?.entries ?: localOrder?.let { ids ->
+        val byId = list.associateBy { it.song.videoId }
+        ids.mapNotNull { byId[it] } + list.filter { it.song.videoId !in ids }
+    } ?: list
     val ready = remember(shownSongs) { shownSongs.filter { it.state == DownloadState.DONE }.map { it.song.toSong() } }
     val queueName = group?.title ?: "Downloads"
     // Songs can be picked together, as on a playlist: long-press one and Select, then remove
@@ -1402,6 +1413,20 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     val selection = com.opentune.ui.components.rememberSongSelection()
     val selectionRows = remember(shownSongs) { shownSongs.map { it.song.videoId to it.song.toSong() } }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val reorderableState = rememberReorderableLazyListState(listState) { from, to ->
+        val ids = (localOrder ?: shownSongs.map { it.song.videoId }).toMutableList()
+        val fromAt = ids.indexOf(from.key as String)
+        val toAt = ids.indexOf(to.key as String)
+        if (fromAt < 0 || toAt < 0) return@rememberReorderableLazyListState
+        ids.add(toAt, ids.removeAt(fromAt))
+        localOrder = ids
+    }
+    LaunchedEffect(reorderableState.isAnyItemDragging) {
+        if (!reorderableState.isAnyItemDragging) localOrder?.let {
+            com.opentune.data.download.DownloadOrder.pin(it)
+            localOrder = null
+        }
+    }
     LaunchedEffect(tab, group?.key) { selection.clear() }
     androidx.compose.runtime.CompositionLocalProvider(com.opentune.ui.components.LocalSongSelection provides selection) {
         Box(Modifier.fillMaxSize()) {
@@ -1482,24 +1507,40 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
-                items(shownSongs, key = { it.song.videoId }) { e ->
+                itemsIndexed(shownSongs, key = { _, e -> e.song.videoId }) { index, e ->
                     val song = e.song.toSong()
-                    SongListItem(
-                        song = if (e.state == DownloadState.FAILED) song.copy(durationText = "Failed · tap to retry") else song,
-                        onClick = {
-                            when (e.state) {
-                                DownloadState.DONE -> actions.playAll(ready, ready.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0), false, queueName)
-                                DownloadState.FAILED -> Downloads.retry(context, song.videoId)
-                                else -> Unit
+                    ReorderableItem(reorderableState, key = e.song.videoId) { isDragging ->
+                        Row(
+                            Modifier
+                                .background(if (isDragging) MaterialTheme.colorScheme.surfaceContainerHighest else androidx.compose.ui.graphics.Color.Transparent),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.weight(1f)) {
+                                SongListItem(
+                                    song = if (e.state == DownloadState.FAILED) song.copy(durationText = "Failed · tap to retry") else song,
+                                    onClick = {
+                                        when (e.state) {
+                                            DownloadState.DONE -> actions.playAll(ready, ready.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0), false, queueName)
+                                            DownloadState.FAILED -> Downloads.retry(context, song.videoId)
+                                            else -> Unit
+                                        }
+                                    },
+                                    isCurrent = song.videoId == actions.currentVideoId,
+                                    isPlaying = actions.isPlaying,
+                                    onPlayNext = { actions.playNext(song) },
+                                    onAddToQueue = { actions.addToQueue(song) },
+                                    tag = if (e.state == DownloadState.DONE) ({ DownloadQualityTag(e) }) else null,
+                                )
                             }
-                        },
-                        modifier = Modifier.animateItem(),
-                        isCurrent = song.videoId == actions.currentVideoId,
-                        isPlaying = actions.isPlaying,
-                        onPlayNext = { actions.playNext(song) },
-                        onAddToQueue = { actions.addToQueue(song) },
-                        tag = if (e.state == DownloadState.DONE) ({ DownloadQualityTag(e) }) else null,
-                    )
+                            if (group == null && shownSongs.size > 1) {
+                                Icon(
+                                    ImageVector.vectorResource(AppIcons.DragHandle), null,
+                                    Modifier.size(48.dp).longPressDraggableHandle().padding(12.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             com.opentune.ui.components.SongSelectionBar(
