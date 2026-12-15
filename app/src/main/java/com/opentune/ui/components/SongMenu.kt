@@ -309,6 +309,16 @@ fun SongMenuSheet(
                     }
                 }
             }
+            if (com.opentune.data.library.AiShield.judge(song.title, song.artist, videoId = song.videoId) != com.opentune.data.library.AiVerdict.CLEAN) {
+                MenuRow(ImageVector.vectorResource(AppIcons.Visibility), "This is not machine-made") {
+                    com.opentune.data.library.AiShieldStore.allowSong(song.videoId); close()
+                }
+                if (song.artist.isNotBlank()) {
+                    MenuRow(ImageVector.vectorResource(AppIcons.VisibilityOff), com.opentune.i18n.Tr.f("Hide {0} as machine-made", song.artist)) {
+                        com.opentune.data.library.AiShieldStore.hideChannel(song.artist); close()
+                    }
+                }
+            }
             end?.invoke(this, close)
             Spacer(Modifier.size(12.dp))
         }
