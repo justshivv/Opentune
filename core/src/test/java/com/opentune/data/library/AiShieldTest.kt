@@ -18,6 +18,10 @@ class AiShieldTest {
         assertEquals(AiVerdict.CLEAN, AiShield.judge("AI Song", "Farm", allowed = setOf("x1"), videoId = "x1"))
     }
 
+    @Test fun namesContainingPatternLettersStayClean() {
+        assertEquals(AiVerdict.CLEAN, AiShield.judge("Studio Sessions", "The Suntones"))
+    }
+
     @Test fun ordinarySongIsClean() {
         assertEquals(AiVerdict.CLEAN, AiShield.judge("Kifak Inta", "Fairuz"))
     }
