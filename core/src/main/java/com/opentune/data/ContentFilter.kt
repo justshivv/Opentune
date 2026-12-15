@@ -15,8 +15,19 @@ import com.opentune.data.settings.AppSettings
 object ContentFilter {
     val hideExplicit: Boolean get() = AppSettings.library.value.hideExplicit
 
-    fun songs(list: List<Song>, hide: Boolean = hideExplicit): List<Song> =
-        if (hide) list.filterNot { it.isExplicit == true } else list
+    fun songs(list: List<Song>, hide: Boolean = hideExplicit): List<Song> {
+        val mode = AppSettings.playback.value.aiShield
+        return list.filter { song ->
+            !(hide && song.isExplicit == true) &&
+                    com.opentune.data.library.AiShield.shows(
+                        com.opentune.data.library.AiShield.judge(
+                            song.title, song.artist,
+                            hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.value,
+                            allowed = com.opentune.data.library.AiShieldStore.allowed.value,
+                            videoId = song.videoId,
+                        ), mode)
+        }
+    }
 
     fun shelves(list: List<HomeShelf>, hide: Boolean = hideExplicit): List<HomeShelf> =
         if (!hide) list else list.map { s -> s.copy(items = s.items.filterNot { it.explicit }) }.filter { it.items.isNotEmpty() }
