@@ -1366,7 +1366,13 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
     val context = LocalContext.current
     val entries by Downloads.entries.collectAsState()
     val downloadedLists by com.opentune.data.download.DownloadedLists.lists.collectAsState()
-    val list = remember(entries) { entries.values.sortedByDescending { it.addedAt } }
+    LaunchedEffect(Unit) { com.opentune.data.download.DownloadOrder.init(context) }
+    val songOrder by com.opentune.data.download.DownloadOrder.order.collectAsState()
+    val list = remember(entries, songOrder) {
+        val newest = entries.values.sortedByDescending { it.addedAt }
+        val byId = newest.associateBy { it.song.videoId }
+        com.opentune.data.download.DownloadOrder.apply(newest.map { it.song.videoId }).mapNotNull { byId[it] }
+    }
     // Lists downloaded whole with something of theirs still here, and playlists more than five
     // of whose songs were downloaded one by one; with how many are on the phone.
     val lists = remember(downloadedLists, entries) {
