@@ -3472,6 +3472,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            val added = addedDevices.orEmpty()
             applyPreferredDevice()
             // An HDMI or optical output may take Dolby as it is.
             DolbyOutput.refresh(this@PlaybackService)
@@ -3480,7 +3481,9 @@ class PlaybackService : MediaLibraryService() {
             val wantsUsb = BitPerfectUsb.wanted ||
                 com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT ||
                 AppSettings.playback.value.preferUsbDac
-            if (devicesListed && wantsUsb && addedDevices.orEmpty().any { it.type in USB_OUTPUTS }) {
+            val usbAdded = added.any { it.type in USB_OUTPUTS }
+            Log.i(TAG, "Audio devices added: ${added.joinToString { "${it.type}:${it.productName}:${it.id}" }}; usb=$usbAdded wantsUsb=$wantsUsb listed=$devicesListed")
+            if (devicesListed && wantsUsb && usbAdded) {
                 rebuildOutput(force = true)
             }
             // The callback reports every device already there as it's
@@ -3494,9 +3497,11 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            val removed = removedDevices.orEmpty()
+            Log.i(TAG, "Audio devices removed: ${removed.joinToString { "${it.type}:${it.productName}:${it.id}" }}")
             applyPreferredDevice()
             DolbyOutput.refresh(this@PlaybackService)
-            if (removedDevices.orEmpty().any { it.type in USB_OUTPUTS }) BitPerfectUsb.devicesChanged()
+            if (removed.any { it.type in USB_OUTPUTS }) BitPerfectUsb.devicesChanged()
             outputsChanged(removedDevices)
         }
     }
@@ -3618,7 +3623,9 @@ class PlaybackService : MediaLibraryService() {
         openEffectSession(player.audioSessionId)
         val changed = exclusiveWas != null && exclusiveWas != mode
         exclusiveWas = mode
-        if (reopen && (changed || mode != com.opentune.data.settings.BitPerfectOutput.OFF)) rebuildOutput(force = true)
+        val rebuild = reopen && (changed || mode != com.opentune.data.settings.BitPerfectOutput.OFF)
+        Log.i(TAG, "Bit-perfect mode=$mode preferredUsb=${usb?.let { "${it.productName}:${it.id}" }} changed=$changed rebuild=$rebuild")
+        if (rebuild) rebuildOutput(force = true)
     }
 
     private fun stretching(): Boolean = isStretched(
@@ -3637,6 +3644,7 @@ class PlaybackService : MediaLibraryService() {
         if (!force && !pb.floatOutput && !pb.bitPerfectUsb && pb.bitPerfectOutput == com.opentune.data.settings.BitPerfectOutput.OFF) return
         if (player.currentMediaItem == null) return
         if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
+        Log.i(TAG, "Rebuilding output at ${player.currentPosition} ms (force=$force, state=${player.playbackState})")
         val at = player.currentPosition
         player.stop()
         player.prepare()
