@@ -278,6 +278,7 @@ class PlaybackService : MediaLibraryService() {
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             val playing = player.isPlaying
+            StreamResolver.clearVideoRefusal(id)
             player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(id, height = chosen)).build())
             if (position > 0) player.seekTo(index, position)
             if (playing) player.play()
@@ -336,6 +337,7 @@ class PlaybackService : MediaLibraryService() {
         val index = player.currentMediaItemIndex
         val position = player.currentPosition
         val playing = player.isPlaying
+        StreamResolver.clearVideoRefusal(id)
         player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(id, height = videoHeightFor(id))).build())
         if (position > 0) player.seekTo(index, position)
         if (playing) player.play()
@@ -862,6 +864,7 @@ class PlaybackService : MediaLibraryService() {
                 val playing = player.playWhenReady
                 swappingTo = id
                 launch { delay(4_000); if (swappingTo == id) swappingTo = null }
+                StreamResolver.clearVideoRefusal(id)
                 player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(id, height = height)).build())
                 if (position > 0) player.seekTo(index, position)
                 player.prepare()
@@ -4107,6 +4110,7 @@ class PlaybackService : MediaLibraryService() {
             Log.w(TAG, "Music video for ${item.mediaId} stalled for ${VIDEO_STALL_MS}ms at ${at}ms; stepping its picture down")
             val index = player.currentMediaItemIndex
             swappingTo = item.mediaId
+            StreamResolver.clearVideoRefusal(item.mediaId)
             player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(item.mediaId, videoStepOf(uri) + 1)).build())
             updateExternalStats()
             applyLoudness()
@@ -4241,6 +4245,7 @@ class PlaybackService : MediaLibraryService() {
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             swappingTo = mediaId
+            StreamResolver.clearVideoRefusal(mediaId)
             player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(mediaId)).setMimeType(null).build())
             player.seekTo(index, position)
             player.prepare()
