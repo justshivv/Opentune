@@ -27,6 +27,9 @@ import androidx.media3.exoplayer.upstream.Allocator
  *   FLAC), a song after it its first [SAVING_NEXT_US] (enough to start at once, or to blend into;
  *   a FLAC song ahead as far as [whole] asks, a choice made for it), and while paused only
  *   [SAVING_PAUSED_US] past the place ([SAVING_FLAC_PAUSED_US] for a FLAC), until play.
+ * - A music video is capped at [videoAheadUs], bounding the video sample memory held ahead
+ *   to the time cap and its resume gap instead of what the base control's time and byte
+ *   targets allow at the video's bitrate.
  * Otherwise, and once the search is over, [base] buffers as far as it likes.
  *
  * Each of these, once it has stopped the fetching, lets it go on only when what's buffered has
@@ -47,6 +50,8 @@ internal class LossyHoldBack(
     private val whole: () -> Boolean = { false },
     private val saving: () -> Boolean = { false },
     private val onHold: () -> Unit = {},
+    /** How far ahead a music video is fetched, regardless of [base]'s time-over-size rule. */
+    private val videoAheadUs: Long = VIDEO_AHEAD_US,
     private val held: () -> Boolean,
 ) : LoadControl {
     // Kept for the playback thread, the only one that calls this.
@@ -113,7 +118,9 @@ internal class LossyHoldBack(
         val later = p.playbackPositionUs < 0 || (item != null && playing()?.let { it != item.mediaId } == true)
         val own = if (p.playbackPositionUs < 0) (ahead + p.playbackPositionUs).coerceAtLeast(0) else ahead
         val isFlac = item != null && flac(item)
-        val stop = (held() && over(ahead, aheadUs, rest)) ||
+        val isVideo = item != null && isVideoItem(item)
+        val stop = (isVideo && over(ahead, videoAheadUs, rest)) ||
+                (held() && over(ahead, aheadUs, rest)) ||
                 (isFlac && !whole() && if (later) over(own, flacStartUs, rest) else over(ahead, flacAheadUs, rest)) ||
                 (item != null && streamed(item) && saving() && when {
                     !p.playWhenReady -> over(ahead, if (isFlac) SAVING_FLAC_PAUSED_US else SAVING_PAUSED_US, rest)
@@ -138,6 +145,12 @@ internal class LossyHoldBack(
         return videoIdOf(uri) != null || uri.scheme == "http" || uri.scheme == "https"
     }
 
+    /** Whether [item] is a music-video item: merged video mode or its picture-only source. */
+    private fun isVideoItem(item: MediaItem): Boolean {
+        val uri = item.localConfiguration?.uri ?: return false
+        return isVideoUri(uri) || isVideoOnlyUri(uri)
+    }
+
     /** The song the player is fetching now. */
     private fun loading(p: LoadControl.Parameters): MediaItem? = item(p.timeline, p.mediaPeriodId)
 
@@ -160,5 +173,7 @@ internal class LossyHoldBack(
         const val SAVING_NEXT_US = PreloadSteps.BUFFER_US
         /** How far under a limit what's buffered falls before fetching goes on. */
         const val RESUME_GAP_US = 30_000_000L
+        /** How far ahead a music video is fetched: enough to start and ride out a dip, not 15 minutes of video. */
+        const val VIDEO_AHEAD_US = 30_000_000L
     }
 }
