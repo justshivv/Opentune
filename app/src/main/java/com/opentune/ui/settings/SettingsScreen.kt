@@ -713,7 +713,7 @@ private fun settingsSections(
                 doc["settings"]?.let(AppSettings::importJson)
                 doc["history"]?.let(History::importJson)
                 doc["library"]?.let(LibraryStore::importJson)
-                podcasts?.let(Podcasts::restore)
+                if (podcasts != null) Podcasts.restore(podcasts)
                 if (podcasts != null) "Imported data and merged podcast subscriptions and progress."
                 else "Imported settings, history, likes and playlists."
             }.getOrElse { com.opentune.i18n.Tr.f("Import failed: {0}", it.message) }
