@@ -154,18 +154,10 @@ object Cast {
         var closed = false
         var restart: Job? = null
 
-        // Registration reports networks that are already up. The initial search covers them,
-        // including local Wi-Fi while mobile data is the default route.
-        @Suppress("DEPRECATION") // One snapshot for non-default Wi-Fi before registering.
-        fun current(defaultRoute: Boolean): MutableSet<Network> = runCatching {
-            if (defaultRoute) listOfNotNull(cm.activeNetwork).toMutableSet()
-            else cm.allNetworks.filterTo(mutableSetOf()) {
-                cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-            }
-        }.getOrElse { mutableSetOf() }
-
+        val wifiNetworks = mutableSetOf<Network>()
+        val defaultNetworks = mutableSetOf<Network>()
         fun observer(defaultRoute: Boolean) = object : ConnectivityManager.NetworkCallback() {
-            private val available = current(defaultRoute)
+            private val available = if (defaultRoute) defaultNetworks else wifiNetworks
 
             override fun onAvailable(network: Network) = changed(network, true)
             override fun onLost(network: Network) = changed(network, false)
@@ -195,6 +187,15 @@ object Cast {
         }
         register(defaultRoute = false) { cm.registerNetworkCallback(wifi, it) }
         register(defaultRoute = true) { cm.registerDefaultNetworkCallback(it) }
+        // Register both first. A network that appears during registration is already covered
+        // by the initial scan. Callback updates are queued on Main, after this snapshot.
+        @Suppress("DEPRECATION") // One snapshot for Wi-Fi that isn't the default route.
+        runCatching {
+            cm.allNetworks.filterTo(wifiNetworks) {
+                cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+        }
+        runCatching { cm.activeNetwork?.let { defaultNetworks.add(it) } }
         stopWatching = {
             closed = true
             restart?.cancel()

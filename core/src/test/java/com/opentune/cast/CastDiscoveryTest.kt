@@ -27,6 +27,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowConnectivityManager
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 
@@ -127,6 +128,38 @@ class CastDiscoveryTest {
         main.idle()
         assertFalse(Cast.scanning.value)
         assertEquals(before, cm.networkCallbacks.toSet())
+    }
+
+    @Implements(ConnectivityManager::class)
+    class WifiDuringRegistration : ShadowConnectivityManager() {
+        @Implementation
+        override fun registerDefaultNetworkCallback(callback: ConnectivityManager.NetworkCallback) {
+            super.registerDefaultNetworkCallback(callback)
+            val capabilities = ShadowNetworkCapabilities.newInstance()
+            shadowOf(capabilities).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            setNetworkCapabilities(requireNotNull(getActiveNetwork()), capabilities)
+        }
+    }
+
+    @Test
+    @Config(shadows = [WifiDuringRegistration::class])
+    fun wifiAppearingDuringRegistrationIsCoveredByTheInitialScan() {
+        val manager = context.getSystemService(ConnectivityManager::class.java)!!
+        val network = requireNotNull(manager.activeNetwork)
+        cm.setNetworkCapabilities(network, ShadowNetworkCapabilities.newInstance())
+        val before = cm.networkCallbacks.toSet()
+        Cast.openDiscovery(context).use {
+            main.idle()
+            assertTrue(manager.getNetworkCapabilities(network)!!.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+            val initial = DelayedNsd.discovery
+            Cast.add(tv)
+            val callbacks = cm.networkCallbacks - before
+            assertEquals(2, callbacks.size)
+            callbacks.forEach { it.onAvailable(network) }
+            main.idle()
+            assertSame(initial, DelayedNsd.discovery)
+            assertEquals(listOf(tv), Cast.devices.value)
+        }
     }
 
     @Test fun registrationReportsDoNotRestartTheFirstSearch() {
