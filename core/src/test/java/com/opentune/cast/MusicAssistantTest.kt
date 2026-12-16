@@ -12,6 +12,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -550,6 +551,39 @@ class MusicAssistantTest {
             assertEquals(Player.STATE_READY, player.playbackState)
             player.release()
         } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun preparationTimeoutKeepsThePositionAndEditsForRetry() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val gate = CompletableDeferred<Unit>()
+        val player = MusicAssistantPlayer(kitchen, scope) { item, first ->
+            if (first) gate.await()
+            media(item.mediaId)
+        }
+        try {
+            val selected = phoneSong("aaaaaaaaaa1")
+            val added = phoneSong("bbbbbbbbbb2")
+            player.handOff(listOf(selected), 0, 12_000)
+            player.addMediaItem(added)
+            ShadowLooper.idleMainLooper(MusicAssistantPlayer.HAND_OFF_GIVE_UP_MS + 200, TimeUnit.MILLISECONDS)
+            // Media3 waits for the cancelled edit and its final asynchronous refresh.
+            waitUntil { !player.playWhenReady }
+            gate.complete(Unit)
+            ShadowLooper.idleMainLooper()
+            assertFalse(player.playWhenReady)
+            assertEquals(12_000L, player.currentPosition)
+            assertEquals(selected.mediaId, player.currentMediaItem!!.mediaId)
+            assertEquals(added.mediaId, player.getMediaItemAt(1).mediaId)
+            assertTrue(ma.sent("player_queues/play_media").isEmpty())
+            player.play()
+            waitUntil { ma.sent("player_queues/play_media").isNotEmpty() }
+            assertTrue(ma.sent("player_queues/play_media").first().contains(selected.mediaId))
+        } finally {
+            player.release()
             scope.cancel()
         }
     }

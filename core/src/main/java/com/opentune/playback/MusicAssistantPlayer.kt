@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The media session's player while casting to a Music Assistant speaker: a view of the
@@ -64,9 +65,9 @@ class MusicAssistantPlayer(
         val play: Boolean,
         val sending: Boolean,
         val sentMs: Long = positionMs,
-        /** The speaker's song before they were sent, and when they were. */
+        /** The old song and the time the selected song was ready to send. */
         val before: String? = null,
-        val since: Long = SystemClock.elapsedRealtime(),
+        val since: Long? = null,
     )
 
     /** The queue item [itemId] picked, at [positionMs], from [from]: shown until the speaker is there, or goes elsewhere. */
@@ -143,7 +144,7 @@ class MusicAssistantPlayer(
             }
             // Keep the selected song and its position paused if preparation fails, even for
             // unsupported tracks. Let the listener retry or choose another song.
-            val first = prepared(songs.first(), true)
+            val first = withTimeoutOrNull(HAND_OFF_GIVE_UP_MS) { prepared(songs.first(), true) }
             if (first == null) {
                 // Edits are already in the phone queue. The speaker still has its previous queue.
                 cancelPendingEdits()
@@ -153,6 +154,9 @@ class MusicAssistantPlayer(
                 handler.post { invalidateState() }
                 return@launch
             }
+            // Give the speaker its own deadline. Preparation can consume the entire first one.
+            local = local?.copy(since = SystemClock.elapsedRealtime())
+            handler.postDelayed({ settle(); invalidateState() }, HAND_OFF_GIVE_UP_MS + 100)
             val ready = flow {
                 songs.forEachIndexed { i, item ->
                     val media = if (i == 0) first else prepared(item, false) ?: return@forEachIndexed
@@ -162,8 +166,6 @@ class MusicAssistantPlayer(
             }
             ma.handOff(ready, positionMs)
         }
-        // A speaker that never takes them up says nothing more: the state is gone over again then.
-        handler.postDelayed({ settle(); invalidateState() }, HAND_OFF_GIVE_UP_MS + 100)
         refreshLater()
     }
 
@@ -173,6 +175,7 @@ class MusicAssistantPlayer(
      */
     private fun settle() {
         val l = local?.takeIf { it.sending } ?: return
+        val since = l.since ?: return
         val q = ma.queue.value
         val now = SystemClock.elapsedRealtime()
         val item = q.itemId
@@ -180,7 +183,7 @@ class MusicAssistantPlayer(
         // The speaker may already have advanced to another song from this hand-off.
         val arrived = item != null && item != l.before && playing != null &&
             mediaItemOf(playing).let { shown -> synchronized(handed) { handed.any { it.second === shown } } }
-        if (!arrived && now - l.since <= HAND_OFF_GIVE_UP_MS) return
+        if (!arrived && now - since <= HAND_OFF_GIVE_UP_MS) return
         local = null
         if (!arrived || item == null) return
         val moved = abs(l.positionMs - l.sentMs) > SEEK_TOLERANCE_MS
