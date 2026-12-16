@@ -366,6 +366,34 @@ object StreamResolver {
             // size was chosen: forget it and resolve again.
             forgetVideo(videoId)
         }
+        return coalescedResolveVideo(videoId, cap, ceiling)
+    }
+
+    /**
+     * One resolve per video and size at a time. The playback service's warm-up
+     * and the player's prefetch ask for the same song together; sharing the
+     * flight avoids duplicate InnerTubeX extractions and whichever-finishes-last
+     * overwriting the other's held URL.
+     */
+    private suspend fun coalescedResolveVideo(videoId: String, cap: Int, ceiling: Int): String? {
+        val key = "$videoId|$cap"
+        videoFlights[key]?.let { return it.await() }
+        val resolve = resolverScope.async(TrackLog.about(videoId), start = CoroutineStart.LAZY) {
+            resolveVideoUncached(videoId, cap, ceiling)
+        }
+        val running = videoFlights.putIfAbsent(key, resolve)
+        if (running != null) {
+            resolve.cancel()
+            return running.await()
+        }
+        resolve.invokeOnCompletion { videoFlights.remove(key, resolve) }
+        resolve.start()
+        return resolve.await()
+    }
+
+    private suspend fun resolveVideoUncached(videoId: String, cap: Int, ceiling: Int): String? {
+        var answered = false
+        var offered = false
         // Off the caller's thread, for the same reason as [videoAvailable]:
         // the walk's probes are raw network calls, and a main-thread caller
         // would have every one of them killed and conclude nothing is usable.
@@ -373,10 +401,17 @@ object StreamResolver {
             val x = innerTubeXVideo(videoId, ceiling, cap)
             if (x != null) x.url to x.kbps
             else playerStream(videoId, select = { response ->
+                answered = true
                 rememberVideo(response)
-                rankVideoForPlayback(response, ceiling, cap)
+                val pictures = rankVideoForPlayback(response, ceiling, cap)
+                if (pictures.isNotEmpty()) offered = true
+                pictures
             })?.let { it.url to it.kbps }
-        } ?: return null
+        }
+        if (picked == null) {
+            if (answered && !offered) noVideo += videoId
+            return null
+        }
         holdVideo(videoId, picked.first, picked.second, cap)
         VideoAvailability.remember(videoId, true)
         return picked.first
@@ -416,13 +451,13 @@ object StreamResolver {
     fun hasHeldVideo(videoId: String): Boolean = videoUrls.containsKey(links[videoId]?.videoId ?: videoId)
 
     /**
-     * Resolves and holds [videoId]'s picture at the size and connection ceiling
-     * it would play at, so the first Video tap reuses it instead of resolving
-     * again. Does nothing when a URL is already held.
+     * Resolves and holds [videoId]'s picture at the light start size the first
+     * Video tap asks for, so that tap reuses it instead of resolving again.
+     * Does nothing when a URL is already held.
      */
     suspend fun prefetchVideo(videoId: String) {
         if (hasHeldVideo(videoId)) return
-        resolveVideo(videoId, cap = VideoQuality.now())
+        resolveVideo(videoId, cap = VideoQuality.START)
     }
 
     /** The bitrate ceiling for [videoId]'s picture at [cap], matching what [resolveVideo] applies. */
@@ -1568,6 +1603,9 @@ object StreamResolver {
     /** Tracks a client walk answered for, none of which offered a playable video. */
     private val noVideo = ConcurrentHashMap.newKeySet<String>()
 
+    /** Video resolves in flight, by video and size, shared by warm-up and prefetch. */
+    private val videoFlights = ConcurrentHashMap<String, Deferred<String?>>()
+
     /**
      * Video stream URLs already resolved, by song. A load opens its stream
      * several times over, and re-walking for every open can fail where the
@@ -1640,29 +1678,9 @@ object StreamResolver {
     }
 
     private suspend fun checkVideo(videoId: String): Boolean {
-        unplayableReason(videoId)?.let { return false }
-        // Resolve at the size and connection ceiling a Video tap would use, so
-        // the held URL is reused by that tap instead of resolving a second time.
-        val cap = VideoQuality.now()
-        val ceiling = videoCeiling(videoId, cap)
-        // Asked first, for the same reason as in [resolveVideo]: this
-        // engine's streams are the ones that play in a flagged session.
-        if (innerTubeXVideo(videoId, ceiling, cap) != null) return true
-        var answered = false
-        var offered = false
-        val stream = playerStream(videoId, select = { response ->
-            answered = true
-            rememberVideo(response)
-            val pictures = rankVideoForPlayback(response, ceiling, cap)
-            if (pictures.isNotEmpty()) offered = true
-            pictures
-        })
-        if (stream != null) {
-            holdVideo(videoId, stream.url, stream.kbps, cap)
-            return true
-        }
-        if (answered && !offered) noVideo += videoId
-        return false
+        // Resolve at the light start size the Video tap asks for, so the held
+        // URL is reused by that tap instead of resolving a second time.
+        return resolveVideo(videoId, cap = VideoQuality.START) != null
     }
 
     /** The best video format seen for [videoId], or null when its response offered none. */

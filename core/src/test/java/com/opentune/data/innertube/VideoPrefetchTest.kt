@@ -33,11 +33,11 @@ class VideoPrefetchTest {
 
     @Test fun prefetchingAVideoAlreadyHeldKeepsItReadyForTheTap() = runBlocking {
         val videoId = "held-video-prefetch-test"
-        StreamResolver.holdVideo(videoId, url, kbps = 1_500, cap = 480)
+        StreamResolver.holdVideo(videoId, url, kbps = 1_500, cap = VideoQuality.START)
 
         StreamResolver.prefetchVideo(videoId)
 
         assertTrue(StreamResolver.hasHeldVideo(videoId))
-        assertTrue(StreamResolver.heldVideoFits(videoId, 480, ceiling = Int.MAX_VALUE))
+        assertTrue(StreamResolver.heldVideoFits(videoId, VideoQuality.START, ceiling = Int.MAX_VALUE))
     }
 }

@@ -363,14 +363,15 @@ class PlayerConnection(private val context: Context) {
             ?.let { isVideoUri(it) || isVideoOnlyUri(it) } == true
         _videoAvailable.value = AppSettings.playback.value.videoModeEnabled && id?.let { StreamResolver.hasVideo(it) } == true
         // A video known from an earlier run shows its switch without a held URL. Resolve it now
-        // at the chosen size and connection ceiling, so the first tap does not have to.
-        if (id != null && _videoAvailable.value && !StreamResolver.hasHeldVideo(id)) {
-            val cap = VideoQuality.now()
-            val key = "$id:$cap"
+        // at the light start size the first tap asks for, unless this is a metered or saving link.
+        if (id != null && _videoAvailable.value && !StreamResolver.hasHeldVideo(id) &&
+            !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()) {
+            val key = "$id:${VideoQuality.START}"
             if (videoPrefetchKey != key) {
                 videoPrefetchKey = key
                 scope.launch {
-                    if (_currentSong.value?.videoId == id && AppSettings.playback.value.videoModeEnabled) {
+                    if (_currentSong.value?.videoId == id && AppSettings.playback.value.videoModeEnabled &&
+                        !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()) {
                         StreamResolver.prefetchVideo(id)
                     }
                 }
