@@ -48,7 +48,7 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
     val needsWss = url != null && !MaClient.secureEnough(url)
     var token by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
+    var report by remember(address, token) { mutableStateOf<MaServer.Report?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { if (MaServer.address.value == null) Cast.findServers(context) }
 
@@ -63,7 +63,8 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedTextField(
-                    address, { address = it; result = null; error = null },
+                    address, { address = it; error = null },
+                    enabled = !busy,
                     label = { Text("Server") },
                     placeholder = { Text("homeassistant.local:8095") },
                     singleLine = true,
@@ -75,7 +76,8 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
                     found.forEach { server -> TextButton(onClick = { address = server.address }) { Text(server.address) } }
                 }
                 OutlinedTextField(
-                    token, { token = it; result = null },
+                    token, { token = it; error = null },
+                    enabled = !busy,
                     label = { Text(if (tokenKept) "Access token (saved)" else "Access token") },
                     placeholder = { if (tokenKept) Text("Leave empty to keep the saved one") },
                     singleLine = true,
@@ -83,6 +85,10 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (url != null && "://" !in address && !MaClient.cleartext(url) && '.' !in address.substringBefore(':')) {
+                    Text(com.opentune.i18n.Tr.t("Short server names now use secure WebSockets. For a local server without TLS, use its .local name or private IP address."),
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 if (needsWss) {
                     Text(MaServer.Problem.NEEDS_WSS.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 } else if (url != null && MaClient.cleartext(url)) {
@@ -96,21 +102,22 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
                 SheetButton("Test connection", loading = busy, enabled = !busy && !needsWss && address.isNotBlank() && (token.isNotBlank() || tokenKept), onClick = {
                     busy = true
                     error = null
-                    result = null
+                    report = null
                     scope.launch {
                         MaServer.test(address, token.ifBlank { null })
-                            .onSuccess { r ->
-                                result = com.opentune.i18n.Tr.f("Music Assistant {0} · {1} players", r.version, r.players) + " · " +
-                                    com.opentune.i18n.Tr.t(if (r.youTubeMusic) "YouTube Music ready" else "No YouTube Music: songs play through this phone")
-                            }
+                            .onSuccess { report = it }
                             .onFailure { error = it.message ?: com.opentune.i18n.Tr.t("Couldn't connect") }
                         busy = false
                     }
                 })
-                result?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                report?.let { r ->
+                    val summary = com.opentune.i18n.Tr.f("Music Assistant {0} · {1} players", r.version, r.players) + " · " +
+                        com.opentune.i18n.Tr.t(if (r.youTubeMusic) "YouTube Music ready" else "No YouTube Music: songs play through this phone")
+                    Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 Text(
-                    "The token is stored encrypted and sent only to this server.",
+                    "Test on your home Wi-Fi before saving. The token is stored encrypted.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -119,9 +126,10 @@ fun MusicAssistantDialog(onDismiss: () -> Unit) {
         confirmButton = {
             SheetButton(
                 text = "Save",
-                enabled = !busy && !needsWss && address.isNotBlank() && (token.isNotBlank() || tokenKept),
+                enabled = !busy && report != null,
                 onClick = {
-                    val problem = MaServer.save(address, token.ifBlank { null })
+                    val verified = report ?: return@SheetButton
+                    val problem = MaServer.save(address, token.ifBlank { null }, verified)
                     if (problem == null) onDismiss() else error = com.opentune.i18n.Tr.t(problem.message)
                 },
             )
