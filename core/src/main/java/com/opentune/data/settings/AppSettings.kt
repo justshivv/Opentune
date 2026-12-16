@@ -232,7 +232,7 @@ data class ThemeSettings(
     /** True black surfaces in dark mode, for OLED screens. */
     val pureBlack: Boolean = true,
     /** Re-seed the whole app from the playing track's artwork. */
-    val colorFromArtwork: Boolean = true,
+    val colorFromArtwork: Boolean = false,
     val playerBackground: PlayerBackground = PlayerBackground.BLUR,
     val font: AppFont = AppFont.SYSTEM,
     val textWeight: TextWeight = TextWeight.MEDIUM,
@@ -1467,7 +1467,7 @@ object AppSettings {
                 seedColor = p.getInt("seed_color", SEED_COLORS.first()),
                 paletteStyle = PaletteStyleOption.fromSaved(p.getString("palette_style", null)),
                 pureBlack = p.getBoolean("pure_black", true),
-                colorFromArtwork = p.getBoolean("color_from_artwork", true),
+                colorFromArtwork = p.getBoolean("color_from_artwork", false),
                 playerBackground = enumOf(PlayerBackground.entries.toTypedArray(), p.getString("player_background", null), PlayerBackground.BLUR),
             ),
             sound = SoundSettings(
