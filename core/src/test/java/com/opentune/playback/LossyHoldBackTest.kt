@@ -226,21 +226,21 @@ class LossyHoldBackTest {
         override fun getUidOfPeriod(periodIndex: Int): Any = periodIndex
     }
 
-    /** The main player's base load control, which would keep fetching video to its 15 minute time window. */
+    /** The main player's base load control, with its 15 minute time window and 48 MB byte target. */
     private fun baseLoadControl() = androidx.media3.exoplayer.DefaultLoadControl.Builder()
         .setBufferDurationsMsForStreaming(30_000, 15 * 60 * 1000, 500, 2_000)
         .setTargetBufferBytes(48 * 1024 * 1024)
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
 
-    @Test fun aMusicVideoIsFetchedOnlyHalfAMinuteAheadEvenWhenTheBaseWantsMore() {
+    @Test fun aMusicVideoIsFetchedOnlyHalfAMinuteAhead() {
         for (uri in listOf(videoOnlyUri("a"), videoStreamUri("a"))) {
             val control = LossyHoldBack(baseLoadControl(), 60_000_000L) { false }
             control.onPrepared(PlayerId.UNSET)
             val video = videoTimeline(uri)
             // Under the cap, the base load control still decides.
             assertTrue(control.shouldContinueLoading(at(30, 29, loading = 0, timeline = video)))
-            // At the cap it stops, well before the 15 minute window the base control would allow.
+            // At the cap it stops, regardless of what the base control would allow.
             assertFalse(control.shouldContinueLoading(at(30, 30, loading = 0, timeline = video)))
             assertFalse(control.shouldContinueLoading(at(30, 120, loading = 0, timeline = video)))
             // Once the buffer falls under the resume gap, fetching carries on.

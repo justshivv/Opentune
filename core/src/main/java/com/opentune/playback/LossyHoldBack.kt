@@ -27,8 +27,9 @@ import androidx.media3.exoplayer.upstream.Allocator
  *   FLAC), a song after it its first [SAVING_NEXT_US] (enough to start at once, or to blend into;
  *   a FLAC song ahead as far as [whole] asks, a choice made for it), and while paused only
  *   [SAVING_PAUSED_US] past the place ([SAVING_FLAC_PAUSED_US] for a FLAC), until play.
- * - A music video is capped at [videoAheadUs]: [base] prioritizes its 15 minute time window
- *   over its byte ceiling, and video at several Mbps would fill the app's Java heap.
+ * - A music video is capped at [videoAheadUs], bounding the video sample memory held ahead
+ *   to the time cap and its resume gap instead of what the base control's time and byte
+ *   targets allow at the video's bitrate.
  * Otherwise, and once the search is over, [base] buffers as far as it likes.
  *
  * Each of these, once it has stopped the fetching, lets it go on only when what's buffered has
