@@ -37,6 +37,15 @@ class PodcastBackupTest {
         assertEquals(combined, combined.mergedWith(data))
     }
 
+    @Test fun queuedEpisodesCannotResetProgressButExplicitUnplayedCan() {
+        val queued = Podcasts.Progress(episode, 0, 0, 105)
+        val incoming = PodcastBackup(progress = listOf(queued))
+        assertEquals(row, data.mergedWith(incoming).progress.single())
+        assertEquals(row, incoming.mergedWith(data).progress.single())
+        val reset = queued.copy(markedUnplayed = true)
+        assertEquals(reset, data.mergedWith(PodcastBackup(progress = listOf(reset))).progress.single())
+    }
+
     @Test fun restoreKeepsOnlyTheMostRecentEpisodes() {
         val many = (1L..350L).map { row.copy(episode = episode.copy(videoId = "ep$it"), updatedAt = it) }
         val kept = PodcastBackup().mergedWith(PodcastBackup(progress = many)).progress

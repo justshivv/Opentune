@@ -42,7 +42,16 @@ object Podcasts {
     )
 
     @Serializable
-    data class Progress(val episode: PodcastEpisode, val positionMs: Long, val durationMs: Long, val updatedAt: Long, val finished: Boolean = false) {
+    data class Progress(
+        val episode: PodcastEpisode,
+        val positionMs: Long,
+        val durationMs: Long,
+        val updatedAt: Long,
+        val finished: Boolean = false,
+        val markedUnplayed: Boolean = false,
+    ) {
+        // Starting a queue registers every episode, even ones never played.
+        internal val hasProgress get() = markedUnplayed || finished || positionMs > 0 || durationMs > 0
         val fraction get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     }
 
@@ -142,7 +151,7 @@ object Podcasts {
     fun savePosition(videoId: String, positionMs: Long, durationMs: Long) {
         val p = _progress.value[videoId] ?: return
         val finished = durationMs > 0 && positionMs >= durationMs - RESUME_MIN_MS
-        _progress.value = (_progress.value + (videoId to p.copy(positionMs = positionMs, durationMs = durationMs.coerceAtLeast(p.durationMs), updatedAt = System.currentTimeMillis(), finished = finished)))
+        _progress.value = (_progress.value + (videoId to p.copy(positionMs = positionMs, durationMs = durationMs.coerceAtLeast(p.durationMs), updatedAt = System.currentTimeMillis(), finished = finished, markedUnplayed = false)))
             .entries.sortedByDescending { it.value.updatedAt }.take(MAX_PROGRESS).associate { it.toPair() }
         save()
     }
@@ -150,7 +159,7 @@ object Podcasts {
     @Synchronized
     fun markPlayed(videoId: String, played: Boolean) {
         val p = _progress.value[videoId] ?: return
-        _progress.value = _progress.value + (videoId to p.copy(finished = played, positionMs = if (played) p.positionMs else 0, updatedAt = System.currentTimeMillis()))
+        _progress.value = _progress.value + (videoId to p.copy(finished = played, markedUnplayed = !played, positionMs = if (played) p.positionMs else 0, updatedAt = System.currentTimeMillis()))
         save()
     }
 

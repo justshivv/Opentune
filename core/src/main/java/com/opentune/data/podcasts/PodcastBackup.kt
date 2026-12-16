@@ -14,7 +14,8 @@ data class PodcastBackup internal constructor(
 ) {
     internal fun mergedWith(other: PodcastBackup): PodcastBackup = PodcastBackup(
         shows = (shows + other.shows).distinctBy { it.browseId },
-        progress = (progress + other.progress).sortedByDescending { it.updatedAt }
+        progress = (progress + other.progress)
+            .sortedWith(compareByDescending<Podcasts.Progress> { it.hasProgress }.thenByDescending { it.updatedAt })
             .distinctBy { it.episode.videoId }.take(Podcasts.MAX_PROGRESS),
         topics = (topics.keys + other.topics.keys).associateWith { maxOf(topics[it] ?: 0, other.topics[it] ?: 0) },
     )
