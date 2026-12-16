@@ -2,6 +2,7 @@ package com.opentune.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +55,11 @@ import com.opentune.ui.theme.Text
 @Composable
 internal fun DiscordCardPreview() {
     val card by DiscordRpc.card.collectAsState()
+    val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val cardBg = if (light) Color(0xFFF2F3F5) else Color(0xFF2B2D31)
+    val cardText = if (light) Color(0xFF060607) else Color.White
+    val cardSub = if (light) Color(0xFF4E5058) else Color(0xFFB5BAC1)
+    val cardBtn = if (light) Color(0xFFE3E5E8) else Color(0xFF4E5058)
     var picking by remember { mutableStateOf<String?>(null) }
     val live by DiscordRpc.now.collectAsState()
     var tick by remember { mutableStateOf(0L) }
@@ -65,7 +72,7 @@ internal fun DiscordCardPreview() {
     }
     val sample = (live?.let { it.copy(positionMs = (it.positionMs + tick).coerceAtMost(if (it.durationMs > 0) it.durationMs else Long.MAX_VALUE)) }) ?: DiscordRpc.NowPlaying(
         videoId = "", title = "Tell Me Something I Don't Know", artist = "aerluc",
-        album = "Single", artworkUrl = null, durationMs = 140_000, positionMs = 28_000,
+        album = "Single", artworkUrl = "https://i.ytimg.com/vi/4xnka1XfWOk/hqdefault.jpg", durationMs = 140_000, positionMs = 28_000,
         rate = 1f, playing = true, quality = "127 kbps · 48 kHz",
     )
     Column {
@@ -74,11 +81,11 @@ internal fun DiscordCardPreview() {
             // The live example, in Discord's own dress.
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF2B2D31)).padding(16.dp),
+                    .background(cardBg).padding(16.dp),
             ) {
                 Text(
                     "Listening to " + card.fill(card.heading, sample),
-                    color = Color(0xFFDBDEE1), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = cardSub, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -96,34 +103,35 @@ internal fun DiscordCardPreview() {
                     Column(Modifier.padding(start = 12.dp)) {
                         Text(
                             card.fill(card.details, sample),
-                            color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                            color = cardText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             if (sample.playing) card.fill(card.state, sample)
                             else DiscordRpc.pausedState(sample, card.pausedText),
-                            color = Color(0xFFB5BAC1), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = cardSub, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
                 if (card.showProgress && sample.playing) {
                     Spacer(Modifier.height(14.dp))
-                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF4E5058))) {
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(cardBtn)) {
                         Box(Modifier.fillMaxWidth(if (sample.durationMs > 0) (sample.positionMs.toFloat() / sample.durationMs).coerceIn(0f, 1f) else 0f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF5865F2)))
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                        Text(clockText(sample.positionMs), color = Color(0xFFB5BAC1), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Text(clockText(sample.durationMs), color = Color(0xFFB5BAC1), fontSize = 13.sp)
+                        Text(clockText(sample.positionMs), color = cardSub, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text(clockText(sample.durationMs), color = cardSub, fontSize = 13.sp)
                     }
                 }
                 if (card.showButtons && sample.playing) {
                     Spacer(Modifier.height(12.dp))
-                    Row {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("Listen on YouTube Music", "Get NepTune").forEach { label ->
                             Box(
-                                Modifier.padding(end = 8.dp).clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF4E5058)).padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) { Text(label, color = Color.White, fontSize = 13.sp, maxLines = 1) }
+                                Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                                    .background(cardBtn).padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) { Text(label, color = cardText, fontSize = 13.sp, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
                         }
                     }
                 }

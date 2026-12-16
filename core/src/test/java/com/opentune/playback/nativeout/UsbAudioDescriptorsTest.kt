@@ -233,4 +233,28 @@ class UsbAudioDescriptorsTest {
         assertNull(UsbAudioDescriptors.rateFromReadBack(bytes(0x44, 0xAC), 2))
         assertNull(UsbAudioDescriptors.rateFromReadBack(ByteArray(0), 3))
     }
+
+    @Test fun listedRatesSendSetCurEvenWithoutTheFrequencyControlBit() {
+        val noControl = UsbAudioDescriptors.parse(adaptiveNoControl)!!.streams.single()
+        assertFalse(noControl.frequencyControl)
+        val listed = UsbDirect.rateRequestFor(noControl, 48_000)
+        assertNotNull(listed)
+        assertFalse(listed!!.verifyReadBack)
+        // An unlisted rate without the control bit is still refused.
+        assertNull(UsbDirect.rateRequestFor(noControl, 44_100))
+
+        val kt = UsbAudioDescriptors.parse(ktUsbAudio)!!.streams.first { it.bits == 16 }
+        assertFalse(UsbDirect.rateRequestFor(kt, 48_000)!!.verifyReadBack)
+        assertTrue(UsbDirect.rateRequestFor(kt, 44_100)!!.verifyReadBack)
+    }
+
+    @Test fun aFloatCarrierTries24Then16ForA16BitOnlyDac() {
+        val d = UsbAudioDescriptors.parse(uac1)!!
+        assertEquals(listOf(24, 16), UsbDirect.directBitDepths(24))
+        assertEquals(listOf(16), UsbDirect.directBitDepths(16))
+        val setting = UsbDirect.directBitDepths(24).firstNotNullOfOrNull {
+            UsbAudioDescriptors.choose(d, 2, it, 48_000, highSpeed = false)
+        }
+        assertEquals(16, setting!!.bits)
+    }
 }

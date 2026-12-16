@@ -246,7 +246,7 @@ class PlaybackService : MediaLibraryService() {
         val uri = if (on) {
             videoAudioStash = id to (item.localConfiguration?.uri ?: trackUri(id))
             videoModeSongId = id
-            videoStreamUri(id, height = videoHeightFor(id))
+            videoStreamUri(id, height = 360)
         } else {
             if (videoModeSongId == id) videoModeSongId = null
             audioUriFor(id).also { if (videoAudioStash?.first == id) videoAudioStash = null }
@@ -261,6 +261,25 @@ class PlaybackService : MediaLibraryService() {
         player.replaceMediaItem(index, item.buildUpon().setUri(uri).build())
         if (position > 0) player.seekTo(index, position)
         if (playing) player.play()
+        if (on) stepUpVideo(id)
+    }
+
+    /** After the light start plays, climb to the listener's chosen size. */
+    private fun stepUpVideo(id: String) {
+        scope.launch {
+            delay(8_000)
+            val player = mediaSession?.player as? ExoPlayer ?: return@launch
+            val item = player.currentMediaItem ?: return@launch
+            if (item.mediaId != id || videoModeSongId != id) return@launch
+            val chosen = videoHeightFor(id)
+            if (chosen == 360) return@launch
+            val index = player.currentMediaItemIndex
+            val position = player.currentPosition
+            val playing = player.isPlaying
+            player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(id, height = chosen)).build())
+            if (position > 0) player.seekTo(index, position)
+            if (playing) player.play()
+        }
     }
 
     /**
@@ -270,9 +289,9 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun audioUriFor(id: String): Uri {
         val stashed = videoAudioStash?.takeIf { it.first == id }?.second
-        if (stashed != null && externalStreamKeyOf(selectedUri(stashed)) != null) return stashed
-        ExternalStreams.cached(id)?.let { return externalStreamUri(id, it.key) }
-        return stashed ?: trackUri(id)
+        val token = stashed?.let(::startupToken)
+        val selected = if (token != null) startupSelections[token]?.selected else stashed
+        return videoAudioUri(id, stashed, selected, ExternalStreams.cached(id))
     }
 
     /**
@@ -283,6 +302,26 @@ class PlaybackService : MediaLibraryService() {
      * the switch's own swap, and the swap is marked so the transition it
      * causes is not mistaken for a new listen or a new start.
      */
+    /**
+     * Resolves the playing song's picture ahead of time, quietly, so switching
+     * to video finds its address ready instead of asking then. Audio only:
+     * nothing is downloaded and nothing about playback changes.
+     */
+    private fun warmVideoPicture(id: String) {
+        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id)) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                StreamResolver.resolveVideo(id, 360)
+                // And the picture's opening into the cache, so the switch
+                // starts from the phone instead of the network.
+                val factory = preloadCache ?: return@runCatching
+                val spec = androidx.media3.datasource.DataSpec.Builder()
+                    .setUri(videoOnlyUri(id, height = 360)).setPosition(0).build()
+                androidx.media3.datasource.cache.CacheWriter(factory.createDataSource(), spec, null, null).cache()
+            }
+        }
+    }
+
     private fun healVideoMode() {
         val id = videoModeSongId ?: return
         val player = mediaSession?.player as? ExoPlayer ?: return
@@ -575,9 +614,6 @@ class PlaybackService : MediaLibraryService() {
                 .collect { applyDspParams() }
         }
         scope.launch {
-            com.opentune.playback.nativeout.UsbDirect.status.collect { applyDspParams() }
-        }
-        scope.launch {
             AppSettings.playback.map { it.skipSilence }.distinctUntilChanged().collect { player.skipSilenceEnabled = it }
         }
         networkWatch()
@@ -866,7 +902,7 @@ class PlaybackService : MediaLibraryService() {
             am.registerAudioDeviceCallback(deviceCallback, null)
             am.registerAudioPlaybackCallback(otherAudioCallback, null)
         }
-        com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectOpening = bitPerfectOpeningHook
+        com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = bitPerfectDspHook
         scope.launch {
             AppSettings.playback.map { it.preferUsbDac }.distinctUntilChanged().collect { applyPreferredDevice() }
         }
@@ -878,13 +914,11 @@ class PlaybackService : MediaLibraryService() {
             // the song playing moves onto it now, instead of staying on Android's mixer until the next.
             var before: com.opentune.playback.nativeout.UsbDirect.Status? = null
             com.opentune.playback.nativeout.UsbDirect.status.collect { now ->
-                val waited = before is com.opentune.playback.nativeout.UsbDirect.Status.NeedsPermission ||
-                        before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac
+                val rebuild = UsbRoutePolicy.rebuildOnDirectStatus(
+                    before, now, com.opentune.playback.nativeout.NativeOutputProvider.mode,
+                )
                 before = now
-                if (waited && now is com.opentune.playback.nativeout.UsbDirect.Status.Ready &&
-                    com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) {
-                    rebuildOutput(force = true)
-                }
+                if (rebuild) rebuildOutput(force = true)
             }
         }
         scope.launch {
@@ -1340,8 +1374,8 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         handBack(resume = false)
-        if (com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectOpening === bitPerfectOpeningHook) {
-            com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectOpening = null
+        if (com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp === bitPerfectDspHook) {
+            com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = null
         }
         // The card comes down with the service, and the session closes with it,
         // now: a socket left to die on its own keeps the card up until Discord's
@@ -1770,6 +1804,10 @@ class PlaybackService : MediaLibraryService() {
                 warmJob?.cancel()
                 scheduleUpgrade()
                 prefetchAhead()
+                mediaItem?.mediaId?.let { warmVideoPicture(it) }
+                (mediaSession?.player as? ExoPlayer)?.let { p ->
+                    p.upcomingPlayOrder().getOrNull(1)?.let { warmVideoPicture(p.getMediaItemAt(it).mediaId) }
+                }
             }
             // After this callback, not inside it: the queue changes under it otherwise.
             if (!swap) scope.launch(Dispatchers.Main) { dropPlayedHandQueued() }
@@ -2074,11 +2112,9 @@ class PlaybackService : MediaLibraryService() {
                 return@launch
             }
             if (!skipped) return@launch
-            // Read on the main thread: ExoPlayer must only be touched here, not inside
-            // the background steer computation below.
-            val style = styleTarget(player)
+            val target = styleTarget(player)
             val order = withContext(Dispatchers.Default) {
-                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), style)
+                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), target)
             } ?: return@launch
             if (!unchanged()) return@launch
             // Moved into place one at a time, so each song keeps its item (and what's loaded of it).
@@ -3584,16 +3620,11 @@ class PlaybackService : MediaLibraryService() {
             applyPreferredDevice()
             // An HDMI or optical output may take Dolby as it is.
             DolbyOutput.refresh(this@PlaybackService)
-            // A DAC plugged in (or returned after the direct driver let go of it) while
-            // USB output is wanted: open the song on it now, not on the phone speaker.
-            val wantsUsb = BitPerfectUsb.wanted ||
-                com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT ||
-                AppSettings.playback.value.preferUsbDac
             val usbAdded = added.any { it.type in USB_OUTPUTS }
-            Log.i(TAG, "Audio devices added: ${added.joinToString { "${it.type}:${it.productName}:${it.id}" }}; usb=$usbAdded wantsUsb=$wantsUsb listed=$devicesListed")
-            if (devicesListed && wantsUsb && usbAdded) {
-                rebuildOutput(force = true)
-            }
+            val directMode = com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT
+            val rebuild = UsbRoutePolicy.rebuildOnDevicesAdded(devicesListed, usbAdded, directMode, BitPerfectUsb.wanted)
+            Log.i(TAG, "Audio devices added: ${added.joinToString { "${it.type}:${it.productName}:${it.id}" }}; usb=$usbAdded direct=$directMode rebuild=$rebuild listed=$devicesListed")
+            if (rebuild) rebuildOutput(force = true)
             // The callback reports every device already there as it's
             // registered; only one that turns up afterwards is a connection.
             if (!devicesListed) {
@@ -3706,8 +3737,8 @@ class PlaybackService : MediaLibraryService() {
 
     private var exclusiveWas: com.opentune.data.settings.BitPerfectOutput? = null
 
-    /** Put the bit-perfect software gain in place synchronously as a native output opens. */
-    private val bitPerfectOpeningHook: () -> Unit = { applyDspParams(forceBitPerfect = true) }
+    /** Set the DSP chain synchronously as a bit-perfect output opens or falls back. */
+    private val bitPerfectDspHook: (Boolean) -> Unit = { active -> applyDspParams(forceBitPerfect = active) }
 
     /** Pending resume after handing the USB DAC from the direct driver back to Android's audio stack. */
     private var usbHandoffJob: Job? = null
@@ -3730,26 +3761,24 @@ class PlaybackService : MediaLibraryService() {
         player.stop()
         usbHandoffJob = scope.launch {
             delay(USB_HANDOFF_SETTLE_MS)
-            if (player.currentMediaItem?.mediaId != id) return@launch
+            val currentId = player.currentMediaItem?.mediaId ?: return@launch
             val state = player.playbackState
             if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) {
-                Log.i(TAG, "Rebuilding output after USB handoff at $at ms")
-                player.prepare()
-                player.seekTo(at)
+                if (currentId == id) {
+                    Log.i(TAG, "Rebuilding output after USB handoff at $at ms")
+                    player.prepare()
+                    player.seekTo(at)
+                } else {
+                    // A skip during the wait changed the item while the player was stopped.
+                    Log.i(TAG, "Rebuilding output after USB handoff for $currentId")
+                    player.prepare()
+                }
             }
         }
     }
 
     /** Whether the active output is bit-perfect, so the DSP should apply only the software volume. */
-    private fun bitPerfectDspActive(): Boolean {
-        if (BitPerfectUsb.status.value is BitPerfectUsb.Status.Active) return true
-        if (com.opentune.playback.nativeout.NativeOutputProvider.mode != com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) return false
-        return when (com.opentune.playback.nativeout.UsbDirect.status.value) {
-            is com.opentune.playback.nativeout.UsbDirect.Status.Ready,
-            is com.opentune.playback.nativeout.UsbDirect.Status.Streaming -> true
-            else -> false
-        }
-    }
+    private fun bitPerfectDspActive(): Boolean = BitPerfectUsb.status.value is BitPerfectUsb.Status.Active
 
     /**
      * Sets the same DSP chain on all three players. Bit-perfect output bypasses
@@ -3798,13 +3827,7 @@ class PlaybackService : MediaLibraryService() {
         // Refresh the preferred output as well: the direct driver's claim can make the
         // USB DAC disappear and come back with a new id, and a stale preferred device
         // would leave the fallback AudioTrack on the phone speaker.
-        val usb = if (pb.preferUsbDac) {
-            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-            }
-        } else {
-            null
-        }
+        val usb = preferredUsbDevice()
         player.setPreferredAudioDevice(usb)
         openEffectSession(player.audioSessionId)
         val changed = exclusiveWas != null && exclusiveWas != mode
@@ -3867,9 +3890,19 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { recheckExternal(player) }
     }
 
+    /** The USB output to prefer, when the setting asks for one and it is attached. */
+    private fun preferredUsbDevice(): AudioDeviceInfo? = if (AppSettings.playback.value.preferUsbDac) {
+        audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+    } else {
+        null
+    }
+
     /** Route to a USB DAC when one is plugged in and the setting asks for it. */
     private fun applyPreferredDevice() {
-        applyBitPerfect()
+        val player = mediaSession?.player as? ExoPlayer ?: return
+        player.setPreferredAudioDevice(preferredUsbDevice())
     }
 
     // ---- Autoplay ----------------------------------------------------------------
@@ -4137,8 +4170,8 @@ class PlaybackService : MediaLibraryService() {
         // Once prepared, the item reads as its picture side (the merged source's lead).
         if (!isVideoUri(uri) && !isVideoOnlyUri(uri)) return
         if (videoStepOf(uri) >= MAX_VIDEO_STEPS) return
-        // A size the listener chose is kept, stalls and all, as YouTube keeps it; Auto is what steps.
-        if (videoHeightOf(uri) > 0) return
+        // Even a chosen size steps down when it cannot play: a picture that
+        // moves beats a chosen one frozen, and it climbs back after.
         // Only mid-song: the start and a seek buffer by design.
         if (player.currentPosition < STALL_MIN_POSITION_MS) return
         val at = player.currentPosition
@@ -4156,6 +4189,7 @@ class PlaybackService : MediaLibraryService() {
             player.seekTo(index, at)
             player.prepare()
             PlaybackRequests.report("The video kept stopping, so its quality stepped down to match the connection")
+            stepUpVideo(item.mediaId)
         }
     }
 

@@ -551,6 +551,8 @@ data class PlaybackSettings(
     val losslessStreaming: Boolean = false,
     /** Liking a song downloads it at once. Off until the listener asks. */
     val downloadOnLike: Boolean = false,
+    /** Machine-made songs: "HIDE", "MARK" or "ALLOW". */
+    val aiShield: String = "MARK",
     /** Quality asked of add-on sources: AUTO, HI_RES, LOSSLESS or HIGH (see QualityPolicy). */
     val addonQuality: String = "AUTO",
     /** No longer read: its default let FLAC stream on mobile data. See [losslessWifiOnly]. */
