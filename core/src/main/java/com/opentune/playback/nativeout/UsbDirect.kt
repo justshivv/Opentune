@@ -80,6 +80,7 @@ object UsbDirect {
         else @Suppress("UnspecifiedRegisterReceiverFlag") c.registerReceiver(receiver, filter)
     }
 
+    @Synchronized
     fun setWanted(on: Boolean) {
         wanted = on
         if (!on) {
@@ -99,6 +100,7 @@ object UsbDirect {
 
     private fun name(d: UsbDevice) = d.productName?.takeIf { it.isNotBlank() } ?: d.manufacturerName ?: "USB DAC"
 
+    @Synchronized
     fun refresh() {
         if (!wanted) return
         val d = findDac()
@@ -135,8 +137,10 @@ object UsbDirect {
     /**
      * Gets the DAC ready for a track at [rate] Hz with [bits]-bit samples on
      * [channels] channels: the interface set to a format that holds them, and the
-     * DAC's clock set to the rate. Null when there's no DAC, no permission, or it
-     * can't take this track; the track then plays through Android as usual.
+     * DAC's clock set to the rate. A 24-bit request (a float carrier) also accepts
+     * a 16-bit setting, so a 16-bit-only DAC still plays directly when Float
+     * output is on. Null when there's no DAC, no permission, or it can't take this
+     * track; the track then plays through Android as usual.
      */
     @Synchronized
     fun open(rate: Int, channels: Int, bits: Int): Session? {
@@ -167,7 +171,9 @@ object UsbDirect {
                 speed == 2 -> false
                 else -> UsbAudioDescriptors.highSpeed(desc)
             }
-            val setting = UsbAudioDescriptors.choose(desc, channels, bits, rate, hs) ?: run {
+            val setting = directBitDepths(bits).firstNotNullOfOrNull { depth ->
+                UsbAudioDescriptors.choose(desc, channels, depth, rate, hs)
+            } ?: run {
                 currentSessionId = 0
                 _status.value = Status.Failed(name(d), com.opentune.i18n.Tr.f("No {0}-bit format at {1} kHz", bits, rate / 1000.0))
                 // Let go of the DAC so Android can route the AudioTrack fallback to it
@@ -289,17 +295,12 @@ object UsbDirect {
                 check(got == rate) { com.opentune.i18n.Tr.f("The DAC stayed at {0} kHz", got / 1000.0) }
             }
         } else {
-            if (!s.frequencyControl) {
-                // No sampling-frequency control: an adaptive/synchronous DAC follows the
-                // packets' cadence, so a listed rate needs no request.
-                if (s.lists(rate) || s.adaptive) return
-                error(com.opentune.i18n.Tr.f("The DAC refused {0} kHz", rate / 1000.0))
-            }
+            val request = rateRequestFor(s, rate) ?: error(com.opentune.i18n.Tr.f("The DAC refused {0} kHz", rate / 1000.0))
             val data = byteArrayOf(rate.toByte(), (rate shr 8).toByte(), (rate shr 16).toByte())
             check(conn.controlTransfer(0x22, 0x01, 0x0100, s.endpoint, data, 3, TIMEOUT) == 3) { com.opentune.i18n.Tr.f("The DAC refused {0} kHz", rate / 1000.0) }
             // An unlisted rate is a request, not a guarantee: read it back and fall back
             // if the DAC acknowledged the transfer but stayed on its old clock.
-            if (!s.lists(rate)) {
+            if (request.verifyReadBack) {
                 val back = ByteArray(3)
                 val n = conn.controlTransfer(0xA2, 0x81, 0x0100, s.endpoint, back, 3, TIMEOUT)
                 check(UsbAudioDescriptors.readBackConfirms(back, n, rate)) {
@@ -317,6 +318,18 @@ object UsbDirect {
         3 -> "synchronous"
         else -> "unknown sync"
     }
+
+    /** A class 1 rate change always sends SET_CUR; only an unlisted rate needs the control bit and read-back. */
+    internal data class RateRequest(val verifyReadBack: Boolean)
+
+    internal fun rateRequestFor(s: UsbAudioDescriptors.StreamSetting, rate: Int): RateRequest? {
+        val listed = s.lists(rate)
+        if (!listed && !s.frequencyControl) return null
+        return RateRequest(verifyReadBack = !listed)
+    }
+
+    /** A float carrier asks for 24 bits, but a 16-bit-only DAC can still take it as 16. */
+    internal fun directBitDepths(bits: Int): List<Int> = if (bits == 24) listOf(24, 16) else listOf(bits)
 
     private const val TAG = "UsbDirect"
     private const val TIMEOUT = 1_000

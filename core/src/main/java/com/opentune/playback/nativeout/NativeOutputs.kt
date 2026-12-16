@@ -31,7 +31,12 @@ class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutpu
         // Any number of channels: a multichannel file (or decoded Dolby) goes out whole where the DAC takes that many.
         if (config.isOffload || config.isTunneling || config.encoding !in CARRIERS) return super.getAudioOutput(config)
         // The direct driver says itself why it can't open (UsbDirect.open); the others are reported here.
-        if (!NativeAudio.loaded && mode != BitPerfectOutput.USB_DIRECT) return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+        if (!NativeAudio.loaded && mode != BitPerfectOutput.USB_DIRECT) {
+            return super.getAudioOutput(config).also {
+                BitPerfectUsb.reportNative(null)
+                onBitPerfectDsp?.invoke(false)
+            }
+        }
         val channels = Integer.bitCount(config.channelMask)
         // The sink's carrier is what the direct driver receives: a float carrier holds
         // 24 bits exactly, so ask for 24-bit rather than cutting a 16-bit master to 16
@@ -43,22 +48,36 @@ class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutpu
         }
         // The phone's own DAC or jack, opened exclusively through AAudio, only from Android 10:
         // a crash in there can't be caught and takes the whole app down. Android's own output instead.
-        if (mode != BitPerfectOutput.USB_DIRECT && !AAudioGuard.usable) return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+        if (mode != BitPerfectOutput.USB_DIRECT && !AAudioGuard.usable) {
+            return super.getAudioOutput(config).also {
+                BitPerfectUsb.reportNative(null)
+                onBitPerfectDsp?.invoke(false)
+            }
+        }
         if (mode == BitPerfectOutput.HEADPHONE_JACK) {
             // No headphones in the jack: Android's own output, wherever it plays.
-            val jack = BitPerfectUsb.wiredJack() ?: return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(BitPerfectUsb.Status.NoDac) }
+            val jack = BitPerfectUsb.wiredJack() ?: return super.getAudioOutput(config).also {
+                BitPerfectUsb.reportNative(BitPerfectUsb.Status.NoDac)
+                onBitPerfectDsp?.invoke(false)
+            }
             // The jack is stereo: more channels than that go to Android's output, which folds them down (or spatializes them).
-            if (channels > 2) return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+            if (channels > 2) return super.getAudioOutput(config).also {
+                BitPerfectUsb.reportNative(null)
+                onBitPerfectDsp?.invoke(false)
+            }
             // Android's own bit-perfect mixer for the jack first, where the phone offers it (the
             // provider below sets it up); otherwise the jack itself, opened exclusively.
             if (BitPerfectUsb.jackMixerOffers(config.sampleRate, channels)) return super.getAudioOutput(config)
             val opened = runCatching { AAudioExclusiveOutput.open(config, channels, bits, deviceId = jack.id, name = "Headphone jack") }
                 .onFailure { Log.w("NativeOutput", "Couldn't open the headphone jack exclusively", it) }.getOrNull()
             if (opened != null) {
-                onBitPerfectOpening?.invoke()
+                onBitPerfectDsp?.invoke(true)
                 return opened
             }
-            return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+            return super.getAudioOutput(config).also {
+                BitPerfectUsb.reportNative(null)
+                onBitPerfectDsp?.invoke(false)
+            }
         }
         val out = runCatching {
             when (mode) {
@@ -67,21 +86,24 @@ class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutpu
             }
         }.onFailure { Log.w("NativeOutput", "Couldn't open the bit-perfect output", it) }.getOrNull()
         if (out != null) {
-            onBitPerfectOpening?.invoke()
+            onBitPerfectDsp?.invoke(true)
             return out
         }
-        return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+        return super.getAudioOutput(config).also {
+            BitPerfectUsb.reportNative(null)
+            onBitPerfectDsp?.invoke(false)
+        }
     }
 
     companion object {
         /** The bit-perfect path chosen in Settings. */
         @Volatile var mode: BitPerfectOutput = BitPerfectOutput.OFF
         /**
-         * Called on the playback thread as a native bit-perfect output opens, before
-         * any samples reach it, so the service can put its software gain in place
-         * synchronously instead of waiting for a status flow update.
+         * Called on the playback thread as a bit-perfect output opens (true) or falls back
+         * to Android (false), before any samples reach the new sink, so the service can set
+         * its DSP chain synchronously instead of waiting for a status flow update.
          */
-        @Volatile var onBitPerfectOpening: (() -> Unit)? = null
+        @Volatile var onBitPerfectDsp: ((Boolean) -> Unit)? = null
         private val CARRIERS = setOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT)
 
         internal fun encodingFor(bytes: Int) = when (bytes) {
