@@ -118,6 +118,11 @@ class MusicAssistantPlayer(
         invalidateState()
     }
 
+    private fun cancelPendingEdits() {
+        edits.forEach { it.job.cancel() }
+        edits.clear()
+    }
+
     // Kept apart from the public calls: a command's handler mustn't refresh the state itself.
     private fun startHandOff(items: List<MediaItem>, index: Int, positionMs: Long) {
         if (items.isEmpty()) return
@@ -130,8 +135,7 @@ class MusicAssistantPlayer(
         // One hand-off at a time: a new one stops the last, so their songs never mix. Changes still
         // on their way were to the queue it takes the place of.
         handing?.cancel()
-        edits.forEach { it.job.cancel() }
-        edits.clear()
+        cancelPendingEdits()
         handing = scope.launch {
             synchronized(handed) {
                 handed.clear()
@@ -140,6 +144,8 @@ class MusicAssistantPlayer(
             // The resume position belongs to the selected item. Never seek a later song to it.
             val first = prepared(songs.first(), true)
             if (first == null) {
+                // Edits are already in the phone queue. The speaker still has its previous queue.
+                cancelPendingEdits()
                 local = local?.copy(play = false, sending = false)
                 pendingPlay = null
                 Cast.say(com.opentune.i18n.Tr.t("Couldn't cast this song. Try again or choose another song."))

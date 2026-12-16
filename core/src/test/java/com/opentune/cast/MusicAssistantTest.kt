@@ -554,6 +554,43 @@ class MusicAssistantTest {
         }
     }
 
+    @Test fun editsDuringFailedPreparationStayOnThePhone() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val first = CompletableDeferred<Unit>()
+        var fail = true
+        val player = MusicAssistantPlayer(kitchen, scope) { item, lookUpNow ->
+            if (lookUpNow && fail) {
+                first.await()
+                null
+            } else media(item.mediaId)
+        }
+        try {
+            val selected = phoneSong("aaaaaaaaaa1")
+            val added = phoneSong("bbbbbbbbbb2")
+            player.handOff(listOf(selected), 0, 0)
+            player.addMediaItem(added)
+            first.complete(Unit)
+            waitUntil { !player.playWhenReady }
+            assertFalse(player.playWhenReady)
+            assertEquals(2, player.mediaItemCount)
+            assertEquals(added.mediaId, player.getMediaItemAt(1).mediaId)
+            assertTrue(ma.sent("player_queues/play_media").isEmpty())
+
+            fail = false
+            player.play()
+            waitUntil { ma.sent("player_queues/play_media").size >= 2 }
+            val plays = ma.sent("player_queues/play_media")
+            assertEquals(2, plays.size)
+            assertTrue(plays.first().contains(selected.mediaId))
+            assertTrue(plays.last().contains(added.mediaId))
+        } finally {
+            player.release()
+            scope.cancel()
+        }
+    }
+
     @Test fun failedFirstTrackKeepsThePhoneQueuePausedForRetry() {
         val ma = FakeMa()
         val kitchen = kitchen(ma)
