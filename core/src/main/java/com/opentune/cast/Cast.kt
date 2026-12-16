@@ -154,8 +154,18 @@ object Cast {
         var closed = false
         var restart: Job? = null
 
+        // Registration reports networks that are already up. The initial search covers them,
+        // including local Wi-Fi while mobile data is the default route.
+        @Suppress("DEPRECATION") // One snapshot for non-default Wi-Fi before registering.
+        fun current(defaultRoute: Boolean): MutableSet<Network> = runCatching {
+            if (defaultRoute) listOfNotNull(cm.activeNetwork).toMutableSet()
+            else cm.allNetworks.filterTo(mutableSetOf()) {
+                cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+        }.getOrElse { mutableSetOf() }
+
         fun observer(defaultRoute: Boolean) = object : ConnectivityManager.NetworkCallback() {
-            private val available = mutableSetOf<Network>()
+            private val available = current(defaultRoute)
 
             override fun onAvailable(network: Network) = changed(network, true)
             override fun onLost(network: Network) = changed(network, false)
@@ -195,7 +205,8 @@ object Cast {
     fun connect(context: Context, selected: CastTarget) {
         // A row can still be on screen after a network change. Never stop the current
         // session for an obsolete address, even if the new list contains the same id.
-        val target = devices.value.firstOrNull { it == selected && MaServer.allows(it) } ?: return
+        val target = devices.value.firstOrNull { it == selected && MaServer.allows(it) }
+            ?: return say(com.opentune.i18n.Tr.f("{0} is no longer available. Search again.", selected.name))
         val app = context.applicationContext
         disconnect()
         _session.value = Session(target, null)
@@ -406,6 +417,7 @@ object Cast {
     /** The Music Assistant server set in Settings is asked for its players; no other is. */
     internal suspend fun findMusicAssistant(found: suspend (CastTarget) -> Unit = { add(it) }) {
         val address = MaServer.address.value ?: return
+        if (MaServer.serverIdFor(address) == null) return
         if (MaServer.tokenFor(address) != null) withContext(Dispatchers.IO) { listMaPlayers(address, found) }
     }
 

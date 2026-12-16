@@ -3,12 +3,18 @@ package com.opentune.cast
 import android.content.Context
 import android.content.ContextWrapper
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import java.net.InetAddress
 import java.time.Duration
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -22,6 +28,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class, shadows = [CastDiscoveryTest.DelayedNsd::class])
@@ -69,7 +76,11 @@ class CastDiscoveryTest {
             Cast.connect(context, moved)
             val current = requireNotNull(Cast.session.value)
             try {
-                Cast.connect(context, tv)
+                runBlocking {
+                    val message = async(start = CoroutineStart.UNDISPATCHED) { Cast.messages.first() }
+                    Cast.connect(context, tv)
+                    assertEquals("Living Room is no longer available. Search again.", withTimeout(1_000) { message.await() })
+                }
                 assertSame(current, Cast.session.value)
             } finally {
                 Cast.disconnect()
@@ -116,6 +127,29 @@ class CastDiscoveryTest {
         main.idle()
         assertFalse(Cast.scanning.value)
         assertEquals(before, cm.networkCallbacks.toSet())
+    }
+
+    @Test fun registrationReportsDoNotRestartTheFirstSearch() {
+        val manager = context.getSystemService(ConnectivityManager::class.java)!!
+        val wifi = requireNotNull(manager.activeNetwork)
+        val capabilities = ShadowNetworkCapabilities.newInstance()
+        shadowOf(capabilities).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        cm.setNetworkCapabilities(wifi, capabilities)
+        val before = cm.networkCallbacks.toSet()
+        Cast.openDiscovery(context).use {
+            main.idle()
+            val initial = DelayedNsd.discovery
+            Cast.add(tv)
+            val callbacks = cm.networkCallbacks - before
+            assertEquals(2, callbacks.size)
+            callbacks.forEach { it.onAvailable(wifi) }
+            main.idle()
+            assertSame(initial, DelayedNsd.discovery)
+            assertEquals(listOf(tv), Cast.devices.value)
+            callbacks.forEach { it.onLost(wifi) }
+            main.idle()
+            assertTrue(Cast.devices.value.isEmpty())
+        }
     }
 
     @Test fun networkChangesRestartAnIdlePickerButNeverReopenAClosedOne() {

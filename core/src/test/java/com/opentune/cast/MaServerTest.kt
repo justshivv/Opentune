@@ -199,6 +199,8 @@ class MaServerTest {
     @Test fun upgradeRequiresAnExplicitTestAndSave() {
         PretendServer("good-token").use { home ->
             assertNull(MaServer.save(home.url, "good-token"))
+            runBlocking { repeat(2) { Cast.findMusicAssistant() } }
+            assertEquals(0, home.connections.get())
             val failure = signIn(home.url)
             assertTrue(failure is MaException && failure.code == MaClient.WRONG_SERVER)
             assertTrue(home.tokens.isEmpty())
