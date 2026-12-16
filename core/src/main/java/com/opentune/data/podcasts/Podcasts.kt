@@ -14,9 +14,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 
 /**
  * Podcasts from YouTube Music: what's popular, shows to start with, search
@@ -28,7 +31,7 @@ object Podcasts {
     private const val TAG = "Podcasts"
     private const val SEARCH_SHOWS = "EgWKAQJQAWoKEAkQChAFEAMQBA=="
     private const val SEARCH_EPISODES = "EgWKAQJIAWoKEAkQChAFEAMQBA=="
-    private const val MAX_PROGRESS = 300
+    internal const val MAX_PROGRESS = 300
     /** Resume only past the first half minute, and not in the last. */
     private const val RESUME_MIN_MS = 30_000L
 
@@ -42,14 +45,6 @@ object Podcasts {
     data class Progress(val episode: PodcastEpisode, val positionMs: Long, val durationMs: Long, val updatedAt: Long, val finished: Boolean = false) {
         val fraction get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     }
-
-    @Serializable
-    private class Saved(
-        val shows: List<PodcastShow> = emptyList(),
-        val progress: List<Progress> = emptyList(),
-        /** How often each topic chip was picked. */
-        val topics: Map<String, Int> = emptyMap(),
-    )
 
     data class Home(
         val popular: List<PodcastEpisode>,
@@ -70,14 +65,29 @@ object Podcasts {
     private val _progress = MutableStateFlow<Map<String, Progress>>(emptyMap())
     val progress: StateFlow<Map<String, Progress>> = _progress.asStateFlow()
 
+    @Synchronized
     fun init(context: Context) {
         val f = File(context.filesDir, "podcasts.json")
         file = f
-        runCatching { json.decodeFromString(Saved.serializer(), f.readText()) }.getOrNull()?.let { s ->
-            _subscriptions.value = s.shows
-            _topicUse.value = s.topics
-            _progress.value = s.progress.associateBy { it.episode.videoId }
-        }
+        if (f.isFile) runCatching { json.decodeFromString(PodcastBackup.serializer(), f.readText()) }
+            .onSuccess { applyBackup(it) }
+    }
+
+    @Synchronized
+    internal fun snapshot() = PodcastBackup(_subscriptions.value, _progress.value.values.toList(), _topicUse.value)
+
+    fun exportJson(): JsonElement = json.encodeToJsonElement(PodcastBackup.serializer(), snapshot())
+
+    @Synchronized
+    fun restore(backup: PodcastBackup) {
+        applyBackup(snapshot().mergedWith(backup))
+        save()
+    }
+
+    private fun applyBackup(saved: PodcastBackup) {
+        _subscriptions.value = saved.shows
+        _topicUse.value = saved.topics
+        _progress.value = saved.progress.associateBy { it.episode.videoId }
     }
 
     // ---- Topics -------------------------------------------------------------
@@ -86,6 +96,7 @@ object Podcasts {
     /** How often each topic was picked, to put the reader's first. */
     val topicUse: StateFlow<Map<String, Int>> = _topicUse.asStateFlow()
 
+    @Synchronized
     fun pickedTopic(topic: String) {
         if (topic !in TOPICS) return
         _topicUse.value = _topicUse.value + (topic to (_topicUse.value[topic] ?: 0) + 1)
@@ -100,6 +111,7 @@ object Podcasts {
 
     fun isSubscribed(browseId: String) = _subscriptions.value.any { it.browseId == browseId }
 
+    @Synchronized
     fun setSubscribed(show: PodcastShow, on: Boolean) {
         _subscriptions.value = if (on) listOf(show.copy(description = null)) + _subscriptions.value.filterNot { it.browseId == show.browseId }
         else _subscriptions.value.filterNot { it.browseId == show.browseId }
@@ -109,6 +121,7 @@ object Podcasts {
     // ---- Listening position ------------------------------------------------
 
     /** Remembers [episode] as being played from the podcasts pages, so its position is kept. */
+    @Synchronized
     fun starting(episode: PodcastEpisode) {
         if (_progress.value.containsKey(episode.videoId)) return
         _progress.value = _progress.value + (episode.videoId to Progress(episode.copy(description = null), 0, 0, System.currentTimeMillis()))
@@ -125,6 +138,7 @@ object Podcasts {
         return p.positionMs
     }
 
+    @Synchronized
     fun savePosition(videoId: String, positionMs: Long, durationMs: Long) {
         val p = _progress.value[videoId] ?: return
         val finished = durationMs > 0 && positionMs >= durationMs - RESUME_MIN_MS
@@ -133,6 +147,7 @@ object Podcasts {
         save()
     }
 
+    @Synchronized
     fun markPlayed(videoId: String, played: Boolean) {
         val p = _progress.value[videoId] ?: return
         _progress.value = _progress.value + (videoId to p.copy(finished = played, positionMs = if (played) p.positionMs else 0, updatedAt = System.currentTimeMillis()))
@@ -299,14 +314,19 @@ object Podcasts {
         }.awaitAll().flatten()
     }
 
+    // Serialize writes and read the latest state inside the lock. A delayed save must
+    // never overwrite a restore or share its temporary file with another writer.
+    private val writes = Mutex()
+
     private fun save() {
         val f = file ?: return
-        val saved = Saved(_subscriptions.value, _progress.value.values.toList(), _topicUse.value)
         scope.launch {
-            runCatching {
-                val tmp = File(f.parentFile, "${f.name}.tmp")
-                tmp.writeText(json.encodeToString(Saved.serializer(), saved))
-                tmp.renameTo(f)
+            writes.withLock {
+                runCatching {
+                    val tmp = File(f.parentFile, "${f.name}.tmp")
+                    tmp.writeText(json.encodeToString(PodcastBackup.serializer(), snapshot()))
+                    check(tmp.renameTo(f))
+                }.onFailure { Log.w(TAG, "Could not save podcasts") }
             }
         }
     }
