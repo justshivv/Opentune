@@ -580,14 +580,15 @@ object Connect {
                 )
                 SessionParts(mail, pool, made, podcastMail)
             }
-            val box = WatchMailbox(mail, myId, isWatch = form == "watch", pool, mailStore(), mailScope(), takeRequests)
+            val jobs = mailScope()
+            val box = WatchMailbox(mail, myId, isWatch = form == "watch", pool, mailStore(), jobs, takeRequests)
             mailbox = box
             box.start()
             playMail?.let { plays ->
-                playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), mailJobs ?: mailScope()).also { it.start() }
+                playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), jobs).also { it.start() }
             }
             podcastMail?.let {
-                podcastSync = PodcastSync(it, myId, pool).also { sync -> sync.start(checkNotNull(mailJobs)) }
+                podcastSync = PodcastSync(it, myId, pool).also { sync -> sync.start(jobs) }
             }
             main.launch { box.waiting.collect { _waiting.value = it } }.also { waitingJob = it }
             session = made.also { it.start() }

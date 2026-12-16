@@ -38,6 +38,15 @@ class PodcastSyncTest {
         assertEquals(again, removed.mergedWith(again))
     }
 
+    @Test fun aRefollowUpdatesOldMetadataAndProgressKeepsTheNewestRewind() {
+        val renamed = show.copy(title = "New title")
+        val original = followed.copy(progress = listOf(played))
+        val rewind = played.copy(positionMs = 33_000, finished = false, updatedAt = 200)
+        val newer = followed.subscription(renamed, true, 120).copy(progress = listOf(rewind))
+        assertEquals(newer, newer.mergedWith(original))
+        assertEquals(newer, original.mergedWith(newer))
+    }
+
     @Test fun independentEditsAndExplicitResetConvergeEvenWithReorderedParts() {
         val another = PodcastShow("MPSP1", "More")
         val a = followed.copy(progress = listOf(played))

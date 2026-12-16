@@ -35,12 +35,16 @@ data class PodcastBackup internal constructor(
     internal fun mergedWith(other: PodcastBackup): PodcastBackup {
         val removed = latest(removedAt, other.removedAt).toMutableMap()
         val followed = latest(followedAt, other.followedAt).toMutableMap()
+        val incoming = other.shows.associateBy { it.browseId }
         val kept = (shows + other.shows).distinctBy { it.browseId }.filter { show ->
             val id = show.browseId
             val key = digest(id)
             val keep = (followed[id] ?: 0L) > (removed[key] ?: -1L)
             if (keep) removed.remove(key) else followed.remove(id)
             keep
+        }.map { show ->
+            val id = show.browseId
+            if ((other.followedAt[id] ?: 0L) > (followedAt[id] ?: 0L)) incoming[id] ?: show else show
         }
         return PodcastBackup(
             shows = kept,

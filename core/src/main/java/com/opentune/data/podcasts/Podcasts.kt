@@ -100,6 +100,7 @@ object Podcasts {
             applyBackup(snapshot().mergedWith(backup))
         }
         write(checkNotNull(file))
+        synchronized(this@Podcasts) { revision.value++ }
     }
 
     @Synchronized
@@ -170,7 +171,14 @@ object Podcasts {
     fun savePosition(videoId: String, positionMs: Long, durationMs: Long) {
         val p = _progress.value[videoId] ?: return
         val finished = durationMs > 0 && positionMs >= durationMs - RESUME_MIN_MS
-        _progress.value = (_progress.value + (videoId to p.copy(positionMs = positionMs, durationMs = durationMs.coerceAtLeast(p.durationMs), updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1), finished = finished, markedUnplayed = false)))
+        val updated = p.copy(
+            positionMs = positionMs.coerceAtLeast(0),
+            durationMs = durationMs.coerceAtLeast(p.durationMs),
+            updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1),
+            finished = finished,
+            markedUnplayed = false,
+        )
+        _progress.value = (_progress.value + (videoId to updated))
             .entries.sortedByDescending { it.value.updatedAt }.take(MAX_PROGRESS).associate { it.toPair() }
         save()
     }
@@ -178,7 +186,12 @@ object Podcasts {
     @Synchronized
     fun markPlayed(videoId: String, played: Boolean) {
         val p = _progress.value[videoId] ?: return
-        _progress.value = _progress.value + (videoId to p.copy(finished = played, markedUnplayed = !played, positionMs = if (played) p.positionMs else 0, updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1)))
+        _progress.value = _progress.value + (videoId to p.copy(
+            finished = played,
+            markedUnplayed = !played,
+            positionMs = if (played) p.positionMs else 0,
+            updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1),
+        ))
         save()
     }
 
