@@ -383,7 +383,9 @@ class MaServerTest {
             PretendServer("new-token").use { mine ->
                 saveVerified(mine.url, "new-token")
                 assertFalse(MaServer.allows(speakerOn(old.url)))
-                Cast.connect(context, speakerOn(old.url))
+                val stale = speakerOn(old.url)
+                Cast.add(stale)
+                Cast.connect(context, stale)
                 waitUntil { Cast.session.value == null }
                 giveItTime()
                 assertEquals(0, old.connections.get())
@@ -392,6 +394,7 @@ class MaServerTest {
                 // The server set does, however its address was written.
                 val speaker = speakerOn("HTTP://127.0.0.1:${mine.port}/")
                 assertTrue(MaServer.allows(speaker))
+                Cast.add(speaker)
                 Cast.connect(context, speaker)
                 // To the end, so what it does when connected is done by the time this is.
                 waitUntil { Cast.session.value?.receiver != null || Cast.session.value == null }
