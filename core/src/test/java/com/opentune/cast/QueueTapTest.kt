@@ -77,6 +77,8 @@ class QueueTapTest {
         @Volatile var sayMs = 0L
         /** How long before a command is carried out. */
         @Volatile var slow: (command: String) -> Long = { 0L }
+        @Volatile var dropLast = false
+        @Volatile var competingAppend = false
         private val removing = AtomicInteger()
         /** The most removals it had at once. */
         val removingAtOnce = AtomicInteger()
@@ -87,6 +89,12 @@ class QueueTapTest {
         override fun release() = Unit
 
         fun songs() = items.map { nameOf(it.uri) }
+        fun extendQueue(size: Int, playingAt: Int) {
+            items.addAll((items.size until size).map { Item("extra$it", "ytmusic://track/extra$it") })
+            say(items[playingAt])
+            tell("queue_items_updated")
+        }
+
         fun playing() = current?.takeIf { state == "playing" }?.let { nameOf(it.uri) }
         fun sent(command: String) = calls.count { it.startsWith("$command ") }
         private fun nameOf(uri: String) = uri.substringAfterLast('/').substringBefore('0')
@@ -118,15 +126,23 @@ class QueueTapTest {
                 "player_queues/all" -> return JSONArray().put(queueJson())
                 "players/all" -> return JSONArray().put(JSONObject().put("player_id", "media_player.kitchen").put("name", "Kitchen").put("available", true).put("volume_level", 40))
                 "player_queues/items" -> return JSONArray().apply {
-                    items.forEach { put(JSONObject().put("queue_item_id", it.id).put("name", it.uri).put("duration", 200).put("media_item", JSONObject().put("uri", it.uri))) }
+                    items.toList().drop(args.optInt("offset")).take(args.optInt("limit", 500)).forEach {
+                        put(JSONObject().put("queue_item_id", it.id).put("name", it.uri).put("duration", 200).put("media_item", JSONObject().put("uri", it.uri)))
+                    }
                 }
                 "player_queues/play_media" -> lock.withLock {
                     val media = args.getJSONArray("media")
                     val added = (0 until media.length()).map { Item("q${made++}", media.getString(it)) }
                     val option = args.getString("option")
+                    if (competingAppend && option == "add") {
+                        items += Item("other", added.single().uri)
+                        tell("queue_items_updated")
+                        throw java.io.IOException("Our append failed")
+                    }
                     synchronized(items) {
                         if (option == "replace") items.clear()
-                        if (option == "next") items.addAll(items.indexOf(current) + 1, added) else items += added
+                        if (option == "next") items.addAll(items.indexOf(current) + 1, added)
+                        else items += if (dropLast && option == "add") added.dropLast(1) else added
                     }
                     tell("queue_items_updated")
                     if (option == "replace") start(added.first())
@@ -291,6 +307,31 @@ class QueueTapTest {
         }
     }
 
+    @Test fun takeBackEditsEvenIfTheSpeakerDroppedASong() = casting(
+        "a" to CONTEXT, "b" to CONTEXT, "c" to CONTEXT, "d" to CONTEXT, arrived = false,
+    ) {
+        ma.dropLast = true
+        waitUntil { shown() == listOf("a", "b", "c") }
+        assertEquals(listOf("a", "b", "c"), shown())
+        player.removeMediaItem(1)
+        waitUntil { ma.songs() == listOf("a", "c") && shown() == ma.songs() }
+        val phone = takeBack()
+        assertEquals(listOf("a", "c"), (0 until phone.mediaItemCount).map { phone.getMediaItemAt(it).mediaId.substringBefore('0') })
+    }
+
+    @Test fun insertBeforeARowInAPagedQueue() = casting("a" to CONTEXT, "b" to CONTEXT) {
+        ma.extendQueue(900, playingAt = 250)
+        waitUntil { player.mediaItemCount == 500 && player.currentMediaItemIndex == 100 }
+        assertEquals(500, player.mediaItemCount)
+        assertEquals(100, player.currentMediaItemIndex)
+        val anchor = ma.items[253]
+        player.addMediaItems(103, listOf(song("x", USER), song("y", USER)))
+        waitUntil { ma.items.size == 902 && ma.items[255] == anchor }
+        assertEquals(anchor, ma.items[255])
+        assertEquals(listOf("x", "y"), ma.songs().slice(253..254))
+        assertEquals(2, ma.sent("player_queues/move_item"))
+    }
+
     @Test fun insertDuringHandoff() = casting("a" to CONTEXT, "b" to CONTEXT, "c" to CONTEXT, arrived = false) {
         player.addMediaItem(2, song("x", USER))
         val expected = listOf("a", "b", "x", "c")
@@ -306,6 +347,15 @@ class QueueTapTest {
         ma.items += PretendQueue.Item("other", "ytmusic://track/other")
         waitUntil { ma.items.size == 5 && player.mediaItemCount == 5 }
         assertEquals(listOf("a", "b", "c", "other", "x"), ma.songs())
+        assertEquals(0, ma.sent("player_queues/move_item"))
+    }
+
+    @Test fun failedAppendDoesNotMoveAnotherClientsMatchingSong() = casting("a" to CONTEXT, "b" to CONTEXT, "c" to CONTEXT) {
+        ma.competingAppend = true
+        player.addMediaItem(2, song("x", USER))
+        waitUntil { ma.items.size == 4 && shown() == ma.songs() }
+        assertEquals(listOf("a", "b", "c", "x"), ma.songs())
+        assertEquals("other", ma.items.last().id)
         assertEquals(0, ma.sent("player_queues/move_item"))
     }
 

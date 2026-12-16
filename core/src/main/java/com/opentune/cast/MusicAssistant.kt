@@ -579,21 +579,28 @@ class MusicAssistant(
     /** Reads the queue's songs as they are now. */
     suspend fun reload() = withContext(Dispatchers.IO) { loadItems() }
 
-    private suspend fun loadItems() {
+    private suspend fun loadItems(): Boolean {
         val q = _queue.value
         // A long queue is read around its current song, a few before it and the rest after.
         val from = if (q.count <= ITEMS_MAX) 0 else (q.index - ITEMS_BEFORE).coerceIn(0, q.count - ITEMS_MAX)
+        val rows = readItems(from, ITEMS_MAX) ?: return false
+        itemsCount = q.count
+        _items.value = rows
+        updateStatus()
+        return true
+    }
+
+    /** Read an absolute range without replacing the window shown on the phone. */
+    internal suspend fun readItems(from: Int, limit: Int): List<MaItem>? = withContext(Dispatchers.IO) {
         val all = try {
-            client.call("player_queues/items", JSONObject().put("queue_id", queueId).put("limit", ITEMS_MAX).put("offset", from)) as? JSONArray
+            client.call("player_queues/items", JSONObject().put("queue_id", queueId).put("limit", limit).put("offset", from)) as? JSONArray
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "couldn't read the queue on $name: ${e.message}")
-            return
-        } ?: return
-        itemsCount = q.count
-        _items.value = (0 until all.length()).mapNotNull { i -> all.optJSONObject(i)?.let(::itemOf)?.copy(index = from + i) }
-        updateStatus()
+            null
+        } ?: return@withContext null
+        (0 until all.length()).mapNotNull { i -> all.optJSONObject(i)?.let(::itemOf)?.copy(index = from + i) }
     }
 
     /** Reads the songs again in a moment; a hand-off changes them several times in a row. */
@@ -610,11 +617,11 @@ class MusicAssistant(
      * goes alone, as soon as it's ready, so it starts at once; the rest follow in batches as
      * they're ready. Songs for MA's YouTube Music come through the phone instead if it can't
      * play them ([CastMedia.fallbackUrl]). Cancelling it, or [close], stops it; a second one
-     * waits for the first to stop, so the two never mix.
+     * waits for the first to stop, so the two never mix. Returns true once the transfer completes.
      */
-    suspend fun handOff(songs: Flow<CastMedia>, positionMs: Long) = withContext(Dispatchers.IO) {
+    suspend fun handOff(songs: Flow<CastMedia>, positionMs: Long): Boolean = withContext(Dispatchers.IO) {
         handing.withLock {
-            if (closed) return@withLock
+            if (closed) return@withLock false
             forgetPlace()
             val before = _queue.value.itemId
             var started = false
@@ -633,10 +640,8 @@ class MusicAssistant(
                     }
                 }
             }
-            if (batch.isNotEmpty() && !closed && !stopped) queueUp(batch)
-            Unit
+            started && !closed && !stopped && (batch.isEmpty() || queueUp(batch))
         }
-        Unit
     }
 
     suspend fun handOff(songs: List<CastMedia>, positionMs: Long) = handOff(songs.asFlow(), positionMs)
@@ -686,7 +691,7 @@ class MusicAssistant(
         withTimeoutOrNull(MaClient.PLAY_MS) { _queue.first(check) } != null
 
     /** Adds [songs] to the queue: straight after the current song, or at the end. */
-    suspend fun add(songs: List<CastMedia>, next: Boolean) = command {
+    suspend fun add(songs: List<CastMedia>, next: Boolean): Boolean = tryCommand {
         if (songs.isNotEmpty()) send(songs, if (next) "next" else "add")
     }
 
@@ -929,16 +934,21 @@ class MusicAssistant(
 
     private suspend fun queue(command: String, args: JSONObject = JSONObject()) = client.call(command, args.put("queue_id", queueId))
 
-    private suspend fun command(block: suspend () -> Unit) = withContext(Dispatchers.IO) {
+    private suspend fun command(block: suspend () -> Unit) {
+        tryCommand(block)
+    }
+
+    private suspend fun tryCommand(block: suspend () -> Unit): Boolean = withContext(Dispatchers.IO) {
         try {
             block()
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "command to $name failed: ${e.message}")
             if (e is MaException && e.signIn) gone()
+            false
         }
-        Unit
     }
 
     /** Ends the cast once the server has been out of reach for [UNREACHABLE_MS]; a reconnect in time cancels it. */
