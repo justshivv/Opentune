@@ -304,11 +304,13 @@ describe('knocking at the door', () => {
 describe('the account', () => {
   it('keeps which invite, and an old device doesn’t win it', async () => {
     const group = await ConnectGroup.generate();
-    expect(keptIn(await description(group, 4))).toEqual({ invite: (await ConnectInvite.forAccount(group, 4)).bare, epoch: 4, left: [] });
-    expect(keptIn(await description(group))).toEqual({ invite: (await ConnectInvite.forAccount(group)).bare, epoch: 0, left: [] });
+    // The invite's group is named beside it, so a device that knows it was left doesn't knock there.
+    expect(keptIn(await description(group, 4))).toEqual({ invite: (await ConnectInvite.forAccount(group, 4)).bare, epoch: 4, left: [], group: group.tag });
+    expect(keptIn(await description(group))).toEqual({ invite: (await ConnectInvite.forAccount(group)).bare, epoch: 0, left: [], group: group.tag });
+    expect(keptIn(`opentune-connect:v2:${(await ConnectInvite.forAccount(group)).bare}`)).toEqual({ invite: (await ConnectInvite.forAccount(group)).bare, epoch: 0, left: [] });
     // Groups left because their secret got out are named beside the invite; anything that isn't a tag is dropped.
     const gone = (await ConnectGroup.generate()).tag;
-    expect(keptIn(await description(group, 2, [gone, 'not a tag', gone]))).toEqual({ invite: (await ConnectInvite.forAccount(group, 2)).bare, epoch: 2, left: [gone] });
+    expect(keptIn(await description(group, 2, [gone, 'not a tag', gone]))).toEqual({ invite: (await ConnectInvite.forAccount(group, 2)).bare, epoch: 2, left: [gone], group: group.tag });
     expect(keptIn(`opentune-connect:v1:${group.encoded}`)).toEqual({ secret: group.encoded });
     const other = (await ConnectGroup.generate()).encoded;
     // The secret found is never joined: this browser's own group's invite goes back.

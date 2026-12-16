@@ -122,8 +122,9 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
 
     fun join(g: ConnectGroup) {
         val already = Connect.group.value == g
-        Connect.pair(g)
-        if (!already) Pills.info(Tr.t("This phone is one of your devices now"), context)
+        // A code of a group left because its secret got out isn't taken.
+        if (!Connect.pair(g)) Pills.error(Tr.t("This link no longer works. Make a new one on your other device."), context)
+        else if (!already) Pills.info(Tr.t("This phone is one of your devices now"), context)
     }
 
     // An invite link: this phone knocks, and one of the other devices lets it in.

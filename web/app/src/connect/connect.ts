@@ -340,6 +340,13 @@ function noteLeft(tags: string[]): void {
   if (all.length === leftTags.length && all.every((t, i) => t === leftTags[i])) return;
   // This browser's group was left (another device changed the secret): it follows, and doesn't change it too.
   update({ leftTags: all, ...(secretSeenTag && all.includes(secretSeenTag) ? { secretSeenTag: null } : {}) });
+  // A former group among them isn't listened to again (from the next session on): nothing more goes there.
+  void (async () => {
+    const { former } = useConnect.getState().saved;
+    const tags = await Promise.all(former.map(async (f) => (await ConnectGroup.fromText(f))?.tag));
+    const kept = former.filter((_, i) => !tags[i] || !all.includes(tags[i]!));
+    if (kept.length !== former.length) update({ former: kept });
+  })();
 }
 
 /**
@@ -384,7 +391,7 @@ function restart(): void {
     if (!saved.secret) return useConnect.setState({ link: null });
     const group = await ConnectGroup.fromText(saved.secret);
     if (!group) return;
-    const former = (await Promise.all(saved.former.map((f) => ConnectGroup.fromText(f)))).filter((g): g is ConnectGroup => !!g && g.encoded !== group.encoded);
+    const former = (await Promise.all(saved.former.map((f) => ConnectGroup.fromText(f)))).filter((g): g is ConnectGroup => !!g && g.encoded !== group.encoded && !saved.leftTags.includes(g.tag));
     useConnect.setState({ link: { app: group.appLink, web: group.webLink } });
     if (!saved.enabled) return;
     const startedAt = Date.now();
@@ -396,6 +403,10 @@ function restart(): void {
     setTimeout(() => { const v = useConnect.getState().view; if (session === s && v) secretSeen(v, startedAt, group); }, SETTLE_MS + 1_000);
     s.onSettings = (msg, name) => offerSettings(msg.from, msg.id, name, msg.settings);
     s.secretSeen = () => useConnect.getState().saved.secretSeenTag === group.tag;
+    s.left = () => useConnect.getState().saved.leftTags;
+    s.heardLeft = noteLeft;
+    s.bring = bringOld;
+    bringOld = false;
     session = s;
     s.start();
     if (saved.syncPlays) {
@@ -759,10 +770,17 @@ export async function syncAccount(push = false): Promise<void> {
       const step = afterOldSecret(own.encoded, theirs.encoded);
       // Kept for that group only: once this browser is in another, it's nothing to change.
       if (step.seen) update({ secretSeenTag: theirs.tag });
-      await writeToAccount(own, accountEpoch, leftTags);
+      // A group left because its secret got out doesn't go back in: this browser waits for the others' invite.
+      if (!leftTags.includes(own.tag)) await writeToAccount(own, accountEpoch, leftTags);
       return;
     }
     if (kept) {
+      // The invite of a group left because its secret got out (written by a device of it that missed the change):
+      // not knocked at. This browser's own goes back, unless its group was left too (then it waits for the others').
+      if (kept.group && useConnect.getState().saved.leftTags.includes(kept.group)) {
+        if (mine && !useConnect.getState().saved.leftTags.includes(mine.tag)) await writeToAccount(mine, accountEpoch, useConnect.getState().saved.leftTags);
+        return;
+      }
       if (mine && (await ConnectInvite.forAccount(mine, kept.epoch)).bare === kept.invite) {
         // An older invite of this group's, put back by a device that missed the change (it may be the one that
         // got out): the newer one goes back.
@@ -782,7 +800,8 @@ export async function syncAccount(push = false): Promise<void> {
       }
       return;
     }
-    await writeToAccount(await ensureGroup(), accountEpoch, leftTags);
+    const own = await ensureGroup();
+    if (!leftTags.includes(own.tag)) await writeToAccount(own, accountEpoch, leftTags);
   } catch {
     // Not signed in, or YouTube said no: the devices can still be added by hand.
   }
@@ -807,19 +826,35 @@ export async function ensureGroup(): Promise<ConnectGroup> {
 export function joinGroup(text: string, bring = true, remember = true): boolean {
   const raw = ConnectGroup.parse(text);
   if (!raw) return false;
-  if (raw !== useConnect.getState().saved.secret) {
+  joining = joining.then(async () => {
+    if (raw === useConnect.getState().saved.secret) return;
+    // A group left because its secret got out (an old link, or a device that missed the change): never again.
+    const group = await ConnectGroup.fromText(raw);
+    if (!group || useConnect.getState().saved.leftTags.includes(group.tag)) {
+      notice('This link no longer works. Make a new one on your other device.', '');
+      return;
+    }
+    const { secret: old, former } = useConnect.getState().saved;
+    // The old group's devices are told where this browser went only once the new session hears another
+    // device there (ConnectSession.bring): that one may know the old group was left because its secret got
+    // out, and then nothing is said under it. Not remembered, it isn't listened to at all.
+    bringOld = bring && remember && !!old;
     if (bring && session) {
       took = session.tookAt;
-      session.stop(raw);
+      session.stop();
       session = null;
     }
     // The old group is listened to for a while longer, for its devices that were off just now.
-    const { secret: old, former } = useConnect.getState().saved;
     update({ secret: raw, former: remember ? [...(old ? [old] : []), ...former].filter((f, i, all) => f !== raw && all.indexOf(f) === i).slice(0, MAX_FORMER) : [] });
     restart();
-  }
+  });
   return true;
 }
+
+/** Joins one after another: each waits for the group's tag (to check it wasn't left) before it takes effect. */
+let joining: Promise<void> = Promise.resolve();
+/** [joinGroup] asked for the old group's devices to come along: taken by the next session started. */
+let bringOld = false;
 
 /** A new secret: every other device falls out until it's added again. */
 export async function disconnectAll(): Promise<void> {

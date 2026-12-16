@@ -54,6 +54,7 @@ internal object DesktopConnect {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_DEVICE_ID = "device_id"
     private const val KEY_NAME = "name"
+    private const val KEY_LEFT = "left_tags"
 
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefs by lazy { appContext.getSharedPreferences(PREFS_NAME, 0) }
@@ -265,7 +266,16 @@ internal object DesktopConnect {
         mainScope.launch {
             val prev = _group.value
             if (prev == next && session != null) return@launch
-            stopSessionOnMain(next = if (bring && prev != null && prev != next) next.encoded else null)
+            // A group left because its secret got out (an old link or code): never again.
+            if (next.tag in leftTags()) {
+                notice(Tr.t("This link no longer works. Make a new one on your other device."))
+                return@launch
+            }
+            // The old group's devices are told where this computer went only once the new session hears
+            // another device there (ConnectSession's bring): that one may know the old group was left
+            // because its secret got out, and then nothing is said under it.
+            bringOld = bring && prev != null && prev != next
+            stopSessionOnMain()
             // The old group is listened to for a while longer, for its devices that were off just now.
             val former = (listOfNotNull(prev?.encoded) + formerSecrets()).filter { it != next.encoded }.distinct().take(MAX_FORMER)
             SecretVault.write(formerFile, former.joinToString(",").ifEmpty { null })
@@ -275,6 +285,22 @@ internal object DesktopConnect {
             prefs.edit().putBoolean(KEY_ENABLED, true).apply()
             startSessionOnMain()
         }
+    }
+
+    /** [join] asked for the old group's devices to come along: taken by the next session started. */
+    @Volatile private var bringOld = false
+
+    /** Groups known to be left because their secret got out (their tags, newest last), as other devices named them. */
+    private fun leftTags(): List<String> = prefs.getString(KEY_LEFT, null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+
+    /** Left groups another device named ([com.opentune.data.connect.ConnectMsg.Presence.left]): kept, and not listened to again. */
+    private fun noteLeft(tags: List<String>) {
+        val all = (leftTags() + tags).distinct().takeLast(ConnectSession.MAX_LEFT)
+        if (all == leftTags()) return
+        prefs.edit().putString(KEY_LEFT, all.joinToString(",")).apply()
+        val former = formerSecrets()
+        val kept = former.filter { s -> ConnectGroup.parse(s)?.tag?.let { it !in all } != false }
+        if (kept != former) SecretVault.write(formerFile, kept.joinToString(",").ifEmpty { null })
     }
 
     fun leave() {
@@ -320,7 +346,8 @@ internal object DesktopConnect {
         val g = _group.value ?: return
         stopSessionOnMain()
         invites.reopen()
-        val former = formerSecrets().mapNotNull(ConnectGroup::parse).filter { it != g }
+        val left = leftTags()
+        val former = formerSecrets().mapNotNull(ConnectGroup::parse).filter { it != g && it.tag !in left }
         val inbox = ConnectSession.newInbox()
         val filter = buildJsonObject {
             put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
@@ -330,6 +357,8 @@ internal object DesktopConnect {
         val stateFlow = MutableStateFlow(ConnectView(myId, myName))
         val nameAtStart = myName
         val carried = took
+        val bringing = bringOld
+        bringOld = false
         viewJob = mainScope.launch { stateFlow.collect { _view.value = it } }
         starting = mainScope.launch {
             // Key generation runs off the main thread; the session itself runs on mainScope (Dispatchers.Main).
@@ -349,6 +378,9 @@ internal object DesktopConnect {
                     former = former,
                     took = carried,
                     inbox = inbox,
+                    left = ::leftTags,
+                    heardLeft = ::noteLeft,
+                    bring = bringing,
                 )
             }
             session = made

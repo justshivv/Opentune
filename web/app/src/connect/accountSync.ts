@@ -25,22 +25,33 @@ const SECRET = /opentune-connect:v1:([A-Za-z0-9_-]{43})/;
 const LEFT_PREFIX = 'opentune-connect:left:';
 const LEFT = /opentune-connect:left:([0-9a-f]{32}(?:,[0-9a-f]{32}){0,7})/;
 const TAG = /^[0-9a-f]{32}$/;
+/**
+ * The tag of the group whose invite it is, on a line of its own (older versions read only the invite's line):
+ * a device that knows that group was left doesn't knock there, and a device of a group left behind can't lead
+ * the others back into it through the account.
+ */
+const GROUP_PREFIX = 'opentune-connect:group:';
+const GROUP = /opentune-connect:group:([0-9a-f]{32})/;
 /** How many left groups the account names (the newest). */
 export const MAX_LEFT = 8;
 
 /** What the account keeps: the invite (and which), or (from before invites) the group's secret itself, each base64url. */
-export type Kept = { invite: string; epoch: number; left: string[] } | { secret: string };
+export type Kept = { invite: string; epoch: number; left: string[]; group?: string } | { secret: string };
 
 export async function description(group: ConnectGroup, epoch = 0, left: string[] = []): Promise<string> {
   const named = left.filter((t, i) => TAG.test(t) && left.indexOf(t) === i).slice(-MAX_LEFT);
   return `Lets your NepTune devices find each other. Keep it private; deleting it only stops them joining by themselves.\n${PREFIX}${(await ConnectInvite.forAccount(group, epoch)).bare}${epoch > 0 ? `:${epoch}` : ''}`
+    + `\n${GROUP_PREFIX}${group.tag}`
     + (named.length ? `\n${LEFT_PREFIX}${named.join(',')}` : '');
 }
 
 /** What any text from the playlist's page keeps, or null. */
 export function keptIn(text: string): Kept | null {
   const m = INVITE.exec(text);
-  if (m) return { invite: m[1]!, epoch: Number(m[2] ?? 0), left: LEFT.exec(text)?.[1]?.split(',') ?? [] };
+  if (m) {
+    const group = GROUP.exec(text)?.[1];
+    return { invite: m[1]!, epoch: Number(m[2] ?? 0), left: LEFT.exec(text)?.[1]?.split(',') ?? [], ...(group ? { group } : {}) };
+  }
   const secret = SECRET.exec(text)?.[1];
   return secret ? { secret } : null;
 }

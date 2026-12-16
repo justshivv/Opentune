@@ -162,6 +162,10 @@ class ConnectSessionTest {
         /** What it does with settings offered to it; null for a device that takes none (a phone). */
         val offers: ((ConnectMsg.Settings, String) -> Unit)? = null,
         val metered: Boolean = false,
+        /** Groups it knows were left because their secret got out: added to as others name them. */
+        val left: MutableSet<String> = mutableSetOf(),
+        /** Whether its former groups' devices are to be brought along (it just paired). */
+        val bring: Boolean = false,
     ) {
         val view = MutableStateFlow(ConnectView(id, name))
         val notices = mutableListOf<String>()
@@ -174,7 +178,7 @@ class ConnectSessionTest {
         fun start(took: Long = 0): Dev {
             inbox = ConnectSession.newInbox()
             link = hub.transport(id, connectMs, ConnectSession.listenTags(g, inbox, former).toSet())
-            session = ConnectSession(g, id, name, "phone", player, link, view, { t, n -> notices += t.replace("{0}", n) }, scope, timings, clock, moved = { movedTo += it }, former = former, took = took, remoteInput = remote ?: { _, _ -> false }, settingsOffered = offers, metered = { metered }, inbox = inbox)
+            session = ConnectSession(g, id, name, "phone", player, link, view, { t, n -> notices += t.replace("{0}", n) }, scope, timings, clock, moved = { movedTo += it }, former = former, took = took, remoteInput = remote ?: { _, _ -> false }, settingsOffered = offers, metered = { metered }, inbox = inbox, left = { left.toList() }, heardLeft = { left += it }, bring = bring)
             onLoop { session.start() }
             return this
         }
@@ -752,12 +756,45 @@ class ConnectSessionTest {
         // a moved from [group] to [merged] while c was off; c comes back still in [group].
         val a = Dev("a", "Phone", g = merged, former = listOf(group)).start()
         val c = Dev("c", "Laptop").start()
-        eventually("c is told") { c.movedTo == listOf(merged.encoded) }
+        // Nothing goes to the old group before another device of the new one is heard (it may know the old
+        // one was left because its secret got out).
+        Thread.sleep(500)
+        assertEquals(emptyList<String>(), c.movedTo)
         // Someone in the new group isn't told anything.
         val b = Dev("b", "Chrome", g = merged).start()
+        eventually("c is told", 6_000) { c.movedTo == listOf(merged.encoded) }
         eventually("a and b meet") { a.others() == setOf("b") }
         assertEquals(emptyList<String>(), b.movedTo)
-        assertEquals(setOf("b"), a.others())
+    }
+
+    @Test fun aPairedDeviceBringsItsOldGroupAlongOnceItHearsTheNewOne() {
+        val merged = ConnectGroup.generate()
+        val c = Dev("c", "Laptop").start()
+        // a just paired into [merged], from [group], where c is.
+        val a = Dev("a", "Phone", g = merged, former = listOf(group), bring = true).start()
+        Thread.sleep(300)
+        assertEquals(emptyList<String>(), c.movedTo)
+        Dev("b", "Chrome", g = merged).start()
+        eventually("c follows", 6_000) { c.movedTo == listOf(merged.encoded) }
+        assertTrue(a.left.isEmpty())
+    }
+
+    @Test fun aGroupLeftBecauseItsSecretGotOutIsNeverToldWhereTheOthersWent() {
+        val merged = ConnectGroup.generate()
+        // b changed the secret (or followed through the account): it knows [group] was left.
+        val b = Dev("b", "Chrome", g = merged, left = mutableSetOf(group.tag)).start()
+        // c is still in [group]; a desktop is added again by a link, from [group], and means to bring it along.
+        val c = Dev("c", "Laptop").start()
+        val a = Dev("a", "Desktop", g = merged, former = listOf(group), bring = true).start()
+        eventually("a hears that the old group was left") { group.tag in a.left }
+        eventually("a and b meet") { a.others() == setOf("b") }
+        // c keeps speaking in [group] all along: neither the bring nor a forward tells it anything.
+        Thread.sleep(1_000)
+        assertEquals(emptyList<String>(), c.movedTo)
+        // A group's own tag named as left by another device isn't taken.
+        onLoop { a.session.handle(ConnectMsg.Presence("x", Long.MAX_VALUE - 1, System.currentTimeMillis(), name = "X", form = "web", left = listOf(merged.tag, "not a tag"))) }
+        assertFalse(merged.tag in a.left)
+        assertFalse("not a tag" in a.left)
     }
 
     @Test fun shuffleAndRepeatPressedHereArentUndoneByAReportFromBefore() {

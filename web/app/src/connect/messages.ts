@@ -22,7 +22,7 @@ export type ConnectMsg =
   // [hears]: the relays it hears on now; a state goes only to some of them (see route in session.ts).
   // [doors]: 2 for a device that knows invites with a code to check (older ones say nothing); [seen]: it
   // found the group's secret in the account in the clear.
-  | (Base & { type: 'presence'; name: string; form: string; active?: boolean; lite?: boolean; hears?: string[] | null; inbox?: string | null; doors?: number; seen?: boolean })
+  | (Base & { type: 'presence'; name: string; form: string; active?: boolean; lite?: boolean; hears?: string[] | null; inbox?: string | null; doors?: number; seen?: boolean; left?: string[] })
   | (Base & {
       type: 'state';
       track?: CTrack | null;

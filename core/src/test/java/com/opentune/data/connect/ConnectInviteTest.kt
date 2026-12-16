@@ -369,6 +369,9 @@ class ConnectInviteTest {
         val gone = ConnectGroup.generate().tag
         val named = ConnectAccountSync.keptIn(ConnectAccountSync.description(group, 2, listOf(gone, "not a tag", gone))) as ConnectAccountSync.Kept.Invite
         assertEquals(setOf(gone), named.left)
+        // The invite's group is named beside it, so a device that knows it was left doesn't knock there.
+        assertEquals(group.tag, named.group)
+        assertEquals(null, (ConnectAccountSync.keptIn("opentune-connect:v2:${ConnectInvite.forAccount(group).bare}") as ConnectAccountSync.Kept.Invite).group)
         assertEquals(ConnectInvite.forAccount(group, 2), named.invite)
         assertEquals(emptySet<String>(), kept.left)
     }

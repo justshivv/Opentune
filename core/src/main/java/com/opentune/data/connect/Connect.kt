@@ -340,17 +340,25 @@ object Connect {
                     }
                     (read as? ConnectAccountSync.Kept.Invite)?.left?.let(::noteLeft)
                     when (val kept = if (push) null else read) {
-                        null -> { ConnectAccountSync.write(ensureGroupOff(), accountEpoch, leftTags()); null }
+                        null -> { ensureGroupOff().takeIf { it.tag !in leftTags() }?.let { ConnectAccountSync.write(it, accountEpoch, leftTags()) }; null }
                         is ConnectAccountSync.Kept.Secret -> {
                             val step = ConnectAccountSync.afterOldSecret(ensureGroupOff(), kept.group)
                             // Kept for that group only: once this device is in another, it's nothing to change.
                             if (step.seen) prefs?.edit { putString("secret_seen_tag", kept.group.tag); remove("secret_seen") }
-                            ConnectAccountSync.write(step.write, accountEpoch, leftTags())
+                            // A group left because its secret got out doesn't go back in: this device waits for the others' invite.
+                            if (step.write.tag !in leftTags()) ConnectAccountSync.write(step.write, accountEpoch, leftTags())
                             null
                         }
                         is ConnectAccountSync.Kept.Invite -> {
                             val mine = _group.value
                             val epoch = kept.invite.accountEpoch ?: 0
+                            // The invite of a group left because its secret got out (written by a device of it
+                            // that missed the change): not knocked at. This device's own goes back, unless its
+                            // group was left too (then it waits for the invite of the group the others went to).
+                            if (kept.group != null && kept.group in leftTags()) {
+                                if (mine != null && mine.tag !in leftTags()) ConnectAccountSync.write(mine, accountEpoch, leftTags())
+                                return@withContext null
+                            }
                             if (mine != null && ConnectInvite.forAccount(mine, epoch) == kept.invite) {
                                 // An older invite of this group's, put back by a device that missed the change
                                 // (it may be the one that got out): the newer one goes back.
@@ -513,14 +521,23 @@ object Connect {
      */
     fun join(group: ConnectGroup, bring: Boolean = true, remember: Boolean = true) {
         if (group == _group.value) return
+        // A group left because its secret got out (an old link, or a device that missed the change): never again.
+        if (group.tag in leftTags()) return com.opentune.data.DebugLog.w("Connect", "not joining a group left because its secret got out")
         val old = _group.value
         _group.value = group
         // The old group is listened to for a while longer, for its devices that were off just now.
         val former = if (remember) (listOfNotNull(old?.encoded) + formerSecrets()).filter { it != group.encoded }.distinct().take(MAX_FORMER) else emptyList()
         sealedPut("secret", group.encoded); sealedPut("former", former.joinToString(","))
-        if (bring) session?.let { took = it.tookAt; it.stop(next = group.encoded); session = null }
+        // The old group's devices are told where this one went only once the new session hears another
+        // device there (ConnectSession's bring): that one may know the old group was left because its
+        // secret got out, and then nothing is said under it. Not remembered, it isn't listened to at all.
+        bringOld = bring && remember && old != null
+        if (bring) session?.let { took = it.tookAt; it.stop(); session = null }
         restart()
     }
+
+    /** [join] asked for the old group's devices to come along: taken by the next session started. */
+    @Volatile private var bringOld = false
 
     private const val MAX_FORMER = 3
     /** How often a held remote key repeats through Connect. */
@@ -529,9 +546,11 @@ object Connect {
     private fun formerSecrets(): List<String> = sealedGet("former")?.split(',')?.filter { it.isNotBlank() }.orEmpty()
 
     /** Pairing with another device's code: its group, with this one's devices brought along and kept in the account. */
-    fun pair(group: ConnectGroup) {
+    fun pair(group: ConnectGroup): Boolean {
         join(group)
+        if (_group.value != group) return false
         syncAccount(push = true)
+        return true
     }
 
     /** The tags of groups left because their secret got out, as the account named them (newest last). */
@@ -546,6 +565,10 @@ object Connect {
             // This device's group was left (another device changed the secret): it follows, and doesn't change it too.
             if (prefs?.getString("secret_seen_tag", null) in all) remove("secret_seen_tag")
         }
+        // A former group among them isn't listened to again (from the next session on): nothing more goes there.
+        val former = formerSecrets()
+        val kept = former.filter { s -> ConnectGroup.parse(s)?.tag?.let { it !in all } != false }
+        if (kept != former) sealedPut("former", kept.joinToString(","))
     }
 
     /** A new secret: every other device falls out until it's added again. */
@@ -754,7 +777,8 @@ object Connect {
         val group = _group.value ?: return
         val player = connection ?: return
         if (!_enabled.value) return
-        val former = formerSecrets().mapNotNull(ConnectGroup::parse).filter { it != group }
+        val left = leftTags()
+        val former = formerSecrets().mapNotNull(ConnectGroup::parse).filter { it != group && it.tag !in left }
         val inbox = ConnectSession.newInbox()
         val filter = buildJsonObject {
             put("kinds", JsonArray(listOf(JsonPrimitive(ConnectSession.KIND))))
@@ -769,6 +793,8 @@ object Connect {
         }.also { viewJob = it }
         val name = _name.value
         val carried = took
+        val bringing = bringOld
+        bringOld = false
         starting = main.launch {
             // The keys are made off the main thread: the first one builds an elliptic-curve table,
             // seconds on a watch, and the app stood still meanwhile (the menu froze as it opened).
@@ -794,6 +820,9 @@ object Connect {
                     metered = { com.opentune.data.settings.AppSettings.onMeteredNetwork() },
                     inbox = inbox,
                     secretSeen = { prefs?.getString("secret_seen_tag", null) == group.tag },
+                    left = ::leftTags,
+                    heardLeft = ::noteLeft,
+                    bring = bringing,
                 )
                 Triple(mail, pool, made)
             }
