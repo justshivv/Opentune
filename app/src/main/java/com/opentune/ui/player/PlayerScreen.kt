@@ -315,7 +315,7 @@ fun PlayerScreen(
     // afresh each time the video is turned on or another song's comes (and left waiting
     // while it's off, so turning it on never shows an old frame). The view's own frames and
     // the player's word that it rendered its first both count.
-    LaunchedEffect(videoOutput, videoMode, shown.videoId) { videoOutput.arm() }
+    remember(videoOutput, videoMode, shown.videoId) { videoOutput.arm() }
     LaunchedEffect(videoOutput, vm.player) {
         vm.player.firstFrames.drop(1).collect { videoOutput.frameShown() }
     }
