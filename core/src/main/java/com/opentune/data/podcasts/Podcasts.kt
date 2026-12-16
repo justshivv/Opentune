@@ -24,8 +24,8 @@ import kotlinx.serialization.json.JsonElement
 /**
  * Podcasts from YouTube Music: what's popular, shows to start with, search
  * by show or episode, show pages, and topics. Shows you subscribe to and
- * where you stopped in each episode are kept on the phone, so both work
- * without an account.
+ * where you stopped in each episode are kept locally. Connect can share
+ * them with other devices when the listener opts in.
  */
 object Podcasts {
     private const val TAG = "Podcasts"
@@ -83,9 +83,16 @@ object Podcasts {
     }
 
     @Synchronized
-    internal fun snapshot() = PodcastBackup(_subscriptions.value, _progress.value.values.toList(), _topicUse.value)
+    internal fun snapshot() = PodcastBackup(
+        _subscriptions.value, _progress.value.values.toList(), _topicUse.value, followedAt, removedAt,
+    )
 
-    fun exportJson(): JsonElement = json.encodeToJsonElement(PodcastBackup.serializer(), snapshot())
+    private var followedAt: Map<String, Long> = emptyMap()
+    private var removedAt: Map<String, Long> = emptyMap()
+    private val revision = MutableStateFlow(0L)
+    internal val changes = revision.asStateFlow()
+
+    fun exportJson(): JsonElement = json.encodeToJsonElement(PodcastBackup.serializer(), snapshot().copy(removedAt = emptyMap()))
 
     @Synchronized
     fun restore(backup: PodcastBackup) {
@@ -93,7 +100,18 @@ object Podcasts {
         save()
     }
 
+    @Synchronized
+    internal fun mergeShared(data: PodcastBackup) {
+        val before = snapshot()
+        val after = before.mergedWith(data)
+        if (before == after) return
+        applyBackup(after)
+        save(local = false)
+    }
+
     private fun applyBackup(saved: PodcastBackup) {
+        followedAt = saved.followedAt
+        removedAt = saved.removedAt
         _subscriptions.value = saved.shows
         _topicUse.value = saved.topics
         _progress.value = saved.progress.associateBy { it.episode.videoId }
@@ -122,8 +140,7 @@ object Podcasts {
 
     @Synchronized
     fun setSubscribed(show: PodcastShow, on: Boolean) {
-        _subscriptions.value = if (on) listOf(show.copy(description = null)) + _subscriptions.value.filterNot { it.browseId == show.browseId }
-        else _subscriptions.value.filterNot { it.browseId == show.browseId }
+        applyBackup(snapshot().subscription(show, on, System.currentTimeMillis()))
         save()
     }
 
@@ -151,7 +168,7 @@ object Podcasts {
     fun savePosition(videoId: String, positionMs: Long, durationMs: Long) {
         val p = _progress.value[videoId] ?: return
         val finished = durationMs > 0 && positionMs >= durationMs - RESUME_MIN_MS
-        _progress.value = (_progress.value + (videoId to p.copy(positionMs = positionMs, durationMs = durationMs.coerceAtLeast(p.durationMs), updatedAt = System.currentTimeMillis(), finished = finished, markedUnplayed = false)))
+        _progress.value = (_progress.value + (videoId to p.copy(positionMs = positionMs, durationMs = durationMs.coerceAtLeast(p.durationMs), updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1), finished = finished, markedUnplayed = false)))
             .entries.sortedByDescending { it.value.updatedAt }.take(MAX_PROGRESS).associate { it.toPair() }
         save()
     }
@@ -159,7 +176,7 @@ object Podcasts {
     @Synchronized
     fun markPlayed(videoId: String, played: Boolean) {
         val p = _progress.value[videoId] ?: return
-        _progress.value = _progress.value + (videoId to p.copy(finished = played, markedUnplayed = !played, positionMs = if (played) p.positionMs else 0, updatedAt = System.currentTimeMillis()))
+        _progress.value = _progress.value + (videoId to p.copy(finished = played, markedUnplayed = !played, positionMs = if (played) p.positionMs else 0, updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1)))
         save()
     }
 
@@ -327,7 +344,8 @@ object Podcasts {
     // never overwrite a restore or share its temporary file with another writer.
     private val writes = Mutex()
 
-    private fun save() {
+    private fun save(local: Boolean = true) {
+        if (local) revision.value++
         val f = file ?: return
         scope.launch {
             writes.withLock {
