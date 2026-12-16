@@ -212,7 +212,11 @@ internal fun VideoSurface(output: VideoOutput, size: VideoSize?, modifier: Modif
             }
         AndroidView(
             // The one view, taken from wherever it was last shown.
-            factory = { (view.parent as? ViewGroup)?.removeView(view); view },
+            factory = {
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.surfaceTexture?.let { st -> if (output.current == null && !st.isReleased) output.adopt(st) }
+                view
+            },
             modifier = Modifier
                 .requiredSize(fit.first, fit.second)
                 // Where the picture is seen (cut to the box), for the small window to grow out of.
