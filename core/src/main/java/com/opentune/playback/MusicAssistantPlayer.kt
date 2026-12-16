@@ -141,7 +141,8 @@ class MusicAssistantPlayer(
                 handed.clear()
                 itemsById.clear()
             }
-            // The resume position belongs to the selected item. Never seek a later song to it.
+            // Keep the selected song and its position paused if preparation fails, even for
+            // unsupported tracks. Let the listener retry or choose another song.
             val first = prepared(songs.first(), true)
             if (first == null) {
                 // Edits are already in the phone queue. The speaker still has its previous queue.
@@ -176,7 +177,7 @@ class MusicAssistantPlayer(
         val now = SystemClock.elapsedRealtime()
         val item = q.itemId
         val playing = ma.items.value.firstOrNull { it.id == item }
-        // Playing one of the songs sent (the first, unless that one couldn't be cast).
+        // The speaker may already have advanced to another song from this hand-off.
         val arrived = item != null && item != l.before && playing != null &&
             mediaItemOf(playing).let { shown -> synchronized(handed) { handed.any { it.second === shown } } }
         if (!arrived && now - l.since <= HAND_OFF_GIVE_UP_MS) return
