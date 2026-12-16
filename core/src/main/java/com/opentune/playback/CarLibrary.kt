@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaSession
@@ -170,8 +171,11 @@ class CarLibrary(private val context: Context) {
             // A started episode may have left New or its show. Its saved metadata also works offline.
             if (parent?.startsWith(PODCAST_PREFIX) == true) {
                 Podcasts.progress.value[videoId]?.episode?.let { episode ->
-                    val position = if (startPositionMs > 0) startPositionMs else Podcasts.resumeAt(videoId) ?: startPositionMs
-                    return MediaSession.MediaItemsWithStartPosition(listOf(episode.toSong().toMediaItem()), 0, position)
+                    val item = episode.toSong().toMediaItem()
+                    val explicit = startPositionMs > 0
+                    val queued = if (explicit) item.buildUpon().setTag(ExplicitEpisodeStart).build() else item
+                    val position = if (explicit) startPositionMs else Podcasts.resumeAt(videoId) ?: startPositionMs
+                    return MediaSession.MediaItemsWithStartPosition(listOf(queued), 0, position)
                 }
             }
             // After a restart the list is listed again first, which also brings back its episodes.
@@ -513,6 +517,14 @@ class CarLibrary(private val context: Context) {
         private const val TAG = "CarLibrary"
         const val ROOT = "root"
         private const val BROWSE = "browse"
+        private object ExplicitEpisodeStart
+
+        // Only the initial setMediaItems transition owns the requested position. Later
+        // visits to this episode should still use the listener's saved progress.
+        internal fun hasExplicitEpisodeStart(item: MediaItem, reason: Int): Boolean =
+            reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
+                item.localConfiguration?.tag === ExplicitEpisodeStart
+
         const val HOME = "home"
         const val RECENT = "recent"
         const val LIBRARY = "library"

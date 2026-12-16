@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaSession
@@ -15,6 +16,7 @@ import com.opentune.data.model.Song
 import com.opentune.data.podcasts.PodcastEpisode
 import com.opentune.data.podcasts.PodcastShow
 import com.opentune.data.podcasts.Podcasts
+import com.opentune.data.settings.AppSettings
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -27,6 +29,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -178,7 +181,35 @@ class CarLibraryTest {
         assertEquals(episode.title, queue.mediaItems.single().mediaMetadata.title.toString())
         assertTrue(Podcasts.isEpisode(episode.videoId))
         assertEquals(65_000L, queue.startPositionMs)
+        val initial = Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
+        assertTrue(!CarLibrary.hasExplicitEpisodeStart(queue.mediaItems.single(), initial))
+        val early = restarted.resolve(listOf(tapped), 0, 2_000L)
+        assertEquals(2_000L, early.startPositionMs)
+        assertTrue(CarLibrary.hasExplicitEpisodeStart(early.mediaItems.single(), initial))
+        assertTrue(!CarLibrary.hasExplicitEpisodeStart(early.mediaItems.single(), Player.MEDIA_ITEM_TRANSITION_REASON_SEEK))
         assertEquals(90_000L, restarted.resolve(listOf(tapped), 0, 90_000L).startPositionMs)
+    }
+
+    @Test
+    fun playbackServiceKeepsAnExplicitStartInsideTheResumeWindow() = runBlocking {
+        AppSettings.init(context)
+        val settings = AppSettings.playback.value
+        AppSettings.updatePlayback { it.copy(autoplay = false, preloadUpcoming = false, sponsorBlock = false, pauseListeningHistory = true) }
+        val service = Robolectric.buildService(PlaybackService::class.java).create()
+        try {
+            val episode = FakePodcasts().started
+            Podcasts.starting(episode)
+            Podcasts.savePosition(episode.videoId, 65_000L, 600_000L)
+            val tapped = MediaItem.Builder().setMediaId("${CarLibrary.PODCAST_NEW}|${episode.videoId}").build()
+            val early = car.resolve(listOf(tapped), 0, 2_000L)
+            val carInfo = MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true)
+            val player = service.get().onGetSession(carInfo)!!.player
+            player.setMediaItems(early.mediaItems, early.startIndex, early.startPositionMs)
+            assertEquals(2_000L, player.currentPosition)
+        } finally {
+            service.destroy()
+            AppSettings.updatePlayback { settings }
+        }
     }
 
     @Test
