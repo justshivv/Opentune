@@ -141,7 +141,7 @@ internal val SETTINGS_CATEGORIES = listOf(
             "Home and tabs" to listOf("Speed dial", "Streaks on Home", "Daylist on Home", "Podcasts", "Radio tab", "Wide-screen layout"),
             "Library" to listOf("Playlists in Library", "Import a playlist", "Swipe songs to queue them"),
             "New releases" to listOf("New-release alerts", "Followed artists"),
-            "What's hidden" to listOf("Hide explicit content", "Hidden songs and artists"),
+            "What's hidden" to listOf("Hide explicit content", "Machine-made songs", "Hidden songs and artists"),
         ),
     ),
     SettingsCategory(

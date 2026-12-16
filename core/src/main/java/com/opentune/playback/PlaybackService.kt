@@ -246,7 +246,7 @@ class PlaybackService : MediaLibraryService() {
         val uri = if (on) {
             videoAudioStash = id to (item.localConfiguration?.uri ?: trackUri(id))
             videoModeSongId = id
-            videoStreamUri(id, height = videoHeightFor(id))
+            videoStreamUri(id, height = 360)
         } else {
             if (videoModeSongId == id) videoModeSongId = null
             audioUriFor(id).also { if (videoAudioStash?.first == id) videoAudioStash = null }
@@ -261,6 +261,25 @@ class PlaybackService : MediaLibraryService() {
         player.replaceMediaItem(index, item.buildUpon().setUri(uri).build())
         if (position > 0) player.seekTo(index, position)
         if (playing) player.play()
+        if (on) stepUpVideo(id)
+    }
+
+    /** After the light start plays, climb to the listener's chosen size. */
+    private fun stepUpVideo(id: String) {
+        scope.launch {
+            delay(8_000)
+            val player = mediaSession?.player as? ExoPlayer ?: return@launch
+            val item = player.currentMediaItem ?: return@launch
+            if (item.mediaId != id || videoModeSongId != id) return@launch
+            val chosen = videoHeightFor(id)
+            if (chosen == 360) return@launch
+            val index = player.currentMediaItemIndex
+            val position = player.currentPosition
+            val playing = player.isPlaying
+            player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(id, height = chosen)).build())
+            if (position > 0) player.seekTo(index, position)
+            if (playing) player.play()
+        }
     }
 
     /**
@@ -270,9 +289,9 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun audioUriFor(id: String): Uri {
         val stashed = videoAudioStash?.takeIf { it.first == id }?.second
-        if (stashed != null && externalStreamKeyOf(selectedUri(stashed)) != null) return stashed
-        ExternalStreams.cached(id)?.let { return externalStreamUri(id, it.key) }
-        return stashed ?: trackUri(id)
+        val token = stashed?.let(::startupToken)
+        val selected = if (token != null) startupSelections[token]?.selected else stashed
+        return videoAudioUri(id, stashed, selected, ExternalStreams.cached(id))
     }
 
     /**
@@ -283,6 +302,26 @@ class PlaybackService : MediaLibraryService() {
      * the switch's own swap, and the swap is marked so the transition it
      * causes is not mistaken for a new listen or a new start.
      */
+    /**
+     * Resolves the playing song's picture ahead of time, quietly, so switching
+     * to video finds its address ready instead of asking then. Audio only:
+     * nothing is downloaded and nothing about playback changes.
+     */
+    private fun warmVideoPicture(id: String) {
+        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id)) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                StreamResolver.resolveVideo(id, 360)
+                // And the picture's opening into the cache, so the switch
+                // starts from the phone instead of the network.
+                val factory = preloadCache ?: return@runCatching
+                val spec = androidx.media3.datasource.DataSpec.Builder()
+                    .setUri(videoOnlyUri(id, height = 360)).setPosition(0).build()
+                androidx.media3.datasource.cache.CacheWriter(factory.createDataSource(), spec, null, null).cache()
+            }
+        }
+    }
+
     private fun healVideoMode() {
         val id = videoModeSongId ?: return
         val player = mediaSession?.player as? ExoPlayer ?: return
@@ -1770,6 +1809,10 @@ class PlaybackService : MediaLibraryService() {
                 warmJob?.cancel()
                 scheduleUpgrade()
                 prefetchAhead()
+                mediaItem?.mediaId?.let { warmVideoPicture(it) }
+                (mediaSession?.player as? ExoPlayer)?.let { p ->
+                    p.upcomingPlayOrder().getOrNull(1)?.let { warmVideoPicture(p.getMediaItemAt(it).mediaId) }
+                }
             }
             // After this callback, not inside it: the queue changes under it otherwise.
             if (!swap) scope.launch(Dispatchers.Main) { dropPlayedHandQueued() }
@@ -2074,8 +2117,9 @@ class PlaybackService : MediaLibraryService() {
                 return@launch
             }
             if (!skipped) return@launch
+            val target = styleTarget(player)
             val order = withContext(Dispatchers.Default) {
-                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), styleTarget(player))
+                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), target)
             } ?: return@launch
             if (!unchanged()) return@launch
             // Moved into place one at a time, so each song keeps its item (and what's loaded of it).
@@ -4134,8 +4178,8 @@ class PlaybackService : MediaLibraryService() {
         // Once prepared, the item reads as its picture side (the merged source's lead).
         if (!isVideoUri(uri) && !isVideoOnlyUri(uri)) return
         if (videoStepOf(uri) >= MAX_VIDEO_STEPS) return
-        // A size the listener chose is kept, stalls and all, as YouTube keeps it; Auto is what steps.
-        if (videoHeightOf(uri) > 0) return
+        // Even a chosen size steps down when it cannot play: a picture that
+        // moves beats a chosen one frozen, and it climbs back after.
         // Only mid-song: the start and a seek buffer by design.
         if (player.currentPosition < STALL_MIN_POSITION_MS) return
         val at = player.currentPosition
@@ -4153,6 +4197,7 @@ class PlaybackService : MediaLibraryService() {
             player.seekTo(index, at)
             player.prepare()
             PlaybackRequests.report("The video kept stopping, so its quality stepped down to match the connection")
+            stepUpVideo(item.mediaId)
         }
     }
 

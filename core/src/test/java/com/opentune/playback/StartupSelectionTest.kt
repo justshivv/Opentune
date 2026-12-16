@@ -146,6 +146,29 @@ class StartupSelectionTest {
         assertEquals(fallback, withoutStartup(tagged))
     }
 
+    @Test fun videoSwitchKeepsTheSelectedAudioStreamWithoutANewStartupSelection() {
+        val tagged = original.buildUpon().appendQueryParameter("startup", "old").build()
+        // Still choosing: strips the token and marks direct YouTube instead of starting another selection.
+        val pending = videoAudioUri(song.videoId, tagged, selected = null, cached = null)
+        assertNull(startupToken(pending))
+        assertEquals(youtubeFallbackUri(song.videoId), pending)
+        // Chosen YouTube.
+        assertEquals(youtubeFallbackUri(song.videoId), videoAudioUri(song.videoId, tagged, original, null))
+        // Chosen external JioSaavn address stays that address.
+        val external = externalStreamUri(song.videoId, "saavn-key")
+        assertEquals(external, videoAudioUri(song.videoId, tagged, external, null))
+        // Cached external rendition is used when the playing stream had no external key.
+        assertEquals("flac", externalStreamKeyOf(videoAudioUri(song.videoId, tagged, original, flac)))
+        // Add-on URI already direct.
+        val addon = externalStreamUri(song.videoId, "addon-key")
+        assertEquals(addon, videoAudioUri(song.videoId, addon, addon, null))
+        // No stash or cache falls back to a settled YouTube address.
+        assertEquals(youtubeFallbackUri(song.videoId), videoAudioUri(song.videoId, null, null, null))
+        // A local file stays as it is.
+        val file = android.net.Uri.parse("file:///music/song.flac")
+        assertEquals(file, settledAudioUri(file))
+    }
+
     /**
      * A song ExoPlayer opens early, to have it ready, doesn't start on its FLAC even with one on
      * record: its lossless file is fetched only once it plays. The song playing now still does.
