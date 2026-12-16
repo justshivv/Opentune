@@ -87,10 +87,12 @@ object Podcasts {
 
     fun exportJson(): JsonElement = json.encodeToJsonElement(PodcastBackup.serializer(), snapshot())
 
-    @Synchronized
-    fun restore(backup: PodcastBackup) {
-        applyBackup(snapshot().mergedWith(backup))
-        save()
+    /** Wait for the file to be replaced before reporting a successful import. */
+    suspend fun restore(backup: PodcastBackup) = withContext(Dispatchers.IO) {
+        synchronized(this@Podcasts) {
+            applyBackup(snapshot().mergedWith(backup))
+        }
+        write(checkNotNull(file))
     }
 
     private fun applyBackup(saved: PodcastBackup) {
@@ -330,13 +332,13 @@ object Podcasts {
     private fun save() {
         val f = file ?: return
         scope.launch {
-            writes.withLock {
-                runCatching {
-                    val tmp = File(f.parentFile, "${f.name}.tmp")
-                    tmp.writeText(json.encodeToString(PodcastBackup.serializer(), snapshot()))
-                    check(tmp.renameTo(f))
-                }.onFailure { Log.w(TAG, "Could not save podcasts") }
-            }
+            runCatching { write(f) }.onFailure { Log.w(TAG, "Could not save podcasts") }
         }
+    }
+
+    private suspend fun write(f: File) = writes.withLock {
+        val tmp = File(f.parentFile, "${f.name}.tmp")
+        tmp.writeText(json.encodeToString(PodcastBackup.serializer(), snapshot()))
+        check(tmp.renameTo(f)) { "Could not save podcasts" }
     }
 }

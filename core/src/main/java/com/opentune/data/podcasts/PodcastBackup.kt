@@ -7,6 +7,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Also the existing on-device format. Feed identifiers can contain private URLs. */
 @Serializable
+@ConsistentCopyVisibility
 data class PodcastBackup internal constructor(
     val shows: List<PodcastShow> = emptyList(),
     val progress: List<Podcasts.Progress> = emptyList(),
