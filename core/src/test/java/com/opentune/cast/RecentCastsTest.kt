@@ -49,29 +49,6 @@ class RecentCastsTest {
         assertEquals(emptyList<RecentCasts.Shown>(), RecentCasts.shown(listOf(musicAssistant), playing = null, saved = listOf(musicAssistant)))
     }
 
-    /** A device an earlier search found isn't found: it may be on another network now, and something else at its address. */
-    @Test fun aDeviceFromAnEarlierSearchIsntFound() {
-        MaServer.forget()
-        Cast.newScan()
-        Cast.add(chromecast)
-        assertEquals(listOf(RecentCasts.Shown(chromecast, found = true)), RecentCasts.shown(Cast.devices.value, playing = null, saved = listOf(chromecast)))
-        Cast.newScan()
-        assertEquals(listOf(RecentCasts.Shown(chromecast, found = false)), RecentCasts.shown(Cast.devices.value, playing = null, saved = listOf(chromecast)))
-    }
-
-    /** Moving to another network forgets what was found on the one before; the same network doesn't. */
-    @Test fun anotherNetworkForgetsWhatWasFound() {
-        MaServer.forget()
-        Cast.newScan()
-        Cast.onNetwork(100L)
-        Cast.add(chromecast)
-        Cast.onNetwork(100L)
-        assertEquals(listOf(chromecast), Cast.devices.value)
-        Cast.onNetwork(200L)
-        assertEquals(emptyList<CastTarget>(), Cast.devices.value)
-        assertEquals(listOf(RecentCasts.Shown(chromecast, found = false)), RecentCasts.shown(Cast.devices.value, playing = null, saved = listOf(chromecast)))
-    }
-
     @Test fun leavesOutWhatItCantRead() {
         val text = """[
             {"id":"x","name":"Future thing","kind":"AIRPLAY","host":"h","port":0},

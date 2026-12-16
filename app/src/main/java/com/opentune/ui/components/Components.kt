@@ -167,6 +167,25 @@ fun ExplicitBadge(modifier: Modifier = Modifier, color: Color = MaterialTheme.co
     }
 }
 
+/**
+ * The machine-made mark: a small "AI" pill in front of a subtitle, in the
+ * explicit badge's own dress. Read out as "Machine-made".
+ */
+@Composable
+fun AiBadge(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Box(
+        modifier
+            .height(15.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(color.copy(alpha = 0.22f))
+            .padding(horizontal = 4.dp)
+            .semantics { contentDescription = "Machine-made" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("AI", color = color, fontSize = 10.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold, style = LocalTextStyle.current.copy(platformStyle = PlatformTextStyle(includeFontPadding = false)))
+    }
+}
+
 /** A one-line subtitle with the explicit mark in front when [explicit]. */
 @Composable
 fun SubtitleLine(
@@ -176,13 +195,18 @@ fun SubtitleLine(
     style: TextStyle = MaterialTheme.typography.bodyMedium,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     textAlign: TextAlign? = null,
+    machineMade: Boolean = false,
 ) {
-    if (!explicit) {
+    if (!explicit && !machineMade) {
         Text(text, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis, style = style, color = color, textAlign = textAlign)
         return
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (textAlign == TextAlign.Center) Arrangement.Center else Arrangement.Start) {
-        ExplicitBadge(color = color)
+        if (explicit) ExplicitBadge(color = color)
+        if (machineMade) {
+            if (explicit) Spacer(Modifier.width(6.dp))
+            AiBadge(color = color)
+        }
         if (text.isNotBlank()) {
             Spacer(Modifier.width(6.dp))
             Text(text, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = style, color = color)
@@ -447,6 +471,18 @@ fun SongListItem(
 /** The row as it shows lifted out over its long-press menu. */
 @Composable
 internal fun SongPreview(song: Song) {
+    val playback by AppSettings.playback.collectAsState()
+    val markedByYouTube by com.opentune.data.library.AiShieldStore.marked.collectAsState()
+    val hiddenChannels by com.opentune.data.library.AiShieldStore.hidden.collectAsState()
+    val allowed by com.opentune.data.library.AiShieldStore.allowed.collectAsState()
+    val machineMade = playback.aiShield == "MARK" && com.opentune.data.library.AiShield.judge(
+        song.title,
+        song.artist,
+        markedByYouTube = song.videoId in markedByYouTube,
+        hiddenChannels = hiddenChannels,
+        allowed = allowed,
+        videoId = song.videoId,
+    ) != com.opentune.data.library.AiVerdict.CLEAN
     Row(
         Modifier.fillMaxSize().padding(start = 14.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -455,7 +491,7 @@ internal fun SongPreview(song: Song) {
         Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(52.dp))
         Column(Modifier.weight(1f)) {
             Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-            SubtitleLine(listOfNotNull(song.artist.takeIf { it.isNotBlank() }, song.durationText).joinToString(" • "), explicit = song.isExplicit == true)
+            SubtitleLine(listOfNotNull(song.artist.takeIf { it.isNotBlank() }, song.durationText).joinToString(" • "), explicit = song.isExplicit == true, machineMade = machineMade)
         }
         Icon(ImageVector.vectorResource(AppIcons.MoreVert), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }

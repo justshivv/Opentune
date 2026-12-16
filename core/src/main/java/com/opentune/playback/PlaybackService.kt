@@ -158,7 +158,8 @@ class PlaybackService : MediaLibraryService() {
 
     /** Shortly after the player settles (a skip fires several events at once), the card is brought up to date. */
     private fun tellDiscord(p: Player) {
-        if (com.opentune.data.discord.DiscordRpc.account.value == null) return
+        // Always recorded, account or not: the card design page's live
+        // example reads the same state, paused from the first moment.
         discordJob?.cancel()
         discordJob = scope.launch {
             delay(DISCORD_SETTLE_MS)
@@ -245,7 +246,7 @@ class PlaybackService : MediaLibraryService() {
         val uri = if (on) {
             videoAudioStash = id to (item.localConfiguration?.uri ?: trackUri(id))
             videoModeSongId = id
-            videoStreamUri(id, height = videoHeightFor(id))
+            videoStreamUri(id, height = 360)
         } else {
             if (videoModeSongId == id) videoModeSongId = null
             audioUriFor(id).also { if (videoAudioStash?.first == id) videoAudioStash = null }
@@ -260,6 +261,25 @@ class PlaybackService : MediaLibraryService() {
         player.replaceMediaItem(index, item.buildUpon().setUri(uri).setMimeType(null).build())
         if (position > 0) player.seekTo(index, position)
         if (playing) player.play()
+        if (on) stepUpVideo(id)
+    }
+
+    /** After the light start plays, climb to the listener's chosen size. */
+    private fun stepUpVideo(id: String) {
+        scope.launch {
+            delay(8_000)
+            val player = mediaSession?.player as? ExoPlayer ?: return@launch
+            val item = player.currentMediaItem ?: return@launch
+            if (item.mediaId != id || videoModeSongId != id) return@launch
+            val chosen = videoHeightFor(id)
+            if (chosen == 360) return@launch
+            val index = player.currentMediaItemIndex
+            val position = player.currentPosition
+            val playing = player.isPlaying
+            player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(id, height = chosen)).build())
+            if (position > 0) player.seekTo(index, position)
+            if (playing) player.play()
+        }
     }
 
     /**
@@ -269,9 +289,9 @@ class PlaybackService : MediaLibraryService() {
      */
     private fun audioUriFor(id: String): Uri {
         val stashed = videoAudioStash?.takeIf { it.first == id }?.second
-        if (stashed != null && externalStreamKeyOf(selectedUri(stashed)) != null) return stashed
-        ExternalStreams.cached(id)?.let { return externalStreamUri(id, it.key) }
-        return stashed ?: trackUri(id)
+        val token = stashed?.let(::startupToken)
+        val selected = if (token != null) startupSelections[token]?.selected else stashed
+        return videoAudioUri(id, stashed, selected, ExternalStreams.cached(id))
     }
 
     /**
@@ -282,6 +302,26 @@ class PlaybackService : MediaLibraryService() {
      * the switch's own swap, and the swap is marked so the transition it
      * causes is not mistaken for a new listen or a new start.
      */
+    /**
+     * Resolves the playing song's picture ahead of time, quietly, so switching
+     * to video finds its address ready instead of asking then. Audio only:
+     * nothing is downloaded and nothing about playback changes.
+     */
+    private fun warmVideoPicture(id: String) {
+        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id)) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                StreamResolver.resolveVideo(id, 360)
+                // And the picture's opening into the cache, so the switch
+                // starts from the phone instead of the network.
+                val factory = preloadCache ?: return@runCatching
+                val spec = androidx.media3.datasource.DataSpec.Builder()
+                    .setUri(videoOnlyUri(id, height = 360)).setPosition(0).build()
+                androidx.media3.datasource.cache.CacheWriter(factory.createDataSource(), spec, null, null).cache()
+            }
+        }
+    }
+
     private fun healVideoMode() {
         val id = videoModeSongId ?: return
         val player = mediaSession?.player as? ExoPlayer ?: return
@@ -534,6 +574,10 @@ class PlaybackService : MediaLibraryService() {
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .setSpatializationBehavior(
+                        if (AppSettings.playback.value.systemSpatialAudio) C.SPATIALIZATION_BEHAVIOR_AUTO
+                        else C.SPATIALIZATION_BEHAVIOR_NEVER
+                    )
                     .build(),
                 /* handleAudioFocus= */ true,
             )
@@ -632,11 +676,12 @@ class PlaybackService : MediaLibraryService() {
             override fun onEvents(p: Player, events: Player.Events) {
                 if (events.containsAny(
                         Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
-                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED,
+                        Player.EVENT_PLAYBACK_PARAMETERS_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_TIMELINE_CHANGED,
                     )
                 ) tellDiscord(p)
             }
         })
+        tellDiscord(player)
         // While a song plays, the card is re-anchored on a slow beat: Discord
         // runs its bar from the last timestamps it was given, and over a long
         // song those would otherwise drift from the player's own place.
@@ -876,7 +921,7 @@ class PlaybackService : MediaLibraryService() {
             var before: com.opentune.playback.nativeout.UsbDirect.Status? = null
             com.opentune.playback.nativeout.UsbDirect.status.collect { now ->
                 val waited = before is com.opentune.playback.nativeout.UsbDirect.Status.NeedsPermission ||
-                    before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac
+                        before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac
                 before = now
                 if (waited && now is com.opentune.playback.nativeout.UsbDirect.Status.Ready &&
                     com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) {
@@ -1764,6 +1809,10 @@ class PlaybackService : MediaLibraryService() {
                 warmJob?.cancel()
                 scheduleUpgrade()
                 prefetchAhead()
+                mediaItem?.mediaId?.let { warmVideoPicture(it) }
+                (mediaSession?.player as? ExoPlayer)?.let { p ->
+                    p.upcomingPlayOrder().getOrNull(1)?.let { warmVideoPicture(p.getMediaItemAt(it).mediaId) }
+                }
             }
             // After this callback, not inside it: the queue changes under it otherwise.
             if (!swap) scope.launch(Dispatchers.Main) { dropPlayedHandQueued() }
@@ -2045,7 +2094,7 @@ class PlaybackService : MediaLibraryService() {
             delay(STEER_AFTER_MS)
             val ids = tail.map { it.videoId }
             fun unchanged() = player.mediaItemCount == from + ids.size && player.currentMediaItemIndex + 2 == from &&
-                (from until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId } == ids
+                    (from until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId } == ids
             val session = com.opentune.data.reco.ListeningSession.snapshot()
             val ahead = tail.filter { it.queueTier == QueueTier.AUTOPLAY && !it.smartShuffle }
             val now = SystemClock.elapsedRealtime()
@@ -2068,8 +2117,9 @@ class PlaybackService : MediaLibraryService() {
                 return@launch
             }
             if (!skipped) return@launch
+            val target = styleTarget(player)
             val order = withContext(Dispatchers.Default) {
-                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), styleTarget(player))
+                QueueEngine.steer(tail, com.opentune.data.reco.TasteModel.Taste.now(records, liked), head.takeLast(QueueEngine.ARTIST_GAP), target)
             } ?: return@launch
             if (!unchanged()) return@launch
             // Moved into place one at a time, so each song keeps its item (and what's loaded of it).
@@ -2187,9 +2237,12 @@ class PlaybackService : MediaLibraryService() {
         val pb = AppSettings.playback.value
         if (!pb.loudnessNormalization || BitPerfectUsb.active) return null
         val lossless = item.localConfiguration?.uri?.let(::selectedUri)?.let(::externalStreamKeyOf) != null
-        if (lossless) return null
         val id = item.mediaId
-        val db = StreamResolver.loudnessDbFor(id) ?: Downloads.loudnessFor(id) ?: return null
+        // YouTube's gain belongs to its own master; a lossless file uses
+        // the gain measured on the download itself, when there is one.
+        val db = if (lossless) Downloads.loudnessFor(id)
+        else StreamResolver.loudnessDbFor(id) ?: Downloads.loudnessFor(id)
+        db ?: return null
         val speakerHold = !pb.normalizeOnSpeaker && onPhoneSpeaker()
         return (loudnessGainDb(db, pb.volumeLevel, speakerHold) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
     }
@@ -2203,8 +2256,12 @@ class PlaybackService : MediaLibraryService() {
         val rawUri = player.currentMediaItem?.localConfiguration?.uri
         val pendingSelection = rawUri?.let(::startupToken)?.let { startupSelections[it]?.selected == null } == true
         val lossless = rawUri?.let(::selectedUri)?.let(::externalStreamKeyOf) != null
-        // YouTube's gain belongs to its own master, not the external FLAC.
-        val db = if (lossless) null else id?.let { StreamResolver.loudnessDbFor(it) ?: Downloads.loudnessFor(it) }
+        // YouTube's gain belongs to its own master, not the external FLAC;
+        // the measured download gain is the FLAC's own.
+        val db = id?.let {
+            if (lossless) Downloads.loudnessFor(it)
+            else StreamResolver.loudnessDbFor(it) ?: Downloads.loudnessFor(it)
+        }
         // A track playing from the cache never resolved, so its figure may not
         // be known yet. Look it up once, a moment in, then apply it.
         loudnessRetry?.cancel()
@@ -4035,8 +4092,8 @@ class PlaybackService : MediaLibraryService() {
         // Once prepared, the item reads as its picture side (the merged source's lead).
         if (!isVideoUri(uri) && !isVideoOnlyUri(uri)) return
         if (videoStepOf(uri) >= MAX_VIDEO_STEPS) return
-        // A size the listener chose is kept, stalls and all, as YouTube keeps it; Auto is what steps.
-        if (videoHeightOf(uri) > 0) return
+        // Even a chosen size steps down when it cannot play: a picture that
+        // moves beats a chosen one frozen, and it climbs back after.
         // Only mid-song: the start and a seek buffer by design.
         if (player.currentPosition < STALL_MIN_POSITION_MS) return
         val at = player.currentPosition
@@ -4054,6 +4111,7 @@ class PlaybackService : MediaLibraryService() {
             player.seekTo(index, at)
             player.prepare()
             PlaybackRequests.report("The video kept stopping, so its quality stepped down to match the connection")
+            stepUpVideo(item.mediaId)
         }
     }
 

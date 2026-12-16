@@ -505,6 +505,9 @@ internal fun VideoCoverPane(
             return@LaunchedEffect
         }
         androidx.compose.runtime.snapshotFlow { latestReady() }.collectLatest { drawn ->
+            // A quality change redraws the picture: keep it in rather than
+            // falling back to the cover stretched in the video's box.
+            if (!drawn && pictureIn.value >= 1f) return@collectLatest
             val to = if (drawn) 1f else 0f
             if (!animate) pictureIn.snapTo(to)
             else pictureIn.animateTo(to, androidx.compose.animation.core.tween(if (drawn) VIDEO_PICTURE_IN_MS else VIDEO_PICTURE_OUT_MS))

@@ -36,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import com.opentune.ui.theme.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -50,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.opentune.cast.Cast
 import com.opentune.cast.CastTarget
 import com.opentune.cast.MaServer
@@ -74,7 +74,10 @@ fun CastSheet(onDismiss: () -> Unit) {
     val recentSaved by com.opentune.cast.RecentCasts.list.collectAsState()
     val server by MaServer.address.collectAsState()
     val signedIn by MaServer.hasToken.collectAsState()
-    LaunchedEffect(Unit) { Cast.scan(context) }
+    LifecycleStartEffect(context) {
+        val discovery = Cast.openDiscovery(context)
+        onStopOrDispose { discovery.close() }
+    }
     FloatingCard(onDismiss = onDismiss, title = "Play on", icon = ImageVector.vectorResource(AppIcons.Cast), expandable = true, fullFraction = 1f) {
         Column(Modifier.verticalScroll(rememberScrollState()).animateContentSize().padding(bottom = 12.dp)) {
             session?.let { s ->

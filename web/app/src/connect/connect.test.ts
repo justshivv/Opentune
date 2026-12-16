@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { toHex } from '@/together/crypto';
-import type { NostrEvent } from '@/together/nostr';
+import { newPrivateKey, toHex } from '@/together/crypto';
+import { signedEvent, type NostrEvent } from '@/together/nostr';
 import type { TransportFactory } from '@/together/session';
 import { ConnectGroup, fromBase64Url, hkdf } from './group';
-import { decode, encode, fit, MAX_QUEUE, MAX_SEALED, type ConnectMsg, type CTrack } from './messages';
-import { ConnectSession, meant, positionAt, type ConnectPlayer, type ConnectView, type Snapshot, type Timings } from './session';
+import { decode, encode, fit, MAX_QUEUE, MAX_SEALED, queueId, type ConnectMsg, type CTrack } from './messages';
+import { ConnectSession, KIND, meant, positionAt, route, type ConnectPlayer, type ConnectView, type Snapshot, type Timings } from './session';
 import vectors from './vectors.json';
 
 describe('group key, as the phone makes it', () => {
@@ -97,7 +97,7 @@ function bus(connectMs = 0, chaos?: { group?: ConnectGroup; rule: Rule }): Trans
   };
 }
 
-const fast: Timings = { presenceMs: 200, goneMs: 700, stateMs: 100, commandMs: 400, transferMs: 400, tickMs: 20 };
+const fast: Timings = { presenceMs: 200, goneMs: 700, stateMs: 100, queueMs: 30_000, commandMs: 400, transferMs: 400, tickMs: 20 };
 const track = (c: string): CTrack => ({ id: c.repeat(11), title: `Song ${c}`, artist: 'Artist' });
 
 function fakePlayer(playable = true, canMove = true) {
@@ -725,5 +725,256 @@ describe('the group kept in the YouTube account', () => {
     expect(pick({ contents: [item('NepTune Connect', 'VLPL456')] })).toBe('VLPL456');
     // The web player still makes it under the name released phone apps look for.
     expect(TITLE).toBe('OpenTune Connect');
+  });
+});
+
+describe('the state, kept light', () => {
+  it('leaves an unchanged queue out for devices that take that, and sends a change whole', async () => {
+    const { devs: [a, b], chaos, stop } = await chaotic({ id: 'a', name: 'Phone' }, { id: 'b', name: 'Chrome' });
+    const sent: Extract<ConnectMsg, { type: 'state' }>[] = [];
+    chaos.rule = (m) => { if (m.type === 'state' && m.from === 'a') sent.push(m); return [0]; };
+    a!.s.queue = [track('y'), track('z')];
+    play(a!, track('x'));
+    await eventually('a state without its queue', () => sent.some((m) => m.kept));
+    expect(sent.find((m) => m.kept)!.queue ?? []).toEqual([]);
+    await wait(300);
+    expect(b!.view!.devices[0]!.state?.queue?.map((t) => t.id)).toEqual([track('y').id, track('z').id]);
+    a!.s.queue = [...a!.s.queue, track('w')];
+    a!.session.localChanged();
+    await eventually('the new queue reaches b', () => b!.view!.devices[0]!.state?.queue?.length === 3);
+    stop();
+  });
+
+  it('gives a device restarted without a goodbye the queue at once', async () => {
+    const { devs: [a, b], chaos, restart, stop } = await chaotic({ id: 'a', name: 'Phone' }, { id: 'b', name: 'Chrome' });
+    a!.s.queue = [track('y'), track('z')];
+    play(a!, track('x'));
+    await eventually('b sees the queue', () => b!.view!.devices[0]?.state?.queue?.length === 2);
+    // b's tab crashes: no goodbye, so a still knows it and sends no state whole.
+    chaos.rule = (m) => (m.type === 'leave' && m.from === 'b' ? [] : [0]);
+    const again = restart(b!);
+    await eventually('the new b shows the queue', () => again.view?.devices[0]?.state?.queue?.map((t) => t.id).join() === [track('y').id, track('z').id].join(), 1_500);
+    again.session.stop();
+    stop();
+  });
+
+  it('says nothing every few seconds while alone', async () => {
+    const group = await ConnectGroup.generate();
+    const sent: ConnectMsg[] = [];
+    const chaos = { group, rule: (m: ConnectMsg) => { if (m.type === 'state') sent.push(m); return [0]; } };
+    const { s, player } = fakePlayer();
+    const session = new ConnectSession(group, 'a', 'Phone', 'web', player, () => {}, () => {}, fast, bus(0, chaos));
+    session.start();
+    await wait(50);
+    s.queue = [track('y')];
+    play({ s, session }, track('x'));
+    await wait(fast.stateMs * 8);
+    expect(sent.length).toBeLessThanOrEqual(1);
+    session.stop();
+  });
+});
+
+describe('where a state goes, as ConnectSession.route', () => {
+  const r = Array.from({ length: 8 }, (_, i) => `wss://r${i + 1}`);
+  it('goes to two relays each device hears on, the ones that suit them all', () => {
+    expect(route(r, [r, r])).toEqual(r.slice(0, 2));
+    expect(route(r, [[r[2]!, r[3]!, r[5]!], [r[0]!, r[2]!, r[3]!]])).toEqual([r[2], r[3]]);
+    expect(route(r, [[r[5]!, r[6]!, r[2]!], [r[6]!, r[5]!, r[2]!]])).toEqual([r[2], r[5]]);
+  });
+  it('gives four devices with no two relays in common two each', () => {
+    expect(route(r, [[r[0]!, r[1]!], [r[2]!, r[3]!], [r[4]!, r[5]!], [r[6]!, r[7]!]])).toEqual(r);
+    const shared = [0, 1, 2, 3].map((i) => [r[7]!, r[i]!]);
+    const picked = route(r, shared)!;
+    expect(picked).toContain(r[7]);
+    for (const h of shared) expect(picked.filter((x) => h.includes(x)).length).toBe(2);
+    expect(picked.length).toBe(5);
+  });
+  it('goes everywhere for a device that can’t be reached or hasn’t said', () => {
+    expect(route(r.slice(0, 4), [r, [r[6]!, r[7]!]])).toBeNull();
+    expect(route(r, [r, null])).toBeNull();
+    expect(route([], [r])).toBeNull();
+    expect(route([r[0]!, r[5]!], [[r[5]!, r[6]!], r])).toEqual([r[0], r[5]]);
+  });
+  it('goes to a few relays only without the queue, and a relay lost is told at once', async () => {
+    const group = await ConnectGroup.generate();
+    const listeners = new Set<(e: NostrEvent) => void>();
+    const relaysOf: Record<string, string[]> = { a: r, b: [r[3]!, r[4]!, r[5]!] };
+    const sent: { from: string; m: ConnectMsg; to: string[] | null }[] = [];
+    const note = (from: string, e: NostrEvent, to: string[] | null) => void group.open(e.content).then((p) => { const m = p ? decode(p) : null; if (m) sent.push({ from, m, to }); });
+    const linked = (id: string): TransportFactory => (_f, onEvent, onConnected) => ({
+      start: () => { listeners.add(onEvent); setTimeout(() => onConnected(1), 0); },
+      publish: (e) => { note(id, e, null); listeners.forEach((l) => setTimeout(() => l(e), 2)); return true; },
+      publishTo: (e, to) => { note(id, e, to); listeners.forEach((l) => setTimeout(() => l(e), 2)); return true; },
+      hearing: () => relaysOf[id]!,
+      reachable: () => relaysOf[id]!,
+      close: () => listeners.delete(onEvent),
+    });
+    const timings = { ...fast, presenceMs: 60_000, goneMs: 180_000, hearsMs: 50 };
+    const pa = fakePlayer(); const pb = fakePlayer();
+    let va: ConnectView | null = null; let vb: ConnectView | null = null;
+    const a = new ConnectSession(group, 'a', 'Phone', 'web', pa.player, (v) => { va = v; }, () => {}, timings, linked('a'));
+    const b = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, (v) => { vb = v; }, () => {}, timings, linked('b'));
+    a.start(); b.start();
+    await eventually('connected', () => (va as ConnectView | null)?.devices.length === 1 && (vb as ConnectView | null)?.devices.length === 1);
+    play({ s: pa.s, session: a }, track('x'));
+    await eventually('routed states', () => sent.filter((s) => s.from === 'a' && s.m.type === 'state' && s.to).length >= 2);
+    const states = sent.filter((s) => s.from === 'a' && s.m.type === 'state');
+    expect(states.filter((s) => s.to).at(-1)!.to).toEqual([r[3], r[4]]);
+    for (const s of states.filter((x) => x.to)) expect(!!(s.m as { kept?: boolean }).kept).toBe(true);
+    // A pause is a change: everywhere, as a paused device says nothing after it.
+    const before = sent.length;
+    pa.s.playing = false;
+    a.localChanged();
+    await eventually('the pause went out', () => sent.slice(before).some((s) => s.from === 'a' && s.m.type === 'state' && !s.m.playing));
+    const pause = sent.slice(before).find((s) => s.from === 'a' && s.m.type === 'state' && !s.m.playing)!;
+    expect(pause.to).toBeNull();
+    pa.s.playing = true;
+    a.localChanged();
+    const presences = () => sent.filter((s) => s.from === 'b' && s.m.type === 'presence').length;
+    await wait(300);
+    const n = presences();
+    relaysOf.b = [r[3]!, r[4]!, r[5]!, r[6]!];
+    await wait(400);
+    expect(presences()).toBe(n);
+    relaysOf.b = [r[3]!, r[6]!];
+    await eventually('b says where it hears now', () => presences() > n);
+    a.stop(); b.stop();
+  });
+  it('takes a new inbox for a new device, so a paused one is heard after a restart without a goodbye', async () => {
+    const group = await ConnectGroup.generate();
+    const listeners = new Map<(e: NostrEvent) => void, string[]>();
+    const quiet = new Set<string>();
+    const tagsOf = (e: NostrEvent) => e.tags.filter((t) => t[0] === 't').map((t) => t[1]!);
+    const linked = (id: string): TransportFactory => (filter, onEvent, onConnected) => ({
+      start: () => { listeners.set(onEvent, (filter['#t'] as string[]) ?? []); setTimeout(() => onConnected(1), 0); },
+      publish: (e: NostrEvent) => {
+        if (!quiet.has(id)) listeners.forEach((tags, l) => { if (tagsOf(e).some((t) => tags.includes(t))) setTimeout(() => l(e), 2); });
+        return true;
+      },
+      close: () => listeners.delete(onEvent),
+    });
+    const pa = fakePlayer(); const pb = fakePlayer();
+    let vb: ConnectView | null = null;
+    const a = new ConnectSession(group, 'a', 'Phone', 'web', pa.player, () => {}, () => {}, fast, linked('a'));
+    const b = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, (v) => { vb = v; }, () => {}, fast, linked('b'));
+    a.start(); b.start();
+    pa.s.queue = [track('y'), track('z')];
+    play({ s: pa.s, session: a }, track('x'));
+    pa.s.playing = false;
+    a.localChanged();
+    await eventually('b sees a', () => (vb as ConnectView | null)?.devices[0]?.state?.queue?.length === 2);
+    // b's tab crashes: no goodbye. a is paused, so it says nothing more on its own.
+    quiet.add('b');
+    b.stop();
+    quiet.delete('b');
+    let v2: ConnectView | null = null;
+    const b2 = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, (v) => { v2 = v; }, () => {}, fast, linked('b'));
+    b2.start();
+    await eventually('the new b is told about a at once', () => {
+      const st = (v2 as ConnectView | null)?.devices[0]?.state;
+      return st?.track?.id === track('x').id && st.queue?.map((t) => t.id).join() === [track('y').id, track('z').id].join();
+    }, 1_000);
+    a.stop(); b2.stop();
+  });
+
+  it('names a queue cut to fit as it went, so it isn’t asked for whole every time', async () => {
+    const group = await ConnectGroup.generate();
+    const sent: ConnectMsg[] = [];
+    const transport = bus(0, { group, rule: (m) => { sent.push(m); return [0]; } });
+    const pa = fakePlayer(); const pb = fakePlayer();
+    let vb: ConnectView | null = null;
+    const a = new ConnectSession(group, 'a', 'Phone', 'web', pa.player, () => {}, () => {}, fast, transport);
+    const b = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, (v) => { vb = v; }, () => {}, fast, transport);
+    a.start(); b.start();
+    // A hundred long-titled songs: more than fits under the relays' limit, so fit() cuts the queue.
+    pa.s.queue = Array.from({ length: MAX_QUEUE }, (_, i) => ({ id: String(i).padStart(11, '0'), title: `Song ${i} ${'x'.repeat(900)}`, artist: 'Artist' }));
+    play({ s: pa.s, session: a }, track('x'));
+    await eventually('b has the queue, cut', () => {
+      const n = (vb as ConnectView | null)?.devices[0]?.state?.queue?.length ?? 0;
+      return n > 0 && n < MAX_QUEUE;
+    });
+    const before = sent.length;
+    await wait(fast.stateMs * 10);
+    const later = sent.slice(before);
+    expect(later.some((m) => m.from === 'a' && m.type === 'state' && m.kept)).toBe(true);
+    expect(later.some((m) => m.from === 'b' && m.type === 'ping' && m.full)).toBe(false);
+    a.stop(); b.stop();
+  });
+
+  it('goes to the others’ inboxes, so it doesn’t come back; under the group’s tag with an old device', async () => {
+    const group = await ConnectGroup.generate();
+    const listeners = new Map<(e: NostrEvent) => void, string[]>();
+    const filed: { from: string; m: ConnectMsg; tags: string[] }[] = [];
+    const heard: { by: string; m: ConnectMsg }[] = [];
+    const tagsOf = (e: NostrEvent) => e.tags.filter((t) => t[0] === 't').map((t) => t[1]!);
+    const linked = (id: string): TransportFactory => (filter, onEvent, onConnected) => {
+      const mine = (e: NostrEvent) => {
+        void group.open(e.content).then((p) => { const m = p ? decode(p) : null; if (m) heard.push({ by: id, m }); });
+        onEvent(e);
+      };
+      const publish = (e: NostrEvent) => {
+        void group.open(e.content).then((p) => { const m = p ? decode(p) : null; if (m) filed.push({ from: id, m, tags: tagsOf(e) }); });
+        listeners.forEach((tags, l) => { if (tagsOf(e).some((t) => tags.includes(t))) setTimeout(() => l(e), 2); });
+        return true;
+      };
+      return {
+        start: () => { listeners.set(mine, (filter['#t'] as string[]) ?? []); setTimeout(() => onConnected(1), 0); },
+        publish,
+        close: () => listeners.delete(mine),
+      };
+    };
+    const pa = fakePlayer(); const pb = fakePlayer(); const pc = fakePlayer();
+    let vb: ConnectView | null = null; let vc: ConnectView | null = null;
+    const a = new ConnectSession(group, 'a', 'Phone', 'web', pa.player, () => {}, () => {}, fast, linked('a'));
+    const b = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, (v) => { vb = v; }, () => {}, fast, linked('b'));
+    const c = new ConnectSession(group, 'c', 'TV', 'web', pc.player, (v) => { vc = v; }, () => {}, fast, linked('c'));
+    a.start(); b.start(); c.start();
+    await eventually('connected', () => (vb as ConnectView | null)?.devices.length === 2 && (vc as ConnectView | null)?.devices.length === 2);
+    play({ s: pa.s, session: a }, track('x'));
+    await eventually('b and c follow a', () => [vb, vc].every((v) => (v as ConnectView | null)?.devices.find((d) => d.id === 'a')?.state?.track?.id === track('x').id));
+    const inboxOf = (id: string) => filed.filter((f) => f.from === id && f.m.type === 'presence').map((f) => (f.m as { inbox?: string }).inbox).at(-1)!;
+    const want = new Set([inboxOf('b'), inboxOf('c')]);
+    expect(want.size).toBe(2);
+    expect([...want].every((t) => /^[0-9a-f]{32}$/.test(t))).toBe(true);
+    await eventually('a state to the inboxes', () => filed.some((f) => f.from === 'a' && f.m.type === 'state' && f.tags.length === 2 && f.tags.every((t) => want.has(t))));
+    expect(filed.filter((f) => f.from === 'a' && f.m.type === 'presence').every((f) => f.tags.join() === group.tag)).toBe(true);
+    // a isn't sent its own states back once the others have said they have inboxes.
+    const n = heard.filter((h) => h.by === 'a' && h.m.from === 'a' && h.m.type === 'state').length;
+    await wait(400);
+    expect(heard.filter((h) => h.by === 'a' && h.m.from === 'a' && h.m.type === 'state').length).toBe(n);
+    // An old device (no inbox) joins: the states go under the group's tag again.
+    const old = await signedEvent(newPrivateKey(), KIND, [['t', group.tag]], await fit({ type: 'presence', from: 'old', seq: 1, at: Date.now(), name: 'Old', form: 'web' }, group));
+    listeners.forEach((_, l) => l(old));
+    const before = filed.length;
+    await eventually('a state under the group’s tag', () => filed.slice(before).some((f) => f.from === 'a' && f.m.type === 'state' && f.tags.join() === group.tag));
+    a.stop(); b.stop(); c.stop();
+  });
+  it('goes out less often on mobile data', async () => {
+    const group = await ConnectGroup.generate();
+    const sent: ConnectMsg[] = [];
+    const chaos = { group, rule: (m: ConnectMsg) => { if (m.type === 'state' && m.from === 'a') sent.push(m); return [0]; } };
+    const transport = bus(0, chaos);
+    const timings = { ...fast, meteredStateMs: 600 };
+    const pa = fakePlayer(); const pb = fakePlayer();
+    let va: ConnectView | null = null;
+    const a = new ConnectSession(group, 'a', 'Phone', 'web', pa.player, (v) => { va = v; }, () => {}, timings, transport, undefined, () => {}, [], 0, () => true);
+    const b = new ConnectSession(group, 'b', 'Chrome', 'web', pb.player, () => {}, () => {}, timings, transport);
+    a.start(); b.start();
+    await eventually('connected', () => (va as ConnectView | null)?.devices.length === 1);
+    sent.length = 0;
+    play({ s: pa.s, session: a }, track('x'));
+    await wait(1_300);
+    expect(sent.length).toBeGreaterThanOrEqual(2);
+    expect(sent.length).toBeLessThanOrEqual(4);
+    a.stop(); b.stop();
+  });
+});
+
+describe('queueId', () => {
+  it('is the same as the app works out', () => {
+    // core/.../ConnectMessagesTest.kt checks the same values.
+    const t = (c: string): CTrack => ({ id: c.repeat(11), title: c.toUpperCase(), artist: 'X' }) as CTrack;
+    expect(queueId([t('a'), t('b')])).toBe('36bbfb2a');
+    expect(queueId([])).toBe('811c9dc5');
   });
 });

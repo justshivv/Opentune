@@ -142,6 +142,9 @@ fun SongMenuSheet(
     val hidden by LibraryStore.hidden.collectAsState()
     val playlists by LibraryStore.playlists.collectAsState()
     val origin by com.opentune.playback.SmartShuffle.origin.collectAsState()
+    val markedByYouTube by com.opentune.data.library.AiShieldStore.marked.collectAsState()
+    val hiddenChannels by com.opentune.data.library.AiShieldStore.hidden.collectAsState()
+    val allowedSongs by com.opentune.data.library.AiShieldStore.allowed.collectAsState()
     // A song smart shuffle mixed into one of the app's own playlists can be kept there.
     val keepIn = origin?.playlistId?.takeIf { song.smartShuffle }
         ?.let { id -> playlists.firstOrNull { it.id == id } }
@@ -306,6 +309,16 @@ fun SongMenuSheet(
                         MenuRow(ImageVector.vectorResource(AppIcons.PersonAdd), com.opentune.i18n.Tr.f("Suggest {0} again", artist)) { LibraryStore.unhideArtist(entry.key); close() }
                     } else {
                         MenuRow(ImageVector.vectorResource(AppIcons.PersonOff), com.opentune.i18n.Tr.f("Don't play {0}", artist)) { close(); actions.dontPlayArtist(song) }
+                    }
+                }
+            }
+            if (com.opentune.data.library.AiShield.judge(song.title, song.artist, markedByYouTube = song.videoId in markedByYouTube, hiddenChannels = hiddenChannels, allowed = allowedSongs, videoId = song.videoId) != com.opentune.data.library.AiVerdict.CLEAN) {
+                MenuRow(ImageVector.vectorResource(AppIcons.Visibility), "This is not machine-made") {
+                    com.opentune.data.library.AiShieldStore.allowSong(song.videoId, listOf(song.title, song.artist).filter { it.isNotBlank() }.joinToString(" \u2022 ")); close()
+                }
+                if (song.artist.isNotBlank()) {
+                    MenuRow(ImageVector.vectorResource(AppIcons.VisibilityOff), com.opentune.i18n.Tr.f("Hide {0} as machine-made", song.artist)) {
+                        com.opentune.data.library.AiShieldStore.hideChannel(song.artist); close()
                     }
                 }
             }
