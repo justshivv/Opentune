@@ -94,7 +94,8 @@ class MusicAssistantPlayer(
 
     internal data class PhoneQueue(val items: List<MediaItem>, val index: Int)
     private var original: PhoneQueue? = null
-    private var transferComplete = false
+    // Null until the speaker accepted the transfer. Wait for a full read after that point.
+    private var revisionAtTransfer: Int? = null
 
     /** Replace just the range sent to the speaker. A joined speaker has no phone range to replace. */
     internal fun queueForPhone(): PhoneQueue? {
@@ -103,7 +104,7 @@ class MusicAssistantPlayer(
         val at = currentMediaItemIndex
         if (at !in 0 until mediaItemCount) return null
         // The first song can start while the rest are still being sent.
-        if (!transferComplete) {
+        if (revisionAtTransfer == null || revisionAtTransfer == ma.itemsRevision) {
             val index = sent.index + at
             return sent.copy(index = index).takeIf { sent.items.getOrNull(index)?.mediaId == currentMediaItem?.mediaId }
         }
@@ -143,7 +144,7 @@ class MusicAssistantPlayer(
     private fun startHandOff(items: List<MediaItem>, index: Int, positionMs: Long) {
         if (items.isEmpty()) return
         val at = index.coerceIn(0, items.lastIndex)
-        transferComplete = false
+        revisionAtTransfer = null
         original = PhoneQueue(items, at)
         local = Local(items, at, positionMs, play = true, sending = true, before = ma.queue.value.itemId)
         pendingSeek = null
@@ -168,8 +169,11 @@ class MusicAssistantPlayer(
                     emit(media)
                 }
             }
-            // The speaker can skip songs. Completion depends on the transfer, not its row count.
-            transferComplete = ma.handOff(ready, positionMs) && ma.reload()
+            if (ma.handOff(ready, positionMs)) {
+                // A failed refresh can recover on the next queue event or deferred edit.
+                revisionAtTransfer = ma.itemsRevision
+                ma.reload()
+            }
         }
         // A speaker that never takes them up says nothing more: the state is gone over again then.
         handler.postDelayed({ settle(); invalidateState() }, HAND_OFF_GIVE_UP_MS + 100)
@@ -288,7 +292,9 @@ class MusicAssistantPlayer(
     private fun mediaItemOf(item: MaItem): MediaItem = synchronized(handed) {
         itemsById.getOrPut(item.id) {
             val uri = item.uri
-            handed.firstOrNull { (sent, _) -> sent.matches(uri) }?.second ?: item.youTubeId?.let { id ->
+            handed.firstOrNull { (sent, song) ->
+                sent.matches(uri) && itemsById.values.none { it === song }
+            }?.second ?: item.youTubeId?.let { id ->
                 Song(
                     videoId = id,
                     title = item.title,
@@ -342,12 +348,23 @@ class MusicAssistantPlayer(
     private suspend fun idOf(row: Row): String? {
         if (row.id != null) return row.id
         ma.reload()
-        return idsOf(listOf(row.item)).lastOrNull()
+        return ma.items.value.singleOrNull { mediaItemOf(it) === row.item }?.id
     }
 
-    /** The speaker's queue items for [songs], as the phone had them when it handed them over. */
-    private fun idsOf(songs: List<MediaItem>): List<String> =
-        ma.items.value.filter { item -> mediaItemOf(item).let { shown -> songs.any { it === shown } } }.map { it.id }
+    // A skipped song shifts the following indices. Match occurrences in the pre-edit list
+    // to the speaker's rows in order. If a duplicate disappeared we cannot tell which one.
+    private fun handedIds(before: Local, indices: IntRange): List<String> {
+        val sent = (before.index until minOf(before.index + HAND_OFF_MAX, before.items.size))
+            .groupBy { before.items[it].mediaId }
+        val received = ma.items.value.groupBy { mediaItemOf(it).mediaId }
+        return indices.mapNotNull { index ->
+            val key = before.items[index].mediaId
+            val positions = sent[key] ?: return@mapNotNull null
+            val rows = received[key] ?: return@mapNotNull null
+            if (positions.size != rows.size) return@mapNotNull null
+            rows.getOrNull(positions.indexOf(index))?.id
+        }
+    }
 
     private fun run(block: suspend () -> Unit): ListenableFuture<*> = scope.future { block() }
 
@@ -473,9 +490,8 @@ class MusicAssistantPlayer(
             if (!l.sending) return Futures.immediateVoidFuture()
             val next = at <= l.index + 1
             return editHandedOver {
-                val anchor = if (next) null else l.items.getOrNull(at)?.let { item ->
-                    val row = ma.items.value.getOrNull(at - l.index)
-                    Row(row?.takeIf { mediaItemOf(it).mediaId == item.mediaId }?.id, item)
+                val anchor = if (next || at == l.items.size) null else {
+                    handedIds(l, at..at).singleOrNull()?.let { Row(it, l.items[at]) }
                 }
                 add(mediaItems, next, anchor)
             }
@@ -488,7 +504,7 @@ class MusicAssistantPlayer(
     /** A change to the songs going over, made here at once and there when they've all arrived. */
     private fun editHandedOver(block: suspend () -> Unit): ListenableFuture<*> = edit {
         handing?.join()
-        if (transferComplete && ma.reload()) block()
+        if (revisionAtTransfer != null && ma.reload()) block()
     }
 
     private suspend fun add(mediaItems: List<MediaItem>, next: Boolean, anchor: Row?) {
@@ -529,7 +545,6 @@ class MusicAssistantPlayer(
 
     override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
         local?.let { l ->
-            val removed = l.items.subList(fromIndex, toIndex).toList()
             val left = l.items.filterIndexed { i, _ -> i !in fromIndex until toIndex }
             local = if (left.isEmpty()) {
                 null
@@ -537,13 +552,13 @@ class MusicAssistantPlayer(
                 l.copy(
                     items = left,
                     index = when {
-                        l.index >= toIndex -> l.index - removed.size
+                        l.index >= toIndex -> l.index - (toIndex - fromIndex)
                         l.index >= fromIndex -> fromIndex.coerceAtMost(left.lastIndex)
                         else -> l.index
                     },
                 )
             }
-            return if (l.sending) editHandedOver { idsOf(removed).forEach { ma.remove(it) } } else Futures.immediateVoidFuture()
+            return if (l.sending) editHandedOver { handedIds(l, fromIndex until toIndex).forEach { ma.remove(it) } } else Futures.immediateVoidFuture()
         }
         val rows = (fromIndex until toIndex).mapNotNull(::rowAt)
         return edit(removal = rows.all { it.id != null }) { rows.mapNotNull { idOf(it) }.forEach { ma.remove(it) } }
@@ -558,7 +573,7 @@ class MusicAssistantPlayer(
             items.addAll(newIndex.coerceIn(0, items.size), moved)
             val current = l.items[l.index]
             local = l.copy(items = items, index = items.indexOfFirst { it === current }.coerceAtLeast(0))
-            return if (l.sending) editHandedOver { moveAll(idsOf(moved), shift) } else Futures.immediateVoidFuture()
+            return if (l.sending) editHandedOver { moveAll(handedIds(l, fromIndex until toIndex), shift) } else Futures.immediateVoidFuture()
         }
         val rows = (fromIndex until toIndex).mapNotNull(::rowAt)
         return edit { moveAll(rows.mapNotNull { idOf(it) }, shift) }

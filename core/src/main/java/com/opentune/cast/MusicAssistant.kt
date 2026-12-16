@@ -541,6 +541,9 @@ class MusicAssistant(
     private var itemsJob: Job? = null
     /** How long the queue was when its songs were last read; they're read again when that changes. */
     @Volatile private var itemsCount = -1
+    // A fresh read can return identical rows, in which case StateFlow emits nothing.
+    private val itemReads = AtomicInteger()
+    internal val itemsRevision: Int get() = itemReads.get()
     /** One hand-off at a time: a second waits for the first to stop. */
     private val handing = Mutex()
     @Volatile private var closed = false
@@ -586,6 +589,7 @@ class MusicAssistant(
         val rows = readItems(from, ITEMS_MAX) ?: return false
         itemsCount = q.count
         _items.value = rows
+        itemReads.incrementAndGet()
         updateStatus()
         return true
     }

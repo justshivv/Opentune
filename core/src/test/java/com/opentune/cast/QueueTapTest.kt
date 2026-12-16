@@ -78,6 +78,8 @@ class QueueTapTest {
         /** How long before a command is carried out. */
         @Volatile var slow: (command: String) -> Long = { 0L }
         @Volatile var dropLast = false
+        @Volatile var dropFirst = false
+        @Volatile var failFirstFullRead = false
         @Volatile var competingAppend = false
         private val removing = AtomicInteger()
         /** The most removals it had at once. */
@@ -126,6 +128,10 @@ class QueueTapTest {
                 "player_queues/all" -> return JSONArray().put(queueJson())
                 "players/all" -> return JSONArray().put(JSONObject().put("player_id", "media_player.kitchen").put("name", "Kitchen").put("available", true).put("volume_level", 40))
                 "player_queues/items" -> return JSONArray().apply {
+                    if (failFirstFullRead && items.size > 1) {
+                        failFirstFullRead = false
+                        throw java.io.IOException("First queue refresh failed")
+                    }
                     items.toList().drop(args.optInt("offset")).take(args.optInt("limit", 500)).forEach {
                         put(JSONObject().put("queue_item_id", it.id).put("name", it.uri).put("duration", 200).put("media_item", JSONObject().put("uri", it.uri)))
                     }
@@ -142,7 +148,14 @@ class QueueTapTest {
                     synchronized(items) {
                         if (option == "replace") items.clear()
                         if (option == "next") items.addAll(items.indexOf(current) + 1, added)
-                        else items += if (dropLast && option == "add") added.dropLast(1) else added
+                        else items += when {
+                            dropLast && option == "add" -> added.dropLast(1)
+                            dropFirst && option == "add" -> {
+                                dropFirst = false
+                                added.drop(1)
+                            }
+                            else -> added
+                        }
                     }
                     tell("queue_items_updated")
                     if (option == "replace") start(added.first())
@@ -307,6 +320,19 @@ class QueueTapTest {
         }
     }
 
+    @Test fun deferredEditSurvivesAFailedFirstRefresh() = casting(
+        "a" to CONTEXT, "b" to CONTEXT, "c" to CONTEXT, arrived = false,
+    ) {
+        ma.failFirstFullRead = true
+        player.addMediaItem(2, song("x", USER))
+        val expected = listOf("a", "b", "x", "c")
+        waitUntil { ma.songs() == expected && shown() == expected }
+        assertTrue(!ma.failFirstFullRead)
+        assertEquals(expected, ma.songs())
+        val phone = takeBack()
+        assertEquals(expected, (0 until phone.mediaItemCount).map { phone.getMediaItemAt(it).mediaId.substringBefore('0') })
+    }
+
     @Test fun takeBackEditsEvenIfTheSpeakerDroppedASong() = casting(
         "a" to CONTEXT, "b" to CONTEXT, "c" to CONTEXT, "d" to CONTEXT, arrived = false,
     ) {
@@ -330,6 +356,38 @@ class QueueTapTest {
         assertEquals(anchor, ma.items[255])
         assertEquals(listOf("x", "y"), ma.songs().slice(253..254))
         assertEquals(2, ma.sent("player_queues/move_item"))
+    }
+
+    @Test fun insertBeforeFirstDuplicateAfterASkippedSong() = casting(
+        "a" to CONTEXT, "b" to CONTEXT, "c" to USER, "c" to AUTOPLAY, "d" to CONTEXT, arrived = false,
+    ) {
+        ma.dropFirst = true
+        player.addMediaItem(2, song("x", USER))
+        val expected = listOf("a", "x", "c", "c", "d")
+        waitUntil { ma.songs() == expected && shown() == expected }
+        assertEquals(expected, ma.songs())
+        assertEquals(USER, tierShown(2))
+        assertEquals(AUTOPLAY, tierShown(3))
+    }
+
+    @Test fun removeOnlyTheSecondDuplicateDuringHandoff() = casting(
+        "a" to CONTEXT, "b" to USER, "b" to AUTOPLAY, "c" to CONTEXT, arrived = false,
+    ) {
+        player.removeMediaItem(2)
+        waitUntil { ma.songs() == listOf("a", "b", "c") }
+        assertEquals(listOf("q0", "q1", "q3"), ma.items.map { it.id })
+    }
+
+    @Test fun missingDuplicateMakesTheAnchorAmbiguous() = casting(
+        "a" to CONTEXT, "b" to USER, "b" to CONTEXT, "b" to AUTOPLAY, "c" to CONTEXT, arrived = false,
+    ) {
+        ma.dropFirst = true
+        // Index 2 still holds a b, but it is the third copy rather than the intended second.
+        player.addMediaItem(2, song("x", USER))
+        val expected = listOf("a", "b", "b", "c", "x")
+        waitUntil { ma.songs() == expected && shown() == expected }
+        assertEquals(expected, ma.songs())
+        assertEquals(0, ma.sent("player_queues/move_item"))
     }
 
     @Test fun insertDuringHandoff() = casting("a" to CONTEXT, "b" to CONTEXT, "c" to CONTEXT, arrived = false) {
