@@ -179,6 +179,8 @@ const arrivalToast = (a: AddonArrival) => toast(a.from ? `New audio add-on from 
  * different lists wait for the person's pick.
  */
 /** How far ahead of this device's clock a list's time is believed. */
+/** The person's own add-ons in [list], by address (sorted): what tells two lists apart for declined. */
+const ownOf = (list: SyncedAddon[]): string => list.flatMap((s) => (s.url ? [s.url] : [])).sort().join('\n');
 const AHEAD_MS = 10 * 60_000;
 
 export class AddonsSync {
@@ -193,6 +195,10 @@ export class AddonsSync {
   private asked: AddonSyncQuestion | null = null;
   /** The group's list the question is about. */
   private askedAbout: AddonsBox | null = null;
+  /** Fresh lists from other devices already merged here or asked about (by and time): not again. */
+  private readonly handledFresh = new Set<string>();
+  /** Lists the person kept this browser's own over (their add-ons' addresses, sorted): not asked about again. */
+  private readonly declined = new Set<string>();
   /** One step at a time: boxes open asynchronously. */
   private queue: Promise<void> = Promise.resolve();
   private readonly list: SyncedAddonList;
@@ -255,16 +261,19 @@ export class AddonsSync {
       if (!box || !asked) return;
       if (choice === 'both' && !asked.canCombine) return;
       this.settle();
+      const over = this.answering(box);
       if (choice === 'theirs') {
         this.take(box);
-        // Not what the relays keep now (this browser's own, said before the group's turned up): said as the newest.
-        if (this.latest !== box) {
+        // Not what the relays keep now (this browser's own, said before the group's turned up), or a fresh
+        // list (its device is told it was seen): said as the newest.
+        if (this.latest !== box || over) {
           this.store.at = this.after(box);
-          await this.say();
+          await this.say(over);
         }
       } else if (choice === 'mine') {
+        this.declined.add(ownOf(clean(box.sources)));
         this.store.at = this.after(box);
-        await this.say();
+        await this.say(over);
       } else await this.combine(box);
     });
   }
@@ -310,17 +319,23 @@ export class AddonsSync {
     if (!this.latest || box.at > this.latest.at || (box.at === this.latest.at && box.by > this.latest.by)) this.latest = box;
     if (!this.ready) return;
     if (!this.store.settled) await this.firstTime(this.latest);
-    else if (this.cameLate(box)) await this.reopen(box);
+    // Not the newest perhaps (an older list, or one as old as this browser's own), but one to merge.
+    else if (this.toMerge(box) && !box.over?.startsWith(`${this.myId}@`)) await this.reopen(box);
     else await this.reconcile(false);
   }
 
   /**
-   * Whether [box] is the group's list, made before this browser settled without it: the person picks.
-   * Measured against when it settled, not its list's time, which is that of its last change: the group's
-   * may be newer and would drop this browser's own unasked.
+   * Whether [box], another device's list, is to be merged here (or asked about) rather than taken or outdone:
+   * this browser's list was never merged with another's (store.alone), so any other one may lack what it has;
+   * or [box] is such a list itself (fresh), not merged here yet.
    */
-  private cameLate(box: AddonsBox): boolean {
-    return box.by !== this.myId && this.store.alone && box.at < (this.store.aloneAt > 0 ? this.store.aloneAt : this.store.at);
+  private toMerge(box: AddonsBox): boolean {
+    return box.by !== this.myId && (this.store.alone || (box.fresh === true && !this.handledFresh.has(`${box.by}@${box.at}`)));
+  }
+
+  /** [box]'s key when it's another device's fresh list: the answer names it (over). */
+  private answering(box: AddonsBox): string | undefined {
+    return box.fresh && box.by !== this.myId ? `${box.by}@${box.at}` : undefined;
   }
 
   /** Back to the first-time choice over [box]: this browser's list and it are combined, or the person asked. */
@@ -334,9 +349,8 @@ export class AddonsSync {
   private async becameReady(): Promise<void> {
     const box = this.latest;
     if (this.store.settled) {
-      // The group's list, older than when this browser settled without it, kept on a relay this visit
-      // reaches: asked about, as when it comes late in the same visit.
-      if (box && this.cameLate(box)) return this.reopen(box);
+      // Another device's list where this browser's was never merged with any (or a fresh one): merged or asked
+      // about there (toMerge), as when it comes late in the same visit.
       return this.reconcile(true);
     }
     if (box) return this.firstTime(box);
@@ -357,16 +371,29 @@ export class AddonsSync {
   private async reconcile(again: boolean): Promise<void> {
     this.noteEdits();
     const box = this.latest;
+    console.log('REC', this.myId, JSON.stringify({ alone: this.store.alone, at: this.store.at, box: box && { by: box.by, at: box.at, fresh: box.fresh, over: box.over } }));
+    // Another device merged this browser's fresh list, or the person picked over it there: it was seen, so this
+    // browser's list is no longer fresh. As it is now: what comes back is an edit like any. An earlier version
+    // (changed here meanwhile): the changes made here since go on top of what came back, and nothing that came
+    // is dropped.
+    if (box && this.store.alone && box.by !== this.myId && box.over?.startsWith(`${this.myId}@`)) {
+      if (box.over === `${this.myId}@${this.store.at}`) this.store.alone = false;
+      else {
+        this.settle();
+        this.adopt(merged(this.mine(), clean(box.sources)));
+        this.store.at = this.after(box);
+        return this.say();
+      }
+    }
     if (!box) {
       if (this.store.at > 0) await this.say(); // The relays forgot it.
-    } else if (box.at > this.store.at && box.fresh && box.by !== this.myId) {
-      // A newer list that was never merged with the group's (its device heard none) isn't an edit: taken, it
-      // would drop what this browser has and it lacks. Combined, or the person asked.
+    } else if (this.toMerge(box)) {
+      // A list never merged with another's, here or there, isn't an edit to take or outdo, whatever the times
+      // say: taken, one would drop what the other has and it lacks. Combined, or the person asked.
       await this.reopen(box);
     } else if (box.at > this.store.at) this.take(box);
     else if (box.at < this.store.at) await this.say();
     else if (box.by === this.myId && again) await this.say();
-    if (box && box.by !== this.myId) this.store.alone = false;
   }
 
   /** The listener's change made here since last counted: this browser's list is from then. */
@@ -381,15 +408,29 @@ export class AddonsSync {
   private async firstTime(box: AddonsBox): Promise<void> {
     const mine = this.mine();
     const theirs = clean(box.sources);
+    const over = this.answering(box);
+    if (over) this.handledFresh.add(over);
     if (same(theirs, mine)) {
       this.settle();
       this.store.at = Math.max(box.at, this.latest?.at ?? 0);
+      // A fresh list here already: its device is told, by a list that isn't fresh, so it stops saying it is.
+      if (over) {
+        this.store.at = this.after(box);
+        await this.say(over);
+      }
     } else if (!mine.some((s) => s.url != null) || !theirs.some((s) => s.url != null) ||
-      mine.filter((s) => s.url != null).every((m) => theirs.some((t) => refOf(t) === refOf(m)))) {
-      // Only one side has add-ons of the person's own, or the group's already has all of this browser's:
-      // nothing to choose, both are kept.
+      mine.filter((s) => s.url != null).every((m) => theirs.some((t) => refOf(t) === refOf(m))) ||
+      theirs.filter((s) => s.url != null).every((t) => mine.some((m) => refOf(m) === refOf(t)))) {
+      // Only one side has add-ons of the person's own, or either already has all of the other's: nothing to
+      // choose, both are kept.
       this.settle();
       await this.combine(box);
+    } else if (this.declined.has(ownOf(theirs))) {
+      // A list the person already kept this browser's own over (the same one again, or a forged one sent
+      // again): kept so, unasked.
+      this.settle();
+      this.store.at = this.after(box);
+      await this.say(over);
     } else {
       this.ask({ theirs: theirs.length, mine: mine.length, canCombine: canCombine(theirs, mine) }, box);
     }
@@ -411,11 +452,13 @@ export class AddonsSync {
   private async combine(box: AddonsBox): Promise<void> {
     const theirs = clean(box.sources);
     this.adopt(merged(theirs, this.mine()));
-    if (same(this.mine(), theirs) && this.latest === box) this.store.at = box.at;
+    // A fresh list is always answered (with one that isn't), so its device stops saying it is.
+    const over = this.answering(box);
+    if (same(this.mine(), theirs) && this.latest === box && !over) this.store.at = box.at;
     else {
       // More than the group's list, or not what the relays keep now: said as the newest.
       this.store.at = this.after(box);
-      await this.say();
+      await this.say(over);
     }
   }
 
@@ -445,14 +488,15 @@ export class AddonsSync {
     return withKept(here, this.store.kept);
   }
 
-  private async say(): Promise<void> {
+  private async say(over?: string): Promise<void> {
     const pool = this.pool;
     if (!pool) return;
     const sources = this.mine();
-    // The list this browser settled alone with, unchanged since and never merged with the group's (none
-    // heard yet): the others combine it, not take it. A change made since is an edit like any.
-    const fresh = this.store.alone && this.store.aloneAt > 0 && this.store.at <= this.store.aloneAt;
-    const box: AddonsBox = { v: 1, at: this.store.at, by: this.myId, sources, ...(fresh ? { fresh: true as const } : {}) };
+    // A list never merged with another device's (none heard yet), changed here since or not: the others combine
+    // it, not take it, and answer with theirs. Once one is merged here, it's an edit like any.
+    const fresh = this.store.alone;
+    const box: AddonsBox = { v: 1, at: this.store.at, by: this.myId, sources, ...(fresh ? { fresh: true as const } : {}), ...(over ? { over } : {}) };
+    console.log('SAY', this.myId, JSON.stringify({ at: box.at, fresh, over, n: sources.length }));
     const created = Math.max(Math.floor(this.clock() / 1000), this.latestCreated + 1);
     // Not sent (no relay open): said once they're back and through what they keep.
     if (!pool.publish(await this.mail.event(box, created))) return;

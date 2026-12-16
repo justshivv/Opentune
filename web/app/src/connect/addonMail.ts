@@ -48,6 +48,11 @@ export interface AddonsBox {
    * combine it with theirs or ask, as on the first share, instead of taking it as an edit.
    */
   fresh?: true;
+  /**
+   * The fresh list ("by@at") this one answers, merged with it or picked over it there: its device takes it as
+   * an edit (that list was seen), and stops saying its own is fresh. Older versions don't say it.
+   */
+  over?: string;
 }
 
 /** What the same add-on is on every device: "admin:<id>" or "url:<base>". */
@@ -104,7 +109,7 @@ function boxOf(value: unknown): AddonsBox | null {
     if (typeof e.from === 'string') out.from = e.from;
     return [out];
   });
-  return { v: 1, at: v.at, by: v.by, sources, ...(v.fresh === true ? { fresh: true as const } : {}) };
+  return { v: 1, at: v.at, by: v.by, sources, ...(v.fresh === true ? { fresh: true as const } : {}), ...(typeof v.over === 'string' ? { over: v.over } : {}) };
 }
 
 const ADMIN_ID = /^[A-Za-z0-9_-]{1,64}$/;

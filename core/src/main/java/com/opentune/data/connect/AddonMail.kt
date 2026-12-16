@@ -45,10 +45,12 @@ data class KeptAddon(val after: String? = null, val addon: SyncedAddon)
  * [at] is when (the saving device's clock, ms), [by] that device's Connect id. [fresh]: said by a
  * device that never had the group's list (it heard none), so it was never merged with it: the
  * others don't take it as an edit, they combine it with theirs or ask, as a device does the
- * first time it shares.
+ * first time it shares. [over]: the fresh list ("by@at") this one answers, merged with it or picked over
+ * it there: its device takes it as an edit (that list was seen), and stops saying its own is fresh.
+ * Older versions don't say it, and ignore it.
  */
 @Serializable
-data class AddonsBox(val v: Int = 1, val at: Long, val by: String, val sources: List<SyncedAddon>, val fresh: Boolean = false)
+data class AddonsBox(val v: Int = 1, val at: Long, val by: String, val sources: List<SyncedAddon>, val fresh: Boolean = false, val over: String? = null)
 
 /**
  * The add-on list kept on the relays for every device in the group: one stored event (kind

@@ -115,6 +115,10 @@ internal class AddonsSync(
     private var latestCreated = 0L
     /** The group's list [question] is about. */
     private var askedAbout: AddonsBox? = null
+    /** Fresh lists from other devices already merged here or asked about (by and time): not again. */
+    private val handledFresh = HashSet<String>()
+    /** Lists the person kept this device's own over (their add-ons, by address): not asked about again. */
+    private val declined = HashSet<Set<String>>()
 
     @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
     fun start() {
@@ -175,13 +179,15 @@ internal class AddonsSync(
                 val asked = _question.value ?: return@withLock
                 if (choice == AddonSyncChoice.BOTH && !asked.canCombine) return@withLock
                 settle()
+                val over = answering(box)
                 when (choice) {
                     AddonSyncChoice.THEIRS -> {
                         take(box)
-                        // Not what the relays keep now (this device's own, said before the group's turned up): said as the newest.
-                        if (latest != box) { store.at = after(box); say() }
+                        // Not what the relays keep now (this device's own, said before the group's turned up), or a
+                        // fresh list (its device is told it was seen): said as the newest.
+                        if (latest != box || over != null) { store.at = after(box); say(over) }
                     }
-                    AddonSyncChoice.MINE -> { store.at = after(box); say() }
+                    AddonSyncChoice.MINE -> { declined += ownOf(AddonSyncRules.clean(box.sources)); store.at = after(box); say(over) }
                     AddonSyncChoice.BOTH -> combine(box)
                 }
             }
@@ -191,9 +197,8 @@ internal class AddonsSync(
     private suspend fun becameReady() {
         val box = latest
         if (store.settled) {
-            // The group's list, older than when this device settled without it, kept on a relay this run
-            // reaches: asked about, as when it comes late in the same run.
-            if (box != null && cameLate(box)) return reopen(box)
+            // Another device's list where this one's was never merged with any (or a fresh one): merged or
+            // asked about there ([toMerge]), as when it comes late in the same run.
             return reconcile(again = true)
         }
         if (box != null) return firstTime(box)
@@ -213,18 +218,19 @@ internal class AddonsSync(
     private suspend fun consider(box: AddonsBox) {
         when {
             !store.settled -> firstTime(latest ?: box)
-            cameLate(box) -> reopen(box)
+            // Not the newest perhaps (an older list, or one as old as this device's own), but one to merge.
+            toMerge(box) && box.over?.startsWith("$myId@") != true -> reopen(box)
             else -> reconcile()
         }
     }
 
     /**
-     * Whether [box] is the group's list, made before this device settled without it: the person picks.
-     * Measured against when it settled, not its list's time, which is that of its last change: the
-     * group's may be newer and would drop this device's own unasked.
+     * Whether [box], another device's list, is to be merged here (or asked about) rather than taken or
+     * outdone: this device's list was never merged with another's ([AddonSyncStore.alone]), so any other
+     * one may lack what it has; or [box] is such a list itself ([AddonsBox.fresh]), not merged here yet.
      */
-    private fun cameLate(box: AddonsBox): Boolean =
-        box.by != myId && store.alone && box.at < (store.aloneAt.takeIf { it > 0 } ?: store.at)
+    private fun toMerge(box: AddonsBox): Boolean =
+        box.by != myId && (store.alone || (box.fresh && "${box.by}@${box.at}" !in handledFresh))
 
     /** Back to the first-time choice over [box]: this device's list and it are combined, or the person asked. */
     private suspend fun reopen(box: AddonsBox) {
@@ -238,16 +244,28 @@ internal class AddonsSync(
     private suspend fun reconcile(again: Boolean = false) {
         noteEdits()
         val box = latest
+        // Another device merged this one's fresh list, or the person picked over it there: it was seen, so this
+        // device's list is no longer fresh. As it is now: what comes back is an edit like any. An earlier version
+        // (changed here meanwhile): the changes made here since go on top of what came back, and nothing that
+        // came is dropped.
+        if (box != null && store.alone && box.by != myId && box.over?.startsWith("$myId@") == true) {
+            if (box.over == "$myId@${store.at}") store.alone = false
+            else {
+                settle()
+                adopt(AddonSyncRules.merged(mine(), AddonSyncRules.clean(box.sources)))
+                store.at = after(box)
+                return say()
+            }
+        }
         when {
             box == null -> if (store.at > 0) say() // The relays forgot it.
-            // A newer list that was never merged with the group's (its device heard none) isn't an edit:
-            // taken, it would drop what this device has and it lacks. Combined, or the person asked.
-            box.at > store.at && box.fresh && box.by != myId -> reopen(box)
+            // A list never merged with another's, here or there, isn't an edit to take or outdo, whatever the
+            // times say: taken, one would drop what the other has and it lacks. Combined, or the person asked.
+            toMerge(box) -> reopen(box)
             box.at > store.at -> take(box)
             box.at < store.at -> say()
             box.by == myId && again -> say()
         }
-        if (box != null && box.by != myId) store.alone = false
     }
 
     /** The listener's change made here since last counted: this device's list is from then. */
@@ -262,15 +280,22 @@ internal class AddonsSync(
     private suspend fun firstTime(box: AddonsBox) {
         val mine = mine()
         val theirs = AddonSyncRules.clean(box.sources)
+        if (box.fresh && box.by != myId) handledFresh += "${box.by}@${box.at}"
         when {
             AddonSyncRules.same(theirs, mine) -> {
                 settle()
                 store.at = maxOf(box.at, latest?.at ?: 0L)
+                // A fresh list here already: its device is told, by a list that isn't fresh, so it stops saying it is.
+                answering(box)?.let { store.at = after(box); say(it) }
             }
-            // Only one side has add-ons of the person's own, or the group's already has all of this
-            // device's: nothing to choose, both are kept.
+            // Only one side has add-ons of the person's own, or either already has all of the other's:
+            // nothing to choose, both are kept.
             mine.none { it.url != null } || theirs.none { it.url != null } ||
-                mine.filter { it.url != null }.all { m -> theirs.any { it.ref == m.ref } } -> { settle(); combine(box) }
+                mine.filter { it.url != null }.all { m -> theirs.any { it.ref == m.ref } } ||
+                theirs.filter { it.url != null }.all { t -> mine.any { it.ref == t.ref } } -> { settle(); combine(box) }
+            // A list the person already kept this device's own over (the same one again, or a forged one
+            // sent again): kept so, unasked.
+            ownOf(theirs) in declined -> { settle(); store.at = after(box); say(answering(box)) }
             else -> {
                 askedAbout = box
                 _question.value = AddonSyncQuestion(theirs.size, mine.size, AddonSyncRules.canCombine(theirs, mine))
@@ -297,13 +322,15 @@ internal class AddonsSync(
     private suspend fun combine(box: AddonsBox) {
         val theirs = AddonSyncRules.clean(box.sources)
         adopt(AddonSyncRules.merged(theirs, mine()))
-        if (AddonSyncRules.same(mine(), theirs) && latest == box) {
+        // A fresh list is always answered (with one that isn't), so its device stops saying it is.
+        val over = answering(box)
+        if (AddonSyncRules.same(mine(), theirs) && latest == box && over == null) {
             store.at = box.at
         } else {
             // More than the group's list, or not what the relays keep now (this device's own,
             // said before the group's turned up): said as the newest.
             store.at = after(box)
-            say()
+            say(over)
         }
     }
 
@@ -322,6 +349,9 @@ internal class AddonsSync(
         }
     }
 
+    /** The person's own add-ons in [list], by address: what tells two lists apart for [declined]. */
+    private fun ownOf(list: List<SyncedAddon>): Set<String> = list.mapNotNullTo(HashSet()) { it.url }
+
     /** The list this device says: its own (the ones added here named as from here) and what it kept aside. */
     private fun mine(): List<SyncedAddon> {
         val name = myName().take(60).ifBlank { null }
@@ -329,12 +359,15 @@ internal class AddonsSync(
         return AddonSyncRules.withKept(here, store.kept)
     }
 
-    private fun say() {
+    /** [box]'s key when it's another device's fresh list: the answer names it ([AddonsBox.over]). */
+    private fun answering(box: AddonsBox): String? = if (box.fresh && box.by != myId) "${box.by}@${box.at}" else null
+
+    private fun say(over: String? = null) {
         val sources = mine()
-        // The list this device settled alone with, unchanged since and never merged with the group's
-        // (none heard yet): the others combine it, not take it. A change made since is an edit like any.
-        val fresh = store.alone && store.aloneAt > 0 && store.at <= store.aloneAt
-        val box = AddonsBox(at = store.at, by = myId, sources = sources, fresh = fresh)
+        // A list never merged with another device's (none heard yet), changed here since or not: the others
+        // combine it, not take it, and answer with theirs. Once one is merged here, it's an edit like any.
+        val fresh = store.alone
+        val box = AddonsBox(at = store.at, by = myId, sources = sources, fresh = fresh, over = over)
         val created = maxOf(clock() / 1000, latestCreated + 1)
         // Not sent (no relay open): said once they're back and through what they keep.
         if (!transport.publish(mail.event(box, created))) return

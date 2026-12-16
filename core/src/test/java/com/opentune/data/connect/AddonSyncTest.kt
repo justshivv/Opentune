@@ -215,6 +215,7 @@ class AddonSyncTest {
     }
 
     private fun Relay.list(): List<SyncedAddon>? = kept?.let { AddonMail(secret).open(it)?.sources }
+    private fun Relay.box(): AddonsBox? = kept?.let { AddonMail(secret).open(it) }
 
     /** A list without where its add-ons were added, to compare. */
     private fun List<SyncedAddon>.bare() = map { it.copy(from = null) }
@@ -266,6 +267,8 @@ class AddonSyncTest {
         waitFor { relay.kept != null }
         val tv = Device("tv", relay, listOf())
         waitFor { tv.list.items.value.bare() == listOf(own("x")) }
+        // The TV's answer reached the phone: its list was merged, so a change made there is an edit like any.
+        waitFor { !phone.store.alone }
         // The phone loses its relays and is changed; then the TV is changed, later.
         phone.link.down()
         phone.list.edit(listOf(own("x"), own("phone-only")))
@@ -407,10 +410,73 @@ class AddonSyncTest {
         phone.stop(); tv.stop()
     }
 
+    @Test fun aDeviceThatHasntMergedYetDoesntWipeTheOthersWithItsFirstChange() {
+        // The phone shared {x} long ago and is off now; the relays this PC reaches don't keep the group's list.
+        val phoneStore = Store().apply { settled = true; at = 1 }
+        val relay = Relay()
+        val pc = Device("pc", relay, listOf(own("y")))
+        waitFor { relay.list()?.bare() == listOf(own("y")) }
+        // A change on the PC before it ever heard the group's list: still fresh.
+        pc.list.edit(listOf(own("y"), own("z")))
+        waitFor { relay.list()?.bare() == listOf(own("y"), own("z")) }
+        assertTrue(relay.box()!!.fresh)
+        // The phone comes back: its x isn't dropped unasked.
+        val phone = Device("phone", relay, listOf(own("x")), phoneStore)
+        waitFor { phone.sync.question.value != null }
+        assertEquals(listOf(own("x")), phone.list.items.value.bare())
+        phone.sync.answer(AddonSyncChoice.BOTH)
+        waitFor { pc.list.items.value.bare().toSet() == setOf(own("x"), own("y"), own("z")) }
+        // Merged there, the PC's list is an edit like any from now on.
+        waitFor { !pc.store.alone }
+        pc.list.edit(listOf(own("x"), own("y")))
+        waitFor { phone.list.items.value.bare() == listOf(own("x"), own("y")) }
+        assertFalse(relay.box()!!.fresh)
+        phone.stop(); pc.stop()
+    }
+
+    @Test fun aFreshListAlreadyHereIsAnsweredSoItStopsBeingFresh() {
+        val relay = Relay()
+        val pc = Device("pc", relay, listOf(own("y")))
+        waitFor { relay.box()?.fresh == true }
+        // The same list on the phone: nothing to ask, and the PC hears back from a list that isn't fresh.
+        val phone = Device("phone", relay, listOf(own("y")), Store().apply { settled = true; at = 1 })
+        waitFor { relay.box()?.by == "phone" && relay.box()?.fresh == false }
+        waitFor { !pc.store.alone }
+        assertNull(phone.sync.question.value)
+        pc.list.edit(listOf(own("y"), own("w")))
+        waitFor { phone.list.items.value.bare() == listOf(own("y"), own("w")) }
+        phone.stop(); pc.stop()
+    }
+
+    @Test fun aListThePersonKeptTheirsOverIsntAskedAboutAgain() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x")))
+        waitFor { relay.kept != null && phone.store.settled }
+        val tv = Device("tv", relay, listOf())
+        waitFor { !phone.store.alone }
+        tv.stop()
+        // Someone with the secret says a fresh list, again and again, each time as the newest.
+        val mail = AddonMail(secret)
+        val forged = AddonsBox(at = now + 60_000, by = "zz", sources = listOf(own("evil")), fresh = true)
+        relay.Link().publish(mail.event(forged, now / 1000 + 1))
+        waitFor { phone.sync.question.value != null }
+        phone.sync.answer(AddonSyncChoice.MINE)
+        waitFor { relay.box()?.by == "phone" }
+        relay.Link().publish(mail.event(forged.copy(at = now + 120_000), now / 1000 + 5))
+        runBlocking { delay(400) }
+        assertNull(phone.sync.question.value)
+        assertEquals(listOf(own("x")), phone.list.items.value.bare())
+        phone.stop()
+    }
+
     @Test fun aListFromFarAheadIsTakenAsFromALittleAhead() {
         val relay = Relay()
         val phone = Device("phone", relay, listOf(own("x")))
         waitFor { relay.kept != null && phone.store.settled }
+        // Another device takes the phone's list, and so the phone's is no longer fresh.
+        val tv = Device("tv", relay, listOf())
+        waitFor { tv.list.items.value.bare() == listOf(own("x")) && !phone.store.alone }
+        tv.stop()
         // Someone with the secret (or a wrong clock) says a list from years ahead.
         val mail = AddonMail(secret)
         relay.Link().publish(mail.event(AddonsBox(at = now + 10L * 365 * 24 * 3600_000, by = "zz", sources = listOf(own("y"))), now / 1000 + 1))

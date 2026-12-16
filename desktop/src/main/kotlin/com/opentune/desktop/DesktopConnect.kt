@@ -380,25 +380,48 @@ private object DesktopAddonList : SyncedAddonList {
 }
 
 /** What this computer remembers about the add-on list it shares, beside Connect's own settings. */
-private object DesktopAddonSyncStore : AddonSyncStore {
+internal object DesktopAddonSyncStore : AddonSyncStore {
     init { Addons.keptForOthers = { kept.count { it.addon.url != null } } }
     private val prefs by lazy { appContext.getSharedPreferences("connect_desktop", 0) }
     private val KEPT = kotlinx.serialization.builtins.ListSerializer(com.opentune.data.connect.KeptAddon.serializer())
+    /**
+     * What the sync knows of the list ([at], [settled] and the rest), kept by [SecretVault] beside the list
+     * itself ([Addons]' sources.json): where the list lives only in memory (no keyring, and the person chose
+     * not to save it), so does this. Kept in the plain settings, it outlived a list that didn't, and the
+     * first add-on after a restart went out as the newest list, dropping the others' add-ons.
+     */
+    @kotlinx.serialization.Serializable
+    data class SyncState(val at: Long = 0, val seenEdit: Long = 0, val settled: Boolean = false, val alone: Boolean = false, val aloneAt: Long = 0)
+    private val stateFile get() = java.io.File(System.getProperty("user.home"), ".opentune/addons-sync.json")
+    private fun state(): SyncState {
+        SecretVault.read(stateFile)?.let { text -> return runCatching { com.opentune.data.connect.AddonMail.json.decodeFromString(SyncState.serializer(), text) }.getOrDefault(SyncState()) }
+        // Once, from where a build before this one kept it, in the plain settings. Only where the list is on
+        // disk: one kept in memory is gone after a restart, and so is what was known of it.
+        val old = prefs.contains("addons_at") || prefs.contains("addons_settled")
+        if (!old) return SyncState()
+        val onDisk = SecretVault.mode.value == SecretVault.Mode.Keystore || SecretVault.mode.value == SecretVault.Mode.Unencrypted
+        val migrated = if (onDisk) SyncState(prefs.getLong("addons_at", 0L), prefs.getLong("addons_seen_edit", 0L), prefs.getBoolean("addons_settled", false), prefs.getBoolean("addons_alone", false), prefs.getLong("addons_alone_at", 0L)) else SyncState()
+        prefs.edit().remove("addons_at").remove("addons_seen_edit").remove("addons_settled").remove("addons_alone").remove("addons_alone_at").apply()
+        save(migrated)
+        return migrated
+    }
+    private fun save(s: SyncState) = SecretVault.write(stateFile, if (s == SyncState()) null else com.opentune.data.connect.AddonMail.json.encodeToString(SyncState.serializer(), s))
+
     override var at: Long
-        get() = prefs.getLong("addons_at", 0L)
-        set(value) { prefs.edit().putLong("addons_at", value).apply() }
+        get() = state().at
+        set(value) { save(state().copy(at = value)) }
     override var seenEdit: Long
-        get() = prefs.getLong("addons_seen_edit", 0L)
-        set(value) { prefs.edit().putLong("addons_seen_edit", value).apply() }
+        get() = state().seenEdit
+        set(value) { save(state().copy(seenEdit = value)) }
     override var settled: Boolean
-        get() = prefs.getBoolean("addons_settled", false)
-        set(value) { prefs.edit().putBoolean("addons_settled", value).apply() }
+        get() = state().settled
+        set(value) { save(state().copy(settled = value)) }
     override var alone: Boolean
-        get() = prefs.getBoolean("addons_alone", false)
-        set(value) { prefs.edit().putBoolean("addons_alone", value).apply() }
+        get() = state().alone
+        set(value) { save(state().copy(alone = value)) }
     override var aloneAt: Long
-        get() = prefs.getLong("addons_alone_at", 0L)
-        set(value) { prefs.edit().putLong("addons_alone_at", value).apply() }
+        get() = state().aloneAt
+        set(value) { save(state().copy(aloneAt = value)) }
     /**
      * Add-ons kept for the other devices hold their whole address, which can carry a token: sealed
      * by [SecretVault] beside the computer's own list, not in the plain settings file.
@@ -423,6 +446,7 @@ private object DesktopAddonSyncStore : AddonSyncStore {
             listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_alone_at", "addons_kept").forEach { remove(it) }
         }.apply()
         SecretVault.write(keptFile, null)
+        SecretVault.write(stateFile, null)
     }
 }
 

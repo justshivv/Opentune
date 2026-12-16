@@ -224,11 +224,14 @@ describe('between devices', () => {
   it('a change made offline counts from when it was made', async () => {
     const relay = new Relay();
     const phone = new List([own('x')]);
-    const a = await device('phone', relay, phone);
+    const ps = store();
+    const a = await device('phone', relay, phone, ps);
     await until(() => relay.kept != null);
     const tv = new List([]);
     const b = await device('tv', relay, tv);
     await until(() => tv.items.length === 1);
+    // The TV's answer reached the phone: its list was merged, so a change made there is an edit like any.
+    await until(() => !ps.alone);
     a.link.down();
     phone.set([own('x'), own('phone-only')]);
     await wait(50);
@@ -366,11 +369,79 @@ describe('between devices', () => {
     a.sync.stop(); b.sync.stop();
   });
 
+  it('a device that hasn\'t merged yet doesn\'t wipe the others with its first change', async () => {
+    // The phone shared x long ago and is off now; the relays this PC reaches don't keep the group's list.
+    const relay = new Relay();
+    const pc = new List([own('y')]);
+    const pcs = store();
+    const b = await device('pc', relay, pc, pcs);
+    await untilKept(relay, [own('y')]);
+    // A change on the PC before it ever heard the group's list: still fresh.
+    pc.set([own('y'), own('z')]);
+    await untilKept(relay, [own('y'), own('z')]);
+    // The phone comes back: its x isn't dropped unasked.
+    const phone = new List([own('x')]);
+    const a = await device('phone', relay, phone, { ...store(), settled: true, at: 1 });
+    await until(() => a.asked() != null);
+    expect(bare(phone.items)).toEqual([own('x')]);
+    await a.sync.answer('both');
+    await until(() => new Set(pc.items.map(refOf)).size === 3);
+    // Merged there, the PC's list is an edit like any from now on.
+    await until(() => !pcs.alone);
+    pc.set([own('x'), own('y')]);
+    await until(() => sameList(phone.items, [own('x'), own('y')]));
+    a.sync.stop(); b.sync.stop();
+  });
+
+  it('answers a fresh list it already has, so it stops being fresh', async () => {
+    const relay = new Relay();
+    const pc = new List([own('y')]);
+    const pcs = store();
+    const b = await device('pc', relay, pc, pcs);
+    await untilKept(relay, [own('y')]);
+    const phone = new List([own('y')]);
+    const a = await device('phone', relay, phone, { ...store(), settled: true, at: 1 });
+    await until(() => !pcs.alone);
+    expect(a.asked()).toBeNull();
+    pc.set([own('y'), own('w')]);
+    await until(() => sameList(phone.items, [own('y'), own('w')]));
+    a.sync.stop(); b.sync.stop();
+  });
+
+  it('doesn\'t ask again about a list the person kept theirs over', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x')]);
+    const ps = store();
+    const a = await device('phone', relay, phone, ps);
+    await until(() => relay.kept != null);
+    const tv = await device('tv', relay, new List([]));
+    await until(() => !ps.alone);
+    tv.sync.stop();
+    // Someone with the secret says a fresh list, again and again, each time as the newest.
+    const mail = await AddonMail.of(secret());
+    const pool = relay.factory({}, () => {}, () => {}, () => {});
+    pool.start();
+    pool.publish(await mail.event({ v: 1, at: now + 60_000, by: 'zz', sources: [own('evil')], fresh: true }, Math.floor(now / 1000) + 1));
+    await until(() => a.asked() != null);
+    await a.sync.answer('mine');
+    pool.publish(await mail.event({ v: 1, at: now + 120_000, by: 'zz', sources: [own('evil')], fresh: true }, Math.floor(now / 1000) + 50));
+    await wait(300);
+    expect(a.asked()).toBeNull();
+    expect(bare(phone.items)).toEqual([own('x')]);
+    a.sync.stop();
+    pool.close();
+  });
+
   it('takes a list from far ahead as from a little ahead', async () => {
     const relay = new Relay();
     const phone = new List([own('x')]);
-    const a = await device('phone', relay, phone);
+    const ps = store();
+    const a = await device('phone', relay, phone, ps);
     await until(() => relay.kept != null);
+    // Another device takes the phone's list, and so the phone's is no longer fresh.
+    const tv = await device('tv', relay, new List([]));
+    await until(() => !ps.alone);
+    tv.sync.stop();
     // Someone with the secret (or a wrong clock) says a list from years ahead.
     const mail = await AddonMail.of(secret());
     const pool = relay.factory({}, () => {}, () => {}, () => {});
