@@ -1672,7 +1672,7 @@ class PlaybackService : MediaLibraryService() {
 
     /**
      * Takes the queue back from the Music Assistant speaker: the phone goes to the speaker's song
-     * and place, in its own queue if the song is there, or else in the speaker's, and plays on if
+     * and place, keeping edits to the songs handed over, and plays on if
      * the speaker was playing and [resume].
      */
     private fun handBack(resume: Boolean = true) {
@@ -1684,21 +1684,25 @@ class PlaybackService : MediaLibraryService() {
         val playing = speaker.playWhenReady
         val current = speaker.currentMediaItem
         val position = speaker.currentPosition
-        val songs = (0 until speaker.mediaItemCount).map(speaker::getMediaItemAt)
+        val returned = speaker.queueForPhone()
+        val at = speaker.currentMediaItemIndex
+        val songs = returned?.items ?: (0 until speaker.mediaItemCount).map(speaker::getMediaItemAt)
         mediaSession?.player = phoneShown ?: local ?: speaker
         phoneShown = null
         speaker.release()
         refreshButtons()
         // Only a song the phone can play itself; one from another of the speaker's services can't.
         if (local == null || current?.localConfiguration == null) return
-        val here = (0 until local.mediaItemCount)
-            .filter { local.getMediaItemAt(it).mediaId == current.mediaId }
-            .minByOrNull { kotlin.math.abs(it - local.currentMediaItemIndex) }
-        if (here != null) {
-            local.seekTo(here, position)
+        val phone = (0 until local.mediaItemCount).map(local::getMediaItemAt)
+        if (returned != null) {
+            if (phone == returned.items) local.seekTo(returned.index, position)
+            else local.setMediaItems(returned.items, returned.index, position)
         } else {
-            val playable = songs.filter { it.localConfiguration != null }
-            local.setMediaItems(playable, playable.indexOf(current).coerceAtLeast(0), position)
+            // Joining an existing speaker should keep a matching local file and its queue.
+            val here = phone.indices.filter { phone[it].mediaId == current.mediaId }
+                .minByOrNull { kotlin.math.abs(it - local.currentMediaItemIndex) }
+            if (here != null) local.seekTo(here, position)
+            else local.setMediaItems(songs.filter { it.localConfiguration != null }, songs.take(at).count { it.localConfiguration != null }, position)
         }
         if (local.playbackState == Player.STATE_IDLE) local.prepare()
         if (resume && playing) local.play()
