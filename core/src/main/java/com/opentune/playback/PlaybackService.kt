@@ -248,7 +248,7 @@ class PlaybackService : MediaLibraryService() {
         val uri = if (on) {
             videoAudioStash = id to (item.localConfiguration?.uri ?: trackUri(id))
             videoModeSongId = id
-            videoStreamUri(id, height = 360)
+            videoStreamUri(id, height = com.opentune.data.innertube.VideoQuality.START)
         } else {
             if (videoModeSongId == id) videoModeSongId = null
             audioUriFor(id).also { if (videoAudioStash?.first == id) videoAudioStash = null }
@@ -274,7 +274,7 @@ class PlaybackService : MediaLibraryService() {
             val item = player.currentMediaItem ?: return@launch
             if (item.mediaId != id || videoModeSongId != id) return@launch
             val chosen = videoHeightFor(id)
-            if (chosen == 360) return@launch
+            if (chosen == com.opentune.data.innertube.VideoQuality.START) return@launch
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             val playing = player.isPlaying
@@ -314,12 +314,13 @@ class PlaybackService : MediaLibraryService() {
         if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id)) return
         scope.launch(Dispatchers.IO) {
             runCatching {
-                StreamResolver.resolveVideo(id, 360)
+                val start = com.opentune.data.innertube.VideoQuality.START
+                StreamResolver.resolveVideo(id, start)
                 // And the picture's opening into the cache, so the switch
                 // starts from the phone instead of the network.
                 val factory = preloadCache ?: return@runCatching
                 val spec = androidx.media3.datasource.DataSpec.Builder()
-                    .setUri(videoOnlyUri(id, height = 360)).setPosition(0).build()
+                    .setUri(videoOnlyUri(id, height = start)).setPosition(0).build()
                 androidx.media3.datasource.cache.CacheWriter(factory.createDataSource(), spec, null, null).cache()
             }
         }
