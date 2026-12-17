@@ -77,6 +77,13 @@ class PrecisionAudioSink(
 
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         val format = audioSinkConfig.format
+        // The DSP runs before Media3 builds the new AudioOutput, so tell the main sink's
+        // owner which chain this output will need before the first buffer is processed.
+        if (meterLevels) {
+            com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp?.invoke(
+                com.opentune.playback.nativeout.NativeOutputProvider.mode != com.opentune.data.settings.BitPerfectOutput.OFF,
+            )
+        }
         // A buffer still being written is never left behind here: handleBuffer doesn't let the
         // decoder's buffer go (so no new format can come) until all of it is written.
         pending = null
