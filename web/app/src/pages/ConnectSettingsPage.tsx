@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { renderSVG } from 'uqr';
 import { PageHeader } from '@/components/PageHeader';
-import { disconnectAll, ensureGroup, joinByInvite, joinGroup, lastLinkOutdated, newAccountInvite, newInvite, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
+import { codeLink, disconnectAll, ensureGroup, joinByInvite, joinGroup, lastLinkOutdated, newAccountInvite, newInvite, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
 import { ConnectGroup } from '@/connect/group';
 import { DeviceIcon, doing } from '@/connect/parts';
 import { deviceForm } from '@/connect/deviceName';
@@ -66,7 +66,15 @@ export default function ConnectSettingsPage() {
     if (!saved.secret) void ensureGroup();
   }, [saved.secret]);
 
-  const qr = useMemo(() => (link ? renderSVG(link.app, { ecc: 'M', border: 0, pixelSize: 4, blackColor: '#000', whiteColor: '#fff' }) : null), [link]);
+  // The code to scan: the group's, or once a group was left because its secret got out, an invite (made here, when shown).
+  const [code, setCode] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setCode(null);
+    if (link) void codeLink().then((c) => { if (live) setCode(c); });
+    return () => { live = false; };
+  }, [link]);
+  const qr = useMemo(() => (code ? renderSVG(code, { ecc: 'M', border: 0, pixelSize: 4, blackColor: '#000', whiteColor: '#fff' }) : null), [code]);
 
   const add = () => {
     if (/[#?&]invite=|^opentune:\/\/connect\/invite#/.test(paste.trim())) {

@@ -215,7 +215,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                 )
                 group?.let { g ->
                     // Once a group was left because its secret got out, the code is an invite (see Connect.pairsByInvite).
-                    val code = remember(g) { if (Connect.pairsByInvite) Connect.newInvite().appLink else g.appLink }
+                    val code = remember(g) { if (Connect.pairsByInvite) Connect.codeInvite().appLink else g.appLink }
                     Spacer(Modifier.height(12.dp))
                     Row(
                         Modifier.fillMaxWidth().clip(AppShapes.large).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)).padding(16.dp),

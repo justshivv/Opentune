@@ -693,6 +693,12 @@ class InviteLinks(
         return invite
     }
 
+    /** Whether [invite] can still let a device in: pending, not expired and not used yet. */
+    fun open(invite: ConnectInvite): Boolean = synchronized(pending) {
+        prune()
+        pending.any { it.invite == invite && it.usedBy == null }
+    }
+
     val text: String get() = synchronized(pending) { pending.joinToString(",") { "${it.invite.encoded}:${it.expires}:${it.usedBy.orEmpty()}:${it.usedAt}" } }
 
     private fun persist() = save(text)

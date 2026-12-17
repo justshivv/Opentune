@@ -128,7 +128,11 @@ class WatchCode internal constructor(
 }
 
 /** What the phone sends the watch: the Connect group, maybe the session, and who sent it. */
-data class WatchOffer(val group: String, val cookie: String?, val name: String)
+data class WatchOffer(
+    val group: String, val cookie: String?, val name: String,
+    /** The groups the phone knows were left because their secret got out: the watch says them in its presence. */
+    val left: List<String> = emptyList(),
+)
 
 object WatchPairing {
     /** How long a code on the watch lasts. */
@@ -146,6 +150,7 @@ object WatchPairing {
     internal fun offerText(o: WatchOffer): String = buildJsonObject {
         put("t", "offer"); put("v", 2); put("group", o.group); put("name", o.name)
         o.cookie?.let { put("cookie", it) }
+        if (o.left.isNotEmpty()) put("left", kotlinx.serialization.json.JsonArray(o.left.map(::JsonPrimitive)))
     }.toString()
 
     internal fun ackText(name: String): String = buildJsonObject { put("t", "ack"); put("name", name) }.toString()
@@ -154,7 +159,9 @@ object WatchPairing {
         val o = json.parseToJsonElement(text) as JsonObject
         if (o["t"]?.jsonPrimitive?.contentOrNull != "offer" || o["v"]?.jsonPrimitive?.intOrNull != 2) return null
         val group = o["group"]?.jsonPrimitive?.contentOrNull?.takeIf { ConnectGroup.parse(it) != null } ?: return null
-        WatchOffer(group, o["cookie"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }, o["name"]?.jsonPrimitive?.contentOrNull.orEmpty().take(40))
+        val left = (o["left"] as? kotlinx.serialization.json.JsonArray).orEmpty()
+            .mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { t -> t.matches(ConnectSession.GROUP_TAG) } }.takeLast(ConnectSession.MAX_LEFT)
+        WatchOffer(group, o["cookie"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }, o["name"]?.jsonPrimitive?.contentOrNull.orEmpty().take(40), left)
     }.getOrNull()
 
     internal fun parseAck(text: String): String? = runCatching {

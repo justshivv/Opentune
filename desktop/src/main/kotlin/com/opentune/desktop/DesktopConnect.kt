@@ -55,6 +55,7 @@ internal object DesktopConnect {
     private const val KEY_DEVICE_ID = "device_id"
     private const val KEY_NAME = "name"
     private const val KEY_LEFT = "left_tags"
+    private const val KEY_MOVED_FROM = "moved_from"
 
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val prefs by lazy { appContext.getSharedPreferences(PREFS_NAME, 0) }
@@ -264,19 +265,27 @@ internal object DesktopConnect {
         _pendingLink.value = null
     }
 
-    fun join(next: ConnectGroup, bring: Boolean = true) {
+    fun join(next: ConnectGroup, bring: Boolean = true, followed: Boolean = false) {
         mainScope.launch {
             val prev = _group.value
             if (prev == next && session != null) return@launch
             // Not refused for a group other devices said was left: anyone holding a leaked secret can say that,
             // to keep this computer out of the group the others went to. Those groups are only told nothing.
+            // Coming from a group known to be left, now or on the way here (a holder of the leaked secret can move
+            // a device to a group of their own with a "follow me"): nothing of the old ones is brought or kept.
+            val left = leftTags()
+            val movedFrom = prefs.getString(KEY_MOVED_FROM, null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+            val tainted = (listOfNotNull(prev?.tag) + formerSecrets().mapNotNull { ConnectGroup.parse(it)?.tag } + movedFrom).any { it in left }
+            // Followed there, the way it came is remembered; joined on purpose, that's behind it.
+            val path = if (followed && prev != null) (movedFrom + prev.tag).distinct().takeLast(ConnectSession.MAX_LEFT) else emptyList()
+            prefs.edit().apply { if (path.isEmpty()) remove(KEY_MOVED_FROM) else putString(KEY_MOVED_FROM, path.joinToString(",")) }.apply()
             // The old group's devices are told where this computer went only once the new session hears
             // another device there (ConnectSession's bring): that one may know the old group was left
             // because its secret got out, and then nothing is said under it.
-            bringOld = bring && prev != null && prev != next
+            bringOld = bring && !tainted && prev != null && prev != next
             stopSessionOnMain()
             // The old group is listened to for a while longer, for its devices that were off just now.
-            val former = (listOfNotNull(prev?.encoded) + formerSecrets()).filter { it != next.encoded }.distinct().take(MAX_FORMER)
+            val former = if (tainted) emptyList() else (listOfNotNull(prev?.encoded) + formerSecrets()).filter { it != next.encoded }.distinct().take(MAX_FORMER)
             SecretVault.write(formerFile, former.joinToString(",").ifEmpty { null })
             SecretVault.write(secretFile, next.encoded)
             _group.value = next
@@ -301,10 +310,9 @@ internal object DesktopConnect {
         // Named again, a tag is the newest: what's said last can't push out what was just said too.
         val all = (leftTags().filter { it !in tags } + tags).distinct().takeLast(ConnectSession.MAX_LEFT)
         if (all == leftTags()) return
+        // Former groups among them stay listened to: anyone with a leaked secret can name a group here, and these
+        // only stop this computer telling it anything (the session heeds them).
         prefs.edit().putString(KEY_LEFT, all.joinToString(",")).apply()
-        val former = formerSecrets()
-        val kept = former.filter { s -> ConnectGroup.parse(s)?.tag?.let { it !in all } != false }
-        if (kept != former) SecretVault.write(formerFile, kept.joinToString(",").ifEmpty { null })
     }
 
     fun leave() {
@@ -312,7 +320,7 @@ internal object DesktopConnect {
             stopSessionOnMain()
             SecretVault.write(secretFile, null)
             SecretVault.write(formerFile, null)
-            prefs.edit().remove(KEY_LEFT).apply()
+            prefs.edit().remove(KEY_LEFT).remove(KEY_MOVED_FROM).apply()
             _group.value = null
             _lastNotice.value = null
             invites.reopen()
@@ -379,7 +387,7 @@ internal object DesktopConnect {
                     view = stateFlow,
                     notice = { template, deviceName -> notice(Tr.f(template, deviceName)) },
                     scope = mainScope,
-                    moved = { secret -> ConnectGroup.parse(secret)?.let { join(it, bring = false) } },
+                    moved = { secret -> ConnectGroup.parse(secret)?.let { join(it, bring = false, followed = true) } },
                     former = former,
                     took = carried,
                     inbox = inbox,
