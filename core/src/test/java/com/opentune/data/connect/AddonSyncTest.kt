@@ -434,6 +434,24 @@ class AddonSyncTest {
         phone.stop(); tv.stop()
     }
 
+    @Test fun keepingMineWhenAskedKeepsWhatTheOtherDeviceRemoved() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), own("y")))
+        waitFor { relay.kept != null && phone.store.settled }
+        phone.list.edit(listOf(own("x")))
+        waitFor { relay.box()?.gone == listOf(own("y").ref) }
+        phone.stop()
+        // A browser with its own y and w is asked, about its list as it is, and keeps its own.
+        val web = Device("web", relay, listOf(own("y"), own("w")))
+        waitFor { web.sync.question.value != null }
+        assertEquals(2, web.sync.question.value!!.mine)
+        web.sync.answer(AddonSyncChoice.MINE)
+        waitFor { web.store.settled }
+        runBlocking { delay(300) }
+        assertEquals(listOf(own("y"), own("w")), web.list.items.value.bare())
+        web.stop()
+    }
+
     @Test fun aRemovalMadeOfflineSurvivesARestartBeforeTheAnswer() {
         val relay = Relay()
         val phone = Device("phone", relay, listOf(own("x"), own("y")))

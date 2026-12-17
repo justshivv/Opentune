@@ -190,6 +190,8 @@ const arrivalToast = (a: AddonArrival) => toast(a.from ? `New audio add-on from 
 const ownOf = (list: SyncedAddon[]): string => list.flatMap((s) => (s.url ? [s.url] : [])).sort().join('\n');
 /** How far ahead of this device's clock a list's time is believed. */
 const AHEAD_MS = 10 * 60_000;
+/** How many removed add-ons a fresh list names at most (AddonsBox.gone), and are heeded. */
+const MAX_GONE = 64;
 
 export class AddonsSync {
   private pool: AddonsTransport | null = null;
@@ -282,7 +284,11 @@ export class AddonsSync {
         this.declined.add(ownOf(clean(box.sources)));
         this.store.at = this.after(box);
         await this.say(over);
-      } else await this.combine(box);
+      } else {
+        const kept = this.dropGone(box, this.mine());
+        if (kept.length !== this.mine().length) this.adopt(kept);
+        await this.combine(box);
+      }
     });
   }
 
@@ -421,15 +427,16 @@ export class AddonsSync {
   }
 
   private async firstTime(box: AddonsBox): Promise<void> {
-    // What the other device removed from its earlier fresh list before any was merged: gone here too, not merged back.
-    const gone = box.fresh && box.by !== this.myId && box.gone?.length ? new Set(box.gone) : null;
-    if (gone && this.mine().some((s) => gone.has(refOf(s)))) this.adopt(this.mine().filter((s) => !gone.has(refOf(s))));
-    const mine = this.mine();
+    // What the other device removed from its earlier fresh list before any was merged: gone here too when the lists
+    // come together by themselves, not merged back. Asked, the person sees this browser's list as it is.
+    const all = this.mine();
+    const mine = this.dropGone(box, all);
     const theirs = clean(box.sources);
     const over = this.answering(box);
     if (over) this.handledFresh.add(over);
     if (same(theirs, mine)) {
       this.settle();
+      if (mine.length !== all.length) this.adopt(mine);
       this.store.at = Math.max(box.at, this.latest?.at ?? 0);
       // A fresh list here already: its device is told, by a list that isn't fresh, so it stops saying it is.
       if (over) {
@@ -442,6 +449,7 @@ export class AddonsSync {
       // Only one side has add-ons of the person's own, or either already has all of the other's: nothing to
       // choose, both are kept.
       this.settle();
+      if (mine.length !== all.length) this.adopt(mine);
       await this.combine(box);
     } else if (this.declined.has(ownOf(theirs))) {
       // A list the person already kept this browser's own over (the same one again, or a forged one sent
@@ -450,8 +458,18 @@ export class AddonsSync {
       this.store.at = this.after(box);
       await this.say(over);
     } else {
-      this.ask({ theirs: theirs.length, mine: mine.length, canCombine: canCombine(theirs, mine) }, box);
+      this.ask({ theirs: theirs.length, mine: all.length, canCombine: canCombine(theirs, all) }, box);
     }
+  }
+
+  /**
+   * [mine] without what [box]'s device removed from its earlier fresh list before any was merged (AddonsBox.gone);
+   * as it is for anything else. At most as many as a list holds: more is no list's.
+   */
+  private dropGone(box: AddonsBox, mine: SyncedAddon[]): SyncedAddon[] {
+    if (!box.fresh || box.by === this.myId) return mine;
+    const gone = new Set((box.gone ?? []).slice(0, MAX_GONE));
+    return gone.size ? mine.filter((s) => !gone.has(refOf(s))) : mine;
   }
 
   private settle(): void {
@@ -515,7 +533,7 @@ export class AddonsSync {
     // it, not take it, and answer with theirs. Once one is merged here, it's an edit like any.
     const fresh = this.store.alone;
     const refs = sources.map(refOf);
-    const gone = fresh ? this.store.freshSaid.filter((r) => !refs.includes(r)) : [];
+    const gone = fresh ? this.store.freshSaid.filter((r) => !refs.includes(r)).slice(-MAX_GONE) : [];
     const box: AddonsBox = { v: 1, at: this.store.at, by: this.myId, sources, ...(fresh ? { fresh: true as const } : {}), ...(over ? { over } : {}), ...(gone.length ? { gone } : {}) };
     const created = Math.max(Math.floor(this.clock() / 1000), this.latestCreated + 1);
     // Not sent (no relay open): said once they're back and through what they keep.
