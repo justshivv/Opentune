@@ -68,6 +68,14 @@ object NerdStats {
         _loudnessGainDb.value = db
     }
 
+    /** What loudness normalization is doing to the song playing, and why: see [LoudnessReport]. */
+    private val _loudness = MutableStateFlow<LoudnessReport?>(null)
+    val loudness = _loudness.asStateFlow()
+
+    fun onLoudness(report: LoudnessReport) {
+        _loudness.value = report
+    }
+
     /** Which engine found the playing track's stream: OpenTune's walk or InnerTubeX. */
     private val _engine = MutableStateFlow<String?>(null)
     val engine = _engine.asStateFlow()
@@ -82,4 +90,37 @@ object NerdStats {
     fun onStartup(ms: Long) {
         _startupMs.value = ms
     }
+}
+
+/**
+ * Loudness normalization on the song playing, for Signal Path: whether a gain is on and
+ * how much ([gainDb]), whose measurement it came from ([origin]) with the recording's
+ * [truePeakDb] when measured, and the [route] that decided the phone-speaker rule.
+ */
+data class LoudnessReport(
+    val state: LoudnessState,
+    val gainDb: Float? = null,
+    val origin: com.opentune.playback.LoudnessOrigin? = null,
+    val truePeakDb: Double? = null,
+    val route: com.opentune.playback.MediaRoute.Kind? = null,
+)
+
+enum class LoudnessState {
+    /** Normalization is turned off. */
+    OFF,
+
+    /** Bit-perfect USB output: nothing may touch the samples. */
+    BYPASSED,
+
+    /** A gain is on: [LoudnessReport.gainDb]. */
+    APPLIED,
+
+    /** On the phone speaker with normalization held there: only lifts, never cuts. */
+    SPEAKER_HOLD,
+
+    /** No figure yet, but one is being looked up or measured. */
+    WAITING,
+
+    /** Nothing measures this recording: it plays at its own level. */
+    UNAVAILABLE,
 }

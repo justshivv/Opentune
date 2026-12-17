@@ -27,6 +27,7 @@ import com.opentune.data.settings.AppSettings
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -89,6 +90,10 @@ data class DownloadEntry(
     val smartDownload: Boolean = false,
     /** The add-on file's codec ("flac", "alac"…); older and YouTube downloads go by the file's extension. */
     val codec: String? = null,
+    /** The add-on rendition the file came from (see ExternalStreams.keyFor): its stream is this same recording. */
+    val renditionKey: String? = null,
+    /** The file's own loudness and true peak, measured on all of it; null until it's measured. */
+    val measured: MeasuredLoudness? = null,
     /** A lossless copy being fetched to replace this one; this file stays and plays until it's in. */
     val upgrade: DownloadUpgrade? = null,
     /** Times the job waited for Wi-Fi: not failures, so they don't use up its retries. */
@@ -96,6 +101,19 @@ data class DownloadEntry(
     /** The last FLAC search for this song found none: no stream would beat the file while it holds. */
     val losslessMiss: LosslessMiss? = null,
 )
+
+/**
+ * The downloaded file's own loudness, measured on all of it the BS.1770 way: integrated
+ * loudness in LUFS and true peak in dBTP. It belongs to the file of [bytes] bytes that
+ * [method] measured; a replaced file, or a better method, measures again.
+ */
+@Serializable
+data class MeasuredLoudness(val lufs: Double, val truePeakDb: Double, val bytes: Long, val method: Int = MeasuredLoudness.METHOD) {
+    companion object {
+        /** 1: whole file, K-weighted and gated, true peak at 4x (see LoudnessMeter). */
+        const val METHOD = 1
+    }
+}
 
 /** A FLAC search that found no matching recording, [at] wall-clock time, with the add-ons then on. */
 @Serializable
@@ -163,6 +181,7 @@ object Downloads {
         watchNetwork(context.applicationContext)
         val app = context.applicationContext
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { rescheduleOrphans(app) } }
+        measureBacklog(app)
     }
 
     private var saved: com.opentune.data.SavedFile? = null
@@ -233,6 +252,91 @@ object Downloads {
         _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE }?.artPath?.let(::File)?.takeIf { it.exists() }
 
     fun loudnessFor(videoId: String): Double? = _entries.value[videoId]?.loudnessDb
+
+    /** What [videoId]'s finished download knows of its own loudness, for playback to match it to what plays. */
+    internal fun downloadedLoudness(videoId: String): com.opentune.playback.DownloadedLoudness? =
+        _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE }?.let {
+            val measured = it.currentMeasurement()
+            com.opentune.playback.DownloadedLoudness(
+                path = it.path, db = it.loudnessDb,
+                // Only YouTube's own stream is downloaded with neither a source nor a codec.
+                fromYouTube = it.source == null && it.codec == null,
+                renditionKey = it.renditionKey, provider = it.source, codec = it.codec,
+                measuredDb = measured?.let { m -> m.lufs - com.opentune.playback.LoudnessCheck.REFERENCE_LUFS },
+                truePeakDb = measured?.truePeakDb,
+            )
+        }
+
+    /** The measurement of the file [this] holds now: none for a file it wasn't taken on, or by an older method. */
+    private fun DownloadEntry.currentMeasurement(): MeasuredLoudness? =
+        measured?.takeIf { it.bytes == bytes && it.method == MeasuredLoudness.METHOD }
+
+    /** The ReplayGain track gain for [entry]'s file: its own measurement's, else the figure it was saved with. */
+    internal fun replayGainDb(entry: DownloadEntry): Double? =
+        entry.currentMeasurement()?.let { com.opentune.playback.LoudnessCheck.REFERENCE_LUFS - it.lufs } ?: entry.loudnessDb?.unaryMinus()
+
+    private val measuring = kotlinx.coroutines.sync.Mutex()
+    /** Files that wouldn't decode for measuring this session, by path and size: not tried again until they change. */
+    private val unmeasurable = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * Measures [videoId]'s finished file if it has no current measurement, one file at a time,
+     * and keeps the figure only if the entry still holds that same file when it's done: a
+     * download replaced or removed meanwhile throws it away. True when a new figure was kept.
+     */
+    suspend fun measureLoudness(videoId: String): Boolean = measuring.withLock {
+        val entry = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE && it.currentMeasurement() == null } ?: return false
+        val path = entry.path ?: return false
+        val file = File(path).takeIf { it.isFile && it.length() == entry.bytes } ?: return false
+        val attempt = "$path:${entry.bytes}"
+        if (attempt in unmeasurable) return false
+        val result = com.opentune.playback.SpectralDecoder.measure(file)
+        if (result == null) {
+            // Cancelled isn't unmeasurable: a skipped song's file is measured another time.
+            if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive != false) unmeasurable += attempt
+            return false
+        }
+        var kept = false
+        _entries.update { entries ->
+            kept = false
+            val now = entries[videoId]
+            if (now == null || now.state != DownloadState.DONE || now.path != path || now.bytes != entry.bytes) entries
+            else {
+                kept = true
+                val fromYouTube = now.source == null && now.codec == null
+                entries + (videoId to now.copy(
+                    measured = MeasuredLoudness(result.integratedLufs, result.truePeakDb, now.bytes),
+                    // A file not from YouTube goes by its own figure everywhere, its exported tag too.
+                    loudnessDb = if (fromYouTube) now.loudnessDb else result.integratedLufs - com.opentune.playback.LoudnessCheck.REFERENCE_LUFS,
+                ))
+            }
+        }
+        kept
+    }
+
+    /** Measures [videoId]'s file in the background, one file at a time with the rest. */
+    fun measureSoon(videoId: String) {
+        scope.launch { measureLoudness(videoId) }
+    }
+
+    /**
+     * Measures the downloads kept before measuring began, newest first and one at a time, only
+     * while the phone charges and isn't in battery saver: a big library is hours of decoding.
+     * Songs played meanwhile, and the song after each, are measured as they come up anyway.
+     */
+    private fun measureBacklog(context: Context) = scope.launch {
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        val battery = context.getSystemService(android.os.BatteryManager::class.java)
+        fun allowed() = battery?.isCharging == true && power?.isPowerSaveMode != true
+        kotlinx.coroutines.delay(BACKLOG_START_MS)
+        val ids = _entries.value.values.filter { it.state == DownloadState.DONE && it.currentMeasurement() == null }
+            .sortedByDescending { it.addedAt }.map { it.song.videoId }
+        for (id in ids) {
+            while (!allowed()) kotlinx.coroutines.delay(BACKLOG_START_MS)
+            measureLoudness(id)
+            kotlinx.coroutines.delay(BACKLOG_GAP_MS)
+        }
+    }
 
     /** Where a downloaded song's lyrics are kept, if it's downloaded. */
     fun lyricsFileFor(videoId: String): File? {
@@ -459,7 +563,7 @@ object Downloads {
             if (entry.exportUri != null) continue
             val file = entry.path?.let(::File)?.takeIf { it.exists() } ?: continue
             if (!DownloadExport.compatible(file)) { skipped++; continue }
-            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), entry.loudnessDb?.unaryMinus()) ?: continue
+            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), replayGainDb(entry)) ?: continue
             put(entry.song.videoId) { (it ?: entry).copy(exportUri = uri.toString()) }
             copied++
         }
@@ -567,6 +671,8 @@ object Downloads {
 
     private fun workName(videoId: String) = "download:$videoId"
     private const val TAG = "downloads"
+    private const val BACKLOG_START_MS = 60_000L
+    private const val BACKLOG_GAP_MS = 2_000L
 }
 
 /** Fetches one track's audio (and cover) into app storage, with progress. */
@@ -594,7 +700,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // A re-download works on its own copy of the entry, which replaces the listed one once its file is in.
         var shadow: DownloadEntry? = if (!upgrading) null else entry.copy(
             state = DownloadState.QUEUED, progress = 0f, path = null, artPath = null, bytes = 0, error = null,
-            loudnessDb = null, exportUri = null, source = null, bits = null, sampleRate = null, codec = null,
+            loudnessDb = null, exportUri = null, source = null, bits = null, sampleRate = null, codec = null, renditionKey = null, measured = null,
             preferLossless = true, upgrade = null, losslessMiss = null, workId = myWork)
         var owner = entry.workId
         fun publish(transform: (DownloadEntry) -> DownloadEntry) {
@@ -710,21 +816,25 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
             }
             val art = runCatching { fetchArt(entry.song.thumbnailUrl.artworkAt(PLAYER_ART_PX), File(dir, "$id.jpg")) }.getOrNull()
-            // An external master's own loudness, measured on the file: the
-            // gain YouTube's figure cannot give for it. Feeds playback
-            // normalization and the exported ReplayGain tag alike.
-            val measuredGain = if (addon != null) {
-                com.opentune.playback.SpectralDecoder.loudness(target)
-                    ?.let { it.integratedLufs - com.opentune.playback.LoudnessCheck.REFERENCE_LUFS }
-            } else null
             publish {
                 it.copy(
                     state = DownloadState.DONE, progress = 1f, path = target.path, artPath = art?.path,
-                    bytes = target.length(), loudnessDb = measuredGain ?: if (addon == null && !fromSaavn) StreamResolver.loudnessDbFor(id) else null,
+                    // YouTube's figure for its own stream; any other file's comes from measuring it, below.
+                    bytes = target.length(), measured = null,
+                    loudnessDb = if (addon == null && !fromSaavn) StreamResolver.loudnessDbFor(id) else null,
                     source = addon?.provider ?: if (fromSaavn) "JioSaavn · 320 kbps" else null, bits = addon?.bits, sampleRate = addon?.sampleRate,
                     codec = addon?.codec,
+                    renditionKey = addon?.takeIf { a -> a.addonId.isNotEmpty() && a.trackId.isNotEmpty() }?.let { a ->
+                        com.opentune.data.lossless.ExternalStreams.keyFor(id, a.addonId, a.trackId, a.tier.ifEmpty { null })
+                    },
                 )
             }
+            // The file's own loudness and true peak, measured on all of it: the figure for a
+            // master YouTube's number isn't for, and the headroom a quiet one has to be lifted
+            // into. An exported copy waits for it, for its ReplayGain tag; otherwise it's
+            // measured in the background, so a playlist's downloads don't queue behind it.
+            if (exporting && DownloadExport.compatible(target)) Downloads.measureLoudness(id)
+            else Downloads.measureSoon(id)
             if (upgrading) com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} is now downloaded in lossless", entry.song.title), applicationContext)
             // Lyrics first, so they show offline and can ride inside the
             // exported copy; a miss doesn't fail the download.
@@ -733,7 +843,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
             // A copy in the Music folder for other apps, when asked for and the format allows.
             if (exporting && DownloadExport.compatible(target)) {
-                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id), Downloads.loudnessFor(id)?.unaryMinus())?.let { uri ->
+                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id), Downloads.entryNow(id)?.let(Downloads::replayGainDb))?.let { uri ->
                     runCatching { publish { it.copy(exportUri = uri.toString()) } }
                 }
             }

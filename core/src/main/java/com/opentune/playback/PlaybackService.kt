@@ -18,6 +18,7 @@ import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -57,6 +58,8 @@ import com.opentune.data.lastfm.LastFm
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.library.SongRef
 import com.opentune.data.NerdStats
+import com.opentune.data.LoudnessReport
+import com.opentune.data.LoudnessState
 import com.opentune.data.history.History
 import com.opentune.data.local.LocalMusic
 import com.opentune.data.innertube.StreamResolver
@@ -2231,59 +2234,117 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private var loudnessRetry: Job? = null
+    /** Measuring the playing song's file, when it had no figure. */
+    private var loudnessMeasure: Job? = null
+    /** Measuring the next song's file ahead of it. */
+    private var loudnessAhead: Job? = null
+    /** Easing a figure that arrived mid-song in. */
+    private var loudnessRamp: Job? = null
     /** The loudness gain on the playing song, for a crossfade tail playing it out. */
     private var appliedLoudnessMb: Int? = null
+    /** The gain the effect is set to right now, which a ramp passes through on its way to [appliedLoudnessMb]. */
+    private var enhancerMb: Int? = null
 
     /**
      * The loudness gain, in millibels, normalization gives [item] when it plays, or null
-     * when it gets none (normalization off, bit-perfect, a lossless file, or YouTube's
-     * figure for it not known yet). The same reckoning as [applyLoudness].
+     * when it gets none (normalization off, bit-perfect, or no figure for the recording
+     * it plays). The same reckoning as [applyLoudness].
      */
     private fun loudnessMbFor(item: MediaItem): Int? {
         val pb = AppSettings.playback.value
         if (!pb.loudnessNormalization || BitPerfectUsb.active) return null
-        val lossless = item.localConfiguration?.uri?.let(::selectedUri)?.let(::externalStreamKeyOf) != null
-        val id = item.mediaId
-        // YouTube's gain belongs to its own master; a lossless file uses
-        // the gain measured on the download itself, when there is one.
-        val db = if (lossless) Downloads.loudnessFor(id)
-        else StreamResolver.loudnessDbFor(id) ?: Downloads.loudnessFor(id)
-        db ?: return null
-        val speakerHold = !pb.normalizeOnSpeaker && onPhoneSpeaker()
-        return (loudnessGainDb(db, pb.volumeLevel, speakerHold) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
+        val pick = loudnessPickFor(item) ?: return null
+        val speakerHold = !pb.normalizeOnSpeaker && MediaRoute.now(this).kind == MediaRoute.Kind.PHONE_SPEAKER
+        return (loudnessGainDb(pick.db, pb.volumeLevel, speakerHold, pick.truePeakDb) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
     }
 
-    private fun applyLoudness() {
+    /** The recording [item] plays from: its startup selection's, once one is made. */
+    private fun playingRendition(item: MediaItem): PlayingRendition {
+        val uri = item.localConfiguration?.uri?.let(::selectedUri) ?: return PlayingRendition.Other
+        if (uri.scheme == "file") return uri.path?.let(PlayingRendition::Downloaded) ?: PlayingRendition.Other
+        if (uri.scheme == "content" && com.opentune.data.local.LocalMusic.isLocal(item.mediaId)) return PlayingRendition.Local(uri.toString())
+        externalStreamKeyOf(uri)?.let { key ->
+            val rendition = com.opentune.data.lossless.ExternalStreams.get(item.mediaId, key)
+            return PlayingRendition.External(key, rendition?.provider, rendition?.codec)
+        }
+        return if (videoIdOf(uri) != null && isYouTubeId(item.mediaId)) PlayingRendition.YouTube else PlayingRendition.Other
+    }
+
+    /** The loudness figure that belongs to the recording [item] plays, and whose it is (see [pickLoudness]). */
+    private fun loudnessPickFor(item: MediaItem): LoudnessPick? = when (val playing = playingRendition(item)) {
+        PlayingRendition.Other -> null
+        is PlayingRendition.Local -> com.opentune.data.local.LocalLoudness.figureFor(playing.uri.toUri())
+            ?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.FILE, peak) }
+        else -> pickLoudness(playing, StreamResolver.loudnessDbFor(item.mediaId), Downloads.downloadedLoudness(item.mediaId))
+    }
+
+    /**
+     * Measures, off the playback thread, the file [item] plays from when it has no figure
+     * yet: a download's, or a music file on the phone. [then] runs on the main thread when
+     * a figure is ready. False when there's nothing to measure.
+     */
+    private fun measureLoudness(item: MediaItem, then: () -> Unit): Job? {
+        val id = item.mediaId
+        return when (val playing = playingRendition(item)) {
+            is PlayingRendition.Downloaded -> Downloads.downloadedLoudness(id)
+                ?.takeIf { it.path == playing.path && it.measuredDb == null }
+                ?.let { scope.launch { if (Downloads.measureLoudness(id)) then() } }
+            is PlayingRendition.Local -> if (com.opentune.data.local.LocalLoudness.figureFor(playing.uri.toUri()) != null) null
+                else scope.launch {
+                    if (com.opentune.data.local.LocalLoudness.prepare(applicationContext, playing.uri.toUri())) then()
+                }
+            else -> null
+        }
+    }
+
+    /**
+     * Sets the loudness gain on the song playing. [late] is a figure that arrived after
+     * the song began (YouTube's looked up, or the file measured): that one is eased in
+     * rather than jumped to.
+     */
+    private fun applyLoudness(late: Boolean = false) {
         val player = mediaSession?.player as? ExoPlayer ?: return
         val session = player.audioSessionId
         if (session == C.AUDIO_SESSION_ID_UNSET) return
         openEffectSession(session)
-        val id = player.currentMediaItem?.mediaId
-        val rawUri = player.currentMediaItem?.localConfiguration?.uri
+        val item = player.currentMediaItem
+        val id = item?.mediaId
+        val rawUri = item?.localConfiguration?.uri
         val pendingSelection = rawUri?.let(::startupToken)?.let { startupSelections[it]?.selected == null } == true
-        val lossless = rawUri?.let(::selectedUri)?.let(::externalStreamKeyOf) != null
-        // YouTube's gain belongs to its own master, not the external FLAC;
-        // the measured download gain is the FLAC's own.
-        val db = id?.let {
-            if (lossless) Downloads.loudnessFor(it)
-            else StreamResolver.loudnessDbFor(it) ?: Downloads.loudnessFor(it)
-        }
+        val pb = AppSettings.playback.value
+        // The figure for the recording playing: YouTube's for its stream, a file's own for a
+        // download or the phone's music, never one recording's borrowed for another (see pickLoudness).
+        val playing = item?.let(::playingRendition)
+        val pick = item?.let(::loudnessPickFor)
         // A track playing from the cache never resolved, so its figure may not
         // be known yet. Look it up once, a moment in, then apply it.
         loudnessRetry?.cancel()
-        if (!lossless && !pendingSelection && db == null && id != null && isYouTubeId(id) && AppSettings.playback.value.loudnessNormalization) {
+        loudnessMeasure?.cancel()
+        loudnessMeasure = null
+        val youtubeMaster = playing == PlayingRendition.YouTube ||
+            (playing is PlayingRendition.Downloaded && id != null && Downloads.downloadedLoudness(id)?.fromYouTube == true)
+        val normalizing = pb.loudnessNormalization && !BitPerfectUsb.active
+        /** Applies again once a figure lands, if [item] is still the recording playing. */
+        // The same recording, not the same queue item: a better YouTube stream found mid-song swaps the item in.
+        fun whenStill(): () -> Unit = {
+            if (player.currentMediaItem?.let { it.mediaId == id && playingRendition(it) == playing } == true) applyLoudness(late = true)
+        }
+        if (normalizing && youtubeMaster && !pendingSelection && pick == null && id != null) {
             loudnessRetry = scope.launch {
                 delay(LOUDNESS_RETRY_MS)
                 withContext(Dispatchers.IO) { runCatching { StreamResolver.resolve(id) } }
-                if (player.currentMediaItem?.mediaId == id && StreamResolver.loudnessDbFor(id) != null) applyLoudness()
+                if (StreamResolver.loudnessDbFor(id) != null) whenStill()()
             }
         }
+        // A file with no whole measurement is measured now, playing at the figure it has meanwhile.
+        if (normalizing && item != null && (pick == null || pick.truePeakDb == null)) loudnessMeasure = measureLoudness(item, whenStill())
+        prepareNextLoudness(player)
         // On the phone's own speaker, levelling only takes the loud masters
         // down, and a small speaker needs every dB; there it waits for headphones.
-        val pb = AppSettings.playback.value
-        val speakerHold = pb.loudnessNormalization && !pb.normalizeOnSpeaker && onPhoneSpeaker()
+        val route = MediaRoute.now(this).kind
+        val speakerHold = pb.loudnessNormalization && !pb.normalizeOnSpeaker && route == MediaRoute.Kind.PHONE_SPEAKER
         NerdStats.onLoudnessOffOnSpeaker(speakerHold)
-        val on = pb.loudnessNormalization && db != null && !BitPerfectUsb.active
+        val on = normalizing && pick != null
         val enhancer = loudnessEnhancer?.takeIf { loudnessSession == session }
             ?: runCatching { LoudnessEnhancer(session) }
                 .onFailure { Log.w(TAG, "LoudnessEnhancer unavailable", it) }
@@ -2292,27 +2353,81 @@ class PlaybackService : MediaLibraryService() {
                     loudnessEnhancer?.release()
                     loudnessEnhancer = it
                     loudnessSession = session
+                    enhancerMb = null
                 }
             ?: return
         runCatching {
             if (on) {
-                val gainMb = (loudnessGainDb(db!!, pb.volumeLevel, speakerHold) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
-                // Set again only when it changed: on some phones setting the gain resets the
-                // effect's compressor, a click heard each time a stream swap or a guard check
-                // re-applied the same level mid-song.
-                if (gainMb != appliedLoudnessMb || !enhancer.enabled) {
-                    enhancer.setTargetGain(gainMb)
-                    enhancer.enabled = true
-                }
+                val gainMb = (loudnessGainDb(pick!!.db, pb.volumeLevel, speakerHold, pick.truePeakDb) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
+                setLoudnessGain(enhancer, gainMb, ease = late && player.currentPosition > LOUDNESS_EASE_AFTER_MS)
                 appliedLoudnessMb = gainMb
                 NerdStats.onLoudnessGain(gainMb / 100f)
+                NerdStats.onLoudness(LoudnessReport(
+                    if (speakerHold) LoudnessState.SPEAKER_HOLD else LoudnessState.APPLIED,
+                    gainMb / 100f, pick.origin, pick.truePeakDb, route,
+                ))
             } else {
+                loudnessRamp?.cancel()
                 enhancer.setTargetGain(0)
                 enhancer.enabled = false
+                enhancerMb = null
                 appliedLoudnessMb = null
                 NerdStats.onLoudnessGain(null)
+                NerdStats.onLoudness(LoudnessReport(
+                    when {
+                        !pb.loudnessNormalization -> LoudnessState.OFF
+                        BitPerfectUsb.active -> LoudnessState.BYPASSED
+                        loudnessRetry?.isActive == true || loudnessMeasure?.isActive == true || pendingSelection -> LoudnessState.WAITING
+                        else -> LoudnessState.UNAVAILABLE
+                    },
+                    route = route,
+                ))
             }
         }.onFailure { Log.w(TAG, "Couldn't apply loudness gain", it) }
+    }
+
+    /**
+     * Puts the effect at [target] millibels: at once, or with [ease] in steps of at most a
+     * decibel, so a figure landing mid-song doesn't jump the level. Set only when it changed:
+     * on some phones setting the gain resets the effect's compressor, a click heard each time
+     * a stream swap or a guard check re-applied the same level mid-song.
+     */
+    private fun setLoudnessGain(enhancer: LoudnessEnhancer, target: Int, ease: Boolean) {
+        val wasRamping = loudnessRamp?.isActive == true
+        loudnessRamp?.cancel()
+        if (!enhancer.enabled) {
+            // Off until now: straight on at the level, or from nothing when easing in.
+            val start = if (ease) 0 else target
+            enhancer.setTargetGain(start)
+            enhancer.enabled = true
+            enhancerMb = start
+            if (!ease) return
+        }
+        val from = enhancerMb ?: 0
+        if (target == from && !wasRamping) return
+        val steps = kotlin.math.abs(target - from) / LOUDNESS_EASE_STEP_MB
+        if (!ease || steps < 1) {
+            enhancer.setTargetGain(target)
+            enhancerMb = target
+            return
+        }
+        loudnessRamp = scope.launch {
+            for (step in 1..steps + 1) {
+                val mb = if (step > steps) target else from + (target - from) * step / (steps + 1)
+                runCatching { enhancer.setTargetGain(mb) }.onFailure { return@launch }
+                enhancerMb = mb
+                if (step <= steps) delay(LOUDNESS_EASE_STEP_MS)
+            }
+        }
+    }
+
+    /** Measures the next song's file ahead of it, when it has none, so it starts at its own level. */
+    private fun prepareNextLoudness(player: Player) {
+        if (!AppSettings.playback.value.loudnessNormalization || BitPerfectUsb.active) return
+        val next = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let(player::getMediaItemAt) ?: return
+        if (loudnessAhead?.isActive == true) return
+        // Behind the playing song's own measurement, which holds the same one-at-a-time lock.
+        loudnessAhead = measureLoudness(next) {}
     }
 
     private val artistCredits = LinkedHashMap<String, com.opentune.data.model.Song>()
@@ -3794,7 +3909,6 @@ class PlaybackService : MediaLibraryService() {
         player.seekTo(player.currentPosition)
     }
 
-    private fun onPhoneSpeaker(): Boolean = AppSettings.onPhoneSpeaker()
 
     /**
      * What plays is checked against the settings and the output again: an external stream
@@ -4384,6 +4498,11 @@ class PlaybackService : MediaLibraryService() {
 
         /** Bounds on the loudness gain, in millibels: down 15 dB, up 3 dB at most. */
         const val LOUDNESS_RETRY_MS = 6_000L
+        /** A figure landing this far into a song is eased in; before, it's simply the song's level. */
+        const val LOUDNESS_EASE_AFTER_MS = 1_500L
+        /** Easing a late figure in: a decibel a step, a step every 60 ms. */
+        const val LOUDNESS_EASE_STEP_MB = 100
+        const val LOUDNESS_EASE_STEP_MS = 60L
         /**
          * The volume broadcast comes from the system, so the receiver is
          * exported; a spoofed one only makes the gain re-read the real volume.
@@ -4553,14 +4672,28 @@ class PlaybackService : MediaLibraryService() {
 }
 
 /**
- * The gain, in dB, for a song YouTube measured at [loudnessDb] against its
+ * The gain, in dB, for a song measured at [loudnessDb] against the -14 LUFS
  * reference: brought to the reference, moved by [level]'s offset, and lifted
- * no more than its cap. With [speakerHold] (the phone speaker, normalization
- * held off there) it's never negative: a song is only lifted, never cut.
+ * no more than its cap. With the recording's [truePeakDb] known, Quiet and
+ * Normal lift it as far as its peaks have room below [PEAK_CEILING_DB] instead,
+ * so nothing is squeezed; Loud keeps its own cap, held by the limiter. With
+ * [speakerHold] (the phone speaker, normalization held off there) it's never
+ * negative: a song is only lifted, never cut.
  */
-internal fun loudnessGainDb(loudnessDb: Double, level: com.opentune.data.settings.VolumeLevel, speakerHold: Boolean): Double {
-    val target = (-loudnessDb + level.offsetDb).coerceAtMost(level.maxGainDb.toDouble())
+internal fun loudnessGainDb(
+    loudnessDb: Double,
+    level: com.opentune.data.settings.VolumeLevel,
+    speakerHold: Boolean,
+    truePeakDb: Double? = null,
+): Double {
+    val cap = if (truePeakDb != null && level != com.opentune.data.settings.VolumeLevel.LOUD)
+        (PEAK_CEILING_DB - truePeakDb).coerceAtLeast(0.0)
+    else level.maxGainDb.toDouble()
+    val target = (-loudnessDb + level.offsetDb).coerceAtMost(cap)
     return if (speakerHold) target.coerceAtLeast(0.0) else target
 }
+
+/** The true peak, in dBTP, a lift may bring a measured recording's peaks up to. */
+internal const val PEAK_CEILING_DB = -1.0
 
 

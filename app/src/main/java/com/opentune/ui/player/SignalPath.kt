@@ -87,9 +87,7 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
     val addons by com.opentune.data.addons.AddonStore.addons.collectAsState()
     // The names the playing source may be badged for: only AerTune itself, proven by its origin.
     val officialNames = remember(addons) { addons.filter { com.opentune.data.addons.FirstPartyAddonAuth.isAerTune(it.base) }.map { it.manifest.name }.toSet() }
-    val lossless by NerdStats.externalSource.collectAsState()
-    val gain by NerdStats.loudnessGainDb.collectAsState()
-    val speakerHold by NerdStats.loudnessOffOnSpeaker.collectAsState()
+    val loudness by NerdStats.loudness.collectAsState()
     val pipe by NerdStats.pipeline.collectAsState()
     val device = rememberOutputDeviceName()
     val route = rememberOutputRoute()
@@ -161,13 +159,19 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
                 "PCM Format" to if (pb.floatOutput) "Float32" else "16-bit PCM",
                 "Effects" to (if (dspStages.isEmpty()) "Bypassed" else dspStages.joinToString(", ")),
                 "Tempo" to (if (sound.speed == 1f && sound.pitch == 1f) "1.00x" else "%.2fx speed, %.2fx pitch".format(Locale.ROOT, sound.speed, sound.pitch)),
-                "Loudness" to when {
-                    !pb.loudnessNormalization -> "Off"
-                    lossless != null -> "Not measured for this master"
-                    speakerHold && (gain ?: 0f) > 0.05f -> "%+.1f dB, phone speaker".format(Locale.ROOT, gain)
-                    speakerHold -> "Full level on the phone speaker"
-                    gain == null -> "Measuring"
-                    else -> "%+.1f dB".format(Locale.ROOT, gain)
+                "Loudness" to loudnessLine(loudness, pb.loudnessNormalization),
+                loudness?.takeIf { it.origin != null }?.let { l ->
+                    "Measured by" to when (l.origin) {
+                        com.opentune.playback.LoudnessOrigin.YOUTUBE -> "YouTube"
+                        else -> l.truePeakDb?.let { com.opentune.i18n.Tr.f("This file, peak {0} dBTP", "%.1f".format(Locale.ROOT, it)) } ?: "This file"
+                    }
+                },
+                loudness?.route?.takeIf { pb.loudnessNormalization }?.let { r ->
+                    "Heard on" to when (r) {
+                        com.opentune.playback.MediaRoute.Kind.PHONE_SPEAKER -> "Phone speaker"
+                        com.opentune.playback.MediaRoute.Kind.CAR -> "Car (car mode)"
+                        com.opentune.playback.MediaRoute.Kind.EXTERNAL -> "External output"
+                    }
                 },
                 "Dither" to if (pb.floatOutput) "Bypassed (float)" else "TPDF, noise shaped",
                 "System effects" to if (pb.systemEffects) "Open" else "Closed",
@@ -557,4 +561,19 @@ internal fun signalQuality(format: AudioFormatInfo?, source: NerdStats.Source?, 
         if (codec?.contains("FLAC", true) == true) "lossless" else null,
         if (codec != null && kbps == null) "bitrate not reported" else null,
     ).joinToString(" · ").ifEmpty { "Waiting for the actual stream format" }
+}
+
+/** What loudness normalization does to the song playing, in a few words for Signal Path. */
+private fun loudnessLine(report: com.opentune.data.LoudnessReport?, enabled: Boolean): String {
+    if (!enabled) return "Off"
+    val gain = report?.gainDb
+    return when (report?.state) {
+        null, com.opentune.data.LoudnessState.OFF -> "Off"
+        com.opentune.data.LoudnessState.BYPASSED -> "Bypassed for bit-perfect output"
+        com.opentune.data.LoudnessState.WAITING -> "Waiting for a measurement"
+        com.opentune.data.LoudnessState.UNAVAILABLE -> "No measurement for this source"
+        com.opentune.data.LoudnessState.SPEAKER_HOLD ->
+            if ((gain ?: 0f) > 0.05f) "%+.1f dB, phone speaker".format(Locale.ROOT, gain) else "Full level on the phone speaker"
+        com.opentune.data.LoudnessState.APPLIED -> "%+.1f dB".format(Locale.ROOT, gain ?: 0f)
+    }
 }
