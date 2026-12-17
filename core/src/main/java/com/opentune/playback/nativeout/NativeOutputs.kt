@@ -26,6 +26,10 @@ import java.util.concurrent.CopyOnWriteArraySet
 @OptIn(UnstableApi::class)
 class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutputProvider(delegate) {
     override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
+        // Until a native bit-perfect output is actually opened below, the new sink is
+        // Android's usual output. Do this before returning from any path so a mode switch
+        // never changes the DSP chain of the previous sink while it is still playing.
+        onBitPerfectDsp?.invoke(false)
         val mode = mode
         if (mode != BitPerfectOutput.USB_DIRECT && mode != BitPerfectOutput.BUILT_IN && mode != BitPerfectOutput.HEADPHONE_JACK) return super.getAudioOutput(config)
         // Any number of channels: a multichannel file (or decoded Dolby) goes out whole where the DAC takes that many.

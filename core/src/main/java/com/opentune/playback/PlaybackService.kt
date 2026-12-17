@@ -3753,8 +3753,14 @@ class PlaybackService : MediaLibraryService() {
 
     private var exclusiveWas: com.opentune.data.settings.BitPerfectOutput? = null
 
+    /** Whether the output actually open right now is a native bit-perfect one. */
+    @Volatile private var bitPerfectDsp = false
+
     /** Set the DSP chain synchronously as a bit-perfect output opens or falls back. */
-    private val bitPerfectDspHook: (Boolean) -> Unit = { active -> applyDspParams(forceBitPerfect = active) }
+    private val bitPerfectDspHook: (Boolean) -> Unit = { active ->
+        bitPerfectDsp = active
+        applyDspParams()
+    }
 
     /** Pending resume after handing the USB DAC from the direct driver back to Android's audio stack. */
     private var usbHandoffJob: Job? = null
@@ -3793,20 +3799,17 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** Whether the active output is bit-perfect, so the DSP should apply only the software volume. */
-    private fun bitPerfectDspActive(): Boolean = BitPerfectUsb.status.value is BitPerfectUsb.Status.Active
-
     /**
      * Sets the same DSP chain on all three players. Bit-perfect output bypasses
-     * Android's system volume, so it gets the matching software gain; doing this
-     * synchronously before a direct sink opens keeps the first samples from
-     * bursting out at full scale when switching from Off while a song plays.
+     * Android's system volume, so it gets the matching software gain. The state
+     * changes only when a new output actually opens, not when the mode toggles,
+     * so the old sink keeps its gain right up until it is stopped.
      */
-    private fun applyDspParams(forceBitPerfect: Boolean = false) {
+    private fun applyDspParams() {
         val pb = AppSettings.playback.value
         val sound = AppSettings.sound.value
         val eq = AppSettings.equalizer.value
-        val params = if (forceBitPerfect || bitPerfectDspActive()) {
+        val params = if (bitPerfectDsp) {
             DspParams(outputGainDb = audioManager?.let(BitPerfectUsb::softwareGainDb) ?: 0f)
         } else {
             // Bit-perfect means nothing but the volume touches the samples. Saving an
@@ -3836,9 +3839,6 @@ class PlaybackService : MediaLibraryService() {
         BitPerfectUsb.setWanted(mode == com.opentune.data.settings.BitPerfectOutput.USB_ANDROID || mode == com.opentune.data.settings.BitPerfectOutput.HEADPHONE_JACK)
         com.opentune.playback.nativeout.UsbDirect.setWanted(mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT)
         applyLoudness()
-        // Before the player reopens its sink: a direct output ignores Android's
-        // volume, so the software gain must already be in place on the samples.
-        applyDspParams()
         val player = mediaSession?.player as? ExoPlayer ?: return
         // Refresh the preferred output as well: the direct driver's claim can make the
         // USB DAC disappear and come back with a new id, and a stale preferred device
