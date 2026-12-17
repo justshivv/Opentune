@@ -12,6 +12,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -562,6 +563,105 @@ class MusicAssistantTest {
             assertEquals(Player.STATE_READY, player.playbackState)
             player.release()
         } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun preparationTimeoutKeepsThePositionAndEditsForRetry() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val gate = CompletableDeferred<Unit>()
+        val player = MusicAssistantPlayer(kitchen, scope) { item, first ->
+            if (first) gate.await()
+            media(item.mediaId)
+        }
+        try {
+            val selected = phoneSong("aaaaaaaaaa1")
+            val added = phoneSong("bbbbbbbbbb2")
+            player.handOff(listOf(selected), 0, 12_000)
+            player.addMediaItem(added)
+            ShadowLooper.idleMainLooper(MusicAssistantPlayer.HAND_OFF_GIVE_UP_MS + 200, TimeUnit.MILLISECONDS)
+            // Media3 waits for the cancelled edit and its final asynchronous refresh.
+            waitUntil { !player.playWhenReady }
+            gate.complete(Unit)
+            ShadowLooper.idleMainLooper()
+            assertFalse(player.playWhenReady)
+            assertEquals(12_000L, player.currentPosition)
+            assertEquals(selected.mediaId, player.currentMediaItem!!.mediaId)
+            assertEquals(added.mediaId, player.getMediaItemAt(1).mediaId)
+            assertTrue(ma.sent("player_queues/play_media").isEmpty())
+            player.play()
+            waitUntil { ma.sent("player_queues/play_media").isNotEmpty() }
+            assertTrue(ma.sent("player_queues/play_media").first().contains(selected.mediaId))
+        } finally {
+            player.release()
+            scope.cancel()
+        }
+    }
+
+    @Test fun editsDuringFailedPreparationStayOnThePhone() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val first = CompletableDeferred<Unit>()
+        var fail = true
+        val player = MusicAssistantPlayer(kitchen, scope) { item, lookUpNow ->
+            if (lookUpNow && fail) {
+                first.await()
+                null
+            } else media(item.mediaId)
+        }
+        try {
+            val selected = phoneSong("aaaaaaaaaa1")
+            val added = phoneSong("bbbbbbbbbb2")
+            player.handOff(listOf(selected), 0, 0)
+            player.addMediaItem(added)
+            first.complete(Unit)
+            waitUntil { !player.playWhenReady }
+            assertFalse(player.playWhenReady)
+            assertEquals(2, player.mediaItemCount)
+            assertEquals(added.mediaId, player.getMediaItemAt(1).mediaId)
+            assertTrue(ma.sent("player_queues/play_media").isEmpty())
+
+            fail = false
+            player.play()
+            waitUntil { ma.sent("player_queues/play_media").size >= 2 }
+            val plays = ma.sent("player_queues/play_media")
+            assertEquals(2, plays.size)
+            assertTrue(plays.first().contains(selected.mediaId))
+            assertTrue(plays.last().contains(added.mediaId))
+        } finally {
+            player.release()
+            scope.cancel()
+        }
+    }
+
+    @Test fun failedFirstTrackKeepsThePhoneQueuePausedForRetry() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        var fail = true
+        val player = MusicAssistantPlayer(kitchen, scope) { item, _ ->
+            if (fail && item.mediaId == "bbbbbbbbbb2") null else media(item.mediaId)
+        }
+        try {
+            val songs = listOf("aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3").map(::phoneSong)
+            player.handOff(songs, 1, 90_000)
+            waitUntil { !player.playWhenReady }
+            assertFalse(player.playWhenReady)
+            assertEquals(3, player.mediaItemCount)
+            assertEquals(1, player.currentMediaItemIndex)
+            assertEquals(90_000L, player.currentPosition)
+            assertTrue(ma.sent("player_queues/play_media").isEmpty())
+            assertTrue(ma.sent("player_queues/seek").isEmpty())
+
+            fail = false
+            player.play()
+            waitUntil { ma.sent("player_queues/play_media").isNotEmpty() }
+            assertTrue(ma.sent("player_queues/play_media").first().contains("bbbbbbbbbb2"))
+        } finally {
+            player.release()
             scope.cancel()
         }
     }
