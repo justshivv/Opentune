@@ -277,42 +277,57 @@ object Downloads {
     @Synchronized
     fun enqueueAll(context: Context, songs: List<Song>) {
         val app = context.applicationContext
-        val next = _entries.value.toMutableMap()
-        val cancel = mutableListOf<String>()
-        var changed = false
+        // Build the new rows first; the expensive lookups don't need to be repeated if a
+        // worker advances one of the entries while the update decides what to merge.
+        val additions = LinkedHashMap<String, DownloadEntry>()
         for (song in songs) {
-            if (!com.opentune.data.isYouTubeId(song.videoId)) continue
-            val existing = next[song.videoId]
-            // An explicit download keeps this copy permanently, outside the smart budget.
-            if (existing?.smartDownload == true) {
-                if (existing.state == DownloadState.DONE) {
-                    next[song.videoId] = existing.copy(smartDownload = false)
-                    changed = true
-                    continue
-                }
-                if (existing.state == DownloadState.DOWNLOADING) {
-                    next[song.videoId] = existing.copy(smartDownload = false)
-                    changed = true
-                    continue
-                }
-                if (existing.state == DownloadState.QUEUED) existing.workId?.let { cancel += it }
-            }
-            if (existing?.state == DownloadState.DONE || existing?.state == DownloadState.DOWNLOADING ||
-                (existing?.state == DownloadState.QUEUED && !existing.smartDownload)) continue
-            // A promoted queued copy uses the listener's manual-download constraints.
+            if (!com.opentune.data.isYouTubeId(song.videoId) || song.videoId in additions) continue
             // A device with its own rules (the watch) never asks for lossless.
             val preferred = if (DownloadRules.device != null) null else com.opentune.data.lossless.ExternalStreams.downloadPreference(song.videoId)
-            next[song.videoId] = DownloadEntry(
+            additions[song.videoId] = DownloadEntry(
                 SongRef.of(song),
                 workId = null,
-                preferLossless = preferred != null || existing?.preferLossless == true,
-                preferredRenditionKey = preferred?.key ?: existing?.preferredRenditionKey,
-                smartDownload = false,
+                preferLossless = preferred != null,
+                preferredRenditionKey = preferred?.key,
             )
-            changed = true
+        }
+        if (additions.isEmpty()) return
+        val cancel = mutableListOf<String>()
+        var changed = false
+        // Apply against the latest map atomically: a worker may finish or fail a song while a
+        // big playlist is being prepared, and that update must never be overwritten.
+        _entries.update { current ->
+            cancel.clear()
+            changed = false
+            val next = current.toMutableMap()
+            for ((id, addition) in additions) {
+                val existing = next[id]
+                // An explicit download keeps this copy permanently, outside the smart budget.
+                if (existing?.smartDownload == true) {
+                    if (existing.state == DownloadState.DONE) {
+                        next[id] = existing.copy(smartDownload = false)
+                        changed = true
+                        continue
+                    }
+                    if (existing.state == DownloadState.DOWNLOADING) {
+                        next[id] = existing.copy(smartDownload = false)
+                        changed = true
+                        continue
+                    }
+                    if (existing.state == DownloadState.QUEUED) existing.workId?.let { cancel += it }
+                }
+                if (existing?.state == DownloadState.DONE || existing?.state == DownloadState.DOWNLOADING ||
+                    (existing?.state == DownloadState.QUEUED && !existing.smartDownload)) continue
+                // A promoted queued copy uses the listener's manual-download constraints.
+                next[id] = addition.copy(
+                    preferLossless = addition.preferLossless || existing?.preferLossless == true,
+                    preferredRenditionKey = addition.preferredRenditionKey ?: existing?.preferredRenditionKey,
+                )
+                changed = true
+            }
+            if (changed) next else current
         }
         if (!changed) return
-        _entries.value = next
         val manager = runCatching { WorkManager.getInstance(app) }.getOrNull()
         cancel.forEach { id ->
             runCatching { java.util.UUID.fromString(id) }.getOrNull()?.let { manager?.cancelWorkById(it) }
@@ -484,9 +499,17 @@ object Downloads {
         val app = context.applicationContext
         val wm = runCatching { WorkManager.getInstance(app) }.getOrNull() ?: return
         val liveStates = setOf(androidx.work.WorkInfo.State.ENQUEUED, androidx.work.WorkInfo.State.RUNNING, androidx.work.WorkInfo.State.BLOCKED)
-        val live = runCatching { wm.getWorkInfosByTag(TAG).get() }.getOrNull()
-            ?.filter { it.state in liveStates }
-            ?.mapTo(HashSet()) { it.id.toString() } ?: return
+        val live = runCatching {
+            wm.getWorkInfosByTag(TAG).get()
+                .filter { it.state in liveStates }
+                .mapTo(HashSet()) { it.id.toString() }
+        }.getOrNull()
+        if (live == null) {
+            // WorkManager couldn't be asked which jobs are alive: leave existing ownership alone,
+            // but still hand out slots to songs that are just waiting in our queue.
+            synchronized(this) { pumpQueue(app) }
+            return
+        }
         // Older versions scheduled every song in the playlist at once. Keep only the bounded
         // window alive and let the rest go back to the queue, so an update doesn't resume the storm.
         val scheduled = loaded.values.filter { e ->
