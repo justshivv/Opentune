@@ -381,7 +381,7 @@ object Connect {
                 // that secret would hear where everyone went), and it isn't listened to any more.
                 // This group, or one it came from (where someone with a leaked secret may have moved it to a
                 // group of their own): the devices there aren't brought along, and nothing goes back.
-                val leaving = cameFromLeft(readLeft + leftTags())
+                val leaving = cameFromLeft(readLeft + leftTags() + heedLeft())
                 join(kept, bring = !leaving, remember = !leaving)
             }
                 .onFailure { com.opentune.data.DebugLog.w("Connect", "account sync: ${it.message}") }
@@ -484,7 +484,7 @@ object Connect {
     suspend fun join(invite: ConnectInvite): Joined? {
         val joined = knocking(invite) ?: return null
         // Refused (a group left because its secret got out): not joined, and not said to be.
-        if (kotlinx.coroutines.withContext(Dispatchers.Main) { pair(joined.group) }) return joined
+        if (kotlinx.coroutines.withContext(Dispatchers.Main) { pair(joined.group, joined.left) }) return joined
         lastLinkOutdated = true
         return null
     }
@@ -507,7 +507,7 @@ object Connect {
     /** The watch's side of [addWatch]: joins the group it was sent, and signs in with the session if one came. */
     fun accept(offer: WatchOffer) {
         noteHeard(offer.left)
-        ConnectGroup.parse(offer.group)?.let { join(it, bring = false) }
+        ConnectGroup.parse(offer.group)?.let { join(it, bring = false, knownLeft = offer.left) }
         offer.cookie?.let { com.opentune.data.account.AccountStore.signIn(it) }
     }
 
@@ -531,21 +531,25 @@ object Connect {
      * old group come along: pairing only ever adds devices, it never leaves
      * some behind.
      */
-    fun join(group: ConnectGroup, bring: Boolean = true, remember: Boolean = true, followed: Boolean = false) {
+    /**
+     * [followed]: another device said where it went, and this one follows. [knownLeft]: groups the device
+     * letting this one in named as left, heeded at once (see [cameFromLeft]).
+     */
+    fun join(group: ConnectGroup, bring: Boolean = true, remember: Boolean = true, followed: Boolean = false, knownLeft: Collection<String> = emptyList()) {
         if (group == _group.value) return
         // A group left because its secret got out (an old link, or a device that missed the change): never again.
         if (group.tag in leftTags()) return com.opentune.data.DebugLog.w("Connect", "not joining a group left because its secret got out")
         val old = _group.value
-        // Coming from a group known to be left, now or on the way to the one it's in (a holder of the leaked
-        // secret can move a device to a group of their own with a "follow me"): nothing of the old ones is
-        // brought or kept.
-        val tainted = cameFromLeft(heedLeft())
+        // Coming from a group known to be left, now or where it first followed others from (a holder of the
+        // leaked secret can move a device on to groups of their own with a "follow me"): nothing of the old
+        // ones is brought or kept.
+        val tainted = cameFromLeft(heedLeft() + knownLeft)
         val bring = bring && !tainted
         val remember = remember && !tainted
-        // Followed there (another device said where it went): the way it came is remembered, for when the
-        // group it came from turns out to have been left. Joined on purpose, that's behind it.
-        val path = if (followed && old != null) (movedFrom() + old.tag).distinct().takeLast(ConnectSession.MAX_LEFT) else emptyList()
-        prefs?.edit { if (path.isEmpty()) remove("moved_from") else putString("moved_from", path.joinToString(",")) }
+        // Followed there: where it first followed others from is remembered, however many times it follows
+        // on, for when that group turns out to have been left. Joined on purpose, that's behind it.
+        val origin = if (followed && old != null) movedFrom() ?: old.tag else null
+        prefs?.edit { if (origin == null) remove("moved_from") else putString("moved_from", origin) }
         _group.value = group
         // The old group is listened to for a while longer, for its devices that were off just now.
         val former = if (remember) (listOfNotNull(old?.encoded) + formerSecrets()).filter { it != group.encoded }.distinct().take(MAX_FORMER) else emptyList()
@@ -568,8 +572,8 @@ object Connect {
     private fun formerSecrets(): List<String> = sealedGet("former")?.split(',')?.filter { it.isNotBlank() }.orEmpty()
 
     /** Pairing with another device's code: its group, with this one's devices brought along and kept in the account. */
-    fun pair(group: ConnectGroup): Boolean {
-        join(group)
+    fun pair(group: ConnectGroup, knownLeft: Collection<String> = emptyList()): Boolean {
+        join(group, knownLeft = knownLeft)
         if (_group.value != group) return false
         syncAccount(push = true)
         return true
@@ -598,12 +602,14 @@ object Connect {
     /** The tags of groups left because their secret got out, as the account named them (newest last). */
     private fun leftTags(): List<String> = prefs?.getString("left_tags", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
 
-    /** The groups this device followed another out of, to the one it's in (oldest first): none once it joined one on purpose. */
-    private fun movedFrom(): List<String> = prefs?.getString("moved_from", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+    /** The group this device first followed others out of, to get where it is: none once it joined one on purpose. */
+    private fun movedFrom(): String? = prefs?.getString("moved_from", null)?.ifBlank { null }
 
-    /** Whether this device's group, one it was in before, or one it followed out of to get here is among [left]. */
-    private fun cameFromLeft(left: Collection<String>): Boolean =
-        (listOfNotNull(_group.value?.tag) + formerSecrets().mapNotNull { ConnectGroup.parse(it)?.tag } + movedFrom()).any { it in left }
+    /**
+     * Whether this device's group, or the one it first followed others out of to get here, is among [left].
+     * Former groups among them aren't: the session tells those nothing anyway.
+     */
+    private fun cameFromLeft(left: Collection<String>): Boolean = listOfNotNull(_group.value?.tag, movedFrom()).any { it in left }
 
     /** Groups other devices said were left ([Presence.left], or the answer letting this device in): see [LeftGroups]. */
     private fun heardTags(): List<String> = prefs?.getString("heard_left", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
