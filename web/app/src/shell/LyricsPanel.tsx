@@ -2,7 +2,7 @@
 import '@uimaxbai/am-lyrics/am-lyrics.js';
 import { isDesktop } from '@/desktop/desktop';
 import { Check, ChevronDown, Loader2, Minus, Settings2 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { useCanvas } from '@/data/spotify/canvas';
 import { getBridge } from '@/extension/bridge';
 import { Menu, MenuHeader, MenuItem, MenuSeparator } from '@/components/Menu';
@@ -92,13 +92,34 @@ const FULL_SIZE =
   ' --lyrics-scroll-padding-top: 30%; --am-lyrics-inline-padding: 0px; }';
 
 /**
+ * Parts of am-lyrics' chrome and fallback text carry their own hardcoded white
+ * (#ffffff80, #ffffff4d, #aaa), which vanishes on the light side panel. Drive
+ * them from its palette variables instead, so they follow the theme and the
+ * on-dark palette over a Canvas or in full screen.
+ */
+const THEME_CHROME =
+  '.romanized-line, .no-lyrics, .lyrics-footer.active { color: var(--lyplus-text-secondary); }' +
+  '.lyrics-header .download-button, .format-select, .source-switch-btn, .control-button {' +
+  ' color: color-mix(in srgb, var(--lyplus-text-primary) 62%, transparent); }' +
+  '.lyrics-header .download-button:hover, .lyrics-header .download-button.active,' +
+  '.format-select:hover, .control-button:hover { color: var(--lyplus-text-primary); }' +
+  '.format-select, .source-switch-btn {' +
+  ' background-color: color-mix(in srgb, var(--lyplus-text-primary) 6%, transparent); }' +
+  '.format-select, .control-button {' +
+  ' border-color: color-mix(in srgb, var(--lyplus-text-primary) 30%, transparent); }' +
+  '.format-select:hover, .control-button:hover {' +
+  ' border-color: color-mix(in srgb, var(--lyplus-text-primary) 50%, transparent); }' +
+  '.control-button.active {' +
+  ' background-color: var(--lyplus-text-primary); border-color: var(--lyplus-text-primary); color: var(--pageBG); }';
+
+/**
  * am-lyrics, exactly as it is, fed our TTML and a steered clock (prompt §10.2).
  * The clock reads the media time each frame, stamps the reading with when it
  * was taken, and is told about every seek and track change: the "lyric clock
  * dates readings by sample time" lesson. No React state per frame: the time is
  * written straight onto the element.
  */
-function LyricsView({ ttml, full }: { ttml: string; full: boolean }) {
+function LyricsView({ ttml, full, onDark }: { ttml: string; full: boolean; onDark: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const element = useRef<AmLyricsElement | null>(null);
   const deck = usePlayer((s) => s.deck);
@@ -118,12 +139,12 @@ function LyricsView({ ttml, full }: { ttml: string; full: boolean }) {
     el.ttml = ttml;
     el.interpolate = true;
     el.autoScroll = true;
-    // am-lyrics derives its whole lyric palette (active and inactive lines) from
-    // this colour. Follow the app's primary text token: dark in the light side
-    // panel, light in the dark one and in the full-screen player ([data-full-screen]).
+    // am-lyrics derives its whole lyric palette from --am-lyrics-highlight-color;
+    // the host wrapper sets it to the app's primary text token, or its on-dark
+    // token over a Canvas.
     el.highlightColor = 'var(--systemPrimary)';
     el.fontFamily = LYRIC_FONT;
-    el.className = 'block min-h-0 flex-1 overflow-hidden [--am-lyrics-highlight-color:var(--systemPrimary)]';
+    el.className = 'block min-h-0 flex-1 overflow-hidden';
     el.toggleAttribute('data-full', full);
     const onLineClick = (event: Event) => {
       const timestamp = (event as CustomEvent<{ timestamp: number }>).detail?.timestamp;
@@ -139,7 +160,7 @@ function LyricsView({ ttml, full }: { ttml: string; full: boolean }) {
       const root = el.shadowRoot;
       if (!root) return;
       const sheet = new CSSStyleSheet();
-      sheet.replaceSync(HIDE_FOOTER + FAR_LINES + FULL_SIZE);
+      sheet.replaceSync(HIDE_FOOTER + FAR_LINES + FULL_SIZE + THEME_CHROME);
       root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
       // The full-screen column fades its top edge, but am-lyrics' toolbar
       // (romanize, translate, download) sits at the top of the same scroller
@@ -268,6 +289,8 @@ function LyricsView({ ttml, full }: { ttml: string; full: boolean }) {
     };
   }, [deck, videoId, ttml, far]);
 
+  // The wrapper carries am-lyrics' text palette, so a Canvas backdrop (dark in
+  // either appearance) can switch the lyrics to the on-dark colour live.
   // am-lyrics renders and scrolls itself; it only needs the space. Full screen fades it out at the top and bottom.
   return (
     <div
@@ -277,6 +300,7 @@ function LyricsView({ ttml, full }: { ttml: string; full: boolean }) {
           ? 'flex min-h-0 flex-1 [mask-image:linear-gradient(180deg,transparent,#000_var(--lyrics-top-fade,0px),#000_50%,transparent)]'
           : 'flex min-h-0 flex-1'
       }
+      style={{ '--am-lyrics-highlight-color': onDark ? 'var(--systemPrimary-onDark)' : 'var(--systemPrimary)' } as CSSProperties}
     />
   );
 }
@@ -471,6 +495,8 @@ export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' 
   const fontReady = useLyricFont();
   const result = lyrics.data;
   const full = variant === 'full';
+  // CanvasBackdrop is a mostly dark video behind the lines even in light mode.
+  const canvasShown = !!canvas && variant === 'panel';
   const empty = full
     ? 'flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center type-title-3 text-secondary'
     : 'flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-20 text-center type-[400_12px/16px] text-secondary';
@@ -478,7 +504,7 @@ export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' 
 
   return (
     <div className={full ? `${panel} ${fullSizes}` : panel}>
-      {canvas && variant === 'panel' && <CanvasBackdrop url={canvas} />}
+      {canvasShown && canvas && <CanvasBackdrop url={canvas} />}
       <ProviderPicker current={result?.source ?? null} full={full} />
       {/* Only worth raising when nothing was found: then the hosts behind the extension might have it. */}
       {/* The desktop app has no permission to ask for: it reaches its lyric providers as they are. */}
@@ -493,7 +519,7 @@ export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' 
           <Loader2 size={20} className="animate-spin" />
         </div>
       ) : result ? (
-        <LyricsView ttml={result.ttml} full={full} />
+        <LyricsView ttml={result.ttml} full={full} onDark={canvasShown} />
       ) : (
         <div className={empty}>
           <p className={emptyTitle}>No lyrics available</p>
