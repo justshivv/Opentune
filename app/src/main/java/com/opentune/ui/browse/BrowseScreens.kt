@@ -1274,7 +1274,7 @@ private fun ListMoreSheet(c: com.opentune.data.Collection, isAlbum: Boolean, act
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Download), "Download all") {
                 close()
                 com.opentune.data.tips.Tips.done(com.opentune.data.tips.Tip.DOWNLOAD)
-                c.songs.forEach { com.opentune.data.download.Downloads.enqueue(context, it) }
+                com.opentune.data.download.Downloads.enqueueAll(context, c.songs)
                 fromList?.keepWhole(c.songs)
                 com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Downloading {0} songs", c.songs.size), context)
             }
