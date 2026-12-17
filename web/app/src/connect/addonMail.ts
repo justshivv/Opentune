@@ -128,6 +128,23 @@ export function merged(group: SyncedAddon[], mine: SyncedAddon[]): SyncedAddon[]
   return [...group, ...mine.filter((s) => !refs.has(refOf(s)))];
 }
 
+/**
+ * [mine] with what [theirs] changed in [base] since (AddonSyncRules.rebased on the phone): the add-ons it
+ * dropped gone, the ones it added after, the ones it switched switched (where this side hasn't switched them
+ * itself). What this side changed since [base] stays, so neither side's changes are lost.
+ */
+export function rebased(mine: SyncedAddon[], base: SyncedAddon[], theirs: SyncedAddon[]): SyncedAddon[] {
+  const was = new Map(base.map((s) => [refOf(s), s]));
+  const now = new Map(theirs.map((s) => [refOf(s), s]));
+  const kept = mine.filter((m) => !was.has(refOf(m)) || now.has(refOf(m))).map((m) => {
+    const b = was.get(refOf(m));
+    const t = now.get(refOf(m));
+    return b && t && t.on !== b.on && m.on === b.on ? { ...m, on: t.on } : m;
+  });
+  const refs = new Set(kept.map(refOf));
+  return [...kept, ...theirs.filter((t) => !refs.has(refOf(t)) && !was.has(refOf(t)))];
+}
+
 /** Whether "both together" fits: no more than [MAX_OWN] of the listener's own add-ons. */
 export const canCombine = (group: SyncedAddon[], mine: SyncedAddon[]): boolean => ownCount(merged(group, mine)) <= MAX_OWN;
 

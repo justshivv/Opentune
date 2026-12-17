@@ -108,6 +108,23 @@ object AddonSyncRules {
         return group + mine.filter { it.ref !in refs }
     }
 
+    /**
+     * [mine] with what [theirs] changed in [base] since: the add-ons it dropped gone, the ones it added
+     * after, the ones it switched switched (where this side hasn't switched them itself). What this side
+     * changed since [base] stays, so neither side's changes are lost.
+     */
+    fun rebased(mine: List<SyncedAddon>, base: List<SyncedAddon>, theirs: List<SyncedAddon>): List<SyncedAddon> {
+        val was = base.associateBy { it.ref }
+        val now = theirs.associateBy { it.ref }
+        val kept = mine.filter { it.ref !in was || it.ref in now }.map { m ->
+            val b = was[m.ref]
+            val t = now[m.ref]
+            if (b != null && t != null && t.on != b.on && m.on == b.on) m.copy(on = t.on) else m
+        }
+        val refs = kept.mapTo(HashSet()) { it.ref }
+        return kept + theirs.filter { it.ref !in refs && it.ref !in was }
+    }
+
     /** Whether "both together" fits: no more than [MAX_OWN] of the listener's own add-ons. */
     fun canCombine(group: List<SyncedAddon>, mine: List<SyncedAddon>): Boolean = ownCount(merged(group, mine)) <= MAX_OWN
 

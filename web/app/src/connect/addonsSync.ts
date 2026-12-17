@@ -6,7 +6,7 @@ import { toast } from '@/components/toastStore';
 import { readStored, writeStored } from '@/reco/storage';
 import { RelayPool, type NostrEvent } from '@/together/nostr';
 import { RELAYS } from '@/together/session';
-import { AddonMail, apply, canCombine, clean, keptOf, merged, refOf, same, shareable, withKept, type AddonsBox, type KeptAddon, type SyncedAddon } from './addonMail';
+import { AddonMail, apply, canCombine, clean, keptOf, merged, rebased, refOf, same, shareable, withKept, type AddonsBox, type KeptAddon, type SyncedAddon } from './addonMail';
 
 /** A device's own add-on list, as AddonsSync reads and changes it. */
 export interface SyncedAddonList {
@@ -178,9 +178,9 @@ const arrivalToast = (a: AddonArrival) => toast(a.from ? `New audio add-on from 
  * said before the relays have told what they keep, after every reconnect. The first time, two
  * different lists wait for the person's pick.
  */
-/** How far ahead of this device's clock a list's time is believed. */
 /** The person's own add-ons in [list], by address (sorted): what tells two lists apart for declined. */
 const ownOf = (list: SyncedAddon[]): string => list.flatMap((s) => (s.url ? [s.url] : [])).sort().join('\n');
+/** How far ahead of this device's clock a list's time is believed. */
 const AHEAD_MS = 10 * 60_000;
 
 export class AddonsSync {
@@ -197,6 +197,10 @@ export class AddonsSync {
   private askedAbout: AddonsBox | null = null;
   /** Fresh lists from other devices already merged here or asked about (by and time): not again. */
   private readonly handledFresh = new Set<string>();
+  /** The newest fresh list of each other device merged here: what its later fresh ones changed is told from it. */
+  private readonly freshBase = new Map<string, AddonsBox>();
+  /** This browser's own fresh lists said lately (time to list): what an answer to an older one changed is told from it. */
+  private readonly saidFresh = new Map<number, SyncedAddon[]>();
   /** Lists the person kept this browser's own over (their add-ons' addresses, sorted): not asked about again. */
   private readonly declined = new Set<string>();
   /** One step at a time: boxes open asynchronously. */
@@ -319,6 +323,7 @@ export class AddonsSync {
     if (!this.latest || box.at > this.latest.at || (box.at === this.latest.at && box.by > this.latest.by)) this.latest = box;
     if (!this.ready) return;
     if (!this.store.settled) await this.firstTime(this.latest);
+    else if (this.rebaseOf(box)) await this.rebase(box, this.rebaseOf(box)!);
     // Not the newest perhaps (an older list, or one as old as this browser's own), but one to merge.
     else if (this.toMerge(box) && !box.over?.startsWith(`${this.myId}@`)) await this.reopen(box);
     else await this.reconcile(false);
@@ -336,6 +341,32 @@ export class AddonsSync {
   /** [box]'s key when it's another device's fresh list: the answer names it (over). */
   private answering(box: AddonsBox): string | undefined {
     return box.fresh && box.by !== this.myId ? `${box.by}@${box.at}` : undefined;
+  }
+
+  /**
+   * The earlier fresh list of [box]'s device merged here, when [box] is a later fresh one of it: that device
+   * changed its list before it heard the answer. Its changes are taken, not merged back.
+   */
+  private rebaseOf(box: AddonsBox): AddonsBox | undefined {
+    if (box.by === this.myId || !box.fresh || this.store.alone || this.handledFresh.has(`${box.by}@${box.at}`)) return undefined;
+    const base = this.freshBase.get(box.by);
+    return base && base.at < box.at ? base : undefined;
+  }
+
+  /** [box]'s changes since [base], an earlier fresh list of its device merged here, made here too; answered. */
+  private async rebase(box: AddonsBox, base: AddonsBox): Promise<void> {
+    this.noteEdits();
+    this.noteFresh(box);
+    this.settle();
+    this.adopt(rebased(this.mine(), clean(base.sources), clean(box.sources)));
+    this.store.at = this.after(box);
+    await this.say(this.answering(box));
+  }
+
+  private noteFresh(box: AddonsBox): void {
+    if (!box.fresh || box.by === this.myId) return;
+    this.handledFresh.add(`${box.by}@${box.at}`);
+    if ((this.freshBase.get(box.by)?.at ?? -1) < box.at) this.freshBase.set(box.by, box);
   }
 
   /** Back to the first-time choice over [box]: this browser's list and it are combined, or the person asked. */
@@ -371,7 +402,6 @@ export class AddonsSync {
   private async reconcile(again: boolean): Promise<void> {
     this.noteEdits();
     const box = this.latest;
-    console.log('REC', this.myId, JSON.stringify({ alone: this.store.alone, at: this.store.at, box: box && { by: box.by, at: box.at, fresh: box.fresh, over: box.over } }));
     // Another device merged this browser's fresh list, or the person picked over it there: it was seen, so this
     // browser's list is no longer fresh. As it is now: what comes back is an edit like any. An earlier version
     // (changed here meanwhile): the changes made here since go on top of what came back, and nothing that came
@@ -379,14 +409,20 @@ export class AddonsSync {
     if (box && this.store.alone && box.by !== this.myId && box.over?.startsWith(`${this.myId}@`)) {
       if (box.over === `${this.myId}@${this.store.at}`) this.store.alone = false;
       else {
+        // What the other device changed in the list it answered, over this browser's as it is now; with that
+        // list forgotten (a reload), all it has is kept.
+        const base = this.saidFresh.get(Number(box.over.slice(box.over.indexOf('@') + 1)));
+        const came = clean(box.sources);
         this.settle();
-        this.adopt(merged(this.mine(), clean(box.sources)));
+        this.adopt(base ? rebased(this.mine(), base, came) : merged(this.mine(), came));
         this.store.at = this.after(box);
         return this.say();
       }
     }
     if (!box) {
       if (this.store.at > 0) await this.say(); // The relays forgot it.
+    } else if (this.rebaseOf(box)) {
+      await this.rebase(box, this.rebaseOf(box)!);
     } else if (this.toMerge(box)) {
       // A list never merged with another's, here or there, isn't an edit to take or outdo, whatever the times
       // say: taken, one would drop what the other has and it lacks. Combined, or the person asked.
@@ -409,7 +445,7 @@ export class AddonsSync {
     const mine = this.mine();
     const theirs = clean(box.sources);
     const over = this.answering(box);
-    if (over) this.handledFresh.add(over);
+    this.noteFresh(box);
     if (same(theirs, mine)) {
       this.settle();
       this.store.at = Math.max(box.at, this.latest?.at ?? 0);
@@ -496,10 +532,13 @@ export class AddonsSync {
     // it, not take it, and answer with theirs. Once one is merged here, it's an edit like any.
     const fresh = this.store.alone;
     const box: AddonsBox = { v: 1, at: this.store.at, by: this.myId, sources, ...(fresh ? { fresh: true as const } : {}), ...(over ? { over } : {}) };
-    console.log('SAY', this.myId, JSON.stringify({ at: box.at, fresh, over, n: sources.length }));
     const created = Math.max(Math.floor(this.clock() / 1000), this.latestCreated + 1);
     // Not sent (no relay open): said once they're back and through what they keep.
     if (!pool.publish(await this.mail.event(box, created))) return;
+    if (fresh) {
+      this.saidFresh.set(box.at, sources);
+      while (this.saidFresh.size > 8) this.saidFresh.delete(this.saidFresh.keys().next().value!);
+    }
     this.latest = box;
     this.latestCreated = created;
   }

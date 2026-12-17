@@ -117,6 +117,10 @@ internal class AddonsSync(
     private var askedAbout: AddonsBox? = null
     /** Fresh lists from other devices already merged here or asked about (by and time): not again. */
     private val handledFresh = HashSet<String>()
+    /** The newest fresh list of each other device merged here: what its later fresh ones changed is told from it. */
+    private val freshBase = HashMap<String, AddonsBox>()
+    /** This device's own fresh lists said lately (time to list): what an answer to an older one changed is told from it. */
+    private val saidFresh = LinkedHashMap<Long, List<SyncedAddon>>()
     /** Lists the person kept this device's own over (their add-ons, by address): not asked about again. */
     private val declined = HashSet<Set<String>>()
 
@@ -218,6 +222,7 @@ internal class AddonsSync(
     private suspend fun consider(box: AddonsBox) {
         when {
             !store.settled -> firstTime(latest ?: box)
+            rebaseOf(box) != null -> rebase(box, rebaseOf(box)!!)
             // Not the newest perhaps (an older list, or one as old as this device's own), but one to merge.
             toMerge(box) && box.over?.startsWith("$myId@") != true -> reopen(box)
             else -> reconcile()
@@ -231,6 +236,31 @@ internal class AddonsSync(
      */
     private fun toMerge(box: AddonsBox): Boolean =
         box.by != myId && (store.alone || (box.fresh && "${box.by}@${box.at}" !in handledFresh))
+
+    /**
+     * The earlier fresh list of [box]'s device merged here, when [box] is a later fresh one of it: that device
+     * changed its list before it heard the answer. Its changes are taken, not merged back.
+     */
+    private fun rebaseOf(box: AddonsBox): AddonsBox? {
+        if (box.by == myId || !box.fresh || store.alone || "${box.by}@${box.at}" in handledFresh) return null
+        return freshBase[box.by]?.takeIf { it.at < box.at }
+    }
+
+    /** [box]'s changes since [base], an earlier fresh list of its device merged here, made here too; answered. */
+    private suspend fun rebase(box: AddonsBox, base: AddonsBox) {
+        noteEdits()
+        noteFresh(box)
+        settle()
+        adopt(AddonSyncRules.rebased(mine(), AddonSyncRules.clean(base.sources), AddonSyncRules.clean(box.sources)))
+        store.at = after(box)
+        say(answering(box))
+    }
+
+    private fun noteFresh(box: AddonsBox) {
+        if (!box.fresh || box.by == myId) return
+        handledFresh += "${box.by}@${box.at}"
+        if ((freshBase[box.by]?.at ?: -1L) < box.at) freshBase[box.by] = box
+    }
 
     /** Back to the first-time choice over [box]: this device's list and it are combined, or the person asked. */
     private suspend fun reopen(box: AddonsBox) {
@@ -251,8 +281,12 @@ internal class AddonsSync(
         if (box != null && store.alone && box.by != myId && box.over?.startsWith("$myId@") == true) {
             if (box.over == "$myId@${store.at}") store.alone = false
             else {
+                // What the other device changed in the list it answered, over this device's as it is now; with
+                // that list forgotten (a restart), all it has is kept.
+                val base = box.over?.substringAfter('@')?.toLongOrNull()?.let { saidFresh[it] }
+                val came = AddonSyncRules.clean(box.sources)
                 settle()
-                adopt(AddonSyncRules.merged(mine(), AddonSyncRules.clean(box.sources)))
+                adopt(if (base != null) AddonSyncRules.rebased(mine(), base, came) else AddonSyncRules.merged(mine(), came))
                 store.at = after(box)
                 return say()
             }
@@ -261,6 +295,7 @@ internal class AddonsSync(
             box == null -> if (store.at > 0) say() // The relays forgot it.
             // A list never merged with another's, here or there, isn't an edit to take or outdo, whatever the
             // times say: taken, one would drop what the other has and it lacks. Combined, or the person asked.
+            rebaseOf(box) != null -> rebase(box, rebaseOf(box)!!)
             toMerge(box) -> reopen(box)
             box.at > store.at -> take(box)
             box.at < store.at -> say()
@@ -280,7 +315,7 @@ internal class AddonsSync(
     private suspend fun firstTime(box: AddonsBox) {
         val mine = mine()
         val theirs = AddonSyncRules.clean(box.sources)
-        if (box.fresh && box.by != myId) handledFresh += "${box.by}@${box.at}"
+        noteFresh(box)
         when {
             AddonSyncRules.same(theirs, mine) -> {
                 settle()
@@ -371,6 +406,10 @@ internal class AddonsSync(
         val created = maxOf(clock() / 1000, latestCreated + 1)
         // Not sent (no relay open): said once they're back and through what they keep.
         if (!transport.publish(mail.event(box, created))) return
+        if (fresh) {
+            saidFresh[box.at] = sources
+            while (saidFresh.size > 8) saidFresh.remove(saidFresh.keys.first())
+        }
         latest = box
         latestCreated = created
         Log.i(TAG, "shared the add-on list (${sources.size})")

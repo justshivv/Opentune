@@ -134,7 +134,10 @@ class AddonSyncTest {
         var lateMs = 0L
         /** Sends that are taken but never get anywhere (a dead socket). */
         var lose = 0
+        /** How long a send takes to reach the others (a slow relay, a phone put away). */
+        var liveMs = 0L
         private val live = MutableSharedFlow<NostrEvent>(extraBufferCapacity = 64)
+        private val later = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         inner class Link : RoomTransport {
             private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -164,7 +167,7 @@ class AddonSyncTest {
                 if (lose > 0) { lose--; return true }
                 said++
                 if (kept.let { it == null || event.createdAt >= it.createdAt }) kept = event
-                live.tryEmit(event)
+                if (liveMs == 0L) live.tryEmit(event) else later.launch { delay(liveMs); live.emit(event) }
                 return true
             }
             override fun close() { scope.cancel() }
@@ -380,16 +383,36 @@ class AddonSyncTest {
         val relay = Relay()
         val phone = Device("phone", relay, listOf(own("x"), own("y")))
         waitFor { relay.kept != null && phone.store.settled }
-        // Another device joins with the same list: it says nothing, so the phone never hears one.
+        // Another device joins with the same list and answers the phone's fresh one, but the answer is slow.
+        relay.liveMs = 300
         val web = Device("web", relay, listOf(own("x"), own("y")))
         waitFor { web.store.settled }
-        // The phone removes y, then x: each is an edit, taken without asking.
+        // The phone removes y before it hears the answer, then x: each is taken without asking.
         phone.list.edit(listOf(own("x")))
         waitFor { web.list.items.value.bare() == listOf(own("x")) }
         phone.list.edit(emptyList())
         waitFor { web.list.items.value.bare().isEmpty() }
         assertNull(web.sync.question.value)
         phone.stop(); web.stop()
+    }
+
+    @Test fun aRemovalBeforeTheAnswerKeepsWhatTheOtherDeviceAdded() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), own("y")))
+        waitFor { relay.kept != null && phone.store.settled }
+        // A PC with z besides combines the phone's fresh list; its answer is slow.
+        relay.liveMs = 300
+        val pc = Device("pc", relay, listOf(own("x"), own("y"), own("z")))
+        waitFor { pc.store.settled }
+        // The phone removes y before the answer comes: y goes on both, and z comes to the phone.
+        phone.list.edit(listOf(own("x")))
+        waitFor { phone.list.items.value.bare() == listOf(own("x"), own("z")) && pc.list.items.value.bare() == listOf(own("x"), own("z")) }
+        runBlocking { delay(1000) }
+        assertEquals(listOf(own("x"), own("z")), phone.list.items.value.bare())
+        assertEquals(listOf(own("x"), own("z")), pc.list.items.value.bare())
+        assertNull(pc.sync.question.value)
+        assertNull(phone.sync.question.value)
+        phone.stop(); pc.stop()
     }
 
     @Test fun aRemovalOnTheFirstDeviceIsntUndoneByOneThatCombined() {

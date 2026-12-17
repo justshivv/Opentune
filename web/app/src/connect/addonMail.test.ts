@@ -92,6 +92,8 @@ describe('between devices', () => {
     lateMs = 0;
     /** Sends that are taken but never get anywhere (a dead socket). */
     lose = 0;
+    /** How long a send takes to reach the others (a slow relay, a phone put away). */
+    liveMs = 0;
     private listeners = new Set<(e: NostrEvent) => void>();
     links: Link[] = [];
     factory: AddonsTransportFactory = (_filter, onEvent, onConnected, onCatchUp) => {
@@ -124,7 +126,8 @@ describe('between devices', () => {
           if (this.lose > 0) { this.lose--; return true; }
           this.said++;
           if (!this.kept || event.created_at >= this.kept.created_at) this.kept = event;
-          for (const l of this.listeners) if (l !== onEvent) l(event);
+          const deliver = () => { for (const l of this.listeners) if (l !== onEvent) l(event); };
+          if (this.liveMs === 0) deliver(); else setTimeout(deliver, this.liveMs);
           return true;
         },
         close: () => { open = false; this.listeners.delete(onEvent); },
@@ -337,15 +340,36 @@ describe('between devices', () => {
     const phone = new List([own('x'), own('y')]);
     const a = await device('phone', relay, phone);
     await until(() => relay.kept != null);
-    // Another device joins with the same list: it says nothing, so the phone never hears one.
+    // Another device joins with the same list and answers the phone's fresh one, but the answer is slow.
+    relay.liveMs = 300;
     const web = new List([own('x'), own('y')]);
     const b = await device('web', relay, web);
-    await wait(100);
-    // The phone removes y, then x: each is an edit, taken without asking.
+    // The phone removes y before it hears the answer, then x: each is taken without asking.
     phone.set([own('x')]);
     await until(() => web.items.length === 1);
     phone.set([]);
     await until(() => web.items.length === 0);
+    expect(b.asked()).toBeNull();
+    a.sync.stop(); b.sync.stop();
+  });
+
+  it('a removal before the answer keeps what the other device added', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), own('y')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    // A PC with z besides combines the phone's fresh list; its answer is slow.
+    relay.liveMs = 300;
+    const pc = new List([own('x'), own('y'), own('z')]);
+    const b = await device('pc', relay, pc);
+    // The phone removes y before the answer comes: y goes on both, and z comes to the phone.
+    phone.set([own('x')]);
+    const want = [own('x'), own('z')];
+    for (let i = 0; i < 300 && !(sameList(bare(phone.items), want) && sameList(bare(pc.items), want)); i++) await wait(10);
+    await wait(1000);
+    expect(bare(phone.items)).toEqual(want);
+    expect(bare(pc.items)).toEqual(want);
+    expect(a.asked()).toBeNull();
     expect(b.asked()).toBeNull();
     a.sync.stop(); b.sync.stop();
   });
