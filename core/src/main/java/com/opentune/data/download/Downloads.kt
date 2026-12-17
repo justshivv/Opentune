@@ -168,7 +168,10 @@ object Downloads {
         }
         watchNetwork(context.applicationContext)
         val app = context.applicationContext
-        scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { rescheduleOrphans(app) } }
+        // Only entries loaded from disk are WorkManager's leftovers to reconcile: a song queued
+        // right after startup is already owned by [pumpQueue] and must not be disturbed.
+        val resumeFrom = _entries.value
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { rescheduleOrphans(app, resumeFrom) } }
     }
 
     private var saved: com.opentune.data.SavedFile? = null
@@ -477,7 +480,7 @@ object Downloads {
      * (the list comes back, WorkManager's jobs don't), or a worker that ended without a word.
      * They showed "Waiting" for ever, as nothing ran them and asking again did nothing.
      */
-    private fun rescheduleOrphans(context: Context) {
+    private fun rescheduleOrphans(context: Context, loaded: Map<String, DownloadEntry>) {
         val app = context.applicationContext
         val wm = runCatching { WorkManager.getInstance(app) }.getOrNull() ?: return
         val liveStates = setOf(androidx.work.WorkInfo.State.ENQUEUED, androidx.work.WorkInfo.State.RUNNING, androidx.work.WorkInfo.State.BLOCKED)
@@ -486,7 +489,7 @@ object Downloads {
             ?.mapTo(HashSet()) { it.id.toString() } ?: return
         // Older versions scheduled every song in the playlist at once. Keep only the bounded
         // window alive and let the rest go back to the queue, so an update doesn't resume the storm.
-        val scheduled = _entries.value.values.filter { e ->
+        val scheduled = loaded.values.filter { e ->
             (e.state == DownloadState.QUEUED || e.state == DownloadState.DOWNLOADING) &&
                 e.workId != null && e.workId in live
         }
@@ -499,6 +502,9 @@ object Downloads {
         _entries.update { map ->
             var changed = false
             val next = map.mapValues { (id, e) ->
+                val old = loaded[id] ?: return@mapValues e
+                // A row queued or replaced after startup owns its fresh job; leave it alone.
+                if (old.state != DownloadState.QUEUED || old.workId != e.workId) return@mapValues e
                 val queued = e.state == DownloadState.QUEUED
                 val stale = e.workId != null && e.workId !in live
                 if (queued && (id in excessIds || stale)) {
@@ -509,9 +515,14 @@ object Downloads {
             if (changed) next else map
         }
         // A lossless re-download interrupted by the process dying is picked up again too.
-        _entries.value.values.filter { e ->
+        loaded.values.filter { e ->
             e.state == DownloadState.DONE && e.upgrade != null && e.upgrade.workId !in live
-        }.forEach { launchUpgrade(app, it) }
+        }.forEach { old ->
+            val current = _entries.value[old.song.videoId]
+            if (current?.state == DownloadState.DONE && current.upgrade?.workId == old.upgrade?.workId) {
+                launchUpgrade(app, current)
+            }
+        }
         val pending = _entries.value.values.count { it.state == DownloadState.QUEUED && it.workId == null }
         if (pending > 0) android.util.Log.i(TAG, "Resuming $pending queued downloads (${scheduled.size - excess.size} already active)")
         runCatching { wm.pruneWork() }
