@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { renderSVG } from 'uqr';
 import { PageHeader } from '@/components/PageHeader';
 import { disconnectAll, ensureGroup, joinByInvite, joinGroup, lastLinkOutdated, newAccountInvite, newInvite, setAccountSync, setDeviceName, setEnabled, setSyncPlays, transferTo, useConnect } from '@/connect/connect';
+import { ConnectGroup } from '@/connect/group';
 import { DeviceIcon, doing } from '@/connect/parts';
 import { deviceForm } from '@/connect/deviceName';
 import { isDesktop } from '@/desktop/desktop';
@@ -56,7 +57,7 @@ export default function ConnectSettingsPage() {
     const invite = params.get('invite');
     if (!join && !invite) return;
     navigate('/settings/devices', { replace: true });
-    if (join) joinGroup(join);
+    if (join) void joinGroup(join);
     else knock(`opentune://connect/invite#${invite}`);
   }, [params, navigate]);
 
@@ -72,9 +73,10 @@ export default function ConnectSettingsPage() {
       setPaste('');
       return knock(paste.trim());
     }
-    if (!joinGroup(paste)) return setError('That isn’t a devices link. Copy it from NepTune on your phone: Settings › Link a device › Your devices.');
+    if (!ConnectGroup.parse(paste)) return setError('That isn’t a devices link. Copy it from NepTune on your phone: Settings › Link a device › Your devices.');
     setError('');
-    setPaste('');
+    // Refused (a group left because its secret got out): kept, with the notice saying why.
+    void joinGroup(paste).then((ok) => { if (ok) setPaste(''); });
   };
   // An invite, not the group: one device, within an hour. The secret stays off the clipboard.
   const copy = () => {

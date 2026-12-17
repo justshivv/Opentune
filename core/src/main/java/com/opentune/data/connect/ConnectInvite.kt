@@ -139,8 +139,11 @@ class Knock internal constructor(val id: String, val name: String, internal val 
     internal val key: String get() = id + "|" + PairingCrypto.encode(ecdh) + "|" + PairingCrypto.encode(MessageDigest.getInstance("SHA-256").digest(kem))
 }
 
-/** What a knock got: the group, and the name of the device that let this one in. */
-class Joined(val group: ConnectGroup, val by: String)
+/**
+ * What a knock got: the group, the name of the device that let this one in, and the groups it knows
+ * were left because their secret got out (tags): nothing is said under those on the way in.
+ */
+class Joined(val group: ConnectGroup, val by: String, val left: List<String> = emptyList())
 
 /** A device of the group offering to let this one in: its name, and the code both screens show. */
 data class KnockOffer(val by: String, val code: String)
@@ -167,7 +170,8 @@ class KnockRequest internal constructor(val id: String, val name: String, val co
  * where the offer came from. As in Bluetooth's numeric comparison, the offering side commits before it
  * knows the other's nonce, and the other picks its nonce before it sees the offer's: nobody in the
  * middle can choose keys to make the two codes match, beyond a chance in a million.
- * Answer, then: the offer's fields and `s`, the group's secret sealed in HKDF-SHA256(salt: the
+ * Answer, then: the offer's fields, `l` (the tags of groups the answering device knows were left
+ * because their secret got out; none from an older one) and `s`, the group's secret sealed in HKDF-SHA256(salt: the
  * knock's P-256 key then the answer's, input: ECDH's x, then ML-KEM's secret, then the invite,
  * info: [INFO], SHA-256 of the knock's ML-KEM key, SHA-256 of the ciphertext, the knock's id).
  * Outdated: `{to: id}`, from a device whose group a link no longer leads to (the secret changed since
@@ -303,7 +307,7 @@ object ConnectDoor {
         }
     }
 
-    internal fun offer(invite: ConnectInvite, knock: Knock, group: ConnectGroup, myName: String, signer: ByteArray): Offer? {
+    internal fun offer(invite: ConnectInvite, knock: Knock, group: ConnectGroup, myName: String, signer: ByteArray, left: List<String> = emptyList()): Offer? {
         val (ciphertext, kemSecret) = AdmitKem.encapsulate(knock.kem) ?: return null
         val pair = ShareCrypto.keyPair()
         val mine = ShareCrypto.raw(pair.public as ECPublicKey)
@@ -331,7 +335,8 @@ object ConnectDoor {
             kemSecret.fill(0)
             key?.let {
                 val sealed = try { ShareCrypto.seal(it, group.secret, GROUP) } finally { it.fill(0) }
-                val text = JsonObject(fields + ("s" to JsonPrimitive(PairingCrypto.encode(sealed)))).toString()
+                val tags = JsonArray(left.filter { it.matches(ConnectSession.GROUP_TAG) && it != group.tag }.takeLast(ConnectSession.MAX_LEFT).map(::JsonPrimitive))
+                val text = JsonObject(fields + ("l" to tags) + ("s" to JsonPrimitive(PairingCrypto.encode(sealed)))).toString()
                 event(invite, signer, seal(invite, "a", text, ANSWER))
             }
         }
@@ -457,7 +462,8 @@ object ConnectDoor {
             val group = ConnectGroup(secret)
             // Someone else holding the invite can answer too, with a group of their own: not taken.
             if (!invite.leadsTo(group)) return null
-            Joined(group, o.text("name").orEmpty().take(60))
+            val left = (o["l"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf { t -> t.matches(ConnectSession.GROUP_TAG) && t != group.tag } }
+            Joined(group, o.text("name").orEmpty().take(60), left.takeLast(ConnectSession.MAX_LEFT))
         }.getOrNull()
     }
 
@@ -521,6 +527,8 @@ internal class ConnectDoors(
     private val group: () -> ConnectGroup?,
     private val myName: () -> String,
     private val ask: (ConnectInvite, KnockRequest) -> Unit,
+    /** The groups this device knows were left because their secret got out: told to the device let in. */
+    private val left: () -> List<String> = { emptyList() },
     private val allow: (ConnectInvite, Knock) -> Boolean = { _, _ -> true },
     private val letIn: (ConnectInvite, Knock) -> Unit = { _, _ -> },
     private val clock: () -> Long = System::currentTimeMillis,
@@ -569,7 +577,7 @@ internal class ConnectDoors(
         }
         if (!admitNew(invite, from, now)) return
         if (!allow(invite, knock)) return
-        val offer = ConnectDoor.offer(invite, knock, g, myName(), signer) ?: return
+        val offer = ConnectDoor.offer(invite, knock, g, myName(), signer, left()) ?: return
         synchronized(this) { waiting[knock.key] = Waiting(invite, offer, from, now) }
         transport.publish(offer.offer)
     }
@@ -650,6 +658,7 @@ class InviteLinks(
     saved: String? = null,
     private val save: (String) -> Unit = {},
     private val ask: (KnockRequest) -> Unit = {},
+    private val left: () -> List<String> = { emptyList() },
 ) {
     /** Where the door listens: relays, or for tests an in-memory one. */
     internal var transportFor: (List<String>) -> RoomTransport = ConnectDoor::transportFor
@@ -705,7 +714,7 @@ class InviteLinks(
         transport.start()
         listening = ConnectDoors(
             transport, { synchronized(pending) { pending.map { it.invite } } }, group, myName,
-            ask = { _, request -> ask(request) }, allow = ::allow, letIn = ::letIn,
+            ask = { _, request -> ask(request) }, left = left, allow = ::allow, letIn = ::letIn,
         ).start(scope)
         // Closed again once the soonest of them runs out.
         val next = synchronized(pending) { pending.minOfOrNull { if (it.usedBy != null) it.usedAt + USED_MS else it.expires } } ?: return

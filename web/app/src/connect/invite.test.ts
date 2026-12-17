@@ -140,6 +140,22 @@ describe('knocking at the door', () => {
     expect(kept.some((e) => e.content.includes(group.encoded))).toBe(false);
   });
 
+  it('the answer says which groups were left', async () => {
+    const group = await ConnectGroup.generate();
+    const gone = (await ConnectGroup.generate()).tag;
+    const invite = await ConnectInvite.generate(group);
+    const { transport, kept } = hub();
+    const doors = door(transport, invite, group);
+    // The group's own tag, and anything that isn't a tag, aren't passed on.
+    doors.left = () => [gone, group.tag, 'not a tag'];
+    const joined = await knock(invite, 'Laptop', undefined, transport, 10_000);
+    doors.close();
+    expect(joined?.group.encoded).toBe(group.encoded);
+    expect(joined?.left).toEqual([gone]);
+    // Sealed at the door like the rest: nothing on the relay names it.
+    expect(kept.some((e) => e.content.includes(gone))).toBe(false);
+  });
+
   it('a device they don’t let in stays out', async () => {
     const group = await ConnectGroup.generate();
     const invite = await ConnectInvite.generate(group);

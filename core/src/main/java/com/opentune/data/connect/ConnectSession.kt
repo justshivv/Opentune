@@ -218,10 +218,15 @@ internal class ConnectSession(
 ) {
     /**
      * When another device of this group was first heard (0: not yet). Former groups are told anything only
-     * [HEAR_ALL_MS] after: every device here answers a newcomer's presence with its own at once, so by then
-     * the ones that know a group was left (one of them may be the first heard, one that doesn't) have said so.
+     * once a device of this version was heard here (it names the groups it knows were left, an older one
+     * says nothing of them), and [HEAR_ALL_MS] more for the rest of this version to say theirs. Where only
+     * older devices answer, after [OLDER_ONLY_MS].
      */
     @Volatile private var clearedAt = 0L
+    /** Whether a device of this version ([Presence.doors]) was heard here: it says which groups were left. */
+    @Volatile private var informed = false
+    /** Whether former groups may be told anything now (see [clearedAt]). */
+    @Volatile private var mayTell = false
     @Volatile private var toBring = bring
     private val key = Schnorr.newPrivateKey()
     private val myPub = Schnorr.publicKey(key).toHex()
@@ -707,12 +712,16 @@ internal class ConnectSession(
                 if (restarted) reported -= msg.from
                 setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now, doors = msg.doors, seen = msg.seen))
                 msg.left?.filter { it.matches(GROUP_TAG) && it != group.tag }?.take(MAX_LEFT)?.takeIf { it.isNotEmpty() }?.let(heardLeft)
+                if (msg.doors >= DOORS) informed = true
                 if (clearedAt == 0L) {
                     clearedAt = now
-                    if (toBring) {
-                        toBring = false
-                        jobs += scope.launch {
-                            delay(HEAR_ALL_MS)
+                    jobs += scope.launch {
+                        var waited = 0L
+                        while (!informed && waited < OLDER_ONLY_MS) { delay(100); waited += 100 }
+                        delay(HEAR_ALL_MS)
+                        mayTell = true
+                        if (toBring) {
+                            toBring = false
                             for (old in former) if (old.tag !in left()) send(Leave(myId, ++seq, clock(), next = group.encoded), old)
                         }
                     }
@@ -1059,7 +1068,7 @@ internal class ConnectSession(
     private fun forward(msg: ConnectMsg, old: ConnectGroup) {
         if (msg.from == myId || msg is Leave) return
         // Nothing before another device here was heard (it may know [old] was left), nor ever to one left.
-        if (clearedAt == 0L || clock() - clearedAt < HEAR_ALL_MS || old.tag in left()) return
+        if (!mayTell || old.tag in left()) return
         val key = "${old.tag}/${msg.from}"
         val now = clock()
         if (now - (forwarded[key] ?: 0L) < FORWARD_MS) return
@@ -1117,11 +1126,13 @@ internal class ConnectSession(
          * its presence names, so it has to be here) and the tags of the groups it was in before.
          */
         /** A group's tag, as [Presence.left] names it. */
-        private val GROUP_TAG = Regex("^[0-9a-f]{32}$")
+        internal val GROUP_TAG = Regex("^[0-9a-f]{32}$")
         /** How many left groups a presence names (the newest). */
         const val MAX_LEFT = 8
         /** How long after another device of the group is first heard the former groups may be told anything. */
         private const val HEAR_ALL_MS = 1_500L
+        /** How long former groups wait for a device of this version before they're told anyway (only older ones answer). */
+        private const val OLDER_ONLY_MS = 10_000L
 
         fun listenTags(group: ConnectGroup, inbox: String?, former: List<ConnectGroup> = emptyList()): List<String> =
             listOfNotNull(group.tag, inbox) + former.map { it.tag }

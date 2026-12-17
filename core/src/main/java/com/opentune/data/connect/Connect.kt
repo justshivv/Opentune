@@ -326,9 +326,13 @@ object Connect {
     fun syncAccount(push: Boolean = false) {
         if (_accountSync.value != true || !com.opentune.data.account.AccountStore.signedIn.value) return
         main.launch {
+            // The groups the account names as left, as read this time: whether this device leaves one is told
+            // from them, not from what other devices said.
+            var readLeft: List<String> = emptyList()
             runCatching {
                 kotlinx.coroutines.withContext(Dispatchers.IO) {
                     val read = ConnectAccountSync.read()
+                    readLeft = (read as? ConnectAccountSync.Kept.Invite)?.left.orEmpty().toList()
                     // Which of the account's invites the group uses never goes down: a device that just
                     // joined (by a link, at 0) takes the group's, rather than putting an old one back.
                     (read as? ConnectAccountSync.Kept.Invite)?.let { k ->
@@ -375,7 +379,7 @@ object Connect {
                 if (kept == null || kept == _group.value) return@onSuccess
                 // Away from a group left because its secret got out: nothing is said under it (whoever has
                 // that secret would hear where everyone went), and it isn't listened to any more.
-                val leaving = _group.value?.tag?.let { it in leftTags() } == true
+                val leaving = _group.value?.tag?.let { it in readLeft || it in leftTags() } == true
                 join(kept, bring = !leaving, remember = !leaving)
             }
                 .onFailure { com.opentune.data.DebugLog.w("Connect", "account sync: ${it.message}") }
@@ -423,6 +427,8 @@ object Connect {
     private suspend fun knocking(invite: ConnectInvite): Joined? = try {
         lastLinkOutdated = false
         ConnectDoor.knock(invite, _name.value, outdated = { lastLinkOutdated = true }) { offer -> _offers.value = _offers.value + offer }
+            // The groups the device letting this one in knows were left: nothing is said under them on the way in.
+            ?.also { noteHeard(it.left) }
     } finally {
         _offers.value = emptyList()
     }
@@ -454,7 +460,7 @@ object Connect {
     private val invites by lazy {
         InviteLinks(
             group = { _group.value }, myName = { _name.value }, enabled = { _enabled.value && answersKnocks }, joined = ::joinedNotice,
-            saved = sealedGet("invites"), save = { text -> sealedPut("invites", text) }, ask = ::asked,
+            saved = sealedGet("invites"), save = { text -> sealedPut("invites", text) }, ask = ::asked, left = ::heedLeft,
         )
     }
 
@@ -475,8 +481,10 @@ object Connect {
      */
     suspend fun join(invite: ConnectInvite): Joined? {
         val joined = knocking(invite) ?: return null
-        kotlinx.coroutines.withContext(Dispatchers.Main) { pair(joined.group) }
-        return joined
+        // Refused (a group left because its secret got out): not joined, and not said to be.
+        if (kotlinx.coroutines.withContext(Dispatchers.Main) { pair(joined.group) }) return joined
+        lastLinkOutdated = true
+        return null
     }
 
     private fun joinedNotice(knock: Knock) {
@@ -502,6 +510,7 @@ object Connect {
 
     /** Leaves the group altogether: this device forgets it, and is in no group until paired again. */
     fun leave() {
+        prefs?.edit { remove("heard_left") }
         stopSession()
         _group.value = null
         sealedPut("secret", null); sealedPut("former", null)
@@ -553,8 +562,27 @@ object Connect {
         return true
     }
 
+    /**
+     * Whether this device's code to scan is an invite rather than the group's secret: once a group was left
+     * because its secret got out. A device still in that group, too old to know, would scan the secret and
+     * tell the old group where the new one is; an invite it can't use, and a new one knocks.
+     */
+    val pairsByInvite: Boolean get() = leftTags().isNotEmpty()
+
     /** The tags of groups left because their secret got out, as the account named them (newest last). */
     private fun leftTags(): List<String> = prefs?.getString("left_tags", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+
+    /** Groups other devices said were left ([Presence.left], or the answer letting this device in): see [LeftGroups]. */
+    private fun heardTags(): List<String> = prefs?.getString("heard_left", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+
+    private fun noteHeard(tags: Collection<String>) {
+        if (tags.isEmpty()) return
+        val all = LeftGroups.heard(heardTags(), tags, leftTags())
+        if (all != heardTags()) prefs?.edit { putString("heard_left", all.joinToString(",")) }
+    }
+
+    /** Every group known to be left, to heed and say: what others said first, the account's and this device's own last. */
+    private fun heedLeft(): List<String> = LeftGroups.heed(heardTags(), leftTags())
 
     /** Groups the account names as left ([ConnectAccountSync.Kept.Invite.left]), kept here to write back with the invite. */
     private fun noteLeft(tags: Collection<String>) {
@@ -574,6 +602,7 @@ object Connect {
     /** A new secret: every other device falls out until it's added again. */
     fun disconnectAll(): ConnectGroup {
         val fresh = ConnectGroup.generate()
+        prefs?.edit { remove("heard_left") }
         // Nobody is told where it went: the devices left behind stay out.
         join(fresh, bring = false, remember = false)
         syncAccount(push = true)
@@ -820,8 +849,8 @@ object Connect {
                     metered = { com.opentune.data.settings.AppSettings.onMeteredNetwork() },
                     inbox = inbox,
                     secretSeen = { prefs?.getString("secret_seen_tag", null) == group.tag },
-                    left = ::leftTags,
-                    heardLeft = ::noteLeft,
+                    left = ::heedLeft,
+                    heardLeft = ::noteHeard,
                     bring = bringing,
                 )
                 Triple(mail, pool, made)
@@ -834,7 +863,7 @@ object Connect {
             }
             main.launch { box.waiting.collect { _waiting.value = it } }.also { waitingJob = it }
             accountDoorJob = accountDoor?.let { door ->
-                ConnectDoors(pool, { listOf(door) }, { _group.value }, { _name.value }, ask = { _, request -> asked(request) }, letIn = { _, knock -> joinedNotice(knock) })
+                ConnectDoors(pool, { listOf(door) }, { _group.value }, { _name.value }, ask = { _, request -> asked(request) }, left = ::heedLeft, letIn = { _, knock -> joinedNotice(knock) })
                     .start(mailJobs ?: mailScope())
             }
             session = made.also { it.start() }

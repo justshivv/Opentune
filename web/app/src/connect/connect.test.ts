@@ -374,6 +374,38 @@ describe('sessions', () => {
     a.session.stop(); b.session.stop(); c.session.stop();
   });
 
+  it('an older device heard first doesn\'t let the old group be told before one that knows', async () => {
+    const old = await ConnectGroup.generate();
+    const fresh = await ConnectGroup.generate();
+    // The device that knows old was left answers 3 s late (a slow relay, a phone put away after letting d in).
+    const transport = bus(0, { group: fresh, rule: (m) => (m.type === 'presence' && m.from === 'a' ? [3_000] : [0]) });
+    const make = (id: string, g: ConnectGroup, former: ConnectGroup[] = [], left: string[] = [], bring = false, older = false) => {
+      const { player } = fakePlayer();
+      const d = { movedTo: [] as string[], left: [...left], session: null as unknown as ConnectSession };
+      d.session = new ConnectSession(g, id, id, 'web', player, () => {}, () => {}, fast, transport, undefined, (secret) => d.movedTo.push(secret), former);
+      d.session.left = () => d.left;
+      d.session.heardLeft = (tags) => { for (const t of tags) if (!d.left.includes(t)) d.left.push(t); };
+      d.session.bring = bring;
+      if (older) {
+        // A device from before: its presence says nothing of doors or left groups.
+        const s = d.session as unknown as { send: (m: Record<string, unknown>, g?: unknown) => void };
+        const send = s.send.bind(d.session);
+        s.send = (m, g) => { if (m.type === 'presence') { const { doors: _d, left: _l, ...rest } = m; send(rest, g); } else send(m, g); };
+      }
+      d.session.start();
+      return d;
+    };
+    const a = make('a', fresh, [], [old.tag]);
+    const o = make('o', fresh, [], [], false, true);
+    await new Promise((r) => setTimeout(r, 300));
+    const x = make('x', old);
+    const d = make('d', fresh, [old], [], true);
+    await new Promise((r) => setTimeout(r, 6_000));
+    expect(d.left).toContain(old.tag);
+    expect(x.movedTo).toEqual([]);
+    a.session.stop(); o.session.stop(); x.session.stop(); d.session.stop();
+  }, 10_000);
+
   it('brings a paired device\'s old group along once it hears the new one', async () => {
     const transport = bus();
     const old = await ConnectGroup.generate();

@@ -214,6 +214,8 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 group?.let { g ->
+                    // Once a group was left because its secret got out, the code is an invite (see Connect.pairsByInvite).
+                    val code = remember(g) { if (Connect.pairsByInvite) Connect.newInvite().appLink else g.appLink }
                     Spacer(Modifier.height(12.dp))
                     Row(
                         Modifier.fillMaxWidth().clip(AppShapes.large).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)).padding(16.dp),
@@ -226,7 +228,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                         }
                         Spacer(Modifier.width(12.dp))
                         Box(Modifier.size(120.dp).clip(AppShapes.large).background(Color.White).padding(10.dp)) {
-                            QrCode(g.appLink, Modifier.fillMaxSize())
+                            QrCode(code, Modifier.fillMaxSize())
                         }
                     }
                 }

@@ -797,6 +797,32 @@ class ConnectSessionTest {
         assertFalse("not a tag" in a.left)
     }
 
+    @Test fun anOlderDeviceHeardFirstDoesntLetTheOldGroupBeToldBeforeOneThatKnows() {
+        val merged = ConnectGroup.generate()
+        // c is still in [group], left because its secret got out; a joined [merged] by a link and means to bring it.
+        val c = Dev("c", "Laptop").start()
+        val a = Dev("a", "Phone", g = merged, former = listOf(group), bring = true).start()
+        // An older device of [merged] answers first: it says nothing of left groups.
+        onLoop { a.session.handle(ConnectMsg.Presence("o", 1, System.currentTimeMillis(), name = "Old", form = "web")) }
+        Thread.sleep(2_500)
+        assertEquals(emptyList<String>(), c.movedTo)
+        // The device that knows answers late (a slow relay, a phone put away after letting a in).
+        onLoop { a.session.handle(ConnectMsg.Presence("k", 1, System.currentTimeMillis(), name = "Knows", form = "phone", doors = ConnectSession.DOORS, left = listOf(group.tag))) }
+        Thread.sleep(2_500)
+        assertEquals(emptyList<String>(), c.movedTo)
+    }
+
+    @Test fun whereOnlyOlderDevicesAnswerTheOldGroupIsBroughtAfterAWhile() {
+        val merged = ConnectGroup.generate()
+        val c = Dev("c", "Laptop").start()
+        Dev("a", "Phone", g = merged, former = listOf(group), bring = true).start().also { a ->
+            onLoop { a.session.handle(ConnectMsg.Presence("o", 1, System.currentTimeMillis(), name = "Old", form = "web")) }
+        }
+        Thread.sleep(3_000)
+        assertEquals(emptyList<String>(), c.movedTo)
+        eventually("c follows", 15_000) { c.movedTo == listOf(merged.encoded) }
+    }
+
     @Test fun shuffleAndRepeatPressedHereArentUndoneByAReportFromBefore() {
         val a = Dev("a", "Phone").start()
         val b = Dev("b", "Chrome").start()

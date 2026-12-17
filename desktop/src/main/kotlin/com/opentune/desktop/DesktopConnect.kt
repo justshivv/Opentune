@@ -179,7 +179,7 @@ internal object DesktopConnect {
         InviteLinks(
             group = { _group.value }, myName = { myName }, enabled = { _enabled.value },
             joined = { knock -> notice(Tr.f("{0} is one of your devices now", knock.name.ifBlank { Tr.t("A new device") })) },
-            ask = ::asked,
+            ask = ::asked, left = ::leftTags,
         )
     }
 
@@ -240,6 +240,8 @@ internal object DesktopConnect {
                 notice(if (outdated) Tr.t("This link no longer works. Make a new one on your other device.") else Tr.t("Nobody answered. Open NepTune on the device that made the link."))
                 return@launch
             }
+            // The groups the device letting this computer in knows were left: nothing is said under them on the way in.
+            noteLeft(joined.left)
             join(joined.group, bring = bring)
             notice(Tr.f("{0} is one of your devices now", myName))
         }
@@ -266,11 +268,8 @@ internal object DesktopConnect {
         mainScope.launch {
             val prev = _group.value
             if (prev == next && session != null) return@launch
-            // A group left because its secret got out (an old link or code): never again.
-            if (next.tag in leftTags()) {
-                notice(Tr.t("This link no longer works. Make a new one on your other device."))
-                return@launch
-            }
+            // Not refused for a group other devices said was left: anyone holding a leaked secret can say that,
+            // to keep this computer out of the group the others went to. Those groups are only told nothing.
             // The old group's devices are told where this computer went only once the new session hears
             // another device there (ConnectSession's bring): that one may know the old group was left
             // because its secret got out, and then nothing is said under it.
@@ -290,12 +289,17 @@ internal object DesktopConnect {
     /** [join] asked for the old group's devices to come along: taken by the next session started. */
     @Volatile private var bringOld = false
 
-    /** Groups known to be left because their secret got out (their tags, newest last), as other devices named them. */
+    /**
+     * Groups other devices said were left because their secret got out (their tags, newest last). This computer
+     * has no account to read, so these are all it knows, and anyone holding a leaked secret can say them: they
+     * only stop it telling those groups anything (and listening to them), never joining a group.
+     */
     private fun leftTags(): List<String> = prefs.getString(KEY_LEFT, null)?.split(',')?.filter { it.isNotBlank() }.orEmpty()
 
     /** Left groups another device named ([com.opentune.data.connect.ConnectMsg.Presence.left]): kept, and not listened to again. */
     private fun noteLeft(tags: List<String>) {
-        val all = (leftTags() + tags).distinct().takeLast(ConnectSession.MAX_LEFT)
+        // Named again, a tag is the newest: what's said last can't push out what was just said too.
+        val all = (leftTags().filter { it !in tags } + tags).distinct().takeLast(ConnectSession.MAX_LEFT)
         if (all == leftTags()) return
         prefs.edit().putString(KEY_LEFT, all.joinToString(",")).apply()
         val former = formerSecrets()
@@ -308,6 +312,7 @@ internal object DesktopConnect {
             stopSessionOnMain()
             SecretVault.write(secretFile, null)
             SecretVault.write(formerFile, null)
+            prefs.edit().remove(KEY_LEFT).apply()
             _group.value = null
             _lastNotice.value = null
             invites.reopen()

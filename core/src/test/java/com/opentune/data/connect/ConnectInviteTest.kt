@@ -51,8 +51,8 @@ class ConnectInviteTest {
      * A door of [g] at [invite]'s; [decide] answers each knock put to the person (yes by default).
      * With [rogue], someone else's: it answers with [g] whatever the invite leads to.
      */
-    private fun door(hub: Hub, invite: ConnectInvite, g: ConnectGroup = group, asked: MutableList<KnockRequest> = mutableListOf(), rogue: Boolean = false, clock: () -> Long = System::currentTimeMillis, decide: (KnockRequest) -> Boolean? = { true }) =
-        ConnectDoors(hub.transport(), { listOf(invite) }, { g }, { "Pixel 9" }, ask = { _, r -> synchronized(asked) { asked += r }; decide(r)?.let(r::decide) }, clock = clock, checksGroup = !rogue).start(GlobalScope)
+    private fun door(hub: Hub, invite: ConnectInvite, g: ConnectGroup = group, asked: MutableList<KnockRequest> = mutableListOf(), rogue: Boolean = false, clock: () -> Long = System::currentTimeMillis, left: List<String> = emptyList(), decide: (KnockRequest) -> Boolean? = { true }) =
+        ConnectDoors(hub.transport(), { listOf(invite) }, { g }, { "Pixel 9" }, ask = { _, r -> synchronized(asked) { asked += r }; decide(r)?.let(r::decide) }, left = { left }, clock = clock, checksGroup = !rogue).start(GlobalScope)
 
     private fun newKey() = com.opentune.data.together.Schnorr.newPrivateKey()
     private fun pubOf(key: ByteArray) = com.opentune.data.together.Schnorr.publicKey(key).toHex()
@@ -79,6 +79,20 @@ class ConnectInviteTest {
         open.cancel()
         assertEquals(group, joined?.group)
         assertEquals("Pixel 9", joined?.by)
+    }
+
+    @Test fun theAnswerSaysWhichGroupsWereLeft() = runBlocking {
+        val hub = Hub()
+        val invite = ConnectInvite.generate(group)
+        val gone = ConnectGroup.generate().tag
+        // The group's own tag, and anything that isn't a tag, aren't passed on.
+        val open = door(hub, invite, left = listOf(gone, group.tag, "not a tag"))
+        val joined = ConnectDoor.knock(invite, "Laptop", hub.transport(), 10_000)
+        open.cancel()
+        assertEquals(group, joined?.group)
+        assertEquals(listOf(gone), joined?.left)
+        // Sealed at the door like the rest: nothing on the relay names it.
+        assertFalse(hub.kept.any { gone in it.content })
     }
 
     @Test fun aDeviceTheyDontLetInStaysOut() = runBlocking {

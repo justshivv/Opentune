@@ -69,6 +69,8 @@ export const MAX_LEFT = 8;
 const HEAR_ALL_MS = 1500;
 /** What this version says of a presence's `doors`. */
 export const DOORS = 2;
+/** How long former groups wait for a device of this version before they're told anyway (only older ones answer). */
+const OLDER_ONLY_MS = 10_000;
 
 export interface Device {
   id: string;
@@ -319,11 +321,16 @@ export class ConnectSession {
    */
   bring = false;
   /**
-   * When another device of this group was first heard (0: not yet). Former groups are told anything only
-   * HEAR_ALL_MS after: every device here answers a newcomer's presence with its own at once, so by then the
-   * ones that know a group was left (one of them may be the first heard, one that doesn't) have said so.
+   * When another device of this group was first heard (0: not yet). Former groups are told anything only once
+   * a device of this version was heard here (it names the groups it knows were left, an older one says nothing
+   * of them), and HEAR_ALL_MS more for the rest of this version to say theirs. Where only older devices answer,
+   * after OLDER_ONLY_MS.
    */
   private clearedAt = 0;
+  /** Whether a device of this version (presence `doors`) was heard here: it says which groups were left. */
+  private informed = false;
+  /** Whether former groups may be told anything now (see clearedAt). */
+  private mayTell = false;
 
   constructor(
     readonly group: ConnectGroup,
@@ -721,16 +728,19 @@ export class ConnectSession {
         this.setDevice({ ...base, name: msg.name, form: msg.form, lastSeen: now, doors: typeof msg.doors === 'number' ? msg.doors : 0, seen: msg.seen === true });
         const named = Array.isArray(msg.left) ? msg.left.filter((t): t is string => typeof t === 'string' && /^[0-9a-f]{32}$/.test(t) && t !== this.group.tag).slice(0, MAX_LEFT) : [];
         if (named.length) this.heardLeft(named);
+        if (typeof msg.doors === 'number' && msg.doors >= DOORS) this.informed = true;
         if (!this.clearedAt) {
           this.clearedAt = now;
-          if (this.bring) {
+          void (async () => {
+            for (let waited = 0; !this.informed && waited < OLDER_ONLY_MS; waited += 100) await new Promise((r) => setTimeout(r, 100));
+            await new Promise((r) => setTimeout(r, HEAR_ALL_MS));
+            if (this.stopped) return;
+            this.mayTell = true;
+            if (!this.bring) return;
             this.bring = false;
-            setTimeout(() => {
-              if (this.stopped) return;
-              const gone = this.left();
-              for (const old of this.former) if (!gone.includes(old.tag)) this.send({ type: 'leave', from: this.myId, seq: ++this.seq, at: this.clock(), next: this.group.encoded }, old);
-            }, HEAR_ALL_MS);
-          }
+            const gone = this.left();
+            for (const old of this.former) if (!gone.includes(old.tag)) this.send({ type: 'leave', from: this.myId, seq: ++this.seq, at: this.clock(), next: this.group.encoded }, old);
+          })();
         }
         // A device just arrived: tell it about this one straight away, and learn its clock.
         if (!known || restarted) {
@@ -1080,7 +1090,7 @@ export class ConnectSession {
   private forward(msg: ConnectMsg, old: ConnectGroup): void {
     if (this.stopped || msg.from === this.myId || msg.type === 'leave') return;
     // Nothing before another device here was heard (it may know [old] was left), nor ever to one left.
-    if (!this.clearedAt || this.clock() - this.clearedAt < HEAR_ALL_MS || this.left().includes(old.tag)) return;
+    if (!this.mayTell || this.left().includes(old.tag)) return;
     const key = `${old.tag}/${msg.from}`;
     const now = this.clock();
     if (now - (this.forwarded.get(key) ?? 0) < FORWARD_MS) return;

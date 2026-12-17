@@ -165,11 +165,20 @@ export interface Knock {
 /** The knock as a whole: its id and both its keys, so another knock under the same id is another one (Knock.key). */
 export const knockKey = async (k: Knock) => `${k.id}|${toBase64Url(k.ecdh)}|${toBase64Url(await sha256(k.kem))}`;
 
-/** What a knock got: the group, and the name of the device that let this one in. */
+/**
+ * What a knock got: the group, the name of the device that let this one in, and the groups it knows were
+ * left because their secret got out (tags): nothing is said under those on the way in.
+ */
 export interface Joined {
   group: ConnectGroup;
   by: string;
+  left: string[];
 }
+
+/** A group's tag, as a presence's or an answer's `left` names it. */
+const GROUP_TAG = /^[0-9a-f]{32}$/;
+/** How many left groups an answer names (the newest), as a presence does. */
+const MAX_LEFT = 8;
 
 /** A device of the group offering to let this one in: its name, and the code both screens show. */
 export interface KnockOffer {
@@ -283,7 +292,7 @@ export interface Offer {
   answer: () => Promise<NostrEvent | null>;
 }
 
-export async function offer(invite: ConnectInvite, knock: Knock, group: ConnectGroup, myName: string, signer: Uint8Array): Promise<Offer | null> {
+export async function offer(invite: ConnectInvite, knock: Knock, group: ConnectGroup, myName: string, signer: Uint8Array, left: string[] = []): Promise<Offer | null> {
   const made = AdmitKem.encapsulate(knock.kem);
   if (!made) return null;
   const pair = await crypto.subtle.generateKey(ecdh, false, ['deriveBits']);
@@ -318,7 +327,7 @@ export async function offer(invite: ConnectInvite, knock: Knock, group: ConnectG
       try {
         const key = await groupKey(pair.privateKey, knock.ecdh, knock.ecdh, mine, made.secret, knock.kem, made.cipherText, knock.id, invite);
         const s = await shareSeal(key, group.secret, GROUP);
-        return await signedEvent(signer, KIND, [['t', invite.tag]], await seal(invite, 'a', { ...fields, s: toBase64Url(s) }, ANSWER));
+        return await signedEvent(signer, KIND, [['t', invite.tag]], await seal(invite, 'a', { ...fields, l: left.filter((t) => GROUP_TAG.test(t) && t !== group.tag).slice(-MAX_LEFT), s: toBase64Url(s) }, ANSWER));
       } catch {
         return null;
       } finally {
@@ -457,7 +466,8 @@ export async function readAnswer(invite: ConnectInvite, knock: Knocking, event: 
     const group = await ConnectGroup.of(await shareOpen(key, s, GROUP));
     // Someone else holding the invite can answer too, with a group of their own: not taken.
     if (!(await invite.leadsTo(group))) return null;
-    return { group, by: (text(o, 'name') ?? '').slice(0, 60) };
+    const named = Array.isArray(o.l) ? o.l.filter((t): t is string => typeof t === 'string' && GROUP_TAG.test(t) && t !== group.tag) : [];
+    return { group, by: (text(o, 'name') ?? '').slice(0, 60), left: named.slice(-MAX_LEFT) };
   } catch {
     return null;
   } finally {
@@ -556,6 +566,8 @@ export class ConnectDoors {
   private readonly fromAt = new Map<string, number[]>();
   private readonly toldOutdated = new Set<string>();
   private readonly signer = newPrivateKey();
+  /** The groups this browser knows were left because their secret got out: told to the device let in. */
+  left: () => string[] = () => [];
 
   constructor(
     private readonly invites: () => ConnectInvite[],
@@ -622,7 +634,7 @@ export class ConnectDoors {
         return;
       }
       if (!this.admitNew(invite, from, now) || !this.allow(invite, knock)) return;
-      const made = await offer(invite, knock, group, this.myName(), this.signer);
+      const made = await offer(invite, knock, group, this.myName(), this.signer, this.left());
       if (!made) return;
       this.waiting.set(key, { invite, offer: made, from, at: now, answered: false });
       pool.publish(made.offer);
