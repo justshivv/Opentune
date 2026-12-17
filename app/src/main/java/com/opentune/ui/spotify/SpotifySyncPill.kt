@@ -48,7 +48,7 @@ internal fun spotifySyncLine(status: SpotifySync.Status, justFinished: Boolean):
     // A check that failed says why, and stays until the next one.
     status.error != null -> Tr.t(status.error.orEmpty())
     justFinished && status.error == null && status.changed == 1 -> Tr.t("1 playlist updated")
-    justFinished && status.error == null -> Tr.f("{0} playlists updated", status.changed)
+    justFinished && status.error == null && status.changed > 0 -> Tr.f("{0} playlists updated", status.changed)
     else -> null
 }
 

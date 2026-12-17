@@ -13,6 +13,7 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.Timeline
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.opentune.cast.Cast
 import com.opentune.cast.CastMedia
 import com.opentune.cast.MaItem
 import com.opentune.cast.MusicAssistant
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The media session's player while casting to a Music Assistant speaker: a view of the
@@ -63,9 +65,9 @@ class MusicAssistantPlayer(
         val play: Boolean,
         val sending: Boolean,
         val sentMs: Long = positionMs,
-        /** The speaker's song before they were sent, and when they were. */
+        /** The old song and the time the selected song was ready to send. */
         val before: String? = null,
-        val since: Long = SystemClock.elapsedRealtime(),
+        val since: Long? = null,
     )
 
     /** The queue item [itemId] picked, at [positionMs], from [from]: shown until the speaker is there, or goes elsewhere. */
@@ -140,6 +142,11 @@ class MusicAssistantPlayer(
         invalidateState()
     }
 
+    private fun cancelPendingEdits() {
+        edits.forEach { it.job.cancel() }
+        edits.clear()
+    }
+
     // Kept apart from the public calls: a command's handler mustn't refresh the state itself.
     private fun startHandOff(items: List<MediaItem>, index: Int, positionMs: Long) {
         if (items.isEmpty()) return
@@ -154,17 +161,30 @@ class MusicAssistantPlayer(
         // One hand-off at a time: a new one stops the last, so their songs never mix. Changes still
         // on their way were to the queue it takes the place of.
         handing?.cancel()
-        edits.forEach { it.job.cancel() }
-        edits.clear()
+        cancelPendingEdits()
         handing = scope.launch {
             synchronized(handed) {
                 handed.clear()
                 itemsById.clear()
             }
-            // Each song goes as soon as it's ready, the first looked up now; the rest are looked up only when the speaker fetches them.
+            // Keep the selected song and its position paused if preparation fails, even for
+            // unsupported tracks. Let the listener retry or choose another song.
+            val first = withTimeoutOrNull(HAND_OFF_GIVE_UP_MS) { prepared(songs.first(), true) }
+            if (first == null) {
+                // Edits are already in the phone queue. The speaker still has its previous queue.
+                cancelPendingEdits()
+                local = local?.copy(play = false, sending = false)
+                pendingPlay = null
+                Cast.say(com.opentune.i18n.Tr.t("Couldn't cast this song. Try again or choose another song."))
+                handler.post { invalidateState() }
+                return@launch
+            }
+            // Give the speaker its own deadline. Preparation can consume the entire first one.
+            local = local?.copy(since = SystemClock.elapsedRealtime())
+            handler.postDelayed({ settle(); invalidateState() }, HAND_OFF_GIVE_UP_MS + 100)
             val ready = flow {
                 songs.forEachIndexed { i, item ->
-                    val media = prepared(item, i == 0) ?: return@forEachIndexed
+                    val media = if (i == 0) first else prepared(item, false) ?: return@forEachIndexed
                     synchronized(handed) { handed += media to item }
                     emit(media)
                 }
@@ -175,8 +195,6 @@ class MusicAssistantPlayer(
                 ma.reload()
             }
         }
-        // A speaker that never takes them up says nothing more: the state is gone over again then.
-        handler.postDelayed({ settle(); invalidateState() }, HAND_OFF_GIVE_UP_MS + 100)
         refreshLater()
     }
 
@@ -186,14 +204,15 @@ class MusicAssistantPlayer(
      */
     private fun settle() {
         val l = local?.takeIf { it.sending } ?: return
+        val since = l.since ?: return
         val q = ma.queue.value
         val now = SystemClock.elapsedRealtime()
         val item = q.itemId
         val playing = ma.items.value.firstOrNull { it.id == item }
-        // Playing one of the songs sent (the first, unless that one couldn't be cast).
+        // The speaker may already have advanced to another song from this hand-off.
         val arrived = item != null && item != l.before && playing != null &&
             mediaItemOf(playing).let { shown -> synchronized(handed) { handed.any { it.second === shown } } }
-        if (!arrived && now - l.since <= HAND_OFF_GIVE_UP_MS) return
+        if (!arrived && now - since <= HAND_OFF_GIVE_UP_MS) return
         local = null
         if (!arrived) {
             original = null

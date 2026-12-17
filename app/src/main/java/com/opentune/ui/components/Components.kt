@@ -471,6 +471,18 @@ fun SongListItem(
 /** The row as it shows lifted out over its long-press menu. */
 @Composable
 internal fun SongPreview(song: Song) {
+    val playback by AppSettings.playback.collectAsState()
+    val markedByYouTube by com.opentune.data.library.AiShieldStore.marked.collectAsState()
+    val hiddenChannels by com.opentune.data.library.AiShieldStore.hidden.collectAsState()
+    val allowed by com.opentune.data.library.AiShieldStore.allowed.collectAsState()
+    val machineMade = playback.aiShield == "MARK" && com.opentune.data.library.AiShield.judge(
+        song.title,
+        song.artist,
+        markedByYouTube = song.videoId in markedByYouTube,
+        hiddenChannels = hiddenChannels,
+        allowed = allowed,
+        videoId = song.videoId,
+    ) != com.opentune.data.library.AiVerdict.CLEAN
     Row(
         Modifier.fillMaxSize().padding(start = 14.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -479,7 +491,7 @@ internal fun SongPreview(song: Song) {
         Artwork(song.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(52.dp))
         Column(Modifier.weight(1f)) {
             Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-            SubtitleLine(listOfNotNull(song.artist.takeIf { it.isNotBlank() }, song.durationText).joinToString(" • "), explicit = song.isExplicit == true, machineMade = com.opentune.data.settings.AppSettings.playback.value.aiShield == "MARK" && com.opentune.data.library.AiShield.judge(song.title, song.artist, markedByYouTube = song.videoId in com.opentune.data.library.AiShieldStore.marked.value, hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.value, allowed = com.opentune.data.library.AiShieldStore.allowed.value, videoId = song.videoId) != com.opentune.data.library.AiVerdict.CLEAN)
+            SubtitleLine(listOfNotNull(song.artist.takeIf { it.isNotBlank() }, song.durationText).joinToString(" • "), explicit = song.isExplicit == true, machineMade = machineMade)
         }
         Icon(ImageVector.vectorResource(AppIcons.MoreVert), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
