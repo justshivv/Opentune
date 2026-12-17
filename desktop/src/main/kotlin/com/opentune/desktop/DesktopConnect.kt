@@ -391,7 +391,7 @@ internal object DesktopAddonSyncStore : AddonSyncStore {
      * first add-on after a restart went out as the newest list, dropping the others' add-ons.
      */
     @kotlinx.serialization.Serializable
-    data class SyncState(val at: Long = 0, val seenEdit: Long = 0, val settled: Boolean = false, val alone: Boolean = false, val aloneAt: Long = 0)
+    data class SyncState(val at: Long = 0, val seenEdit: Long = 0, val settled: Boolean = false, val alone: Boolean = false, val aloneAt: Long = 0, val freshSaid: Set<String> = emptySet())
     private val stateFile get() = java.io.File(System.getProperty("user.home"), ".opentune/addons-sync.json")
     private fun state(): SyncState {
         SecretVault.read(stateFile)?.let { text -> return runCatching { com.opentune.data.connect.AddonMail.json.decodeFromString(SyncState.serializer(), text) }.getOrDefault(SyncState()) }
@@ -422,6 +422,9 @@ internal object DesktopAddonSyncStore : AddonSyncStore {
     override var aloneAt: Long
         get() = state().aloneAt
         set(value) { save(state().copy(aloneAt = value)) }
+    override var freshSaid: Set<String>
+        get() = state().freshSaid
+        set(value) { save(state().copy(freshSaid = value)) }
     /**
      * Add-ons kept for the other devices hold their whole address, which can carry a token: sealed
      * by [SecretVault] beside the computer's own list, not in the plain settings file.

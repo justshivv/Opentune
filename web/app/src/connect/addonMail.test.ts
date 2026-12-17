@@ -152,7 +152,7 @@ describe('between devices', () => {
     }
   }
 
-  const store = (): AddonSyncStore => ({ at: 0, seenEdit: 0, settled: false, alone: false, aloneAt: 0, kept: [] });
+  const store = (): AddonSyncStore => ({ at: 0, seenEdit: 0, settled: false, alone: false, aloneAt: 0, kept: [], freshSaid: [] });
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const until = async (f: () => boolean) => { for (let i = 0; i < 250 && !f(); i++) await wait(10); expect(f()).toBe(true); };
   const bare = (l: SyncedAddon[] | undefined) => l?.map(({ from: _from, ...s }) => s);
@@ -372,6 +372,48 @@ describe('between devices', () => {
     expect(a.asked()).toBeNull();
     expect(b.asked()).toBeNull();
     a.sync.stop(); b.sync.stop();
+  });
+
+  it('a removal before any merge isn\'t merged back by a device that never saw the earlier list', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), own('y')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    // Nobody answered yet: the phone removes y, and its next fresh list says so.
+    phone.set([own('x')]);
+    await untilKept(relay, [own('x')]);
+    // A TV that still has y joins now: it drops y rather than merging it back.
+    const tv = new List([own('x'), own('y')]);
+    const b = await device('tv', relay, tv);
+    await until(() => tv.items.length === 1);
+    await wait(500);
+    expect(bare(phone.items)).toEqual([own('x')]);
+    expect(bare(tv.items)).toEqual([own('x')]);
+    expect(b.asked()).toBeNull();
+    a.sync.stop(); b.sync.stop();
+  });
+
+  it('a removal made offline survives a reload before the answer', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), own('y')]);
+    const phoneStore = store();
+    const a = await device('phone', relay, phone, phoneStore);
+    await until(() => relay.kept != null);
+    // The phone goes offline; the web answers its fresh list meanwhile.
+    a.link.down();
+    const web = new List([own('x'), own('y')]);
+    const b = await device('web', relay, web);
+    await wait(300);
+    // Still offline, the person removes y; then the page is reloaded (what it said is gone from memory).
+    phone.set([own('x')]);
+    await wait(100);
+    a.sync.stop();
+    const again = await device('phone', relay, phone, phoneStore);
+    for (let i = 0; i < 250 && !(phone.items.length === 1 && web.items.length === 1); i++) await wait(10);
+    await wait(500);
+    expect(bare(phone.items)).toEqual([own('x')]);
+    expect(bare(web.items)).toEqual([own('x')]);
+    again.sync.stop(); b.sync.stop();
   });
 
   it('a removal on the first device isn\'t undone by one that combined', async () => {

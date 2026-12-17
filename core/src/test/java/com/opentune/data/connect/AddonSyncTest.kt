@@ -194,6 +194,7 @@ class AddonSyncTest {
         override var alone = false
         override var aloneAt = 0L
         override var kept = emptyList<KeptAddon>()
+        override var freshSaid = emptySet<String>()
     }
 
     private inner class Device(val id: String, relay: Relay, start: List<SyncedAddon>, val store: Store = Store(), list: FakeList? = null) {
@@ -413,6 +414,60 @@ class AddonSyncTest {
         assertNull(pc.sync.question.value)
         assertNull(phone.sync.question.value)
         phone.stop(); pc.stop()
+    }
+
+    @Test fun aRemovalBeforeAnyMergeIsntMergedBackByADeviceThatNeverSawTheEarlierList() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), own("y")))
+        waitFor { relay.kept != null && phone.store.settled }
+        // Nobody answered yet: the phone removes y, and its next fresh list says so.
+        phone.list.edit(listOf(own("x")))
+        waitFor { relay.list()?.bare() == listOf(own("x")) }
+        assertEquals(listOf(own("y").ref), relay.box()!!.gone)
+        // A TV that still has y joins now: it drops y rather than merging it back.
+        val tv = Device("tv", relay, listOf(own("x"), own("y")))
+        waitFor { tv.store.settled && tv.list.items.value.bare() == listOf(own("x")) }
+        runBlocking { delay(1000) }
+        assertEquals(listOf(own("x")), phone.list.items.value.bare())
+        assertEquals(listOf(own("x")), tv.list.items.value.bare())
+        assertNull(tv.sync.question.value)
+        phone.stop(); tv.stop()
+    }
+
+    @Test fun aRemovalMadeOfflineSurvivesARestartBeforeTheAnswer() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), own("y")))
+        waitFor { relay.kept != null && phone.store.settled }
+        // The phone goes offline; the web answers its fresh list meanwhile.
+        phone.link.down()
+        val web = Device("web", relay, listOf(own("x"), own("y")))
+        waitFor { web.store.settled && relay.box()?.over?.startsWith("phone@") == true }
+        // Still offline, the person removes y; then the app is restarted (what it said is gone from memory).
+        phone.list.edit(listOf(own("x")))
+        runBlocking { delay(300) }
+        phone.stop()
+        val again = Device("phone", relay, emptyList(), phone.store, phone.list)
+        waitFor { again.list.items.value.bare() == listOf(own("x")) && web.list.items.value.bare() == listOf(own("x")) }
+        runBlocking { delay(1000) }
+        assertEquals(listOf(own("x")), again.list.items.value.bare())
+        assertEquals(listOf(own("x")), web.list.items.value.bare())
+        again.stop(); web.stop()
+    }
+
+    @Test fun aDeviceResetWithAnotherListIsAskedAboutNotTakenAsAnEdit() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), own("y")))
+        waitFor { relay.kept != null && phone.store.settled }
+        val web = Device("web", relay, listOf(own("x"), own("y")))
+        waitFor { web.store.settled }
+        runBlocking { delay(300) }
+        // Sync turned off and on again on the phone, with another list; the relays don't have the group's.
+        phone.stop()
+        relay.kept = null
+        val reset = Device("phone", relay, emptyList(), list = FakeList(emptyList(), ::tick).apply { edit(listOf(own("z"))) })
+        waitFor { web.sync.question.value != null }
+        assertEquals(listOf(own("x"), own("y")), web.list.items.value.bare())
+        reset.stop(); web.stop()
     }
 
     @Test fun aRemovalOnTheFirstDeviceIsntUndoneByOneThatCombined() {

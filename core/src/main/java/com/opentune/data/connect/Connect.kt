@@ -256,7 +256,7 @@ object Connect {
     }
 
     private fun android.content.SharedPreferences.Editor.forgetAddonSync() {
-        listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_alone_at", "addons_kept").forEach(::remove)
+        listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_alone_at", "addons_kept", "addons_fresh_said").forEach(::remove)
     }
 
     fun setDeviceName(name: String) {
@@ -873,6 +873,9 @@ internal class PrefsAddonSyncStore(private val prefs: android.content.SharedPref
             runCatching { AddonMail.json.decodeFromString(KEPT, text) }.getOrNull()
         }.orEmpty()
         set(value) { prefs.edit().putString("addons_kept", AddonMail.json.encodeToString(KEPT, value)).apply() }
+    override var freshSaid: Set<String>
+        get() = prefs.getStringSet("addons_fresh_said", null)?.toSet().orEmpty()
+        set(value) { prefs.edit().putStringSet("addons_fresh_said", value).apply() }
 
     private companion object {
         val KEPT = kotlinx.serialization.builtins.ListSerializer(KeptAddon.serializer())

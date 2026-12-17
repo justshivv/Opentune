@@ -53,6 +53,11 @@ export interface AddonsBox {
    * an edit (that list was seen), and stops saying its own is fresh. Older versions don't say it.
    */
   over?: string;
+  /**
+   * With a fresh list: the add-ons (refOf) its device said in an earlier fresh list and has removed since, before
+   * any device merged one. The others drop them too rather than merge them back. Older versions don't say it.
+   */
+  gone?: string[];
 }
 
 /** What the same add-on is on every device: "admin:<id>" or "url:<base>". */
@@ -109,7 +114,7 @@ function boxOf(value: unknown): AddonsBox | null {
     if (typeof e.from === 'string') out.from = e.from;
     return [out];
   });
-  return { v: 1, at: v.at, by: v.by, sources, ...(v.fresh === true ? { fresh: true as const } : {}), ...(typeof v.over === 'string' ? { over: v.over } : {}) };
+  return { v: 1, at: v.at, by: v.by, sources, ...(v.fresh === true ? { fresh: true as const } : {}), ...(typeof v.over === 'string' ? { over: v.over } : {}), ...(Array.isArray(v.gone) ? { gone: v.gone.filter((g): g is string => typeof g === 'string') } : {}) };
 }
 
 const ADMIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -126,23 +131,6 @@ export const ownCount = (list: SyncedAddon[]): number => list.filter((s) => s.ur
 export function merged(group: SyncedAddon[], mine: SyncedAddon[]): SyncedAddon[] {
   const refs = new Set(group.map(refOf));
   return [...group, ...mine.filter((s) => !refs.has(refOf(s)))];
-}
-
-/**
- * [mine] with what [theirs] changed in [base] since (AddonSyncRules.rebased on the phone): the add-ons it
- * dropped gone, the ones it added after, the ones it switched switched (where this side hasn't switched them
- * itself). What this side changed since [base] stays, so neither side's changes are lost.
- */
-export function rebased(mine: SyncedAddon[], base: SyncedAddon[], theirs: SyncedAddon[]): SyncedAddon[] {
-  const was = new Map(base.map((s) => [refOf(s), s]));
-  const now = new Map(theirs.map((s) => [refOf(s), s]));
-  const kept = mine.filter((m) => !was.has(refOf(m)) || now.has(refOf(m))).map((m) => {
-    const b = was.get(refOf(m));
-    const t = now.get(refOf(m));
-    return b && t && t.on !== b.on && m.on === b.on ? { ...m, on: t.on } : m;
-  });
-  const refs = new Set(kept.map(refOf));
-  return [...kept, ...theirs.filter((t) => !refs.has(refOf(t)) && !was.has(refOf(t)))];
 }
 
 /** Whether "both together" fits: no more than [MAX_OWN] of the listener's own add-ons. */

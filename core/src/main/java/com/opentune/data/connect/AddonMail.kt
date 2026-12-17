@@ -50,7 +50,15 @@ data class KeptAddon(val after: String? = null, val addon: SyncedAddon)
  * Older versions don't say it, and ignore it.
  */
 @Serializable
-data class AddonsBox(val v: Int = 1, val at: Long, val by: String, val sources: List<SyncedAddon>, val fresh: Boolean = false, val over: String? = null)
+data class AddonsBox(
+    val v: Int = 1, val at: Long, val by: String, val sources: List<SyncedAddon>, val fresh: Boolean = false, val over: String? = null,
+    /**
+     * With a fresh list: the add-ons ([SyncedAddon.ref]) its device said in an earlier fresh list and has
+     * removed since, before any device merged one. The others drop them too rather than merge them back.
+     * Older versions don't say it, and don't heed it.
+     */
+    val gone: List<String>? = null,
+)
 
 /**
  * The add-on list kept on the relays for every device in the group: one stored event (kind
@@ -106,23 +114,6 @@ object AddonSyncRules {
     fun merged(group: List<SyncedAddon>, mine: List<SyncedAddon>): List<SyncedAddon> {
         val refs = group.mapTo(HashSet()) { it.ref }
         return group + mine.filter { it.ref !in refs }
-    }
-
-    /**
-     * [mine] with what [theirs] changed in [base] since: the add-ons it dropped gone, the ones it added
-     * after, the ones it switched switched (where this side hasn't switched them itself). What this side
-     * changed since [base] stays, so neither side's changes are lost.
-     */
-    fun rebased(mine: List<SyncedAddon>, base: List<SyncedAddon>, theirs: List<SyncedAddon>): List<SyncedAddon> {
-        val was = base.associateBy { it.ref }
-        val now = theirs.associateBy { it.ref }
-        val kept = mine.filter { it.ref !in was || it.ref in now }.map { m ->
-            val b = was[m.ref]
-            val t = now[m.ref]
-            if (b != null && t != null && t.on != b.on && m.on == b.on) m.copy(on = t.on) else m
-        }
-        val refs = kept.mapTo(HashSet()) { it.ref }
-        return kept + theirs.filter { it.ref !in refs && it.ref !in was }
     }
 
     /** Whether "both together" fits: no more than [MAX_OWN] of the listener's own add-ons. */
