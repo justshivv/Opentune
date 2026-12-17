@@ -81,7 +81,7 @@ class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutpu
         }
         val out = runCatching {
             when (mode) {
-                BitPerfectOutput.USB_DIRECT -> UsbDirect.open(config.sampleRate, channels, bits)?.let { UsbDirectOutput(it, config, channels) }
+                BitPerfectOutput.USB_DIRECT -> UsbDirect.open(config.sampleRate, channels, bits, BitPerfectUsb.sourceBits)?.let { UsbDirectOutput(it, config, channels) }
                 else -> AAudioExclusiveOutput.open(config, channels, bits)
             }
         }.onFailure { Log.w("NativeOutput", "Couldn't open the bit-perfect output", it) }.getOrNull()

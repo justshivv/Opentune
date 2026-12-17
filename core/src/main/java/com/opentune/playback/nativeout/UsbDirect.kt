@@ -37,6 +37,19 @@ object UsbDirect {
     private val _status = MutableStateFlow<Status>(Status.Off)
     val status: StateFlow<Status> = _status.asStateFlow()
 
+    /** Calls from the main thread are queued here so they never wait on a USB control transfer. */
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "UsbDirect").apply { isDaemon = true }
+    }
+    private fun onWorker(block: () -> Unit) {
+        worker.execute {
+            runCatching(block).onFailure { Log.w(TAG, "USB driver task failed", it) }
+        }
+    }
+
+    /** Bumped around [open] so a queued refresh cannot overwrite the result of a newer open. */
+    @Volatile private var statusVersion = 0L
+
     private const val PERMISSION = "com.opentune.USB_DAC_PERMISSION"
     private var app: Context? = null
     private var usb: UsbManager? = null
@@ -65,12 +78,22 @@ object UsbDirect {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context, intent: Intent) {
                 when (intent.action) {
-                    UsbManager.ACTION_USB_DEVICE_DETACHED -> { askedFor = null; close(); refresh() }
-                    UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
-                        refresh()
-                        // A DAC plugged in while the direct driver is chosen: Android is asked for it
-                        // straight away, not only from Settings, so the song can move onto it.
-                        if (_status.value is Status.NeedsPermission) askOnce()
+                    UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+                        askedFor = null
+                        onWorker {
+                            synchronized(this@UsbDirect) {
+                                close()
+                                refreshNow()
+                            }
+                        }
+                    }
+                    UsbManager.ACTION_USB_DEVICE_ATTACHED -> onWorker {
+                        synchronized(this@UsbDirect) {
+                            refreshNow()
+                            // A DAC plugged in while the direct driver is chosen: Android is asked for it
+                            // straight away, not only from Settings, so the song can move onto it.
+                            if (_status.value is Status.NeedsPermission) askOnce()
+                        }
                     }
                     else -> refresh()
                 }
@@ -80,16 +103,22 @@ object UsbDirect {
         else @Suppress("UnspecifiedRegisterReceiverFlag") c.registerReceiver(receiver, filter)
     }
 
-    @Synchronized
     fun setWanted(on: Boolean) {
         wanted = on
-        if (!on) {
-            _status.value = Status.Off
-            // If a stream is still open, let its output stop and close first
-            // (see idle), so interfaces are released with no URBs in flight.
-            if (currentSessionId == 0L) close()
-        } else {
-            refresh()
+        if (!on) _status.value = Status.Off
+        val version = statusVersion
+        onWorker {
+            if (on) {
+                synchronized(this) {
+                    if (wanted && statusVersion == version) refreshNow()
+                }
+            } else {
+                synchronized(this) {
+                    // If a stream is still open, let its output stop and close first
+                    // (see idle), so interfaces are released with no URBs in flight.
+                    if (!wanted && currentSessionId == 0L) close()
+                }
+            }
         }
     }
 
@@ -100,8 +129,16 @@ object UsbDirect {
 
     private fun name(d: UsbDevice) = d.productName?.takeIf { it.isNotBlank() } ?: d.manufacturerName ?: "USB DAC"
 
-    @Synchronized
     fun refresh() {
+        val version = statusVersion
+        onWorker {
+            synchronized(this) {
+                if (wanted && statusVersion == version) refreshNow()
+            }
+        }
+    }
+
+    private fun refreshNow() {
         if (!wanted) return
         val d = findDac()
         _status.value = when {
@@ -143,7 +180,16 @@ object UsbDirect {
      * track; the track then plays through Android as usual.
      */
     @Synchronized
-    fun open(rate: Int, channels: Int, bits: Int): Session? {
+    fun open(rate: Int, channels: Int, bits: Int, sourceBits: Int = 32): Session? {
+        statusVersion++
+        try {
+            return openLocked(rate, channels, bits, sourceBits)
+        } finally {
+            statusVersion++
+        }
+    }
+
+    private fun openLocked(rate: Int, channels: Int, bits: Int, sourceBits: Int): Session? {
         if (!wanted) return null
         val manager = usb ?: return null
         val d = findDac() ?: run { _status.value = Status.NoDac; return null }
@@ -171,7 +217,7 @@ object UsbDirect {
                 speed == 2 -> false
                 else -> UsbAudioDescriptors.highSpeed(desc)
             }
-            val setting = directBitDepths(bits).firstNotNullOfOrNull { depth ->
+            val setting = directBitDepths(bits, sourceBits).firstNotNullOfOrNull { depth ->
                 UsbAudioDescriptors.choose(desc, channels, depth, rate, hs)
             } ?: run {
                 currentSessionId = 0
@@ -262,7 +308,7 @@ object UsbDirect {
         rateSet = 0
         rateEndpoint = 0
         currentSessionId = 0
-        if (_status.value is Status.Streaming) refresh()
+        if (_status.value is Status.Streaming) refreshNow()
     }
 
     /**
@@ -328,8 +374,13 @@ object UsbDirect {
         return RateRequest(verifyReadBack = !listed)
     }
 
-    /** A float carrier asks for 24 bits, but a 16-bit-only DAC can still take it as 16. */
-    internal fun directBitDepths(bits: Int): List<Int> = if (bits == 24) listOf(24, 16) else listOf(bits)
+    /**
+     * A float carrier asks for 24 bits, but only a source that really is 16-bit or less
+     * may be offered as a 16-bit direct setting. A 24-bit master on a 16-bit-only DAC
+     * falls back to Android rather than being requantized while reported as bit-perfect.
+     */
+    internal fun directBitDepths(bits: Int, sourceBits: Int): List<Int> =
+        if (bits == 24 && sourceBits <= 16) listOf(24, 16) else listOf(bits)
 
     private const val TAG = "UsbDirect"
     private const val TIMEOUT = 1_000

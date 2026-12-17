@@ -1878,6 +1878,16 @@ class PlaybackService : MediaLibraryService() {
         override fun onTracksChanged(tracks: Tracks) {
             val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
                 ?.let { g -> (0 until g.length).firstOrNull(g::isTrackSelected)?.let(g::getTrackFormat) } ?: return
+            // The DAC is asked for the master's depth, not the decoder's carrier: a 16-bit
+            // FLAC can reach the sink as float, and only a real 16-bit-or-less source may
+            // fall back to a 16-bit direct setting instead of being requantized as bit-perfect.
+            BitPerfectUsb.sourceBits = (LosslessAudioPolicy.streamInfo(format)?.bits ?: when (format.pcmEncoding) {
+                C.ENCODING_PCM_8BIT -> 8
+                C.ENCODING_PCM_16BIT -> 16
+                C.ENCODING_PCM_24BIT -> 24
+                C.ENCODING_PCM_32BIT -> 32
+                else -> 32
+            }).coerceIn(16, 32)
             val item = mediaSession?.player?.currentMediaItem
             val rendition = item?.localConfiguration?.uri?.let(::externalStreamKeyOf)?.let { ExternalStreams.get(item.mediaId, it) }
             // During a replacement the tracks callback can still describe the old AAC/Opus
@@ -3901,6 +3911,14 @@ class PlaybackService : MediaLibraryService() {
 
     /** Route to a USB DAC when one is plugged in and the setting asks for it. */
     private fun applyPreferredDevice() {
+        // Keep the Android bit-perfect and headphone-jack status current on device changes
+        // without re-running the direct driver's setWanted or restarting playback.
+        val mode = AppSettings.playback.value.bitPerfectMode
+        if (mode == com.opentune.data.settings.BitPerfectOutput.USB_ANDROID ||
+            mode == com.opentune.data.settings.BitPerfectOutput.HEADPHONE_JACK) {
+            BitPerfectUsb.setJack(mode == com.opentune.data.settings.BitPerfectOutput.HEADPHONE_JACK)
+            BitPerfectUsb.refreshDevices()
+        }
         val player = mediaSession?.player as? ExoPlayer ?: return
         player.setPreferredAudioDevice(preferredUsbDevice())
     }
