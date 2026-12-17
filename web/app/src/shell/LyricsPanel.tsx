@@ -118,9 +118,12 @@ function LyricsView({ ttml, full }: { ttml: string; full: boolean }) {
     el.ttml = ttml;
     el.interpolate = true;
     el.autoScroll = true;
-    el.highlightColor = '#ffffff';
+    // am-lyrics derives its whole lyric palette (active and inactive lines) from
+    // this colour. Follow the app's primary text token: dark in the light side
+    // panel, light in the dark one and in the full-screen player ([data-full-screen]).
+    el.highlightColor = 'var(--systemPrimary)';
     el.fontFamily = LYRIC_FONT;
-    el.className = 'block min-h-0 flex-1 overflow-hidden [--am-lyrics-highlight-color:#fff]';
+    el.className = 'block min-h-0 flex-1 overflow-hidden [--am-lyrics-highlight-color:var(--systemPrimary)]';
     el.toggleAttribute('data-full', full);
     const onLineClick = (event: Event) => {
       const timestamp = (event as CustomEvent<{ timestamp: number }>).detail?.timestamp;
