@@ -248,13 +248,21 @@ class UsbAudioDescriptorsTest {
         assertTrue(UsbDirect.rateRequestFor(kt, 44_100)!!.verifyReadBack)
     }
 
-    @Test fun aFloatCarrierTries24Then16ForA16BitOnlyDac() {
+    @Test fun aFloatCarrierTries24Then16OnlyForA16BitOrLessSource() {
         val d = UsbAudioDescriptors.parse(uac1)!!
-        assertEquals(listOf(24, 16), UsbDirect.directBitDepths(24))
-        assertEquals(listOf(16), UsbDirect.directBitDepths(16))
-        val setting = UsbDirect.directBitDepths(24).firstNotNullOfOrNull {
+        assertEquals(listOf(24, 16), UsbDirect.directBitDepths(24, sourceBits = 16))
+        assertEquals(listOf(16), UsbDirect.directBitDepths(16, sourceBits = 16))
+        assertEquals(listOf(24), UsbDirect.directBitDepths(24, sourceBits = 24))
+        assertEquals(listOf(24), UsbDirect.directBitDepths(24, sourceBits = 32))
+        val setting = UsbDirect.directBitDepths(24, sourceBits = 16).firstNotNullOfOrNull {
             UsbAudioDescriptors.choose(d, 2, it, 48_000, highSpeed = false)
         }
         assertEquals(16, setting!!.bits)
+        // A 24-bit master on a 16-bit-only DAC falls back to Android instead of being
+        // requantized to 16 and reported as bit-perfect.
+        val bitPerfect = UsbDirect.directBitDepths(24, sourceBits = 24).firstNotNullOfOrNull {
+            UsbAudioDescriptors.choose(d, 2, it, 48_000, highSpeed = false)
+        }
+        assertNull(bitPerfect)
     }
 }
