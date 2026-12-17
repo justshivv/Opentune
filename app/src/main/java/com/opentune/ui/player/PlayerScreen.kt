@@ -314,8 +314,10 @@ fun PlayerScreen(
     // The cover stays in the video's box until a frame of the picture is drawn: waited for
     // afresh each time the video is turned on or another song's comes (and left waiting
     // while it's off, so turning it on never shows an old frame). The view's own frames and
-    // the player's word that it rendered its first both count.
-    remember(videoOutput, videoMode, shown.videoId) { videoOutput.arm() }
+    // the player's word that it rendered its first both count. Armed while composing, not in an
+    // effect: an effect runs after the frame, by when the first picture may already be drawn,
+    // and arming then would leave the cover up over a playing video.
+    remember(videoOutput, videoMode, shown.videoId) { videoOutput.arm(); true }
     LaunchedEffect(videoOutput, vm.player) {
         vm.player.firstFrames.drop(1).collect { videoOutput.frameShown() }
     }
