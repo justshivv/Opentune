@@ -109,7 +109,7 @@ object Podcasts {
         val after = before.mergedWith(data)
         if (before == after) return
         applyBackup(after)
-        save(local = false)
+        save(notifySync = false)
     }
 
     private fun applyBackup(saved: PodcastBackup) {
@@ -130,7 +130,7 @@ object Podcasts {
     fun pickedTopic(topic: String) {
         if (topic !in TOPICS) return
         _topicUse.value = _topicUse.value + (topic to (_topicUse.value[topic] ?: 0) + 1)
-        save()
+        save(notifySync = false)
     }
 
     /** The topics, the listener's first: those picked most and those their listening falls under (see [PodcastInterests]). */
@@ -154,7 +154,7 @@ object Podcasts {
     fun starting(episode: PodcastEpisode) {
         if (_progress.value.containsKey(episode.videoId)) return
         _progress.value = _progress.value + (episode.videoId to Progress(episode.copy(description = null), 0, 0, System.currentTimeMillis()))
-        save()
+        save(notifySync = false)
     }
 
     fun isEpisode(videoId: String) = _progress.value.containsKey(videoId)
@@ -178,20 +178,23 @@ object Podcasts {
             finished = finished,
             markedUnplayed = false,
         )
-        _progress.value = (_progress.value + (videoId to updated))
-            .entries.sortedByDescending { it.value.updatedAt }.take(MAX_PROGRESS).associate { it.toPair() }
-        save()
+        updateProgress(updated)
     }
 
     @Synchronized
     fun markPlayed(videoId: String, played: Boolean) {
         val p = _progress.value[videoId] ?: return
-        _progress.value = _progress.value + (videoId to p.copy(
+        updateProgress(p.copy(
             finished = played,
             markedUnplayed = !played,
             positionMs = if (played) p.positionMs else 0,
             updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1),
         ))
+    }
+
+    private fun updateProgress(row: Progress) {
+        val rows = _progress.value + (row.episode.videoId to row)
+        _progress.value = PodcastBackup.retainedProgress(rows.values).associateBy { it.episode.videoId }
         save()
     }
 
@@ -359,8 +362,8 @@ object Podcasts {
     // never overwrite a restore or share its temporary file with another writer.
     private val writes = Mutex()
 
-    private fun save(local: Boolean = true) {
-        if (local) revision.value++
+    private fun save(notifySync: Boolean = true) {
+        if (notifySync) revision.value++
         val f = file ?: return
         scope.launch {
             runCatching { write(f) }.onFailure { Log.w(TAG, "Could not save podcasts") }

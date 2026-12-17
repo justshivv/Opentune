@@ -48,8 +48,7 @@ data class PodcastBackup internal constructor(
         }
         return PodcastBackup(
             shows = kept,
-            progress = (progress + other.progress).sortedWith(progressOrder)
-                .distinctBy { it.episode.videoId }.take(Podcasts.MAX_PROGRESS),
+            progress = retainedProgress(progress + other.progress),
             topics = (topics.keys + other.topics.keys).associateWith { maxOf(topics[it] ?: 0, other.topics[it] ?: 0) },
             followedAt = followed,
             removedAt = removed,
@@ -77,6 +76,14 @@ data class PodcastBackup internal constructor(
 
         private fun latest(a: Map<String, Long>, b: Map<String, Long>) =
             (a.keys + b.keys).associateWith { maxOf(a[it] ?: 0, b[it] ?: 0) }
+
+        // Playback uses queued rows to identify podcasts before their first position is
+        // saved. Reserve room for one full feed without evicting any listening history.
+        internal fun retainedProgress(rows: Collection<Podcasts.Progress>): List<Podcasts.Progress> {
+            val (history, queued) = rows.sortedWith(progressOrder)
+                .distinctBy { it.episode.videoId }.partition { it.hasProgress }
+            return history.take(Podcasts.MAX_PROGRESS) + queued.take(PodcastFeeds.MAX_EPISODES)
+        }
 
         private val progressOrder = compareByDescending<Podcasts.Progress> { it.hasProgress }
             .thenByDescending { it.updatedAt }.thenByDescending { it.markedUnplayed }

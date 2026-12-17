@@ -1,6 +1,7 @@
 package com.opentune.data.connect
 
 import com.opentune.data.podcasts.PodcastBackup
+import com.opentune.data.podcasts.PodcastEpisode
 import com.opentune.data.podcasts.PodcastShow
 import com.opentune.data.podcasts.Podcasts
 import kotlinx.coroutines.runBlocking
@@ -16,6 +17,36 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class PodcastConsentTest {
+    @Test fun incomingSyncLeavesRoomForLocalQueueAndSavedProgress() {
+        Podcasts.init(RuntimeEnvironment.getApplication())
+        val history = (1..Podcasts.MAX_PROGRESS).map {
+            Podcasts.Progress(PodcastEpisode("past$it", "Earlier", "Show"), 40_000, 180_000, it.toLong())
+        }
+        Podcasts.mergeShared(PodcastBackup(progress = history))
+        val first = PodcastEpisode("up-next", "Next", "Show")
+        val second = first.copy(videoId = "later")
+        val revision = Podcasts.changes.value
+        Podcasts.starting(first)
+        Podcasts.starting(second)
+        Podcasts.pickedTopic("News")
+        assertEquals(revision, Podcasts.changes.value)
+        Podcasts.mergeShared(PodcastBackup(shows = listOf(PodcastShow("MPSP1", "Series"))))
+
+        assertTrue(Podcasts.isEpisode(first.videoId))
+        assertEquals(Podcasts.MAX_PROGRESS, Podcasts.snapshot().progress.count { it.hasProgress })
+        Podcasts.savePosition(first.videoId, 50_000, 180_000)
+        assertEquals(50_000L, Podcasts.resumeAt(first.videoId))
+        assertTrue(Podcasts.changes.value > revision)
+        assertTrue(Podcasts.isEpisode(second.videoId))
+        val shared = PodcastMail.parts("phone", Podcasts.snapshot()).flatMap { it.data.progress }
+        assertEquals(Podcasts.MAX_PROGRESS, shared.size)
+        assertTrue(shared.any { it.episode.videoId == first.videoId })
+        assertFalse(shared.any { it.episode.videoId == second.videoId })
+        Podcasts.markPlayed(second.videoId, true)
+        assertEquals(Podcasts.MAX_PROGRESS, Podcasts.snapshot().progress.count { it.hasProgress })
+        assertTrue(Podcasts.progress.value.getValue(second.videoId).finished)
+    }
+
     @Test fun consentIsLocalToOneConnectGroup() {
         val context = RuntimeEnvironment.getApplication()
         Connect.init(context)

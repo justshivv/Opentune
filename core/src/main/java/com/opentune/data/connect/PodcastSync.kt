@@ -27,6 +27,7 @@ internal class PodcastSync(
     private val merge: (PodcastBackup) -> Unit = Podcasts::mergeShared,
     private val interval: Long = 5_000L,
     private val pace: Long = 250L,
+    private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private val jobs = mutableListOf<Job>()
     private var lastCreated = 0L
@@ -51,8 +52,17 @@ internal class PodcastSync(
 
     private suspend fun share() {
         val sent = mutableMapOf<Int, PodcastBackup>()
+        val day = 24 * 60 * 60_000L
+        var refreshAt = elapsedMs() + day
         while (true) {
             currentCoroutineContext().ensureActive()
+            // Position changes can arrive every few seconds. They must not keep
+            // postponing the refresh of unchanged subscriptions and removals.
+            val now = elapsedMs()
+            if (now >= refreshAt) {
+                sent.clear()
+                refreshAt = now + day
+            }
             val revision = changes.value
             val parts = PodcastMail.parts(myId, snapshot())
             sent.keys.removeAll { it >= parts.size }
@@ -74,7 +84,7 @@ internal class PodcastSync(
             // Throttle continuous playback without waiting for it to stop. Retry a refused
             // part even if the library doesn't change. Refresh stored events daily.
             delay(interval)
-            if (!failed && withTimeoutOrNull(86_400_000L) { changes.first { it != revision } } == null) sent.clear()
+            if (!failed) withTimeoutOrNull(refreshAt - elapsedMs()) { changes.first { it != revision } }
         }
     }
 }

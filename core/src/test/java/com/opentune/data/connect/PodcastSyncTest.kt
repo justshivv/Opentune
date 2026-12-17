@@ -10,6 +10,7 @@ import com.opentune.data.together.RoomTransport
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -84,6 +85,97 @@ class PodcastSyncTest {
         assertEquals(shows.toSet(), parts.flatMap { it.data.shows }.toSet())
         assertEquals(listOf(played), parts.flatMap { it.data.progress })
         assertTrue(parts.all { it.data.topics.isEmpty() && mail.event(it, 1).content.length < 64000 })
+    }
+
+    @Test fun aFullQueueCannotDisplaceHistoryOrReplaceAnExplicitReset() {
+        val reset = played.copy(positionMs = 0, durationMs = 0, finished = false, markedUnplayed = true)
+        val queued = (0..PodcastFeeds.MAX_EPISODES).map {
+            Podcasts.Progress(episode.copy(videoId = "queued$it"), 0, 0, 200L + it)
+        } + Podcasts.Progress(episode, 0, 0, 3000)
+        val saved = PodcastBackup(progress = listOf(reset))
+        val merged = saved.mergedWith(PodcastBackup(progress = queued))
+        assertEquals(PodcastFeeds.MAX_EPISODES + 1, merged.progress.size)
+        assertEquals(reset, merged.progress.single { it.hasProgress })
+        assertFalse(merged.progress.any { it.episode.videoId == "queued0" })
+        assertEquals(saved, PodcastMail.parts("phone", merged).single().data)
+    }
+
+    @Test fun regularProgressUpdatesDoNotPostponeTheDailySubscriptionRefresh() = runBlocking {
+        val sent = Channel<PodcastPart>(Channel.UNLIMITED)
+        val pool = object : RoomTransport {
+            override val connected = MutableStateFlow(1)
+            override val events = MutableSharedFlow<NostrEvent>()
+            override fun start() {}
+            override fun close() {}
+            override fun publish(event: NostrEvent) = sent.trySend(checkNotNull(mail.open(event))).isSuccess
+        }
+        val revision = MutableStateFlow(0L)
+        var elapsed = 0L
+        var local = followed.copy(progress = listOf(played))
+        val sync = PodcastSync(mail, "phone", pool, revision, { local }, {}, interval = 1, pace = 0, elapsedMs = { elapsed })
+        sync.start(this)
+        try {
+            withTimeout(5000) {
+                assertEquals(followed, sent.receive().data)
+                assertEquals(listOf(played), sent.receive().data.progress)
+                elapsed = 12 * 60 * 60_000L
+                val rewind = played.copy(updatedAt = 120, positionMs = 10_000, finished = false)
+                local = followed.copy(progress = listOf(rewind))
+                revision.value++
+                assertEquals(listOf(rewind), sent.receive().data.progress)
+                elapsed *= 2
+                local = followed.copy(progress = listOf(played.copy(updatedAt = 130)))
+                revision.value++
+                assertEquals(followed, sent.receive().data)
+                assertEquals(local.progress, sent.receive().data.progress)
+            }
+        } finally {
+            sync.stop()
+        }
+    }
+
+    @Test fun twoPhonesConvergeAfterAnOfflineRemovalAndRewind() = runBlocking {
+        val secret = ConnectGroup.generate().secret
+        val relay = MutableSharedFlow<NostrEvent>(extraBufferCapacity = 16)
+        class Phone(id: String, initial: PodcastBackup) : RoomTransport {
+            val library = MutableStateFlow(initial)
+            val revision = MutableStateFlow(0L)
+            override val connected = MutableStateFlow(1)
+            override val events = relay
+            override fun start() {}
+            override fun close() {}
+            override fun publish(event: NostrEvent) = connected.value > 0 && relay.tryEmit(event)
+            val sync = PodcastSync(
+                PodcastMail(secret), id, this, revision, { library.value },
+                { library.value = library.value.mergedWith(it) }, interval = 5, pace = 0,
+            )
+        }
+
+        val original = followed.copy(progress = listOf(played))
+        val a = Phone("a", original)
+        var b = Phone("b", PodcastBackup())
+        a.sync.start(this)
+        b.sync.start(this)
+        try {
+            withTimeout(5000) {
+                b.library.first { it == original }
+                b.sync.stop()
+                val rewind = played.copy(positionMs = 12_000, updatedAt = 120, finished = false)
+                val edited = original.subscription(show, false, 121).copy(progress = listOf(rewind))
+                // A cold start after offline edits has no outstanding change notification.
+                b = Phone("b", edited)
+                b.sync.start(this@runBlocking)
+                a.library.first { it == edited }
+                val refollowed = edited.subscription(show, true, 122)
+                a.library.value = refollowed
+                a.revision.value++
+                b.library.first { it == refollowed }
+                assertEquals(a.library.value, b.library.value)
+            }
+        } finally {
+            a.sync.stop()
+            b.sync.stop()
+        }
     }
 
     @Test fun offlineChangesRetryAndIncomingEventsStopWithSession() = runBlocking {
