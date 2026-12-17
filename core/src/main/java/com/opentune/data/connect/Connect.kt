@@ -381,7 +381,7 @@ object Connect {
                 // that secret would hear where everyone went), and it isn't listened to any more.
                 // This group, or one it came from (where someone with a leaked secret may have moved it to a
                 // group of their own): the devices there aren't brought along, and nothing goes back.
-                val leaving = cameFromLeft(readLeft + leftTags() + heedLeft())
+                val leaving = cameFromLeft(readLeft + leftTags())
                 join(kept, bring = !leaving, remember = !leaving)
             }
                 .onFailure { com.opentune.data.DebugLog.w("Connect", "account sync: ${it.message}") }
@@ -547,9 +547,18 @@ object Connect {
         val bring = bring && !tainted
         val remember = remember && !tainted
         // Followed there: where it first followed others from is remembered, however many times it follows
-        // on, for when that group turns out to have been left. Joined on purpose, that's behind it.
-        val origin = if (followed && old != null) movedFrom() ?: old.tag else null
-        prefs?.edit { if (origin == null) remove("moved_from") else putString("moved_from", origin) }
+        // on, for when that group turns out to have been left. Joined on purpose, it goes with the groups
+        // reached by following, while they're kept as former ones; once they aren't, it's behind it.
+        val origin = when {
+            followed && old != null -> movedFrom() ?: old.tag
+            remember -> movedFrom()
+            else -> null
+        }
+        prefs?.edit {
+            if (origin == null) remove("moved_from") else putString("moved_from", origin)
+            // A group this device is in isn't one it was told was left (a holder of an old secret can name any tag).
+            heardTags().takeIf { group.tag in it }?.let { h -> putString("heard_left", (h - group.tag).joinToString(",")) }
+        }
         _group.value = group
         // The old group is listened to for a while longer, for its devices that were off just now.
         val former = if (remember) (listOfNotNull(old?.encoded) + formerSecrets()).filter { it != group.encoded }.distinct().take(MAX_FORMER) else emptyList()

@@ -866,7 +866,7 @@ export async function syncAccount(push = false): Promise<void> {
         // would hear where everyone went), and it isn't listened to any more.
         // This group, or one it came from (where someone with a leaked secret may have moved it to a group of
         // their own): the devices there aren't brought along, and nothing goes back.
-        const leaving = await cameFromLeft([...readLeft, ...heedLeft()]);
+        const leaving = await cameFromLeft([...readLeft, ...useConnect.getState().saved.leftTags]);
         void joinGroup(joined.group.encoded, !leaving, !leaving);
       }
       return;
@@ -913,9 +913,12 @@ export function joinGroup(text: string, bring = true, remember = true, followed 
     bring = bring && !tainted;
     remember = remember && !tainted;
     const former = tainted ? [] : before;
-    // Followed there: where it first followed others from is remembered; joined on purpose, that's behind it.
+    // Followed there: where it first followed others from is remembered. Joined on purpose, it goes with the groups
+    // reached by following while they're kept as former ones; once they aren't, it's behind it.
     const oldTag = old ? (await ConnectGroup.fromText(old))?.tag : undefined;
-    const origin = followed && oldTag ? (movedFrom ?? oldTag) : null;
+    const origin = followed && oldTag ? (movedFrom ?? oldTag) : remember ? movedFrom : null;
+    // A group this browser is in isn't one it was told was left (a holder of an old secret can name any tag).
+    const heardLeft = useConnect.getState().saved.heardLeft.filter((t) => t !== group.tag);
     // The old group's devices are told where this browser went only once the new session hears another
     // device there (ConnectSession.bring): that one may know the old group was left because its secret got
     // out, and then nothing is said under it. Not remembered, it isn't listened to at all.
@@ -926,7 +929,7 @@ export function joinGroup(text: string, bring = true, remember = true, followed 
       session = null;
     }
     // The old group is listened to for a while longer, for its devices that were off just now.
-    update({ secret: raw, movedFrom: origin, former: remember ? [...(old ? [old] : []), ...former].filter((f, i, all) => f !== raw && all.indexOf(f) === i).slice(0, MAX_FORMER) : [] });
+    update({ secret: raw, movedFrom: origin, heardLeft, former: remember ? [...(old ? [old] : []), ...former].filter((f, i, all) => f !== raw && all.indexOf(f) === i).slice(0, MAX_FORMER) : [] });
     restart();
     return true;
   });

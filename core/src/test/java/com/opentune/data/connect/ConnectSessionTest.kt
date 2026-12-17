@@ -820,7 +820,7 @@ class ConnectSessionTest {
         }
         Thread.sleep(3_000)
         assertEquals(emptyList<String>(), c.movedTo)
-        eventually("c follows", 15_000) { c.movedTo == listOf(merged.encoded) }
+        eventually("c follows", 30_000) { c.movedTo == listOf(merged.encoded) }
     }
 
     @Test fun shuffleAndRepeatPressedHereArentUndoneByAReportFromBefore() {

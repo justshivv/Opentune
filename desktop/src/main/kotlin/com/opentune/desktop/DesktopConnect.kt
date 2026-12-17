@@ -277,9 +277,15 @@ internal object DesktopConnect {
             val left = leftTags() + knownLeft
             val movedFrom = prefs.getString(KEY_MOVED_FROM, null)?.ifBlank { null }
             val tainted = listOfNotNull(prev?.tag, movedFrom).any { it in left }
-            // Followed there: where it first followed others from is remembered; joined on purpose, that's behind it.
-            val origin = if (followed && prev != null) movedFrom ?: prev.tag else null
-            prefs.edit().apply { if (origin == null) remove(KEY_MOVED_FROM) else putString(KEY_MOVED_FROM, origin) }.apply()
+            // Followed there: where it first followed others from is remembered. Joined on purpose, it goes with the
+            // groups reached by following while they're kept as former ones; once they aren't, it's behind it.
+            val origin = if (followed && prev != null) movedFrom ?: prev.tag else if (!tainted) movedFrom else null
+            // A group this computer is in isn't one it was told was left (a holder of an old secret can name any tag).
+            val heard = leftTags().filter { it != next.tag }
+            prefs.edit().apply {
+                if (origin == null) remove(KEY_MOVED_FROM) else putString(KEY_MOVED_FROM, origin)
+                putString(KEY_LEFT, heard.joinToString(","))
+            }.apply()
             // The old group's devices are told where this computer went only once the new session hears
             // another device there (ConnectSession's bring): that one may know the old group was left
             // because its secret got out, and then nothing is said under it.
