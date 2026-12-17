@@ -243,10 +243,12 @@ class PlaybackService : MediaLibraryService() {
         // build the item again.
         val alreadyVideo = item.localConfiguration?.uri?.let { isVideoUri(it) || isVideoOnlyUri(it) } == true
         if (on == alreadyVideo) return
+        // An explicit tap asks to try the video again after a refused playback attempt.
+        if (on) StreamResolver.clearVideoRefusal(id)
         val uri = if (on) {
             videoAudioStash = id to (item.localConfiguration?.uri ?: trackUri(id))
             videoModeSongId = id
-            videoStreamUri(id, height = 360)
+            videoStreamUri(id, height = com.opentune.data.innertube.VideoQuality.START)
         } else {
             if (videoModeSongId == id) videoModeSongId = null
             audioUriFor(id).also { if (videoAudioStash?.first == id) videoAudioStash = null }
@@ -258,7 +260,7 @@ class PlaybackService : MediaLibraryService() {
         val index = player.currentMediaItemIndex
         val position = player.currentPosition
         val playing = player.isPlaying
-        player.replaceMediaItem(index, item.buildUpon().setUri(uri).build())
+        player.replaceMediaItem(index, item.buildUpon().setUri(uri).setMimeType(null).build())
         if (position > 0) player.seekTo(index, position)
         if (playing) player.play()
         if (on) stepUpVideo(id)
@@ -272,10 +274,11 @@ class PlaybackService : MediaLibraryService() {
             val item = player.currentMediaItem ?: return@launch
             if (item.mediaId != id || videoModeSongId != id) return@launch
             val chosen = videoHeightFor(id)
-            if (chosen == 360) return@launch
+            if (chosen == com.opentune.data.innertube.VideoQuality.START) return@launch
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             val playing = player.isPlaying
+            StreamResolver.clearVideoRefusal(id)
             player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(id, height = chosen)).build())
             if (position > 0) player.seekTo(index, position)
             if (playing) player.play()
@@ -311,12 +314,13 @@ class PlaybackService : MediaLibraryService() {
         if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id)) return
         scope.launch(Dispatchers.IO) {
             runCatching {
-                StreamResolver.resolveVideo(id, 360)
+                val start = com.opentune.data.innertube.VideoQuality.START
+                StreamResolver.resolveVideo(id, start)
                 // And the picture's opening into the cache, so the switch
                 // starts from the phone instead of the network.
                 val factory = preloadCache ?: return@runCatching
                 val spec = androidx.media3.datasource.DataSpec.Builder()
-                    .setUri(videoOnlyUri(id, height = 360)).setPosition(0).build()
+                    .setUri(videoOnlyUri(id, height = start)).setPosition(0).build()
                 androidx.media3.datasource.cache.CacheWriter(factory.createDataSource(), spec, null, null).cache()
             }
         }
@@ -334,6 +338,7 @@ class PlaybackService : MediaLibraryService() {
         val index = player.currentMediaItemIndex
         val position = player.currentPosition
         val playing = player.isPlaying
+        StreamResolver.clearVideoRefusal(id)
         player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(id, height = videoHeightFor(id))).build())
         if (position > 0) player.seekTo(index, position)
         if (playing) player.play()
@@ -853,6 +858,7 @@ class PlaybackService : MediaLibraryService() {
                 val playing = player.playWhenReady
                 swappingTo = id
                 launch { delay(4_000); if (swappingTo == id) swappingTo = null }
+                StreamResolver.clearVideoRefusal(id)
                 player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(id, height = height)).build())
                 if (position > 0) player.seekTo(index, position)
                 player.prepare()
@@ -4201,6 +4207,7 @@ class PlaybackService : MediaLibraryService() {
             Log.w(TAG, "Music video for ${item.mediaId} stalled for ${VIDEO_STALL_MS}ms at ${at}ms; stepping its picture down")
             val index = player.currentMediaItemIndex
             swappingTo = item.mediaId
+            StreamResolver.clearVideoRefusal(item.mediaId)
             player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(item.mediaId, videoStepOf(uri) + 1)).build())
             updateExternalStats()
             applyLoudness()
@@ -4335,6 +4342,7 @@ class PlaybackService : MediaLibraryService() {
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
             swappingTo = mediaId
+            StreamResolver.clearVideoRefusal(mediaId)
             player.replaceMediaItem(index, item.buildUpon().setUri(videoStreamUri(mediaId)).setMimeType(null).build())
             player.seekTo(index, position)
             player.prepare()

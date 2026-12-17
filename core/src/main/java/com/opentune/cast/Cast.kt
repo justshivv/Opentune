@@ -154,8 +154,10 @@ object Cast {
         var closed = false
         var restart: Job? = null
 
+        val wifiNetworks = mutableSetOf<Network>()
+        val defaultNetworks = mutableSetOf<Network>()
         fun observer(defaultRoute: Boolean) = object : ConnectivityManager.NetworkCallback() {
-            private val available = mutableSetOf<Network>()
+            private val available = if (defaultRoute) defaultNetworks else wifiNetworks
 
             override fun onAvailable(network: Network) = changed(network, true)
             override fun onLost(network: Network) = changed(network, false)
@@ -185,6 +187,15 @@ object Cast {
         }
         register(defaultRoute = false) { cm.registerNetworkCallback(wifi, it) }
         register(defaultRoute = true) { cm.registerDefaultNetworkCallback(it) }
+        // Register both first. A network that appears during registration is already covered
+        // by the initial scan. Callback updates are queued on Main, after this snapshot.
+        @Suppress("DEPRECATION") // One snapshot for Wi-Fi that isn't the default route.
+        runCatching {
+            cm.allNetworks.filterTo(wifiNetworks) {
+                cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+        }
+        runCatching { cm.activeNetwork?.let { defaultNetworks.add(it) } }
         stopWatching = {
             closed = true
             restart?.cancel()
@@ -195,7 +206,8 @@ object Cast {
     fun connect(context: Context, selected: CastTarget) {
         // A row can still be on screen after a network change. Never stop the current
         // session for an obsolete address, even if the new list contains the same id.
-        val target = devices.value.firstOrNull { it == selected && MaServer.allows(it) } ?: return
+        val target = devices.value.firstOrNull { it == selected && MaServer.allows(it) }
+            ?: return say(com.opentune.i18n.Tr.f("{0} is no longer available. Search again.", selected.name))
         val app = context.applicationContext
         disconnect()
         _session.value = Session(target, null)
@@ -406,6 +418,7 @@ object Cast {
     /** The Music Assistant server set in Settings is asked for its players; no other is. */
     internal suspend fun findMusicAssistant(found: suspend (CastTarget) -> Unit = { add(it) }) {
         val address = MaServer.address.value ?: return
+        if (MaServer.serverIdFor(address) == null) return
         if (MaServer.tokenFor(address) != null) withContext(Dispatchers.IO) { listMaPlayers(address, found) }
     }
 
