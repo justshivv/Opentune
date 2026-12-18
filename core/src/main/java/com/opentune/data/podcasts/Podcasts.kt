@@ -82,17 +82,29 @@ object Podcasts {
             .onSuccess { applyBackup(it) }
     }
 
+    /** Lets go of the file and forgets everything, so a test's podcasts don't reach the next test. */
+    @Synchronized
+    internal fun reset() {
+        file = null
+        applyBackup(PodcastBackup())
+    }
+
     @Synchronized
     internal fun snapshot() = PodcastBackup(_subscriptions.value, _progress.value.values.toList(), _topicUse.value)
 
     fun exportJson(): JsonElement = json.encodeToJsonElement(PodcastBackup.serializer(), snapshot())
 
-    /** Wait for the file to be replaced before reporting a successful import. */
+    /**
+     * Merges [backup] in, and returns once it's on disk. The merged file is written first: if
+     * that fails, nothing has changed, here or on disk. Anything saved meanwhile (a position, a
+     * subscription) is merged in again as it's applied, and its own save follows.
+     */
     suspend fun restore(backup: PodcastBackup) = withContext(Dispatchers.IO) {
-        synchronized(this@Podcasts) {
-            applyBackup(snapshot().mergedWith(backup))
+        writes.withLock {
+            val f = checkNotNull(file) { "Podcasts not initialised" }
+            writeFile(f, synchronized(this@Podcasts) { snapshot().mergedWith(backup) })
+            synchronized(this@Podcasts) { applyBackup(snapshot().mergedWith(backup)) }
         }
-        write(checkNotNull(file))
     }
 
     private fun applyBackup(saved: PodcastBackup) {
@@ -336,9 +348,11 @@ object Podcasts {
         }
     }
 
-    private suspend fun write(f: File) = writes.withLock {
+    private suspend fun write(f: File) = writes.withLock { writeFile(f, snapshot()) }
+
+    private fun writeFile(f: File, data: PodcastBackup) {
         val tmp = File(f.parentFile, "${f.name}.tmp")
-        tmp.writeText(json.encodeToString(PodcastBackup.serializer(), snapshot()))
+        tmp.writeText(json.encodeToString(PodcastBackup.serializer(), data))
         check(tmp.renameTo(f)) { "Could not save podcasts" }
     }
 }
