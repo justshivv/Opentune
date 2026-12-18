@@ -621,7 +621,16 @@ class PlaybackService : MediaLibraryService() {
                     DspParams(outputGainDb = audioManager?.let(BitPerfectUsb::softwareGainDb) ?: 0f)
                 } else {
                     // Saving an output's settings (OutputEqualizer) doesn't change the sound.
-                    DspParams(eq.forSound(), sound.bassBoost, pb.spatialAudio, pb.clarity, eightDPeriod = sound.eightD.periodSeconds, spacePeriod = sound.space.periodSeconds)
+                    DspParams(
+                        eq.forSound(), sound.bassBoost, pb.spatialAudio, pb.clarity,
+                        eightDPeriod = sound.eightD.periodSeconds, spacePeriod = sound.space.periodSeconds,
+                        room = pb.room.takeIf { it.enabled }?.let { room ->
+                            com.opentune.playback.dsp.RoomParams(
+                                azimuth = room.azimuth, front = room.front, distance = room.distance,
+                                size = room.preset.size, wet = room.preset.wet, damping = room.preset.damping,
+                            )
+                        },
+                    )
                 }
             }.distinctUntilChanged().collect { dsp.params = it; bridgeDsp.params = it; tailDsp.params = it }
         }
@@ -1835,7 +1844,7 @@ class PlaybackService : MediaLibraryService() {
             if (mediaItem != null && !CarLibrary.hasExplicitEpisodeStart(mediaItem, reason)) {
                 val id = mediaItem.mediaId
                 val at = com.opentune.data.audiobooks.Audiobooks.resumeAt(id) ?: Podcasts.resumeAt(id)
-                    ?: com.opentune.data.library.ResumePoints.resumeAt(id)
+                ?: com.opentune.data.library.ResumePoints.resumeAt(id)
                 if (at != null) mediaSession?.player?.takeIf { it.currentPosition < RESUME_SLACK_MS }?.seekTo(at)
             }
             // The same song on a better stream is not a new listen.
