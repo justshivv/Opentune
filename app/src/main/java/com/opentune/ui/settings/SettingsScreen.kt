@@ -606,6 +606,7 @@ private fun settingsSections(
     var automixPerformanceDialog by remember { mutableStateOf(false) }
     var remixOpen by remember { mutableStateOf(false) }
     val sound by AppSettings.sound.collectAsState()
+    val eq by AppSettings.equalizer.collectAsState()
     var profileDialog by remember { mutableStateOf(false) }
     var appIconDialog by remember { mutableStateOf(false) }
     var fontDialog by remember { mutableStateOf(false) }
@@ -1455,7 +1456,18 @@ private fun settingsSections(
                     ToggleRow("DSD over PCM (DoP)", pb.dsdOverPcm, { v -> AppSettings.updatePlayback { it.copy(dsdOverPcm = v) } }, summary = "Only if your DAC explicitly supports DoP. An incompatible device may play noise; leave off for ordinary USB headsets", icon = ImageVector.vectorResource(AppIcons.Usb))
                 },
                 Entry("Equalizer", "eq bands tone balance bass treble") {
-                    NavRow("Equalizer", onOpenEqualizer, summary = "Fifteen bands, tone and balance", icon = ImageVector.vectorResource(AppIcons.Equalizer))
+                    NavRow(
+                        "Equalizer",
+                        onOpenEqualizer,
+                        summary = when {
+                            eq.enabled && eq.headphone != null -> "On, with headphone correction"
+                            eq.enabled -> "On · fifteen bands, tone and balance"
+                            eq.headphone != null -> "Off, headphone correction still runs"
+                            else -> "Off · fifteen bands, tone and balance"
+                        },
+                        icon = ImageVector.vectorResource(AppIcons.Equalizer),
+                        value = if (eq.enabled) "On" else "Off",
+                    )
                 },
                 Entry("Autoplay", "radio continue") {
                     ToggleRow("Autoplay", pb.autoplay, AppSettings::setAutoplay, summary = "Keep playing similar songs when the queue ends", icon = ImageVector.vectorResource(AppIcons.PlaylistPlay))
