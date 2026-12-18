@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 
@@ -740,16 +741,38 @@ object MusicRepository {
         val owner = com.opentune.data.library.LibraryCache.owner()
         // A change made here while the pages are read means what's read is already out of date.
         val edits = com.opentune.data.library.LibraryCache.editMark(browseId)
+        loadCollection(browseId, onPage).also { com.opentune.data.library.LibraryCache.save(it, owner, since = edits) }
+    }
+
+    /**
+     * Reads an album, playlist or mix with the network calls injectable for tests. A mix
+     * (`RD…`) is a radio queue on YouTube Music: its playlist page never runs out, every
+     * continuation carrying new songs and a fresh token (issue #256), so read the player's
+     * queue for it instead. If that has no songs, fall back to the page's first shelf only,
+     * never its continuation.
+     */
+    internal suspend fun loadCollection(
+        browseId: String,
+        onPage: ((Collection) -> Unit)? = null,
+        browse: suspend (String) -> JsonObject = { Innertube.browse(it) },
+        browseContinuation: suspend (String) -> JsonObject = { Innertube.browseContinuation(it) },
+        mixQueue: suspend (String) -> JsonObject = { Innertube.mixQueue(it) },
+    ): Collection {
         val mixId = browseId.removePrefix("VL").takeIf { it.startsWith("RD") }
-        val response = try {
-            Innertube.browse(browseId)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // A mix whose page is refused still plays: its songs come as the player's queue.
-            mixId?.let { id -> mixCollection(browseId, id)?.let { return@io it } }
-            throw e
+        if (mixId != null) {
+            val mix = try {
+                mixCollection(browseId, mixId, mixQueue)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (mix != null) {
+                onPage?.invoke(mix)
+                return mix
+            }
         }
+        val response = browse(browseId)
         val header = InnertubeParser.parseBrowseHeader(response)
         val page = InnertubeParser.parsePlaylistShelf(response)
         // A song on two pages of the playlist, as on one, shows once.
@@ -771,23 +794,27 @@ object MusicRepository {
             privacy = if (owned == true) InnertubeParser.parsePlaylistPrivacy(response) else null,
         )
         onPage?.invoke(snapshot())
-        var token = page?.continuation
+        var token = if (mixId == null) page?.continuation else null
         val seen = HashSet<String>()
         while (token != null && seen.add(token) && seen.size <= 100) {
             val next = kotlinx.coroutines.withTimeoutOrNull(12_000) {
-                InnertubeParser.parsePlaylistContinuation(Innertube.browseContinuation(token!!))
+                InnertubeParser.parsePlaylistContinuation(browseContinuation(token!!))
             } ?: throw java.io.IOException("Playlist page timed out")
             val known = songs.mapTo(HashSet()) { it.videoId }
             songs += next.songs.filter { known.add(it.videoId) }
             onPage?.invoke(snapshot())
             token = next.continuation
         }
-        snapshot().also { com.opentune.data.library.LibraryCache.save(it, owner, since = edits) }
+        return snapshot()
     }
 
     /** A mix read as the player's queue for it, or null when that has no songs either. */
-    private suspend fun mixCollection(browseId: String, playlistId: String): Collection? {
-        val response = Innertube.mixQueue(playlistId)
+    private suspend fun mixCollection(
+        browseId: String,
+        playlistId: String,
+        mixQueue: suspend (String) -> JsonObject = { Innertube.mixQueue(it) },
+    ): Collection? {
+        val response = mixQueue(playlistId)
         val songs = ContentFilter.songs(InnertubeParser.parseWatchQueue(response, songsOnly = com.opentune.data.settings.AppSettings.playback.value.songsOnly))
         if (songs.isEmpty()) return null
         val title = InnertubeParser.mixTitle(response)
