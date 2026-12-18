@@ -382,6 +382,14 @@ object UsbDirect {
     internal fun directBitDepths(bits: Int, sourceBits: Int): List<Int> =
         if (bits == 24 && sourceBits <= 16) listOf(24, 16) else listOf(bits)
 
+    /**
+     * Whether a direct session at [sessionBits] can carry a new track with [sourceBits]
+     * through a [carrierBits]-bit carrier. A 16-bit session opened for a 16-bit source
+     * on a 16-bit-only DAC must not be reused for a 24-bit master.
+     */
+    internal fun canReuseDirectSession(carrierBits: Int, sessionBits: Int, sourceBits: Int): Boolean =
+        !(carrierBits == 24 && sourceBits > 16 && sessionBits < 24)
+
     private const val TAG = "UsbDirect"
     private const val TIMEOUT = 1_000
 }

@@ -265,4 +265,12 @@ class UsbAudioDescriptorsTest {
         }
         assertNull(bitPerfect)
     }
+
+    @Test fun aSixteenBitDirectSessionIsNotReusedForA24BitMaster() {
+        // 16-bit source opened a 16-bit session on a 16-bit-only DAC; a 24-bit master
+        // with a float carrier must reopen (and fall back) instead of staying 16-bit.
+        assertFalse(UsbDirect.canReuseDirectSession(carrierBits = 24, sessionBits = 16, sourceBits = 24))
+        assertTrue(UsbDirect.canReuseDirectSession(carrierBits = 24, sessionBits = 24, sourceBits = 24))
+        assertTrue(UsbDirect.canReuseDirectSession(carrierBits = 16, sessionBits = 16, sourceBits = 16))
+    }
 }

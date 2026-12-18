@@ -1827,8 +1827,11 @@ class PlaybackService : MediaLibraryService() {
             }
             watchSegments(mediaItem)
             // A podcast episode, or anything else much longer than a song, picks up where it was left.
-            mediaItem?.mediaId?.let { com.opentune.data.audiobooks.Audiobooks.resumeAt(it) ?: Podcasts.resumeAt(it) ?: com.opentune.data.library.ResumePoints.resumeAt(it) }?.let { at ->
-                mediaSession?.player?.takeIf { it.currentPosition < RESUME_SLACK_MS }?.seekTo(at)
+            if (mediaItem != null && !CarLibrary.hasExplicitEpisodeStart(mediaItem, reason)) {
+                val id = mediaItem.mediaId
+                val at = com.opentune.data.audiobooks.Audiobooks.resumeAt(id) ?: Podcasts.resumeAt(id)
+                    ?: com.opentune.data.library.ResumePoints.resumeAt(id)
+                if (at != null) mediaSession?.player?.takeIf { it.currentPosition < RESUME_SLACK_MS }?.seekTo(at)
             }
             // The same song on a better stream is not a new listen.
             if (mediaItem != null && (mediaItem.mediaId == swappingTo || mediaItem.mediaId == healingVideoTo)) {
@@ -1884,16 +1887,6 @@ class PlaybackService : MediaLibraryService() {
         override fun onTracksChanged(tracks: Tracks) {
             val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
                 ?.let { g -> (0 until g.length).firstOrNull(g::isTrackSelected)?.let(g::getTrackFormat) } ?: return
-            // The DAC is asked for the master's depth, not the decoder's carrier: a 16-bit
-            // FLAC can reach the sink as float, and only a real 16-bit-or-less source may
-            // fall back to a 16-bit direct setting instead of being requantized as bit-perfect.
-            BitPerfectUsb.sourceBits = (LosslessAudioPolicy.streamInfo(format)?.bits ?: when (format.pcmEncoding) {
-                C.ENCODING_PCM_8BIT -> 8
-                C.ENCODING_PCM_16BIT -> 16
-                C.ENCODING_PCM_24BIT -> 24
-                C.ENCODING_PCM_32BIT -> 32
-                else -> 32
-            }).coerceIn(16, 32)
             val item = mediaSession?.player?.currentMediaItem
             val rendition = item?.localConfiguration?.uri?.let(::externalStreamKeyOf)?.let { ExternalStreams.get(item.mediaId, it) }
             // During a replacement the tracks callback can still describe the old AAC/Opus

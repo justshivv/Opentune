@@ -1,6 +1,8 @@
 package com.opentune.tv
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -236,4 +238,32 @@ internal fun PlayingElsewhere(modifier: Modifier = Modifier) {
         Text(doing(other), style = TvType.Body, color = TvColors.TextDim, maxLines = 1)
         TvPillButton("Play it here", { Connect.transferTo(v.myId) }, icon = Icons.Rounded.Tv, modifier = Modifier.padding(top = TvSpace.S))
     }
+}
+
+/**
+ * Asked once where the keystore can't seal the key that links the devices ([Connect.askUnsealed]):
+ * kept unencrypted, or only until NepTune closes. Over whatever screen is open.
+ */
+@Composable
+internal fun TvUnsealedQuestion() {
+    val asking by com.opentune.data.connect.Connect.askUnsealed.collectAsState()
+    if (!asking) return
+    val first = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.ui.window.Dialog(onDismissRequest = {}) {
+        Column(
+            Modifier.width(640.dp).background(TvColors.SurfaceHigh, TvShapes.Card).padding(TvSpace.XL),
+            verticalArrangement = Arrangement.spacedBy(TvSpace.L),
+        ) {
+            Text("Save your devices' key unencrypted?", style = TvType.Title, color = TvColors.Text)
+            Text(
+                "This device can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.",
+                style = TvType.Body, color = TvColors.TextDim,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(TvSpace.M)) {
+                TvPillButton("Save it", { com.opentune.data.connect.Connect.keepUnsealed(true) }, primary = true, focusRequester = first)
+                TvPillButton("Only until it closes", { com.opentune.data.connect.Connect.keepUnsealed(false) })
+            }
+        }
+    }
+    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
 }

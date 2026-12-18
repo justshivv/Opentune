@@ -105,6 +105,10 @@ data class Device(
     val state: State? = null,
     val receivedAt: Long = 0,
     val since: Long = 0,
+    /** What its presence said of [Presence.doors]; null before one was heard (a state can come first). */
+    val doors: Int? = null,
+    /** What its presence said of [Presence.seen]. */
+    val seen: Boolean = false,
 ) {
     /** Where its song is now, counting on from its last state while it moves. */
     fun positionAt(now: Long): Long = state?.let { if (it.playing) it.pos + (now - receivedAt).coerceAtLeast(0) else it.pos } ?: 0
@@ -199,7 +203,31 @@ internal class ConnectSession(
      * session; see [listenTags]); its presence tells the others. Null: none, everything under the group's tag.
      */
     private val inbox: String? = null,
+    /** Whether this device found the group's secret in the account in the clear ([Presence.seen]). */
+    private val secretSeen: () -> Boolean = { false },
+    /** Groups known to be left because their secret got out (tags): said in presence, and never told where this one is. */
+    private val left: () -> Collection<String> = { emptyList() },
+    /** Left groups another device of this one named ([Presence.left]): kept, for this device to say and heed too. */
+    private val heardLeft: (List<String>) -> Unit = {},
+    /**
+     * Whether [former]'s devices are to be told to come over as soon as this session may (pairing brings
+     * the old group's devices along). Not before another device of this group is heard: that one may know
+     * the old group was left because its secret got out, and then nothing goes there at all.
+     */
+    bring: Boolean = false,
 ) {
+    /**
+     * When another device of this group was first heard (0: not yet). Former groups are told anything only
+     * once a device of this version was heard here (it names the groups it knows were left, an older one
+     * says nothing of them), and [HEAR_ALL_MS] more for the rest of this version to say theirs. Where only
+     * older devices answer, after [OLDER_ONLY_MS].
+     */
+    @Volatile private var clearedAt = 0L
+    /** Whether a device of this version ([Presence.doors]) was heard here: it says which groups were left. */
+    @Volatile private var informed = false
+    /** Whether former groups may be told anything now (see [clearedAt]). */
+    @Volatile private var mayTell = false
+    @Volatile private var toBring = bring
     private val key = Schnorr.newPrivateKey()
     private val myPub = Schnorr.publicKey(key).toHex()
     /** What's to be sent, in its group, and to which relays (null: all of them). */
@@ -682,7 +710,22 @@ internal class ConnectSession(
                 if (box != null) inboxes[msg.from] = box else inboxes -= msg.from
                 droppedInboxes -= msg.from
                 if (restarted) reported -= msg.from
-                setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now))
+                setDevice((known ?: Device(msg.from, msg.name, msg.form, now)).copy(name = msg.name, form = msg.form, lastSeen = now, doors = msg.doors, seen = msg.seen))
+                msg.left?.filter { it.matches(GROUP_TAG) && it != group.tag }?.take(MAX_LEFT)?.takeIf { it.isNotEmpty() }?.let(heardLeft)
+                if (msg.doors >= DOORS) informed = true
+                if (clearedAt == 0L) {
+                    clearedAt = now
+                    jobs += scope.launch {
+                        var waited = 0L
+                        while (!informed && waited < OLDER_ONLY_MS) { delay(100); waited += 100 }
+                        delay(HEAR_ALL_MS)
+                        mayTell = true
+                        if (toBring) {
+                            toBring = false
+                            for (old in former) if (old.tag !in left()) send(Leave(myId, ++seq, clock(), next = group.encoded), old)
+                        }
+                    }
+                }
                 // A device just arrived: tell it about this one straight away, and learn its clock.
                 // The ping asks for its state whole too: one paused, restarted or back after it was
                 // dropped for silence says nothing unasked, and has no queue id here to compare.
@@ -967,7 +1010,7 @@ internal class ConnectSession(
     private fun sayPresence() {
         lastPresenceSent = clock()
         hearsSaid = transport.hearing()
-        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, lite = true, hears = hearsSaid.ifEmpty { null }, inbox = inbox))
+        send(Presence(myId, ++seq, clock(), name = myName, form = form, active = view.value.activeId == myId, lite = true, hears = hearsSaid.ifEmpty { null }, inbox = inbox, doors = DOORS, seen = secretSeen(), left = left().toList().takeLast(MAX_LEFT).ifEmpty { null }))
     }
 
     /** [periodic]: only the place in the song, said again every few seconds; anything else is a change. */
@@ -1024,6 +1067,8 @@ internal class ConnectSession(
     /** A device heard in a former group: told, at most once a minute, to come over to this one. */
     private fun forward(msg: ConnectMsg, old: ConnectGroup) {
         if (msg.from == myId || msg is Leave) return
+        // Nothing before another device here was heard (it may know [old] was left), nor ever to one left.
+        if (!mayTell || old.tag in left()) return
         val key = "${old.tag}/${msg.from}"
         val now = clock()
         if (now - (forwarded[key] ?: 0L) < FORWARD_MS) return
@@ -1074,10 +1119,21 @@ internal class ConnectSession(
     private fun newId() = UUID.randomUUID().toString().take(12)
 
     companion object {
+        /** What this version says of [Presence.doors]. */
+        const val DOORS = 2
         /**
          * What a device of [group] listens under: the group's tag, its [inbox] for this session (which
          * its presence names, so it has to be here) and the tags of the groups it was in before.
          */
+        /** A group's tag, as [Presence.left] names it. */
+        internal val GROUP_TAG = Regex("^[0-9a-f]{32}$")
+        /** How many left groups a presence names (the newest). */
+        const val MAX_LEFT = 8
+        /** How long after another device of the group is first heard the former groups may be told anything. */
+        private const val HEAR_ALL_MS = 1_500L
+        /** How long former groups wait for a device of this version before they're told anyway (only older ones answer). */
+        private const val OLDER_ONLY_MS = 10_000L
+
         fun listenTags(group: ConnectGroup, inbox: String?, former: List<ConnectGroup> = emptyList()): List<String> =
             listOfNotNull(group.tag, inbox) + former.map { it.tag }
 
