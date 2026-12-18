@@ -57,6 +57,7 @@ object Core {
         com.opentune.data.reco.HomeEngagement.init(app)
         LoudnessStore.init(app)
         com.opentune.data.local.LocalLoudness.init(app)
+        com.opentune.playback.StreamLoudness.init(app)
         UpgradedTracks.init(app)
         QueueStore.init(app)
         com.opentune.data.together.Together.init(app)
