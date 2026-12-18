@@ -126,6 +126,11 @@ internal class MeasuringAudioRenderer(
         // A new stream (the next song, or a better copy of this one): measured afresh.
         settler.reset()
         MeasuredBitrate.publish(null)
+        formatHolder.format?.let { input ->
+            // Known on the playback thread before the sink opens, so a float carrier
+            // never reads the previous track's depth from the main-thread callback.
+            BitPerfectUsb.sourceBits = (LosslessAudioPolicy.streamInfo(input)?.bits ?: 32).coerceIn(16, 32)
+        }
         return super.onInputFormatChanged(formatHolder)
     }
 

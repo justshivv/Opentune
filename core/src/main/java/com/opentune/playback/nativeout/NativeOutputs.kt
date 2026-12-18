@@ -246,6 +246,19 @@ internal class UsbDirectOutput(
         BitPerfectUsb.reportNative(BitPerfectUsb.Status.Active(session.deviceName, session.rate, s.bits, "${s.bits}-bit, direct driver"))
     }
 
+    override fun canReuseAudioOutput(
+        currentConfig: AudioOutputProvider.OutputConfig,
+        newFormat: AudioOutputProvider.FormatConfig,
+        newConfig: AudioOutputProvider.OutputConfig,
+    ): Boolean {
+        if (newConfig != currentConfig) return false
+        // A float carrier on a 16-bit-only DAC may have opened a 16-bit session for a
+        // 16-bit source. Do not reuse it for a 24-bit master, which would keep sending
+        // 24-bit audio as 16 bits and reporting it as bit-perfect.
+        val carrierBits = BitPerfectUsb.directBits(newConfig.encoding)
+        return UsbDirect.canReuseDirectSession(carrierBits, session.setting.bits, BitPerfectUsb.sourceBits)
+    }
+
     override fun framesPlayed(): Long = NativeAudio.usbState(handle)[0]
     override fun take(buffer: ByteBuffer, offset: Int, frames: Int): Int {
         val state = NativeAudio.usbState(handle)
