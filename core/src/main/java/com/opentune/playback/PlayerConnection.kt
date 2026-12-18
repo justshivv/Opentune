@@ -82,6 +82,9 @@ class PlayerConnection(private val context: Context) {
     /** The song a video-availability walk is currently running for, if any. */
     private var videoCheckId: String? = null
 
+    /** The song and chosen size last prefetched for video mode, so a failed prefetch is not retried on every event. */
+    private var videoPrefetchKey: String? = null
+
     init {
         // The switch is a setting (on by default): turning it off takes the
         // switch away at once, and a song playing its video comes back to
@@ -90,6 +93,7 @@ class PlayerConnection(private val context: Context) {
             AppSettings.playback.collect { playback ->
                 if (!playback.videoModeEnabled) {
                     _videoAvailable.value = false
+                    videoPrefetchKey = null
                     if (_videoMode.value) setVideoMode(false)
                 }
             }
@@ -358,6 +362,21 @@ class PlayerConnection(private val context: Context) {
         _videoMode.value = (mixing?.item ?: player.currentMediaItem)?.localConfiguration?.uri
             ?.let { isVideoUri(it) || isVideoOnlyUri(it) } == true
         _videoAvailable.value = AppSettings.playback.value.videoModeEnabled && id?.let { StreamResolver.hasVideo(it) } == true
+        // A video known from an earlier run shows its switch without a held URL. Resolve it now
+        // at the light start size the first tap asks for, unless this is a metered or saving link.
+        if (id != null && _videoAvailable.value && !StreamResolver.hasHeldVideo(id) &&
+            !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()) {
+            val key = "$id:${VideoQuality.START}"
+            if (videoPrefetchKey != key) {
+                videoPrefetchKey = key
+                scope.launch {
+                    if (_currentSong.value?.videoId == id && AppSettings.playback.value.videoModeEnabled &&
+                        !AppSettings.onMeteredNetwork() && !com.opentune.data.DataPolicy.saving()) {
+                        StreamResolver.prefetchVideo(id)
+                    }
+                }
+            }
+        }
         // A song served without its response ever being parsed (from the cache,
         // a download) has no answer yet: ask, and light the toggle if it has one.
         if (id != null && !_videoAvailable.value && videoCheckId != id && AppSettings.playback.value.videoModeEnabled) {
