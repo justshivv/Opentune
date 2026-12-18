@@ -124,6 +124,8 @@ data class DspParams(
     val eightDPeriod: Float = 0f,
     /** Seconds for one turn of 3D sound ([Space3D]), which takes over from 8D; 0 is off. */
     val spacePeriod: Float = 0f,
+    /** The 3D room the music stands in ([RoomSim]); null is off. */
+    val room: RoomParams? = null,
 ) {
     private val eqActive: Boolean
         get() = equalizer.enabled && (
@@ -134,7 +136,7 @@ data class DspParams(
     /** The headphone correction from AutoEq, when one is chosen; independent of [eqActive]. */
     private val headphone get() = equalizer.headphone?.takeIf { it.filters.isNotEmpty() }
 
-    val isNeutral: Boolean get() = !eqActive && headphone == null && bassBoost == 0 && !spatial && !clarity && outputGainDb == 0f && eightDPeriod <= 0f && spacePeriod <= 0f
+    val isNeutral: Boolean get() = !eqActive && headphone == null && bassBoost == 0 && !spatial && !clarity && outputGainDb == 0f && eightDPeriod <= 0f && spacePeriod <= 0f && room == null
 
     /**
      * Whether anything in the chain can push a sample past full scale. Only
@@ -142,7 +144,7 @@ data class DspParams(
      * mastered.
      */
     val canBoost: Boolean
-        get() = spatial || clarity || bassBoost > 0 || eightDPeriod > 0f || spacePeriod > 0f || headphone?.filters?.any { it.gainDb > 0 } == true || (eqActive && (
+        get() = spatial || clarity || bassBoost > 0 || eightDPeriod > 0f || spacePeriod > 0f || room != null || headphone?.filters?.any { it.gainDb > 0 } == true || (eqActive && (
                 equalizer.preampDb > 0 || equalizer.bassDb > 0 || equalizer.trebleDb > 0 || equalizer.bands.any { it > 0 }
                 ))
 
@@ -279,6 +281,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private var filters: Array<Array<Biquad>> = emptyArray()
     private var frame = FloatArray(0)
     private var space: Space3D? = null
+    private var roomSim: RoomSim? = null
     // Noise-shaping error carried between samples, one per channel, so reducing
     // the processed float signal to 16-bit scatters its error above hearing
     // instead of truncating. Seeded nonzero for the dither generator.
@@ -301,13 +304,22 @@ class DspAudioProcessor : BaseAudioProcessor() {
         ns = FloatArray(channels)
         bass = if (sampleRate > 0 && channels > 0) BassSwap(sampleRate, channels) else null
         space = if (sampleRate > 0) Space3D(sampleRate) else null
+        roomSim = if (sampleRate > 0) RoomSim(sampleRate) else null
         applied = null
         return inputAudioFormat
     }
 
     private fun rebuild(p: DspParams) {
-        val stages = p.stages(sampleRate)
-        filters = Array(channels) { Array(stages.size) { i -> stages[i]() } }
+        // Only the equalizer, bass boost and clarity build filters. The
+        // rest — widening, the orbit, the room being dragged around —
+        // changes per buffer while a finger moves, and rebuilding (and
+        // resetting) the filters for it would click and waste the audio
+        // thread, so those swaps keep the filters they have.
+        val before = applied
+        if (before == null || before.equalizer != p.equalizer || before.bassBoost != p.bassBoost || before.clarity != p.clarity) {
+            val stages = p.stages(sampleRate)
+            filters = Array(channels) { Array(stages.size) { i -> stages[i]() } }
+        }
         applied = p
     }
 
@@ -421,6 +433,10 @@ class DspAudioProcessor : BaseAudioProcessor() {
             val around = space
             if (p.spacePeriod > 0f && around != null) around.process(frame, p.spacePeriod)
             else if (p.eightDPeriod > 0f) circle(p.eightDPeriod)
+            // The room last: wherever the sound has been moved to, it is
+            // then heard standing in the room at its placed spot.
+            val room = p.room
+            if (room != null) roomSim?.process(frame, room)
             frame[0] *= leftGain
             frame[1] *= rightGain
         }
@@ -542,6 +558,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         filters.forEach { ch -> ch.forEach { it.reset() } }
         bass?.reset()
         space?.reset()
+        roomSim?.reset()
     }
 
     override fun onReset() {

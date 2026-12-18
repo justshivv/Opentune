@@ -149,6 +149,41 @@ class DspAudioProcessorTest {
     }
 
     @Test
+    fun roomPlacesTheSoundWhereItStands() {
+        fun level(params: DspParams, channel: Int): Double {
+            val out = run(configured(params), pcm16Stereo(48_000) { 0.4f })
+            var sum = 0.0
+            for (i in 24_000 until 48_000) sum += kotlin.math.abs(out.getShort((i * 2 + channel) * 2).toInt())
+            return sum / 24_000
+        }
+        val right = DspParams(room = RoomParams(azimuth = 1f, front = 0.2f, distance = 1f, wet = 0f))
+        assert(level(right, 1) > 3 * level(right, 0)) { "source on the right is heard on the right" }
+        val left = DspParams(room = RoomParams(azimuth = -1f, front = 0.2f, distance = 1f, wet = 0f))
+        assert(level(left, 0) > 3 * level(left, 1)) { "source on the left is heard on the left" }
+        val near = DspParams(room = RoomParams(azimuth = 0f, front = 0.6f, distance = 0.4f, wet = 0f))
+        val far = DspParams(room = RoomParams(azimuth = 0f, front = 0.6f, distance = 2.4f, wet = 0f))
+        assert(level(near, 0) > 1.4 * level(far, 0)) { "further away is quieter" }
+        assertEquals(false, right.isNeutral)
+        assertEquals(true, right.canBoost)
+    }
+
+    @Test
+    fun roomEchoesOutliveTheSource() {
+        // A short burst, then silence: the room keeps answering after it.
+        val room = RoomSim(48_000)
+        val frame = FloatArray(2)
+        var tail = 0f
+        repeat(48_000) { i ->
+            frame[0] = if (i < 480) 0.5f else 0f
+            frame[1] = frame[0]
+            room.process(frame, RoomParams(azimuth = 0f, front = 0.6f, distance = 1f, size = 1f, wet = 0.8f))
+            if (i in 4_800 until 24_000) tail = maxOf(tail, kotlin.math.abs(frame[0]), kotlin.math.abs(frame[1]))
+            assert(frame[0].isFinite() && frame[1].isFinite())
+        }
+        assert(tail > 0.005f) { "early echoes still audible 100-500 ms after the burst" }
+    }
+
+    @Test
     fun balanceFullyRightSilencesTheLeftChannel() {
         val p = configured(DspParams(EqualizerSettings(enabled = true, balance = 1f)))
         val out = run(p, pcm16Stereo(500) { 0.5f })
