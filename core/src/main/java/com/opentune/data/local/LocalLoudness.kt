@@ -28,7 +28,7 @@ import kotlinx.serialization.json.Json
 object LocalLoudness {
     @Serializable
     data class Measured(val lufs: Double, val truePeakDb: Double, val size: Long, val modified: Long,
-        val method: Int = com.opentune.data.download.MeasuredLoudness.METHOD)
+        val method: Int = 0) // written as METHOD; see MeasuredLoudness
 
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(String.serializer(), Measured.serializer())
@@ -72,7 +72,7 @@ object LocalLoudness {
             }
             // Changed while it was read: the figure is for neither version.
             if (stat(context, uri) != size to modified) return@withLock false
-            val measured = Measured(result.integratedLufs, result.truePeakDb, size, modified)
+            val measured = Measured(result.integratedLufs, result.truePeakDb, size, modified, com.opentune.data.download.MeasuredLoudness.METHOD)
             current[key] = measured
             stored[key] = measured
             if (stored.size > MAX_ENTRIES) stored.keys.take(stored.size - MAX_ENTRIES).forEach(stored::remove)

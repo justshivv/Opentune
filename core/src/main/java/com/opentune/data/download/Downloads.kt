@@ -105,10 +105,12 @@ data class DownloadEntry(
 /**
  * The downloaded file's own loudness, measured on all of it the BS.1770 way: integrated
  * loudness in LUFS and true peak in dBTP. It belongs to the file of [bytes] bytes that
- * [method] measured; a replaced file, or a better method, measures again.
+ * [method] measured; a replaced file, or a better method, measures again. [method] defaults to
+ * 0, not [METHOD]: a default isn't written to the saved file, and read back it would pass for
+ * whatever method is current then, so a better method would never measure again.
  */
 @Serializable
-data class MeasuredLoudness(val lufs: Double, val truePeakDb: Double, val bytes: Long, val method: Int = MeasuredLoudness.METHOD) {
+data class MeasuredLoudness(val lufs: Double, val truePeakDb: Double, val bytes: Long, val method: Int = 0) {
     companion object {
         /** 1: whole file, K-weighted and gated, true peak at 4x (see LoudnessMeter). */
         const val METHOD = 1
@@ -305,7 +307,7 @@ object Downloads {
                 kept = true
                 val fromYouTube = now.source == null && now.codec == null
                 entries + (videoId to now.copy(
-                    measured = MeasuredLoudness(result.integratedLufs, result.truePeakDb, now.bytes),
+                    measured = MeasuredLoudness(result.integratedLufs, result.truePeakDb, now.bytes, MeasuredLoudness.METHOD),
                     // A file not from YouTube goes by its own figure everywhere, its exported tag too.
                     loudnessDb = if (fromYouTube) now.loudnessDb else result.integratedLufs - com.opentune.playback.LoudnessCheck.REFERENCE_LUFS,
                 ))
