@@ -1,9 +1,14 @@
 package com.opentune.data.podcasts
 
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,8 +19,66 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class PodcastRestoreTest {
+    private val context get() = RuntimeEnvironment.getApplication()
+
+    // Podcasts is shared by every test in the run (CarLibraryTest uses it too): it's let go of here.
+    @After fun clear() {
+        Podcasts.reset()
+        File(context.filesDir, "podcasts.json").delete()
+        File(context.filesDir, "podcasts.json.tmp").deleteRecursively()
+    }
+
+    private fun fresh() {
+        File(context.filesDir, "podcasts.json").delete()
+        Podcasts.reset()
+        Podcasts.init(context)
+    }
+
+    @Test fun aFailedWriteLeavesEverythingAsItWas() = runBlocking {
+        fresh()
+        Podcasts.setSubscribed(PodcastShow("MPSPkept", "Kept"), true)
+        File(context.filesDir, "podcasts.json.tmp").mkdirs()
+        val incoming = PodcastShow(PodcastFeeds.showId("https://example.org/feed"), "Incoming")
+        val failed = runCatching { Podcasts.restore(PodcastBackup(listOf(incoming))) }.isFailure
+        assertTrue(failed)
+        assertFalse(Podcasts.isSubscribed(incoming.browseId))
+        assertTrue(Podcasts.isSubscribed("MPSPkept"))
+    }
+
+    @Test fun whatChangesDuringARestoreIsKept() = runBlocking {
+        fresh()
+        repeat(20) { i ->
+            val restored = PodcastShow("MPSPrestored$i", "Restored $i")
+            val added = PodcastShow("MPSPadded$i", "Added $i")
+            coroutineScope {
+                launch(Dispatchers.IO) { Podcasts.restore(PodcastBackup(listOf(restored))) }
+                launch(Dispatchers.IO) { Podcasts.setSubscribed(added, true) }
+            }
+            assertTrue(Podcasts.isSubscribed(restored.browseId))
+            assertTrue(Podcasts.isSubscribed(added.browseId))
+        }
+        // Once the saves settle, the file holds both too.
+        Podcasts.restore(PodcastBackup())
+        val onDisk = PodcastBackup.decode(Json.parseToJsonElement(File(context.filesDir, "podcasts.json").readText()))
+        assertEquals(40, onDisk.shows.size)
+    }
+
+    @Test fun playingAfterMarkingUnplayedBeatsAnOlderBackup() = runBlocking {
+        fresh()
+        val ep = PodcastEpisode("episode-u", "One", "Show")
+        Podcasts.starting(ep)
+        Podcasts.savePosition(ep.videoId, 90_000, 600_000)
+        Podcasts.markPlayed(ep.videoId, false)
+        Thread.sleep(2)
+        Podcasts.savePosition(ep.videoId, 45_000, 600_000)
+        // A backup taken before the reset, with the old position.
+        Podcasts.restore(PodcastBackup(progress = listOf(Podcasts.Progress(ep, 90_000, 600_000, 1))))
+        assertEquals(45_000L, Podcasts.resumeAt(ep.videoId))
+        assertFalse(Podcasts.progress.value.getValue(ep.videoId).markedUnplayed)
+    }
+
     @Test fun existingFileAndImportedEpisodesSurviveRestart() = runBlocking {
-        val context = RuntimeEnvironment.getApplication()
+        Podcasts.reset()
         val file = File(context.filesDir, "podcasts.json")
         file.writeText("""{"shows":[{"browseId":"MPSP1","title":"Original"}]}""")
         Podcasts.init(context)
