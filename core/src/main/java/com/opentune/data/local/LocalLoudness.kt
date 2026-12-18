@@ -12,7 +12,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -36,7 +35,6 @@ object LocalLoudness {
     /** Figures checked against the file as it is now, by content address: what playback reads. */
     private val current = ConcurrentHashMap<String, Measured>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val measuring = Mutex()
     /** Files that wouldn't read or decode this session, by address, size and time: not tried again until they change. */
     private val unmeasurable = ConcurrentHashMap.newKeySet<String>()
     private var file: File? = null
@@ -63,7 +61,7 @@ object LocalLoudness {
             ?.let { current[key] = it; return@withContext true }
         val attempt = "$key:$size:$modified"
         if (attempt in unmeasurable) return@withContext false
-        measuring.withLock {
+        SpectralDecoder.measuring.withLock {
             current[key]?.let { if (it.size == size && it.modified == modified) return@withLock true }
             val result = SpectralDecoder.measure { it.setDataSource(context, uri, null) }
             if (result == null) {
@@ -75,7 +73,8 @@ object LocalLoudness {
             val measured = Measured(result.integratedLufs, result.truePeakDb, size, modified, com.opentune.data.download.MeasuredLoudness.METHOD)
             current[key] = measured
             stored[key] = measured
-            if (stored.size > MAX_ENTRIES) stored.keys.take(stored.size - MAX_ENTRIES).forEach(stored::remove)
+            // Past the cap, others go (in no particular order, as in LoudnessStore), never the one just measured.
+            if (stored.size > MAX_ENTRIES) stored.keys.filter { it != key }.take(stored.size - MAX_ENTRIES).forEach(stored::remove)
             save()
             true
         }

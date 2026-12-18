@@ -70,12 +70,14 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
         }
     }
 
-    /** The interpolated samples between the newest two in [h], and the newest itself, checked for the peak. */
+    /**
+     * The newest sample in [h] and the points interpolated before it, checked for the peak. The
+     * filter's length is even, so no interpolated point falls on a sample itself: the sample is
+     * checked on its own, or the peak could read lower than the file's own highest sample.
+     */
     private fun truePeak(h: DoubleArray) {
-        if (factor == 1) {
-            val v = abs(h[historyAt]); if (v > peak) peak = v
-            return
-        }
+        val sample = abs(h[historyAt]); if (sample > peak) peak = sample
+        if (factor == 1) return
         for (phase in 0 until factor) {
             var sum = 0.0
             var index = historyAt
@@ -132,14 +134,22 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
 
         private fun lufs(meanSquare: Double) = -0.691 + 10 * log10(meanSquare)
 
-        /** BS.1770's channel weights: surrounds count 1.41, the LFE not at all (5.1 in Android's order). */
+        /**
+         * BS.1770's channel weights: surrounds count 1.41, the LFE not at all (5.1 in Android's
+         * order; 7.1 likewise, its four surrounds at 1.41). A mono file plays on both speakers, so it counts as the two identical channels
+         * heard (EBU Tech 3341's dual mono): measured as one, it read 3 dB quiet and was lifted 3 dB too far.
+         */
         internal fun channelWeight(channels: Int, channel: Int): Double = when {
-            channels == 6 && channel == 3 -> 0.0
-            channels == 6 && channel >= 4 -> 1.41
+            channels == 1 -> 2.0
+            (channels == 6 || channels == 8) && channel == 3 -> 0.0
+            (channels == 6 || channels == 8) && channel >= 4 -> 1.41
             else -> 1.0
         }
 
-        /** How far to oversample for the true peak: to at least 192 kHz, as BS.1770 asks. */
+        /**
+         * How far to oversample for the true peak: 4x at 44.1 and 48 kHz and 2x at 88.2 and 96 kHz,
+         * as BS.1770 asks 4x at 48 kHz. That is 176.4 kHz or more; 44.1 kHz material doesn't reach 192.
+         */
         internal fun oversampling(rate: Int): Int = when {
             rate >= 176_400 -> 1
             rate >= 88_200 -> 2

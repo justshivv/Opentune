@@ -574,6 +574,7 @@ private fun loudnessLine(report: com.opentune.data.LoudnessReport?, enabled: Boo
         com.opentune.data.LoudnessState.WAITING -> "Waiting for a measurement"
         com.opentune.data.LoudnessState.UNAVAILABLE -> "No measurement for this source"
         com.opentune.data.LoudnessState.MEASURING_PLAY -> "Measuring as it plays, levelled next time"
+        com.opentune.data.LoudnessState.NO_EFFECT -> "Not available on this device"
         com.opentune.data.LoudnessState.SPEAKER_HOLD ->
             if ((gain ?: 0f) > 0.05f) "%+.1f dB, phone speaker".format(Locale.ROOT, gain) else "Full level on the phone speaker"
         com.opentune.data.LoudnessState.APPLIED -> "%+.1f dB".format(Locale.ROOT, gain ?: 0f)

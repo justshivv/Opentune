@@ -65,6 +65,12 @@ import okhttp3.Request
 @Serializable
 enum class DownloadState { QUEUED, DOWNLOADING, DONE, FAILED }
 
+/**
+ * Whether the file is YouTube's own stream, whose figure is YouTube's. Older downloads didn't
+ * record it; of those, only YouTube's stream was saved with neither a source nor a codec.
+ */
+internal val DownloadEntry.isYouTubeFile: Boolean get() = fromYouTube ?: (source == null && codec == null)
+
 @Serializable
 data class DownloadEntry(
     val song: SongRef,
@@ -95,6 +101,8 @@ data class DownloadEntry(
     val renditionKey: String? = null,
     /** The file's own loudness and true peak, measured on all of it; null until it's measured. */
     val measured: MeasuredLoudness? = null,
+    /** Whether the file is YouTube's own stream; null for downloads saved before it was recorded (see [isYouTubeFile]). */
+    val fromYouTube: Boolean? = null,
     /** A lossless copy being fetched to replace this one; this file stays and plays until it's in. */
     val upgrade: DownloadUpgrade? = null,
     /** Times the job waited for Wi-Fi: not failures, so they don't use up its retries. */
@@ -113,8 +121,11 @@ data class DownloadEntry(
 @Serializable
 data class MeasuredLoudness(val lufs: Double, val truePeakDb: Double, val bytes: Long, val method: Int = 0) {
     companion object {
-        /** 1: whole file, K-weighted and gated, true peak at 4x (see LoudnessMeter). */
-        const val METHOD = 1
+        /**
+         * 2: whole file, K-weighted and gated, true peak oversampled to 176.4 kHz or more, mono
+         * counted as dual mono (see LoudnessMeter). 1 measured mono as one channel, 3 dB quiet.
+         */
+        const val METHOD = 2
     }
 }
 
@@ -284,8 +295,7 @@ object Downloads {
             val measured = it.currentMeasurement()
             com.opentune.playback.DownloadedLoudness(
                 path = it.path, db = it.loudnessDb,
-                // Only YouTube's own stream is downloaded with neither a source nor a codec.
-                fromYouTube = it.source == null && it.codec == null,
+                fromYouTube = it.isYouTubeFile,
                 renditionKey = it.renditionKey, provider = it.source, codec = it.codec,
                 measuredDb = measured?.let { m -> m.lufs - com.opentune.playback.LoudnessCheck.REFERENCE_LUFS },
                 truePeakDb = measured?.truePeakDb,
@@ -300,17 +310,20 @@ object Downloads {
     internal fun replayGainDb(entry: DownloadEntry): Double? =
         entry.currentMeasurement()?.let { com.opentune.playback.LoudnessCheck.REFERENCE_LUFS - it.lufs } ?: entry.loudnessDb?.unaryMinus()
 
-    private val measuring = kotlinx.coroutines.sync.Mutex()
     /** Files that wouldn't decode for measuring this session, by path and size: not tried again until they change. */
     private val unmeasurable = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /**
      * Measures [videoId]'s finished file if it has no current measurement, one file at a time,
      * and keeps the figure only if the entry still holds that same file when it's done: a
-     * download replaced or removed meanwhile throws it away. True when a new figure was kept.
+     * download replaced or removed meanwhile throws it away. True when the file has a current
+     * figure once it's done: one kept now, or one already there, perhaps measured by another
+     * caller (the song after, the background) while this one waited for the lock.
      */
-    suspend fun measureLoudness(videoId: String): Boolean = measuring.withLock {
-        val entry = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE && it.currentMeasurement() == null } ?: return false
+    suspend fun measureLoudness(videoId: String): Boolean = com.opentune.playback.SpectralDecoder.measuring.withLock {
+        val found = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE } ?: return false
+        if (found.currentMeasurement() != null) return true
+        val entry = found
         val path = entry.path ?: return false
         val file = File(path).takeIf { it.isFile && it.length() == entry.bytes } ?: return false
         val attempt = "$path:${entry.bytes}"
@@ -328,7 +341,7 @@ object Downloads {
             if (now == null || now.state != DownloadState.DONE || now.path != path || now.bytes != entry.bytes) entries
             else {
                 kept = true
-                val fromYouTube = now.source == null && now.codec == null
+                val fromYouTube = now.isYouTubeFile
                 entries + (videoId to now.copy(
                     measured = MeasuredLoudness(result.integratedLufs, result.truePeakDb, now.bytes, MeasuredLoudness.METHOD),
                     // A file not from YouTube goes by its own figure everywhere, its exported tag too.
@@ -343,9 +356,10 @@ object Downloads {
     private var draining: kotlinx.coroutines.Job? = null
 
     /**
-     * Measures [videoId]'s file in the background. Waiting files queue here, not on the
-     * measuring lock, so the song playing waits for one file at most, never for a whole
-     * playlist's worth.
+     * Measures [videoId]'s file in the background, when [backgroundMeasuring] allows. Waiting
+     * files queue here, not on the measuring lock, so the song playing waits for one file at
+     * most, never for a whole playlist's worth. The song playing and the one after it don't
+     * wait for this: playback measures them itself.
      */
     fun measureSoon(videoId: String) {
         synchronized(waiting) {
@@ -353,31 +367,50 @@ object Downloads {
             if (draining?.isActive == true) return
             draining = scope.launch {
                 while (true) {
+                    while (!backgroundMeasuring()) kotlinx.coroutines.delay(BACKGROUND_WAIT_MS)
                     val next = synchronized(waiting) {
                         waiting.firstOrNull()?.also(waiting::remove) ?: run { draining = null; null }
                     } ?: break
                     measureLoudness(next)
+                    kotlinx.coroutines.delay(BACKGROUND_GAP_MS)
                 }
             }
         }
     }
 
+    private var power: android.os.PowerManager? = null
+    private var battery: android.os.BatteryManager? = null
+
     /**
-     * Measures the downloads kept before measuring began, newest first and one at a time, only
-     * while the phone charges and isn't in battery saver: a big library is hours of decoding.
-     * Songs played meanwhile, and the song after each, are measured as they come up anyway.
+     * Whether files may be measured in the background: only with levelling on, and only while
+     * the phone charges outside battery saver. Each is a whole file decoded, and a playlist's
+     * downloads, or a library kept from before, are hundreds of them.
      */
-    private fun measureBacklog(context: Context) = scope.launch {
-        val power = context.getSystemService(android.os.PowerManager::class.java)
-        val battery = context.getSystemService(android.os.BatteryManager::class.java)
-        fun allowed() = battery?.isCharging == true && power?.isPowerSaveMode != true
-        kotlinx.coroutines.delay(BACKLOG_START_MS)
+    internal fun backgroundMeasuring(
+        levelling: Boolean = AppSettings.playback.value.loudnessNormalization,
+        charging: Boolean = battery?.isCharging == true,
+        saver: Boolean = power?.isPowerSaveMode == true,
+    ): Boolean = levelling && charging && !saver
+
+    /**
+     * Measures the downloads kept before measuring began, newest first and one at a time, when
+     * [backgroundMeasuring] allows: a big library is hours of decoding. Songs played meanwhile,
+     * and the song after each, are measured as they come up anyway.
+     */
+    private fun measureBacklog(context: Context): kotlinx.coroutines.Job {
+        power = context.getSystemService(android.os.PowerManager::class.java)
+        battery = context.getSystemService(android.os.BatteryManager::class.java)
+        return scope.launch { measureOlder() }
+    }
+
+    private suspend fun measureOlder() {
+        kotlinx.coroutines.delay(BACKGROUND_WAIT_MS)
         val ids = _entries.value.values.filter { it.state == DownloadState.DONE && it.currentMeasurement() == null }
             .sortedByDescending { it.addedAt }.map { it.song.videoId }
         for (id in ids) {
-            while (!allowed()) kotlinx.coroutines.delay(BACKLOG_START_MS)
+            while (!backgroundMeasuring()) kotlinx.coroutines.delay(BACKGROUND_WAIT_MS)
             measureLoudness(id)
-            kotlinx.coroutines.delay(BACKLOG_GAP_MS)
+            kotlinx.coroutines.delay(BACKGROUND_GAP_MS)
         }
     }
 
@@ -895,8 +928,8 @@ object Downloads {
 
     private fun workName(videoId: String) = "download:$videoId"
     private const val TAG = "downloads"
-    private const val BACKLOG_START_MS = 60_000L
-    private const val BACKLOG_GAP_MS = 2_000L
+    private const val BACKGROUND_WAIT_MS = 60_000L
+    private const val BACKGROUND_GAP_MS = 2_000L
 }
 
 /** Fetches one track's audio (and cover) into app storage, with progress. */
@@ -924,7 +957,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // A re-download works on its own copy of the entry, which replaces the listed one once its file is in.
         var shadow: DownloadEntry? = if (!upgrading) null else entry.copy(
             state = DownloadState.QUEUED, progress = 0f, path = null, artPath = null, bytes = 0, error = null,
-            loudnessDb = null, exportUri = null, source = null, bits = null, sampleRate = null, codec = null, renditionKey = null, measured = null,
+            loudnessDb = null, exportUri = null, source = null, bits = null, sampleRate = null, codec = null, renditionKey = null, measured = null, fromYouTube = null,
             preferLossless = true, upgrade = null, losslessMiss = null, workId = myWork)
         var owner = entry.workId
         fun publish(transform: (DownloadEntry) -> DownloadEntry) {
@@ -1041,12 +1074,25 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
             }
             val art = runCatching { fetchArt(entry.song.thumbnailUrl.artworkAt(PLAYER_ART_PX), File(dir, "$id.jpg")) }.getOrNull()
+            // The file's own loudness and true peak, measured on all of it: the figure for a
+            // master YouTube's number isn't for, and the headroom a quiet one has to be lifted
+            // into. An exported copy carries it in its ReplayGain tag, so that file is measured
+            // here, before it's listed as done: stopped meanwhile, the download is simply still
+            // under way. Any other is measured in the background (see Downloads.measureSoon).
+            val youtube = addon == null && !fromSaavn
+            val measuredNow = if (exporting && DownloadExport.compatible(target))
+                com.opentune.playback.SpectralDecoder.measuring.withLock { com.opentune.playback.SpectralDecoder.measure(target) }
+            else null
+            // Stopped while measuring: not done, so the job runs again rather than leaving a half-finished entry.
+            kotlinx.coroutines.yield()
             publish {
                 it.copy(
                     state = DownloadState.DONE, progress = 1f, path = target.path, artPath = art?.path,
-                    // YouTube's figure for its own stream; any other file's comes from measuring it, below.
-                    bytes = target.length(), measured = null,
-                    loudnessDb = if (addon == null && !fromSaavn) StreamResolver.loudnessDbFor(id) else null,
+                    bytes = target.length(), fromYouTube = youtube,
+                    measured = measuredNow?.let { m -> MeasuredLoudness(m.integratedLufs, m.truePeakDb, target.length(), MeasuredLoudness.METHOD) },
+                    // YouTube's figure for its own stream; any other file goes by its own.
+                    loudnessDb = if (youtube) StreamResolver.loudnessDbFor(id)
+                        else measuredNow?.let { m -> m.integratedLufs - com.opentune.playback.LoudnessCheck.REFERENCE_LUFS },
                     source = addon?.provider ?: if (fromSaavn) "JioSaavn · 320 kbps" else null, bits = addon?.bits, sampleRate = addon?.sampleRate,
                     codec = addon?.codec,
                     renditionKey = addon?.takeIf { a -> a.addonId.isNotEmpty() && a.trackId.isNotEmpty() }?.let { a ->
@@ -1054,12 +1100,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     },
                 )
             }
-            // The file's own loudness and true peak, measured on all of it: the figure for a
-            // master YouTube's number isn't for, and the headroom a quiet one has to be lifted
-            // into. An exported copy waits for it, for its ReplayGain tag; otherwise it's
-            // measured in the background, so a playlist's downloads don't queue behind it.
-            if (exporting && DownloadExport.compatible(target)) Downloads.measureLoudness(id)
-            else Downloads.measureSoon(id)
+            if (measuredNow == null) Downloads.measureSoon(id)
             if (upgrading) com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} is now downloaded in lossless", entry.song.title), applicationContext)
             // Lyrics first, so they show offline and can ride inside the
             // exported copy; a miss doesn't fail the download.

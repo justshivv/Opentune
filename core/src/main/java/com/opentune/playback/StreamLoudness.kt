@@ -142,7 +142,8 @@ object StreamLoudness {
         val result = synchronized(s) { s.meter?.result() } ?: return
         val decided = keep(result, s.durationMs, kept[s.key]) ?: return
         kept[s.key] = decided
-        if (kept.size > MAX_ENTRIES) kept.keys.take(kept.size - MAX_ENTRIES).forEach(kept::remove)
+        // Past the cap, others go (in no particular order, as in LoudnessStore), never the one just kept.
+        if (kept.size > MAX_ENTRIES) kept.keys.filter { it != s.key }.take(kept.size - MAX_ENTRIES).forEach(kept::remove)
         save()
     }
 
@@ -181,7 +182,10 @@ object StreamLoudness {
     const val COMPLETE = 0.9
     const val PARTIAL = 0.5
     private const val MIN_SECONDS = 30.0
-    /** 1: K-weighted and gated as [LoudnessMeter] does, on the decoded stream. */
-    internal const val METHOD = 1
+    /**
+     * 2: K-weighted and gated as [LoudnessMeter] does, on the decoded stream, with mono as dual
+     * mono and the true peak checked at the samples too. 1 read mono 3 dB quiet and could miss a peak.
+     */
+    internal const val METHOD = 2
     private const val MAX_ENTRIES = 5_000
 }
