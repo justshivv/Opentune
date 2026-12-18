@@ -433,6 +433,50 @@ enum class EqPreset(val label: String, val bands: List<Float>, val summary: Stri
     CLASSICAL("Classical", listOf(3f, 3f, 2.5f, 2f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, -1f, -1.5f, -2f, -2.5f), "A hall's warmth, gentle highs", EqGroup.GENRE),
 }
 
+/**
+ * The room the 3D room effect places the music in: how far its walls are
+ * and how much of their sound comes back. [size] scales the early echoes'
+ * arrival times, [wet] their level, [damping] how much treble they lose.
+ */
+@Serializable
+enum class RoomPreset(val label: String, val size: Float, val wet: Float, val damping: Float) {
+    STUDIO("Studio", 0.55f, 0.35f, 0.55f),
+    LIVING_ROOM("Living room", 1f, 0.55f, 0.45f),
+    HALL("Hall", 1.9f, 0.8f, 0.35f),
+    CLUB("Club", 1.35f, 0.7f, 0.25f),
+}
+
+/**
+ * The 3D room: the music plays from [sourceX]/[sourceY] and is heard at
+ * [listenerX]/[listenerY], in room coordinates from -1 (left, or the back
+ * wall) to 1 (right, or the front). Dragging either point in Audio Lab
+ * moves the sound with it; the gap between them is what the ears are
+ * given — direction, distance and the room's own echoes.
+ */
+@Serializable
+data class RoomSettings(
+    val enabled: Boolean = false,
+    val preset: RoomPreset = RoomPreset.LIVING_ROOM,
+    val sourceX: Float = 0f,
+    val sourceY: Float = 0.55f,
+    val listenerX: Float = 0f,
+    val listenerY: Float = -0.45f,
+) {
+    /** Where the source sits from the listener: -1 hard left, 1 hard right. */
+    val azimuth: Float get() = (sourceX - listenerX).coerceIn(-1.6f, 1.6f) / 1.6f
+
+    /** How far in front of the listener the source is: 1 front wall, -1 behind. */
+    val front: Float get() = ((sourceY - listenerY) / 1.6f).coerceIn(-1f, 1f)
+
+    /** Source-to-listener distance in room units, 0..~2.8. */
+    val distance: Float
+        get() {
+            val dx = sourceX - listenerX
+            val dy = sourceY - listenerY
+            return kotlin.math.sqrt(dx * dx + dy * dy)
+        }
+}
+
 @Serializable
 data class PlaybackSettings(
     /** The sleep timer fades the music out over its last minutes instead of stopping it dead. */
@@ -472,6 +516,8 @@ data class PlaybackSettings(
     val dsdOverPcm: Boolean = false,
     /** The "Clarity" tone curve in the app's DSP. */
     val clarity: Boolean = false,
+    /** The 3D room the music plays in, placed by hand in Audio Lab. */
+    val room: RoomSettings = RoomSettings(),
     /**
      * When the queue runs out, recommended songs keep coming. On, and saved under a new name so
      * it comes on once for everyone who had turned it off.
