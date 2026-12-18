@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -175,274 +176,306 @@ fun SettingsScreen(
     var openKey by rememberSaveable { mutableStateOf(startPage) }
     // Amazon Music's instructions, over the account page rather than in its animated content.
     var amazonImportHelp by rememberSaveable { mutableStateOf(false) }
-    var discordCardOpen by rememberSaveable { mutableStateOf(false) }
-    // The songs an import couldn't find, for matching by hand.
-    var amazonMatches by rememberSaveable { mutableStateOf(false) }
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val updatePending = com.opentune.ui.components.updatePending()
-    val sections = settingsSections(onOpenEqualizer, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram, onOpenAmazonImport = { amazonImportHelp = true }, onOpenDiscordCard = { discordCardOpen = true })
+    val sections = settingsSections(onOpenEqualizer, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram, onOpenAmazonImport = { amazonImportHelp = true }, onOpenDiscordCard = { openKey = "discordcard" })
     val placed = remember(sections) { place(sections) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
     if (sourcesOpen) AudioAddonsSheet { sourcesOpen = false }
     val open = SETTINGS_CATEGORIES.firstOrNull { it.key == openKey }
-    androidx.activity.compose.BackHandler(enabled = open != null) { openKey = NESTED_PAGES[openKey] }
+    androidx.activity.compose.BackHandler(enabled = open != null || amazonImportHelp) {
+        if (amazonImportHelp) amazonImportHelp = false else openKey = NESTED_PAGES[openKey]
+    }
     val q = query.trim()
     val languageContext = LocalContext.current
-    // Kept out here, so coming back from a page finds the main list where it was left.
-    val mainList = androidx.compose.foundation.lazy.rememberLazyListState()
+    // One list state per page, kept out here above the page switch: a page
+    // left and returned to — a category, an Audio Lab section, a nested
+    // page like Songs not found — finds its scroll exactly where it was
+    // left, the main list included. Bounded by construction: the only keys
+    // are the main list and the category keys in SETTINGS_CATEGORIES.
+    val pageLists = remember { mutableMapOf<String, LazyListState>() }
     // Which folded subsections have been opened with "See more".
     var unfolded by rememberSaveable { mutableStateOf(emptySet<String>()) }
-    if (amazonMatches) {
-        AmazonMusicMatchesScreen(contentPadding, onBack = { amazonMatches = false })
-        return
-    }
-    if (amazonImportHelp) {
-        AmazonMusicImportScreen(
-            contentPadding,
-            onBack = { amazonImportHelp = false },
-            onOpenMatches = { amazonMatches = true },
-        )
-        return
-    }
+    // Every internal page — categories, nested pages, and the Amazon screens
+    // whose content is a screen of its own — goes through the one animated
+    // page switch below, so entering and leaving feels identical everywhere.
+    // The Amazon instructions sit over Account like a nested page; Songs not
+    // found is opened by its key and returns through NESTED_PAGES.
+    val pageKey = if (amazonImportHelp) "amazonimport" else openKey ?: "settings-root"
 
     Box(Modifier.fillMaxSize()) {
         androidx.compose.animation.AnimatedContent(
-            open,
+            pageKey,
             modifier = Modifier.fillMaxSize(),
-            contentKey = { it?.key ?: "settings-root" },
+            contentKey = { it },
             transitionSpec = {
-                val forward = targetState != null
-                val enter = if (motion.reduceAnimation) androidx.compose.animation.EnterTransition.None else
-                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
-                            androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(260)) { if (forward) it / 8 else -it / 8 }
-                val exit = if (motion.reduceAnimation) androidx.compose.animation.ExitTransition.None else
-                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160))
-                (enter togetherWith exit).using(null)
+                // The one page transition, built the way the Discord card
+                // page always moved: only the top page moves. Going
+                // forward, the new page fades and slides in OVER its
+                // parent, and the parent stays exactly where it was,
+                // full strength, underneath — it does not slide away or
+                // fade. Going back, the parent is already there
+                // underneath and the page being left fades and slides
+                // off it. Both pages moving at once is a different feel,
+                // so the still page is held, not animated: forward holds
+                // the parent until the new page has landed (the same
+                // delayed-fade hold the cover swap uses), back shows the
+                // parent at once under the leaving page. Direction is by
+                // depth, so returning from a nested page is a back move,
+                // never forward; the Amazon instructions to Songs not
+                // found step is the one same-depth forward move.
+                val depth = { key: String ->
+                    when {
+                        key == "settings-root" -> 0
+                        key in NESTED_PAGES || key == "amazonimport" -> 2
+                        else -> 1
+                    }
+                }
+                val forward = depth(targetState) >= depth(initialState)
+                when {
+                    motion.reduceAnimation ->
+                        androidx.compose.animation.EnterTransition.None togetherWith
+                                androidx.compose.animation.ExitTransition.None
+                    forward -> androidx.compose.animation.ContentTransform(
+                        targetContentEnter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
+                                androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(260)) { it / 8 },
+                        initialContentExit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(1, delayMillis = 259)),
+                        targetContentZIndex = 1f,
+                        sizeTransform = null,
+                    )
+                    else -> androidx.compose.animation.ContentTransform(
+                        targetContentEnter = androidx.compose.animation.EnterTransition.None,
+                        initialContentExit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) +
+                                androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(200)) { it / 8 },
+                        targetContentZIndex = -1f,
+                        sizeTransform = null,
+                    )
+                }
             },
             label = "settingsPage",
-        ) { page ->
-            Box(Modifier.fillMaxSize()) {
-                LazyColumn(
-                    state = if (page == null) mainList else androidx.compose.foundation.lazy.rememberLazyListState(),
-                    contentPadding = contentPadding,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    if (page != null) {
-                        item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = { openKey = NESTED_PAGES[openKey] }) }
-                        // A page of section pages (Audio Lab): one row per section, each
-                        // opening its own page. The sections' settings are claimed on
-                        // those pages, never here, so nothing is shown twice.
-                        PAGE_CHILDREN[page.key]?.let { childKeys ->
-                            val children = childKeys.mapNotNull { k -> SETTINGS_CATEGORIES.firstOrNull { it.key == k } }
-                            if (children.isNotEmpty()) {
-                                item(key = "children:${page.key}") {
-                                    GroupCard {
-                                        children.forEachIndexed { i, child ->
-                                            if (i > 0) RowDivider()
-                                            NavRow(
-                                                child.title,
-                                                { openKey = child.key },
-                                                summary = sectionPageSummary(child),
-                                                icon = ImageVector.vectorResource(child.iconRes),
-                                                titleMaxLines = 2,
-                                                summaryMaxLines = 2,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        placed.filter { it.category == page && it.entry.title !in MAIN_PAGE_ONLY }.groupBy { it.group }.forEach { (group, rows) ->
-                            item(key = "label:$group") {
-                                when {
-                                    group in UNLABELLED_GROUPS -> androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
-                                    // The side-by-side group wears its label in the middle, over the pair.
-                                    group in SIDE_BY_SIDE_GROUPS -> Text(
-                                        com.opentune.ui.theme.tr(group).uppercase(),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, top = 28.dp, bottom = 10.dp),
-                                    )
-                                    else -> GroupLabel(group)
-                                }
-                            }
-                            if (group == "Discord card") {
-                                stickyHeader(key = "preview:$group") {
-                                    Box(Modifier.background(MaterialTheme.colorScheme.background).padding(top = 12.dp, bottom = 12.dp)) {
-                                        rows.firstOrNull()?.entry?.content()
-                                    }
-                                }
-                            }
-                            item(key = "card:$group") {
-                                if (group == "Discord card") {
-                                    // Its own page of sections; no outer card around them.
-                                    rows.drop(1).forEach { it.entry.content() }
-                                } else {
-                                    val shown = FOLDED_GROUPS[group]?.takeIf { group !in unfolded && it < rows.size }
-                                    if (group in SIDE_BY_SIDE_GROUPS) {
-                                        // No card behind this group: the pair sits on the page itself, together in the middle,
-                                        // in the layout's order on every screen — the first name sits on the left.
-                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(48.dp, Alignment.CenterHorizontally),
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                                            ) {
-                                                rows.forEach { row -> row.entry.content() }
-                                            }
-                                        }
-                                    } else {
-                                        GroupCard(if (motion.reduceAnimation) Modifier else Modifier.animateContentSize(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow))) {
-                                            // A folded group may keep a tail visible under the fold
-                                            // (Discord below Spotify's tucked settings).
-                                            val tailCount = (FOLDED_TAIL[group] ?: 0).coerceAtMost(rows.size)
-                                            val tail = if (shown != null) tailCount.coerceAtMost((rows.size - shown).coerceAtLeast(0)) else 0
-                                            // Open with a tail: the fold row sits above the tail, not under it.
-                                            val body = if (shown == null && tailCount > 0 && FOLDED_GROUPS[group] != null) rows.dropLast(tailCount) else rows.take(shown ?: rows.size)
-                                            body.forEachIndexed { i, row ->
+        ) { key ->
+            val page = SETTINGS_CATEGORIES.firstOrNull { it.key == key }
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                if (key == "amazonmatches") {
+                    AmazonMusicMatchesScreen(contentPadding, onBack = { openKey = NESTED_PAGES[openKey] })
+                } else if (key == "amazonimport") {
+                    AmazonMusicImportScreen(
+                        contentPadding,
+                        onBack = { amazonImportHelp = false },
+                        onOpenMatches = { amazonImportHelp = false; openKey = "amazonmatches" },
+                    )
+                } else {
+                    LazyColumn(
+                        state = pageLists.getOrPut(page?.key ?: "settings-root") { LazyListState() },
+                        contentPadding = contentPadding,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        if (page != null) {
+                            item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = { openKey = NESTED_PAGES[openKey] }) }
+                            // A page of section pages (Audio Lab): one row per section, each
+                            // opening its own page. The sections' settings are claimed on
+                            // those pages, never here, so nothing is shown twice.
+                            PAGE_CHILDREN[page.key]?.let { childKeys ->
+                                val children = childKeys.mapNotNull { k -> SETTINGS_CATEGORIES.firstOrNull { it.key == k } }
+                                if (children.isNotEmpty()) {
+                                    item(key = "children:${page.key}") {
+                                        GroupCard {
+                                            children.forEachIndexed { i, child ->
                                                 if (i > 0) RowDivider()
-                                                row.entry.content()
+                                                NavRow(
+                                                    child.title,
+                                                    { openKey = child.key },
+                                                    summary = sectionPageSummary(child),
+                                                    icon = ImageVector.vectorResource(child.iconRes),
+                                                    titleMaxLines = 2,
+                                                    summaryMaxLines = 2,
+                                                )
                                             }
-                                            // No fold row when nothing is actually hidden: a disconnected
-                                            // Spotify leaves only its account row and the Discord tail.
-                                            val hidden = rows.size - (FOLDED_GROUPS[group] ?: 0) - tail
-                                            if (FOLDED_GROUPS[group]?.let { it < rows.size } == true && hidden > 0) {
-                                                RowDivider()
-                                                SeeMoreRow(open = shown == null, hidden = hidden) {
-                                                    unfolded = if (group in unfolded) unfolded - group else unfolded + group
+                                        }
+                                    }
+                                }
+                            }
+                            placed.filter { it.category == page && it.entry.title !in MAIN_PAGE_ONLY }.groupBy { it.group }.forEach { (group, rows) ->
+                                item(key = "label:$group") {
+                                    when {
+                                        group in UNLABELLED_GROUPS -> androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
+                                        // The side-by-side group wears its label in the middle, over the pair.
+                                        group in SIDE_BY_SIDE_GROUPS -> Text(
+                                            com.opentune.ui.theme.tr(group).uppercase(),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, top = 28.dp, bottom = 10.dp),
+                                        )
+                                        else -> GroupLabel(group)
+                                    }
+                                }
+                                if (group == "Discord card") {
+                                    stickyHeader(key = "preview:$group") {
+                                        Box(Modifier.background(MaterialTheme.colorScheme.background).padding(top = 12.dp, bottom = 12.dp)) {
+                                            rows.firstOrNull()?.entry?.content()
+                                        }
+                                    }
+                                }
+                                item(key = "card:$group") {
+                                    if (group == "Discord card") {
+                                        // Its own page of sections; no outer card around them.
+                                        rows.drop(1).forEach { it.entry.content() }
+                                    } else {
+                                        val shown = FOLDED_GROUPS[group]?.takeIf { group !in unfolded && it < rows.size }
+                                        if (group in SIDE_BY_SIDE_GROUPS) {
+                                            // No card behind this group: the pair sits on the page itself, together in the middle,
+                                            // in the layout's order on every screen — the first name sits on the left.
+                                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(48.dp, Alignment.CenterHorizontally),
+                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                                ) {
+                                                    rows.forEach { row -> row.entry.content() }
                                                 }
                                             }
-                                            if (tail > 0 || (shown == null && tailCount > 0 && FOLDED_GROUPS[group] != null)) rows.takeLast(maxOf(tail, tailCount)).forEach { row ->
-                                                RowDivider()
-                                                row.entry.content()
+                                        } else {
+                                            GroupCard(if (motion.reduceAnimation) Modifier else Modifier.animateContentSize(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow))) {
+                                                // A folded group may keep a tail visible under the fold
+                                                // (Discord below Spotify's tucked settings).
+                                                val tailCount = (FOLDED_TAIL[group] ?: 0).coerceAtMost(rows.size)
+                                                val tail = if (shown != null) tailCount.coerceAtMost((rows.size - shown).coerceAtLeast(0)) else 0
+                                                // Open with a tail: the fold row sits above the tail, not under it.
+                                                val body = if (shown == null && tailCount > 0 && FOLDED_GROUPS[group] != null) rows.dropLast(tailCount) else rows.take(shown ?: rows.size)
+                                                body.forEachIndexed { i, row ->
+                                                    if (i > 0) RowDivider()
+                                                    row.entry.content()
+                                                }
+                                                // No fold row when nothing is actually hidden: a disconnected
+                                                // Spotify leaves only its account row and the Discord tail.
+                                                val hidden = rows.size - (FOLDED_GROUPS[group] ?: 0) - tail
+                                                if (FOLDED_GROUPS[group]?.let { it < rows.size } == true && hidden > 0) {
+                                                    RowDivider()
+                                                    SeeMoreRow(open = shown == null, hidden = hidden) {
+                                                        unfolded = if (group in unfolded) unfolded - group else unfolded + group
+                                                    }
+                                                }
+                                                if (tail > 0 || (shown == null && tailCount > 0 && FOLDED_GROUPS[group] != null)) rows.takeLast(maxOf(tail, tailCount)).forEach { row ->
+                                                    RowDivider()
+                                                    row.entry.content()
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
-                            GROUP_NOTES[group]?.let { note ->
-                                item(key = "note:$group") {
-                                    Text(
-                                        note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 10.dp),
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        item { PageHeader(com.opentune.ui.theme.tr("Settings"), onBack = onBack) }
-                        item {
-                            TextField(
-                                value = query,
-                                onValueChange = { query = it },
-                                singleLine = true,
-                                placeholder = { Text(com.opentune.ui.theme.tr("Search settings")) },
-                                leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Search), null) },
-                                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") } },
-                                shape = AppShapes.large,
-                                colors = TextFieldDefaults.colors(
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent,
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                ),
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                            )
-                        }
-                        if (q.isNotEmpty()) {
-                            val hits = placed.filter {
-                                // In English and in the app's language, so a search in either finds it.
-                                listOf(it.entry.title, it.entry.summary, it.group, it.category.title)
-                                    .any { text -> text.contains(q, true) || com.opentune.i18n.Tr.t(text).contains(q, true) }
-                            }
-                            if (hits.isEmpty()) {
-                                item { Text(com.opentune.i18n.Tr.f("No settings match \"{0}\".", q), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp)) }
-                            }
-                            hits.groupBy {
-                                // A nested page's settings are named by the page that
-                                // opens it: "Audio Lab · Transition", not the section twice.
-                                val parent = NESTED_PAGES[it.category.key]
-                                    ?.let { k -> SETTINGS_CATEGORIES.firstOrNull { c -> c.key == k } }
-                                "${parent?.title ?: it.category.title} · ${it.group}"
-                            }.forEach { (where, rows) ->
-                                item(key = "hit:$where") { GroupLabel(where) }
-                                item(key = "hitcard:$where") {
-                                    GroupCard {
-                                        rows.forEachIndexed { i, row ->
-                                            if (i > 0) RowDivider()
-                                            row.entry.content()
-                                        }
+                                GROUP_NOTES[group]?.let { note ->
+                                    item(key = "note:$group") {
+                                        Text(
+                                            note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 10.dp),
+                                        )
                                     }
                                 }
                             }
                         } else {
-                            SETTINGS_HOME.forEach { (label, keys) ->
-                                val cats = keys.mapNotNull { k -> SETTINGS_CATEGORIES.firstOrNull { it.key == k } }
-                                item(key = "home:$label") { GroupLabel(label) }
-                                item(key = "homecard:$label") {
-                                    GroupCard {
-                                        cats.forEachIndexed { i, c ->
-                                            if (i > 0) RowDivider()
-                                            // Audio sources sits on the main page, just above the sound settings.
-                                            if (c.key == "audio") {
-                                                NavRow("Audio sources", { sourcesOpen = true }, summary = audioSourcesSummary(), icon = ImageVector.vectorResource(AppIcons.Extension), titleMaxLines = 2, summaryMaxLines = 2)
-                                                RowDivider()
+                            item { PageHeader(com.opentune.ui.theme.tr("Settings"), onBack = onBack) }
+                            item {
+                                TextField(
+                                    value = query,
+                                    onValueChange = { query = it },
+                                    singleLine = true,
+                                    placeholder = { Text(com.opentune.ui.theme.tr("Search settings")) },
+                                    leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Search), null) },
+                                    trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") } },
+                                    shape = AppShapes.large,
+                                    colors = TextFieldDefaults.colors(
+                                        focusedIndicatorColor = Color.Transparent,
+                                        unfocusedIndicatorColor = Color.Transparent,
+                                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                )
+                            }
+                            if (q.isNotEmpty()) {
+                                val hits = placed.filter {
+                                    // In English and in the app's language, so a search in either finds it.
+                                    listOf(it.entry.title, it.entry.summary, it.group, it.category.title)
+                                        .any { text -> text.contains(q, true) || com.opentune.i18n.Tr.t(text).contains(q, true) }
+                                }
+                                if (hits.isEmpty()) {
+                                    item { Text(com.opentune.i18n.Tr.f("No settings match \"{0}\".", q), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp)) }
+                                }
+                                hits.groupBy {
+                                    // A nested page's settings are named by the page that
+                                    // opens it: "Audio Lab · Transition", not the section twice.
+                                    val parent = NESTED_PAGES[it.category.key]
+                                        ?.let { k -> SETTINGS_CATEGORIES.firstOrNull { c -> c.key == k } }
+                                    "${parent?.title ?: it.category.title} · ${it.group}"
+                                }.forEach { (where, rows) ->
+                                    item(key = "hit:$where") { GroupLabel(where) }
+                                    item(key = "hitcard:$where") {
+                                        GroupCard {
+                                            rows.forEachIndexed { i, row ->
+                                                if (i > 0) RowDivider()
+                                                row.entry.content()
                                             }
-                                            val summary = if (c.key == "account") {
-                                                if (signedIn) account?.name ?: "Signed in to YouTube Music" else "Not signed in"
-                                            } else {
-                                                c.summary
+                                        }
+                                    }
+                                }
+                            } else {
+                                SETTINGS_HOME.forEach { (label, keys) ->
+                                    val cats = keys.mapNotNull { k -> SETTINGS_CATEGORIES.firstOrNull { it.key == k } }
+                                    item(key = "home:$label") { GroupLabel(label) }
+                                    item(key = "homecard:$label") {
+                                        GroupCard {
+                                            cats.forEachIndexed { i, c ->
+                                                if (i > 0) RowDivider()
+                                                // Audio sources sits on the main page, just above the sound settings.
+                                                if (c.key == "audio") {
+                                                    NavRow("Audio sources", { sourcesOpen = true }, summary = audioSourcesSummary(), icon = ImageVector.vectorResource(AppIcons.Extension), titleMaxLines = 2, summaryMaxLines = 2)
+                                                    RowDivider()
+                                                }
+                                                val summary = if (c.key == "account") {
+                                                    if (signedIn) account?.name ?: "Signed in to YouTube Music" else "Not signed in"
+                                                } else {
+                                                    c.summary
+                                                }
+                                                // The account row wears the signed-in Google photo in place of the icon.
+                                                val avatar = account?.thumbnailUrl?.takeIf { c.key == "account" && signedIn }
+                                                NavRow(
+                                                    c.title,
+                                                    { openKey = c.key },
+                                                    summary = summary,
+                                                    icon = if (avatar == null) ImageVector.vectorResource(c.iconRes) else null,
+                                                    dot = c.key == "updates" && updatePending,
+                                                    badge = if (c.key == "updates") BuildConfig.VERSION_NAME else null,
+                                                    leading = avatar?.let { url -> { Artwork(url, Modifier.size(28.dp), CircleShape) } },
+                                                    titleMaxLines = 2,
+                                                    summaryMaxLines = 2,
+                                                )
                                             }
-                                            // The account row wears the signed-in Google photo in place of the icon.
-                                            val avatar = account?.thumbnailUrl?.takeIf { c.key == "account" && signedIn }
-                                            NavRow(
-                                                c.title,
-                                                { openKey = c.key },
-                                                summary = summary,
-                                                icon = if (avatar == null) ImageVector.vectorResource(c.iconRes) else null,
-                                                dot = c.key == "updates" && updatePending,
-                                                badge = if (c.key == "updates") BuildConfig.VERSION_NAME else null,
-                                                leading = avatar?.let { url -> { Artwork(url, Modifier.size(28.dp), CircleShape) } },
-                                                titleMaxLines = 2,
-                                                summaryMaxLines = 2,
-                                            )
                                         }
                                     }
                                 }
                             }
-                        }
-                        item {
-                            Text(
-                                com.opentune.i18n.Tr.f("NepTune {0} • GNU GPL v3 • Lyrics from LRCLIB", BuildConfig.VERSION_NAME),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(28.dp),
-                            )
+                            item {
+                                Text(
+                                    com.opentune.i18n.Tr.f("NepTune {0} • GNU GPL v3 • Lyrics from LRCLIB", BuildConfig.VERSION_NAME),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(28.dp),
+                                )
+                            }
                         }
                     }
-                }
-                // The sticky preview stops below the top padding, so without this
-                // strip the scrolling rows show through behind the status bar.
-                if (page?.key == "discordcard") {
-                    Box(
-                        Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                            .height(contentPadding.calculateTopPadding())
-                            .background(MaterialTheme.colorScheme.background)
-                    )
-                }
-            }
-            androidx.compose.animation.AnimatedVisibility(
-                visible = discordCardOpen,
-                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
-                        androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(260)) { it / 8 },
-                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) +
-                        androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(200)) { it / 8 },
-            ) {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    DiscordCardScreen(contentPadding, onBack = { discordCardOpen = false })
+                    // The sticky preview stops below the top padding, so without this
+                    // strip the scrolling rows show through behind the status bar.
+                    if (page?.key == "discordcard") {
+                        Box(
+                            Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                                .height(contentPadding.calculateTopPadding())
+                                .background(MaterialTheme.colorScheme.background)
+                        )
+                    }
                 }
             }
         }

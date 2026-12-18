@@ -59,6 +59,13 @@ internal val SETTINGS_CATEGORIES = listOf(
         "discordcard", "Discord card", "Design how your listening card reads", AppIcons.Animation,
         listOf("Discord card" to listOf("Card preview", "Design your card")),
     ),
+    // Reached from the Amazon Music import instructions, not from the main
+    // list. A page of its own rather than settings rows, so it claims none:
+    // the songs waiting to be matched are its content.
+    SettingsCategory(
+        "amazonmatches", "Songs not found", "Songs an Amazon Music import couldn't find, matched by hand", AppIcons.MusicOff,
+        emptyList(),
+    ),
     SettingsCategory(
         "account", "Account & integrations", "YouTube Music, Spotify, Telegram, scrobbling, Discord and your other devices", AppIcons.Person,
         listOf(
@@ -198,7 +205,7 @@ internal val SETTINGS_CATEGORIES = listOf(
  * the page that opens it. Back from a nested page returns to its parent, and
  * search names a nested setting by its parent page and its group.
  */
-internal val NESTED_PAGES = mapOf("discordcard" to "account")
+internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account")
 
 /**
  * A page whose sections are pages of their own: parent page to its section

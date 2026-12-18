@@ -36,7 +36,6 @@ import com.opentune.data.discord.DiscordRpc
 import com.opentune.ui.components.AppSwitch
 import com.opentune.ui.components.ChoiceSheet
 import com.opentune.ui.components.GroupCard
-import com.opentune.ui.components.PageHeader
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.NavRow
 import com.opentune.ui.components.RowDivider
@@ -219,20 +218,3 @@ private fun clockText(ms: Long): String {
     return "%d:%02d".format(total / 60, total % 60)
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-internal fun DiscordCardScreen(contentPadding: androidx.compose.foundation.layout.PaddingValues, onBack: () -> Unit) {
-    androidx.activity.compose.BackHandler { onBack() }
-    androidx.compose.foundation.lazy.LazyColumn(
-        contentPadding = contentPadding,
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        item { PageHeader("Discord card", onBack = onBack) }
-        stickyHeader {
-            Box(Modifier.background(MaterialTheme.colorScheme.background).padding(top = 12.dp, bottom = 12.dp)) {
-                DiscordCardPreview()
-            }
-        }
-        item { DiscordCardEditor() }
-    }
-}
