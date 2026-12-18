@@ -11,6 +11,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -156,19 +157,41 @@ object Downloads {
         _ready.value = true
         applyArtistLines(com.opentune.data.library.LibraryStore.artistLines())
         scope.launch {
-            _entries.drop(1).onEach { f.dirty = true }.debounce(500).collect { map ->
-                runCatching { f.write(json.encodeToString(serializer, map)) }
-            }
+            _entries.drop(1)
+                .map(::persisted)
+                .distinctUntilChanged()
+                .onEach { f.dirty = true }
+                .debounce(500)
+                .collect { map ->
+                    runCatching { f.write(json.encodeToString(serializer, map)) }
+                }
         }
         watchNetwork(context.applicationContext)
         val app = context.applicationContext
-        scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { rescheduleOrphans(app) } }
+        // Only entries loaded from disk are WorkManager's leftovers to reconcile: a song queued
+        // right after startup is already owned by [pumpQueue] and must not be disturbed.
+        val resumeFrom = _entries.value
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { rescheduleOrphans(app, resumeFrom) } }
     }
 
     private var saved: com.opentune.data.SavedFile? = null
 
+    /**
+     * Progress ticks aren't worth saving: it is only a display until the file is in, and writing
+     * a 1,650-song index twice a second while a playlist downloads was heavy on the phone.
+     */
+    private fun persisted(m: Map<String, DownloadEntry>): Map<String, DownloadEntry> =
+        m.mapValues { (_, e) ->
+            val up = e.upgrade
+            if (e.progress == 0f && (up == null || up.progress == 0f)) e
+            else e.copy(progress = 0f, upgrade = up?.copy(progress = 0f))
+        }
+
     /** Saves at once a change still waiting for its save. */
-    fun flush() { saved?.flushIfDirty { json.encodeToString(serializer, _entries.value) } }
+    fun flush() {
+        val f = saved ?: return
+        runCatching { f.write(json.encodeToString(serializer, persisted(_entries.value))) }
+    }
 
     /** Widens stored credits from the library's fullest known lines, under the same rule as everywhere. */
     fun applyArtistLines(lines: Map<String, String>) {
@@ -243,18 +266,73 @@ object Downloads {
     }
 
     @Synchronized
-    fun enqueue(context: Context, song: Song) {
-        if (!com.opentune.data.isYouTubeId(song.videoId)) return
-        val existing = _entries.value[song.videoId]
-        // An explicit download keeps this copy permanently, outside the smart budget.
-        if (existing?.smartDownload == true) put(song.videoId) { (it ?: existing).copy(smartDownload = false) }
-        if (existing?.state == DownloadState.DONE || existing?.state == DownloadState.DOWNLOADING ||
-            (existing?.state == DownloadState.QUEUED && !existing.smartDownload)) return
-        // A promoted queued copy uses the listener's manual-download constraints.
-        // A device with its own rules (the watch) never asks for lossless.
-        val preferred = if (DownloadRules.device != null) null else com.opentune.data.lossless.ExternalStreams.downloadPreference(song.videoId)
-        schedule(context, SongRef.of(song), preferred != null || existing?.preferLossless == true,
-            preferred?.key ?: existing?.preferredRenditionKey)
+    fun enqueue(context: Context, song: Song) = enqueueAll(context, listOf(song))
+
+    /**
+     * Queues many songs in one state change ("Download all"). Only a small window is handed to
+     * WorkManager: a 1,650-song playlist used to create 1,650 expedited jobs at once, which made
+     * WorkManager start hundreds of foreground workers and left the app unusable. Each finished
+     * job releases a slot for the next waiting song (see [pumpQueue]).
+     */
+    @Synchronized
+    fun enqueueAll(context: Context, songs: List<Song>) {
+        val app = context.applicationContext
+        // Build the new rows first; the expensive lookups don't need to be repeated if a
+        // worker advances one of the entries while the update decides what to merge.
+        val additions = LinkedHashMap<String, DownloadEntry>()
+        for (song in songs) {
+            if (!com.opentune.data.isYouTubeId(song.videoId) || song.videoId in additions) continue
+            // A device with its own rules (the watch) never asks for lossless.
+            val preferred = if (DownloadRules.device != null) null else com.opentune.data.lossless.ExternalStreams.downloadPreference(song.videoId)
+            additions[song.videoId] = DownloadEntry(
+                SongRef.of(song),
+                workId = null,
+                preferLossless = preferred != null,
+                preferredRenditionKey = preferred?.key,
+            )
+        }
+        if (additions.isEmpty()) return
+        val cancel = mutableListOf<String>()
+        var changed = false
+        // Apply against the latest map atomically: a worker may finish or fail a song while a
+        // big playlist is being prepared, and that update must never be overwritten.
+        _entries.update { current ->
+            cancel.clear()
+            changed = false
+            val next = current.toMutableMap()
+            for ((id, addition) in additions) {
+                val existing = next[id]
+                // An explicit download keeps this copy permanently, outside the smart budget.
+                if (existing?.smartDownload == true) {
+                    if (existing.state == DownloadState.DONE) {
+                        next[id] = existing.copy(smartDownload = false)
+                        changed = true
+                        continue
+                    }
+                    if (existing.state == DownloadState.DOWNLOADING) {
+                        next[id] = existing.copy(smartDownload = false)
+                        changed = true
+                        continue
+                    }
+                    if (existing.state == DownloadState.QUEUED) existing.workId?.let { cancel += it }
+                }
+                if (existing?.state == DownloadState.DONE || existing?.state == DownloadState.DOWNLOADING ||
+                    (existing?.state == DownloadState.QUEUED && !existing.smartDownload)) continue
+                // A promoted queued copy uses the listener's manual-download constraints.
+                next[id] = addition.copy(
+                    preferLossless = addition.preferLossless || existing?.preferLossless == true,
+                    preferredRenditionKey = addition.preferredRenditionKey ?: existing?.preferredRenditionKey,
+                )
+                changed = true
+            }
+            if (changed) next else current
+        }
+        if (!changed) return
+        val manager = runCatching { WorkManager.getInstance(app) }.getOrNull()
+        cancel.forEach { id ->
+            runCatching { java.util.UUID.fromString(id) }.getOrNull()?.let { manager?.cancelWorkById(it) }
+        }
+        pumpQueue(app)
     }
 
     @Synchronized
@@ -265,8 +343,11 @@ object Downloads {
         if (!AppSettings.library.value.smartDownloads) return
         if (existing == null && _entries.value.values.count { it.smartDownload } >= AppSettings.library.value.smartDownloadLimit.coerceIn(10, 500)) return
         val preferred = com.opentune.data.lossless.ExternalStreams.downloadPreference(song.videoId)
-        schedule(context, SongRef.of(song), preferred != null || existing?.preferLossless == true,
-            preferred?.key ?: existing?.preferredRenditionKey, smart = true)
+        put(song.videoId) {
+            DownloadEntry(SongRef.of(song), workId = null, preferLossless = preferred != null || existing?.preferLossless == true,
+                preferredRenditionKey = preferred?.key ?: existing?.preferredRenditionKey, smartDownload = true)
+        }
+        pumpQueue(context.applicationContext)
     }
 
     /**
@@ -277,12 +358,14 @@ object Downloads {
     @Synchronized
     fun downloadAgainLossless(context: Context, videoId: String): Boolean {
         val e = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE && it.upgrade == null } ?: return false
-        schedule(context, e.song, preferLossless = true, upgradeOf = e)
+        launchUpgrade(context.applicationContext, e)
         return true
     }
 
-    private fun schedule(context: Context, song: SongRef, preferLossless: Boolean = false, preferredKey: String? = null, smart: Boolean = false,
-                         upgradeOf: DownloadEntry? = null) {
+    /** Songs handed to WorkManager at once; a playlist's rest waits in the queue until a slot frees. */
+    internal const val MAX_ACTIVE = 6
+
+    private fun request(context: Context, song: SongRef, smart: Boolean, upgrading: Boolean = false): OneTimeWorkRequest {
         val wifiOnly = smart || AppSettings.library.value.downloadWifiOnly
         // Behind a VPN that calls itself metered Android's "unmetered" never comes, even on
         // Wi-Fi: the job waits for any connection and the worker checks for Wi-Fi itself.
@@ -294,8 +377,9 @@ object Downloads {
                 ?.let(::anyConnectionWifi) == true -> NetworkType.CONNECTED
             else -> NetworkType.UNMETERED
         }
-        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setInputData(workDataOf(DownloadWorker.KEY_ID to song.videoId))
+        return OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setInputData(if (upgrading) workDataOf(DownloadWorker.KEY_ID to song.videoId, DownloadWorker.KEY_UPGRADE to true)
+                else workDataOf(DownloadWorker.KEY_ID to song.videoId))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(network)
                 .setRequiresBatteryNotLow(smart).setRequiresStorageNotLow(true).build())
             // Started straight away rather than whenever Android next runs background work,
@@ -303,12 +387,59 @@ object Downloads {
             .apply { if (smart) addTag(SmartDownloads.TAG) else setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST) }
             .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 15, java.util.concurrent.TimeUnit.SECONDS)
             .addTag(TAG)
-            .apply { if (upgradeOf != null) setInputData(workDataOf(DownloadWorker.KEY_ID to song.videoId, DownloadWorker.KEY_UPGRADE to true)) }
             .build()
+    }
+
+    @Synchronized
+    private fun launchUpgrade(context: Context, entry: DownloadEntry) {
+        val current = _entries.value[entry.song.videoId] ?: return
+        if (current.state != DownloadState.DONE || (current.upgrade != null && current.upgrade.workId != entry.upgrade?.workId)) return
+        val request = request(context, entry.song, smart = false, upgrading = true)
         // A re-download keeps the finished copy listed; asked for by name, it's the listener's, outside the smart budget.
-        if (upgradeOf != null) put(song.videoId) { (it ?: upgradeOf).copy(upgrade = DownloadUpgrade(request.id.toString()), smartDownload = false) }
-        else put(song.videoId) { DownloadEntry(song, workId = request.id.toString(), preferLossless = preferLossless, preferredRenditionKey = preferredKey, smartDownload = smart) }
-        WorkManager.getInstance(context).enqueueUniqueWork(workName(song.videoId), ExistingWorkPolicy.REPLACE, request)
+        put(entry.song.videoId) { (it ?: current).copy(upgrade = DownloadUpgrade(request.id.toString()), smartDownload = false) }
+        WorkManager.getInstance(context).enqueueUniqueWork(workName(entry.song.videoId), ExistingWorkPolicy.REPLACE, request)
+    }
+
+    /**
+     * Hands waiting songs to WorkManager while fewer than [MAX_ACTIVE] jobs are out. Manual
+     * downloads go before smart ones, and each in the order it joined the queue.
+     */
+    @Synchronized
+    private fun pumpQueue(context: Context) {
+        val app = context.applicationContext
+        val manager = runCatching { WorkManager.getInstance(app) }.getOrNull() ?: return
+        val entries = _entries.value
+        fun scheduled(e: DownloadEntry) = (e.state == DownloadState.QUEUED || e.state == DownloadState.DOWNLOADING) && e.workId != null
+        // Manual and smart downloads each get their own window: smart jobs can sit waiting
+        // for Wi-Fi or battery without stopping a song the listener just asked for.
+        var manualSlots = MAX_ACTIVE - entries.values.count { !it.smartDownload && (scheduled(it) || (it.state == DownloadState.DONE && it.upgrade != null)) }
+        var smartSlots = MAX_ACTIVE - entries.values.count { it.smartDownload && scheduled(it) }
+        if (manualSlots <= 0 && smartSlots <= 0) return
+        val ready = entries.values
+            .filter { it.state == DownloadState.QUEUED && it.workId == null }
+            .sortedWith(compareBy({ it.smartDownload }, { it.addedAt }))
+        for (entry in ready) {
+            val slots = if (entry.smartDownload) smartSlots else manualSlots
+            if (slots <= 0) continue
+            if (_entries.value[entry.song.videoId]?.let { it.state == DownloadState.QUEUED && it.workId == null } != true) continue
+            val request = request(app, entry.song, entry.smartDownload)
+            put(entry.song.videoId) {
+                (it ?: entry).copy(workId = request.id.toString(), state = DownloadState.QUEUED,
+                    progress = 0f, error = null, networkWaits = 0)
+            }
+            manager.enqueueUniqueWork(workName(entry.song.videoId), ExistingWorkPolicy.REPLACE, request)
+            if (entry.smartDownload) smartSlots-- else manualSlots--
+        }
+    }
+
+    private val finishes = AtomicInteger(0)
+
+    /** Called when a worker finishes (or fails before entering its body) so the next queued song starts. */
+    internal fun refill(context: Context) {
+        val app = context.applicationContext
+        // Completed WorkManager rows would otherwise pile up over a long playlist.
+        if (finishes.incrementAndGet() % 25 == 0) runCatching { WorkManager.getInstance(app).pruneWork() }
+        pumpQueue(app)
     }
 
     /**
@@ -318,11 +449,25 @@ object Downloads {
      */
     @Synchronized
     fun requeueWaiting(context: Context) {
-        _entries.value.values.filter { it.state == DownloadState.QUEUED }.forEach { schedule(context, it.song, it.preferLossless, it.preferredRenditionKey, it.smartDownload) }
+        val app = context.applicationContext
+        val manager = runCatching { WorkManager.getInstance(app) }.getOrNull() ?: return
+        val entries = _entries.value
+        // Only jobs already handed to WorkManager keep the network they were queued for; the
+        // rest wait in the queue (workId == null) and pick up the new settings when scheduled.
+        entries.values.filter { it.state == DownloadState.QUEUED && it.workId != null }.forEach { entry ->
+            if (_entries.value[entry.song.videoId]?.state == DownloadState.QUEUED) {
+                val request = request(app, entry.song, entry.smartDownload)
+                put(entry.song.videoId) {
+                    (it ?: entry).copy(workId = request.id.toString(), progress = 0f, error = null, networkWaits = 0)
+                }
+                manager.enqueueUniqueWork(workName(entry.song.videoId), ExistingWorkPolicy.REPLACE, request)
+            }
+        }
         // Only re-downloads not started yet: scheduling one again replaces the running job,
         // which started a big FLAC over from nothing on every network change.
-        _entries.value.values.filter { it.state == DownloadState.DONE && it.upgrade != null && it.upgrade.progress == 0f }
-            .forEach { schedule(context, it.song, preferLossless = true, upgradeOf = it) }
+        entries.values.filter { it.state == DownloadState.DONE && it.upgrade != null && it.upgrade.progress == 0f }
+            .forEach { entry -> if (_entries.value[entry.song.videoId]?.upgrade != null) launchUpgrade(app, entry) }
+        pumpQueue(app)
     }
 
     /**
@@ -350,20 +495,61 @@ object Downloads {
      * (the list comes back, WorkManager's jobs don't), or a worker that ended without a word.
      * They showed "Waiting" for ever, as nothing ran them and asking again did nothing.
      */
-    private fun rescheduleOrphans(context: Context) {
-        val wm = WorkManager.getInstance(context)
-        val live = setOf(androidx.work.WorkInfo.State.ENQUEUED, androidx.work.WorkInfo.State.RUNNING, androidx.work.WorkInfo.State.BLOCKED)
-        val orphans = _entries.value.values.filter { e ->
-            e.state == DownloadState.QUEUED &&
-                    runCatching { wm.getWorkInfosForUniqueWork(workName(e.song.videoId)).get() }.getOrNull()?.none { it.state in live } == true
+    private fun rescheduleOrphans(context: Context, loaded: Map<String, DownloadEntry>) {
+        val app = context.applicationContext
+        val wm = runCatching { WorkManager.getInstance(app) }.getOrNull() ?: return
+        val liveStates = setOf(androidx.work.WorkInfo.State.ENQUEUED, androidx.work.WorkInfo.State.RUNNING, androidx.work.WorkInfo.State.BLOCKED)
+        val live = runCatching {
+            wm.getWorkInfosByTag(TAG).get()
+                .filter { it.state in liveStates }
+                .mapTo(HashSet()) { it.id.toString() }
+        }.getOrNull()
+        if (live == null) {
+            // WorkManager couldn't be asked which jobs are alive: leave existing ownership alone,
+            // but still hand out slots to songs that are just waiting in our queue.
+            synchronized(this) { pumpQueue(app) }
+            return
         }
-        if (orphans.isEmpty()) return
-        android.util.Log.i(TAG, "Scheduling ${orphans.size} queued downloads again: no job was left for them")
-        synchronized(this) {
-            orphans.forEach { e ->
-                if (_entries.value[e.song.videoId]?.state == DownloadState.QUEUED) schedule(context, e.song, e.preferLossless, e.preferredRenditionKey, e.smartDownload)
+        // Older versions scheduled every song in the playlist at once. Keep only the bounded
+        // window alive and let the rest go back to the queue, so an update doesn't resume the storm.
+        val scheduled = loaded.values.filter { e ->
+            (e.state == DownloadState.QUEUED || e.state == DownloadState.DOWNLOADING) &&
+                e.workId != null && e.workId in live
+        }
+        val excess = scheduled.filter { !it.smartDownload }.sortedBy { it.addedAt }.drop(MAX_ACTIVE) +
+            scheduled.filter { it.smartDownload }.sortedBy { it.addedAt }.drop(MAX_ACTIVE)
+        excess.forEach { e ->
+            e.workId?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }?.let(wm::cancelWorkById)
+        }
+        val excessIds = excess.mapTo(HashSet()) { it.song.videoId }
+        _entries.update { map ->
+            var changed = false
+            val next = map.mapValues { (id, e) ->
+                val old = loaded[id] ?: return@mapValues e
+                // A row queued or replaced after startup owns its fresh job; leave it alone.
+                if (old.state != DownloadState.QUEUED || old.workId != e.workId) return@mapValues e
+                val queued = e.state == DownloadState.QUEUED
+                val stale = e.workId != null && e.workId !in live
+                if (queued && (id in excessIds || stale)) {
+                    changed = true
+                    e.copy(workId = null, progress = 0f, error = null)
+                } else e
+            }
+            if (changed) next else map
+        }
+        // A lossless re-download interrupted by the process dying is picked up again too.
+        loaded.values.filter { e ->
+            e.state == DownloadState.DONE && e.upgrade != null && e.upgrade.workId !in live
+        }.forEach { old ->
+            val current = _entries.value[old.song.videoId]
+            if (current?.state == DownloadState.DONE && current.upgrade?.workId == old.upgrade?.workId) {
+                launchUpgrade(app, current)
             }
         }
+        val pending = _entries.value.values.count { it.state == DownloadState.QUEUED && it.workId == null }
+        if (pending > 0) android.util.Log.i(TAG, "Resuming $pending queued downloads (${scheduled.size - excess.size} already active)")
+        runCatching { wm.pruneWork() }
+        synchronized(this) { pumpQueue(app) }
     }
 
     /** Why a download sits waiting, as far as the app can tell. */
@@ -419,7 +605,8 @@ object Downloads {
         remove(context, videoId, onlyActive = false, onlySmart = true, onlyPending = onlyPending)
 
     @Synchronized
-    private fun remove(context: Context, videoId: String, onlyActive: Boolean, onlySmart: Boolean = false, onlyPending: Boolean = false) {
+    private fun remove(context: Context, videoId: String, onlyActive: Boolean, onlySmart: Boolean = false,
+                       onlyPending: Boolean = false, refill: Boolean = true) {
         // Withdraw ownership first: progress, failure and completion callbacks can
         // never resurrect the row while WorkManager stops its coroutine.
         // Recheck ownership in the atomic update: a manual save can promote an
@@ -445,6 +632,9 @@ object Downloads {
                 if (entry.workId == null) File(d, "$videoId.lyrics.json").delete()
             }
         }
+        val hadJob = ((entry.state == DownloadState.QUEUED || entry.state == DownloadState.DOWNLOADING) &&
+            entry.workId != null) || entry.upgrade != null
+        if (refill && hadJob) pumpQueue(context.applicationContext)
     }
 
     /**
@@ -468,12 +658,22 @@ object Downloads {
 
     /** Cancel only queued/in-flight songs, preserving completed offline copies. */
     fun cancelAll(context: Context, songs: List<Song>) {
-        selection(songs).active.forEach { remove(context, it, onlyActive = true) }
+        val active = selection(songs).active
+        if (active.isEmpty()) return
+        synchronized(this) {
+            active.forEach { remove(context, it, onlyActive = true, refill = false) }
+            pumpQueue(context.applicationContext)
+        }
     }
 
     /** Remove these offline copies, leaving playlist membership and likes intact. */
     fun removeAll(context: Context, songs: List<Song>) {
-        selection(songs).stored.forEach { remove(context, it) }
+        val stored = selection(songs).stored
+        if (stored.isEmpty()) return
+        synchronized(this) {
+            stored.forEach { remove(context, it, onlyActive = false, refill = false) }
+            pumpQueue(context.applicationContext)
+        }
     }
 
     fun selection(songs: List<Song>): DownloadSelection = downloadSelection(songs, _entries.value)
@@ -481,9 +681,13 @@ object Downloads {
     @Synchronized
     fun retry(context: Context, videoId: String) {
         val e = _entries.value[videoId]?.takeIf { it.state == DownloadState.FAILED } ?: return
-        remove(context, videoId)
+        remove(context, videoId, onlyActive = false, refill = false) // replaces the failed row below
         val preferred = com.opentune.data.lossless.ExternalStreams.downloadPreference(videoId)
-        schedule(context, e.song, e.preferLossless || preferred != null, preferred?.key ?: e.preferredRenditionKey, e.smartDownload)
+        put(videoId) {
+            DownloadEntry(e.song, workId = null, preferLossless = e.preferLossless || preferred != null,
+                preferredRenditionKey = preferred?.key ?: e.preferredRenditionKey, smartDownload = e.smartDownload)
+        }
+        pumpQueue(context.applicationContext)
     }
 
     /** Reject stale callbacks from removed/replaced workers atomically. */
@@ -621,6 +825,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val rules = DownloadRules.device
         if (DeviceDownloadCheck.verdict(rules, Downloads.directory().usableSpace) == DeviceDownloadCheck.Verdict.NO_SPACE) {
             publish { it.copy(state = DownloadState.FAILED, progress = 0f, error = rules?.noSpaceMessage) }
+            Downloads.refill(applicationContext)
             return Result.failure()
         }
         publish { it.copy(state = DownloadState.DOWNLOADING, error = null) }
@@ -764,6 +969,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (current == null || current.workId != (if (upgrading) myWork else entry.workId) || current.state != DownloadState.DONE) {
                 jobDir.deleteRecursively()
             }
+            Downloads.refill(applicationContext)
         }
     }
 
@@ -789,12 +995,21 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         }
         permitted()
+        var reportedAt = 0L
+        var reportedProgress = -1f
         RangedFetch.fetch(if (addon == null) Http.client else com.opentune.data.addons.AddonHttp.mediaClient, url,
             if (addon == null) StreamResolver.mediaHeadersFor(url) else emptyMap(), part,
             maxBytes = if (addon == null) Long.MAX_VALUE else 512L * 1024 * 1024) { p ->
             permitted()
-            onProgress(p)
-            runCatching { setForegroundAsync(foregroundInfo(title, p)) }
+            // Keep the shared entries map and notification calm: a progress tick copies the
+            // whole map and redraws screens watching it, so a couple a second is plenty.
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (reportedProgress < 0f || p >= 1f || now - reportedAt >= 500L) {
+                reportedProgress = p
+                reportedAt = now
+                onProgress(p)
+                runCatching { setForegroundAsync(foregroundInfo(title, p)) }
+            }
         }
         permitted()
         DownloadAudio.validate(part, addon)
