@@ -72,20 +72,19 @@ async function render() {
   });
 }
 
-it('uses the primary text token on the wrapper and dark mode over a Canvas', async () => {
+it('uses the primary text token on the wrapper and dark mode only once a Canvas can play', async () => {
   await render();
   const el = document.querySelector('am-lyrics') as HTMLElement;
   expect(el).toBeTruthy();
-  expect(el.parentElement!.style.getPropertyValue('--am-lyrics-highlight-color')).toBe('var(--systemPrimary)');
+  const ink = () => el.parentElement!.style.getPropertyValue('--am-lyrics-highlight-color');
+  expect(ink()).toBe('var(--systemPrimary)');
   expect(el.className).not.toContain('--am-lyrics-highlight-color');
 
   const sheets = (el.shadowRoot as ShadowRoot).adoptedStyleSheets;
   expect(sheets.length).toBeGreaterThan(0);
   const css = sheets.map((sheet) => [...sheet.cssRules].map((rule) => rule.cssText).join('\n')).join('\n');
-  expect(css).toContain('.romanized-line');
   expect(css).toContain('.no-lyrics');
   expect(css).toContain('.format-select');
-  expect(css).toContain('.control-button');
   expect(css).toContain('.source-switch-btn');
   expect(css).toContain('var(--lyplus-text-secondary)');
   expect(css).toContain('var(--lyplus-text-primary)');
@@ -94,12 +93,31 @@ it('uses the primary text token on the wrapper and dark mode over a Canvas', asy
   await act(async () => {
     root!.render(<LyricsPanel />);
   });
-  expect(el.parentElement!.style.getPropertyValue('--am-lyrics-highlight-color')).toBe('var(--systemPrimary-onDark)');
-  expect(document.querySelector('video')).toBeTruthy();
+  const video = document.querySelector('video')!;
+  expect(video).toBeTruthy();
+  expect(video.hasAttribute('data-ready')).toBe(false);
+  expect(ink()).toBe('var(--systemPrimary)');
+
+  await act(async () => {
+    video.dispatchEvent(new Event('canplay'));
+  });
+  expect(video.hasAttribute('data-ready')).toBe(true);
+  expect(ink()).toBe('var(--systemPrimary-onDark)');
+
+  await act(async () => {
+    video.dispatchEvent(new Event('error'));
+  });
+  expect(video.hasAttribute('data-ready')).toBe(false);
+  expect(ink()).toBe('var(--systemPrimary)');
+
+  await act(async () => {
+    video.dispatchEvent(new Event('canplay'));
+  });
+  expect(ink()).toBe('var(--systemPrimary-onDark)');
 
   state.canvas = null;
   await act(async () => {
     root!.render(<LyricsPanel />);
   });
-  expect(el.parentElement!.style.getPropertyValue('--am-lyrics-highlight-color')).toBe('var(--systemPrimary)');
+  expect(ink()).toBe('var(--systemPrimary)');
 });

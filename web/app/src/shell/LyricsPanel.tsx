@@ -98,19 +98,17 @@ const FULL_SIZE =
  * on-dark palette over a Canvas or in full screen.
  */
 const THEME_CHROME =
-  '.romanized-line, .no-lyrics, .lyrics-footer.active { color: var(--lyplus-text-secondary); }' +
-  '.lyrics-header .download-button, .format-select, .source-switch-btn, .control-button {' +
+  '.no-lyrics, .lyrics-footer.active { color: var(--lyplus-text-secondary); }' +
+  '.lyrics-header .download-button, .format-select, .source-switch-btn {' +
   ' color: color-mix(in srgb, var(--lyplus-text-primary) 62%, transparent); }' +
   '.lyrics-header .download-button:hover, .lyrics-header .download-button.active,' +
-  '.format-select:hover, .control-button:hover { color: var(--lyplus-text-primary); }' +
+  '.format-select:hover { color: var(--lyplus-text-primary); }' +
   '.format-select, .source-switch-btn {' +
   ' background-color: color-mix(in srgb, var(--lyplus-text-primary) 6%, transparent); }' +
-  '.format-select, .control-button {' +
+  '.format-select {' +
   ' border-color: color-mix(in srgb, var(--lyplus-text-primary) 30%, transparent); }' +
-  '.format-select:hover, .control-button:hover {' +
-  ' border-color: color-mix(in srgb, var(--lyplus-text-primary) 50%, transparent); }' +
-  '.control-button.active {' +
-  ' background-color: var(--lyplus-text-primary); border-color: var(--lyplus-text-primary); color: var(--pageBG); }';
+  '.format-select:hover {' +
+  ' border-color: color-mix(in srgb, var(--lyplus-text-primary) 50%, transparent); }';
 
 /**
  * am-lyrics, exactly as it is, fed our TTML and a steered clock (prompt §10.2).
@@ -447,11 +445,17 @@ function PermissionNotice({ origins }: { origins: string[] }) {
  * what keeps a blurred, playing video cheap. The 5% overscan on each side
  * keeps the soft edges out of view.
  */
-function CanvasBackdrop({ url }: { url: string }) {
+function CanvasBackdrop({
+  url,
+  ready,
+  onReadyChange,
+}: {
+  url: string;
+  ready: boolean;
+  onReadyChange: (ready: boolean) => void;
+}) {
   const video = useRef<HTMLVideoElement>(null);
-  const [ready, setReady] = useState(false);
   const playing = usePlayer((s) => s.status === 'playing' || s.status === 'buffering');
-  useEffect(() => setReady(false), [url]);
   useEffect(() => {
     const el = video.current;
     if (!el || !ready) return;
@@ -470,8 +474,8 @@ function CanvasBackdrop({ url }: { url: string }) {
       playsInline
       preload="auto"
       aria-hidden="true"
-      onCanPlay={() => setReady(true)}
-      onError={() => setReady(false)}
+      onCanPlay={() => onReadyChange(true)}
+      onError={() => onReadyChange(false)}
     />
   );
 }
@@ -492,11 +496,15 @@ export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' 
   const hasTrack = useShownNowPlaying() !== null;
   const ungranted = useUngranted();
   const canvas = useCanvas();
+  const [readyCanvas, setReadyCanvas] = useState<string | null>(null);
+  useEffect(() => setReadyCanvas(null), [canvas]);
   const fontReady = useLyricFont();
   const result = lyrics.data;
   const full = variant === 'full';
-  // CanvasBackdrop is a mostly dark video behind the lines even in light mode.
-  const canvasShown = !!canvas && variant === 'panel';
+  // CanvasBackdrop is a mostly dark video behind the lines once it can play,
+  // even in light mode.
+  const hasCanvas = !!canvas && variant === 'panel';
+  const canvasShowing = hasCanvas && readyCanvas === canvas;
   const empty = full
     ? 'flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center type-title-3 text-secondary'
     : 'flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-20 text-center type-[400_12px/16px] text-secondary';
@@ -504,7 +512,13 @@ export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' 
 
   return (
     <div className={full ? `${panel} ${fullSizes}` : panel}>
-      {canvasShown && canvas && <CanvasBackdrop url={canvas} />}
+      {hasCanvas && canvas && (
+        <CanvasBackdrop
+          url={canvas}
+          ready={canvasShowing}
+          onReadyChange={(ready) => setReadyCanvas(ready ? canvas : null)}
+        />
+      )}
       <ProviderPicker current={result?.source ?? null} full={full} />
       {/* Only worth raising when nothing was found: then the hosts behind the extension might have it. */}
       {/* The desktop app has no permission to ask for: it reaches its lyric providers as they are. */}
@@ -519,7 +533,7 @@ export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' 
           <Loader2 size={20} className="animate-spin" />
         </div>
       ) : result ? (
-        <LyricsView ttml={result.ttml} full={full} onDark={canvasShown} />
+        <LyricsView ttml={result.ttml} full={full} onDark={canvasShowing} />
       ) : (
         <div className={empty}>
           <p className={emptyTitle}>No lyrics available</p>
