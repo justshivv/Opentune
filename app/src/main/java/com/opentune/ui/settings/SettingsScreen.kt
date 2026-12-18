@@ -103,6 +103,7 @@ import com.opentune.data.settings.PaletteStyleOption
 import com.opentune.data.settings.PlayerBackground
 import com.opentune.data.settings.PlayerStyle
 import com.opentune.data.settings.Recommender
+import com.opentune.data.settings.RemixPreset
 import com.opentune.data.settings.SEED_COLORS
 import com.opentune.data.settings.ThemeMode
 import com.opentune.data.settings.VolumeLevel
@@ -603,6 +604,8 @@ private fun settingsSections(
     var updateBytes by remember { mutableStateOf(0L) }
     var playerStyleDialog by remember { mutableStateOf(false) }
     var automixPerformanceDialog by remember { mutableStateOf(false) }
+    var remixOpen by remember { mutableStateOf(false) }
+    val sound by AppSettings.sound.collectAsState()
     var profileDialog by remember { mutableStateOf(false) }
     var appIconDialog by remember { mutableStateOf(false) }
     var fontDialog by remember { mutableStateOf(false) }
@@ -668,6 +671,16 @@ private fun settingsSections(
     var qualityDialog by remember { mutableStateOf<Boolean?>(null) } // true = Wi-Fi, false = mobile
     var audioAddons by remember { mutableStateOf(false) }
     if (audioAddons) AudioAddonsSheet { audioAddons = false }
+    if (remixOpen) {
+        ChoiceSheet(
+            title = "Remix",
+            options = RemixPreset.entries,
+            selected = RemixPreset.matching(sound) ?: RemixPreset.NORMAL,
+            label = { it.label },
+            onSelect = { preset -> AppSettings.updateSound { preset.sound } },
+            onDismiss = { remixOpen = false },
+        )
+    }
     var folderDialog by remember { mutableStateOf(false) }
     // Outside the sheet: the sheet closes as the picker opens, and the picker's answer still lands.
     val pickMusicFolder = com.opentune.ui.library.rememberMusicFolderPicker()
@@ -1419,6 +1432,15 @@ private fun settingsSections(
                 } else null,
                 Entry("Skip silence", "gaps") {
                     ToggleRow("Skip silence", pb.skipSilence, { v -> AppSettings.updatePlayback { it.copy(skipSilence = v) } }, summary = "Trims silent gaps of a second or more", icon = ImageVector.vectorResource(AppIcons.SpaceBar))
+                },
+                Entry("Remix", "remix slowed reverb nightcore 8d 3d speed pitch vaporwave bass") {
+                    NavRow(
+                        "Remix",
+                        { remixOpen = true },
+                        summary = "Slowed + reverb, 8D, 3D, speed and pitch",
+                        icon = ImageVector.vectorResource(AppIcons.AutoAwesome),
+                        value = RemixPreset.matching(sound)?.label ?: "Custom",
+                    )
                 },
                 Entry("Clarity", "studio master clarity presence air bass clear enhance") {
                     ToggleRow("Clarity", pb.clarity, { v -> AppSettings.updatePlayback { it.copy(clarity = v) } }, summary = "Firmer bass and clearer sound at the same loudness", icon = ImageVector.vectorResource(AppIcons.AutoAwesome), beta = true)
