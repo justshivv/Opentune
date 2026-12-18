@@ -35,7 +35,8 @@ class AddonSyncListTest {
         AddonStore.syncCommunity(listOf(AudioAddon("admin:one", "https://community.example/", AddonManifest("c", "Community", "1"), admin = true)))
         AddonStore.add("https://old.example/", AddonManifest("old", "Old", "1"))
         AddonStore.add("http://127.0.0.1:8787/", AddonManifest("local", "Termux", "1"))
-        val read = mutableListOf<String>()
+        // Read from two coroutines on the IO pool at once: a plain list could lose one of them.
+        val read = java.util.Collections.synchronizedList(mutableListOf<String>())
         val list = AddonSyncList { url ->
             read += url
             if (url.contains("down")) error("offline") else AddonManifest("new", "New add-on", "2", qualities = listOf("LOSSLESS"))
