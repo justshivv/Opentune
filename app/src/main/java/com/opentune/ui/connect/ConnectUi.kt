@@ -122,18 +122,43 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
 
     fun join(g: ConnectGroup) {
         val already = Connect.group.value == g
-        Connect.pair(g)
-        if (!already) Pills.info(Tr.t("This phone is one of your devices now"), context)
+        // A code of a group left because its secret got out isn't taken.
+        if (!Connect.pair(g)) Pills.error(Tr.t("This link no longer works. Make a new one on your other device."), context)
+        else if (!already) Pills.info(Tr.t("This phone is one of your devices now"), context)
+    }
+
+    // An invite link: this phone knocks, and one of the other devices lets it in.
+    var knocking by remember { mutableStateOf<com.opentune.data.connect.ConnectInvite?>(null) }
+    val offers by Connect.offers.collectAsState()
+    knocking?.let { invite ->
+        LaunchedEffect(invite) {
+            val joined = Connect.join(invite)
+            knocking = null
+            if (joined != null) Pills.info(Tr.t("This phone is one of your devices now"), context)
+            else if (Connect.lastLinkOutdated) Pills.error(Tr.t("This link no longer works. Make a new one on your other device."), context)
+            else Pills.error(Tr.t("Nobody answered. Open NepTune on the device that made the link."), context)
+        }
+        // Once a device offers, the code to check takes over (ConnectKnocks).
+        if (offers.isEmpty()) AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Your devices") },
+            text = { Text("Waiting for your other device to let this one in…") },
+            confirmButton = { TextButton({ knocking = null }) { Text("Cancel") } },
+        )
+    }
+    fun open(text: String?): Boolean {
+        ConnectGroup.parse(text)?.let { join(it); return true }
+        com.opentune.data.connect.ConnectInvite.parse(text)?.let { knocking = it; return true }
+        return false
     }
 
     // A link from another device: straight in. This phone's other devices come along.
-    LaunchedEffect(joining) { joining?.let(ConnectGroup::parse)?.let(::join) }
+    LaunchedEffect(joining) { joining?.let(::open) }
     if (scanning) com.opentune.ui.account.QrScannerDialog(onDismiss = { scanning = false }) { text ->
         scanning = false
         val watch = com.opentune.data.connect.WatchCode.parse(text)
-        val g = ConnectGroup.parse(text)
         if (watch != null) com.opentune.ui.account.PairingLinks.watch.value = watch
-        else if (g == null) Pills.error(Tr.t("That isn't a devices code"), context) else join(g)
+        else if (!open(text)) Pills.error(Tr.t("That isn't a devices code"), context)
     }
     if (confirmReset) AlertDialog(
         onDismissRequest = { confirmReset = false },
@@ -180,9 +205,17 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                         if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) scanning = true
                         else Pills.error(Tr.t("This device has no camera"), context)
                     }, tone = SheetTone.Primary, icon = ImageVector.vectorResource(AppIcons.QrCodeScanner), modifier = Modifier.weight(1f))
-                    SheetButton("Send link", onClick = { share(context, Connect.ensureGroup().webLink) }, icon = ImageVector.vectorResource(AppIcons.Share), modifier = Modifier.weight(1f))
+                    SheetButton("Send link", onClick = { share(context, Connect.newInvite().webLink) }, icon = ImageVector.vectorResource(AppIcons.Share), modifier = Modifier.weight(1f))
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "A link lets one device in, within an hour, while this phone is on to answer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 group?.let { g ->
+                    // Once a group was left because its secret got out, the code is an invite (see Connect.pairsByInvite).
+                    val code = remember(g) { if (Connect.pairsByInvite) Connect.codeInvite().appLink else g.appLink }
                     Spacer(Modifier.height(12.dp))
                     Row(
                         Modifier.fillMaxWidth().clip(AppShapes.large).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)).padding(16.dp),
@@ -191,11 +224,11 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                         Column(Modifier.weight(1f)) {
                             Text("Or scan this from another phone", style = MaterialTheme.typography.bodyMedium)
                             Spacer(Modifier.height(8.dp))
-                            SheetButton("Copy link", onClick = { copy(context, g.webLink) }, icon = ImageVector.vectorResource(AppIcons.ContentCopy))
+                            SheetButton("Copy link", onClick = { copy(context, Connect.newInvite().webLink) }, icon = ImageVector.vectorResource(AppIcons.ContentCopy))
                         }
                         Spacer(Modifier.width(12.dp))
                         Box(Modifier.size(120.dp).clip(AppShapes.large).background(Color.White).padding(10.dp)) {
-                            QrCode(g.appLink, Modifier.fillMaxSize())
+                            QrCode(code, Modifier.fillMaxSize())
                         }
                     }
                 }
@@ -208,6 +241,14 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                 { Connect.setAccountSync(it) },
                 summary = "Devices signed in to the same account join by themselves. Keeps a private, empty playlist named NepTune Connect in your library.",
                 icon = ImageVector.vectorResource(AppIcons.Sync),
+            )
+        }
+        if (accountSync == true) item {
+            SettingRow(
+                "Change the account's invite",
+                summary = "If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.",
+                icon = ImageVector.vectorResource(AppIcons.Sync),
+                onClick = { Connect.newAccountInvite(); Pills.info(Tr.t("The account has a new invite"), context) },
             )
         }
         item {
@@ -332,4 +373,73 @@ private fun share(context: Context, text: String) {
 private fun copy(context: Context, text: String) {
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("NepTune", text))
     Pills.info(Tr.t("Copied"), context)
+}
+
+/**
+ * Letting devices in, wherever the app is: a device knocking at one of this phone's doors
+ * (a link it made, or the account's) waits for the person here, with the code both screens
+ * show; and while this phone knocks itself, the code to check on the device letting it in.
+ */
+@Composable
+fun ConnectKnocks() {
+    // The keystore couldn't seal the key that links the devices: kept in the clear only if the person says so.
+    val askUnsealed by Connect.askUnsealed.collectAsState()
+    if (askUnsealed) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Save your devices' key unencrypted?") },
+            text = { Text("This device can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time.") },
+            confirmButton = { TextButton({ Connect.keepUnsealed(true) }) { Text("Save it") } },
+            dismissButton = { TextButton({ Connect.keepUnsealed(false) }) { Text("Only until it closes") } },
+        )
+        return
+    }
+    val requests by Connect.knockRequests.collectAsState()
+    val offers by Connect.offers.collectAsState()
+    val request = requests.firstOrNull()
+    if (request != null) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(Tr.f("{0} wants to join your devices", request.name.ifBlank { Tr.t("A new device") })) },
+            text = {
+                Column {
+                    Text("Let it in only if it shows this code. If you didn't ask a device to join, don't.")
+                    Spacer(Modifier.height(16.dp))
+                    KnockCode(request.code)
+                }
+            },
+            confirmButton = { TextButton({ request.decide(true) }) { Text("Let in") } },
+            dismissButton = { TextButton({ request.decide(false) }) { Text("Don't let in") } },
+        )
+        return
+    }
+    var hidden by remember { mutableStateOf(emptySet<String>()) }
+    val shown = offers.filter { it.code !in hidden }
+    if (shown.isEmpty()) return
+    AlertDialog(
+        onDismissRequest = { hidden = hidden + shown.map { it.code } },
+        title = { Text("Your devices") },
+        text = {
+            Column {
+                shown.forEach { offer ->
+                    Text(Tr.f("To let this device in, check that {0} shows the same code:", offer.by.ifBlank { Tr.t("your other device") }))
+                    Spacer(Modifier.height(12.dp))
+                    KnockCode(offer.code)
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        },
+        confirmButton = { TextButton({ hidden = hidden + shown.map { it.code } }) { Text("OK") } },
+    )
+}
+
+@Composable
+private fun KnockCode(code: String) {
+    Text(
+        code.chunked(3).joinToString(" "),
+        style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.fillMaxWidth(),
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    )
 }

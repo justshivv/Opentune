@@ -1,5 +1,5 @@
 import type { DiscordState } from '@opentune/shared/bridge';
-import { fromBase64Url, SHARE_TTL_MS, shareKey, shareOpen, shareSeal, toBase64Url } from '@opentune/shared/share';
+import { fromBase64Url, SHARE_TTL_MS, shareKey, shareOpen, shareSeal, shareSecret, toBase64Url } from '@opentune/shared/share';
 import { AVAILABLE, DISCORD_ORIGINS, discordState, keepToken } from './discord';
 
 /**
@@ -17,6 +17,8 @@ const dec = new TextDecoder();
 
 interface Held {
   privateKey: JsonWebKey;
+  /** The secret the code carries beside the key (see shareKey); absent in one made before it. */
+  secret?: string;
   publicKey: string;
   expires: number;
 }
@@ -26,13 +28,14 @@ const refused = (message: string) => Object.assign(new Error(message), { code: '
 const access = () => browser.permissions.contains({ origins: DISCORD_ORIGINS }).catch(() => false);
 
 /** A fresh code's key; making one forgets any earlier code. */
-export async function phoneOffer(): Promise<{ publicKey: string; expires: number; access: boolean }> {
+export async function phoneOffer(): Promise<{ publicKey: string; expires: number; access: boolean; secret: string }> {
   if (!AVAILABLE) throw refused('This build of the extension leaves Discord out.');
   const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const publicKey = toBase64Url(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
-  const held: Held = { privateKey: await crypto.subtle.exportKey('jwk', pair.privateKey), publicKey, expires: Date.now() + SHARE_TTL_MS };
+  const secret = shareSecret();
+  const held: Held = { privateKey: await crypto.subtle.exportKey('jwk', pair.privateKey), publicKey, secret, expires: Date.now() + SHARE_TTL_MS };
   await browser.storage.session.set({ [OFFER_KEY]: held });
-  return { publicKey, expires: held.expires, access: await access() };
+  return { publicKey, expires: held.expires, access: await access(), secret };
 }
 
 /**
@@ -49,8 +52,14 @@ export async function phoneAccept(phoneKey: string, sealed: string): Promise<{ s
   let plain: Uint8Array;
   try {
     const phone = fromBase64Url(phoneKey);
-    key = await shareKey(privateKey, phone, extension, phone);
-    plain = await shareOpen(key, fromBase64Url(sealed), 'extras');
+    const packet = fromBase64Url(sealed);
+    // The key with the code's secret first; without it only for a phone that predates it.
+    const opened = await openWith(held.secret ? [fromBase64Url(held.secret), undefined] : [undefined], async (secret) => {
+      const k = await shareKey(privateKey, phone, extension, phone, secret);
+      return { key: k, plain: await shareOpen(k, packet, 'extras') };
+    });
+    key = opened.key;
+    plain = opened.plain;
   } catch {
     throw refused('That wasn’t sealed for this code.');
   }
@@ -77,6 +86,19 @@ export async function phoneAccept(phoneKey: string, sealed: string): Promise<{ s
   }
   const answer = toBase64Url(await shareSeal(key, enc.encode(took.join(',')), 'ack'));
   return { state, answer, took };
+}
+
+/** The first of [secrets] [open] succeeds with; throws if none does. */
+async function openWith<T>(secrets: (Uint8Array | undefined)[], open: (secret: Uint8Array | undefined) => Promise<T>): Promise<T> {
+  let last: unknown = new Error('Nothing to open');
+  for (const secret of secrets) {
+    try {
+      return await open(secret);
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last;
 }
 
 /** The connect page in its "allow discord.com" form: the browser asks only after a click there. */

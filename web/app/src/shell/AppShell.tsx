@@ -32,6 +32,7 @@ import { MobileDock } from './MobileDock';
 import { RoomNotice } from './RoomNotice';
 import { AccountSyncAsk } from './AccountSyncAsk';
 import { SettingsOfferAsk } from './SettingsOfferAsk';
+import { ConnectKnocks } from './ConnectKnocks';
 import { initConnect } from '@/connect/connect';
 import { ShortcutsHelp } from './ShortcutsHelp';
 import { Sidebar } from './Sidebar';
@@ -278,6 +279,7 @@ export function AppShell() {
         <>
           <AccountSyncAsk />
           <SettingsOfferAsk />
+          <ConnectKnocks />
         </>
       )}
       {isDesktop && <PhoneSignInDialog />}
