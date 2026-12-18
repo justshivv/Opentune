@@ -87,6 +87,8 @@ import com.opentune.data.lastfm.LastFm
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.listenbrainz.ListenBrainz
 import com.opentune.data.local.LocalMusic
+import com.opentune.data.podcasts.PodcastBackup
+import com.opentune.data.podcasts.Podcasts
 import com.opentune.data.releases.NewReleases
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.AudioQuality
@@ -690,10 +692,11 @@ private fun settingsSections(
                         put("settings", AppSettings.exportJson())
                         put("history", History.exportJson())
                         put("library", LibraryStore.exportJson())
+                        put("podcasts", Podcasts.exportJson())
                     }
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(doc.toString().toByteArray()) }
+                    checkNotNull(context.contentResolver.openOutputStream(uri)).use { it.write(doc.toString().toByteArray()) }
                 }
-                "Exported settings, history, likes and playlists."
+                "Exported settings, history, likes, playlists and podcasts."
             }.getOrElse { com.opentune.i18n.Tr.f("Export failed: {0}", it.message) }
         }
     }
@@ -701,13 +704,18 @@ private fun settingsSections(
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             message = runCatching {
-                val doc = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { AppSettings.json.parseToJsonElement(it.readBytes().decodeToString()) }
-                } as? JsonObject ?: error("not a NepTune export")
+                val (doc, podcasts) = withContext(Dispatchers.IO) {
+                    val data = context.contentResolver.openInputStream(uri)?.use {
+                        AppSettings.json.parseToJsonElement(it.readBytes().decodeToString())
+                    } as? JsonObject ?: error("not a NepTune export")
+                    data to data["podcasts"]?.let(PodcastBackup::decode)
+                }
                 doc["settings"]?.let(AppSettings::importJson)
                 doc["history"]?.let(History::importJson)
                 doc["library"]?.let(LibraryStore::importJson)
-                "Imported settings, history, likes and playlists."
+                if (podcasts != null) Podcasts.restore(podcasts)
+                if (podcasts != null) "Imported data and merged podcast subscriptions and progress."
+                else "Imported settings, history, likes and playlists."
             }.getOrElse { com.opentune.i18n.Tr.f("Import failed: {0}", it.message) }
         }
     }
@@ -2338,11 +2346,11 @@ private fun settingsSections(
                 Entry("Wrapped", "wrapped story year review stats recap top artists") {
                     NavRow("Wrapped", onOpenWrapped, summary = "Your listening as an animated story", icon = ImageVector.vectorResource(AppIcons.AutoAwesome))
                 },
-                Entry("Export data", "backup json") {
-                    NavRow("Export data", { exporter.launchSafely(context, "opentune-backup.json") }, summary = "Settings, history, likes and playlists, as one JSON file", icon = ImageVector.vectorResource(AppIcons.Upload))
+                Entry("Export data", "backup json podcasts rss") {
+                    NavRow("Export data", { exporter.launchSafely(context, "opentune-backup.json") }, summary = "Settings, history, likes, playlists and podcasts. Keep the file private. It includes RSS feed links.", icon = ImageVector.vectorResource(AppIcons.Upload))
                 },
-                Entry("Import data", "restore json") {
-                    NavRow("Import data", { importer.launchSafely(context, arrayOf("application/json")) }, summary = "Replaces the settings, history, likes and playlists on this device", icon = ImageVector.vectorResource(AppIcons.Download))
+                Entry("Import data", "restore json podcasts rss") {
+                    NavRow("Import data", { importer.launchSafely(context, arrayOf("application/json")) }, summary = "Replaces settings, history, likes and playlists. Merges podcasts and keeps newer progress.", icon = ImageVector.vectorResource(AppIcons.Download))
                 },
                 Entry("Clear listening history", "delete history") {
                     NavRow("Clear listening history", { History.clear(); com.opentune.data.history.ListenedCollections.clear(); message = "Listening history cleared." }, summary = "Removes Recents and Replay data", icon = ImageVector.vectorResource(AppIcons.DeleteSweep))

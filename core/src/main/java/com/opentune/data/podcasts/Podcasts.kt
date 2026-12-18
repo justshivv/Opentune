@@ -14,21 +14,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 
 /**
  * Podcasts from YouTube Music: what's popular, shows to start with, search
  * by show or episode, show pages, and topics. Shows you subscribe to and
- * where you stopped in each episode are kept on the phone, so both work
- * without an account.
+ * where you stopped in each episode are kept locally. Connect can share
+ * them with other devices when the listener opts in.
  */
 object Podcasts {
     private const val TAG = "Podcasts"
     private const val SEARCH_SHOWS = "EgWKAQJQAWoKEAkQChAFEAMQBA=="
     private const val SEARCH_EPISODES = "EgWKAQJIAWoKEAkQChAFEAMQBA=="
-    private const val MAX_PROGRESS = 300
+    internal const val MAX_PROGRESS = 300
     /** Resume only past the first half minute, and not in the last. */
     private const val RESUME_MIN_MS = 30_000L
 
@@ -39,17 +42,18 @@ object Podcasts {
     )
 
     @Serializable
-    data class Progress(val episode: PodcastEpisode, val positionMs: Long, val durationMs: Long, val updatedAt: Long, val finished: Boolean = false) {
+    data class Progress(
+        val episode: PodcastEpisode,
+        val positionMs: Long,
+        val durationMs: Long,
+        val updatedAt: Long,
+        val finished: Boolean = false,
+        val markedUnplayed: Boolean = false,
+    ) {
+        // Starting a queue registers every episode, even ones never played.
+        internal val hasProgress get() = markedUnplayed || finished || positionMs > 0 || durationMs > 0
         val fraction get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     }
-
-    @Serializable
-    private class Saved(
-        val shows: List<PodcastShow> = emptyList(),
-        val progress: List<Progress> = emptyList(),
-        /** How often each topic chip was picked. */
-        val topics: Map<String, Int> = emptyMap(),
-    )
 
     data class Home(
         val popular: List<PodcastEpisode>,
@@ -70,14 +74,50 @@ object Podcasts {
     private val _progress = MutableStateFlow<Map<String, Progress>>(emptyMap())
     val progress: StateFlow<Map<String, Progress>> = _progress.asStateFlow()
 
+    @Synchronized
     fun init(context: Context) {
         val f = File(context.filesDir, "podcasts.json")
         file = f
-        runCatching { json.decodeFromString(Saved.serializer(), f.readText()) }.getOrNull()?.let { s ->
-            _subscriptions.value = s.shows
-            _topicUse.value = s.topics
-            _progress.value = s.progress.associateBy { it.episode.videoId }
+        if (f.isFile) runCatching { json.decodeFromString(PodcastBackup.serializer(), f.readText()) }
+            .onSuccess { applyBackup(it) }
+    }
+
+    @Synchronized
+    internal fun snapshot() = PodcastBackup(
+        _subscriptions.value, _progress.value.values.toList(), _topicUse.value, followedAt, removedAt,
+    )
+
+    private var followedAt: Map<String, Long> = emptyMap()
+    private var removedAt: Map<String, Long> = emptyMap()
+    private val revision = MutableStateFlow(0L)
+    internal val changes = revision.asStateFlow()
+
+    fun exportJson(): JsonElement = json.encodeToJsonElement(PodcastBackup.serializer(), snapshot().copy(removedAt = emptyMap()))
+
+    /** Wait for the file to be replaced before reporting a successful import. */
+    suspend fun restore(backup: PodcastBackup) = withContext(Dispatchers.IO) {
+        synchronized(this@Podcasts) {
+            applyBackup(snapshot().mergedWith(backup))
         }
+        write(checkNotNull(file))
+        synchronized(this@Podcasts) { revision.value++ }
+    }
+
+    @Synchronized
+    internal fun mergeShared(data: PodcastBackup) {
+        val before = snapshot()
+        val after = before.mergedWith(data)
+        if (before == after) return
+        applyBackup(after)
+        save(notifySync = false)
+    }
+
+    private fun applyBackup(saved: PodcastBackup) {
+        followedAt = saved.followedAt
+        removedAt = saved.removedAt
+        _subscriptions.value = saved.shows
+        _topicUse.value = saved.topics
+        _progress.value = saved.progress.associateBy { it.episode.videoId }
     }
 
     // ---- Topics -------------------------------------------------------------
@@ -86,10 +126,11 @@ object Podcasts {
     /** How often each topic was picked, to put the reader's first. */
     val topicUse: StateFlow<Map<String, Int>> = _topicUse.asStateFlow()
 
+    @Synchronized
     fun pickedTopic(topic: String) {
         if (topic !in TOPICS) return
         _topicUse.value = _topicUse.value + (topic to (_topicUse.value[topic] ?: 0) + 1)
-        save()
+        save(notifySync = false)
     }
 
     /** The topics, the listener's first: those picked most and those their listening falls under (see [PodcastInterests]). */
@@ -100,19 +141,20 @@ object Podcasts {
 
     fun isSubscribed(browseId: String) = _subscriptions.value.any { it.browseId == browseId }
 
+    @Synchronized
     fun setSubscribed(show: PodcastShow, on: Boolean) {
-        _subscriptions.value = if (on) listOf(show.copy(description = null)) + _subscriptions.value.filterNot { it.browseId == show.browseId }
-        else _subscriptions.value.filterNot { it.browseId == show.browseId }
+        applyBackup(snapshot().subscription(show, on, System.currentTimeMillis()))
         save()
     }
 
     // ---- Listening position ------------------------------------------------
 
     /** Remembers [episode] as being played from the podcasts pages, so its position is kept. */
+    @Synchronized
     fun starting(episode: PodcastEpisode) {
         if (_progress.value.containsKey(episode.videoId)) return
         _progress.value = _progress.value + (episode.videoId to Progress(episode.copy(description = null), 0, 0, System.currentTimeMillis()))
-        save()
+        save(notifySync = false)
     }
 
     fun isEpisode(videoId: String) = _progress.value.containsKey(videoId)
@@ -125,17 +167,34 @@ object Podcasts {
         return p.positionMs
     }
 
+    @Synchronized
     fun savePosition(videoId: String, positionMs: Long, durationMs: Long) {
         val p = _progress.value[videoId] ?: return
         val finished = durationMs > 0 && positionMs >= durationMs - RESUME_MIN_MS
-        _progress.value = (_progress.value + (videoId to p.copy(positionMs = positionMs, durationMs = durationMs.coerceAtLeast(p.durationMs), updatedAt = System.currentTimeMillis(), finished = finished)))
-            .entries.sortedByDescending { it.value.updatedAt }.take(MAX_PROGRESS).associate { it.toPair() }
-        save()
+        val updated = p.copy(
+            positionMs = positionMs.coerceAtLeast(0),
+            durationMs = durationMs.coerceAtLeast(p.durationMs),
+            updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1),
+            finished = finished,
+            markedUnplayed = false,
+        )
+        updateProgress(updated)
     }
 
+    @Synchronized
     fun markPlayed(videoId: String, played: Boolean) {
         val p = _progress.value[videoId] ?: return
-        _progress.value = _progress.value + (videoId to p.copy(finished = played, positionMs = if (played) p.positionMs else 0, updatedAt = System.currentTimeMillis()))
+        updateProgress(p.copy(
+            finished = played,
+            markedUnplayed = !played,
+            positionMs = if (played) p.positionMs else 0,
+            updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1),
+        ))
+    }
+
+    private fun updateProgress(row: Progress) {
+        val rows = _progress.value + (row.episode.videoId to row)
+        _progress.value = PodcastBackup.retainedProgress(rows.values).associateBy { it.episode.videoId }
         save()
     }
 
@@ -299,15 +358,21 @@ object Podcasts {
         }.awaitAll().flatten()
     }
 
-    private fun save() {
+    // Serialize writes and read the latest state inside the lock. A delayed save must
+    // never overwrite a restore or share its temporary file with another writer.
+    private val writes = Mutex()
+
+    private fun save(notifySync: Boolean = true) {
+        if (notifySync) revision.value++
         val f = file ?: return
-        val saved = Saved(_subscriptions.value, _progress.value.values.toList(), _topicUse.value)
         scope.launch {
-            runCatching {
-                val tmp = File(f.parentFile, "${f.name}.tmp")
-                tmp.writeText(json.encodeToString(Saved.serializer(), saved))
-                tmp.renameTo(f)
-            }
+            runCatching { write(f) }.onFailure { Log.w(TAG, "Could not save podcasts") }
         }
+    }
+
+    private suspend fun write(f: File) = writes.withLock {
+        val tmp = File(f.parentFile, "${f.name}.tmp")
+        tmp.writeText(json.encodeToString(PodcastBackup.serializer(), snapshot()))
+        check(tmp.renameTo(f)) { "Could not save podcasts" }
     }
 }
