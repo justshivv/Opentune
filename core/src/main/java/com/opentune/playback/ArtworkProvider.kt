@@ -3,6 +3,7 @@ package com.opentune.playback
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import com.opentune.data.DebugLog as Log
@@ -44,10 +45,18 @@ class ArtworkProvider : ContentProvider() {
     private fun cached(url: String): File? {
         val context = context ?: return null
         val dir = File(context.cacheDir, "car-art").apply { mkdirs() }
-        val file = File(dir, sha1(url))
+        // Older entries trusted the response type alone. Validate them once before reuse.
+        val key = sha1(url)
+        val file = File(dir, "v2-$key")
         // Already fetched (so it passed the checks below): served even after a restart, when
         // the car still shows a feed's cover that [CarArtwork] hasn't handed out again yet.
         if (file.length() > 0) return file
+        val old = File(dir, key)
+        if (old.isFile) {
+            // Another request may have migrated the same cover while this one opened it.
+            runCatching { if (decodable(old)) old.renameTo(file) else old.delete() }
+            if (file.length() > 0) return file
+        }
         val parsed = url.toHttpUrlOrNull() ?: return null
         // https only, except your own server, which may be on a home network.
         if (parsed.scheme != "https" && parsed.host != Subsonic.host()) return null
@@ -55,36 +64,13 @@ class ArtworkProvider : ContentProvider() {
         // YouTube's and Apple's image hosts, your own music server's covers, and any
         // cover the car library itself handed out (a podcast feed's art can be anywhere).
         if (ALLOWED_HOSTS.none { host == it || host.endsWith(".$it") } && host != Subsonic.host() && !CarArtwork.wasIssued(url)) return null
-        // A file of its own per fetch: the car can ask for one cover twice at once.
-        val tmp = runCatching { File.createTempFile(file.name, ".tmp", dir) }.getOrNull() ?: return null
-        return try {
-            runCatching {
-                client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                    val body = response.body
-                    if (!response.isSuccessful || body == null) return null
-                    // Only pictures, and none bigger than a cover ever is.
-                    if (body.contentLength() > MAX_BYTES || !looksLikeImage(body)) return null
-                    val whole = tmp.outputStream().use { copyCapped(body.byteStream(), it, MAX_BYTES) }
-                    if (!whole) return null
-                    tmp.renameTo(file)
-                }
-                file.takeIf { it.length() > 0 }
-            }.onFailure { Log.w(TAG, "artwork fetch failed", it) }.getOrNull()
-        } finally {
-            tmp.delete()
-        }
-    }
-
-    /**
-     * A response typed as an image; or, with no type or a generic one (feed covers on S3 and the like
-     * are often `application/octet-stream`), one whose first bytes are a JPEG, PNG, GIF or WebP.
-     */
-    private fun looksLikeImage(body: okhttp3.ResponseBody): Boolean {
-        val type = body.contentType()
-        if (type?.type == "image") return true
-        if (type != null && "${type.type}/${type.subtype}" !in GENERIC_TYPES) return false
-        val peek = body.source().peek()
-        return isImageHeader(if (peek.request(12)) peek.readByteArray(12) else peek.readByteArray())
+        return runCatching {
+            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                val body = response.body
+                if (!response.isSuccessful) return null
+                cacheImage(body, file)
+            }
+        }.onFailure { Log.w(TAG, "artwork fetch failed", it) }.getOrNull()
     }
 
     private fun sha1(text: String): String =
@@ -105,6 +91,44 @@ class ArtworkProvider : ContentProvider() {
          * cover asked for over https is never fetched in the clear (or from the home network).
          */
         private val client by lazy { Http.client.newBuilder().followSslRedirects(false).build() }
+
+        /** Only publish a complete, decodable cover. Concurrent requests get separate files. */
+        fun cacheImage(body: okhttp3.ResponseBody, file: File): File? {
+            val type = body.contentType()
+            if (type != null && type.type != "image" && "${type.type}/${type.subtype}" !in GENERIC_TYPES) return null
+            if (body.contentLength() > MAX_BYTES) return null
+            val tmp = File.createTempFile(file.name, ".tmp", file.parentFile)
+            return try {
+                val whole = tmp.outputStream().use { copyCapped(body.byteStream(), it, MAX_BYTES) }
+                if (whole && decodable(tmp) && tmp.renameTo(file)) file else null
+            } finally {
+                tmp.delete()
+            }
+        }
+
+        private const val MAX_PIXELS = 16_777_216L
+
+        fun fitsCover(width: Int, height: Int): Boolean =
+            width > 0 && height > 0 && width.toLong() * height <= MAX_PIXELS
+
+        private fun decodable(file: File): Boolean {
+            if (file.length() !in 1L..MAX_BYTES) return false
+            val head = ByteArray(12)
+            if (file.inputStream().use { it.read(head) } != head.size) return false
+            if (!isImageHeader(head)) return false
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, options)
+            val width = options.outWidth
+            val height = options.outHeight
+            if (!fitsCover(width, height)) return false
+            // A sampled decode checks the payload without allocating a full-size cover.
+            options.inJustDecodeBounds = false
+            options.inSampleSize = 1
+            while (maxOf(width, height) / options.inSampleSize > 512) options.inSampleSize *= 2
+            val bitmap = BitmapFactory.decodeFile(file.path, options) ?: return false
+            bitmap.recycle()
+            return true
+        }
 
         /** Copies [input] to [output], giving up (false) once it passes [max] bytes. */
         fun copyCapped(input: java.io.InputStream, output: java.io.OutputStream, max: Long): Boolean {

@@ -1,5 +1,5 @@
 import type { Bridge, BridgeMethod, ParamsOf, ResultOf } from '@opentune/shared/bridge';
-import { fromBase64Url, SHARE_KIND, shareKey, shareOpen, shareSeal, shareTag, toBase64Url } from '@opentune/shared/share';
+import { fromBase64Url, SHARE_KIND, shareKey, shareLink, shareOpen, shareSeal, shareTag, toBase64Url } from '@opentune/shared/share';
 import { describe, expect, it, vi } from 'vitest';
 import type { NostrEvent } from '@/together/nostr';
 import type { TransportFactory } from '@/together/session';
@@ -37,7 +37,30 @@ describe('share crypto', () => {
     tampered[20]! ^= 1;
     await expect(shareOpen(key, tampered, 'extras')).rejects.toThrow();
   });
+
+  it('mixes in the code\'s secret, as Node and the phone do it (v2)', async () => {
+    const privateKey = await crypto.subtle.importKey('jwk', VECTOR.extensionPrivate, ecdh, false, ['deriveBits']);
+    const ext = fromBase64Url(VECTOR.extensionPublic);
+    const phone = fromBase64Url(VECTOR.phonePublic);
+    const key = await shareKey(privateKey, phone, ext, phone, fromBase64Url(MIXED.secret));
+    expect(dec.decode(await shareOpen(key, fromBase64Url(MIXED.packet), 'extras'))).toBe(VECTOR.plain);
+    // Without the secret, the same packet doesn't open: someone who broke ECDH still lacks it.
+    const plain = await shareKey(privateKey, phone, ext, phone);
+    await expect(shareOpen(plain, fromBase64Url(MIXED.packet), 'extras')).rejects.toThrow();
+  });
+
+  it('puts the secret where an older phone doesn\'t look', () => {
+    const link = shareLink('PUB', 9, ['discord'], MIXED.secret);
+    expect(link.startsWith(`opentune://pair/web?k=${MIXED.secret}#`)).toBe(true);
+    expect(shareLink('PUB', 9, ['discord']).startsWith('opentune://pair/web#')).toBe(true);
+  });
 });
+
+// Made with Node's own ECDH and HKDF (input: ECDH's x then the secret, info "OpenTune share v2"); core's WebShareTest checks it too.
+const MIXED = {
+  secret: 'WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo',
+  packet: 'AAECAwQFBgcICQoLj75g6CrPf56P1rGomH5wbNQl8BFrKcrxAHAd3dFkftem3Kd9o6nl9kGp8liBb5up4Z6CZBQGd-u8GIgThpFR5VG7OAHWtwm_bt-xhg',
+};
 
 /** The extension's half, as lib/discordPhone.ts does it, behind a bridge. */
 async function fakeExtension(onAccept: () => void = () => undefined) {

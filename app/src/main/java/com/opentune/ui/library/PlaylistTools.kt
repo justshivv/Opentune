@@ -118,7 +118,7 @@ fun DownloadAllButton(songs: List<Song>, modifier: Modifier = Modifier, list: Do
     val scheme = MaterialTheme.colorScheme
     val downloadRemaining = {
         started = true
-        wanted.forEach { Downloads.enqueue(context, it) }
+        Downloads.enqueueAll(context, wanted)
         list?.let { com.opentune.data.download.DownloadedLists.save(it.id, it.title, it.subtitle, it.thumbnailUrl, songs.map { s -> s.videoId }) }
     }
     if (options) FloatingCard(onDismiss = { options = false }, title = "Playlist downloads", icon = ImageVector.vectorResource(AppIcons.Download)) {

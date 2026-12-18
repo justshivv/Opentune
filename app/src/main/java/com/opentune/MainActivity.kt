@@ -210,6 +210,7 @@ class MainActivity : ComponentActivity(), PipHost {
                         }
                         com.opentune.ui.account.ConfirmPairing()
                         com.opentune.ui.account.ConfirmWatch()
+                        com.opentune.ui.connect.ConnectKnocks()
                     }
                     }
                     if (inPip) {

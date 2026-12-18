@@ -352,7 +352,7 @@ fun AppRoot(vm: PlayerViewModel) {
             playNext = { id -> withSongs(id) { songs -> songs.asReversed().forEach(vm::playNext); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs play next", songs.size)) } },
             addToQueue = { id -> withSongs(id) { songs -> songs.forEach(vm::addToQueue); com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} songs added to the queue", songs.size)) } },
             downloadAll = { id -> withCollection(id) { c ->
-                c.songs.forEach { com.opentune.data.download.Downloads.enqueue(appContext.applicationContext, it) }
+                com.opentune.data.download.Downloads.enqueueAll(appContext.applicationContext, c.songs)
                 // Kept as a list, so Downloads shows it under Playlists with its name and cover.
                 com.opentune.ui.library.DownloadedListInfo(c.browseId, c.title, c.subtitle, c.thumbnailUrl?.takeIf { it.isNotBlank() }).keepWhole(c.songs)
                 com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Downloading {0} songs", c.songs.size))

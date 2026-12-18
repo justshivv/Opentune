@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
         val hook: (RemoteMessage) -> Unit = { message -> remote.deliver(message) }
         remoteHook = hook
         Connect.remoteInput = hook
-        setContent { TvTheme { TvRoot(viewModel(), voice, remote) } }
+        setContent { TvTheme { TvRoot(viewModel(), voice, remote); TvUnsealedQuestion() } }
     }
 
     /** Leaving NepTune for the TV's home or another app pauses the music, when asked to (#137). */

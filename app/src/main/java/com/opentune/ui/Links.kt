@@ -148,6 +148,8 @@ object Links {
         }
         if (text != null && com.opentune.data.remote.ScannedCode.of(text) == com.opentune.data.remote.ScannedCode.REMOTE) return LinkTarget.TvRemote(text.trim())
         com.opentune.data.connect.ConnectGroup.parse(text)?.let { return LinkTarget.Connect(it.encoded) }
+        // An invite link rides as itself: the screen knocks with it.
+        com.opentune.data.connect.ConnectInvite.parse(text)?.let { return LinkTarget.Connect(it.appLink) }
         com.opentune.data.together.RoomCode.find(text)?.let { return LinkTarget.Together(it.raw) }
         if (text != null && com.opentune.data.spotify.Spotify.looksLikeSpotify(text)) return LinkTarget.SpotifyImport(text)
         parse(text)?.let { return it }

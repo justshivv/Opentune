@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -170,6 +171,7 @@ fun WatchApp(player: WatchPlayer) {
                 composable(Route.SLEEP) { SleepTimerScreen(onDone = { nav.popBackStack() }) }
                 composable(Route.DOWNLOADED) { com.opentune.wear.ui.Downloaded(::play) }
             }
+            UnsealedQuestion()
         }
     }
 }
@@ -530,5 +532,30 @@ object SongTime {
     fun text(ms: Long): String {
         val s = (ms.coerceAtLeast(0) / 1000)
         return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    }
+}
+
+/**
+ * Asked once where the keystore can't seal the key that links the devices ([com.opentune.data.connect.Connect.askUnsealed]):
+ * kept unencrypted, or only until NepTune closes. Over whatever screen is open.
+ */
+@Composable
+internal fun UnsealedQuestion() {
+    val asking by com.opentune.data.connect.Connect.askUnsealed.collectAsState()
+    if (!asking) return
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(Modifier.verticalScroll(scroll)).padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(com.opentune.i18n.Tr.t("Save your devices' key unencrypted?"), style = MaterialTheme.typography.titleSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(
+            com.opentune.i18n.Tr.t("This device can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time."),
+            style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp),
+        )
+        Button(onClick = { com.opentune.data.connect.Connect.keepUnsealed(true) }, modifier = Modifier.fillMaxWidth()) { Text(com.opentune.i18n.Tr.t("Save it")) }
+        Button(onClick = { com.opentune.data.connect.Connect.keepUnsealed(false) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp), colors = ButtonDefaults.filledTonalButtonColors()) {
+            Text(com.opentune.i18n.Tr.t("Only until it closes"))
+        }
     }
 }

@@ -32,6 +32,12 @@ import kotlinx.coroutines.sync.withPermit
 object PlaylistImport {
     private const val TAG = "PlaylistImport"
     private const val PARALLEL = 4
+    /**
+     * How long to wait before asking again when a song's search fails (a refused or timed-out
+     * request, not "no match"). Without it, a song whose search failed counted as not found, so
+     * which songs were missing changed from one import of the same list to the next (#261).
+     */
+    private val RETRY_WAITS = listOf(1_500L, 4_000L)
 
     data class Progress(
         val name: String,
@@ -77,7 +83,7 @@ object PlaylistImport {
                     val found = list.map { t ->
                         async {
                             val song = gate.withPermit {
-                                runCatching { match(t) }.onFailure { e ->
+                                runCatching { retrying { match(t) } }.onFailure { e ->
                                     if (e is CancellationException) throw e
                                     if (searchError == null) searchError = e.message
                                 }.getOrNull()
@@ -131,6 +137,24 @@ object PlaylistImport {
 
     fun dismiss() {
         if (!running) _progress.value = null
+    }
+
+    /**
+     * [block], asked again after each of [waits] while it fails; the last failure is thrown.
+     * Only a failed ask is repeated: an answer with no match is an answer.
+     */
+    internal suspend fun <T> retrying(waits: List<Long> = RETRY_WAITS, block: suspend () -> T): T {
+        for (wait in waits) {
+            try {
+                return block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.d(TAG, "search failed, asking again in ${wait} ms: ${e.javaClass.simpleName}")
+                kotlinx.coroutines.delay(wait)
+            }
+        }
+        return block()
     }
 
     /** The YouTube Music song for [track], or null when nothing is close enough. */

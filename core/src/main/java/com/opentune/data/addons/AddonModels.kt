@@ -17,7 +17,9 @@ class AddonStreamException(val reason: AddonStreamError) : IllegalArgumentExcept
 /** HTTP add-on wire protocol; no downloaded code is evaluated. */
 data class AddonManifest(val id: String, val name: String, val version: String,
     val downloads: Boolean = true, val outputRequired: Boolean = false,
-    val defaults: Map<String, String> = emptyMap(), val qualities: List<String> = emptyList()) {
+    val defaults: Map<String, String> = emptyMap(), val qualities: List<String> = emptyList(),
+    /** The add-on asked to be told which app is calling ("identifyClient"); no other add-on is told. */
+    val identifyClient: Boolean = false) {
     fun parameters(tier: String): Map<String, String> = defaults + ("quality" to matchTier(tier, qualities))
 }
 data class AddonTrack(val id: String, val title: String, val artist: String, val album: String?,
@@ -82,7 +84,8 @@ object AddonProtocol {
             } }
         } }
         return AddonManifest(id, root.text("name").ifBlank { id }.take(120), root.text("version").take(40),
-            flag(root.opt("allowDownloads")) ?: true, flag(root.opt("checkValidLossless")) ?: false, defaults, qualities)
+            flag(root.opt("allowDownloads")) ?: true, flag(root.opt("checkValidLossless")) ?: false, defaults, qualities,
+            flag(root.opt("identifyClient")) ?: false)
     }
     fun search(text: String): List<AddonTrack> {
         val tracks = JSONObject(text).optJSONArray("tracks") ?: error("The add-on returned an invalid search response.")

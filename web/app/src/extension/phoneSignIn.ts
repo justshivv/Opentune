@@ -116,7 +116,7 @@ export function startPhoneSignIn(
       () => undefined,
     );
     pool.start();
-    show({ step: 'code', link: shareLink(offer.publicKey, offer.expires, ['discord']), expires: offer.expires });
+    show({ step: 'code', link: shareLink(offer.publicKey, offer.expires, ['discord'], offer.secret), expires: offer.expires });
     later(Math.max(0, offer.expires - Date.now()), () => {
       if (done) return;
       show({ step: 'expired' });

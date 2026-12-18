@@ -63,6 +63,15 @@ export interface Snapshot {
   quality?: string | null;
 }
 
+/** How many left groups a presence names (the newest). */
+export const MAX_LEFT = 8;
+/** How long after another device of the group is first heard the former groups may be told anything. */
+const HEAR_ALL_MS = 1500;
+/** What this version says of a presence's `doors`. */
+export const DOORS = 2;
+/** How long former groups wait for a device of this version before they're told anyway (only older ones answer). */
+const OLDER_ONLY_MS = 10_000;
+
 export interface Device {
   id: string;
   name: string;
@@ -73,6 +82,10 @@ export interface Device {
   receivedAt: number;
   /** When it took the music (see StateMsg.since), on this device's clock. */
   since: number;
+  /** What its presence said of `doors` (messages.ts); none before one was heard (a state can come first). */
+  doors?: number;
+  /** Its presence says it found the group's secret in the account in the clear. */
+  seen?: boolean;
 }
 
 /**
@@ -295,6 +308,29 @@ export class ConnectSession {
    * it (empty if it has none); answered later with [answer]. Unset, each is answered "unsupported".
    */
   onSettings: ((msg: SettingsMsg, name: string) => void) | null = null;
+  /** Whether this browser found the group's secret in the account in the clear: said in its presence (`seen`). */
+  secretSeen: () => boolean = () => false;
+  /** Groups known to be left because their secret got out (tags): said in presence, and never told where this one is. */
+  left: () => string[] = () => [];
+  /** Left groups another device of this one named (presence `left`): kept, for this browser to say and heed too. */
+  heardLeft: (tags: string[]) => void = () => {};
+  /**
+   * Whether the former groups' devices are to be told to come over as soon as this session may (pairing
+   * brings the old group's devices along). Not before another device of this group is heard: that one may
+   * know the old group was left because its secret got out, and then nothing goes there at all.
+   */
+  bring = false;
+  /**
+   * When another device of this group was first heard (0: not yet). Former groups are told anything only once
+   * a device of this version was heard here (it names the groups it knows were left, an older one says nothing
+   * of them), and HEAR_ALL_MS more for the rest of this version to say theirs. Where only older devices answer,
+   * after OLDER_ONLY_MS.
+   */
+  private clearedAt = 0;
+  /** Whether a device of this version (presence `doors`) was heard here: it says which groups were left. */
+  private informed = false;
+  /** Whether former groups may be told anything now (see clearedAt). */
+  private mayTell = false;
 
   constructor(
     readonly group: ConnectGroup,
@@ -689,7 +725,23 @@ export class ConnectSession {
         this.droppedInboxes.delete(msg.from);
         if (restarted) this.reported.delete(msg.from);
         const base: Device = known ?? { id: msg.from, name: msg.name, form: msg.form, lastSeen: now, state: null, receivedAt: 0, since: 0 };
-        this.setDevice({ ...base, name: msg.name, form: msg.form, lastSeen: now });
+        this.setDevice({ ...base, name: msg.name, form: msg.form, lastSeen: now, doors: typeof msg.doors === 'number' ? msg.doors : 0, seen: msg.seen === true });
+        const named = Array.isArray(msg.left) ? msg.left.filter((t): t is string => typeof t === 'string' && /^[0-9a-f]{32}$/.test(t) && t !== this.group.tag).slice(0, MAX_LEFT) : [];
+        if (named.length) this.heardLeft(named);
+        if (typeof msg.doors === 'number' && msg.doors >= DOORS) this.informed = true;
+        if (!this.clearedAt) {
+          this.clearedAt = now;
+          void (async () => {
+            for (let waited = 0; !this.informed && waited < OLDER_ONLY_MS; waited += 100) await new Promise((r) => setTimeout(r, 100));
+            await new Promise((r) => setTimeout(r, HEAR_ALL_MS));
+            if (this.stopped) return;
+            this.mayTell = true;
+            if (!this.bring) return;
+            this.bring = false;
+            const gone = this.left();
+            for (const old of this.former) if (!gone.includes(old.tag)) this.send({ type: 'leave', from: this.myId, seq: ++this.seq, at: this.clock(), next: this.group.encoded }, old);
+          })();
+        }
         // A device just arrived: tell it about this one straight away, and learn its clock.
         if (!known || restarted) {
           this.sayPresence();
@@ -994,7 +1046,7 @@ export class ConnectSession {
     this.lastPresenceSent = this.clock();
     const hears = this.pool?.hearing?.() ?? [];
     this.hearsSaid = [...hears].sort().join(' ');
-    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, lite: true, ...(hears.length ? { hears } : {}), inbox: this.inbox });
+    this.send({ type: 'presence', from: this.myId, seq: ++this.seq, at: this.clock(), name: this.myName, form: this.form, active: this.view.activeId === this.myId, lite: true, ...(hears.length ? { hears } : {}), inbox: this.inbox, doors: DOORS, ...(this.secretSeen() ? { seen: true } : {}), ...(this.left().length ? { left: this.left().slice(-MAX_LEFT) } : {}) });
   }
 
   /** [periodic]: only the place in the song, said again every few seconds; anything else is a change. */
@@ -1037,6 +1089,8 @@ export class ConnectSession {
   /** A device heard in a former group: told, at most once a minute, to come over to this one. */
   private forward(msg: ConnectMsg, old: ConnectGroup): void {
     if (this.stopped || msg.from === this.myId || msg.type === 'leave') return;
+    // Nothing before another device here was heard (it may know [old] was left), nor ever to one left.
+    if (!this.mayTell || this.left().includes(old.tag)) return;
     const key = `${old.tag}/${msg.from}`;
     const now = this.clock();
     if (now - (this.forwarded.get(key) ?? 0) < FORWARD_MS) return;

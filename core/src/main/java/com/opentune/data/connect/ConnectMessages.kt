@@ -66,6 +66,23 @@ sealed interface ConnectMsg {
          * everything under the group's tag, as before.
          */
         val inbox: String? = null,
+        /**
+         * Which way of letting devices in it knows: 2 for invites with a code to check (older ones
+         * say nothing). A group whose secret got into the account in the clear changes it once
+         * every device says 2, so none writes it there again.
+         */
+        val doors: Int = 0,
+        /**
+         * This device found the group's secret in the account in the clear, and means to change it
+         * ([ConnectSession] hears it from the others too, so one of them does, not every one).
+         */
+        val seen: Boolean = false,
+        /**
+         * Groups this device knows were left because their secret got out (their tags, newest last): a
+         * device that joins hears them before it tells its old group where it went, and tells nothing
+         * to one of them. Older versions say nothing, and ignore it.
+         */
+        val left: List<String>? = null,
     ) : ConnectMsg
 
     /** What the device playing is playing. [pos] is the position in ms at [at]; [queue] is what comes after [track]. */

@@ -339,10 +339,91 @@ describe('sessions', () => {
     // a moved from old to merged while c was off; c comes back still in old.
     const a = make('a', merged, [old]);
     const c = make('c', old);
-    await eventually('c is told', () => c.movedTo.length === 1 && c.movedTo[0] === merged.encoded);
+    // Nothing goes to the old group before another device of the new one is heard (it may know the old one
+    // was left because its secret got out).
+    await new Promise((r) => setTimeout(r, 400));
+    expect(c.movedTo).toEqual([]);
     const b = make('b', merged);
+    await eventually('c is told', () => c.movedTo.length === 1 && c.movedTo[0] === merged.encoded);
     await new Promise((r) => setTimeout(r, 200));
     expect(b.movedTo).toEqual([]);
+    a.session.stop(); b.session.stop(); c.session.stop();
+  });
+
+  it('never tells a group left because its secret got out where the others went', async () => {
+    const transport = bus();
+    const old = await ConnectGroup.generate();
+    const merged = await ConnectGroup.generate();
+    const make = (id: string, g: ConnectGroup, former: ConnectGroup[] = [], left: string[] = [], bring = false) => {
+      const { player } = fakePlayer();
+      const d = { movedTo: [] as string[], left: [...left], session: null as unknown as ConnectSession };
+      d.session = new ConnectSession(g, id, id, 'web', player, () => {}, () => {}, fast, transport, undefined, (secret) => d.movedTo.push(secret), former);
+      d.session.left = () => d.left;
+      d.session.heardLeft = (tags) => { for (const t of tags) if (!d.left.includes(t)) d.left.push(t); };
+      d.session.bring = bring;
+      d.session.start();
+      return d;
+    };
+    // b knows old was left; c is still in it; a is added again by a link, from old, and means to bring it along.
+    const b = make('b', merged, [], [old.tag]);
+    const c = make('c', old);
+    const a = make('a', merged, [old], [], true);
+    await eventually('a hears that old was left', () => a.left.includes(old.tag));
+    await new Promise((r) => setTimeout(r, 800));
+    expect(c.movedTo).toEqual([]);
+    a.session.stop(); b.session.stop(); c.session.stop();
+  });
+
+  it('an older device heard first doesn\'t let the old group be told before one that knows', async () => {
+    const old = await ConnectGroup.generate();
+    const fresh = await ConnectGroup.generate();
+    // The device that knows old was left answers 3 s late (a slow relay, a phone put away after letting d in).
+    const transport = bus(0, { group: fresh, rule: (m) => (m.type === 'presence' && m.from === 'a' ? [3_000] : [0]) });
+    const make = (id: string, g: ConnectGroup, former: ConnectGroup[] = [], left: string[] = [], bring = false, older = false) => {
+      const { player } = fakePlayer();
+      const d = { movedTo: [] as string[], left: [...left], session: null as unknown as ConnectSession };
+      d.session = new ConnectSession(g, id, id, 'web', player, () => {}, () => {}, fast, transport, undefined, (secret) => d.movedTo.push(secret), former);
+      d.session.left = () => d.left;
+      d.session.heardLeft = (tags) => { for (const t of tags) if (!d.left.includes(t)) d.left.push(t); };
+      d.session.bring = bring;
+      if (older) {
+        // A device from before: its presence says nothing of doors or left groups.
+        const s = d.session as unknown as { send: (m: Record<string, unknown>, g?: unknown) => void };
+        const send = s.send.bind(d.session);
+        s.send = (m, g) => { if (m.type === 'presence') { const { doors: _d, left: _l, ...rest } = m; send(rest, g); } else send(m, g); };
+      }
+      d.session.start();
+      return d;
+    };
+    const a = make('a', fresh, [], [old.tag]);
+    const o = make('o', fresh, [], [], false, true);
+    await new Promise((r) => setTimeout(r, 300));
+    const x = make('x', old);
+    const d = make('d', fresh, [old], [], true);
+    await new Promise((r) => setTimeout(r, 6_000));
+    expect(d.left).toContain(old.tag);
+    expect(x.movedTo).toEqual([]);
+    a.session.stop(); o.session.stop(); x.session.stop(); d.session.stop();
+  }, 10_000);
+
+  it('brings a paired device\'s old group along once it hears the new one', async () => {
+    const transport = bus();
+    const old = await ConnectGroup.generate();
+    const merged = await ConnectGroup.generate();
+    const make = (id: string, g: ConnectGroup, former: ConnectGroup[] = [], bring = false) => {
+      const { player } = fakePlayer();
+      const d = { movedTo: [] as string[], session: null as unknown as ConnectSession };
+      d.session = new ConnectSession(g, id, id, 'web', player, () => {}, () => {}, fast, transport, undefined, (secret) => d.movedTo.push(secret), former);
+      d.session.bring = bring;
+      d.session.start();
+      return d;
+    };
+    const c = make('c', old);
+    const a = make('a', merged, [old], true);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(c.movedTo).toEqual([]);
+    const b = make('b', merged);
+    await eventually('c follows', () => c.movedTo[0] === merged.encoded);
     a.session.stop(); b.session.stop(); c.session.stop();
   });
 
@@ -709,11 +790,16 @@ describe('handovers over real-world relays', () => {
 });
 
 describe('the group kept in the YouTube account', () => {
-  it('finds its playlist and reads the secret back', async () => {
-    const { description, pick, secretIn } = await import('./accountSync');
+  it('finds its playlist and reads the account invite back, never the secret', async () => {
+    const { description, pick, keptIn } = await import('./accountSync');
+    const { ConnectInvite } = await import('./invite');
     const g = await ConnectGroup.generate();
-    expect(secretIn(JSON.stringify({ header: { description: { runs: [{ text: description(g) }] } } }))).toBe(g.encoded);
-    expect(secretIn('{"header":{"description":"just a playlist"}}')).toBeNull();
+    const text = await description(g);
+    expect(text).not.toContain(g.encoded);
+    expect(keptIn(JSON.stringify({ header: { description: { runs: [{ text }] } } }))).toEqual({ invite: (await ConnectInvite.forAccount(g)).bare, epoch: 0, left: [], group: g.tag });
+    // A secret kept from before invites is still read.
+    expect(keptIn(`opentune-connect:v1:${g.encoded}`)).toEqual({ secret: g.encoded });
+    expect(keptIn('{"header":{"description":"just a playlist"}}')).toBeNull();
     const item = (title: string, id: string) => ({ musicTwoRowItemRenderer: { title: { runs: [{ text: title, navigationEndpoint: { browseEndpoint: { browseId: id } } }] } } });
     expect(pick({ contents: [item('OpenTune Connect fans', 'VLPL9'), item('OpenTune Connect', 'VLPL123')] })).toBe('VLPL123');
     expect(pick({ contents: [item('Liked Music', 'VLLM')] })).toBeNull();
