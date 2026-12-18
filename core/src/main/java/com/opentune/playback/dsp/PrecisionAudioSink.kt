@@ -148,6 +148,8 @@ class PrecisionAudioSink(
         // the effects or the untouched pass alike, and stamped with where in
         // the song they'll be heard.
         if (meterLevels) trackLevels(buffer, presentationTimeUs)
+        // A stream with no figure of its own is measured as it plays, on these same untouched samples.
+        if (meterLevels) com.opentune.playback.StreamLoudness.feed(buffer, inputEncoding, channels, sampleRate, presentationTimeUs)
         // The silence meter reads every buffer, the untouched ones too: it used to sit inside
         // the effects, which an untouched buffer skips, so with no effects on (the default) it
         // never counted, and a mix never heard a song's ending go silent.
