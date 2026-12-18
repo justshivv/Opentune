@@ -20,7 +20,8 @@ import kotlinx.serialization.json.put
 object DataBackup {
 
     /** Whether there are podcasts to ask about. */
-    fun hasPodcasts(): Boolean = Podcasts.subscriptions.value.isNotEmpty() || Podcasts.progress.value.isNotEmpty()
+    fun hasPodcasts(): Boolean = Podcasts.subscriptions.value.isNotEmpty() || Podcasts.progress.value.isNotEmpty() ||
+        Podcasts.topicUse.value.isNotEmpty()
 
     fun export(includePodcasts: Boolean): JsonObject = buildJsonObject {
         put("app", "NepTune")
@@ -35,8 +36,8 @@ object DataBackup {
      * Imports [doc]; true when it held podcasts, which are merged in. Every section is read and
      * checked first, so a bad one stops the import before anything changes. Then the podcasts
      * are written, the one part with a file of its own: if that fails, nothing has changed.
-     * The rest is applied after, all of it, even if the screen is left meanwhile. A null
-     * podcast section is no podcasts.
+     * The rest is applied after, in memory (each store saves it in its own time), and all of
+     * it, even if the screen is left meanwhile. A null podcast section is no podcasts.
      */
     suspend fun import(doc: JsonObject): Boolean {
         val podcasts = doc["podcasts"]?.takeIf { it !is JsonNull }?.let(PodcastBackup::decode)

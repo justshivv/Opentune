@@ -2568,6 +2568,7 @@
   "Repeat one": "ഒന്ന് ആവർത്തിക്കുക",
   "Repeat this song": "ഈ പാട്ട് ആവർത്തിക്കുക",
   "Replaces the settings, history, likes and playlists on this device": "ഈ ഉപകരണത്തിലെ ക്രമീകരണങ്ങൾ, ചരിത്രം, ലൈക്കുകൾ, പ്ലേലിസ്റ്റുകൾ എന്നിവ മാറ്റിസ്ഥാപിക്കുന്നു",
+  "Replaces the settings, history, likes and playlists on this device, and adds any podcasts in the file": "ഈ ഉപകരണത്തിലെ ക്രമീകരണങ്ങൾ, ചരിത്രം, ലൈക്കുകൾ, പ്ലേലിസ്റ്റുകൾ എന്നിവ മാറ്റിസ്ഥാപിക്കുകയും ഫയലിലെ പോഡ്‌കാസ്റ്റുകൾ ചേർക്കുകയും ചെയ്യുന്നു",
   "Replay": "Replay",
   "Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "കമ്പ്യൂട്ടറിൽ പ്ലേ ചെയ്യുന്നതും Replay-യും Wrapped-ഉം എണ്ണും. റിലേകളിൽ എത്തും മുമ്പ് പ്ലേകൾ നിങ്ങളുടെ ഉപകരണങ്ങളുടെ കീ ഉപയോഗിച്ച് എൻക്രിപ്റ്റ് ചെയ്യുന്നു.",
   "Replay · {0}": "Replay · {0}",

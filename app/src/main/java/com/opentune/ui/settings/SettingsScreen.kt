@@ -2355,7 +2355,7 @@ private fun settingsSections(
                     NavRow("Export data", { if (DataBackup.hasPodcasts()) askPodcastExport = true else export(withPodcasts = false) }, summary = "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file", icon = ImageVector.vectorResource(AppIcons.Upload))
                 },
                 Entry("Import data", "restore json podcasts rss") {
-                    NavRow("Import data", { importer.launchSafely(context, arrayOf("application/json")) }, summary = "Replaces the settings, history, likes and playlists on this device", icon = ImageVector.vectorResource(AppIcons.Download))
+                    NavRow("Import data", { importer.launchSafely(context, arrayOf("application/json")) }, summary = "Replaces the settings, history, likes and playlists on this device, and adds any podcasts in the file", icon = ImageVector.vectorResource(AppIcons.Download))
                 },
                 Entry("Clear listening history", "delete history") {
                     NavRow("Clear listening history", { History.clear(); com.opentune.data.history.ListenedCollections.clear(); message = "Listening history cleared." }, summary = "Removes Recents and Replay data", icon = ImageVector.vectorResource(AppIcons.DeleteSweep))

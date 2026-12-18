@@ -2616,6 +2616,7 @@
   "Repeat one": "한 곡 반복",
   "Repeat this song": "이 곡 반복",
   "Replaces the settings, history, likes and playlists on this device": "이 기기의 설정, 기록, 좋아요, 재생목록을 대체해요",
+  "Replaces the settings, history, likes and playlists on this device, and adds any podcasts in the file": "이 기기의 설정, 기록, 좋아요, 재생목록을 바꾸고 파일에 있는 팟캐스트를 추가합니다",
   "Replay": "리플레이",
   "Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.": "컴퓨터에서 재생한 곡도 Replay와 Wrapped에 포함됩니다. 재생 기록은 릴레이에 닿기 전에 기기 키로 암호화됩니다.",
   "Replay · {0}": "리플레이 · {0}",

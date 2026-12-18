@@ -165,8 +165,9 @@ object Podcasts {
     fun savePosition(videoId: String, positionMs: Long, durationMs: Long) {
         val p = _progress.value[videoId] ?: return
         val finished = durationMs > 0 && positionMs >= durationMs - RESUME_MIN_MS
-        _progress.value = (_progress.value + (videoId to p.copy(positionMs = positionMs, durationMs = durationMs.coerceAtLeast(p.durationMs), updatedAt = System.currentTimeMillis(), finished = finished, markedUnplayed = false)))
-            .entries.sortedByDescending { it.value.updatedAt }.take(MAX_PROGRESS).associate { it.toPair() }
+        val rows = _progress.value + (videoId to p.copy(positionMs = positionMs, durationMs = durationMs.coerceAtLeast(p.durationMs), updatedAt = System.currentTimeMillis(), finished = finished, markedUnplayed = false))
+        // The same caps as a merge (see PodcastBackup.retainedProgress): history and a queue's episodes apart.
+        _progress.value = PodcastBackup.retainedProgress(rows.values).associateBy { it.episode.videoId }
         save()
     }
 
@@ -341,14 +342,21 @@ object Podcasts {
     // never overwrite a restore or share its temporary file with another writer.
     private val writes = Mutex()
 
+    /** A save is waiting to start: later changes ride on it, as it writes what's there when it starts. */
+    private val saveWaiting = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private fun save() {
         val f = file ?: return
+        // A queue of a thousand episodes registers each one: one write covers them all.
+        if (!saveWaiting.compareAndSet(false, true)) return
         scope.launch {
+            saveWaiting.set(false)
             runCatching { write(f) }.onFailure { Log.w(TAG, "Could not save podcasts") }
         }
     }
 
-    private suspend fun write(f: File) = writes.withLock { writeFile(f, snapshot()) }
+    /** Writes what's there now to [f], unless Podcasts has let go of it meanwhile (see [reset]). */
+    private suspend fun write(f: File) = writes.withLock { if (file == f) writeFile(f, snapshot()) }
 
     private fun writeFile(f: File, data: PodcastBackup) {
         val tmp = File(f.parentFile, "${f.name}.tmp")

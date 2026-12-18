@@ -53,16 +53,21 @@ class PodcastBackupTest {
         assertEquals(51L, kept.last().updatedAt)
     }
 
-    @Test fun invalidEntriesFailWithoutExposingFeedAddresses() {
+    @Test fun aSectionThatIsntPodcastsFailsWithoutExposingFeedAddresses() {
+        val result = runCatching { PodcastBackup.decode(Json.parseToJsonElement("""{"shows":"rss:aHR0cHM6Ly9zZWNyZXQ"}""")) }
+        assertTrue(result.isFailure)
+        assertEquals("Invalid podcast data", result.exceptionOrNull()?.message)
+    }
+
+    // One odd row used to make the app refuse its own backup, settings and all.
+    @Test fun rowsThatDontCheckOutAreLeftOutAndTheRestImports() {
         for (invalid in listOf(
-            data.copy(shows = listOf(show.copy(browseId = "rss:!"))),
-            data.copy(progress = listOf(row.copy(episode = episode.copy(videoId = PodcastFeeds.episodeId("file:///secret"))))),
-            data.copy(progress = listOf(row.copy(positionMs = -1))),
-            data.copy(topics = mapOf("Comedy" to -1)),
+            data.copy(shows = data.shows + show.copy(browseId = "rss:!")),
+            data.copy(progress = data.progress + row.copy(episode = episode.copy(videoId = PodcastFeeds.episodeId("file:///secret")))),
+            data.copy(progress = data.progress + row.copy(episode = episode.copy(videoId = "other"), positionMs = -1)),
+            data.copy(topics = data.topics + ("News" to -1)),
         )) {
-            val result = runCatching { PodcastBackup.decode(Json.encodeToJsonElement(PodcastBackup.serializer(), invalid)) }
-            assertTrue(result.isFailure)
-            assertEquals("Invalid podcast data", result.exceptionOrNull()?.message)
+            assertEquals(data, PodcastBackup.decode(Json.encodeToJsonElement(PodcastBackup.serializer(), invalid)))
         }
     }
 }

@@ -89,6 +89,11 @@ class PodcastRestoreTest {
         queued.forEach { assertTrue(it.videoId, it.videoId in Podcasts.progress.value) }
         Podcasts.savePosition("queued1", 60_000, 600_000)
         assertEquals(60_000L, Podcasts.resumeAt("queued1"))
+        // Saving a position keeps to the same caps: a full history (now with queued1 in it) and the
+        // nine episodes still queued. Counted as one cap, the queue used to push out history.
+        val rows = Podcasts.progress.value.values
+        assertEquals(Podcasts.MAX_PROGRESS, rows.count { it.hasProgress })
+        assertEquals(9, rows.count { !it.hasProgress })
     }
 
     @Test fun existingFileAndImportedEpisodesSurviveRestart() = runBlocking {

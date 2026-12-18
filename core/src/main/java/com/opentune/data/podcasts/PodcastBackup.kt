@@ -38,20 +38,29 @@ data class PodcastBackup internal constructor(
 
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** Validate before replacing any other section. Keep private URLs out of error messages. */
-        fun decode(value: JsonElement): PodcastBackup = runCatching {
-            json.decodeFromJsonElement(serializer(), value).also { data ->
-                data.shows.forEach { checkShow(it.browseId) }
-                data.progress.forEach { row ->
-                    require(row.positionMs >= 0 && row.durationMs >= 0 && row.updatedAt >= 0)
-                    val id = row.episode.videoId
-                    require(id.isNotBlank())
-                    if (PodcastFeeds.isFeedEpisode(id)) require(PodcastFeeds.urlOf(id).toHttpUrlOrNull() != null)
-                    row.episode.showBrowseId?.let(::checkShow)
-                }
-                require(data.topics.values.all { it >= 0 })
-            }
-        }.getOrElse { error("Invalid podcast data") }
+        /**
+         * Reads an imported podcast section, before any other section replaces anything. A section
+         * that isn't podcast data fails (with no private URL in the message). Single rows that
+         * don't check out (a feed address that isn't a web address, a negative position) are left
+         * out rather than failing the whole import: the app keeps some such rows itself, and
+         * shouldn't refuse its own backup over one.
+         */
+        fun decode(value: JsonElement): PodcastBackup {
+            val data = runCatching { json.decodeFromJsonElement(serializer(), value) }.getOrElse { error("Invalid podcast data") }
+            return PodcastBackup(
+                shows = data.shows.filter { runCatching { checkShow(it.browseId) }.isSuccess },
+                progress = data.progress.filter { row -> runCatching { checkRow(row) }.isSuccess },
+                topics = data.topics.filterValues { it >= 0 },
+            )
+        }
+
+        private fun checkRow(row: Podcasts.Progress) {
+            require(row.positionMs >= 0 && row.durationMs >= 0 && row.updatedAt >= 0)
+            val id = row.episode.videoId
+            require(id.isNotBlank())
+            if (PodcastFeeds.isFeedEpisode(id)) require(PodcastFeeds.urlOf(id).toHttpUrlOrNull() != null)
+            row.episode.showBrowseId?.let(::checkShow)
+        }
 
         private fun checkShow(id: String) {
             require(id.isNotBlank())

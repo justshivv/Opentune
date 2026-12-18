@@ -53,7 +53,8 @@ class DataBackupTest {
     }
 
     @Test fun badPodcastDataStopsTheImportBeforeAnythingChanges() = runBlocking {
-        val doc = exportTurningWifiOnlyOff(Json.parseToJsonElement("""{"shows":[{"browseId":"","title":"x"}]}"""))
+        // A section that isn't podcast data at all (a single odd row is left out instead; see PodcastBackupTest).
+        val doc = exportTurningWifiOnlyOff(Json.parseToJsonElement("""{"shows":"not a list"}"""))
         runCatching { DataBackup.import(doc) }.onSuccess { fail("imported bad podcast data") }
         assertTrue(AppSettings.library.value.downloadWifiOnly)
     }
