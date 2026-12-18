@@ -367,10 +367,16 @@ if (!app.requestSingleInstanceLock()) {
 
   function createTray(): Tray | null {
     try {
-      const image = nativeImage.createFromPath(iconPath(__dirname, 'tray'));
-      if (image.isEmpty()) console.warn('Tray icon not found');
-      // Windows picks the .ico's own size for the tray; a PNG is shrunk to tray size.
-      const icon = process.platform === 'win32' ? image : image.resize({ width: 18, height: 18 });
+      const path = iconPath(__dirname, 'tray');
+      const image = nativeImage.createFromPath(path);
+      // No tray at all beats an empty square: without one, closing the window quits.
+      if (image.isEmpty()) {
+        console.error(`Tray icon missing or unreadable at ${path}`);
+        return null;
+      }
+      // Windows picks the .ico's own size and Linux panels scale the PNG themselves (sharp on
+      // HiDPI); the macOS menu bar wants it at its own size.
+      const icon = process.platform === 'darwin' ? image.resize({ width: 18, height: 18 }) : image;
       const t = new Tray(icon);
       t.setToolTip('NepTune');
       const command = (name: 'play-pause' | 'next' | 'previous') => () => window?.webContents.send('desktop:command', name);
