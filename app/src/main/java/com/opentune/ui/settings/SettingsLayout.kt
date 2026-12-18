@@ -43,6 +43,8 @@ internal val MAIN_PAGE_ONLY = emptySet<String>()
 internal val GROUP_NOTES = mapOf(
     "YouTube Music" to "A Google account can have Personal and Brand profiles. Each has its own library, likes and history.",
     "Connected services" to "Each one is optional. Spotify brings over your playlists; songs still play through NepTune's own sources.",
+    "Transition" to "Automix blends on the beat where it suits the two songs; Crossfade is the plain timed blend. Only one of them runs at a time.",
+    "Output" to "Bit-perfect sends the file to a USB DAC untouched, past Android's mixer. Everything else plays through Android's output as usual.",
 )
 
 /**
