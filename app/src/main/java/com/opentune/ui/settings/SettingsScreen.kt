@@ -503,11 +503,56 @@ fun SettingsScreen(
 }
 
 /**
- * What a section page's row says on its parent page. The category summary
- * until a section reports its live state (see Audio Lab's rows).
+ * What a section page's row says on its parent page: the section's live
+ * state, read from the same settings its page writes, so the parent page
+ * reports the sound as it is. A section with no live state to report keeps
+ * its category summary.
  */
 @Composable
-private fun sectionPageSummary(child: SettingsCategory): String = child.summary
+private fun sectionPageSummary(child: SettingsCategory): String {
+    val pb by AppSettings.playback.collectAsState()
+    val eq by AppSettings.equalizer.collectAsState()
+    val sound by AppSettings.sound.collectAsState()
+    return when (child.key) {
+        "audio-equalizer" -> when {
+            eq.enabled && eq.headphone != null -> "On, with headphone correction"
+            eq.enabled -> "On"
+            eq.headphone != null -> "Off, headphone correction still runs"
+            else -> "Off"
+        }
+        "audio-effects" -> {
+            val active = buildList {
+                val preset = RemixPreset.matching(sound)
+                if (preset == null) add("Custom remix")
+                else if (preset != RemixPreset.NORMAL) add(preset.label)
+                if (pb.clarity) add("Clarity")
+                if (pb.spatialAudio) add("Spatial audio")
+                if (pb.systemSpatialAudio) add("System spatial audio")
+            }
+            if (active.isEmpty()) "All off" else active.joinToString(", ")
+        }
+        "audio-quality" -> {
+            val addon = when (pb.addonQuality) {
+                "AUTO" -> "Add-on quality Auto"
+                "HI_RES" -> "Add-on quality Hi-Res"
+                "LOSSLESS" -> "Add-on quality FLAC"
+                else -> "Add-on quality High"
+            }
+            if (pb.losslessStreaming) "$addon · lossless on" else addon
+        }
+        "audio-transition" -> when {
+            pb.automix -> "Automix"
+            pb.crossfadeSeconds > 0 -> com.opentune.i18n.Tr.f("Crossfade {0} s", pb.crossfadeSeconds)
+            else -> "Off: songs play back to back"
+        }
+        "audio-output" -> when {
+            pb.bitPerfectMode != com.opentune.data.settings.BitPerfectOutput.OFF -> pb.bitPerfectMode.label
+            pb.preferUsbDac -> "Prefer USB DAC"
+            else -> "Android output"
+        }
+        else -> child.summary
+    }
+}
 
 /** What the Audio sources row says: how many lossless sources are on, or that there are none yet. */
 @Composable
