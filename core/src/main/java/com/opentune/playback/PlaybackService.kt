@@ -2366,7 +2366,7 @@ class PlaybackService : MediaLibraryService() {
             ?: return
         runCatching {
             if (on) {
-                val gainMb = (loudnessGainDb(pick!!.db, pb.volumeLevel, speakerHold, pick.truePeakDb) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
+                val gainMb = (loudnessGainDb(pick.db, pb.volumeLevel, speakerHold, pick.truePeakDb) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
                 setLoudnessGain(enhancer, gainMb, ease = id == loudnessSongId && player.currentPosition > LOUDNESS_EASE_AFTER_MS)
                 loudnessSongId = id
                 appliedLoudnessMb = gainMb
