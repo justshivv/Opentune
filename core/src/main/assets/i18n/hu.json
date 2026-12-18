@@ -2799,6 +2799,7 @@
   "Setting up the lyrics…": "A dalszöveg beállítása…",
   "Settings": "Beállítások",
   "Settings › Lyrics sources scrolls, so every switch keeps its label.": "A Beállítások › Dalszövegforrások görgethető, így minden kapcsolónak megmarad a felirata.",
+  "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file": "Beállítások, előzmények, kedvelések és lejátszási listák, és ha kéred, podcastok egyetlen JSON-fájlban",
   "Settings, history, likes and playlists, as one JSON file": "Beállítások, előzmények, kedvelések és lejátszási listák egyetlen JSON-fájlban",
   "Share": "Megosztás",
   "Share from {0}": "Megosztás innen: {0}",

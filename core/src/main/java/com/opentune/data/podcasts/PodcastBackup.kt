@@ -15,13 +15,27 @@ data class PodcastBackup internal constructor(
 ) {
     internal fun mergedWith(other: PodcastBackup): PodcastBackup = PodcastBackup(
         shows = (shows + other.shows).distinctBy { it.browseId },
-        progress = (progress + other.progress)
-            .sortedWith(compareByDescending<Podcasts.Progress> { it.hasProgress }.thenByDescending { it.updatedAt })
-            .distinctBy { it.episode.videoId }.take(Podcasts.MAX_PROGRESS),
+        progress = retainedProgress(progress + other.progress),
         topics = (topics.keys + other.topics.keys).associateWith { maxOf(topics[it] ?: 0, other.topics[it] ?: 0) },
     )
 
     companion object {
+        /**
+         * One row per episode, the one with progress first, then the newest. Played history and
+         * queued-only rows are capped apart: a full history can't push out the episodes a queue
+         * just registered, whose positions then wouldn't be kept.
+         */
+        internal fun retainedProgress(rows: Collection<Podcasts.Progress>): List<Podcasts.Progress> {
+            val (history, queued) = rows.sortedWith(progressOrder)
+                .distinctBy { it.episode.videoId }.partition { it.hasProgress }
+            return history.take(Podcasts.MAX_PROGRESS) + queued.take(PodcastFeeds.MAX_EPISODES)
+        }
+
+        private val progressOrder = compareByDescending<Podcasts.Progress> { it.hasProgress }
+            .thenByDescending { it.updatedAt }.thenByDescending { it.markedUnplayed }
+            .thenByDescending { it.finished }.thenByDescending { it.positionMs }
+            .thenByDescending { it.durationMs }.thenBy { it.episode.videoId }
+
         private val json = Json { ignoreUnknownKeys = true }
 
         /** Validate before replacing any other section. Keep private URLs out of error messages. */

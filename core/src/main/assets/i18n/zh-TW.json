@@ -2784,6 +2784,7 @@
   "Setting up the lyrics…": "正在準備歌詞…",
   "Settings": "設定",
   "Settings › Lyrics sources scrolls, so every switch keeps its label.": "「設定 › 歌詞來源」現在可以捲動，每個開關都會顯示完整標籤。",
+  "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file": "設定、記錄、喜歡和播放清單（可選擇包含 Podcast），儲存為一個 JSON 檔案",
   "Settings, history, likes and playlists, as one JSON file": "設定、記錄、喜歡和播放清單，儲存為一個 JSON 檔案",
   "Share": "分享",
   "Share from {0}": "從 {0} 開始分享",

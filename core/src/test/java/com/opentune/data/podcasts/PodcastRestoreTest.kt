@@ -37,7 +37,9 @@ class PodcastRestoreTest {
     @Test fun aFailedWriteLeavesEverythingAsItWas() = runBlocking {
         fresh()
         Podcasts.setSubscribed(PodcastShow("MPSPkept", "Kept"), true)
-        File(context.filesDir, "podcasts.json.tmp").mkdirs()
+        // The subscription's own save goes first (a restore waits for it); then the write is made to fail.
+        Podcasts.restore(PodcastBackup())
+        assertTrue(File(context.filesDir, "podcasts.json.tmp").mkdirs())
         val incoming = PodcastShow(PodcastFeeds.showId("https://example.org/feed"), "Incoming")
         val failed = runCatching { Podcasts.restore(PodcastBackup(listOf(incoming))) }.isFailure
         assertTrue(failed)
@@ -75,6 +77,18 @@ class PodcastRestoreTest {
         Podcasts.restore(PodcastBackup(progress = listOf(Podcasts.Progress(ep, 90_000, 600_000, 1))))
         assertEquals(45_000L, Podcasts.resumeAt(ep.videoId))
         assertFalse(Podcasts.progress.value.getValue(ep.videoId).markedUnplayed)
+    }
+
+    // A full history used to push out the episodes a queue had just registered, which then kept no position.
+    @Test fun aFullHistoryLeavesTheQueueItsEpisodes() = runBlocking {
+        fresh()
+        val queued = (1..10).map { PodcastEpisode("queued$it", "Queued", "Show") }
+        queued.forEach(Podcasts::starting)
+        val history = (1..Podcasts.MAX_PROGRESS).map { Podcasts.Progress(PodcastEpisode("past$it", "Earlier", "Show"), 40_000, 180_000, it.toLong()) }
+        Podcasts.restore(PodcastBackup(progress = history))
+        queued.forEach { assertTrue(it.videoId, it.videoId in Podcasts.progress.value) }
+        Podcasts.savePosition("queued1", 60_000, 600_000)
+        assertEquals(60_000L, Podcasts.resumeAt("queued1"))
     }
 
     @Test fun existingFileAndImportedEpisodesSurviveRestart() = runBlocking {

@@ -2749,6 +2749,7 @@
   "Setting up the lyrics…": "กำลังตั้งค่าเนื้อเพลง…",
   "Settings": "การตั้งค่า",
   "Settings › Lyrics sources scrolls, so every switch keeps its label.": "การตั้งค่า › แหล่งเนื้อเพลง เลื่อนได้แล้ว สวิตช์ทุกตัวจึงมีป้ายกำกับครบ",
+  "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file": "การตั้งค่า ประวัติ การถูกใจ และเพลย์ลิสต์ รวมถึงพอดแคสต์หากคุณเลือก ในไฟล์ JSON ไฟล์เดียว",
   "Settings, history, likes and playlists, as one JSON file": "การตั้งค่า ประวัติ การถูกใจ และเพลย์ลิสต์ ในไฟล์ JSON ไฟล์เดียว",
   "Share": "แชร์",
   "Share from {0}": "แชร์จาก {0}",

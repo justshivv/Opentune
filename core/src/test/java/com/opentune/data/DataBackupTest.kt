@@ -60,13 +60,24 @@ class DataBackupTest {
 
     @Test fun aFailedPodcastWriteStopsTheImportBeforeAnythingChanges() = runBlocking {
         Podcasts.setSubscribed(PodcastShow("MPSPkept", "Kept"), true)
-        // The write goes through a temporary file: a folder in its place makes it fail.
-        File(context.filesDir, "podcasts.json.tmp").mkdirs()
+        // The subscription's own save goes first; then a folder in the temporary file's place makes the write fail.
+        Podcasts.restore(com.opentune.data.podcasts.PodcastBackup())
+        assertTrue(File(context.filesDir, "podcasts.json.tmp").mkdirs())
         val incoming = buildJsonObject { put("shows", Json.parseToJsonElement("""[{"browseId":"${show.browseId}","title":"Feed show"}]""")) }
         runCatching { DataBackup.import(exportTurningWifiOnlyOff(incoming)) }.onSuccess { fail("import reported success") }
         assertTrue(AppSettings.library.value.downloadWifiOnly)
         assertFalse(Podcasts.isSubscribed(show.browseId))
         assertTrue(Podcasts.isSubscribed("MPSPkept"))
+    }
+
+    @Test fun aBadSettingsSectionStopsTheImportBeforePodcastsAreMerged() = runBlocking {
+        val incoming = buildJsonObject { put("shows", Json.parseToJsonElement("""[{"browseId":"${show.browseId}","title":"Feed show"}]""")) }
+        val doc = buildJsonObject {
+            put("settings", "not settings")
+            put("podcasts", incoming)
+        }
+        runCatching { DataBackup.import(doc) }.onSuccess { fail("imported bad settings") }
+        assertFalse(Podcasts.isSubscribed(show.browseId))
     }
 
     @Test fun aNullPodcastSectionIsNoPodcasts() = runBlocking {

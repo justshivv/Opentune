@@ -2799,6 +2799,7 @@
   "Setting up the lyrics…": "歌詞を準備中…",
   "Settings": "設定",
   "Settings › Lyrics sources scrolls, so every switch keeps its label.": "設定 › 歌詞ソース がスクロールできるようになり、すべてのスイッチにラベルが表示されます。",
+  "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file": "設定、履歴、高評価、プレイリスト（選べばポッドキャストも）を 1 つの JSON ファイルに",
   "Settings, history, likes and playlists, as one JSON file": "設定、履歴、高評価、プレイリストを 1 つの JSON ファイルに",
   "Share": "共有",
   "Share from {0}": "{0} から共有",

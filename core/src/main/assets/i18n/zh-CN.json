@@ -2799,6 +2799,7 @@
   "Setting up the lyrics…": "正在准备歌词…",
   "Settings": "设置",
   "Settings › Lyrics sources scrolls, so every switch keeps its label.": "“设置 › 歌词来源”可以滚动了，每个开关都能显示完整标签。",
+  "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file": "将设置、历史记录、喜欢和歌单（可选包含播客）保存为一个 JSON 文件",
   "Settings, history, likes and playlists, as one JSON file": "将设置、历史记录、喜欢和歌单保存为一个 JSON 文件",
   "Share": "分享",
   "Share from {0}": "从 {0} 开始分享",

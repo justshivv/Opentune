@@ -5,6 +5,8 @@ import com.opentune.data.library.LibraryStore
 import com.opentune.data.podcasts.PodcastBackup
 import com.opentune.data.podcasts.Podcasts
 import com.opentune.data.settings.AppSettings
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -30,16 +32,23 @@ object DataBackup {
     }
 
     /**
-     * Imports [doc]; true when it held podcasts, which are merged in. The podcasts are checked
-     * and written first: a bad section or a failed write stops the import before anything else
-     * changes. A null section is no podcasts.
+     * Imports [doc]; true when it held podcasts, which are merged in. Every section is read and
+     * checked first, so a bad one stops the import before anything changes. Then the podcasts
+     * are written, the one part with a file of its own: if that fails, nothing has changed.
+     * The rest is applied after, all of it, even if the screen is left meanwhile. A null
+     * podcast section is no podcasts.
      */
     suspend fun import(doc: JsonObject): Boolean {
         val podcasts = doc["podcasts"]?.takeIf { it !is JsonNull }?.let(PodcastBackup::decode)
-        if (podcasts != null) Podcasts.restore(podcasts)
-        doc["settings"]?.let(AppSettings::importJson)
-        doc["history"]?.let(History::importJson)
-        doc["library"]?.let(LibraryStore::importJson)
+        val apply = listOfNotNull(
+            doc["settings"]?.let(AppSettings::readImport),
+            doc["history"]?.let(History::readImport),
+            doc["library"]?.let(LibraryStore::readImport),
+        )
+        withContext(NonCancellable) {
+            if (podcasts != null) Podcasts.restore(podcasts)
+            apply.forEach { it() }
+        }
         return podcasts != null
     }
 }

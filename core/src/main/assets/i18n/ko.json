@@ -2799,6 +2799,7 @@
   "Setting up the lyrics…": "가사 준비 중…",
   "Settings": "설정",
   "Settings › Lyrics sources scrolls, so every switch keeps its label.": "설정 › 가사 소스를 스크롤할 수 있어 모든 스위치의 이름이 표시돼요.",
+  "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file": "설정, 기록, 좋아요, 재생목록(원하면 팟캐스트도)을 하나의 JSON 파일로",
   "Settings, history, likes and playlists, as one JSON file": "설정, 기록, 좋아요, 재생목록을 하나의 JSON 파일로",
   "Share": "공유",
   "Share from {0}": "{0}부터 공유",

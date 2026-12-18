@@ -679,8 +679,9 @@ private fun settingsSections(
     }
 
     // Podcasts go in the export only when the person says so: a private feed's link can hold its key.
-    var askPodcastExport by remember { mutableStateOf(false) }
-    var exportPodcasts by remember { mutableStateOf(false) }
+    // Saveable: the file picker's answer can come back to a recreated screen.
+    var askPodcastExport by rememberSaveable { mutableStateOf(false) }
+    var exportPodcasts by rememberSaveable { mutableStateOf(false) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         val withPodcasts = exportPodcasts
@@ -2351,7 +2352,7 @@ private fun settingsSections(
                     NavRow("Wrapped", onOpenWrapped, summary = "Your listening as an animated story", icon = ImageVector.vectorResource(AppIcons.AutoAwesome))
                 },
                 Entry("Export data", "backup json podcasts rss") {
-                    NavRow("Export data", { if (DataBackup.hasPodcasts()) askPodcastExport = true else export(withPodcasts = false) }, summary = "Settings, history, likes and playlists, as one JSON file", icon = ImageVector.vectorResource(AppIcons.Upload))
+                    NavRow("Export data", { if (DataBackup.hasPodcasts()) askPodcastExport = true else export(withPodcasts = false) }, summary = "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file", icon = ImageVector.vectorResource(AppIcons.Upload))
                 },
                 Entry("Import data", "restore json podcasts rss") {
                     NavRow("Import data", { importer.launchSafely(context, arrayOf("application/json")) }, summary = "Replaces the settings, history, likes and playlists on this device", icon = ImageVector.vectorResource(AppIcons.Download))
