@@ -67,7 +67,7 @@ object PairingLinks {
         // with: a code already dealt with (or run out), not a new scan.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return true
         if (own && uri.path == "/web") {
-            val offer = runCatching { WebShareOffer.parse(uri.fragment.orEmpty()) }.getOrNull()
+            val offer = runCatching { WebShareOffer.parse(uri.fragment.orEmpty(), uri.getQueryParameter("k")) }.getOrNull()
             if (offer != null && synchronized(doneWeb) { offer.tag in doneWeb }) return true
             pendingWeb.value = offer
             if (offer == null) problem.value = WebSignIn.EXPIRED
