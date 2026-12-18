@@ -6,6 +6,7 @@ import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LoudnessMeterTest {
@@ -44,6 +45,17 @@ class LoudnessMeterTest {
         val stereo = stereoSine(-20.0, 44_100)
         val mono = FloatArray(stereo.size / 2) { stereo[it * 2] }
         assertEquals(measure(stereo, 44_100)!!.integratedLufs, measure(mono, 44_100, channels = 1)!!.integratedLufs, 0.01)
+    }
+
+    // The interpolating filter's length is even, so none of its points falls on a sample: a
+    // lone full-scale sample read -0.98 dBTP at 96 kHz and -0.24 at 48, under the file's own peak.
+    @Test fun theTruePeakIsNeverUnderTheHighestSample() {
+        for (rate in listOf(44_100, 48_000, 88_200, 96_000, 192_000)) {
+            val samples = stereoSine(-30.0, rate, seconds = 2.0)
+            samples[rate] = 1f
+            val peak = measure(samples, rate)!!.truePeakDb
+            assertTrue("at $rate Hz: $peak", peak >= -0.001)
+        }
     }
 
     @Test fun aPeakBetweenSamplesCounts() {
@@ -105,5 +117,9 @@ class LoudnessMeterTest {
         assertEquals(1.0, LoudnessMeter.channelWeight(2, 1), 0.0)
         // Mono plays on both speakers: as loud as the same audio in stereo.
         assertEquals(2.0, LoudnessMeter.channelWeight(1, 0), 0.0)
+        // 7.1 in Android's order: the LFE (index 3) left out, the four surrounds weighted.
+        assertEquals(0.0, LoudnessMeter.channelWeight(8, 3), 0.0)
+        assertEquals(1.41, LoudnessMeter.channelWeight(8, 7), 0.0)
+        assertEquals(1.0, LoudnessMeter.channelWeight(8, 2), 0.0)
     }
 }

@@ -123,4 +123,7 @@ enum class LoudnessState {
 
     /** Nothing measures this recording: it plays at its own level. */
     UNAVAILABLE,
+
+    /** The phone wouldn't give the player its loudness effect: songs play at their own level. */
+    NO_EFFECT,
 }

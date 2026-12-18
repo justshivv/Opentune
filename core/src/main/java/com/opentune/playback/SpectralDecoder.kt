@@ -15,6 +15,9 @@ import kotlinx.coroutines.withContext
  */
 object SpectralDecoder {
 
+    /** One whole-file loudness measurement at a time, app-wide: downloads, the phone's music and exports alike. */
+    val measuring = kotlinx.coroutines.sync.Mutex()
+
     private class Pcm(val samples: FloatArray, val channels: Int, val sampleRate: Int)
 
     suspend fun check(file: File): SpectralCheck.Report? = withContext(Dispatchers.Default) {
