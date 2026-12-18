@@ -83,12 +83,6 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "audio", "Audio Lab", "Equalizer, effects, quality, transitions and bit-perfect output", AppIcons.GraphicEq,
         listOf(
-            "Audio quality" to listOf(
-                "On Wi-Fi", "On mobile data", "Add-on quality", "Upgrade quality while playing",
-                "Lossless streaming", "Dolby Atmos", "Audio sources", "Unmetered networks only",
-                "Not on the phone's speaker", "Loudness normalization", "Volume level",
-                "Normalize on the phone speaker",
-            ),
             "Transition" to listOf(
                 "Automix", "Automix performance", "Automix length", "Tempo match", "Always mix",
                 "Crossfade", "Keep albums gapless",
@@ -108,6 +102,18 @@ internal val SETTINGS_CATEGORIES = listOf(
         "audio-effects", "Audio effects", "Remix, clarity and spatial sound", AppIcons.AutoAwesome,
         listOf(
             "Audio effects" to listOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
+        ),
+    ),
+    // Audio Lab section page, opened from Audio Lab's Audio quality row.
+    SettingsCategory(
+        "audio-quality", "Audio quality", "Streaming quality, lossless, sources and loudness", AppIcons.HighQuality,
+        listOf(
+            "Audio quality" to listOf(
+                "On Wi-Fi", "On mobile data", "Add-on quality", "Upgrade quality while playing",
+                "Lossless streaming", "Dolby Atmos", "Audio sources", "Unmetered networks only",
+                "Not on the phone's speaker", "Loudness normalization", "Volume level",
+                "Normalize on the phone speaker",
+            ),
         ),
     ),
     SettingsCategory(
@@ -217,7 +223,7 @@ internal val SETTINGS_CATEGORIES = listOf(
  * the page that opens it. Back from a nested page returns to its parent, and
  * search names a nested setting by its parent page and its group.
  */
-internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account", "audio-equalizer" to "audio", "audio-effects" to "audio")
+internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account", "audio-equalizer" to "audio", "audio-effects" to "audio", "audio-quality" to "audio")
 
 /**
  * A page whose sections are pages of their own: parent page to its section
@@ -227,7 +233,7 @@ internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to
  * folds and notes work on it unchanged.
  */
 internal val PAGE_CHILDREN = mapOf(
-    "audio" to listOf("audio-equalizer", "audio-effects"),
+    "audio" to listOf("audio-equalizer", "audio-effects", "audio-quality"),
 )
 
 internal val SETTINGS_HOME = listOf(
