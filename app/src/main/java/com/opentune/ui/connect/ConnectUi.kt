@@ -231,13 +231,13 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
         }
         item {
             ToggleRow(
-                "Sync podcasts",
+                "Share podcasts between my devices",
                 syncPodcasts,
                 { Connect.setSyncPodcasts(it) },
-                summary = "Share subscriptions, private RSS links and episode progress with this Connect group. Data is encrypted before it reaches the relays. Enable sync on each phone.",
+                summary = "Your shows, private RSS links and where you are in each episode, on every phone where this is on. Encrypted with your devices' key before they reach the relays.",
                 icon = ImageVector.vectorResource(AppIcons.Podcasts),
                 enabled = enabled && group != null,
-                disabledReason = if (!enabled) "Turn on Connect first." else "Sync through your YouTube account or pair a device first.",
+                disabledReason = if (!enabled) "Turn on Connect first." else "Pair a device or sync through your YouTube account first.",
             )
         }
         item {
