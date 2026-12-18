@@ -83,7 +83,6 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "audio", "Audio Lab", "Equalizer, effects, quality, transitions and bit-perfect output", AppIcons.GraphicEq,
         listOf(
-            "Audio effects" to listOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
             "Audio quality" to listOf(
                 "On Wi-Fi", "On mobile data", "Add-on quality", "Upgrade quality while playing",
                 "Lossless streaming", "Dolby Atmos", "Audio sources", "Unmetered networks only",
@@ -102,6 +101,13 @@ internal val SETTINGS_CATEGORIES = listOf(
         "audio-equalizer", "Equalizer", "Fifteen bands, tone and balance, and the phone’s own effects", AppIcons.Equalizer,
         listOf(
             "Equalizer" to listOf("Equalizer", "System audio effects"),
+        ),
+    ),
+    // Audio Lab section page, opened from Audio Lab's Audio effects row.
+    SettingsCategory(
+        "audio-effects", "Audio effects", "Remix, clarity and spatial sound", AppIcons.AutoAwesome,
+        listOf(
+            "Audio effects" to listOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
         ),
     ),
     SettingsCategory(
@@ -211,7 +217,7 @@ internal val SETTINGS_CATEGORIES = listOf(
  * the page that opens it. Back from a nested page returns to its parent, and
  * search names a nested setting by its parent page and its group.
  */
-internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account", "audio-equalizer" to "audio")
+internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account", "audio-equalizer" to "audio", "audio-effects" to "audio")
 
 /**
  * A page whose sections are pages of their own: parent page to its section
@@ -221,7 +227,7 @@ internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to
  * folds and notes work on it unchanged.
  */
 internal val PAGE_CHILDREN = mapOf(
-    "audio" to listOf("audio-equalizer"),
+    "audio" to listOf("audio-equalizer", "audio-effects"),
 )
 
 internal val SETTINGS_HOME = listOf(
