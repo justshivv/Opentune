@@ -1399,6 +1399,8 @@ class PlaybackService : MediaLibraryService() {
         PlayingHereNotice.cancel(this)
         releaseConnect()
         ExternalStreams.playing(null, null)
+        // A stream being measured keeps what was heard of it.
+        StreamLoudness.play(null, 0L)
         // As the queue is saved while it plays, with shuffle, repeat and the songs queued by hand:
         // saved bare here, the last save before the app closed lost them all.
         (mediaSession?.player as? ExoPlayer)?.takeIf { it.mediaItemCount > 0 }?.let { p -> QueueStore.save(savedQueue(p)) }
@@ -2273,12 +2275,24 @@ class PlaybackService : MediaLibraryService() {
         return if (videoIdOf(uri) != null && isYouTubeId(item.mediaId)) PlayingRendition.YouTube else PlayingRendition.Other
     }
 
-    /** The loudness figure that belongs to the recording [item] plays, and whose it is (see [pickLoudness]). */
+    /**
+     * The loudness figure that belongs to the recording [item] plays, and whose it is (see
+     * [pickLoudness]). An add-on or JioSaavn stream with no downloaded file of its own goes by
+     * what an earlier play of it measured (see [StreamLoudness]).
+     */
     private fun loudnessPickFor(item: MediaItem): LoudnessPick? = when (val playing = playingRendition(item)) {
         PlayingRendition.Other -> null
         is PlayingRendition.Local -> com.opentune.data.local.LocalLoudness.figureFor(playing.uri.toUri())
             ?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.FILE, peak) }
+        is PlayingRendition.External -> pickLoudness(playing, StreamResolver.loudnessDbFor(item.mediaId), Downloads.downloadedLoudness(item.mediaId))
+            ?: streamKeyFor(item, playing)?.let(StreamLoudness::figureFor)?.let { (db, peak) -> LoudnessPick(db, LoudnessOrigin.STREAM, peak) }
         else -> pickLoudness(playing, StreamResolver.loudnessDbFor(item.mediaId), Downloads.downloadedLoudness(item.mediaId))
+    }
+
+    /** The lasting identity of the stream [item] plays as [playing], for its measured figure. */
+    private fun streamKeyFor(item: MediaItem, playing: PlayingRendition.External): String? {
+        val r = com.opentune.data.lossless.ExternalStreams.get(item.mediaId, playing.key) ?: return null
+        return StreamLoudness.identity(item.mediaId, r.provider, r.addonId, r.trackId, r.key)
     }
 
     /**
@@ -2347,6 +2361,11 @@ class PlaybackService : MediaLibraryService() {
             loudnessMeasuring = wanted.takeIf { loudnessMeasure != null }
         }
         prepareNextLoudness(player)
+        // A stream with no figure of its own, or only one from part of a play, is measured as it plays.
+        val streamKey = (playing as? PlayingRendition.External)?.takeIf { normalizing }
+            ?.let { external -> streamKeyFor(item, external) }
+            ?.takeIf { pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null) }
+        StreamLoudness.play(streamKey, player.duration.takeIf { it > 0 } ?: item?.mediaMetadata?.durationMs ?: 0L)
         // On the phone's own speaker, levelling only takes the loud masters
         // down, and a small speaker needs every dB; there it waits for headphones.
         val route = MediaRoute.now(this).kind
@@ -2389,6 +2408,7 @@ class PlaybackService : MediaLibraryService() {
                         !pb.loudnessNormalization -> LoudnessState.OFF
                         BitPerfectUsb.active -> LoudnessState.BYPASSED
                         loudnessRetry?.isActive == true || loudnessMeasure?.isActive == true || pendingSelection -> LoudnessState.WAITING
+                        streamKey != null -> LoudnessState.MEASURING_PLAY
                         else -> LoudnessState.UNAVAILABLE
                     },
                     route = route,

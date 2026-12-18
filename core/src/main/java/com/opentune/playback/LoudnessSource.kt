@@ -40,8 +40,8 @@ internal data class DownloadedLoudness(
     val truePeakDb: Double? = null,
 )
 
-/** Whose measurement a loudness figure is: YouTube's, or the file's own. */
-enum class LoudnessOrigin { YOUTUBE, FILE }
+/** Whose measurement a loudness figure is: YouTube's, the file's own, or an earlier play of the stream. */
+enum class LoudnessOrigin { YOUTUBE, FILE, STREAM }
 
 /**
  * A loudness figure in dB over the -14 LUFS reference, and whose measurement it is, with
