@@ -1379,10 +1379,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
-        handBack(resume = false)
         if (com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp === bitPerfectDspHook) {
             com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = null
         }
+        handBack(resume = false)
         // The card comes down with the service, and the session closes with it,
         // now: a socket left to die on its own keeps the card up until Discord's
         // heartbeat gives up on it, the best part of a minute.
