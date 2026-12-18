@@ -83,7 +83,6 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "audio", "Audio Lab", "Equalizer, effects, quality, transitions and bit-perfect output", AppIcons.GraphicEq,
         listOf(
-            "Output" to listOf("Bit-perfect output", "Output precision", "Prefer USB DAC", "DSD over PCM (DoP)"),
         ),
     ),
     // Audio Lab section page, opened from Audio Lab's Equalizer row.
@@ -120,6 +119,13 @@ internal val SETTINGS_CATEGORIES = listOf(
                 "Automix", "Automix performance", "Automix length", "Tempo match", "Always mix",
                 "Crossfade", "Keep albums gapless",
             ),
+        ),
+    ),
+    // Audio Lab section page, opened from Audio Lab's Output row.
+    SettingsCategory(
+        "audio-output", "Output", "Bit-perfect output, USB DAC and DSD", AppIcons.Usb,
+        listOf(
+            "Output" to listOf("Bit-perfect output", "Output precision", "Prefer USB DAC", "DSD over PCM (DoP)"),
         ),
     ),
     SettingsCategory(
@@ -229,7 +235,7 @@ internal val SETTINGS_CATEGORIES = listOf(
  * the page that opens it. Back from a nested page returns to its parent, and
  * search names a nested setting by its parent page and its group.
  */
-internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account", "audio-equalizer" to "audio", "audio-effects" to "audio", "audio-quality" to "audio", "audio-transition" to "audio")
+internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account", "audio-equalizer" to "audio", "audio-effects" to "audio", "audio-quality" to "audio", "audio-transition" to "audio", "audio-output" to "audio")
 
 /**
  * A page whose sections are pages of their own: parent page to its section
@@ -239,7 +245,7 @@ internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to
  * folds and notes work on it unchanged.
  */
 internal val PAGE_CHILDREN = mapOf(
-    "audio" to listOf("audio-equalizer", "audio-effects", "audio-quality", "audio-transition"),
+    "audio" to listOf("audio-equalizer", "audio-effects", "audio-quality", "audio-transition", "audio-output"),
 )
 
 internal val SETTINGS_HOME = listOf(
