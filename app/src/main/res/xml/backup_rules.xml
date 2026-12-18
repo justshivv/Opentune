@@ -9,6 +9,8 @@
     <exclude domain="sharedpref" path="subsonic.xml" />
     <exclude domain="sharedpref" path="telegram.xml" />
     <exclude domain="sharedpref" path="listenbrainz.xml" />
+    <!-- The Connect group's secret: sealed with a key the backup can't carry, and not wanted elsewhere. -->
+    <exclude domain="sharedpref" path="connect.xml" />
     <!-- InnerTubeX caches: the solved player and its config, fetched again when missing. -->
     <exclude domain="sharedpref" path="innertubex_player_config.xml" />
     <exclude domain="file" path="innertubex_players/" />

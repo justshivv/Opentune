@@ -99,4 +99,18 @@ class DownloadManagementTest {
         assertEquals(setOf(songs[1].videoId), selected.active)
         assertEquals(3, selected.stored.size)
     }
+
+    @Test fun aLargePlaylistHandsWorkManagerOnlyABoundedWindow() {
+        val batch = (1..60).map { Song("queue-$it", "Song $it", "Artist", null) }
+        Downloads.enqueueAll(context, batch)
+        assertEquals(batch.size, batch.count { Downloads.entryNow(it.videoId)?.state == DownloadState.QUEUED })
+        assertEquals(Downloads.MAX_ACTIVE, batch.count { Downloads.entryNow(it.videoId)?.workId != null })
+        // The rest wait in order and take each freed slot.
+        val active = batch.filter { Downloads.entryNow(it.videoId)?.workId != null }
+        Downloads.remove(context, active.first().videoId)
+        val next = batch.first { it.videoId !in active.map { a -> a.videoId } }
+        assertNotNull("the next waiting song takes the freed slot", Downloads.entryNow(next.videoId)?.workId)
+        assertEquals(Downloads.MAX_ACTIVE, batch.count { Downloads.entryNow(it.videoId)?.workId != null })
+        Downloads.cancelAll(context, batch)
+    }
 }
