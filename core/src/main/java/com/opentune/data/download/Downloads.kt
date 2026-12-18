@@ -28,7 +28,6 @@ import com.opentune.data.settings.AppSettings
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -320,19 +319,19 @@ object Downloads {
      * figure once it's done: one kept now, or one already there, perhaps measured by another
      * caller (the song after, the background) while this one waited for the lock.
      */
-    suspend fun measureLoudness(videoId: String): Boolean = com.opentune.playback.SpectralDecoder.measuring.withLock {
-        val found = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE } ?: return false
-        if (found.currentMeasurement() != null) return true
+    suspend fun measureLoudness(videoId: String, urgent: Boolean = true): Boolean = com.opentune.playback.SpectralDecoder.measuringTurn(urgent) turn@{
+        val found = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE } ?: return@turn false
+        if (found.currentMeasurement() != null) return@turn true
         val entry = found
-        val path = entry.path ?: return false
-        val file = File(path).takeIf { it.isFile && it.length() == entry.bytes } ?: return false
+        val path = entry.path ?: return@turn false
+        val file = File(path).takeIf { it.isFile && it.length() == entry.bytes } ?: return@turn false
         val attempt = "$path:${entry.bytes}"
-        if (attempt in unmeasurable) return false
+        if (attempt in unmeasurable) return@turn false
         val result = com.opentune.playback.SpectralDecoder.measure(file)
         if (result == null) {
             // Cancelled isn't unmeasurable: a skipped song's file is measured another time.
             if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive != false) unmeasurable += attempt
-            return false
+            return@turn false
         }
         var kept = false
         _entries.update { entries ->
@@ -357,8 +356,8 @@ object Downloads {
 
     /**
      * Measures [videoId]'s file in the background, when [backgroundMeasuring] allows. Waiting
-     * files queue here, not on the measuring lock, so the song playing waits for one file at
-     * most, never for a whole playlist's worth. The song playing and the one after it don't
+     * files queue here and step aside for the song playing (see SpectralDecoder.measuringTurn),
+     * so it waits for one file at most, never for a whole playlist's worth. The song playing and the one after it don't
      * wait for this: playback measures them itself.
      */
     fun measureSoon(videoId: String) {
@@ -371,7 +370,7 @@ object Downloads {
                     val next = synchronized(waiting) {
                         waiting.firstOrNull()?.also(waiting::remove) ?: run { draining = null; null }
                     } ?: break
-                    measureLoudness(next)
+                    measureLoudness(next, urgent = false)
                     kotlinx.coroutines.delay(BACKGROUND_GAP_MS)
                 }
             }
@@ -409,7 +408,7 @@ object Downloads {
             .sortedByDescending { it.addedAt }.map { it.song.videoId }
         for (id in ids) {
             while (!backgroundMeasuring()) kotlinx.coroutines.delay(BACKGROUND_WAIT_MS)
-            measureLoudness(id)
+            measureLoudness(id, urgent = false)
             kotlinx.coroutines.delay(BACKGROUND_GAP_MS)
         }
     }
@@ -1081,7 +1080,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // under way. Any other is measured in the background (see Downloads.measureSoon).
             val youtube = addon == null && !fromSaavn
             val measuredNow = if (exporting && DownloadExport.compatible(target))
-                com.opentune.playback.SpectralDecoder.measuring.withLock { com.opentune.playback.SpectralDecoder.measure(target) }
+                com.opentune.playback.SpectralDecoder.measuringTurn(urgent = false) { com.opentune.playback.SpectralDecoder.measure(target) }
             else null
             // Stopped while measuring: not done, so the job runs again rather than leaving a half-finished entry.
             kotlinx.coroutines.yield()

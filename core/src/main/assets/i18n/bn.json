@@ -3821,6 +3821,8 @@
   "Your daylist · it changes through the day": "আপনার ডেলিস্ট · সারাদিন ধরে বদলায়",
   "Your devices": "আপনার ডিভাইস",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "আপনার ডিভাইসগুলোর কী আপনার YouTube অ্যাকাউন্টে এনক্রিপশন ছাড়া ছিল, তাই সেটি বদলানো হয়েছে। আপনার অন্য ডিভাইসগুলো কড়া নাড়লে আবার তাদের ঢুকতে দিন।",
+  "Your download": "আপনার ডাউনলোড",
+  "Your download, peak {0} dBTP": "আপনার ডাউনলোড, পিক {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "আপনার ইমেল ও পাসওয়ার্ড সরাসরি Discord-এ যায় এবং রাখা হয় না। এই ফোনে শুধু সাইন-ইন এনক্রিপ্ট করে রাখা হয়।",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "আপনার এক্সপোর্ট সাধারণত গঠিত ফাইলে আসে (প্রায়ই zip আর্কাইভে CSV) এবং বড় হতে পারে, তাই যথেষ্ট খালি জায়গা আছে কিনা নিশ্চিত করুন।",
   "Your first hour of {0}": "{0}-এর আপনার প্রথম ঘণ্টা",

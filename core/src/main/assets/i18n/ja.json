@@ -3887,6 +3887,8 @@
   "Your daylist · it changes through the day": "あなたのデイリスト · 1 日のうちに変化します",
   "Your devices": "自分のデバイス",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "デバイスの鍵が YouTube アカウントに暗号化されずに保存されていたため、鍵を変更しました。ほかのデバイスがノックしてきたら、もう一度参加を許可してください。",
+  "Your download": "ダウンロード済みのファイル",
+  "Your download, peak {0} dBTP": "ダウンロード済みのファイル、ピーク {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "メールアドレスとパスワードは Discord に直接送られ、保存されません。このスマートフォンにはログイン情報だけが暗号化して保存されます。",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "エクスポートは通常、構造化されたファイル（多くは zip アーカイブ内の CSV）で届き、サイズが大きいことがあるため、十分な空き容量を確保してください。",
   "Your first hour of {0}": "{0} の最初の 1 時間",

@@ -3887,6 +3887,8 @@
   "Your daylist · it changes through the day": "你的时段歌单 · 随时段变化",
   "Your devices": "你的设备",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "你的设备密钥以明文形式存放在你的 YouTube 账号中，因此已更换。其他设备敲门时，请再次让它们加入。",
+  "Your download": "你的下载",
+  "Your download, peak {0} dBTP": "你的下载，峰值 {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "你的邮箱和密码会直接发送给 Discord，不会被保存。只有登录信息会加密保存在此手机上。",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "导出通常以结构化文件形式提供（多为 zip 归档中的 CSV），可能很大，请确保有足够的可用存储空间。",
   "Your first hour of {0}": "你听 {0} 的第一个小时",

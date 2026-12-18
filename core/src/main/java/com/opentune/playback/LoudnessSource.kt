@@ -40,8 +40,8 @@ internal data class DownloadedLoudness(
     val truePeakDb: Double? = null,
 )
 
-/** Whose measurement a loudness figure is: YouTube's, or the file's own. */
-enum class LoudnessOrigin { YOUTUBE, FILE }
+/** Whose measurement a loudness figure is: YouTube's, the file's own, or (for its stream) the download of the same recording. */
+enum class LoudnessOrigin { YOUTUBE, FILE, DOWNLOAD }
 
 /**
  * A loudness figure in dB over the -14 LUFS reference, and whose measurement it is, with
@@ -67,19 +67,19 @@ internal fun pickLoudness(playing: PlayingRendition, youtubeDb: Double?, downloa
         }
         is PlayingRendition.External -> download
             ?.takeIf { !it.fromYouTube && sameRecording(playing, it) }
-            ?.let { it.measured() ?: it.db?.let { db -> LoudnessPick(db, LoudnessOrigin.FILE) } }
+            ?.let { it.measured(LoudnessOrigin.DOWNLOAD) ?: it.db?.let { db -> LoudnessPick(db, LoudnessOrigin.DOWNLOAD) } }
         // Not the download's or YouTube's business: its own figure comes from LocalLoudness.
         is PlayingRendition.Local, PlayingRendition.Other -> null
     }
 
-private fun DownloadedLoudness.measured(): LoudnessPick? =
-    measuredDb?.let { LoudnessPick(it, LoudnessOrigin.FILE, truePeakDb) }
+private fun DownloadedLoudness.measured(origin: LoudnessOrigin = LoudnessOrigin.FILE): LoudnessPick? =
+    measuredDb?.let { LoudnessPick(it, origin, truePeakDb) }
 
 /**
  * Whether the stream [playing] is the file [download] holds: the same rendition, or for a
  * download from before renditions were kept with it, the same provider's file in the same codec.
  */
-private fun sameRecording(playing: PlayingRendition.External, download: DownloadedLoudness): Boolean =
+internal fun sameRecording(playing: PlayingRendition.External, download: DownloadedLoudness): Boolean =
     if (download.renditionKey != null) download.renditionKey == playing.key
     else playing.provider != null && playing.codec != null &&
         playing.provider == download.provider && playing.codec.equals(download.codec, ignoreCase = true)

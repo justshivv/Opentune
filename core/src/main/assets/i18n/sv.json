@@ -3887,6 +3887,8 @@
   "Your daylist · it changes through the day": "Din daylist · den ändras under dagen",
   "Your devices": "Dina enheter",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Nyckeln för dina enheter låg okrypterad i ditt YouTube-konto, så den har bytts. Släpp in dina andra enheter igen när de knackar på.",
+  "Your download": "Din nedladdning",
+  "Your download, peak {0} dBTP": "Din nedladdning, topp {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "Din e-postadress och ditt lösenord går direkt till Discord och sparas inte. Bara inloggningen sparas krypterad på den här telefonen.",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "Exporten kommer oftast i strukturerade filer (ofta CSV i zip-arkiv) och kan vara stor, så se till att du har tillräckligt med ledigt lagringsutrymme.",
   "Your first hour of {0}": "Din första timme med {0}",

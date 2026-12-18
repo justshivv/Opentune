@@ -12,7 +12,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
@@ -40,36 +39,53 @@ object LocalLoudness {
     private var file: File? = null
     private var pending: Job? = null
 
+    /** The kept figures, read off the main thread at start-up (up to 20,000 of them). */
+    private val loaded = kotlinx.coroutines.CompletableDeferred<Unit>()
+
     fun init(context: Context) {
         val f = File(context.filesDir, "local_loudness.json")
         file = f
-        runCatching { stored.putAll(json.decodeFromString(serializer, f.readText())) }
+        scope.launch {
+            runCatching { stored.putAll(json.decodeFromString(serializer, f.readText())) }
+            loaded.complete(Unit)
+        }
     }
 
-    /** [uri]'s figure in dB over the -14 LUFS reference and its true peak, once checked or measured. */
-    fun figureFor(uri: Uri): Pair<Double, Double>? =
-        current[uri.toString()]?.let { it.lufs - LoudnessCheck.REFERENCE_LUFS to it.truePeakDb }
+    /**
+     * [uri]'s figure in dB over the -14 LUFS reference and its true peak: once checked or
+     * measured, or the kept one meanwhile, so a song played since doesn't start at 0 dB on each
+     * launch (a file changed since is measured again by [prepare], and its new figure eases in).
+     */
+    fun figureFor(uri: Uri): Pair<Double, Double>? {
+        val key = uri.toString()
+        val figure = current[key] ?: stored[key]?.takeIf { it.method == com.opentune.data.download.MeasuredLoudness.METHOD }
+        return figure?.let { it.lufs - LoudnessCheck.REFERENCE_LUFS to it.truePeakDb }
+    }
 
     /**
      * Makes [uri]'s figure current: the kept one if the file is unchanged, else a new
      * measurement, one file at a time. True when a figure is ready for it.
      */
+    /** Whether [uri]'s figure has been checked against the file as it is now, this session. */
+    fun checked(uri: Uri): Boolean = current.containsKey(uri.toString())
+
     suspend fun prepare(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        loaded.await()
         val key = uri.toString()
         val (size, modified) = stat(context, uri) ?: return@withContext false
         stored[key]?.takeIf { it.size == size && it.modified == modified && it.method == com.opentune.data.download.MeasuredLoudness.METHOD }
             ?.let { current[key] = it; return@withContext true }
         val attempt = "$key:$size:$modified"
         if (attempt in unmeasurable) return@withContext false
-        SpectralDecoder.measuring.withLock {
-            current[key]?.let { if (it.size == size && it.modified == modified) return@withLock true }
+        SpectralDecoder.measuringTurn(urgent = true) turn@{
+            current[key]?.let { if (it.size == size && it.modified == modified) return@turn true }
             val result = SpectralDecoder.measure { it.setDataSource(context, uri, null) }
             if (result == null) {
                 if (coroutineContext[Job]?.isActive != false) unmeasurable += attempt
-                return@withLock false
+                return@turn false
             }
             // Changed while it was read: the figure is for neither version.
-            if (stat(context, uri) != size to modified) return@withLock false
+            if (stat(context, uri) != size to modified) return@turn false
             val measured = Measured(result.integratedLufs, result.truePeakDb, size, modified, com.opentune.data.download.MeasuredLoudness.METHOD)
             current[key] = measured
             stored[key] = measured

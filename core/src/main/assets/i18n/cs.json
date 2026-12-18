@@ -3821,6 +3821,8 @@
   "Your daylist · it changes through the day": "Váš daylist · mění se během dne",
   "Your devices": "Vaše zařízení",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Klíč vašich zařízení byl ve vašem účtu YouTube nezašifrovaný, a proto byl změněn. Až vaše další zařízení zaklepou, znovu je pusťte dovnitř.",
+  "Your download": "Vaše stažená skladba",
+  "Your download, peak {0} dBTP": "Vaše stažená skladba, špička {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "Váš e-mail a heslo jdou přímo do Discordu a neukládají se. V tomto telefonu se uchová jen zašifrované přihlášení.",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "Export obvykle přijde ve strukturovaných souborech (často CSV v archivech zip) a může být velký, takže si zajistěte dost volného místa.",
   "Your first hour of {0}": "Vaše první hodina roku {0}",

@@ -3887,6 +3887,8 @@
   "Your daylist · it changes through the day": "A daylisted · a nap folyamán változik",
   "Your devices": "Eszközeid",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Az eszközeid kulcsa titkosítatlanul volt a YouTube-fiókodban, ezért lecseréltük. Engedd be újra a többi eszközödet, amikor kopognak.",
+  "Your download": "A letöltésed",
+  "Your download, peak {0} dBTP": "A letöltésed, csúcs {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "Az e-mail-címed és a jelszavad egyenesen a Discordhoz kerül, és nem tároljuk őket. Csak a bejelentkezés marad meg ezen a telefonon, titkosítva.",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "Az export általában strukturált fájlokban érkezik (gyakran CSV zip-archívumokban), és nagy lehet, ezért legyen elég szabad tárhelyed.",
   "Your first hour of {0}": "Az első órád ezzel: {0}",

@@ -3887,6 +3887,8 @@
   "Your daylist · it changes through the day": "Votre daylist · elle change au fil de la journée",
   "Your devices": "Vos appareils",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "La clé de vos appareils se trouvait en clair dans votre compte YouTube, elle a donc été changée. Laissez entrer vos autres appareils quand ils frapperont.",
+  "Your download": "Votre téléchargement",
+  "Your download, peak {0} dBTP": "Votre téléchargement, crête {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "Votre e-mail et votre mot de passe vont directement à Discord et ne sont pas conservés. Seule la connexion est conservée sur ce téléphone, chiffrée.",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "Votre export arrive généralement sous forme de fichiers structurés (souvent des CSV dans des archives zip) et peut être volumineux : prévoyez assez d'espace libre.",
   "Your first hour of {0}": "Votre première heure de {0}",

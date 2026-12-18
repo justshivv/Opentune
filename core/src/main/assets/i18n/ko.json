@@ -3887,6 +3887,8 @@
   "Your daylist · it changes through the day": "나의 데이리스트 · 하루 동안 바뀌어요",
   "Your devices": "내 기기",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "기기 키가 YouTube 계정에 암호화되지 않은 상태로 있어서 키를 변경했습니다. 다른 기기가 노크하면 다시 들여보내 주세요.",
+  "Your download": "내 다운로드",
+  "Your download, peak {0} dBTP": "내 다운로드, 피크 {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "이메일과 비밀번호는 Discord로 바로 전송되며 보관되지 않아요. 로그인 정보만 이 휴대폰에 암호화되어 보관돼요.",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "내보내기는 보통 구조화된 파일(대개 zip 아카이브 안의 CSV)로 오며 용량이 클 수 있으니 여유 공간이 충분한지 확인하세요.",
   "Your first hour of {0}": "{0}과(와) 함께한 첫 1시간",

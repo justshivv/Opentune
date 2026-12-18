@@ -3821,6 +3821,8 @@
   "Your daylist · it changes through the day": "Daylist-ul tău · se schimbă de-a lungul zilei",
   "Your devices": "Dispozitivele tale",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Cheia dispozitivelor tale era necriptată în contul tău YouTube, așa că a fost schimbată. Lasă-ți din nou celelalte dispozitive să intre când bat la ușă.",
+  "Your download": "Descărcarea ta",
+  "Your download, peak {0} dBTP": "Descărcarea ta, vârf {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "Adresa de e-mail și parola ajung direct la Discord și nu se păstrează. Doar conectarea se păstrează pe acest telefon, criptată.",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "Exportul vine de obicei în fișiere structurate (adesea CSV în arhive zip) și poate fi mare, așa că asigură-te că ai suficient spațiu liber.",
   "Your first hour of {0}": "Prima ta oră din {0}",

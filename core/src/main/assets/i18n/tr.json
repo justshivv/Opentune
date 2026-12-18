@@ -3821,6 +3821,8 @@
   "Your daylist · it changes through the day": "Günün listesi · gün boyunca değişir",
   "Your devices": "Cihazlarınız",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Cihazlarınızın anahtarı YouTube hesabınızda şifrelenmeden duruyordu, bu yüzden değiştirildi. Diğer cihazlarınız kapıyı çaldığında onları yeniden içeri alın.",
+  "Your download": "İndirmeniz",
+  "Your download, peak {0} dBTP": "İndirmeniz, tepe {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "E-postanız ve şifreniz doğrudan Discord'a gider ve saklanmaz. Bu telefonda yalnızca oturum, şifreli olarak saklanır.",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "Dışa aktarım genellikle yapılandırılmış dosyalar hâlinde (çoğunlukla zip arşivlerinde CSV) gelir ve büyük olabilir, bu yüzden yeterli boş depolama alanınız olduğundan emin olun.",
   "Your first hour of {0}": "{0} yılının ilk saati",

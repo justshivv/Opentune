@@ -3865,6 +3865,8 @@
   "Your daylist · it changes through the day": "你的 daylist · 會隨著一天的時段變化",
   "Your devices": "你的裝置",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "你的裝置金鑰以未加密的形式存放在你的 YouTube 帳戶中，因此已經更換。其他裝置敲門時，請再次讓它們加入。",
+  "Your download": "你的下載",
+  "Your download, peak {0} dBTP": "你的下載，峰值 {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "你的電子郵件和密碼會直接傳送給 Discord，不會被保存。只有登入資訊會加密保存在這支手機上。",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "匯出資料通常以結構化檔案提供（多為 zip 封存檔中的 CSV），可能很大，請確保有足夠的可用儲存空間。",
   "Your first hour of {0}": "你在 {0} 的第一個小時",
