@@ -4507,11 +4507,11 @@ class PlaybackService : MediaLibraryService() {
         /** How long another device's session waits for this phone's player to start after a hand-over. */
         const val HAND_OVER_WAIT_MS = 4_000L
 
-        /** Bounds on the loudness gain, in millibels: down 15 dB, up 3 dB at most. */
+        /** How long into a song with no figure YouTube is asked for one again. */
         const val LOUDNESS_RETRY_MS = 6_000L
         /** A change of level this far into a song is eased in; before, it's simply the song's level. */
         const val LOUDNESS_EASE_AFTER_MS = 1_500L
-        /** Easing a late figure in: a decibel a step, a step every 60 ms. */
+        /** Easing a change of level in: a decibel a step, a step every 60 ms. */
         const val LOUDNESS_EASE_STEP_MB = 100
         const val LOUDNESS_EASE_STEP_MS = 60L
         /**
@@ -4655,6 +4655,7 @@ class PlaybackService : MediaLibraryService() {
         /** How much of a song ahead's FLAC is fetched before it plays, unless the whole of it is asked for. */
         const val FLAC_START_AHEAD_MS = 10_000L
         const val BACK_BUFFER_MS = 30_000
+        /** Bounds on the loudness gain, in millibels: down 15 dB, up 9 dB at most (see loudnessGainDb for each level's own cap). */
         const val MIN_LOUDNESS_GAIN_MB = -1500
         const val MAX_LOUDNESS_GAIN_MB = 900
 
