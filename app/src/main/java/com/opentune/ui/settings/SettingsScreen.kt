@@ -186,7 +186,7 @@ fun SettingsScreen(
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
     if (sourcesOpen) AudioAddonsSheet { sourcesOpen = false }
     val open = SETTINGS_CATEGORIES.firstOrNull { it.key == openKey }
-    androidx.activity.compose.BackHandler(enabled = open != null) { openKey = if (openKey == "discordcard") "account" else null }
+    androidx.activity.compose.BackHandler(enabled = open != null) { openKey = NESTED_PAGES[openKey] }
     val q = query.trim()
     val languageContext = LocalContext.current
     // Kept out here, so coming back from a page finds the main list where it was left.
@@ -229,7 +229,30 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (page != null) {
-                        item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = { openKey = if (openKey == "discordcard") "account" else null }) }
+                        item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = { openKey = NESTED_PAGES[openKey] }) }
+                        // A page of section pages (Audio Lab): one row per section, each
+                        // opening its own page. The sections' settings are claimed on
+                        // those pages, never here, so nothing is shown twice.
+                        PAGE_CHILDREN[page.key]?.let { childKeys ->
+                            val children = childKeys.mapNotNull { k -> SETTINGS_CATEGORIES.firstOrNull { it.key == k } }
+                            if (children.isNotEmpty()) {
+                                item(key = "children:${page.key}") {
+                                    GroupCard {
+                                        children.forEachIndexed { i, child ->
+                                            if (i > 0) RowDivider()
+                                            NavRow(
+                                                child.title,
+                                                { openKey = child.key },
+                                                summary = sectionPageSummary(child),
+                                                icon = ImageVector.vectorResource(child.iconRes),
+                                                titleMaxLines = 2,
+                                                summaryMaxLines = 2,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         placed.filter { it.category == page && it.entry.title !in MAIN_PAGE_ONLY }.groupBy { it.group }.forEach { (group, rows) ->
                             item(key = "label:$group") {
                                 when {
@@ -337,7 +360,13 @@ fun SettingsScreen(
                             if (hits.isEmpty()) {
                                 item { Text(com.opentune.i18n.Tr.f("No settings match \"{0}\".", q), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp)) }
                             }
-                            hits.groupBy { "${it.category.title} · ${it.group}" }.forEach { (where, rows) ->
+                            hits.groupBy {
+                                // A nested page's settings are named by the page that
+                                // opens it: "Audio Lab · Transition", not the section twice.
+                                val parent = NESTED_PAGES[it.category.key]
+                                    ?.let { k -> SETTINGS_CATEGORIES.firstOrNull { c -> c.key == k } }
+                                "${parent?.title ?: it.category.title} · ${it.group}"
+                            }.forEach { (where, rows) ->
                                 item(key = "hit:$where") { GroupLabel(where) }
                                 item(key = "hitcard:$where") {
                                     GroupCard {
@@ -419,6 +448,13 @@ fun SettingsScreen(
         }
     }
 }
+
+/**
+ * What a section page's row says on its parent page. The category summary
+ * until a section reports its live state (see Audio Lab's rows).
+ */
+@Composable
+private fun sectionPageSummary(child: SettingsCategory): String = child.summary
 
 /** What the Audio sources row says: how many lossless sources are on, or that there are none yet. */
 @Composable

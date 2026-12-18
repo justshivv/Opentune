@@ -31,7 +31,7 @@ internal val FOLDED_TAIL = mapOf(
     "Spotify & Discord" to 3,
 )
 
-internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates", "Discord card")
+internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates", "Discord card", "Equalizer", "Audio effects", "Audio quality", "Transition", "Output")
 
 /** Subsections whose settings sit side by side in one row instead of stacked: the two developers. */
 internal val SIDE_BY_SIDE_GROUPS = setOf("Developers")
@@ -193,8 +193,23 @@ internal val SETTINGS_CATEGORIES = listOf(
 )
 
 /** How the main Settings page groups its pages: what's yours, how it sounds, how it looks, the app. */
-/** Pages opened from a row on another page rather than from the main list: page to the page that opens it. */
+/**
+ * Pages that live inside another page rather than on the main list: page to
+ * the page that opens it. Back from a nested page returns to its parent, and
+ * search names a nested setting by its parent page and its group.
+ */
 internal val NESTED_PAGES = mapOf("discordcard" to "account")
+
+/**
+ * A page whose sections are pages of their own: parent page to its section
+ * pages, in order. The parent shows one row per section page and nothing
+ * else of theirs; each section's settings live on its own page, claimed
+ * there exactly once. A section page is an ordinary category, so search,
+ * folds and notes work on it unchanged.
+ */
+internal val PAGE_CHILDREN = mapOf<String, List<String>>(
+    // Audio Lab's section pages join here as they are built.
+)
 
 internal val SETTINGS_HOME = listOf(
     "You" to listOf("account", "history"),
