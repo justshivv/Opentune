@@ -20,7 +20,6 @@ internal val FOLDED_GROUPS = mapOf(
     "Spotify & Discord" to 1,
     "More services" to 1,
     "Seek bar" to 2,
-    "Between songs" to 3,
     "Pages" to 3,
     "Music videos" to 3,
     "On the player" to 3,
@@ -71,20 +70,31 @@ internal val SETTINGS_CATEGORIES = listOf(
             "Links" to listOf("Open YouTube Music links"),
         ),
     ),
+    // Audio Lab: the one home for everything that shapes the sound —
+    // equalizer, effects, quality, transitions and output. No audio
+    // setting lives anywhere else.
     SettingsCategory(
-        "audio", "Sound and quality", "Streaming quality, lossless, loudness, effects and bit-perfect output", AppIcons.GraphicEq,
+        "audio", "Audio Lab", "Equalizer, effects, quality, transitions and bit-perfect output", AppIcons.GraphicEq,
         listOf(
-            "Streaming quality" to listOf("On Wi-Fi", "On mobile data", "Add-on quality", "Upgrade quality while playing"),
-            "Lossless" to listOf("Lossless streaming", "Dolby Atmos", "Audio sources", "Unmetered networks only", "Not on the phone's speaker"),
-            "Loudness" to listOf("Loudness normalization", "Volume level", "Normalize on the phone speaker"),
-            "Effects" to listOf("Equalizer", "Remix", "Clarity", "Spatial audio", "System spatial audio", "System audio effects"),
-            "Output and bit-perfect" to listOf("Bit-perfect output", "Output precision", "Prefer USB DAC", "DSD over PCM (DoP)"),
+            "Equalizer" to listOf("Equalizer", "System audio effects"),
+            "Audio effects" to listOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
+            "Audio quality" to listOf(
+                "On Wi-Fi", "On mobile data", "Add-on quality", "Upgrade quality while playing",
+                "Lossless streaming", "Dolby Atmos", "Audio sources", "Unmetered networks only",
+                "Not on the phone's speaker", "Loudness normalization", "Volume level",
+                "Normalize on the phone speaker",
+            ),
+            "Transition" to listOf(
+                "Automix", "Automix performance", "Automix length", "Tempo match", "Always mix",
+                "Crossfade", "Keep albums gapless",
+            ),
+            "Output" to listOf("Bit-perfect output", "Output precision", "Prefer USB DAC", "DSD over PCM (DoP)"),
         ),
     ),
     SettingsCategory(
-        "playback", "Playback", "Automix and crossfade, loading ahead, autoplay, headphones and music videos", AppIcons.PlayCircle,
+        "playback", "Playback", "Loading ahead, autoplay, headphones and music videos", AppIcons.PlayCircle,
         listOf(
-            "Between songs" to listOf("Automix", "Automix performance", "Automix length", "Tempo match", "Always mix", "Crossfade", "Keep albums gapless", "Fade on pause and skip", "Fade length", "Skip silence"),
+            "Between songs" to listOf("Fade on pause and skip", "Fade length", "Skip silence"),
             "Loading ahead" to listOf("Data saver", "Preload upcoming songs", "Preload more songs", "Songs to preload", "Preload whole lossless songs", "Boost preloading on Wi-Fi"),
             "Autoplay and suggestions" to listOf("Autoplay", "Recommendations", "Smart shuffle", "Songs, not music videos", "Don't repeat songs in current session"),
             "Headphones and background" to listOf("Resume when headphones connect", "Resume after other apps", "Pause at zero volume", "Background playback", "Stop music on close from recents"),
