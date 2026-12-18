@@ -132,14 +132,22 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
 
         private fun lufs(meanSquare: Double) = -0.691 + 10 * log10(meanSquare)
 
-        /** BS.1770's channel weights: surrounds count 1.41, the LFE not at all (5.1 in Android's order). */
+        /**
+         * BS.1770's channel weights: surrounds count 1.41, the LFE not at all (5.1 in Android's
+         * order). A mono file plays on both speakers, so it counts as the two identical channels
+         * heard (EBU Tech 3341's dual mono): measured as one, it read 3 dB quiet and was lifted 3 dB too far.
+         */
         internal fun channelWeight(channels: Int, channel: Int): Double = when {
+            channels == 1 -> 2.0
             channels == 6 && channel == 3 -> 0.0
             channels == 6 && channel >= 4 -> 1.41
             else -> 1.0
         }
 
-        /** How far to oversample for the true peak: to at least 192 kHz, as BS.1770 asks. */
+        /**
+         * How far to oversample for the true peak: 4x at 44.1 and 48 kHz and 2x at 88.2 and 96 kHz,
+         * as BS.1770 asks 4x at 48 kHz. That is 176.4 kHz or more; 44.1 kHz material doesn't reach 192.
+         */
         internal fun oversampling(rate: Int): Int = when {
             rate >= 176_400 -> 1
             rate >= 88_200 -> 2

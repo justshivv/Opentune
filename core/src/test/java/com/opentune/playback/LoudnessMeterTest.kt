@@ -40,6 +40,12 @@ class LoudnessMeterTest {
         }
     }
 
+    @Test fun aMonoFileReadsAsLoudAsTheSameAudioInStereo() {
+        val stereo = stereoSine(-20.0, 44_100)
+        val mono = FloatArray(stereo.size / 2) { stereo[it * 2] }
+        assertEquals(measure(stereo, 44_100)!!.integratedLufs, measure(mono, 44_100, channels = 1)!!.integratedLufs, 0.01)
+    }
+
     @Test fun aPeakBetweenSamplesCounts() {
         // A quarter-rate sine 45° off the sample grid: every sample sits 3 dB under the crest.
         val rate = 48_000
@@ -97,5 +103,7 @@ class LoudnessMeterTest {
         assertEquals(0.0, LoudnessMeter.channelWeight(6, 3), 0.0)
         assertEquals(1.41, LoudnessMeter.channelWeight(6, 4), 0.0)
         assertEquals(1.0, LoudnessMeter.channelWeight(2, 1), 0.0)
+        // Mono plays on both speakers: as loud as the same audio in stereo.
+        assertEquals(2.0, LoudnessMeter.channelWeight(1, 0), 0.0)
     }
 }

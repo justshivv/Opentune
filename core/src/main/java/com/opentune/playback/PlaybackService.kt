@@ -2242,14 +2242,15 @@ class PlaybackService : MediaLibraryService() {
     private var loudnessMeasuring: Pair<String, PlayingRendition>? = null
     /** The song the effect's gain was last set for: a change of level within it is eased. */
     private var loudnessSongId: String? = null
-    /** Measuring the next song's file ahead of it. */
+    /** Measuring the next song's file ahead of it, and which song that is. */
     private var loudnessAhead: Job? = null
+    private var loudnessAheadId: String? = null
     /** Easing a figure that arrived mid-song in. */
     private var loudnessRamp: Job? = null
-    /** The loudness gain on the playing song, for a crossfade tail playing it out. */
-    private var appliedLoudnessMb: Int? = null
-    /** The gain the effect is set to right now, which a ramp passes through on its way to [appliedLoudnessMb]. */
+    /** The gain the effect is set to right now, which a ramp passes through on its way to the song's. */
     private var enhancerMb: Int? = null
+    /** Applying loudness again a moment after an output came or went (see [recheckLoudnessRoute]). */
+    private var loudnessRouteCheck: Job? = null
 
     /**
      * The loudness gain, in millibels, normalization gives [item] when it plays, or null
@@ -2356,6 +2357,9 @@ class PlaybackService : MediaLibraryService() {
         val speakerHold = pb.loudnessNormalization && !pb.normalizeOnSpeaker && route == MediaRoute.Kind.PHONE_SPEAKER
         NerdStats.onLoudnessOffOnSpeaker(speakerHold)
         val on = normalizing && pick != null
+        // A new effect (a new audio session mid-song) starts at the song's level: the old one
+        // held it, and easing in from 0 dB would start a cut too loud.
+        var created = false
         val enhancer = loudnessEnhancer?.takeIf { loudnessSession == session }
             ?: runCatching { LoudnessEnhancer(session) }
                 .onFailure { Log.w(TAG, "LoudnessEnhancer unavailable", it) }
@@ -2365,14 +2369,14 @@ class PlaybackService : MediaLibraryService() {
                     loudnessEnhancer = it
                     loudnessSession = session
                     enhancerMb = null
+                    created = true
                 }
             ?: return
         runCatching {
             if (on) {
                 val gainMb = (loudnessGainDb(pick.db, pb.volumeLevel, speakerHold, pick.truePeakDb) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
-                setLoudnessGain(enhancer, gainMb, ease = id == loudnessSongId && player.currentPosition > LOUDNESS_EASE_AFTER_MS)
+                setLoudnessGain(enhancer, gainMb, ease = !created && id == loudnessSongId && player.currentPosition > LOUDNESS_EASE_AFTER_MS)
                 loudnessSongId = id
-                appliedLoudnessMb = gainMb
                 NerdStats.onLoudnessGain(gainMb / 100f)
                 NerdStats.onLoudness(LoudnessReport(
                     if (speakerHold) LoudnessState.SPEAKER_HOLD else LoudnessState.APPLIED,
@@ -2383,7 +2387,6 @@ class PlaybackService : MediaLibraryService() {
                 enhancer.setTargetGain(0)
                 enhancer.enabled = false
                 enhancerMb = null
-                appliedLoudnessMb = null
                 // This song is at 0 dB now: a figure for it later eases in from there.
                 loudnessSongId = id
                 NerdStats.onLoudnessGain(null)
@@ -2439,9 +2442,15 @@ class PlaybackService : MediaLibraryService() {
     private fun prepareNextLoudness(player: Player) {
         if (!AppSettings.playback.value.loudnessNormalization || BitPerfectUsb.active) return
         val next = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let(player::getMediaItemAt) ?: return
-        if (loudnessAhead?.isActive == true) return
+        if (loudnessAhead?.isActive == true) {
+            if (loudnessAheadId == next.mediaId) return
+            // Measuring a song that's no longer next: stopped, unless it's the one playing now
+            // (skipped to), whose own measurement waits for it and takes its figure.
+            if (loudnessAheadId != player.currentMediaItem?.mediaId) loudnessAhead?.cancel() else return
+        }
         // Behind the playing song's own measurement, which holds the same one-at-a-time lock.
         loudnessAhead = measureLoudness(next) {}
+        loudnessAheadId = next.mediaId.takeIf { loudnessAhead != null }
     }
 
     private val artistCredits = LinkedHashMap<String, com.opentune.data.model.Song>()
@@ -3756,6 +3765,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            if (devicesListed) recheckLoudnessRoute()
             applyPreferredDevice()
             // An HDMI or optical output may take Dolby as it is.
             DolbyOutput.refresh(this@PlaybackService)
@@ -3775,6 +3785,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            recheckLoudnessRoute()
             applyPreferredDevice()
             DolbyOutput.refresh(this@PlaybackService)
             if (removedDevices.orEmpty().any { it.type in USB_OUTPUTS }) BitPerfectUsb.devicesChanged()
@@ -3782,6 +3793,22 @@ class PlaybackService : MediaLibraryService() {
         }
     }
     private var devicesListed = false
+
+    /**
+     * An output came or went: the phone-speaker rule follows where media is routed, and the
+     * route can change after this callback (a Bluetooth headset connects, then becomes the
+     * media route), so loudness is applied again once it has settled. An unchanged level
+     * isn't set again (see [setLoudnessGain]).
+     */
+    private fun recheckLoudnessRoute() {
+        loudnessRouteCheck?.cancel()
+        loudnessRouteCheck = scope.launch {
+            for (wait in LOUDNESS_ROUTE_CHECKS_MS) {
+                delay(wait)
+                applyLoudness()
+            }
+        }
+    }
 
     /**
      * Headphones or a Bluetooth device came on: play the paused queue, if
@@ -4514,6 +4541,8 @@ class PlaybackService : MediaLibraryService() {
         const val LOUDNESS_RETRY_MS = 6_000L
         /** A change of level this far into a song is eased in; before, it's simply the song's level. */
         const val LOUDNESS_EASE_AFTER_MS = 1_500L
+        /** When loudness is applied again after an output came or went: half a second on, then two seconds on. */
+        val LOUDNESS_ROUTE_CHECKS_MS = listOf(500L, 1_500L)
         /** Easing a change of level in: a decibel a step, a step every 60 ms. */
         const val LOUDNESS_EASE_STEP_MB = 100
         const val LOUDNESS_EASE_STEP_MS = 60L
