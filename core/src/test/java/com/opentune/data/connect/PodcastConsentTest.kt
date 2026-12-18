@@ -5,6 +5,7 @@ import com.opentune.data.podcasts.PodcastEpisode
 import com.opentune.data.podcasts.PodcastShow
 import com.opentune.data.podcasts.Podcasts
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,6 +18,12 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = android.app.Application::class)
 class PodcastConsentTest {
+    // Podcasts is shared by every test in the run: it's let go of after each one.
+    @After fun clear() {
+        Podcasts.reset()
+        java.io.File(RuntimeEnvironment.getApplication().filesDir, "podcasts.json").delete()
+    }
+
     @Test fun incomingSyncLeavesRoomForLocalQueueAndSavedProgress() {
         Podcasts.init(RuntimeEnvironment.getApplication())
         val history = (1..Podcasts.MAX_PROGRESS).map {
