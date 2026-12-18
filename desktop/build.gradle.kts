@@ -47,6 +47,9 @@ val sharedFromCore = listOf(
     "com/opentune/data/history/SpeedDial.kt",
     "com/opentune/data/history/ListenedCollections.kt",
     "com/opentune/data/library/Hidden.kt",
+    // YouTube's own "made with AI" mark, which Innertube records while a song plays.
+    "com/opentune/data/library/AiMark.kt",
+    "com/opentune/data/library/AiShieldStore.kt",
     // The one reading of a song's and an act's name, which a play's key is built from.
     "com/opentune/data/library/SongNames.kt",
     "com/opentune/data/SavedFile.kt",
