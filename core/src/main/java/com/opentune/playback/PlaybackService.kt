@@ -2234,8 +2234,11 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private var loudnessRetry: Job? = null
-    /** Measuring the playing song's file, when it had no figure. */
+    /** Measuring the playing song's file, when it had no figure, and which recording it's for. */
     private var loudnessMeasure: Job? = null
+    private var loudnessMeasuring: Pair<String, PlayingRendition>? = null
+    /** The song the effect's gain was last set for: a change of level within it is eased. */
+    private var loudnessSongId: String? = null
     /** Measuring the next song's file ahead of it. */
     private var loudnessAhead: Job? = null
     /** Easing a figure that arrived mid-song in. */
@@ -2298,11 +2301,11 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * Sets the loudness gain on the song playing. [late] is a figure that arrived after
-     * the song began (YouTube's looked up, or the file measured): that one is eased in
-     * rather than jumped to.
+     * Sets the loudness gain on the song playing. A change of level within a song already
+     * under way (a figure that arrived late, a swap between its stream and its download, a
+     * new route) is eased in rather than jumped to.
      */
-    private fun applyLoudness(late: Boolean = false) {
+    private fun applyLoudness() {
         val player = mediaSession?.player as? ExoPlayer ?: return
         val session = player.audioSessionId
         if (session == C.AUDIO_SESSION_ID_UNSET) return
@@ -2319,15 +2322,13 @@ class PlaybackService : MediaLibraryService() {
         // A track playing from the cache never resolved, so its figure may not
         // be known yet. Look it up once, a moment in, then apply it.
         loudnessRetry?.cancel()
-        loudnessMeasure?.cancel()
-        loudnessMeasure = null
         val youtubeMaster = playing == PlayingRendition.YouTube ||
             (playing is PlayingRendition.Downloaded && id != null && Downloads.downloadedLoudness(id)?.fromYouTube == true)
         val normalizing = pb.loudnessNormalization && !BitPerfectUsb.active
         /** Applies again once a figure lands, if [item] is still the recording playing. */
         // The same recording, not the same queue item: a better YouTube stream found mid-song swaps the item in.
         fun whenStill(): () -> Unit = {
-            if (player.currentMediaItem?.let { it.mediaId == id && playingRendition(it) == playing } == true) applyLoudness(late = true)
+            if (player.currentMediaItem?.let { it.mediaId == id && playingRendition(it) == playing } == true) applyLoudness()
         }
         if (normalizing && youtubeMaster && !pendingSelection && pick == null && id != null) {
             loudnessRetry = scope.launch {
@@ -2337,7 +2338,14 @@ class PlaybackService : MediaLibraryService() {
             }
         }
         // A file with no whole measurement is measured now, playing at the figure it has meanwhile.
-        if (normalizing && item != null && (pick == null || pick.truePeakDb == null)) loudnessMeasure = measureLoudness(item, whenStill())
+        // This runs on every stream swap and track event, so a measurement already under way for
+        // this same recording is left to finish; one for another recording is stopped.
+        val wanted = if (normalizing && item != null && id != null && playing != null && (pick == null || pick.truePeakDb == null)) id to playing else null
+        if (wanted != loudnessMeasuring || loudnessMeasure?.isActive != true) {
+            loudnessMeasure?.cancel()
+            loudnessMeasure = if (wanted != null && item != null) measureLoudness(item, whenStill()) else null
+            loudnessMeasuring = wanted.takeIf { loudnessMeasure != null }
+        }
         prepareNextLoudness(player)
         // On the phone's own speaker, levelling only takes the loud masters
         // down, and a small speaker needs every dB; there it waits for headphones.
@@ -2359,7 +2367,8 @@ class PlaybackService : MediaLibraryService() {
         runCatching {
             if (on) {
                 val gainMb = (loudnessGainDb(pick!!.db, pb.volumeLevel, speakerHold, pick.truePeakDb) * 100).roundToInt().coerceIn(MIN_LOUDNESS_GAIN_MB, MAX_LOUDNESS_GAIN_MB)
-                setLoudnessGain(enhancer, gainMb, ease = late && player.currentPosition > LOUDNESS_EASE_AFTER_MS)
+                setLoudnessGain(enhancer, gainMb, ease = id == loudnessSongId && player.currentPosition > LOUDNESS_EASE_AFTER_MS)
+                loudnessSongId = id
                 appliedLoudnessMb = gainMb
                 NerdStats.onLoudnessGain(gainMb / 100f)
                 NerdStats.onLoudness(LoudnessReport(
@@ -2372,6 +2381,8 @@ class PlaybackService : MediaLibraryService() {
                 enhancer.enabled = false
                 enhancerMb = null
                 appliedLoudnessMb = null
+                // This song is at 0 dB now: a figure for it later eases in from there.
+                loudnessSongId = id
                 NerdStats.onLoudnessGain(null)
                 NerdStats.onLoudness(LoudnessReport(
                     when {
@@ -4498,7 +4509,7 @@ class PlaybackService : MediaLibraryService() {
 
         /** Bounds on the loudness gain, in millibels: down 15 dB, up 3 dB at most. */
         const val LOUDNESS_RETRY_MS = 6_000L
-        /** A figure landing this far into a song is eased in; before, it's simply the song's level. */
+        /** A change of level this far into a song is eased in; before, it's simply the song's level. */
         const val LOUDNESS_EASE_AFTER_MS = 1_500L
         /** Easing a late figure in: a decibel a step, a step every 60 ms. */
         const val LOUDNESS_EASE_STEP_MB = 100

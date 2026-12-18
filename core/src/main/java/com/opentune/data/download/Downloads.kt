@@ -314,9 +314,27 @@ object Downloads {
         kept
     }
 
-    /** Measures [videoId]'s file in the background, one file at a time with the rest. */
+    private val waiting = LinkedHashSet<String>()
+    private var draining: kotlinx.coroutines.Job? = null
+
+    /**
+     * Measures [videoId]'s file in the background. Waiting files queue here, not on the
+     * measuring lock, so the song playing waits for one file at most, never for a whole
+     * playlist's worth.
+     */
     fun measureSoon(videoId: String) {
-        scope.launch { measureLoudness(videoId) }
+        synchronized(waiting) {
+            waiting += videoId
+            if (draining?.isActive == true) return
+            draining = scope.launch {
+                while (true) {
+                    val next = synchronized(waiting) {
+                        waiting.firstOrNull()?.also(waiting::remove) ?: run { draining = null; null }
+                    } ?: break
+                    measureLoudness(next)
+                }
+            }
+        }
     }
 
     /**
