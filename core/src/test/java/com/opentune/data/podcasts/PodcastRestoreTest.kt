@@ -25,7 +25,8 @@ class PodcastRestoreTest {
     @After fun clear() {
         Podcasts.reset()
         File(context.filesDir, "podcasts.json").delete()
-        File(context.filesDir, "podcasts.json.tmp").deleteRecursively()
+        // The empty folder a failed-write test leaves; a save may be renaming the file of that name meanwhile.
+        File(context.filesDir, "podcasts.json.tmp").takeIf { it.isDirectory }?.delete()
     }
 
     private fun fresh() {
