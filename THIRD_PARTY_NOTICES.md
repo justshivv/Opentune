@@ -198,6 +198,16 @@ The music service marks in the song sheet's "Also available on" (`ic_apple_music
 [Simple Icons](https://simpleicons.org), released under CC0 1.0. The marks
 themselves are their owners' trademarks and are used only to link to the song there.
 
+## Post-quantum key exchange
+
+Connect's invites and Listen Together's admission add ML-KEM-768 (FIPS 203) to their
+P-256 or secp256k1 ECDH:
+
+| Library | Where | Licence |
+|---|---|---|
+| [Bouncy Castle](https://www.bouncycastle.org/) `bcprov-jdk18on` 1.87 | the Android, TV, watch and desktop apps (`shared`); its checksum is verified in `gradle/verification-metadata.xml` | MIT (Bouncy Castle Licence) |
+| [@noble/post-quantum](https://github.com/paulmillr/noble-post-quantum) 0.7.1, with @noble/hashes, @noble/curves and @noble/ciphers | the web player | MIT |
+
 ## Desktop app libraries
 
 The desktop app bundles these libraries, each under its own licence:

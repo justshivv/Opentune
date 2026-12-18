@@ -70,6 +70,8 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
             com.opentune.data.telegram.Telegram.clientFactory = { com.opentune.telegram.TdlTelegramClient() }
         }
         com.opentune.data.Core.init(this)
+        // The phone asks the person before letting a device into their Connect group.
+        com.opentune.data.connect.Connect.answersKnocks = true
         // Tips at first use: which were seen, and none while the welcome is up.
         com.opentune.data.tips.Tips.init(this)
         com.opentune.data.tips.Tips.welcoming = {
