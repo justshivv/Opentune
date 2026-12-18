@@ -37,7 +37,7 @@ internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates", "Discord card
 internal val SIDE_BY_SIDE_GROUPS = setOf("Developers")
 
 /** Settings shown as a row on the main Settings page instead of on their category's page; search still finds them. */
-internal val MAIN_PAGE_ONLY = setOf("Audio sources")
+internal val MAIN_PAGE_ONLY = emptySet<String>()
 
 /** A short line under a subsection's card, saying what it's for. */
 internal val GROUP_NOTES = mapOf(

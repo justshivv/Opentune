@@ -198,8 +198,6 @@ fun SettingsScreen(
     val updatePending = com.opentune.ui.components.updatePending()
     val sections = settingsSections({ openKey = "audio-equalizer" }, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram, onOpenAmazonImport = { amazonImportHelp = true }, onOpenDiscordCard = { openKey = "discordcard" })
     val placed = remember(sections) { place(sections) }
-    var sourcesOpen by rememberSaveable { mutableStateOf(false) }
-    if (sourcesOpen) AudioAddonsSheet { sourcesOpen = false }
     val open = SETTINGS_CATEGORIES.firstOrNull { it.key == openKey }
     androidx.activity.compose.BackHandler(enabled = open != null || amazonImportHelp) {
         if (amazonImportHelp) amazonImportHelp = false else openKey = NESTED_PAGES[openKey]
@@ -448,11 +446,6 @@ fun SettingsScreen(
                                         GroupCard {
                                             cats.forEachIndexed { i, c ->
                                                 if (i > 0) RowDivider()
-                                                // Audio sources sits on the main page, just above the sound settings.
-                                                if (c.key == "audio") {
-                                                    NavRow("Audio sources", { sourcesOpen = true }, summary = audioSourcesSummary(), icon = ImageVector.vectorResource(AppIcons.Extension), titleMaxLines = 2, summaryMaxLines = 2)
-                                                    RowDivider()
-                                                }
                                                 val summary = if (c.key == "account") {
                                                     if (signedIn) account?.name ?: "Signed in to YouTube Music" else "Not signed in"
                                                 } else {
