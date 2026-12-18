@@ -161,6 +161,8 @@ object Downloads {
             }
         }
         watchNetwork(context.applicationContext)
+        val app = context.applicationContext
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { rescheduleOrphans(app) } }
     }
 
     private var saved: com.opentune.data.SavedFile? = null
@@ -200,7 +202,7 @@ object Downloads {
         val settings = AppSettings.playback.value
         val online = AppSettings.isOnline()
         val streamBetter = online && settings.streamDownloadsOnlyIfBetter &&
-            DownloadedCopy.streamBeatsFile(DownloadedCopy.fileKbps(entry, DownloadedCopy.durationMs(entry.song.durationText)), bestStreamKbps(videoId))
+                DownloadedCopy.streamBeatsFile(DownloadedCopy.fileKbps(entry, DownloadedCopy.durationMs(entry.song.durationText)), bestStreamKbps(videoId))
         return file.takeIf {
             DownloadedCopy.playsFile(settings.downloadedPlayback, online, metered = online && AppSettings.onMeteredNetwork(),
                 onlyIfBetter = settings.streamDownloadsOnlyIfBetter, streamBetter = streamBetter)
@@ -289,7 +291,7 @@ object Downloads {
             DownloadRules.device != null -> NetworkType.CONNECTED
             !wifiOnly -> NetworkType.CONNECTED
             context.getSystemService(android.net.ConnectivityManager::class.java)
-                ?.let(com.opentune.data.UnmeteredNetwork::behindMeteredVpn) == true -> NetworkType.CONNECTED
+                ?.let(::anyConnectionWifi) == true -> NetworkType.CONNECTED
             else -> NetworkType.UNMETERED
         }
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
@@ -324,14 +326,44 @@ object Downloads {
     }
 
     /**
-     * Downloads wait because only Wi-Fi is allowed and the phone is on mobile data (or another
-     * metered network). Wi-Fi under a VPN counts as Wi-Fi.
+     * Downloads wait because only Wi-Fi is allowed and the phone is on mobile data. Wi-Fi under
+     * a VPN counts as Wi-Fi, and so does Wi-Fi Android counts as metered (a hotspot, or one
+     * marked metered): it used to say "Waiting for Wi-Fi" while on Wi-Fi.
      */
     fun waitingForWifi(context: Context): Boolean {
         DownloadRules.device?.let { return !it.networkReady() }
         if (!AppSettings.library.value.downloadWifiOnly) return false
         val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
-        return !com.opentune.data.UnmeteredNetwork.available(cm)
+        return !com.opentune.data.UnmeteredNetwork.onWifi(cm)
+    }
+
+    /**
+     * On Wi-Fi that Android's "unmetered" (what WorkManager waits on) never covers: behind a
+     * metered VPN, or on metered Wi-Fi. Wi-Fi-only jobs are then scheduled for any connection,
+     * and the worker checks for Wi-Fi itself.
+     */
+    private fun anyConnectionWifi(cm: android.net.ConnectivityManager): Boolean =
+        com.opentune.data.UnmeteredNetwork.behindMeteredVpn(cm) || com.opentune.data.UnmeteredNetwork.meteredWifi(cm)
+
+    /**
+     * Queued songs with no job behind them, scheduled again: a job lost to a backup restore
+     * (the list comes back, WorkManager's jobs don't), or a worker that ended without a word.
+     * They showed "Waiting" for ever, as nothing ran them and asking again did nothing.
+     */
+    private fun rescheduleOrphans(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        val live = setOf(androidx.work.WorkInfo.State.ENQUEUED, androidx.work.WorkInfo.State.RUNNING, androidx.work.WorkInfo.State.BLOCKED)
+        val orphans = _entries.value.values.filter { e ->
+            e.state == DownloadState.QUEUED &&
+                    runCatching { wm.getWorkInfosForUniqueWork(workName(e.song.videoId)).get() }.getOrNull()?.none { it.state in live } == true
+        }
+        if (orphans.isEmpty()) return
+        android.util.Log.i(TAG, "Scheduling ${orphans.size} queued downloads again: no job was left for them")
+        synchronized(this) {
+            orphans.forEach { e ->
+                if (_entries.value[e.song.videoId]?.state == DownloadState.QUEUED) schedule(context, e.song, e.preferLossless, e.preferredRenditionKey, e.smartDownload)
+            }
+        }
     }
 
     /** Why a download sits waiting, as far as the app can tell. */
@@ -363,10 +395,10 @@ object Downloads {
     private fun watchNetwork(context: Context) {
         val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
         fun check() {
-            val now = com.opentune.data.UnmeteredNetwork.behindMeteredVpn(cm)
+            val now = anyConnectionWifi(cm)
             val before = behindVpn
             behindVpn = now
-            // On start only a VPN matters: jobs queued while the app was closed waited for "unmetered".
+            // On start only a VPN or metered Wi-Fi matters: jobs queued while the app was closed waited for "unmetered".
             if (now != before && (before != null || now)) {
                 runCatching { requeueWaiting(context) }
                 // The smart-download refresh keeps the network it was scheduled for too.
@@ -427,7 +459,7 @@ object Downloads {
             if (entry.exportUri != null) continue
             val file = entry.path?.let(::File)?.takeIf { it.exists() } ?: continue
             if (!DownloadExport.compatible(file)) { skipped++; continue }
-            val uri = DownloadExport.publish(context, entry.song, file) ?: continue
+            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), entry.loudnessDb?.unaryMinus()) ?: continue
             put(entry.song.videoId) { (it ?: entry).copy(exportUri = uri.toString()) }
             copied++
         }
@@ -678,24 +710,32 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
             }
             val art = runCatching { fetchArt(entry.song.thumbnailUrl.artworkAt(PLAYER_ART_PX), File(dir, "$id.jpg")) }.getOrNull()
+            // An external master's own loudness, measured on the file: the
+            // gain YouTube's figure cannot give for it. Feeds playback
+            // normalization and the exported ReplayGain tag alike.
+            val measuredGain = if (addon != null) {
+                com.opentune.playback.SpectralDecoder.loudness(target)
+                    ?.let { it.integratedLufs - com.opentune.playback.LoudnessCheck.REFERENCE_LUFS }
+            } else null
             publish {
                 it.copy(
                     state = DownloadState.DONE, progress = 1f, path = target.path, artPath = art?.path,
-                    bytes = target.length(), loudnessDb = if (addon == null && !fromSaavn) StreamResolver.loudnessDbFor(id) else null,
+                    bytes = target.length(), loudnessDb = measuredGain ?: if (addon == null && !fromSaavn) StreamResolver.loudnessDbFor(id) else null,
                     source = addon?.provider ?: if (fromSaavn) "JioSaavn · 320 kbps" else null, bits = addon?.bits, sampleRate = addon?.sampleRate,
                     codec = addon?.codec,
                 )
             }
             if (upgrading) com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("{0} is now downloaded in lossless", entry.song.title), applicationContext)
-            // A copy in the Music folder for other apps, when asked for and the format allows.
-            if (exporting && DownloadExport.compatible(target)) {
-                DownloadExport.publish(applicationContext, entry.song, target)?.let { uri ->
-                    runCatching { publish { it.copy(exportUri = uri.toString()) } }
-                }
-            }
-            // Lyrics too, so they show offline; a miss doesn't fail the download.
+            // Lyrics first, so they show offline and can ride inside the
+            // exported copy; a miss doesn't fail the download.
             runCatching {
                 LyricsRepository.saveOffline(id, entry.song.title, entry.song.artist, parseDuration(entry.song.durationText))
+            }
+            // A copy in the Music folder for other apps, when asked for and the format allows.
+            if (exporting && DownloadExport.compatible(target)) {
+                DownloadExport.publish(applicationContext, entry.song, target, art, LyricsRepository.offlineText(id), Downloads.loudnessFor(id)?.unaryMinus())?.let { uri ->
+                    runCatching { publish { it.copy(exportUri = uri.toString()) } }
+                }
             }
             Result.success()
         } catch (e: CancellationException) {

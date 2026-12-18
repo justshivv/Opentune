@@ -149,6 +149,7 @@ private class Placed(val entry: Entry, val category: SettingsCategory, val group
  * subsections (see [SETTINGS_CATEGORIES]). Searching from the main page looks
  * through every setting and shows where each one lives.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen(
     contentPadding: PaddingValues,
@@ -173,17 +174,18 @@ fun SettingsScreen(
     var openKey by rememberSaveable { mutableStateOf(startPage) }
     // Amazon Music's instructions, over the account page rather than in its animated content.
     var amazonImportHelp by rememberSaveable { mutableStateOf(false) }
+    var discordCardOpen by rememberSaveable { mutableStateOf(false) }
     // The songs an import couldn't find, for matching by hand.
     var amazonMatches by rememberSaveable { mutableStateOf(false) }
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val updatePending = com.opentune.ui.components.updatePending()
-    val sections = settingsSections(onOpenEqualizer, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram, onOpenAmazonImport = { amazonImportHelp = true })
+    val sections = settingsSections(onOpenEqualizer, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram, onOpenAmazonImport = { amazonImportHelp = true }, onOpenDiscordCard = { discordCardOpen = true })
     val placed = remember(sections) { place(sections) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
     if (sourcesOpen) AudioAddonsSheet { sourcesOpen = false }
     val open = SETTINGS_CATEGORIES.firstOrNull { it.key == openKey }
-    androidx.activity.compose.BackHandler(enabled = open != null) { openKey = null }
+    androidx.activity.compose.BackHandler(enabled = open != null) { openKey = if (openKey == "discordcard") "account" else null }
     val q = query.trim()
     val languageContext = LocalContext.current
     // Kept out here, so coming back from a page finds the main list where it was left.
@@ -203,165 +205,214 @@ fun SettingsScreen(
         return
     }
 
-    androidx.compose.animation.AnimatedContent(
-        open,
-        modifier = Modifier.fillMaxSize(),
-        contentKey = { it?.key ?: "settings-root" },
-        transitionSpec = {
-            val forward = targetState != null
-            val enter = if (motion.reduceAnimation) androidx.compose.animation.EnterTransition.None else
-                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
-                        androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(260)) { if (forward) it / 8 else -it / 8 }
-            val exit = if (motion.reduceAnimation) androidx.compose.animation.ExitTransition.None else
-                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160))
-            (enter togetherWith exit).using(null)
-        },
-        label = "settingsPage",
-    ) { page ->
-        LazyColumn(
-            state = if (page == null) mainList else androidx.compose.foundation.lazy.rememberLazyListState(),
-            contentPadding = contentPadding,
+    Box(Modifier.fillMaxSize()) {
+        androidx.compose.animation.AnimatedContent(
+            open,
             modifier = Modifier.fillMaxSize(),
-        ) {
-            if (page != null) {
-                item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = { openKey = null }) }
-                placed.filter { it.category == page && it.entry.title !in MAIN_PAGE_ONLY }.groupBy { it.group }.forEach { (group, rows) ->
-                    item(key = "label:$group") {
-                        when {
-                            group in UNLABELLED_GROUPS -> androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
-                            // The side-by-side group wears its label in the middle, over the pair.
-                            group in SIDE_BY_SIDE_GROUPS -> Text(
-                                com.opentune.ui.theme.tr(group).uppercase(),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, top = 28.dp, bottom = 10.dp),
-                            )
-                            else -> GroupLabel(group)
-                        }
-                    }
-                    item(key = "card:$group") {
-                        val shown = FOLDED_GROUPS[group]?.takeIf { group !in unfolded && it < rows.size }
-                        if (group in SIDE_BY_SIDE_GROUPS) {
-                            // No card behind this group: the pair sits on the page itself, together in the middle,
-                            // in the layout's order on every screen — the first name sits on the left.
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(48.dp, Alignment.CenterHorizontally),
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                                ) {
-                                    rows.forEach { row -> row.entry.content() }
+            contentKey = { it?.key ?: "settings-root" },
+            transitionSpec = {
+                val forward = targetState != null
+                val enter = if (motion.reduceAnimation) androidx.compose.animation.EnterTransition.None else
+                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
+                            androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(260)) { if (forward) it / 8 else -it / 8 }
+                val exit = if (motion.reduceAnimation) androidx.compose.animation.ExitTransition.None else
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160))
+                (enter togetherWith exit).using(null)
+            },
+            label = "settingsPage",
+        ) { page ->
+            Box(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = if (page == null) mainList else androidx.compose.foundation.lazy.rememberLazyListState(),
+                    contentPadding = contentPadding,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (page != null) {
+                        item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = { openKey = if (openKey == "discordcard") "account" else null }) }
+                        placed.filter { it.category == page && it.entry.title !in MAIN_PAGE_ONLY }.groupBy { it.group }.forEach { (group, rows) ->
+                            item(key = "label:$group") {
+                                when {
+                                    group in UNLABELLED_GROUPS -> androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
+                                    // The side-by-side group wears its label in the middle, over the pair.
+                                    group in SIDE_BY_SIDE_GROUPS -> Text(
+                                        com.opentune.ui.theme.tr(group).uppercase(),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, top = 28.dp, bottom = 10.dp),
+                                    )
+                                    else -> GroupLabel(group)
                                 }
                             }
-                        } else {
-                            GroupCard(if (motion.reduceAnimation) Modifier else Modifier.animateContentSize(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow))) {
-                                rows.take(shown ?: rows.size).forEachIndexed { i, row ->
-                                    if (i > 0) RowDivider()
-                                    row.entry.content()
-                                }
-                                if (FOLDED_GROUPS[group]?.let { it < rows.size } == true) {
-                                    RowDivider()
-                                    SeeMoreRow(open = shown == null, hidden = rows.size - (FOLDED_GROUPS[group] ?: 0)) {
-                                        unfolded = if (group in unfolded) unfolded - group else unfolded + group
+                            if (group == "Discord card") {
+                                stickyHeader(key = "preview:$group") {
+                                    Box(Modifier.background(MaterialTheme.colorScheme.background).padding(top = 12.dp, bottom = 12.dp)) {
+                                        rows.firstOrNull()?.entry?.content()
                                     }
                                 }
                             }
-                        }
-                    }
-                    GROUP_NOTES[group]?.let { note ->
-                        item(key = "note:$group") {
-                            Text(
-                                note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 10.dp),
-                            )
-                        }
-                    }
-                }
-            } else {
-                item { PageHeader(com.opentune.ui.theme.tr("Settings"), onBack = onBack) }
-                item {
-                    TextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        placeholder = { Text(com.opentune.ui.theme.tr("Search settings")) },
-                        leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Search), null) },
-                        trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") } },
-                        shape = AppShapes.large,
-                        colors = TextFieldDefaults.colors(
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        ),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    )
-                }
-                if (q.isNotEmpty()) {
-                    val hits = placed.filter {
-                        // In English and in the app's language, so a search in either finds it.
-                        listOf(it.entry.title, it.entry.summary, it.group, it.category.title)
-                            .any { text -> text.contains(q, true) || com.opentune.i18n.Tr.t(text).contains(q, true) }
-                    }
-                    if (hits.isEmpty()) {
-                        item { Text(com.opentune.i18n.Tr.f("No settings match \"{0}\".", q), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp)) }
-                    }
-                    hits.groupBy { "${it.category.title} · ${it.group}" }.forEach { (where, rows) ->
-                        item(key = "hit:$where") { GroupLabel(where) }
-                        item(key = "hitcard:$where") {
-                            GroupCard {
-                                rows.forEachIndexed { i, row ->
-                                    if (i > 0) RowDivider()
-                                    row.entry.content()
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    SETTINGS_HOME.forEach { (label, keys) ->
-                        val cats = keys.mapNotNull { k -> SETTINGS_CATEGORIES.firstOrNull { it.key == k } }
-                        item(key = "home:$label") { GroupLabel(label) }
-                        item(key = "homecard:$label") {
-                            GroupCard {
-                                cats.forEachIndexed { i, c ->
-                                    if (i > 0) RowDivider()
-                                    // Audio sources sits on the main page, just above the sound settings.
-                                    if (c.key == "audio") {
-                                        NavRow("Audio sources", { sourcesOpen = true }, summary = audioSourcesSummary(), icon = ImageVector.vectorResource(AppIcons.Extension), titleMaxLines = 2, summaryMaxLines = 2)
-                                        RowDivider()
-                                    }
-                                    val summary = if (c.key == "account") {
-                                        if (signedIn) account?.name ?: "Signed in to YouTube Music" else "Not signed in"
+                            item(key = "card:$group") {
+                                if (group == "Discord card") {
+                                    // Its own page of sections; no outer card around them.
+                                    rows.drop(1).forEach { it.entry.content() }
+                                } else {
+                                    val shown = FOLDED_GROUPS[group]?.takeIf { group !in unfolded && it < rows.size }
+                                    if (group in SIDE_BY_SIDE_GROUPS) {
+                                        // No card behind this group: the pair sits on the page itself, together in the middle,
+                                        // in the layout's order on every screen — the first name sits on the left.
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(48.dp, Alignment.CenterHorizontally),
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                            ) {
+                                                rows.forEach { row -> row.entry.content() }
+                                            }
+                                        }
                                     } else {
-                                        c.summary
+                                        GroupCard(if (motion.reduceAnimation) Modifier else Modifier.animateContentSize(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow))) {
+                                            // A folded group may keep a tail visible under the fold
+                                            // (Discord below Spotify's tucked settings).
+                                            val tailCount = (FOLDED_TAIL[group] ?: 0).coerceAtMost(rows.size)
+                                            val tail = if (shown != null) tailCount.coerceAtMost((rows.size - shown).coerceAtLeast(0)) else 0
+                                            // Open with a tail: the fold row sits above the tail, not under it.
+                                            val body = if (shown == null && tailCount > 0 && FOLDED_GROUPS[group] != null) rows.dropLast(tailCount) else rows.take(shown ?: rows.size)
+                                            body.forEachIndexed { i, row ->
+                                                if (i > 0) RowDivider()
+                                                row.entry.content()
+                                            }
+                                            // No fold row when nothing is actually hidden: a disconnected
+                                            // Spotify leaves only its account row and the Discord tail.
+                                            val hidden = rows.size - (FOLDED_GROUPS[group] ?: 0) - tail
+                                            if (FOLDED_GROUPS[group]?.let { it < rows.size } == true && hidden > 0) {
+                                                RowDivider()
+                                                SeeMoreRow(open = shown == null, hidden = hidden) {
+                                                    unfolded = if (group in unfolded) unfolded - group else unfolded + group
+                                                }
+                                            }
+                                            if (tail > 0 || (shown == null && tailCount > 0 && FOLDED_GROUPS[group] != null)) rows.takeLast(maxOf(tail, tailCount)).forEach { row ->
+                                                RowDivider()
+                                                row.entry.content()
+                                            }
+                                        }
                                     }
-                                    // The account row wears the signed-in Google photo in place of the icon.
-                                    val avatar = account?.thumbnailUrl?.takeIf { c.key == "account" && signedIn }
-                                    NavRow(
-                                        c.title,
-                                        { openKey = c.key },
-                                        summary = summary,
-                                        icon = if (avatar == null) ImageVector.vectorResource(c.iconRes) else null,
-                                        dot = c.key == "updates" && updatePending,
-                                        badge = if (c.key == "updates") BuildConfig.VERSION_NAME else null,
-                                        leading = avatar?.let { url -> { Artwork(url, Modifier.size(28.dp), CircleShape) } },
-                                        titleMaxLines = 2,
-                                        summaryMaxLines = 2,
+                                }
+                            }
+                            GROUP_NOTES[group]?.let { note ->
+                                item(key = "note:$group") {
+                                    Text(
+                                        note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 10.dp),
                                     )
                                 }
                             }
                         }
+                    } else {
+                        item { PageHeader(com.opentune.ui.theme.tr("Settings"), onBack = onBack) }
+                        item {
+                            TextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                singleLine = true,
+                                placeholder = { Text(com.opentune.ui.theme.tr("Search settings")) },
+                                leadingIcon = { Icon(ImageVector.vectorResource(AppIcons.Search), null) },
+                                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(ImageVector.vectorResource(AppIcons.Close), "Clear") } },
+                                shape = AppShapes.large,
+                                colors = TextFieldDefaults.colors(
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                ),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                        if (q.isNotEmpty()) {
+                            val hits = placed.filter {
+                                // In English and in the app's language, so a search in either finds it.
+                                listOf(it.entry.title, it.entry.summary, it.group, it.category.title)
+                                    .any { text -> text.contains(q, true) || com.opentune.i18n.Tr.t(text).contains(q, true) }
+                            }
+                            if (hits.isEmpty()) {
+                                item { Text(com.opentune.i18n.Tr.f("No settings match \"{0}\".", q), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp)) }
+                            }
+                            hits.groupBy { "${it.category.title} · ${it.group}" }.forEach { (where, rows) ->
+                                item(key = "hit:$where") { GroupLabel(where) }
+                                item(key = "hitcard:$where") {
+                                    GroupCard {
+                                        rows.forEachIndexed { i, row ->
+                                            if (i > 0) RowDivider()
+                                            row.entry.content()
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            SETTINGS_HOME.forEach { (label, keys) ->
+                                val cats = keys.mapNotNull { k -> SETTINGS_CATEGORIES.firstOrNull { it.key == k } }
+                                item(key = "home:$label") { GroupLabel(label) }
+                                item(key = "homecard:$label") {
+                                    GroupCard {
+                                        cats.forEachIndexed { i, c ->
+                                            if (i > 0) RowDivider()
+                                            // Audio sources sits on the main page, just above the sound settings.
+                                            if (c.key == "audio") {
+                                                NavRow("Audio sources", { sourcesOpen = true }, summary = audioSourcesSummary(), icon = ImageVector.vectorResource(AppIcons.Extension), titleMaxLines = 2, summaryMaxLines = 2)
+                                                RowDivider()
+                                            }
+                                            val summary = if (c.key == "account") {
+                                                if (signedIn) account?.name ?: "Signed in to YouTube Music" else "Not signed in"
+                                            } else {
+                                                c.summary
+                                            }
+                                            // The account row wears the signed-in Google photo in place of the icon.
+                                            val avatar = account?.thumbnailUrl?.takeIf { c.key == "account" && signedIn }
+                                            NavRow(
+                                                c.title,
+                                                { openKey = c.key },
+                                                summary = summary,
+                                                icon = if (avatar == null) ImageVector.vectorResource(c.iconRes) else null,
+                                                dot = c.key == "updates" && updatePending,
+                                                badge = if (c.key == "updates") BuildConfig.VERSION_NAME else null,
+                                                leading = avatar?.let { url -> { Artwork(url, Modifier.size(28.dp), CircleShape) } },
+                                                titleMaxLines = 2,
+                                                summaryMaxLines = 2,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            Text(
+                                com.opentune.i18n.Tr.f("NepTune {0} • GNU GPL v3 • Lyrics from LRCLIB", BuildConfig.VERSION_NAME),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().padding(28.dp),
+                            )
+                        }
                     }
                 }
-                item {
-                    Text(
-                        com.opentune.i18n.Tr.f("NepTune {0} • GNU GPL v3 • Lyrics from LRCLIB", BuildConfig.VERSION_NAME),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(28.dp),
+                // The sticky preview stops below the top padding, so without this
+                // strip the scrolling rows show through behind the status bar.
+                if (page?.key == "discordcard") {
+                    Box(
+                        Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                            .height(contentPadding.calculateTopPadding())
+                            .background(MaterialTheme.colorScheme.background)
                     )
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = discordCardOpen,
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
+                        androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(260)) { it / 8 },
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) +
+                        androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(200)) { it / 8 },
+            ) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    DiscordCardScreen(contentPadding, onBack = { discordCardOpen = false })
                 }
             }
         }
@@ -519,6 +570,7 @@ private fun settingsSections(
     onOpenConnect: () -> Unit,
     onOpenTelegram: () -> Unit,
     onOpenAmazonImport: () -> Unit,
+    onOpenDiscordCard: () -> Unit = {},
 ): List<Section> {
     // Read so a configuration pushed from the dashboard redraws the links below.
     com.opentune.data.config.RemoteConfig.state.collectAsState().value
@@ -538,6 +590,9 @@ private fun settingsSections(
     var lastFmDialog by remember { mutableStateOf(false) }
     var serverDialog by remember { mutableStateOf(false) }
     var listenBrainzDialog by remember { mutableStateOf(false) }
+    var musicAssistantDialog by remember { mutableStateOf(false) }
+    val musicAssistantToken by com.opentune.cast.MaServer.hasToken.collectAsState()
+    val musicAssistantAddress by com.opentune.cast.MaServer.address.collectAsState()
     var sponsorBlockDialog by remember { mutableStateOf(false) }
     var update by remember { mutableStateOf<UpdateCheck.Release?>(null) }
     var showWhatsNew by remember { mutableStateOf(false) }
@@ -682,6 +737,7 @@ private fun settingsSections(
     if (lastFmDialog) LastFmDialog(onDismiss = { lastFmDialog = false })
     if (serverDialog) ServerDialog(onDismiss = { serverDialog = false })
     if (listenBrainzDialog) ListenBrainzDialog(onDismiss = { listenBrainzDialog = false })
+    if (musicAssistantDialog) MusicAssistantDialog(onDismiss = { musicAssistantDialog = false })
     if (sponsorBlockDialog) SponsorBlockDialog(onDismiss = { sponsorBlockDialog = false })
     update?.let { UpdateDialog(it, onDismiss = { update = null }) }
     if (showWhatsNew) com.opentune.ui.components.WhatsNewSheet(
@@ -1095,6 +1151,11 @@ private fun settingsSections(
                 Entry("Lossless streaming", "flac lossless addons") {
                     ToggleRow("Lossless at other quality levels", pb.losslessStreaming, { v -> AppSettings.updatePlayback { it.copy(losslessStreaming = v) } }, summary = "Checks your add-ons at other quality levels too", icon = ImageVector.vectorResource(AppIcons.HighQuality))
                 },
+                Entry("Add-on quality", "quality auto hi-res lossless high aertune addons") {
+                    SettingRow("Add-on quality", beta = true, summary = "Auto takes the best each source has and steps down on metered connections. A fixed quality is respected exactly", icon = ImageVector.vectorResource(AppIcons.HighQuality), below = {
+                        PillSegmented(listOf("AUTO", "HI_RES", "LOSSLESS", "HIGH"), pb.addonQuality, { when (it) { "AUTO" -> "Auto"; "HI_RES" -> "Hi-Res"; "LOSSLESS" -> "FLAC"; else -> "High" } }, { v -> AppSettings.updatePlayback { it.copy(addonQuality = v) } })
+                    })
+                },
                 Entry("Unmetered networks only", "flac saavn mobile wifi data") {
                     ToggleRow("Unmetered networks only", pb.losslessWifiOnly, { v -> AppSettings.updatePlayback { it.copy(losslessWifiOnly = v) } }, summary = "Uses YouTube on mobile data, even with Lossless on", icon = ImageVector.vectorResource(AppIcons.Wifi))
                 },
@@ -1187,8 +1248,33 @@ private fun settingsSections(
                     )
                 },
                 Entry("Preload upcoming songs", "latency fast skip instant buffer lossless flac data") {
-                    ToggleRow("Preload upcoming songs", pb.preloadUpcoming, { v -> AppSettings.updatePlayback { it.copy(preloadUpcoming = v) } }, summary = "Readies the next two songs so they start instantly", icon = ImageVector.vectorResource(AppIcons.Speed))
+                    ToggleRow("Preload upcoming songs", pb.preloadUpcoming, { v -> AppSettings.updatePlayback { it.copy(preloadUpcoming = v) } }, summary = "Readies the next three songs so they start instantly", icon = ImageVector.vectorResource(AppIcons.Speed))
                 },
+                if (pb.preloadUpcoming) Entry("Preload more songs", "preload more songs ahead queue data usage buffer skip") {
+                    ToggleRow(
+                        "Preload more songs",
+                        pb.preloadMore,
+                        { v -> AppSettings.updatePlayback { it.copy(preloadMore = v) } },
+                        summary = "Readies more songs ahead and fetches the first 20 seconds of each. High data usage: about 0.5 to 1 MB a song",
+                        icon = ImageVector.vectorResource(AppIcons.Speed),
+                        enabled = pb.dataSaver != com.opentune.data.settings.DataSaver.ALWAYS,
+                        disabledReason = "Off while Data saver is set to Always",
+                    )
+                } else null,
+                if (pb.preloadUpcoming && pb.preloadMore) Entry("Songs to preload", "preload more songs count how many ahead data") {
+                    SettingRow(
+                        "Songs to preload",
+                        summary = com.opentune.i18n.Tr.f("The next {0} songs, up to about {1} MB of data as the queue fills. With Data saver on mobile data, the audio is only fetched on Wi-Fi", pb.preloadMoreCount, pb.preloadMoreCount),
+                        icon = ImageVector.vectorResource(AppIcons.NetworkCell),
+                        below = {
+                            PillSegmented(
+                                com.opentune.data.settings.PRELOAD_MORE_COUNTS, pb.preloadMoreCount,
+                                { it.toString() },
+                                { v -> AppSettings.updatePlayback { it.copy(preloadMoreCount = v) } },
+                            )
+                        },
+                    )
+                } else null,
                 if (pb.preloadUpcoming) Entry("Preload whole lossless songs", "preload lossless flac data wifi unmetered buffer") {
                     SettingRow("Preload whole lossless songs", summary = pb.losslessPreload.summary, icon = ImageVector.vectorResource(AppIcons.HighQuality), below = {
                         PillSegmented(com.opentune.data.settings.LosslessPreload.entries, pb.losslessPreload, { it.label }, { v -> AppSettings.updatePlayback { it.copy(losslessPreload = v) } })
@@ -1332,13 +1418,15 @@ private fun settingsSections(
                     )
                 } else null,
                 Entry("Skip silence", "gaps") {
-                    ToggleRow("Skip silence", pb.skipSilence, { v -> AppSettings.updatePlayback { it.copy(skipSilence = v) } }, summary = "Trim gaps longer than a second", icon = ImageVector.vectorResource(AppIcons.SpaceBar))
+                    ToggleRow("Skip silence", pb.skipSilence, { v -> AppSettings.updatePlayback { it.copy(skipSilence = v) } }, summary = "Trims silent gaps of a second or more", icon = ImageVector.vectorResource(AppIcons.SpaceBar))
                 },
                 Entry("Clarity", "studio master clarity presence air bass clear enhance") {
                     ToggleRow("Clarity", pb.clarity, { v -> AppSettings.updatePlayback { it.copy(clarity = v) } }, summary = "Firmer bass and clearer sound at the same loudness", icon = ImageVector.vectorResource(AppIcons.AutoAwesome), beta = true)
                 },
                 Entry("Spatial audio", "stereo widen immersive") {
                     ToggleRow("Spatial audio", pb.spatialAudio, { v -> AppSettings.updatePlayback { it.copy(spatialAudio = v) } }, summary = "Widens stereo tracks for a more open sound", icon = ImageVector.vectorResource(AppIcons.SurroundSound), beta = true)
+                    ToggleRow("System spatial audio", pb.systemSpatialAudio, { v -> AppSettings.updatePlayback { it.copy(systemSpatialAudio = v) } }, summary = "Lets the phone spatialize songs on outputs that support it; applies from the next song", icon = ImageVector.vectorResource(AppIcons.SurroundSound))
+                    ToggleRow("DSD over PCM (DoP)", pb.dsdOverPcm, { v -> AppSettings.updatePlayback { it.copy(dsdOverPcm = v) } }, summary = "Only if your DAC explicitly supports DoP. An incompatible device may play noise; leave off for ordinary USB headsets", icon = ImageVector.vectorResource(AppIcons.Usb))
                 },
                 Entry("Equalizer", "eq bands tone balance bass treble") {
                     NavRow("Equalizer", onOpenEqualizer, summary = "Fifteen bands, tone and balance", icon = ImageVector.vectorResource(AppIcons.Equalizer))
@@ -1778,24 +1866,29 @@ private fun settingsSections(
                     }
                 },
                 // Shown once Spotify is connected; before that the Spotify row above says what it adds.
-                if (spotifyConnected) Entry("Spotify", "spotify canvas video loop background likes mixes home") {
+                if (spotifyConnected) Entry("Spotify Canvas", "spotify canvas video loop background") {
                     ToggleRow("Spotify Canvas", ui.spotifyCanvas, { v -> AppSettings.updateUi { it.copy(spotifyCanvas = v) } }, summary = "Loops the song's Spotify Canvas behind the player", icon = ImageVector.vectorResource(AppIcons.Animation),
                         enabled = !reduced, disabledReason = "Off while Reduce animation is on")
-                    RowDivider()
+                } else null,
+                if (spotifyConnected) Entry("Behind the title and controls", "spotify canvas shade look") {
                     // How a Canvas is shaded, so only while one can play.
                     SettingRow("Behind the title and controls", summary = ui.canvasLook.summary, icon = ImageVector.vectorResource(AppIcons.BlurOn),
                         enabled = ui.spotifyCanvas && !reduced, disabledReason = if (reduced) "Off while Reduce animation is on" else "Only with Spotify Canvas on", below = {
                             PillSegmented(com.opentune.data.settings.CanvasLook.entries, ui.canvasLook, { it.label }, { v -> AppSettings.updateUi { it.copy(canvasLook = v) } })
                         })
-                    RowDivider()
+                } else null,
+                if (spotifyConnected) Entry("Canvas takes the screen", "spotify canvas focus screen") {
                     ToggleRow("Canvas takes the screen", ui.canvasFocus, { v -> AppSettings.updateUi { it.copy(canvasFocus = v) } }, summary = "While a Canvas plays, the controls slide down after a few seconds, leaving the title. Swipe up or tap to bring them back.", icon = ImageVector.vectorResource(AppIcons.Animation),
                         enabled = ui.spotifyCanvas && !reduced, disabledReason = if (reduced) "Off while Reduce animation is on" else "Only with Spotify Canvas on")
-                    RowDivider()
+                } else null,
+                if (spotifyConnected) Entry("Canvas lyrics line stays", "spotify canvas lyrics line") {
                     ToggleRow("Lyrics line stays", ui.canvasLyricsLine, { v -> AppSettings.updateUi { it.copy(canvasLyricsLine = v) } }, summary = "While a Canvas takes the screen, the current lyrics line stays under the title instead of sliding away with the controls.", icon = ImageVector.vectorResource(AppIcons.Lyrics),
                         enabled = ui.spotifyCanvas && ui.canvasFocus && !reduced, disabledReason = if (reduced) "Off while Reduce animation is on" else if (!ui.spotifyCanvas) "Only with Spotify Canvas on" else "Only with Canvas takes the screen on")
-                    RowDivider()
+                } else null,
+                if (spotifyConnected) Entry("Save likes to Spotify", "spotify likes save") {
                     ToggleRow("Save likes to Spotify", ui.spotifySaveLikes, { v -> AppSettings.updateUi { it.copy(spotifySaveLikes = v) } }, summary = "Saves your likes to Spotify, without adding plays", icon = ImageVector.vectorResource(AppIcons.Favorite))
-                    RowDivider()
+                } else null,
+                if (spotifyConnected) Entry("Spotify mixes on Home", "spotify mixes home playlists") {
                     ToggleRow("Spotify mixes on Home", ui.spotifyMixes, { v -> AppSettings.updateUi { it.copy(spotifyMixes = v) } }, summary = "Your Spotify mixes and playlists, played from YouTube Music", icon = ImageVector.vectorResource(AppIcons.Album))
                 } else null,
                 Entry("Animated covers on Wi-Fi only", "mobile data metered save data wifi animated covers canvas video") {
@@ -2083,6 +2176,33 @@ private fun settingsSections(
                                 valueRange = 15f..80f, steps = 12)
                         })
                 },
+                Entry("Download on like", "download like liked automatic") {
+                    ToggleRow(
+                        "Download on like", pb.downloadOnLike,
+                        { v -> AppSettings.updatePlayback { it.copy(downloadOnLike = v) } },
+                        summary = "Liking a song downloads it at once",
+                        icon = ImageVector.vectorResource(AppIcons.Favorite),
+                    )
+                },
+                Entry("Machine-made songs", "ai generated shield hide mark") {
+                    SettingRow(
+                        "Machine-made songs",
+                        summary = run {
+                            val hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.collectAsState().value.size
+                            if (hiddenChannels == 0) "Songs made by a machine, not a person"
+                            else com.opentune.i18n.Tr.f("{0} channels hidden by you", hiddenChannels)
+                        },
+                        icon = ImageVector.vectorResource(AppIcons.FilterAlt),
+                        beta = true,
+                        below = {
+                            com.opentune.ui.components.PillSegmented(
+                                listOf("HIDE", "MARK", "ALLOW"), pb.aiShield,
+                                { when (it) { "HIDE" -> "Hide"; "MARK" -> "Mark"; else -> "Allow" } },
+                                { v -> AppSettings.updatePlayback { it.copy(aiShield = v) } },
+                            )
+                        },
+                    )
+                },
                 Entry("Download quality", "offline bitrate") {
                     NavRow("Download quality", { downloadQualityDialog = true }, icon = ImageVector.vectorResource(AppIcons.Download), value = lib.downloadQuality.label)
                 },
@@ -2249,6 +2369,26 @@ private fun settingsSections(
             ),
         ),
         Section(
+            "Music Assistant",
+            listOf(
+                Entry("Music Assistant", "music assistant home assistant speakers echo cast play on token server mass") {
+                    // Both are needed: a token is only for the server it was saved with.
+                    val server = musicAssistantAddress?.takeIf { musicAssistantToken }
+                    ServiceRow(
+                        ServiceKind.MusicAssistant, "Music Assistant",
+                        connectedAs = server?.let { com.opentune.i18n.Tr.f("Connected to {0}", it.substringAfter("://")) },
+                        detail = if (server != null) "Its players show in Play on" else "Play on the speakers Music Assistant runs, seen by Home Assistant",
+                        onClick = { musicAssistantDialog = true },
+                        actions = listOf(
+                            ServiceAction("Change") { musicAssistantDialog = true },
+                            ServiceAction("Disconnect", danger = true) { com.opentune.cast.MaServer.forget() },
+                        ),
+                        chevron = false,
+                    )
+                },
+            ),
+        ),
+        Section(
             "Telegram",
             listOfNotNull(
                 Entry("Telegram", "telegram chats saved messages music source flac mp3 cloud library cache sign out disconnect") {
@@ -2282,15 +2422,49 @@ private fun settingsSections(
                         connectedAs = who?.let { com.opentune.i18n.Tr.f("Connected as {0}", it.name) },
                         detail = when {
                             who == null -> "Show the song you play on your Discord profile"
-                            !discordOn -> "Off: nothing shows on your profile"
                             discordProblem != null -> discordProblem!!
+                            else -> null
+                        },
+                        onClick = { if (who == null) onOpenDiscord() }, chevron = false,
+                        actions = listOf(ServiceAction("Disconnect", danger = true) { com.opentune.data.discord.DiscordRpc.signOut() }),
+                        trailing = null,
+                    )
+                },
+                Entry("Show listening card", "discord card show hide presence toggle") {
+                    ToggleRow(
+                        "Show listening card", discordOn,
+                        { v -> com.opentune.data.discord.DiscordRpc.setEnabled(v) },
+                        summary = when {
+                            discord == null -> "Connect Discord first"
+                            !discordOn -> "Off: nothing shows on your profile"
                             discordStatus == com.opentune.data.discord.DiscordRpc.Status.Ready -> "Showing what you play on your profile"
                             else -> "Shows what you play on your profile while music plays"
                         },
-                        onClick = { if (who == null) onOpenDiscord() else com.opentune.data.discord.DiscordRpc.setEnabled(!discordOn) },
-                        actions = listOf(ServiceAction("Disconnect", danger = true) { com.opentune.data.discord.DiscordRpc.signOut() }),
-                        trailing = if (who != null) { { AppSwitch(discordOn, { v -> com.opentune.data.discord.DiscordRpc.setEnabled(v) }) } } else null,
+                        icon = ImageVector.vectorResource(AppIcons.PlayCircle),
+                        enabled = discord != null,
+                        disabledReason = "Connect Discord first",
                     )
+                },
+                Entry("Discord card", "discord card customize design presence template heading") {
+                    SettingRow(
+                        "Discord card", summary = "Design how your listening card reads",
+                        icon = ImageVector.vectorResource(AppIcons.Animation), beta = true,
+                        enabled = discordOn,
+                        disabledReason = "Turn on Show listening card first",
+                        onClick = onOpenDiscordCard,
+                        trailing = {
+                            com.opentune.ui.theme.Icon(
+                                ImageVector.vectorResource(AppIcons.ChevronRight), null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                    )
+                },
+                Entry("Card preview", "discord card preview live") {
+                    DiscordCardPreview()
+                },
+                Entry("Design your card", "discord card design preview activity name details state") {
+                    DiscordCardEditor()
                 },
             ),
         ),

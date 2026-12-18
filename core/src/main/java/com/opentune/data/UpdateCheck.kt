@@ -308,16 +308,36 @@ object UpdateCheck {
         )
     }
 
-    /** Compares dotted versions number by number: 1.10 is newer than 1.9. */
+    /**
+     * Compares dotted versions number by number: 1.10 is newer than 1.9. A beta
+     * ("1.3.0-beta.2", see docs/beta.md) comes before its release and after the
+     * betas numbered below it, so a tester is offered the release once it's out.
+     * Any other suffix ("-preview") is ignored, as before.
+     */
     fun isNewer(candidate: String, current: String): Boolean {
-        val a = candidate.split('.', '-').map { it.toIntOrNull() ?: 0 }
-        val b = current.split('.', '-').map { it.toIntOrNull() ?: 0 }
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrElse(i) { 0 }
-            val y = b.getOrElse(i) { 0 }
+        val a = parts(candidate)
+        val b = parts(current)
+        for (i in 0 until maxOf(a.numbers.size, b.numbers.size)) {
+            val x = a.numbers.getOrElse(i) { 0 }
+            val y = b.numbers.getOrElse(i) { 0 }
             if (x != y) return x > y
         }
-        return false
+        // The same numbers: a release beats its betas, a later beta an earlier one.
+        return when {
+            a.beta == null -> b.beta != null
+            b.beta == null -> false
+            else -> a.beta > b.beta
+        }
+    }
+
+    private class Parts(val numbers: List<Int>, val beta: Int?)
+
+    private val PRE_RELEASE = Regex("""-(?:alpha|beta|rc)\.?(\d*)""", RegexOption.IGNORE_CASE)
+
+    private fun parts(version: String): Parts {
+        val main = version.substringBefore('-').substringBefore('+')
+        val beta = PRE_RELEASE.find(version)?.groupValues?.get(1)?.let { it.toIntOrNull() ?: 0 }
+        return Parts(main.split('.').map { it.toIntOrNull() ?: 0 }, beta)
     }
 
     private fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull

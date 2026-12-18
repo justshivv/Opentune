@@ -4,6 +4,7 @@ import com.opentune.data.model.QueueTier
 import com.opentune.data.model.Song
 import com.opentune.data.reco.ListenerProfile
 import com.opentune.data.reco.ListeningSession
+import com.opentune.data.reco.SongStyle
 import com.opentune.data.reco.SongTraits
 import com.opentune.data.reco.TasteModel
 import kotlin.random.Random
@@ -21,7 +22,9 @@ import kotlin.random.Random
  *  - the next radio follows what they played through rather than what they skipped;
  *  - a skip reorders AutoPlay's songs still to come, so the next ones follow what they let play;
  *  - where how the songs sound has been read ([SongTraits]), each one follows the last smoothly
- *    in tempo, key and energy, as far as the scores allow.
+ *    in tempo, key and energy, as far as the scores allow;
+ *  - songs in the language (script) and style (lofi, remix, acoustic, ...) of what the listener
+ *    is playing through go first ([SongStyle]), so a radio's detours come later, if at all.
  *
  * Kept free of Android types so it can be tested without a device.
  */
@@ -35,11 +38,12 @@ object QueueEngine {
     /**
      * AutoPlay's songs in the order to play them: [candidates] in the radios' blended order,
      * scored with [taste], then laid out by [sequence]. [before] is the queue they follow, whose
-     * last few artists count for the spacing.
+     * last few artists count for the spacing. [style] is what the songs being played through
+     * share (see [SongStyle.target]); a song unlike it loses up to [STYLE] of its score.
      */
-    fun upNext(candidates: List<Song>, taste: TasteModel.Taste, before: List<Song> = emptyList()): List<Song> {
+    fun upNext(candidates: List<Song>, taste: TasteModel.Taste, before: List<Song> = emptyList(), style: SongStyle.Target? = null): List<Song> {
         if (candidates.size <= 1) return candidates
-        val scored = candidates.withIndex().map { (i, s) -> s to TasteModel.score(s, 1.0 - i.toDouble() / candidates.size, taste) }
+        val scored = candidates.withIndex().map { (i, s) -> s to styled(s, TasteModel.score(s, 1.0 - i.toDouble() / candidates.size, taste), style) }
         return sequence(scored, before, taste.profile::knows, taste.session.discoveryShare(), { taste.profile.traits(it.videoId) }, TasteModel.smoothness())
     }
 
@@ -118,12 +122,12 @@ object QueueEngine {
      * listener just did taken in. Other songs keep their places; AutoPlay's take the places
      * AutoPlay's had. Null when nothing would move.
      */
-    fun steer(upcoming: List<Song>, taste: TasteModel.Taste, before: List<Song>): List<Song>? {
+    fun steer(upcoming: List<Song>, taste: TasteModel.Taste, before: List<Song>, style: SongStyle.Target? = null): List<Song>? {
         // Smart shuffle's picks stay by the songs they were picked for.
         val slots = upcoming.indices.filter { upcoming[it].queueTier == QueueTier.AUTOPLAY && !upcoming[it].smartShuffle }
         if (slots.size < 2) return null
         val auto = slots.map { upcoming[it] }
-        val scored = auto.withIndex().map { (i, s) -> s to TasteModel.score(s, 1.0 - i.toDouble() / auto.size, taste) }
+        val scored = auto.withIndex().map { (i, s) -> s to styled(s, TasteModel.score(s, 1.0 - i.toDouble() / auto.size, taste), style) }
         val order = sequence(scored, before, taste.profile::knows, taste.session.discoveryShare(), { taste.profile.traits(it.videoId) }, TasteModel.smoothness())
         if (order.map { it.videoId } == auto.map { it.videoId }) return null
         val out = upcoming.toMutableList()
@@ -207,6 +211,17 @@ object QueueEngine {
         }
         return out
     }
+
+    /** [score] less what [song] loses for being unlike [style]. */
+    internal fun styled(song: Song, score: Double, style: SongStyle.Target?): Double =
+        if (style == null) score else score - STYLE * (1.0 - SongStyle.fit(SongStyle.of(song), style))
+
+    /**
+     * How much of its score (a chance, 0..1) a song can lose for being unlike what's being
+     * played through. A song in another script than songs all in one loses about 0.16: enough
+     * to go after the songs that match, not out of the queue.
+     */
+    const val STYLE = 0.25
 
     /** How far back a song heard just now goes, as a share of the list. */
     private const val FATIGUE_PUSH = 0.35

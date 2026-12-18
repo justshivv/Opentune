@@ -62,6 +62,7 @@ internal fun LyricsTextSheet(lines: List<String>, synced: Boolean, onDismiss: ()
     }
     var working by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
     FloatingCard(
         onDismiss = onDismiss,
         title = "Translate",
@@ -97,6 +98,7 @@ internal fun LyricsTextSheet(lines: List<String>, synced: Boolean, onDismiss: ()
                             onDismiss()
                         } else {
                             failed = true
+                            list.animateScrollToItem(0)
                         }
                     }
                 })
@@ -105,7 +107,7 @@ internal fun LyricsTextSheet(lines: List<String>, synced: Boolean, onDismiss: ()
     ) {
         // One lazy list for the whole body: the ninety-odd languages compose only
         // as they show, instead of every row being built and measured up front.
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(Modifier.weight(1f), state = list) {
             if (synced && Romanizer.available) {
                 item {
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -123,6 +125,17 @@ internal fun LyricsTextSheet(lines: List<String>, synced: Boolean, onDismiss: ()
                         )
                     }
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                }
+            }
+            // Above the languages, where it's seen: at the foot of ninety of them it never was.
+            if (failed) {
+                item(key = "failed") {
+                    Text(
+                        "Couldn't translate just now. Check your connection and try again.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                    )
                 }
             }
             item {
@@ -144,16 +157,6 @@ internal fun LyricsTextSheet(lines: List<String>, synced: Boolean, onDismiss: ()
                         fontWeight = if (lang.code == picked) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
                     )
                     if (lang.code == picked) Icon(ImageVector.vectorResource(AppIcons.Check), null, Modifier.size(20.dp))
-                }
-            }
-            if (failed) {
-                item {
-                    Text(
-                        "Couldn't translate just now. Check your connection and try again.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 10.dp),
-                    )
                 }
             }
         }

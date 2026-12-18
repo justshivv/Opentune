@@ -24,6 +24,13 @@ class SettingsDefaultsTest {
         assertFalse(json.decodeFromString<SettingsState>(json.encodeToString(off)).ui.lyricsPreview)
     }
 
+    @Test fun preloadMoreSongsDefaultsOffAtTen() {
+        val pb = json.decodeFromString<SettingsState>("{}").playback
+        assertFalse(pb.preloadMore)
+        org.junit.Assert.assertEquals(10, pb.preloadMoreCount)
+        org.junit.Assert.assertTrue(pb.preloadMoreCount in com.opentune.data.settings.PRELOAD_MORE_COUNTS)
+    }
+
     @Test fun preloadBoostOnWifiDefaultsOffAndSurvivesSerialization() {
         assertFalse(json.decodeFromString<SettingsState>("{}").playback.preloadBoostOnWifi)
         val off = json.decodeFromString<SettingsState>("""{"playback":{"preloadBoostOnWifi":false}}""")
@@ -243,5 +250,14 @@ class SettingsDefaultsTest {
         val accent = json.decodeFromString<SettingsState>("""{"ui":{"pageButtons":"ACCENT"}}""")
         assertEquals(com.opentune.data.settings.PageButtons.ACCENT, accent.ui.pageButtons)
         assertEquals(com.opentune.data.settings.PageButtons.ACCENT, json.decodeFromString<SettingsState>(json.encodeToString(accent)).ui.pageButtons)
+    }
+
+    @Test fun eachListsSortOrderSurvivesABackupAndOlderSettingsHaveNone() {
+        val chosen = SettingsState(listOrders = mapOf("liked" to "A_TO_Z", "playlist:abc" to "DEFAULT"))
+        val back = json.decodeFromString<SettingsState>(json.encodeToString(chosen))
+        assertEquals("A_TO_Z", back.listOrders["liked"])
+        assertEquals("DEFAULT", back.listOrders["playlist:abc"])
+        // Settings saved before lists kept an order have none, so every page opens as it always has.
+        assertTrue(json.decodeFromString<SettingsState>("{}").listOrders.isEmpty())
     }
 }

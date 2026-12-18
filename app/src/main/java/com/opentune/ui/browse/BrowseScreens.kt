@@ -584,7 +584,26 @@ internal enum class ListOrder(val label: String) {
     ALBUM("Album"),
     /** Newest release first, by the year of each song's album; songs with no year come last. */
     RELEASE("Release date"),
+    ;
+
+    companion object {
+        /** The order saved under [name], or null for no saved one or a name this version doesn't have. */
+        fun fromSaved(name: String?): ListOrder? = entries.firstOrNull { it.name == name }
+    }
 }
+
+/**
+ * The order saved for the list under [key], or [initial] until one is picked. Keyed by the page
+ * (a playlist's id or browse id, Liked, the device's files), so each list reopens as it was left
+ * rather than every one falling back to [ListOrder.RECENT].
+ */
+@Composable
+internal fun rememberListOrder(key: String, initial: ListOrder): androidx.compose.runtime.MutableState<ListOrder> =
+    remember(key) {
+        mutableStateOf(
+            ListOrder.fromSaved(com.opentune.data.settings.AppSettings.listOrder(key)) ?: initial,
+        )
+    }
 
 /**
  * [items] in this order where it is one that groups by artist, album or release; as they
@@ -634,6 +653,8 @@ internal fun ListSortMenu(
     expanded: Boolean,
     order: ListOrder,
     includeRecent: Boolean = true,
+    // The list the order is for: picking one saves it there, so the list opens the same way next time.
+    orderKey: String? = null,
     onPick: (ListOrder) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -724,7 +745,10 @@ internal fun ListSortMenu(
                                         )
                                     },
                                     trailingIcon = if (option == order) ({ Icon(ImageVector.vectorResource(AppIcons.Check), null) }) else null,
-                                    onClick = { onPick(option) },
+                                    onClick = {
+                                        if (orderKey != null) com.opentune.data.settings.AppSettings.setListOrder(orderKey, option.name)
+                                        onPick(option)
+                                    },
                                 )
                             }
                         }
@@ -1390,8 +1414,10 @@ fun CollectionScreen(
     LaunchedEffect(searching, query) {
         if (searching) listState.scrollToItem(0)
     }
-    // Albums have no "Recently added": their order stays the default. Playlists open newest first.
-    var order by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (browseId.startsWith("MPRE")) ListOrder.DEFAULT else ListOrder.RECENT) }
+    // Albums have no "Recently added": their order stays the default. Playlists open newest first,
+    // until the listener picks an order of their own, which each list keeps.
+    val orderKey = "collection:$browseId"
+    var order by rememberListOrder(orderKey, if (browseId.startsWith("MPRE")) ListOrder.DEFAULT else ListOrder.RECENT)
     var sortOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     val loaded = (state as? UiState.Success)?.data
@@ -1492,7 +1518,7 @@ fun CollectionScreen(
                             Box {
                                 androidx.compose.material3.IconButton(onClick = { sortOpen = true }) { Icon(ImageVector.vectorResource(AppIcons.Sort), "Sort") }
                                 // An album's songs aren't added to it: no "Recently added" there.
-                                ListSortMenu(sortOpen, order, includeRecent = !browseId.startsWith("MPRE"), onPick = { order = it; sortOpen = false }, onDismiss = { sortOpen = false })
+                                ListSortMenu(sortOpen, order, includeRecent = !browseId.startsWith("MPRE"), orderKey = orderKey, onPick = { order = it; sortOpen = false }, onDismiss = { sortOpen = false })
                             }
                             androidx.compose.material3.IconButton(onClick = { moreOpen = true }, enabled = loaded != null, modifier = Modifier.tipAnchor(downloadTip)) { Icon(ImageVector.vectorResource(AppIcons.MoreHoriz), "More") }
                         }

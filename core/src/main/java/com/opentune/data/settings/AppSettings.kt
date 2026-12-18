@@ -104,6 +104,9 @@ enum class TempoMatch(val label: String, val summary: String, val maxStretch: Do
 /** Fixed Automix lengths offered beside Auto (0), in seconds. */
 val AUTOMIX_LENGTHS = listOf(0, 4, 6, 8, 12)
 
+/** The choices for how many songs ahead Preload more songs readies. */
+val PRELOAD_MORE_COUNTS = listOf(5, 10, 15, 20)
+
 /** The pause, play and skip fade's shortest and longest length, in ms. */
 const val TRANSPORT_FADE_MIN_MS = 300
 const val TRANSPORT_FADE_MAX_MS = 3_000
@@ -460,6 +463,13 @@ data class PlaybackSettings(
     val skipSilence: Boolean = false,
     /** Mid/side stereo widening. */
     val spatialAudio: Boolean = false,
+    /** Let the system's own spatial audio process songs where it can. */
+    val systemSpatialAudio: Boolean = false,
+    /**
+     * DSD over PCM to a USB DAC. Off unless the DAC explicitly supports
+     * DoP: an incompatible device plays it as noise.
+     */
+    val dsdOverPcm: Boolean = false,
     /** The "Clarity" tone curve in the app's DSP. */
     val clarity: Boolean = false,
     /**
@@ -502,6 +512,13 @@ data class PlaybackSettings(
     /** Deepen preloading (20s buffer, 3 neighbours resolved) when on Wi-Fi or unmetered networks. */
     val preloadBoostOnWifi: Boolean = false,
     /**
+     * With [preloadUpcoming], ready [preloadMoreCount] songs ahead instead of three, and fetch the
+     * first seconds of each one's audio. Uses a lot more data, so off by default.
+     */
+    val preloadMore: Boolean = false,
+    /** How many songs ahead [preloadMore] readies: one of [PRELOAD_MORE_COUNTS]. */
+    val preloadMoreCount: Int = 10,
+    /**
      * With [preloadUpcoming], how much of a song ahead that starts on its FLAC is fetched before
      * it plays: its first seconds only, or as much as of a YouTube song.
      */
@@ -510,8 +527,11 @@ data class PlaybackSettings(
     val dataSaver: DataSaver = DataSaver.MOBILE,
     /** A downloaded song streams in its best quality while there's internet; its file plays offline. */
     val streamDownloadsOnline: Boolean = true,
-    /** With [streamDownloadsOnline], mobile data streams too; off, a downloaded song streams on Wi-Fi only. */
-    val streamDownloadsOnMobile: Boolean = true,
+    /**
+     * With [streamDownloadsOnline], mobile data streams too; off, a downloaded song streams on Wi-Fi
+     * only. Off by default: a song saved to the phone shouldn't spend mobile data unasked.
+     */
+    val streamDownloadsOnMobile: Boolean = false,
     /** A downloaded song streams only when a stream could beat its file; otherwise the file plays. */
     val streamDownloadsOnlyIfBetter: Boolean = true,
     /** Swap to a clearly better stream mid-song when one turns up. */
@@ -529,6 +549,12 @@ data class PlaybackSettings(
     val mobileVideoQuality: Int = 0,
     /** Community FLAC lookup runs after playback starts. Downloads remain YouTube audio. */
     val losslessStreaming: Boolean = false,
+    /** Liking a song downloads it at once. Off until the listener asks. */
+    val downloadOnLike: Boolean = false,
+    /** Machine-made songs: "HIDE", "MARK" or "ALLOW". */
+    val aiShield: String = "MARK",
+    /** Quality asked of add-on sources: AUTO, HI_RES, LOSSLESS or HIGH (see QualityPolicy). */
+    val addonQuality: String = "AUTO",
     /** No longer read: its default let FLAC stream on mobile data. See [losslessWifiOnly]. */
     val losslessUnmeteredOnly: Boolean = false,
     /**
@@ -1186,6 +1212,12 @@ data class SettingsState(
     val ui: InterfaceSettings = InterfaceSettings(),
     val library: LibrarySettings = LibrarySettings(),
     val lyrics: LyricsSettings = LyricsSettings(),
+    /**
+     * The order each list's songs were last sorted by, keyed by the page's own id (a
+     * playlist's id or browse id, Liked, or the device's files), so a list opens as it
+     * was left. Values are the order's name; a list with none opens in its first order.
+     */
+    val listOrders: Map<String, String> = emptyMap(),
     val recentSearches: List<String> = emptyList(),
     /** Searches made in Search's Add-ons tab, kept apart from the YouTube ones. */
     val recentAddonSearches: List<String> = emptyList(),
@@ -1245,8 +1277,26 @@ object AppSettings {
     val effectiveAudioQuality: AudioQuality
         get() = _playback.value.let { if (onMeteredNetwork()) it.mobileQuality else it.wifiQuality }
 
+    /**
+     * The answers of [isOnline] and [onMeteredNetwork], kept for [NETWORK_ANSWER_MS]: each is a
+     * few calls into Android's connectivity service, and a queue of downloaded songs asked them
+     * for every song as it was built, which froze the screen for seconds on a long playlist.
+     */
+    private class NetworkAnswer(val value: Boolean, val at: Long)
+    @Volatile private var onlineAnswer: NetworkAnswer? = null
+    @Volatile private var meteredAnswer: NetworkAnswer? = null
+    private const val NETWORK_ANSWER_MS = 2_000L
+
+    private inline fun remembered(get: () -> NetworkAnswer?, set: (NetworkAnswer) -> Unit, ask: () -> Boolean): Boolean {
+        val now = System.nanoTime() / 1_000_000
+        get()?.let { if (now - it.at in 0 until NETWORK_ANSWER_MS) return it.value }
+        return ask().also { set(NetworkAnswer(it, now)) }
+    }
+
     /** Whether the phone has a working internet connection right now. */
-    fun isOnline(): Boolean {
+    fun isOnline(): Boolean = remembered({ onlineAnswer }, { onlineAnswer = it }, ::askOnline)
+
+    private fun askOnline(): Boolean {
         val cm = connectivity ?: return true
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
@@ -1265,7 +1315,9 @@ object AppSettings {
     }
 
     /** On mobile data or another metered network; Wi-Fi under a VPN counts as Wi-Fi. */
-    fun onMeteredNetwork(): Boolean {
+    fun onMeteredNetwork(): Boolean = remembered({ meteredAnswer }, { meteredAnswer = it }, ::askMetered)
+
+    private fun askMetered(): Boolean {
         val cm = connectivity ?: return false
         cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return !com.opentune.data.UnmeteredNetwork.available(cm)
@@ -1385,6 +1437,12 @@ object AppSettings {
     }
 
     fun setAutoplay(enabled: Boolean) = updatePlayback { it.copy(autoplay = enabled) }
+
+    /** The order saved for the list under [key], or null until one is chosen. */
+    fun listOrder(key: String): String? = _state.value.listOrders[key]
+
+    /** Saves [order] as the order the list under [key] opens in, from now on. */
+    fun setListOrder(key: String, order: String) = update { s -> s.copy(listOrders = s.listOrders + (key to order)) }
 
     fun addRecentSearch(query: String) = update { s ->
         s.copy(recentSearches = (listOf(query) + s.recentSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT))

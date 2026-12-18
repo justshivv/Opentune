@@ -18,6 +18,9 @@ object VideoQuality {
     /** No size chosen: the picture follows the connection. */
     const val AUTO = 0
 
+    /** The light start size a music video plays before climbing to the chosen size. */
+    const val START = 360
+
     /** YouTube's picture sizes, smallest first. */
     val RUNGS = listOf(144, 240, 360, 480, 720, 1080, 1440, 2160, 4320)
 

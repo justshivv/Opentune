@@ -350,8 +350,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    /** In someone else's room, picking a song sends it to the room rather than playing it here. */
-    private fun toRoom(song: Song?): Boolean = song != null && Together.room.value?.following == true && Together.suggest(song)
+    /**
+     * In someone else's room, picking a song sends it to the room rather than playing it here,
+     * and while the room is reconnecting it's kept to send, with a note saying so.
+     */
+    private fun toRoom(song: Song?): Boolean = song != null && Together.room.value?.guest == true && Together.suggest(song)
 
     /** With "Play on the device you control" on (see [Connect.sendPicks]): [send] puts it on the device playing; false otherwise. */
     private inline fun remotePick(send: () -> Boolean): Boolean = Connect.sendPicks.value && send()

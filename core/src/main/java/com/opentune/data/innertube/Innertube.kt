@@ -284,7 +284,7 @@ object Innertube {
         Log.d(
             TAG,
             "acting as channel pageId=${pageId ?: "none"} authUser=${authUser ?: "as-is"} " +
-                "(override=${channelOverride != null})",
+                    "(override=${channelOverride != null})",
         )
     }
 
@@ -399,9 +399,9 @@ object Innertube {
                     Log.d(
                         TAG,
                         "session scope: authUser=${fresh.authUser} " +
-                            "pageId=${fresh.pageId ?: "none"} " +
-                            "dataSyncId=${if (fresh.dataSyncId != null) "present" else "none"} " +
-                            "cver=${fresh.clientVersion ?: WEB_REMIX_VERSION}",
+                                "pageId=${fresh.pageId ?: "none"} " +
+                                "dataSyncId=${if (fresh.dataSyncId != null) "present" else "none"} " +
+                                "cver=${fresh.clientVersion ?: WEB_REMIX_VERSION}",
                     )
                 }
         }
@@ -474,7 +474,7 @@ object Innertube {
 
     private const val WEB_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+                "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -652,7 +652,11 @@ object Innertube {
                 }
             }
         }
-        return asked.answer.await()
+        val answer = asked.answer.await()
+        if (com.opentune.data.library.AiMark.inWatchResponse(answer.toString())) {
+            com.opentune.data.library.AiShieldStore.markSong(videoId)
+        }
+        return answer
     }
 
     /**
@@ -789,11 +793,11 @@ object Innertube {
          */
         val looksLikeBotCheck: Boolean
             get() = !isAgeGate && (
-                reason.contains("bot", ignoreCase = true) ||
-                    reason.contains("unusual traffic", ignoreCase = true) ||
-                    reason.contains("sign in", ignoreCase = true) ||
-                    reason.contains("login_required", ignoreCase = true)
-                )
+                    reason.contains("bot", ignoreCase = true) ||
+                            reason.contains("unusual traffic", ignoreCase = true) ||
+                            reason.contains("sign in", ignoreCase = true) ||
+                            reason.contains("login_required", ignoreCase = true)
+                    )
 
         /**
          * Whether the track is gated on the viewer's age rather than refused.
@@ -808,9 +812,9 @@ object Innertube {
          */
         val isAgeGate: Boolean
             get() = reason.contains("confirm your age", ignoreCase = true) ||
-                reason.contains("age-restricted", ignoreCase = true) ||
-                reason.contains("age restricted", ignoreCase = true) ||
-                reason.contains("inappropriate for some users", ignoreCase = true)
+                    reason.contains("age-restricted", ignoreCase = true) ||
+                    reason.contains("age restricted", ignoreCase = true) ||
+                    reason.contains("inappropriate for some users", ignoreCase = true)
 
         /**
          * Whether asking again can only ever get the same answer — a takedown,
@@ -895,9 +899,9 @@ object Innertube {
             Log.w(
                 TAG,
                 "player response has no playbackTracking for $videoId " +
-                    "(status=${playability?.get("status")?.jsonPrimitive?.content}, " +
-                    "reason=${playability?.get("reason")?.jsonPrimitive?.content}, " +
-                    "sts=${signatureTimestamp ?: "none"})",
+                        "(status=${playability?.get("status")?.jsonPrimitive?.content}, " +
+                        "reason=${playability?.get("reason")?.jsonPrimitive?.content}, " +
+                        "sts=${signatureTimestamp ?: "none"})",
             )
             return null
         }

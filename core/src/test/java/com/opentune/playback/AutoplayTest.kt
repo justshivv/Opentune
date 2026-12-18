@@ -22,12 +22,46 @@ class AutoplayTest {
     }
 
     @Test
-    fun startsFetchingWithThreeTracksLeftInPlayOrder() {
-        assertFalse(Autoplay.shouldExtend(remaining = 4, queueSize = 5))
+    fun startsFetchingWithTenTracksLeftInPlayOrder() {
+        assertFalse(Autoplay.shouldExtend(remaining = 11, queueSize = 20))
+        assertTrue(Autoplay.shouldExtend(remaining = 10, queueSize = 20))
         assertTrue(Autoplay.shouldExtend(remaining = 3, queueSize = 5))
-        assertTrue(Autoplay.shouldExtend(remaining = 2, queueSize = 5))
-        assertTrue(Autoplay.shouldExtend(remaining = 1, queueSize = 5))
         assertTrue(Autoplay.shouldExtend(remaining = 0, queueSize = 5))
+    }
+
+    @Test
+    fun fillsUpToTwentyAheadButAddsAFewAtLeast() {
+        assertEquals(Autoplay.MAX_AHEAD, Autoplay.batchSize(0))
+        assertEquals(10, Autoplay.batchSize(10))
+        assertEquals(5, Autoplay.batchSize(18))
+    }
+
+    private fun hindi(id: String) = Song(videoId = id, title = "तुम ही हो $id", artist = "", thumbnailUrl = null)
+    private fun english(id: String, title: String = "Perfect $id") = Song(videoId = id, title = title, artist = "", thumbnailUrl = null)
+
+    @Test
+    fun aMoveToAnotherLanguageReplacesWhatsLinedUp() {
+        val ahead = (1..6).map { hindi("h$it") }
+        assertTrue(Autoplay.shouldRestyle(listOf(english("e1"), english("e2")), ahead, skipStreak = 0))
+        // One song isn't a move yet, and two in the same language as the queue aren't one.
+        assertFalse(Autoplay.shouldRestyle(listOf(english("e1"), hindi("x")), ahead, skipStreak = 0))
+        assertFalse(Autoplay.shouldRestyle(listOf(hindi("x"), hindi("y")), ahead, skipStreak = 0))
+    }
+
+    @Test
+    fun aMoveToAStyleTheQueueDoesNotCarryReplacesItToo() {
+        val ahead = (1..6).map { english("e$it") }
+        val slowed = listOf(english("s1", "Perfect (Slowed + Reverb)"), english("s2", "Photograph (Slowed)"))
+        assertTrue(Autoplay.shouldRestyle(slowed, ahead, skipStreak = 0))
+        assertFalse(Autoplay.shouldRestyle(slowed, ahead.map { english(it.videoId, it.title + " (Slowed)") }, skipStreak = 0))
+    }
+
+    @Test
+    fun aRunOfSkipsReplacesItButAShortQueueIsLeft() {
+        val ahead = (1..6).map { english("e$it") }
+        assertTrue(Autoplay.shouldRestyle(emptyList(), ahead, skipStreak = Autoplay.SKIPS_TO_RESTYLE))
+        assertFalse(Autoplay.shouldRestyle(emptyList(), ahead, skipStreak = Autoplay.SKIPS_TO_RESTYLE - 1))
+        assertFalse(Autoplay.shouldRestyle(emptyList(), ahead.take(Autoplay.MIN_RESTYLE - 1), skipStreak = 5))
     }
 
     @Test fun readySecondaryRadioDoesNotWaitForStalledPrimary() = kotlinx.coroutines.runBlocking {

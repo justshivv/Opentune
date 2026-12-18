@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -52,8 +53,32 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
+ * The text fields that have the keyboard now. A field takes the letters it types from the
+ * key-typed event, not the key press the window hears, so the window can't tell from the key
+ * alone; each field says when it has the keyboard ([typing]), and the plain-key shortcuts
+ * (Space, M, S, R, L, Q, /) leave the keys to it while one does.
+ */
+internal object Typing {
+    private val fields = mutableSetOf<Any>()
+    val active: Boolean get() = fields.isNotEmpty()
+
+    fun set(field: Any, focused: Boolean) {
+        if (focused) fields += field else fields -= field
+    }
+}
+
+/** Marks a text field, so the window's one-key shortcuts don't fire while it has the keyboard. */
+@Composable
+internal fun Modifier.typing(): Modifier {
+    val field = remember { Any() }
+    androidx.compose.runtime.DisposableEffect(field) { onDispose { Typing.set(field, false) } }
+    return onFocusChanged { Typing.set(field, it.isFocused) }
+}
+
+/**
  * The keyboard, as the web player takes it. The window hears a key only when nothing
- * focused used it first, so typing in the search box never plays or skips.
+ * focused used it first; letters and Space reach it even from a text field, so those wait
+ * while one has the keyboard ([Typing]).
  */
 internal object Shortcuts {
     /** What the window itself does for a key: open a page or a panel, close the player, show help. */
@@ -119,6 +144,8 @@ internal object Shortcuts {
             // The list's songs picked, as the phone's Select all; a text field takes its own Ctrl+A first.
             mod && !e.isShiftPressed && e.key == Key.A -> return Selections.selectAll()
             !plain -> return false
+            // Keys typed into a field: the search box, a playlist's name. Escape still closes.
+            Typing.active && e.key != Key.Escape -> return false
             e.key == Key.Escape && Selections.clearAll() -> Unit
             e.isShiftPressed && e.key == Key.DirectionRight -> Player.seekBy(10_000)
             e.isShiftPressed && e.key == Key.DirectionLeft -> Player.seekBy(-10_000)

@@ -1,0 +1,12 @@
+{
+  // Serves beta APKs from R2 to testers who have the link (see docs/beta.md).
+  // Deployed by .github/workflows/beta.yml, which also makes the bucket.
+  "name": "neptune-beta",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-10-09",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  "vars": { "KEEP_DAYS": "30" },
+  "r2_buckets": [{ "binding": "BETAS", "bucket_name": "neptune-beta" }]
+}

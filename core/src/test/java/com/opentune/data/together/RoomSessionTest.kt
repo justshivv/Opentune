@@ -331,6 +331,59 @@ class RoomSessionTest {
         waitFor("guest listed by the host again") { guestState.value!!.members.size == 2 }
     }
 
+    /**
+     * A guest whose connection drops (a phone moving between cell towers)
+     * loses the host for a while. A song picked meanwhile isn't played on the
+     * guest's own phone: it's kept, and goes to the room once the host is back.
+     * The quiet host also gets the guest's relays reconnected.
+     */
+    @Test fun aPickWhileOutOfTouchWaitsForTheRoom() = runBlocking {
+        val hub = Hub()
+        val code = RoomCode.generate()
+        val hostPlayer = FakePlayer()
+        val guestPlayer = FakePlayer()
+        val hostState = MutableStateFlow<Together.Room?>(Together.Room(code, true, "Asha"))
+        val guestState = MutableStateFlow<Together.Room?>(Together.Room(code, false, "Ravi"))
+        val notices = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val cut = java.util.concurrent.atomic.AtomicBoolean(false)
+        val refreshes = java.util.concurrent.atomic.AtomicInteger(0)
+        // The guest's connection, both ways: nothing in or out while it's cut.
+        val guestNet = MutableSharedFlow<NostrEvent>(extraBufferCapacity = 256)
+        val relay = scope.launch { hub.flow.collect { if (!cut.get()) guestNet.emit(it) } }
+        val flaky = object : RoomTransport by hub.transport() {
+            override val events: SharedFlow<NostrEvent> = guestNet
+            override fun publish(event: NostrEvent): Boolean = if (cut.get()) true else hub.flow.tryEmit(event)
+            override fun refresh(quietMs: Long) { refreshes.incrementAndGet() }
+        }
+        lateinit var guest: RoomSession
+        onThread {
+            hostPlayer.playAll(listOf(a, b), 0, false, null, 0)
+            RoomSession(code, "Asha", true, hostPlayer, hub.transport(), hostState, {}, scope, askToJoin = false).start()
+            guest = RoomSession(code, "Ravi", false, guestPlayer, flaky, guestState, { notices += it }, scope,
+                hostTimeoutMs = 3_000, hostQuietMs = 1_000).also { it.start() }
+        }
+        waitFor("in") { guestState.value!!.phase == Together.Phase.Live && guestPlayer.currentSong.value?.videoId == a.videoId }
+
+        cut.set(true)
+        waitFor("relays reconnected early", 3_000) { refreshes.get() > 0 }
+        assertEquals("still in the room before the timeout", Together.Phase.Live, guestState.value!!.phase)
+        waitFor("lost the host", 6_000) { guestState.value!!.phase == Together.Phase.LostHost }
+        assertTrue(guestState.value!!.guest)
+        onThread { assertTrue("the room took the pick", guest.suggest(c)) }
+        assertTrue(notices.any { it.startsWith("Reconnecting to the room") })
+        // A skip while out of touch is refused rather than done on its own here.
+        onThread { assertTrue(guest.intercept(Together.Control.Next)) }
+        assertEquals(a.videoId, onThread { guestPlayer.currentSong.value?.videoId })
+        delay(500)
+        assertFalse(onThread { hostPlayer.queue.value.any { it.videoId == c.videoId } })
+
+        cut.set(false)
+        waitFor("back", 6_000) { guestState.value!!.phase == Together.Phase.Live }
+        waitFor("the held pick reached the host") { hostPlayer.queue.value.any { it.videoId == c.videoId } }
+        assertTrue(notices.contains("Back in the room"))
+        relay.cancel()
+    }
+
     @Test fun aGuestsPickPlaysNowWhenAllowed() = runBlocking {
         val (hostPlayer, guestPlayer, guest) = joined()
         delay(500) // the guest learns it may control
