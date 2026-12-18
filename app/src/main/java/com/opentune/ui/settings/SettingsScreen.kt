@@ -147,6 +147,23 @@ private class Section(val title: String, val entries: List<Entry>)
 private class Placed(val entry: Entry, val category: SettingsCategory, val group: String)
 
 /**
+ * A section page whose body is a screen of its own, worn directly as the
+ * page's content instead of behind a row: Audio Lab's Equalizer page is
+ * the editor itself. The page's claimed rows still render under it (System
+ * audio effects), except the titles the content already owns — those stay
+ * claimed once for search, where their row opens this page, and are never
+ * shown twice. A future section with its own screen joins with one line
+ * in each map.
+ */
+private val PAGE_CONTENT: Map<String, @Composable () -> Unit> = mapOf(
+    "audio-equalizer" to { EqualizerContent() },
+)
+
+private val PAGE_OWNED: Map<String, Set<String>> = mapOf(
+    "audio-equalizer" to setOf("Equalizer"),
+)
+
+/**
  * Settings as a short list of categories, each opening its own page of
  * subsections (see [SETTINGS_CATEGORIES]). Searching from the main page looks
  * through every setting and shows where each one lives.
@@ -179,7 +196,7 @@ fun SettingsScreen(
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val updatePending = com.opentune.ui.components.updatePending()
-    val sections = settingsSections(onOpenEqualizer, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram, onOpenAmazonImport = { amazonImportHelp = true }, onOpenDiscordCard = { openKey = "discordcard" })
+    val sections = settingsSections({ openKey = "audio-equalizer" }, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram, onOpenAmazonImport = { amazonImportHelp = true }, onOpenDiscordCard = { openKey = "discordcard" })
     val placed = remember(sections) { place(sections) }
     var sourcesOpen by rememberSaveable { mutableStateOf(false) }
     if (sourcesOpen) AudioAddonsSheet { sourcesOpen = false }
@@ -273,6 +290,9 @@ fun SettingsScreen(
                     ) {
                         if (page != null) {
                             item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = { openKey = NESTED_PAGES[openKey] }) }
+                            PAGE_CONTENT[page.key]?.let { content ->
+                                item(key = "content:${page.key}") { content() }
+                            }
                             // A page of section pages (Audio Lab): one row per section, each
                             // opening its own page. The sections' settings are claimed on
                             // those pages, never here, so nothing is shown twice.
@@ -296,7 +316,7 @@ fun SettingsScreen(
                                     }
                                 }
                             }
-                            placed.filter { it.category == page && it.entry.title !in MAIN_PAGE_ONLY }.groupBy { it.group }.forEach { (group, rows) ->
+                            placed.filter { it.category == page && it.entry.title !in MAIN_PAGE_ONLY && it.entry.title !in (PAGE_OWNED[page.key] ?: emptySet()) }.groupBy { it.group }.forEach { (group, rows) ->
                                 item(key = "label:$group") {
                                     when {
                                         group in UNLABELLED_GROUPS -> androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
