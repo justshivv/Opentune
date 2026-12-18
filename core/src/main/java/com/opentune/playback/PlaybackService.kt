@@ -1827,8 +1827,11 @@ class PlaybackService : MediaLibraryService() {
             }
             watchSegments(mediaItem)
             // A podcast episode, or anything else much longer than a song, picks up where it was left.
-            mediaItem?.mediaId?.let { com.opentune.data.audiobooks.Audiobooks.resumeAt(it) ?: Podcasts.resumeAt(it) ?: com.opentune.data.library.ResumePoints.resumeAt(it) }?.let { at ->
-                mediaSession?.player?.takeIf { it.currentPosition < RESUME_SLACK_MS }?.seekTo(at)
+            if (mediaItem != null && !CarLibrary.hasExplicitEpisodeStart(mediaItem, reason)) {
+                val id = mediaItem.mediaId
+                val at = com.opentune.data.audiobooks.Audiobooks.resumeAt(id) ?: Podcasts.resumeAt(id)
+                    ?: com.opentune.data.library.ResumePoints.resumeAt(id)
+                if (at != null) mediaSession?.player?.takeIf { it.currentPosition < RESUME_SLACK_MS }?.seekTo(at)
             }
             // The same song on a better stream is not a new listen.
             if (mediaItem != null && (mediaItem.mediaId == swappingTo || mediaItem.mediaId == healingVideoTo)) {

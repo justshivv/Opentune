@@ -1424,7 +1424,10 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
         }
     }
     var fileSeconds by remember { mutableStateOf(0L) }
-    LaunchedEffect(list) {
+    // Progress changes replace the entries map on every tick; only a changed file or duration
+    // should restart reading this list's lengths.
+    val fileKey = remember(list) { list.map { Triple(it.song.videoId, it.song.durationText, it.path) } }
+    LaunchedEffect(fileKey) {
         fileSeconds = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             list.sumOf { e ->
                 val likedDurations = LibraryStore.liked.value.associate { it.videoId to it.durationText }
@@ -2168,7 +2171,7 @@ private fun LikedMoreSheet(
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Download), "Download all") {
                 close()
                 com.opentune.data.tips.Tips.done(com.opentune.data.tips.Tip.DOWNLOAD)
-                songs.forEach { com.opentune.data.download.Downloads.enqueue(context, it) }
+                com.opentune.data.download.Downloads.enqueueAll(context, songs)
                 fromList?.keepWhole(songs)
                 com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Downloading {0} songs", songs.size), context)
             }
@@ -2681,7 +2684,7 @@ private fun LocalListMoreSheet(
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Download), "Download all") {
                 close()
                 com.opentune.data.tips.Tips.done(com.opentune.data.tips.Tip.DOWNLOAD)
-                songs.forEach { Downloads.enqueue(context, it) }
+                Downloads.enqueueAll(context, songs)
                 fromList?.keepWhole(songs)
                 com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Downloading {0} songs", songs.size), context)
             }

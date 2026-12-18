@@ -43,7 +43,7 @@ object WatchDownloads {
 
     fun download(song: Song) = Downloads.enqueue(app, song)
 
-    fun downloadAll(songs: List<Song>) = songs.forEach { Downloads.enqueue(app, it) }
+    fun downloadAll(songs: List<Song>) = Downloads.enqueueAll(app, songs)
 
     fun remove(videoId: String) = Downloads.remove(app, videoId)
 
