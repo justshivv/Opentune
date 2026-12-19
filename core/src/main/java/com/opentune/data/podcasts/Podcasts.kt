@@ -205,9 +205,10 @@ object Podcasts {
     @Synchronized
     fun savePosition(videoId: String, positionMs: Long, durationMs: Long, playing: Boolean = false) {
         val p = _progress.value[videoId] ?: return
-        // Nothing heard yet (paused or failed while still loading): nothing to say, and a finished
-        // episode tapped by mistake isn't marked unplayed for it.
-        if (positionMs <= 0 && (durationMs <= 0 || p.finished)) return
+        // Nothing heard yet (paused while still loading, its length maybe known): nothing to say.
+        // Saved, it would be the newest place everywhere, and a finished episode tapped by
+        // mistake would be marked unplayed.
+        if (positionMs <= 0) return
         val finished = durationMs > 0 && positionMs >= durationMs - RESUME_MIN_MS
         // The same place said again (a stop after a pause): not a newer change, which would beat
         // one made on another device meanwhile. Said as a stop after a stall's save that's waiting

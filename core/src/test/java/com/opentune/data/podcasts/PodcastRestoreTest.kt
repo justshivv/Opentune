@@ -174,7 +174,10 @@ class PodcastRestoreTest {
         assertEquals(row, Podcasts.progress.value.getValue(ep.videoId))
         Podcasts.savePosition(ep.videoId, 120_000, 600_000)
         assertEquals(changes + 1, Podcasts.changes.value)
-        // Tapped by mistake once finished, paused at 0 with its length known: still finished.
+        // Paused at 0 while loading, its length known: nothing heard, nothing saved.
+        Podcasts.savePosition(ep.videoId, 0, 700_000)
+        assertEquals(row, Podcasts.progress.value.getValue(ep.videoId))
+        // Tapped by mistake once finished, the same: still finished.
         Podcasts.savePosition(ep.videoId, 600_000, 600_000)
         Podcasts.savePosition(ep.videoId, 0, 600_000)
         assertTrue(Podcasts.progress.value.getValue(ep.videoId).finished)
