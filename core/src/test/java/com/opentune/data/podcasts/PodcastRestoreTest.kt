@@ -158,4 +158,25 @@ class PodcastRestoreTest {
         assertEquals(row, Podcasts.progress.value.getValue(ep.videoId))
         assertEquals(changes, Podcasts.changes.value)
     }
+
+    // A stall saves the place as playing (shared within a minute); a pause in it says the same
+    // place as a stop, and it's shared now.
+    @Test fun aPauseInAStallSharesTheWaitingPlaceNow() = runBlocking {
+        fresh()
+        val ep = PodcastEpisode("stalled", "One", "Show")
+        Podcasts.starting(ep)
+        Podcasts.savePosition(ep.videoId, 60_000, 600_000)
+        Podcasts.savePosition(ep.videoId, 120_000, 600_000, playing = true)
+        val changes = Podcasts.changes.value
+        val row = Podcasts.progress.value.getValue(ep.videoId)
+        Podcasts.savePosition(ep.videoId, 120_000, 600_000)
+        assertEquals(changes + 1, Podcasts.changes.value)
+        assertEquals(row, Podcasts.progress.value.getValue(ep.videoId))
+        Podcasts.savePosition(ep.videoId, 120_000, 600_000)
+        assertEquals(changes + 1, Podcasts.changes.value)
+        // Tapped by mistake once finished, paused at 0 with its length known: still finished.
+        Podcasts.savePosition(ep.videoId, 600_000, 600_000)
+        Podcasts.savePosition(ep.videoId, 0, 600_000)
+        assertTrue(Podcasts.progress.value.getValue(ep.videoId).finished)
+    }
 }

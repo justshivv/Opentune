@@ -1882,9 +1882,6 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            // Stopped with play still wanted (an error, or a stop in a stall: not playing already),
-            // a stop to share. A stop long after a pause (to let go of the player) isn't news.
-            if (playbackState == Player.STATE_IDLE) mediaSession?.player?.takeIf { it.playWhenReady }?.let(::saveEpisodePosition)
             watchStall(playbackState)
             watchVideoStall(playbackState)
             if (playbackState == Player.STATE_READY) {

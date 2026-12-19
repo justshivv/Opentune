@@ -116,6 +116,8 @@ object Podcasts {
     /** Positions saved while an episode plays: shared now and then, not with each save (see PodcastSync). */
     private val playingRevision = MutableStateFlow(0L)
     internal val playingChanges = playingRevision.asStateFlow()
+    /** A position saved while playing is waiting to be shared (see [playingChanges]). */
+    @Volatile private var positionWaiting = false
 
     fun exportJson(): JsonElement = json.encodeToJsonElement(PodcastBackup.serializer(), snapshot().copy(removedAt = emptyMap()))
 
@@ -205,11 +207,18 @@ object Podcasts {
         val p = _progress.value[videoId] ?: return
         // Nothing heard yet (paused or failed while still loading): nothing to say, and a finished
         // episode tapped by mistake isn't marked unplayed for it.
-        if (positionMs <= 0 && durationMs <= 0) return
+        if (positionMs <= 0 && (durationMs <= 0 || p.finished)) return
         val finished = durationMs > 0 && positionMs >= durationMs - RESUME_MIN_MS
         // The same place said again (a stop after a pause): not a newer change, which would beat
-        // one made on another device meanwhile.
-        if (positionMs == p.positionMs && finished == p.finished && durationMs <= p.durationMs && !p.markedUnplayed) return
+        // one made on another device meanwhile. Said as a stop after a stall's save that's waiting
+        // to be shared, it's shared now.
+        if (positionMs == p.positionMs && finished == p.finished && durationMs <= p.durationMs && !p.markedUnplayed) {
+            if (!playing && positionWaiting) {
+                positionWaiting = false
+                revision.value++
+            }
+            return
+        }
         val updated = p.copy(
             positionMs = positionMs.coerceAtLeast(0),
             durationMs = durationMs.coerceAtLeast(p.durationMs),
@@ -411,7 +420,10 @@ object Podcasts {
 
     private fun save(notifySync: Boolean = true, playing: Boolean = false) {
         // Before any early return: a change riding on a waiting save is still shared.
-        if (notifySync) (if (playing) playingRevision else revision).value++
+        if (notifySync) {
+            positionWaiting = playing
+            (if (playing) playingRevision else revision).value++
+        }
         val f = file ?: return
         val g = generation
         // A queue of a thousand episodes registers each one: one write covers them all.
