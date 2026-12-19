@@ -21,7 +21,8 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.opentune"
+        // Test-only build for issue #257: installs beside the released app.
+        applicationId = "com.opentune.test"
         minSdk = 26
         targetSdk = 36
         versionCode = 48
