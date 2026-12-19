@@ -88,7 +88,6 @@ internal fun AudioEffectsContent() {
             beta = true,
             checked = pb.room.enabled,
             onChecked = { v -> AppSettings.updatePlayback { it.copy(room = it.room.copy(enabled = v)) } },
-            previewHeight = 230.dp,
             onVisible = { roomVisible = it },
             preview = {
                 RoomPreview(
@@ -194,16 +193,20 @@ private fun EffectCard(
     onChecked: ((Boolean) -> Unit)? = null,
     value: String? = null,
     onOpen: (() -> Unit)? = null,
-    previewHeight: androidx.compose.ui.unit.Dp = 132.dp,
     onVisible: (Boolean) -> Unit,
     preview: @Composable () -> Unit,
     below: (@Composable () -> Unit)? = null,
 ) {
     GroupCard(Modifier.trackEffectVisible(onVisible).padding(top = 12.dp)) {
+        // The stage sits inside the card's own padding on every
+        // side, like every other row the card holds — GroupCard
+        // brings no vertical padding of its own, so the stage
+        // must bring its top inset itself or it sticks to the
+        // card's top edge.
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
+                .padding(12.dp)
                 .clip(AppShapes.large)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier),
@@ -220,7 +223,7 @@ private fun EffectCard(
                         else -> Modifier
                     },
                 )
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(26.dp))
