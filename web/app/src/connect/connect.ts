@@ -343,8 +343,18 @@ let rotating = false;
 /** The group [oldDevices] were heard in. */
 let oldDevicesIn: string | null = null;
 
+/**
+ * The heard tags this browser keeps on joining the group [joined]: only what the device letting it in named
+ * ([known]). Tags heard in the group it comes from may be anyone's (a holder of that secret can name any tag), and
+ * would be said again in the new one, where they'd stop its devices telling a group where the others went. As
+ * LeftGroups.onJoin on the phone.
+ */
+export function carriedLeft(known: string[], trusted: string[], joined: string): string[] {
+  return known.filter((t, i, a) => a.indexOf(t) === i && t !== joined && !trusted.includes(t)).slice(-8);
+}
+
 /** Groups other devices said were left (see Saved.heardLeft). */
-function noteHeard(tags: string[]): void {
+export function noteHeard(tags: string[]): void {
   if (!tags.length) return;
   const { leftTags, heardLeft } = useConnect.getState().saved;
   // Named again, a tag is the newest: what's said last can't push out what was just said too.
@@ -353,7 +363,7 @@ function noteHeard(tags: string[]): void {
 }
 
 /** Every group known to be left, to heed and say: what others said first, the account's and this browser's own last. */
-function heedLeft(): string[] {
+export function heedLeft(): string[] {
   const { leftTags, heardLeft } = useConnect.getState().saved;
   return [...heardLeft.filter((t) => !leftTags.includes(t)), ...leftTags];
 }
@@ -917,8 +927,8 @@ export function joinGroup(text: string, bring = true, remember = true, followed 
     // reached by following while they're kept as former ones; once they aren't, it's behind it.
     const oldTag = old ? (await ConnectGroup.fromText(old))?.tag : undefined;
     const origin = followed && oldTag ? (movedFrom ?? oldTag) : remember ? movedFrom : null;
-    // A group this browser is in isn't one it was told was left (a holder of an old secret can name any tag).
-    const heardLeft = useConnect.getState().saved.heardLeft.filter((t) => t !== group.tag);
+    // What was heard in the old group stays behind: only what the device letting this browser in named comes along.
+    const heardLeft = carriedLeft(knownLeft, useConnect.getState().saved.leftTags, group.tag);
     // The old group's devices are told where this browser went only once the new session hears another
     // device there (ConnectSession.bring): that one may know the old group was left because its secret got
     // out, and then nothing is said under it. Not remembered, it isn't listened to at all.

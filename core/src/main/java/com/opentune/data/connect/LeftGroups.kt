@@ -19,6 +19,15 @@ object LeftGroups {
     fun heard(heard: List<String>, tags: Collection<String>, trusted: Collection<String>): List<String> =
         (heard.filter { it !in tags } + tags).distinct().filter { it !in trusted }.takeLast(MAX_HEARD)
 
+    /**
+     * The heard tags a device keeps on joining the group [joined]: only what the device letting it in named
+     * ([known]). Tags heard in the group it comes from may be anyone's (a holder of that secret can name any
+     * tag), and would be said again in the new one, where they'd stop its devices telling a group where the
+     * others went. The group joined isn't one it was told was left.
+     */
+    fun onJoin(known: Collection<String>, trusted: Collection<String>, joined: String): List<String> =
+        heard(emptyList(), known, trusted).filter { it != joined }
+
     /** Every group to heed, and to say: the heard ones first, the trusted ones last (a presence says the newest). */
     fun heed(heard: List<String>, trusted: List<String>): List<String> = heard.filter { it !in trusted } + trusted
 }

@@ -24,6 +24,16 @@ class LeftGroupsTest {
         assertEquals((2..8).map(::tag).drop(1) + tag(1) + tag(9), again)
     }
 
+    @Test fun onlyWhatTheDeviceLettingItInNamedComesAlongOnJoining() {
+        val joined = tag(5)
+        // Tags a holder of the old secret named while this device was there stay behind; the device letting it in names one.
+        assertEquals(listOf(tag(7)), LeftGroups.onJoin(listOf(tag(7)), emptyList(), joined))
+        // Nothing named: nothing comes along.
+        assertEquals(emptyList<String>(), LeftGroups.onJoin(emptyList(), listOf(tag(1)), joined))
+        // The group joined isn't one it was told was left, and a trusted one isn't kept as heard too.
+        assertEquals(listOf(tag(7)), LeftGroups.onJoin(listOf(joined, tag(1), tag(7)), listOf(tag(1)), joined))
+    }
+
     @Test fun aTrustedTagIsntKeptAsHeardToo() {
         assertEquals(listOf(tag(2)), LeftGroups.heard(emptyList(), listOf(tag(1), tag(2)), listOf(tag(1))))
     }
