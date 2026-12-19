@@ -54,6 +54,8 @@ android {
 
     buildTypes {
         release {
+            // Test-only build for issue #257: installs beside the released app.
+            applicationIdSuffix = ".test"
             // Shrinking only: nothing renamed or optimized (see proguard-rules.pro),
             // because stream resolution reaches NewPipe, Rhino, Ktor and others by
             // reflection. Unused library code and resources go.

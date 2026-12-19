@@ -1739,8 +1739,19 @@ class PlaybackService : MediaLibraryService() {
         return handled
     }
 
+    /** The Like and Shuffle states the session's media buttons were last built for. */
+    private var shownButtonState: Pair<Boolean, Boolean>? = null
+
     private fun refreshButtons() {
-        mediaSession?.setMediaButtonPreferences(mediaButtons())
+        val player = mediaSession?.player
+        val liked = player?.currentMediaItem?.mediaId?.let(LibraryStore::isLiked) == true
+        val shuffle = player?.shuffleModeEnabled == true
+        val state = liked to shuffle
+        val session = mediaSession
+        if (session != null && state != shownButtonState) {
+            shownButtonState = state
+            session.setMediaButtonPreferences(mediaButtons())
+        }
         remoteSession?.setMediaButtonPreferences(remoteButtons(remotePlayer?.device))
         com.opentune.data.AppHooks.onPlayerChanged(this, mediaSession?.player)
     }
@@ -1769,14 +1780,20 @@ class PlaybackService : MediaLibraryService() {
             if (events.containsAny(
                     Player.EVENT_MEDIA_ITEM_TRANSITION,
                     Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                )
+            ) {
+                refreshButtons()
+            } else if (events.containsAny(
+                    Player.EVENT_POSITION_DISCONTINUITY,
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_PLAYBACK_STATE_CHANGED,
                     Player.EVENT_IS_PLAYING_CHANGED,
                     Player.EVENT_MEDIA_METADATA_CHANGED,
                 )
             ) {
-                refreshButtons()
-            } else if (events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_TIMELINE_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
-                // A seek, a queue change, or the song's length now known: the widgets that show
-                // the time or what's up next follow. They skip it when nothing they show changed.
+                // A seek, a queue change, a play/pause, or the song's length or metadata now known:
+                // the widgets that show the time or what's up next follow. They skip it when
+                // nothing they show changed.
                 com.opentune.data.AppHooks.onPlayerChanged(this@PlaybackService, mediaSession?.player)
             }
             if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_POSITION_DISCONTINUITY)) {
