@@ -2,14 +2,17 @@ package com.opentune.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,8 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,23 +35,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.opentune.data.settings.ReverbLevel
 import com.opentune.data.settings.RoomSettings
@@ -393,6 +395,7 @@ internal fun RoomPreview(
     onMove: (source: Boolean, x: Float, y: Float) -> Unit,
     modifier: Modifier = Modifier,
     reducedMotion: Boolean = false,
+    interactive: Boolean = true,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
@@ -417,7 +420,7 @@ internal fun RoomPreview(
     // keeps the whole range inside the frame: Studio stands small,
     // Hall stands large, neither clips.
     val roomScale by animateFloatAsState(
-        targetValue = room.preset.size.pow(0.3f),
+        targetValue = room.heardSize.pow(0.3f),
         animationSpec = tween(if (reducedMotion) 0 else 450),
         label = "roomScale",
     )
@@ -434,7 +437,7 @@ internal fun RoomPreview(
 
     Box(modifier) {
         Canvas(
-            Modifier.fillMaxSize().pointerInput(Unit) {
+            Modifier.fillMaxSize().then(if (interactive) Modifier.pointerInput(Unit) {
                 var lastTap = 0L
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -523,7 +526,7 @@ internal fun RoomPreview(
                         lastTap = down.uptimeMillis
                     }
                 }
-            },
+            } else Modifier),
         ) {
             val t = time.value
             val on = room.enabled
@@ -552,30 +555,61 @@ internal fun RoomPreview(
             }
         }
         AnimatedVisibility(
-            visible = away,
-            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+            visible = away && interactive,
+            modifier = Modifier.align(Alignment.TopEnd),
             enter = if (reducedMotion) fadeIn(tween(0)) else fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
             exit = if (reducedMotion) fadeOut(tween(0)) else fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f),
         ) {
-            Row(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
-                    .clickable {
-                        // The points go home; the camera stays where
-                        // the listener turned it to look from.
-                        sourceAt = HOME_SOURCE
-                        listenerAt = HOME_LISTENER
-                        currentOnMove(true, HOME_SOURCE.x, HOME_SOURCE.y)
-                        currentOnMove(false, HOME_LISTENER.x, HOME_LISTENER.y)
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            StagePill(
+                onClick = {
+                    // The points go home; the camera stays where
+                    // the listener turned it to look from.
+                    sourceAt = HOME_SOURCE
+                    listenerAt = HOME_LISTENER
+                    currentOnMove(true, HOME_SOURCE.x, HOME_SOURCE.y)
+                    currentOnMove(false, HOME_LISTENER.x, HOME_LISTENER.y)
+                },
             ) {
                 Icon(ImageVector.vectorResource(AppIcons.RestartAlt), null, Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))
                 Text("Reset", style = MaterialTheme.typography.labelSmall)
             }
+        }
+    }
+}
+
+/**
+ * The one pill that floats on an effect stage — Reset on the room,
+ * Open room on its gallery card. Same shape, same surface, and no
+ * ripple: the stage underneath is a picture, so a press shows
+ * nothing behind the pill. The invisible 10dp ring is the touch
+ * area, keeping the target past 48dp while the pill stays small.
+ */
+@Composable
+internal fun StagePill(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(50))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(10.dp),
+    ) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            content()
         }
     }
 }

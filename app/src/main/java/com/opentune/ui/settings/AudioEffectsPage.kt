@@ -2,7 +2,6 @@ package com.opentune.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -29,7 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.RemixPreset
-import com.opentune.data.settings.RoomPreset
 import com.opentune.ui.components.AppSwitch
 import com.opentune.ui.components.BetaTag
 import com.opentune.ui.components.ChoiceSheet
@@ -43,13 +40,13 @@ import com.opentune.ui.theme.Text
 import com.opentune.ui.theme.tr
 
 /**
- * Audio Lab's Audio effects page: every effect as a card whose picture
- * is the effect itself, moving only while it is on and on screen.
- * The 3D room's picture is its control — drag the music or the
- * listener and the sound follows the hand.
+ * Audio Lab's Audio effects page: a gallery of effect cards, each
+ * picture the effect itself, moving only while it is on and on
+ * screen. The 3D room's card only shows and switches it; its
+ * placing and shaping live on its own page.
  */
 @Composable
-internal fun AudioEffectsContent() {
+internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
     val pb by AppSettings.playback.collectAsState()
     val sound by AppSettings.sound.collectAsState()
     val ui by AppSettings.ui.collectAsState()
@@ -67,53 +64,54 @@ internal fun AudioEffectsContent() {
     }
 
     Column {
-        // The 3D room: the hero card, its picture the control.
+        // The 3D room: a gallery card — picture, switch, and the way
+        // into its own page, where the placing and shaping live.
         var roomVisible by remember { mutableStateOf(true) }
         val roomTime = rememberEffectClock(pb.room.enabled && roomVisible && !reduced)
-        // Every finger step publishes; the picture itself is drawn
-        // from local state, so tracking never waits on settings.
-        fun moveRoom(source: Boolean, x: Float, y: Float) {
-            AppSettings.updatePlayback { settings ->
-                val room = settings.room
-                settings.copy(
-                    room = if (source) room.copy(sourceX = x, sourceY = y)
-                    else room.copy(listenerX = x, listenerY = y),
-                )
-            }
-        }
         EffectCard(
             title = "3D room",
-            summary = "The music stands in a room, heard from where you sit. Drag either point, drag the room to turn it — made for headphones",
+            summary = if (pb.room.enabled) "${pb.room.preset.label} room, placed by hand — made for headphones"
+            else "The music stands in a room, heard from where you sit — made for headphones",
             icon = ImageVector.vectorResource(AppIcons.SurroundSound),
             beta = true,
             checked = pb.room.enabled,
             onChecked = { v -> AppSettings.updatePlayback { it.copy(room = it.room.copy(enabled = v)) } },
+            onOpen = onOpenRoom,
             onVisible = { roomVisible = it },
             preview = {
-                RoomPreview(
-                    room = pb.room,
-                    time = roomTime,
-                    onMove = { source, x, y -> moveRoom(source, x, y) },
-                    modifier = Modifier.fillMaxWidth().height(230.dp),
-                    reducedMotion = reduced,
-                )
-            },
-            below = {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    RoomPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = pb.room.preset == preset,
-                            onClick = {
-                                AppSettings.updatePlayback { it.copy(room = it.room.copy(preset = preset)) }
-                            },
-                            label = { Text(preset.label) },
+                Box(Modifier.fillMaxWidth()) {
+                    RoomPreview(
+                        room = pb.room,
+                        time = roomTime,
+                        onMove = { _, _, _ -> },
+                        modifier = Modifier.fillMaxWidth().height(190.dp),
+                        reducedMotion = reduced,
+                        interactive = false,
+                    )
+                    // The way in lives on the picture itself, the same
+                    // StagePill as the room's Reset — bottom
+                    // end corner, so it follows the reading direction.
+                    // The touch area is the full padded pill, well
+                    // past 48dp tall, and it consumes its own tap so
+                    // the stage and the switch keep theirs.
+                    StagePill(
+                        onClick = onOpenRoom,
+                        modifier = Modifier.align(Alignment.BottomEnd),
+                    ) {
+                        Text(
+                            tr("Open room"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            ImageVector.vectorResource(AppIcons.ChevronRight),
+                            null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
-                Spacer(Modifier.height(6.dp))
             },
         )
 
