@@ -141,6 +141,31 @@ class PrecisionAudioSinkTest {
         }
     }
 
+    @Test fun floatCarrierUsesTheOfferedDepthAndDoesNotLeakItToTheNextTrack() {
+        val oldEncoding = BitPerfectUsb.sourceEncoding
+        val oldBits = BitPerfectUsb.sourceBits
+        try {
+            BitPerfectUsb.clearFloatSourceBits()
+            val sink = PrecisionAudioSink(Delegate(takesFloat = true).sink, DspAudioProcessor(), floatWanted = { true }, meterLevels = true)
+            BitPerfectUsb.offerFloatSourceBits(24)
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(24, BitPerfectUsb.sourceBits)
+            // A renderer that offers no stream info (FFmpeg for Dolby) must not inherit 24.
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(32, BitPerfectUsb.sourceBits)
+            // An integer carrier takes its depth from the encoding and consumes the offer.
+            BitPerfectUsb.offerFloatSourceBits(16)
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertEquals(24, BitPerfectUsb.sourceBits)
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(32, BitPerfectUsb.sourceBits)
+        } finally {
+            BitPerfectUsb.clearFloatSourceBits()
+            BitPerfectUsb.sourceEncoding = oldEncoding
+            BitPerfectUsb.sourceBits = oldBits
+        }
+    }
+
     @Test fun effectsRunOnTheFloatSignal() {
         val d = Delegate(takesFloat = false)
         val dsp = DspAudioProcessor().apply { params = DspParams(outputGainDb = -6.0206f) }

@@ -72,6 +72,30 @@ object BitPerfectUsb {
      */
     @Volatile var sourceBits: Int = 32
 
+    /**
+     * Stream-info depth offered on the playback thread for the float carrier about to be
+     * configured. Null means the renderer has no stream info for this track (for example
+     * FFmpeg for Dolby), which is taken as unknown 32 instead of the previous track's depth.
+     */
+    private var offeredFloatBits: Int? = null
+
+    /** Offers the next float carrier's stream-info depth just before the sink configures. */
+    internal fun offerFloatSourceBits(bits: Int?) {
+        offeredFloatBits = bits?.coerceIn(16, 32)
+    }
+
+    /** Takes the offered float depth for the output configuring now, or 32 when unknown. */
+    internal fun takeFloatSourceBits(): Int {
+        val bits = offeredFloatBits
+        offeredFloatBits = null
+        return bits ?: 32
+    }
+
+    /** Drops an offer that did not reach the sink, so it cannot leak to another track. */
+    internal fun clearFloatSourceBits() {
+        offeredFloatBits = null
+    }
+
     // Made when first needed, so the decoder side can tell this object a song's format off a device too.
     private val media: AudioAttributes by lazy {
         AudioAttributes.Builder()
