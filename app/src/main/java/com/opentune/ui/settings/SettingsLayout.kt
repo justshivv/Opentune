@@ -98,7 +98,7 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "audio-effects", "Audio effects", "Remix, clarity and spatial sound", AppIcons.AutoAwesome,
         listOf(
-            "Audio effects" to listOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
+            "Audio effects" to listOf("3D room", "Remix", "Clarity", "Spatial audio", "System spatial audio"),
         ),
     ),
     // Audio Lab section page, opened from Audio Lab's Audio quality row.

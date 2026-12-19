@@ -157,10 +157,14 @@ private class Placed(val entry: Entry, val category: SettingsCategory, val group
  */
 private val PAGE_CONTENT: Map<String, @Composable () -> Unit> = mapOf(
     "audio-equalizer" to { EqualizerContent() },
+    "audio-effects" to { AudioEffectsContent() },
 )
 
 private val PAGE_OWNED: Map<String, Set<String>> = mapOf(
     "audio-equalizer" to setOf("Equalizer"),
+    // The effects page is its cards; every claimed row lives on one, so
+    // none renders again under them. Search still finds each by name.
+    "audio-effects" to setOf("3D room", "Remix", "Clarity", "Spatial audio", "System spatial audio"),
 )
 
 /**
@@ -1560,6 +1564,9 @@ private fun settingsSections(
                 } else null,
                 Entry("Skip silence", "gaps") {
                     ToggleRow("Skip silence", pb.skipSilence, { v -> AppSettings.updatePlayback { it.copy(skipSilence = v) } }, summary = "Trims silent gaps of a second or more", icon = ImageVector.vectorResource(AppIcons.SpaceBar))
+                },
+                Entry("3D room", "3d room sims binaural place source listener drag headphones space") {
+                    ToggleRow("3D room", pb.room.enabled, { v -> AppSettings.updatePlayback { it.copy(room = it.room.copy(enabled = v)) } }, summary = "The music stands in a room, heard from where you sit; drag either point in Audio Lab", icon = ImageVector.vectorResource(AppIcons.SurroundSound), beta = true)
                 },
                 Entry("Remix", "remix slowed reverb nightcore 8d 3d speed pitch vaporwave bass") {
                     NavRow(
