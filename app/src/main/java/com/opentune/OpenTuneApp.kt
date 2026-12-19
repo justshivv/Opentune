@@ -80,14 +80,14 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
         // Settings › Equalizer › Each output its own: follows the output from now on.
         com.opentune.playback.OutputEqualizer.start(this)
         // A launcher icon that's no longer offered (Kitty, Chef, Ember) becomes Classic.
-        com.opentune.ui.settings.retireAppIcons(this)
-        // The icon's long-press shortcuts, published again only for a new version or language.
-        com.opentune.ui.LauncherShortcuts.update(this)
-        // The "What's this song?" widget's tap: the card over other apps, or the app, as allowed now.
-        com.opentune.widget.RecognizeWidget.refresh(this)
-        // Lyrics on widgets and floating over other apps; each does nothing until turned on.
-        com.opentune.lyrics.FloatingLyrics.install(this)
-        com.opentune.lyrics.LyricsOutside.install(this, com.opentune.widget.WidgetLyrics, com.opentune.lyrics.FloatingLyrics)
+        // Behind the opening gate: icons, shortcuts and widgets wait for the mark.
+        com.opentune.data.OpeningGate.afterOpening {
+            com.opentune.ui.settings.retireAppIcons(this)
+            com.opentune.ui.LauncherShortcuts.update(this)
+            com.opentune.widget.RecognizeWidget.refresh(this)
+            com.opentune.lyrics.FloatingLyrics.install(this)
+            com.opentune.lyrics.LyricsOutside.install(this, com.opentune.widget.WidgetLyrics, com.opentune.lyrics.FloatingLyrics)
+        }
         // Spotify's personal song radio, when Spotify is connected; the cookie stays with the WebView.
         com.opentune.data.spotify.SpotifyWebPlayer.account = {
             if (com.opentune.ui.spotify.SpotifyConnection.connected.value) com.opentune.ui.spotify.SpotifyConnection.cookie() else null
