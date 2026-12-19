@@ -109,6 +109,10 @@ class PodcastSyncTest {
         assertEquals(now, fixed.followedAt[show.browseId])
         assertEquals(now, fixed.progress.single().updatedAt)
         assertEquals(followed, followed.datedBy(now))
+        // Set right while the app runs: the next change is dated now, not after the date ahead.
+        assertEquals(now, PodcastBackup.after(far, now))
+        assertEquals(now, ahead.subscription(show, false, now).removedAt.values.single())
+        assertEquals(far + 1, PodcastBackup.after(far, far))
     }
 
     // A part past the end of the list (it shrank, maybe before a restart) may hold a removed
@@ -267,6 +271,33 @@ class PodcastSyncTest {
                 revision.value++
                 pool.connected.value = 1
                 assertEquals(listOf(PodcastPart("phone", 0, followed), PodcastPart("phone", 1, PodcastBackup())), listOf(sent.receive(), sent.receive()))
+                delay(50)
+                assertTrue(sent.tryReceive().isFailure)
+            }
+        } finally {
+            sync.stop()
+        }
+    }
+
+    // A relay holding another copy than the one sent (from before a restart) gets it again.
+    @Test fun anotherCopyReplayedIsSentAgain() = runBlocking {
+        val sent = Channel<PodcastPart>(Channel.UNLIMITED)
+        val pool = object : RoomTransport {
+            override val connected = MutableStateFlow(1)
+            override val events = MutableSharedFlow<NostrEvent>()
+            override fun start() {}
+            override fun close() {}
+            override fun publish(event: NostrEvent) = sent.trySend(checkNotNull(mail.open(event))).isSuccess
+        }
+        val sync = PodcastSync(mail, "phone", pool, MutableStateFlow(0L), { followed }, {}, interval = 1, pace = 0)
+        sync.start(this)
+        try {
+            withTimeout(5000) {
+                assertEquals(followed, sent.receive().data)
+                pool.events.emit(mail.event(PodcastPart("phone", 0, PodcastBackup()), 10))
+                assertEquals(followed, sent.receive().data)
+                // The copy sent, replayed, changes nothing.
+                pool.events.emit(mail.event(PodcastPart("phone", 0, followed), 11))
                 delay(50)
                 assertTrue(sent.tryReceive().isFailure)
             }

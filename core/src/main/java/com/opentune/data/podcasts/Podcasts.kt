@@ -203,7 +203,7 @@ object Podcasts {
         val updated = p.copy(
             positionMs = positionMs.coerceAtLeast(0),
             durationMs = durationMs.coerceAtLeast(p.durationMs),
-            updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1),
+            updatedAt = PodcastBackup.after(p.updatedAt, System.currentTimeMillis()),
             finished = finished,
             markedUnplayed = false,
         )
@@ -217,7 +217,7 @@ object Podcasts {
             finished = played,
             markedUnplayed = !played,
             positionMs = if (played) p.positionMs else 0,
-            updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1),
+            updatedAt = PodcastBackup.after(p.updatedAt, System.currentTimeMillis()),
         ))
     }
 

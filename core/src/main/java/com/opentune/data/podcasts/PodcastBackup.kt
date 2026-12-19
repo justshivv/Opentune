@@ -22,7 +22,7 @@ data class PodcastBackup internal constructor(
     internal fun subscription(show: PodcastShow, on: Boolean, now: Long): PodcastBackup {
         val id = show.browseId
         val key = digest(id)
-        val at = maxOf(now, (followedAt[id] ?: 0) + 1, (removedAt[key] ?: 0) + 1)
+        val at = maxOf(after(followedAt[id] ?: 0, now), after(removedAt[key] ?: 0, now))
         val rest = shows.filterNot { it.browseId == id }
         return copy(
             shows = if (on) listOf(show.copy(description = null)) + rest else rest,
@@ -93,6 +93,13 @@ data class PodcastBackup internal constructor(
 
     companion object {
         private const val DAY_MS = 24 * 60 * 60_000L
+
+        /**
+         * The date for a change at [now] to something last changed at [old]: later than that,
+         * unless it came from a clock more than a day ahead (set right since), which every other
+         * device would hold this change to as well and leave it out (see [checked]).
+         */
+        internal fun after(old: Long, now: Long) = if (old > now + DAY_MS) now else maxOf(now, old + 1)
 
         private fun digest(id: String) = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(id.toByteArray()))

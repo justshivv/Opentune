@@ -6,6 +6,7 @@ import com.opentune.data.together.RoomTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -40,6 +41,12 @@ internal class PodcastSync(
      * feed address, and again with every part when a relay connects or at the daily refresh.
      */
     private val published = MutableStateFlow<Set<Int>>(emptySet())
+    /** This device's parts as relays replayed them, by index: one that differs from what was sent is sent again. */
+    private val replayed = MutableStateFlow<Map<Int, PodcastBackup>>(emptyMap())
+    /** Goes up each time a relay connects: it has had none of what was sent before. */
+    private val joined = MutableStateFlow(0L)
+    /** Other devices' parts, merged off the pool's event buffer (a full one drops events for every listener). */
+    private val incoming = Channel<PodcastBackup>(Channel.UNLIMITED)
 
     fun start(scope: CoroutineScope) {
         // Listen before the pool starts so an immediate replay cannot be missed.
@@ -49,14 +56,22 @@ internal class PodcastSync(
                 // now (dated ahead) may hold a private feed address.
                 val part = mail.open(event, checked = false) ?: return@collect
                 currentCoroutineContext().ensureActive()
-                if (part.device != myId) merge(part.data.checked())
+                if (part.device != myId) incoming.trySend(part.data.checked())
                 else {
                     // Not past a moment from now: relays refuse events dated ahead, and one kept
                     // while the clock ran fast mustn't date every later part ahead too.
-                    val latest = System.currentTimeMillis() / 1000 + 60
-                    lastCreated.accumulateAndGet(minOf(event.createdAt, latest)) { a, b -> maxOf(a, b) }
+                    lastCreated.accumulateAndGet(minOf(event.createdAt, nowSeconds() + AHEAD_S)) { a, b -> maxOf(a, b) }
                     if (part.data != PodcastBackup()) published.update { it + part.index }
+                    replayed.update { it + (part.index to part.data) }
                 }
+            }
+        }
+        jobs += scope.launch { for (data in incoming) merge(data) }
+        jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var last = 0
+            transport.connected.collect { open ->
+                if (open > last) joined.update { it + 1 }
+                last = open
             }
         }
         jobs += scope.launch {
@@ -69,6 +84,11 @@ internal class PodcastSync(
     fun stop() = jobs.forEach { it.cancel() }
 
     private companion object {
+        /** How far ahead of the clock an event may be dated: relays refuse ones further ahead. */
+        const val AHEAD_S = 60L
+
+        fun nowSeconds() = System.currentTimeMillis() / 1000
+
         /**
          * The newest created_at this app sent or saw of its own parts: a replacement must be later,
          * as relays keep the newest, and on a tie the lower id. Shared by each session's sync, as a
@@ -81,7 +101,7 @@ internal class PodcastSync(
         val sent = mutableMapOf<Int, PodcastBackup>()
         val day = 24 * 60 * 60_000L
         var refreshAt = elapsedMs() + day
-        var relays = 0
+        var relays = joined.value
         while (true) {
             currentCoroutineContext().ensureActive()
             // Position changes can arrive every few seconds. They must not keep
@@ -93,16 +113,21 @@ internal class PodcastSync(
             }
             // A relay connected since (late, or back after a drop) has had none of what was sent:
             // the pool sends only to relays open at the time, and passes each event on once.
-            val open = transport.connected.value
-            if (open > relays) sent.clear()
-            relays = open
+            val joins = joined.value
+            if (joins != relays) sent.clear()
+            relays = joins
+            // A relay holds another copy than the one sent (from before a restart, or sent later
+            // by the last session): send it again, dated later.
+            val seen = replayed.value
+            for ((index, data) in seen) if (index in sent && sent[index] != data) sent.remove(index)
             val revision = changes.value
             val current = PodcastMail.parts(myId, snapshot())
             val known = published.value
             val parts = current + known.filter { it >= current.size }.sorted().map { PodcastPart(myId, it, PodcastBackup()) }
             var failed = false
-            // Use the same timestamp for different tags. Only replacements need a later second.
-            val created = maxOf(System.currentTimeMillis() / 1000, lastCreated.get() + 1)
+            // Use the same timestamp for different tags. Only replacements need a later second,
+            // and never one past what relays take (after a clock that ran fast was set back).
+            val created = nowSeconds().let { maxOf(it, minOf(lastCreated.get() + 1, it + AHEAD_S)) }
             for (part in parts) {
                 if (sent[part.index] == part.data) continue
                 val event = mail.event(part, created)
@@ -120,12 +145,15 @@ internal class PodcastSync(
             // part even if the library doesn't change. Refresh stored events daily.
             delay(interval)
             if (failed) continue
+            // Replays looked at this pass; one that came in since stays, to be looked at next.
+            replayed.update { m -> m.filterNot { (index, data) -> seen[index] === data } }
             withTimeoutOrNull(refreshAt - elapsedMs()) {
                 // A change here, a part of ours replayed since, or another relay connected.
                 kotlinx.coroutines.flow.merge(
                     changes.filter { it != revision },
                     published.filter { it != known }.map { },
-                    transport.connected.filter { it > relays }.map { },
+                    replayed.filter { it.isNotEmpty() }.map { },
+                    joined.filter { it != relays }.map { },
                 ).first()
             }
         }
