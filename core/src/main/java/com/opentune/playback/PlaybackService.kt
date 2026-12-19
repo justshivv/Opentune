@@ -2430,10 +2430,17 @@ class PlaybackService : MediaLibraryService() {
                     gainMb / 100f, pick.origin, pick.truePeakDb, route,
                 ))
             } else {
-                loudnessRamp?.cancel()
-                enhancer.setTargetGain(0)
-                enhancer.enabled = false
-                enhancerMb = null
+                // A figure gone mid-song (its download replaced, levelling turned off) eases out:
+                // the effect stays on at 0 dB for the rest of the song, rather than jump.
+                val easeOut = enhancer.enabled && id == loudnessSongId && (enhancerMb ?: 0) != 0 &&
+                    player.currentPosition > LOUDNESS_EASE_AFTER_MS
+                if (easeOut) setLoudnessGain(enhancer, 0, ease = true)
+                else {
+                    loudnessRamp?.cancel()
+                    enhancer.setTargetGain(0)
+                    enhancer.enabled = false
+                    enhancerMb = null
+                }
                 // This song is at 0 dB now: a figure for it later eases in from there.
                 loudnessSongId = id
                 NerdStats.onLoudnessGain(null)

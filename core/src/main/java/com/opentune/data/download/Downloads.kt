@@ -309,8 +309,11 @@ object Downloads {
     internal fun replayGainDb(entry: DownloadEntry): Double? =
         entry.currentMeasurement()?.let { com.opentune.playback.LoudnessCheck.REFERENCE_LUFS - it.lufs } ?: entry.loudnessDb?.unaryMinus()
 
-    /** Files that wouldn't decode for measuring this session, by path and size: not tried again until they change. */
-    private val unmeasurable = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /**
+     * Files that wouldn't decode for measuring, by path and size, and when: not tried again for
+     * a while (a decoder short of resources fails in passing too), or until the file changes.
+     */
+    private val unmeasurable = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /**
      * Measures [videoId]'s finished file if it has no current measurement, one file at a time,
@@ -326,11 +329,11 @@ object Downloads {
         val path = entry.path ?: return@turn false
         val file = File(path).takeIf { it.isFile && it.length() == entry.bytes } ?: return@turn false
         val attempt = "$path:${entry.bytes}"
-        if (attempt in unmeasurable) return@turn false
+        if (unmeasurable[attempt]?.let { android.os.SystemClock.elapsedRealtime() - it < UNMEASURABLE_RETRY_MS } == true) return@turn false
         val result = com.opentune.playback.SpectralDecoder.measure(file)
         if (result == null) {
             // Cancelled isn't unmeasurable: a skipped song's file is measured another time.
-            if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive != false) unmeasurable += attempt
+            if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive != false) unmeasurable[attempt] = android.os.SystemClock.elapsedRealtime()
             return@turn false
         }
         var kept = false
@@ -805,7 +808,10 @@ object Downloads {
             if (entry.exportUri != null) continue
             val file = entry.path?.let(::File)?.takeIf { it.exists() } ?: continue
             if (!DownloadExport.compatible(file)) { skipped++; continue }
-            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), replayGainDb(entry)) ?: continue
+            // A file not from YouTube goes by its own figure for its ReplayGain tag: measured now if it has none.
+            if (!entry.isYouTubeFile && entry.currentMeasurement() == null) measureLoudness(entry.song.videoId, urgent = false)
+            val tagged = entryNow(entry.song.videoId)?.takeIf { it.path == entry.path } ?: entry
+            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), replayGainDb(tagged)) ?: continue
             put(entry.song.videoId) { (it ?: entry).copy(exportUri = uri.toString()) }
             copied++
         }
@@ -928,6 +934,8 @@ object Downloads {
     private fun workName(videoId: String) = "download:$videoId"
     private const val TAG = "downloads"
     private const val BACKGROUND_WAIT_MS = 60_000L
+    /** How long a file that wouldn't decode is left before it's tried again. */
+    private const val UNMEASURABLE_RETRY_MS = 10 * 60_000L
     private const val BACKGROUND_GAP_MS = 2_000L
 }
 
