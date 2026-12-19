@@ -424,13 +424,13 @@ internal fun RoomPreview(
     // What the gestures need from the last frame drawn.
     val lastCamera = remember { arrayOfNulls<RoomCamera>(1) }
 
-    // Away from home — a point moved, or the room turned — the
-    // picture offers its way back, and only then.
+    // Reset belongs to the points, not the camera: turning the room
+    // to look at it is not a change to undo, so only a moved point
+    // offers the way back. Double-tap still returns the camera.
     val away = abs(sourceAt.x - HOME_SOURCE.x) > 0.001f ||
             abs(sourceAt.y - HOME_SOURCE.y) > 0.001f ||
             abs(listenerAt.x - HOME_LISTENER.x) > 0.001f ||
-            abs(listenerAt.y - HOME_LISTENER.y) > 0.001f ||
-            abs(yaw - HOME_YAW) > 0.1f || abs(pitch - HOME_PITCH) > 0.1f
+            abs(listenerAt.y - HOME_LISTENER.y) > 0.001f
 
     Box(modifier) {
         Canvas(
@@ -562,10 +562,10 @@ internal fun RoomPreview(
                     .clip(RoundedCornerShape(50))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
                     .clickable {
+                        // The points go home; the camera stays where
+                        // the listener turned it to look from.
                         sourceAt = HOME_SOURCE
                         listenerAt = HOME_LISTENER
-                        yaw = HOME_YAW
-                        pitch = HOME_PITCH
                         currentOnMove(true, HOME_SOURCE.x, HOME_SOURCE.y)
                         currentOnMove(false, HOME_LISTENER.x, HOME_LISTENER.y)
                     }
