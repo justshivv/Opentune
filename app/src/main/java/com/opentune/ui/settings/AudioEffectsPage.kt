@@ -58,6 +58,10 @@ import com.opentune.data.settings.ReverbLevel
 import com.opentune.data.settings.RoomPreset
 import com.opentune.data.settings.RoomWalls
 import com.opentune.data.settings.Space3DSpeed
+import com.opentune.data.settings.VolumeLevel
+import com.opentune.data.LoudnessState
+import com.opentune.data.NerdStats
+import com.opentune.playback.LoudnessOrigin
 import com.opentune.ui.components.AppSwitch
 import com.opentune.ui.components.BetaTag
 import com.opentune.ui.components.GroupCard
@@ -241,28 +245,18 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
                         if (linked) it.copy(speed = snapped, pitch = snapped) else it.copy(pitch = snapped)
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            tr("Link pitch to speed"),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            tr("Like a turntable: slower sounds deeper"),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                    AppSwitch(linked, { on ->
+            },
+            footer = {
+                RowDivider()
+                ToggleRow(
+                    "Link pitch to speed",
+                    linked,
+                    { on ->
                         linked = on
                         if (on) AppSettings.updateSound { it.copy(pitch = it.speed) }
-                    }, true)
-                }
+                    },
+                    summary = "Like a turntable: slower sounds deeper",
+                )
             },
         )
 
@@ -505,6 +499,86 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
                 )
             },
         )
+
+        // Loudness: every song at one steady volume. The card is
+        // the one home of the three rows that stood in Audio
+        // quality; its foot says what levelling is doing to the
+        // song playing now, from the same report Signal Path
+        // reads, so the figure is the real gain or honestly
+        // absent.
+        var loudnessVisible by remember { mutableStateOf(true) }
+        val loudnessTime = motion.rememberTime(loudnessVisible)
+        val loudnessReport by NerdStats.loudness.collectAsState()
+        EffectCard(
+            title = "Loudness normalization",
+            summary = "Keeps every song at one steady volume",
+            icon = ImageVector.vectorResource(AppIcons.VolumeUp),
+            checked = pb.loudnessNormalization,
+            onChecked = { v -> AppSettings.updatePlayback { it.copy(loudnessNormalization = v) } },
+            onVisible = { loudnessVisible = it },
+            preview = {
+                LoudnessPreview(
+                    pb.loudnessNormalization,
+                    pb.volumeLevel.offsetDb,
+                    if (loudnessReport?.state == LoudnessState.APPLIED) -(loudnessReport?.gainDb ?: 0f) else 0f,
+                    loudnessTime,
+                    Modifier.fillMaxWidth().height(EffectStageHeight),
+                    reduced = reduced,
+                )
+            },
+            options = {
+                Text(
+                    tr("Volume level"),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    tr(pb.volumeLevel.summary),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+                )
+                PillSegmented(VolumeLevel.entries, pb.volumeLevel, { it.label }, { v -> AppSettings.updatePlayback { it.copy(volumeLevel = v) } })
+            },
+            footer = {
+                AnimatedVisibility(
+                    visible = pb.loudnessNormalization,
+                    enter = if (reduced) fadeIn(tween(0)) else expandVertically(tween(220)) + fadeIn(tween(220)),
+                    exit = if (reduced) fadeOut(tween(0)) else shrinkVertically(tween(180)) + fadeOut(tween(180)),
+                ) {
+                    Column {
+                        RowDivider()
+                        ToggleRow(
+                            "Normalize on the phone speaker",
+                            pb.normalizeOnSpeaker,
+                            { v -> AppSettings.updatePlayback { it.copy(normalizeOnSpeaker = v) } },
+                            summary = if (pb.normalizeOnSpeaker) "Songs are levelled on the speaker too, which turns loud ones down"
+                            else "Off: the speaker never turns a song down, only lifts quiet ones; headphones and Bluetooth are fully levelled",
+                            icon = ImageVector.vectorResource(AppIcons.Speaker),
+                        )
+                        EffectNote(
+                            when (loudnessReport?.state) {
+                                LoudnessState.APPLIED, LoudnessState.SPEAKER_HOLD -> {
+                                    val gain = loudnessReport?.gainDb ?: 0f
+                                    val origin = when (loudnessReport?.origin) {
+                                        LoudnessOrigin.YOUTUBE -> "YouTube's measurement"
+                                        LoudnessOrigin.FILE -> "measured from the file"
+                                        LoudnessOrigin.DOWNLOAD -> "measured from the download"
+                                        null -> "measured"
+                                    }
+                                    "This song: ${if (gain >= 0) "+" else ""}${"%.1f".format(gain)} dB, $origin"
+                                }
+                                LoudnessState.WAITING -> "This song: measuring its loudness"
+                                LoudnessState.UNAVAILABLE -> "This song: no loudness figure, playing at its own level"
+                                LoudnessState.BYPASSED -> "Bit-perfect output: levelling stands aside"
+                                LoudnessState.NO_EFFECT -> "This phone would not give its loudness effect; songs play at their own level"
+                                LoudnessState.OFF, null -> "Play a song to see its levelling here"
+                            },
+                        )
+                    }
+                }
+            },
+        )
         Spacer(Modifier.height(16.dp))
     }
 }
@@ -516,6 +590,13 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
  * chosen or always open rather than switched. Its controls live
  * inside the card and fold away while it is off; a footer, when
  * the effect has one, stands under them either way.
+ *
+ * The card brings the options inset itself, so options hold bare
+ * controls only — sliders, segmented choices, chips. A general
+ * row (ToggleRow, SettingRow, EffectNote) brings its own inset
+ * and stands in the footer, full width, never inside options:
+ * nested, the two insets stack and the row sits twice as deep
+ * as every other row in the app.
  */
 @Composable
 private fun EffectCard(

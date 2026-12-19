@@ -83,6 +83,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -358,6 +359,116 @@ internal fun SpeedPitchPreview(
                 wave,
                 tertiary.copy(alpha = if (turning) 0.95f else 0.60f),
                 style = Stroke(2.4f, cap = StrokeCap.Round),
+            )
+        }
+    }
+}
+
+/**
+ * Loudness's own picture: the level history scrolling in,
+ * faint where it came in and solid where it goes out, lifted
+ * by the chosen volume level and held under the dashed
+ * ceiling, mirrored around the middle like a waveform. The
+ * meter at the right edge shows how far the song playing
+ * now was turned down.
+ */
+private class LoudnessHistory {
+    val values = FloatArray(56)
+    var head = 0
+    var lastSample = -1f
+}
+
+@Composable
+internal fun LoudnessPreview(
+    on: Boolean,
+    boostDb: Float,
+    reductionDb: Float,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+    reduced: Boolean = false,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val faint = MaterialTheme.colorScheme.onSurface
+    val shown by animateFloatAsState(
+        if (on) 1f else 0f,
+        tween(if (reduced) 0 else 400),
+        label = "loudnessOn",
+    )
+    val history = remember { LoudnessHistory() }
+    Canvas(modifier) {
+        val t = time.value
+        // One new bar every 1/24s of picture time; the clock
+        // only runs while the card is seen, so the history
+        // never advances unseen and resumes where it stood.
+        if (history.lastSample < 0f) history.lastSample = t
+        var steps = 0
+        while (t - history.lastSample >= 1f / 24f && steps < history.values.size) {
+            history.lastSample += 1f / 24f
+            val at = history.lastSample
+            val v = 0.18f + 0.12f * sin(at * 2.1f) + 0.1f * sin(at * 5.3f + 1f) + 0.06f * sin(at * 11f)
+            history.values[history.head] = v.coerceIn(0.005f, 1.4f)
+            history.head = (history.head + 1) % history.values.size
+            steps++
+        }
+        if (t - history.lastSample >= 1f / 24f) history.lastSample = t
+        val w = size.width
+        val h = size.height
+        val top = 18.dp.toPx()
+        val bottom = h - 14.dp.toPx()
+
+        fun yOf(db: Float) = bottom - ((db + 42f) / 42f).coerceIn(0f, 1f) * (bottom - top)
+        val ceiling = yOf(-0.5f)
+        val n = history.values.size
+        val barW = (w - 24.dp.toPx()) / n
+        for (k in 0 until n) {
+            val v = history.values[(history.head + k) % n]
+            val inDb = 20f * log10(max(v, 1e-4f))
+            val outDb = (inDb + boostDb * shown).coerceAtMost(-0.5f)
+            val x = 12.dp.toPx() + k * barW
+            val yIn = yOf(min(inDb, 0f))
+            val yOut = yOf(outDb)
+            val mid = (top + bottom) / 2f
+            val inHalf = (bottom - yIn) / 2f
+            val outHalf = (bottom - yOut) / 2f
+            drawRoundRect(
+                faint.copy(alpha = 0.12f),
+                Offset(x, mid - inHalf),
+                Size(barW * 0.62f, inHalf * 2),
+                CornerRadius(barW * 0.3f),
+            )
+            val limited = shown > 0.5f && outDb >= -0.6f
+            drawRoundRect(
+                if (limited) primary else primary.copy(alpha = 0.72f),
+                Offset(x, mid - outHalf),
+                Size(barW * 0.62f, outHalf * 2),
+                CornerRadius(barW * 0.3f),
+            )
+        }
+        val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
+        val mid = (top + bottom) / 2f
+        val half = (bottom - ceiling) / 2f
+        drawLine(
+            faint.copy(alpha = 0.3f * shown + 0.08f),
+            Offset(10.dp.toPx(), mid - half),
+            Offset(w - 10.dp.toPx(), mid - half),
+            1.dp.toPx(),
+            pathEffect = dash,
+        )
+        drawLine(
+            faint.copy(alpha = 0.3f * shown + 0.08f),
+            Offset(10.dp.toPx(), mid + half),
+            Offset(w - 10.dp.toPx(), mid + half),
+            1.dp.toPx(),
+            pathEffect = dash,
+        )
+        val reduction = reductionDb.coerceIn(0f, 12f) / 12f * shown
+        if (reduction > 0.01f) {
+            val meterH = (bottom - top) * reduction
+            drawRoundRect(
+                primary.copy(alpha = 0.85f),
+                Offset(w - 7.dp.toPx(), top),
+                Size(3.dp.toPx(), meterH),
+                CornerRadius(2.dp.toPx()),
             )
         }
     }
@@ -2241,6 +2352,7 @@ internal fun FadeCurvePreview(
             val step = if (u >= 0.5f) 1f else 0f
             return softness * eased + (1f - softness) * step
         }
+
         fun yOf(level: Float) = top + (bottom - top) * level
 
         // One reused path, sampled finely enough that the fall
