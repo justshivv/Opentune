@@ -3,7 +3,10 @@ package com.opentune.playback.dsp
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import com.opentune.data.settings.EqualizerSettings
+import com.opentune.data.settings.RemixPreset
+import com.opentune.data.settings.ReverbLevel
 import com.opentune.data.settings.RoomSettings
+import com.opentune.data.settings.SoundSettings
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -217,6 +220,80 @@ class DspAudioProcessorTest {
             assert(frame[0].isFinite() && frame[1].isFinite())
         }
         assert(tail > 0.005f) { "early echoes still audible 100-500 ms after the burst" }
+    }
+
+    @Test
+    fun reverbLeavesTheDirectStereoAloneAndRingsAfterIt() {
+        // Unplaced, the direct sound stands exactly as it arrived —
+        // no mono fold, no ear cues — and only the room's answer is
+        // added around it, outliving the burst that fed it.
+        val params = ReverbLevel.LARGE_HALL.roomParams(1f)!!
+        assertEquals(false, params.placed)
+        val room = RoomSim(48_000)
+        val frame = FloatArray(2)
+        var tail = 0f
+        repeat(48_000) { i ->
+            frame[0] = if (i < 480) 0.5f else 0f
+            frame[1] = if (i < 480) 0.1f else 0f
+            room.process(frame, params)
+            if (i < 100) {
+                // Before the first echo can arrive, out is in, channel
+                // for channel: the stereo difference is kept whole.
+                assertEquals(0.5f, frame[0], 0f)
+                assertEquals(0.1f, frame[1], 0f)
+            }
+            if (i in 4_800 until 24_000) tail = maxOf(tail, abs(frame[0]), abs(frame[1]))
+            assert(frame[0].isFinite() && frame[1].isFinite())
+        }
+        assert(tail > 0.01f) { "the hall still answers 100-500 ms after the burst" }
+    }
+
+    @Test
+    fun largerReverbRingsLongerThanSmaller() {
+        fun lateEnergy(level: ReverbLevel): Double {
+            val room = RoomSim(48_000)
+            val frame = FloatArray(2)
+            var energy = 0.0
+            repeat(96_000) { i ->
+                frame[0] = if (i < 480) 0.5f else 0f
+                frame[1] = frame[0]
+                room.process(frame, level.roomParams(1f)!!)
+                if (i >= 48_000) energy += frame[0] * frame[0] + frame[1] * frame[1]
+            }
+            return energy
+        }
+        val small = lateEnergy(ReverbLevel.SMALL_ROOM)
+        val hall = lateEnergy(ReverbLevel.LARGE_HALL)
+        // A second after a 10 ms burst the small room is done and the
+        // large hall is still ringing: ordering, not just presence.
+        assertTrue("large hall still rings at 1-2 s", hall > 0.1)
+        assertTrue("and far longer than the small room", hall > 10 * small)
+    }
+
+    @Test
+    fun reverbOffOrTurnedDownIsNeutral() {
+        // Nothing to hear is null, so the chain stays neutral instead
+        // of running an engine that adds silence.
+        assertEquals(null, ReverbLevel.OFF.roomParams(1f))
+        assertEquals(null, ReverbLevel.LARGE_HALL.roomParams(0f))
+        assertTrue(DspParams(room = ReverbLevel.OFF.roomParams(1f)).isNeutral)
+        // The amount scales the echoes and the tail together, bounded.
+        val full = ReverbLevel.PLATE.roomParams(1f)!!
+        val more = ReverbLevel.PLATE.roomParams(3f)!!
+        assertEquals(full.wet * 1.5f, more.wet, 0.001f)
+        assertEquals(full.tail * 1.5f, more.tail, 0.001f)
+        assertEquals(full.decay, more.decay, 0f)
+        // Presets still match at the tuned amount, and only there.
+        assertEquals(
+            RemixPreset.SLOWED_REVERB,
+            RemixPreset.matching(SoundSettings(0.82f, 0.82f, ReverbLevel.LARGE_HALL)),
+        )
+        assertEquals(
+            null,
+            RemixPreset.matching(
+                SoundSettings(0.82f, 0.82f, ReverbLevel.LARGE_HALL, reverbAmount = 0.5f),
+            ),
+        )
     }
 
     @Test

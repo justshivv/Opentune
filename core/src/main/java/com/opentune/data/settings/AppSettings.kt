@@ -242,16 +242,36 @@ data class ThemeSettings(
 
     )
 
-/** Reverb presets map onto android.media.audiofx.PresetReverb's. */
+/**
+ * Reverb levels, rung on the room's own tail engine
+ * ([com.opentune.playback.dsp.RoomSim] with no placing): one reverb in
+ * the app, not Android's PresetReverb beside the room's. The numbers
+ * mean what [RoomPreset]'s mean — [size] scales the early echoes'
+ * arrival, [wet] their level, [damping] how much treble they lose,
+ * [decay] how many seconds the late tail rings, [tail] how much of it
+ * is heard — tuned a touch wetter than the room presets, because the
+ * direct sound here stands untouched in front of them instead of
+ * being placed in the room with them. A small room is close, dry and
+ * stops soon after the note; a large hall answers late and keeps
+ * ringing; a plate is bright, its damping low, the way a plate is.
+ * Entry names are what is saved, so they do not change.
+ */
 @Serializable
-enum class ReverbLevel(val label: String, val preset: Short) {
-    OFF("Off", 0),
-    SMALL_ROOM("Small room", 1),
-    MEDIUM_ROOM("Room", 2),
-    LARGE_ROOM("Large room", 3),
-    MEDIUM_HALL("Hall", 4),
-    LARGE_HALL("Large hall", 5),
-    PLATE("Plate", 6),
+enum class ReverbLevel(
+    val label: String,
+    val size: Float,
+    val wet: Float,
+    val damping: Float,
+    val decay: Float,
+    val tail: Float,
+) {
+    OFF("Off", 1f, 0f, 0.5f, 0.1f, 0f),
+    SMALL_ROOM("Small room", 0.55f, 0.32f, 0.6f, 0.7f, 0.3f),
+    MEDIUM_ROOM("Room", 1f, 0.5f, 0.5f, 1.3f, 0.48f),
+    LARGE_ROOM("Large room", 1.35f, 0.62f, 0.45f, 1.9f, 0.6f),
+    MEDIUM_HALL("Hall", 1.7f, 0.72f, 0.4f, 2.6f, 0.7f),
+    LARGE_HALL("Large hall", 2f, 0.85f, 0.38f, 3.8f, 0.85f),
+    PLATE("Plate", 1.15f, 0.7f, 0.18f, 2.2f, 0.78f),
 }
 
 @Serializable
@@ -259,6 +279,13 @@ data class SoundSettings(
     val speed: Float = 1f,
     val pitch: Float = 1f,
     val reverb: ReverbLevel = ReverbLevel.OFF,
+    /**
+     * How much of the chosen reverb is heard: 0 none of it, 1 the level
+     * as tuned, up to 1.5 for more. Scales the echoes and the tail
+     * together; the gallery's amount slider drives it. A preset still
+     * matches only at 1, so turning it makes the sound custom, honestly.
+     */
+    val reverbAmount: Float = 1f,
     /** 0..1000; drives the low-shelf in [com.opentune.playback.dsp.AudioDsp]. */
     val bassBoost: Int = 0,
     /** The sound circling around the listener's head. */

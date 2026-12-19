@@ -70,6 +70,7 @@ import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.bitPerfectMode
 import com.opentune.playback.dsp.DspAudioProcessor
 import com.opentune.playback.dsp.DspParams
+import com.opentune.playback.dsp.roomParams
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -1424,7 +1425,6 @@ class PlaybackService : MediaLibraryService() {
         BitPerfectUsb.setWanted(false)
         scope.cancel()
         startupSelections.clear()
-        soundEffects?.release()
         soundEffects = null
         remoteSession?.release()
         remoteSession = null
@@ -4026,6 +4026,12 @@ class PlaybackService : MediaLibraryService() {
             DspParams(
                 eq.forSound(), sound.bassBoost, pb.spatialAudio, pb.clarity,
                 eightDPeriod = sound.eightD.periodSeconds, spacePeriod = sound.space.periodSeconds,
+                // One tail engine, two ways into it: the room placed, or
+                // the reverb unplaced around the untouched direct sound.
+                // The room wins while it is on — its tail is already the
+                // reverb — and switching between them keeps the tail
+                // ringing, because the engine never stops. Bit-perfect
+                // above bypasses both, as it bypasses everything here.
                 room = pb.room.takeIf { it.enabled }?.let { room ->
                     com.opentune.playback.dsp.RoomParams(
                         azimuth = room.azimuth, front = room.front, distance = room.distance,
@@ -4033,7 +4039,7 @@ class PlaybackService : MediaLibraryService() {
                         size = room.heardSize, wet = room.heardWet, damping = room.heardDamping,
                         decay = room.heardDecay, tail = room.heardTail,
                     )
-                },
+                } ?: sound.reverb.roomParams(sound.reverbAmount),
             )
         }
         if (dsp.params != params) dsp.params = params

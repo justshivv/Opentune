@@ -1,5 +1,6 @@
 package com.opentune.playback.dsp
 
+import com.opentune.data.settings.ReverbLevel
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -15,7 +16,11 @@ import kotlin.math.sqrt
  * the listener's ears — 1 overhead, -1 underfoot, 0 level — and the
  * room itself: [size] scales the echoes' arrival, [wet] their level,
  * [damping] how much treble they lose, [decay] how many seconds the
- * late tail rings, [tail] how much of it is heard.
+ * late tail rings, [tail] how much of it is heard. With [placed] false
+ * there is no placing at all — the direct stereo stands exactly as it
+ * arrived, no mono fold, no ear cues, no distance — and only the
+ * echoes and the tail are added around it: that is the reverb, rung
+ * on this same engine instead of a second one beside it.
  */
 data class RoomParams(
     val azimuth: Float = 0f,
@@ -27,7 +32,26 @@ data class RoomParams(
     val damping: Float = 0.5f,
     val decay: Float = 1.1f,
     val tail: Float = 0.42f,
+    /** False is reverb only: direct sound untouched, echoes and tail added. */
+    val placed: Boolean = true,
 )
+
+/**
+ * This reverb level as the room engine hears it, [amount] of it heard
+ * (0 none, 1 as tuned, up to 1.5): the echoes and the tail scale
+ * together, the ring's length stays the level's own. Null when there
+ * is nothing to hear — off, or turned down to nothing — so the chain
+ * stays neutral instead of running an engine that adds silence.
+ */
+fun ReverbLevel.roomParams(amount: Float): RoomParams? {
+    if (this == ReverbLevel.OFF) return null
+    val heard = amount.coerceIn(0f, 1.5f)
+    if (heard <= 0f) return null
+    return RoomParams(
+        size = size, wet = wet * heard, damping = damping,
+        decay = decay, tail = tail * heard, placed = false,
+    )
+}
 
 /**
  * The 3D room for headphones: the song plays from one place in a room
@@ -67,7 +91,8 @@ data class RoomParams(
 internal class RoomSim(private val sampleRate: Int) {
     private val ear = Array(2) { FloatArray(EAR_SLOTS) }
     private var earAt = 0
-    private val room = FloatArray(ROOM_SLOTS)
+    /** One ring a channel, so unplaced reverb echoes keep the stereo they were fed. */
+    private val room = Array(2) { FloatArray(ROOM_SLOTS) }
     private var roomAt = 0
     private val shadow = FloatArray(2)
     private val behind = FloatArray(2)
@@ -92,11 +117,11 @@ internal class RoomSim(private val sampleRate: Int) {
     private var damping = 0.5f
     private var decay = 1.1f
     private var tail = 0f
-    private var placed = false
+    private var started = false
 
     /** Moves [frame] (stereo, in place) into the room at [params]. */
     fun process(frame: FloatArray, params: RoomParams) {
-        if (!placed) {
+        if (!started) {
             // First sample after switching on: start at the placed spot,
             // not glide in from wherever the last song left it.
             azimuth = params.azimuth; front = params.front; distance = params.distance
@@ -104,7 +129,7 @@ internal class RoomSim(private val sampleRate: Int) {
             wet = params.wet; size = params.size; damping = params.damping
             decay = params.decay; tail = params.tail
             shapeTail()
-            placed = true
+            started = true
         }
         val glide = GLIDE
         azimuth += (params.azimuth - azimuth) * glide
@@ -123,80 +148,97 @@ internal class RoomSim(private val sampleRate: Int) {
             shapeTail()
         }
 
-        // Mostly one voice standing in the room, a little stereo kept.
+        // The direct sound. Placed, it is mostly one voice standing in
+        // the room, a little stereo kept, and the ear cues below move
+        // it to its spot. Unplaced — reverb — it stands exactly as it
+        // arrived, channel for channel, and only the room's answer is
+        // added around it further down.
         val mono = (frame[0] + frame[1]) * 0.5f
-        val l = mono * 0.85f + frame[0] * 0.15f
-        val r = mono * 0.85f + frame[1] * 0.15f
+        var outL = frame[0]
+        var outR = frame[1]
+        if (params.placed) {
+            val l = mono * 0.85f + frame[0] * 0.15f
+            val r = mono * 0.85f + frame[1] * 0.15f
 
-        // Height softens every horizontal cue by the cosine of the
-        // elevation angle: straight overhead or underfoot there is
-        // no left, right or behind left to hear, and level with the
-        // ears nothing changes. One root a sample, nothing allocated.
-        val horizontal = sqrt((1f - elevation * elevation).coerceAtLeast(0f))
-        val side = azimuth * horizontal
-        val ahead = front * horizontal
+            // Height softens every horizontal cue by the cosine of the
+            // elevation angle: straight overhead or underfoot there is
+            // no left, right or behind left to hear, and level with the
+            // ears nothing changes. One root a sample, nothing allocated.
+            val horizontal = sqrt((1f - elevation * elevation).coerceAtLeast(0f))
+            val side = azimuth * horizontal
+            val ahead = front * horizontal
 
-        // The far ear hears it later, by up to about 0.65 ms.
-        ear[0][earAt] = l
-        ear[1][earAt] = r
-        val lag = abs(side) * 0.00065f * sampleRate
-        var outL = if (side > 0f) readEar(0, lag) else l
-        var outR = if (side < 0f) readEar(1, lag) else r
-        earAt = (earAt + 1) % EAR_SLOTS
+            // The far ear hears it later, by up to about 0.65 ms.
+            ear[0][earAt] = l
+            ear[1][earAt] = r
+            val lag = abs(side) * 0.00065f * sampleRate
+            outL = if (side > 0f) readEar(0, lag) else l
+            outR = if (side < 0f) readEar(1, lag) else r
+            earAt = (earAt + 1) % EAR_SLOTS
 
-        // The near ear louder, equal power across the head.
-        val angle = (side.coerceIn(-1f, 1f) + 1f) * (PI.toFloat() / 4f)
-        outL *= cos(angle) * 1.22f
-        outR *= sin(angle) * 1.22f
+            // The near ear louder, equal power across the head.
+            val angle = (side.coerceIn(-1f, 1f) + 1f) * (PI.toFloat() / 4f)
+            outL *= cos(angle) * 1.22f
+            outR *= sin(angle) * 1.22f
 
-        // The far ear in the head's shadow: duller the harder the side.
-        val shade = abs(side) * 0.65f
-        if (shade > 0.01f) {
-            if (side > 0f) {
-                shadow[0] += (1f - shade) * (outL - shadow[0]); outL = shadow[0]; shadow[1] = outR
+            // The far ear in the head's shadow: duller the harder the side.
+            val shade = abs(side) * 0.65f
+            if (shade > 0.01f) {
+                if (side > 0f) {
+                    shadow[0] += (1f - shade) * (outL - shadow[0]); outL = shadow[0]; shadow[1] = outR
+                } else {
+                    shadow[1] += (1f - shade) * (outR - shadow[1]); outR = shadow[1]; shadow[0] = outL
+                }
             } else {
-                shadow[1] += (1f - shade) * (outR - shadow[1]); outR = shadow[1]; shadow[0] = outL
+                shadow[0] = outL; shadow[1] = outR
             }
-        } else {
-            shadow[0] = outL; shadow[1] = outR
+
+            // Behind the listener: duller, deeper the further back.
+            val dull = (-ahead).coerceAtLeast(0f) * 0.5f
+            behind[0] += 0.3f * (outL - behind[0])
+            behind[1] += 0.3f * (outR - behind[1])
+            outL = outL * (1f - dull) + behind[0] * dull
+            outR = outR * (1f - dull) + behind[1] * dull
+
+            // Above or below the ears: duller either way, the further
+            // off level the more — ears and shoulders shade the treble
+            // of a sound that is not beside them. Level, it is untouched.
+            val offLevel = abs(elevation) * 0.45f
+            heightTone[0] += 0.25f * (outL - heightTone[0])
+            heightTone[1] += 0.25f * (outR - heightTone[1])
+            outL = outL * (1f - offLevel) + heightTone[0] * offLevel
+            outR = outR * (1f - offLevel) + heightTone[1] * offLevel
+
+            // Distance: further is quieter and darker, closer a touch nearer.
+            val far = (distance - 0.6f).coerceAtLeast(0f)
+            val near = (0.6f - distance).coerceAtLeast(0f)
+            val level = (1f / (1f + 0.38f * far)) * (1f + 0.25f * near)
+            val airMix = (far * 0.22f).coerceAtMost(0.45f)
+            air[0] += 0.35f * (outL - air[0])
+            air[1] += 0.35f * (outR - air[1])
+            outL = (outL * (1f - airMix) + air[0] * airMix) * level
+            outR = (outR * (1f - airMix) + air[1] * airMix) * level
         }
-
-        // Behind the listener: duller, deeper the further back.
-        val dull = (-ahead).coerceAtLeast(0f) * 0.5f
-        behind[0] += 0.3f * (outL - behind[0])
-        behind[1] += 0.3f * (outR - behind[1])
-        outL = outL * (1f - dull) + behind[0] * dull
-        outR = outR * (1f - dull) + behind[1] * dull
-
-        // Above or below the ears: duller either way, the further
-        // off level the more — ears and shoulders shade the treble
-        // of a sound that is not beside them. Level, it is untouched.
-        val offLevel = abs(elevation) * 0.45f
-        heightTone[0] += 0.25f * (outL - heightTone[0])
-        heightTone[1] += 0.25f * (outR - heightTone[1])
-        outL = outL * (1f - offLevel) + heightTone[0] * offLevel
-        outR = outR * (1f - offLevel) + heightTone[1] * offLevel
-
-        // Distance: further is quieter and darker, closer a touch nearer.
-        val far = (distance - 0.6f).coerceAtLeast(0f)
-        val near = (0.6f - distance).coerceAtLeast(0f)
-        val level = (1f / (1f + 0.38f * far)) * (1f + 0.25f * near)
-        val airMix = (far * 0.22f).coerceAtMost(0.45f)
-        air[0] += 0.35f * (outL - air[0])
-        air[1] += 0.35f * (outR - air[1])
-        outL = (outL * (1f - airMix) + air[0] * airMix) * level
-        outR = (outR * (1f - airMix) + air[1] * airMix) * level
 
         // The room answers: early echoes off the walls, alternating ears,
         // later and quieter as they come, darker with damping. Further
         // away, more of what is heard is the room and less the source.
-        room[roomAt] = mono
+        // Placed, both rings carry the one voice; unplaced, each
+        // carries its own channel, so the echoes keep the stereo.
+        room[0][roomAt] = if (params.placed) mono else frame[0]
+        room[1][roomAt] = if (params.placed) mono else frame[1]
         var echoL = 0f
         var echoR = 0f
-        val echoLevel = wet * (0.55f + 0.45f * (distance / 2f).coerceAtMost(1f))
+        // Placed, further away more of what is heard is the room;
+        // unplaced there is no distance, and wet means wet.
+        val echoLevel = if (params.placed) {
+            wet * (0.55f + 0.45f * (distance / 2f).coerceAtMost(1f))
+        } else {
+            wet
+        }
         for (i in TAP_MS.indices) {
             val delay = (TAP_MS[i] * size * sampleRate / 1000f).toInt().coerceIn(1, ROOM_SLOTS - 1)
-            val v = room[(roomAt - delay + ROOM_SLOTS) % ROOM_SLOTS] * TAP_GAINS[i] * echoLevel
+            val v = room[i % 2][(roomAt - delay + ROOM_SLOTS) % ROOM_SLOTS] * TAP_GAINS[i] * echoLevel
             if (i % 2 == 0) echoL += v else echoR += v
         }
         roomAt = (roomAt + 1) % ROOM_SLOTS
@@ -208,7 +250,10 @@ internal class RoomSim(private val sampleRate: Int) {
         // bigger room — so the direct sound stays clear of it.
         val preDelay = ((10f + 22f * size) * sampleRate / 1000f).toInt()
             .coerceIn(1, ROOM_SLOTS - 1)
-        val feed = room[(roomAt - preDelay + ROOM_SLOTS) % ROOM_SLOTS] * tailInput
+        val tailAtRing = (roomAt - preDelay + ROOM_SLOTS) % ROOM_SLOTS
+        // The tail is diffuse: fed the two channels together, which
+        // placed is the one voice again, exactly as before.
+        val feed = (room[0][tailAtRing] + room[1][tailAtRing]) * 0.5f * tailInput
         val toneAlpha = 1f - damping.coerceIn(0f, 1f) * 0.55f
         var sum = 0f
         for (i in 0 until TAIL_LINES) {
@@ -271,11 +316,11 @@ internal class RoomSim(private val sampleRate: Int) {
 
     fun reset() {
         ear.forEach { it.fill(0f) }
-        room.fill(0f)
+        room.forEach { it.fill(0f) }
         shadow.fill(0f); behind.fill(0f); heightTone.fill(0f); air.fill(0f); echoTone.fill(0f)
         tailLines.forEach { it.fill(0f) }
         tailTone.fill(0f)
-        placed = false
+        started = false
     }
 
     private companion object {
