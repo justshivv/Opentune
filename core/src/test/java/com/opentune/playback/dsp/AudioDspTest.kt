@@ -220,6 +220,81 @@ class DspAudioProcessorTest {
     }
 
     @Test
+    fun roomHeightSignAndDistanceOrdering() {
+        // Level with the ears: no elevation. The defaults stand the
+        // music a touch above the listener, as the picture draws it.
+        val level = RoomSettings(sourceHeight = 0.39f, listenerHeight = 0.39f)
+        assertEquals(0f, level.elevation, 0.001f)
+        assertTrue("defaults stand slightly above", RoomSettings().elevation > 0f)
+        // Raised music is above, lowered music below, and raising
+        // the listener past the music puts the music below instead:
+        // only the gap between the heights is heard.
+        val raised = RoomSettings(sourceHeight = 1f)
+        val lowered = RoomSettings(sourceHeight = 0f)
+        val listenerUp = RoomSettings(listenerHeight = 1f)
+        assertTrue("raised source is above the ears", raised.elevation > 0.5f)
+        assertTrue("lowered source is below the ears", lowered.elevation < -0.4f)
+        assertTrue("raised listener hears it from below", listenerUp.elevation < -0.5f)
+        // Either way off level is further away than level, at the
+        // same spot on the floor — height is distance too.
+        assertTrue("raised is further than level", raised.distance > level.distance)
+        assertTrue("lowered is further than level", lowered.distance > level.distance)
+        // Both points lifted together: same gap, same hearing.
+        val bothUp = RoomSettings(sourceHeight = 0.92f, listenerHeight = 0.89f)
+        assertEquals(RoomSettings().elevation, bothUp.elevation, 0.001f)
+        assertEquals(RoomSettings().distance, bothUp.distance, 0.001f)
+        // Same spot on the floor, music at the ceiling: overhead.
+        val overhead = RoomSettings(
+            sourceX = 0f, sourceY = -0.2f, sourceHeight = 1f,
+            listenerX = 0f, listenerY = -0.2f, listenerHeight = 0.39f,
+        )
+        assertEquals(1f, overhead.elevation, 0.001f)
+    }
+
+    @Test
+    fun roomHeightDullsTrebleAndCentresTheSideCues() {
+        fun level(freq: Double, params: RoomParams, channel: Int): Double {
+            val room = RoomSim(48_000)
+            val frame = FloatArray(2)
+            var sum = 0.0
+            repeat(48_000) { i ->
+                frame[0] = (0.4 * sin(2 * PI * freq * i / 48_000)).toFloat()
+                frame[1] = frame[0]
+                room.process(frame, params)
+                if (i >= 24_000) sum += abs(frame[channel])
+            }
+            return sum / 24_000
+        }
+        val atEars = RoomParams(azimuth = 0f, front = 0.6f, distance = 0.65f, elevation = 0f, wet = 0f, tail = 0f)
+        val above = atEars.copy(elevation = 0.8f)
+        val below = atEars.copy(elevation = -0.8f)
+        // Off level either way, the treble dulls — above and below
+        // alike — while the low end stands where it was: a shading,
+        // not a volume cut.
+        assertTrue(
+            "above the ears is duller up top",
+            level(8_000.0, above, 0) < 0.85 * level(8_000.0, atEars, 0),
+        )
+        assertTrue(
+            "below the ears is duller up top",
+            level(8_000.0, below, 0) < 0.85 * level(8_000.0, atEars, 0),
+        )
+        assertTrue(
+            "the low end is untouched by height",
+            level(200.0, above, 0) > 0.95 * level(200.0, atEars, 0),
+        )
+        // Hard right at ear level is all right ear; the same placing
+        // lifted overhead keeps its side but softens toward the
+        // middle — overhead has little left or right in it.
+        val side = RoomParams(azimuth = 1f, front = 0.2f, distance = 1f, elevation = 0f, wet = 0f, tail = 0f)
+        val sideHigh = side.copy(elevation = 0.95f)
+        val ratioLevel = level(1_000.0, side, 1) / level(1_000.0, side, 0).coerceAtLeast(1e-9)
+        val ratioHigh = level(1_000.0, sideHigh, 1) / level(1_000.0, sideHigh, 0)
+        assertTrue("hard right at ear level", ratioLevel > 10)
+        assertTrue("lifted, the side softens toward the middle", ratioHigh in 1.2..3.0)
+    }
+
+    @Test
     fun balanceFullyRightSilencesTheLeftChannel() {
         val p = configured(DspParams(EqualizerSettings(enabled = true, balance = 1f)))
         val out = run(p, pcm16Stereo(500) { 0.5f })

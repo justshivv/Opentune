@@ -11,14 +11,17 @@ import kotlin.math.sqrt
  * Where the music stands in the 3D room, as one immutable snapshot.
  * [azimuth] -1 hard left..1 hard right, [front] 1 at the front wall..-1
  * behind the listener, [distance] in room units (about 1 at the default
- * placing), and the room itself: [size] scales the echoes' arrival,
- * [wet] their level, [damping] how much treble they lose, [decay]
- * how many seconds the late tail rings, [tail] how much of it is heard.
+ * placing, height counted in), [elevation] the sine of the angle above
+ * the listener's ears — 1 overhead, -1 underfoot, 0 level — and the
+ * room itself: [size] scales the echoes' arrival, [wet] their level,
+ * [damping] how much treble they lose, [decay] how many seconds the
+ * late tail rings, [tail] how much of it is heard.
  */
 data class RoomParams(
     val azimuth: Float = 0f,
     val front: Float = 0.6f,
     val distance: Float = 1f,
+    val elevation: Float = 0f,
     val size: Float = 1f,
     val wet: Float = 0.5f,
     val damping: Float = 0.5f,
@@ -35,6 +38,13 @@ data class RoomParams(
  *   and up to 0.65 ms sooner (a fractional delay, read interpolated so
  *   dragging never clicks), the far ear duller in the head's shadow;
  * - behind: duller again, the further back the more;
+ * - height: above or below the ears the side cues soften toward the
+ *   middle — overhead has no left or right — and the treble dulls a
+ *   little either way, the way ears and shoulders shade it; the
+ *   extra distance a raised source stands at is already counted
+ *   in [RoomParams.distance], so it is quieter for that too. This
+ *   is an honest shading, not a measured pinna response: it tells
+ *   the ears "not level", and never claims more;
  * - distance: quieter and a little darker the further away it stands,
  *   a touch louder and brighter close up;
  * - the room: eight early echoes off the walls, alternating ears,
@@ -61,6 +71,7 @@ internal class RoomSim(private val sampleRate: Int) {
     private var roomAt = 0
     private val shadow = FloatArray(2)
     private val behind = FloatArray(2)
+    private val heightTone = FloatArray(2)
     private val air = FloatArray(2)
     private val echoTone = FloatArray(2)
     private val tailLines = Array(TAIL_LINES) { FloatArray((sampleRate * 0.13f).toInt() + 8) }
@@ -75,6 +86,7 @@ internal class RoomSim(private val sampleRate: Int) {
     private var azimuth = 0f
     private var front = 0.6f
     private var distance = 1f
+    private var elevation = 0f
     private var wet = 0f
     private var size = 1f
     private var damping = 0.5f
@@ -88,6 +100,7 @@ internal class RoomSim(private val sampleRate: Int) {
             // First sample after switching on: start at the placed spot,
             // not glide in from wherever the last song left it.
             azimuth = params.azimuth; front = params.front; distance = params.distance
+            elevation = params.elevation
             wet = params.wet; size = params.size; damping = params.damping
             decay = params.decay; tail = params.tail
             shapeTail()
@@ -97,6 +110,7 @@ internal class RoomSim(private val sampleRate: Int) {
         azimuth += (params.azimuth - azimuth) * glide
         front += (params.front - front) * glide
         distance += (params.distance - distance) * glide
+        elevation += (params.elevation - elevation) * glide
         wet += (params.wet - wet) * glide
         size += (params.size - size) * glide
         damping += (params.damping - damping) * glide
@@ -114,23 +128,31 @@ internal class RoomSim(private val sampleRate: Int) {
         val l = mono * 0.85f + frame[0] * 0.15f
         val r = mono * 0.85f + frame[1] * 0.15f
 
+        // Height softens every horizontal cue by the cosine of the
+        // elevation angle: straight overhead or underfoot there is
+        // no left, right or behind left to hear, and level with the
+        // ears nothing changes. One root a sample, nothing allocated.
+        val horizontal = sqrt((1f - elevation * elevation).coerceAtLeast(0f))
+        val side = azimuth * horizontal
+        val ahead = front * horizontal
+
         // The far ear hears it later, by up to about 0.65 ms.
         ear[0][earAt] = l
         ear[1][earAt] = r
-        val lag = abs(azimuth) * 0.00065f * sampleRate
-        var outL = if (azimuth > 0f) readEar(0, lag) else l
-        var outR = if (azimuth < 0f) readEar(1, lag) else r
+        val lag = abs(side) * 0.00065f * sampleRate
+        var outL = if (side > 0f) readEar(0, lag) else l
+        var outR = if (side < 0f) readEar(1, lag) else r
         earAt = (earAt + 1) % EAR_SLOTS
 
         // The near ear louder, equal power across the head.
-        val angle = (azimuth.coerceIn(-1f, 1f) + 1f) * (PI.toFloat() / 4f)
+        val angle = (side.coerceIn(-1f, 1f) + 1f) * (PI.toFloat() / 4f)
         outL *= cos(angle) * 1.22f
         outR *= sin(angle) * 1.22f
 
         // The far ear in the head's shadow: duller the harder the side.
-        val shade = abs(azimuth) * 0.65f
+        val shade = abs(side) * 0.65f
         if (shade > 0.01f) {
-            if (azimuth > 0f) {
+            if (side > 0f) {
                 shadow[0] += (1f - shade) * (outL - shadow[0]); outL = shadow[0]; shadow[1] = outR
             } else {
                 shadow[1] += (1f - shade) * (outR - shadow[1]); outR = shadow[1]; shadow[0] = outL
@@ -140,11 +162,20 @@ internal class RoomSim(private val sampleRate: Int) {
         }
 
         // Behind the listener: duller, deeper the further back.
-        val dull = (-front).coerceAtLeast(0f) * 0.5f
+        val dull = (-ahead).coerceAtLeast(0f) * 0.5f
         behind[0] += 0.3f * (outL - behind[0])
         behind[1] += 0.3f * (outR - behind[1])
         outL = outL * (1f - dull) + behind[0] * dull
         outR = outR * (1f - dull) + behind[1] * dull
+
+        // Above or below the ears: duller either way, the further
+        // off level the more — ears and shoulders shade the treble
+        // of a sound that is not beside them. Level, it is untouched.
+        val offLevel = abs(elevation) * 0.45f
+        heightTone[0] += 0.25f * (outL - heightTone[0])
+        heightTone[1] += 0.25f * (outR - heightTone[1])
+        outL = outL * (1f - offLevel) + heightTone[0] * offLevel
+        outR = outR * (1f - offLevel) + heightTone[1] * offLevel
 
         // Distance: further is quieter and darker, closer a touch nearer.
         val far = (distance - 0.6f).coerceAtLeast(0f)
@@ -241,7 +272,7 @@ internal class RoomSim(private val sampleRate: Int) {
     fun reset() {
         ear.forEach { it.fill(0f) }
         room.fill(0f)
-        shadow.fill(0f); behind.fill(0f); air.fill(0f); echoTone.fill(0f)
+        shadow.fill(0f); behind.fill(0f); heightTone.fill(0f); air.fill(0f); echoTone.fill(0f)
         tailLines.forEach { it.fill(0f) }
         tailTone.fill(0f)
         placed = false

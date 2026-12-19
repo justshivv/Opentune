@@ -461,7 +461,9 @@ enum class RoomPreset(
 /**
  * The 3D room: the music plays from [sourceX]/[sourceY] and is heard at
  * [listenerX]/[listenerY], in room coordinates from -1 (left, or the back
- * wall) to 1 (right, or the front wall). The listener's back is to the
+ * wall) to 1 (right, or the front wall) — x and y are the floor plane,
+ * so height keeps its own name: [sourceHeight] and [listenerHeight]
+ * run 0 at the floor to 1 at the ceiling. The listener's back is to the
  * viewer in the room picture: they face the front wall, away from us,
  * so their left is the picture's left and the front is the deep end of
  * the room. Dragging either point in Audio Lab moves the sound with
@@ -484,6 +486,10 @@ data class RoomSettings(
     val sourceY: Float = 0.45f,
     val listenerX: Float = 0f,
     val listenerY: Float = -0.2f,
+    /** How high the music stands, 0 floor to 1 ceiling; the picture's own height until moved. */
+    val sourceHeight: Float = 0.42f,
+    /** How high the listener sits, 0 floor to 1 ceiling; the picture's own height until moved. */
+    val listenerHeight: Float = 0.39f,
     /** Wall material over the preset's own damping; Wood leaves it as designed. */
     val walls: RoomWalls = RoomWalls.WOOD,
     /** Room size over the preset's: 0.6 a closer room, 1.6 a larger one. */
@@ -515,12 +521,37 @@ data class RoomSettings(
      */
     val front: Float get() = ((sourceY - listenerY) / 1.6f).coerceIn(-1f, 1f)
 
-    /** Source-to-listener distance in room units, 0..~2.8. */
+    /**
+     * The ceiling the height readouts count to, in metres. It grows
+     * gently with the room — a hall stands taller than a studio, but
+     * no preset puts the music on a shelf nobody can reach.
+     */
+    val ceilingMetres: Float get() = 2.4f + heardSize * 0.8f
+
+    /** The vertical gap in room units: the full floor-to-ceiling span counts as one. */
+    private val heightGap: Float
+        get() = sourceHeight.coerceIn(0f, 1f) - listenerHeight.coerceIn(0f, 1f)
+
+    /** Source-to-listener distance in room units, height included, 0..~3. */
     val distance: Float
         get() {
             val dx = sourceX - listenerX
             val dy = sourceY - listenerY
-            return kotlin.math.sqrt(dx * dx + dy * dy)
+            val dz = heightGap
+            return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+        }
+
+    /**
+     * How far above the listener's ears the music stands, as the
+     * sine of its elevation angle: 1 straight overhead, -1 straight
+     * underfoot, 0 level with the ears. Only the gap counts —
+     * raising both points together changes nothing the ears hear.
+     */
+    val elevation: Float
+        get() {
+            val dz = heightGap
+            val d = distance
+            return if (d < 0.001f) 0f else (dz / d).coerceIn(-1f, 1f)
         }
 }
 
