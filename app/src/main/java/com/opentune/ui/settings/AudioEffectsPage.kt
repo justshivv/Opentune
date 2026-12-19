@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,10 +29,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.RemixPreset
+import com.opentune.data.settings.RoomPreset
+import com.opentune.data.settings.RoomWalls
 import com.opentune.ui.components.AppSwitch
 import com.opentune.ui.components.BetaTag
 import com.opentune.ui.components.ChoiceSheet
 import com.opentune.ui.components.GroupCard
+import com.opentune.ui.components.GroupLabel
+import com.opentune.ui.components.PillSegmented
 import com.opentune.ui.components.RowDivider
 import com.opentune.ui.components.ToggleRow
 import com.opentune.ui.theme.AppIcons
@@ -38,6 +44,7 @@ import com.opentune.ui.theme.AppShapes
 import com.opentune.ui.theme.Icon
 import com.opentune.ui.theme.Text
 import com.opentune.ui.theme.tr
+import kotlin.math.roundToInt
 
 /**
  * Audio Lab's Audio effects page: a gallery of effect cards, each
@@ -263,3 +270,208 @@ private fun EffectCard(
         below?.invoke()
     }
 }
+
+/**
+ * The 3D room's own page: the big stage, then every control that
+ * shapes it, each living here and nowhere else. The gallery card
+ * only shows the room and switches it; depth lives on this page.
+ */
+@Composable
+internal fun RoomContent() {
+    val pb by AppSettings.playback.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val reduced = ui.reduceAnimation
+    val room = pb.room
+    var stageVisible by remember { mutableStateOf(true) }
+    val roomTime = rememberEffectClock(room.enabled && stageVisible && !reduced)
+    // Which point the sliders below are placing: the music, or you.
+    var placingMusic by rememberSaveable { mutableStateOf(true) }
+
+    fun update(change: (com.opentune.data.settings.RoomSettings) -> com.opentune.data.settings.RoomSettings) {
+        AppSettings.updatePlayback { it.copy(room = change(it.room)) }
+    }
+    fun move(source: Boolean, x: Float, y: Float) = update {
+        if (source) it.copy(sourceX = x, sourceY = y) else it.copy(listenerX = x, listenerY = y)
+    }
+
+    Column {
+        GroupCard(Modifier.trackEffectVisible { stageVisible = it }.padding(top = 12.dp)) {
+            Box(
+                Modifier.fillMaxWidth().padding(12.dp).clip(AppShapes.large)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            ) {
+                RoomPreview(
+                    room = room,
+                    time = roomTime,
+                    onMove = { source, x, y -> move(source, x, y) },
+                    modifier = Modifier.fillMaxWidth().height(330.dp),
+                    reducedMotion = reduced,
+                )
+            }
+            Text(
+                tr("Drag a point to move it, drag the room to turn it, double-tap to face it again"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+            )
+        }
+
+        GroupLabel("Placing")
+        GroupCard {
+            ToggleRow(
+                "3D room", room.enabled,
+                { v -> update { it.copy(enabled = v) } },
+                summary = if (room.enabled) "${room.preset.label} room is playing" else "Off — the room keeps its placing",
+                icon = ImageVector.vectorResource(AppIcons.SurroundSound),
+                beta = true,
+            )
+            RowDivider()
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp)) {
+                PillSegmented(
+                    listOf(true, false), placingMusic,
+                    { if (it) "Music" else "You" },
+                    { placingMusic = it },
+                )
+                val x = if (placingMusic) room.sourceX else room.listenerX
+                val y = if (placingMusic) room.sourceY else room.listenerY
+                RoomSlider(
+                    "Left to right",
+                    when {
+                        x < -0.05f -> "${(-x * 2).oneDecimal()} m left"
+                        x > 0.05f -> "${(x * 2).oneDecimal()} m right"
+                        else -> "Middle"
+                    },
+                    x, -1f..1f,
+                ) { v -> move(placingMusic, v, y) }
+                RoomSlider(
+                    "Back to front",
+                    when {
+                        y < -0.05f -> "${(-y * 2).oneDecimal()} m to the back"
+                        y > 0.05f -> "${(y * 2).oneDecimal()} m to the front"
+                        else -> "Middle"
+                    },
+                    y, -1f..1f,
+                ) { v -> move(placingMusic, x, v) }
+                Text(
+                    tr("The music stands ${room.distance.oneDecimal()} m from you"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+
+        GroupLabel("Room")
+        GroupCard {
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp)) {
+                PillSegmented(
+                    RoomPreset.entries, room.preset,
+                    { it.label },
+                    { preset -> update { it.copy(preset = preset) } },
+                )
+                Text(
+                    tr(room.preset.summary),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            RowDivider()
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp)) {
+                Text(
+                    tr("Walls"),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(10.dp))
+                PillSegmented(
+                    RoomWalls.entries, room.walls,
+                    { it.label },
+                    { walls -> update { it.copy(walls = walls) } },
+                )
+                RoomSlider(
+                    "Room size",
+                    "${(room.heardSize * 4).oneDecimal()} m across",
+                    room.sizeScale, 0.6f..1.6f,
+                ) { v -> update { it.copy(sizeScale = v) } }
+                RoomSlider(
+                    "Room sound",
+                    "${(room.amount * 100).roundToInt()}%",
+                    room.amount, 0f..1f,
+                ) { v -> update { it.copy(amount = v) } }
+            }
+        }
+
+        GroupCard(Modifier.padding(top = 12.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    update {
+                        it.copy(
+                            sourceX = 0f, sourceY = 0.55f,
+                            listenerX = 0f, listenerY = -0.45f,
+                            walls = RoomWalls.WOOD, sizeScale = 1f, amount = 1f,
+                        )
+                    }
+                }.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    ImageVector.vectorResource(AppIcons.RestartAlt), null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(26.dp),
+                )
+                Spacer(Modifier.width(26.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        tr("Reset the room"),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        tr("Placing, walls, size and room sound back as designed; the room itself stays chosen"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+        }
+        Text(
+            tr("A placement made for headphones, not a measured room. On speakers the ear cues mostly cancel, and bit-perfect output passes it by untouched."),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 14.dp, bottom = 16.dp),
+        )
+    }
+}
+
+/** One labelled slider with its value read out beside the label. */
+@Composable
+private fun RoomSlider(
+    label: String,
+    value: String,
+    at: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            tr(label),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            tr(value),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    Slider(value = at, onValueChange = onChange, valueRange = range)
+}
+
+private fun Float.oneDecimal(): String =
+    ((this * 10).roundToInt() / 10f).toString()
