@@ -39,10 +39,12 @@ internal object SecretVault {
 
     /** What the files the vault looks after begin with once sealed. */
     private val MAGIC = "OTV1".toByteArray()
+    /** The session-only choice, made once the question named the add-on list as well. */
+    private const val SESSION = "session-with-addons"
     private const val NONCE = 12
 
     /** The files under the app's folder that hold sign-ins, removed when the listener picks [Mode.SessionOnly]. */
-    val KNOWN = listOf("prefs/account.properties", "prefs/subsonic.properties", "lastfm.json", "addon-device.json", "connect.json")
+    val KNOWN = listOf("prefs/account.properties", "prefs/subsonic.properties", "lastfm.json", "addon-device.json", "connect.json", "addons-kept.json", "addons-sync.json", "sources.json")
 
     private var root = File(System.getProperty("user.home"), ".opentune")
     private var backend: KeyBackend? = null
@@ -84,7 +86,9 @@ internal object SecretVault {
         } else {
             _mode.value = when (runCatching { consentFile.readText().trim() }.getOrNull()) {
                 "unencrypted" -> Mode.Unencrypted
-                "session" -> Mode.SessionOnly
+                // "session" alone was chosen when the question named only sign-ins; the add-on list is kept
+                // the same way now, so it's asked again before that list goes at quit.
+                SESSION -> Mode.SessionOnly
                 else -> Mode.Undecided
             }
         }
@@ -115,7 +119,7 @@ internal object SecretVault {
         ensure()
         require(choice == Mode.Unencrypted || choice == Mode.SessionOnly)
         if (_mode.value == Mode.Keystore) return
-        OwnerOnly.write(consentFile, (if (choice == Mode.Unencrypted) "unencrypted" else "session").toByteArray())
+        OwnerOnly.write(consentFile, (if (choice == Mode.Unencrypted) "unencrypted" else SESSION).toByteArray())
         _mode.value = choice
         if (choice == Mode.Unencrypted) {
             memory.forEach { (path, text) -> OwnerOnly.write(File(path), text.toByteArray()) }
@@ -182,6 +186,6 @@ internal object SecretVault {
         return String(cipher.doFinal(bytes, MAGIC.size + NONCE, bytes.size - MAGIC.size - NONCE))
     }
 
-    /** For tests: whether [file] on disk is sealed. */
-    internal fun isSealed(file: File) = file.exists() && sealed(file.readBytes())
+    /** Whether [file] on disk is sealed (and so can't be read without the key). */
+    internal fun isSealed(file: File) = file.exists() && runCatching { sealed(file.readBytes()) }.getOrDefault(false)
 }

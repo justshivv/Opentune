@@ -166,6 +166,13 @@ class RelayPool(
     private val _events = MutableSharedFlow<NostrEvent>(extraBufferCapacity = 256)
     override val events: SharedFlow<NostrEvent> = _events.asSharedFlow()
 
+    /** The open relays that have sent their EOSE since they opened. */
+    private val through = mutableSetOf<String>()
+    private val _catchUp = MutableStateFlow(CatchUp())
+    override val catchUp: StateFlow<CatchUp> = _catchUp.asStateFlow()
+    /** Called holding `open`. */
+    private fun counted() { _catchUp.value = CatchUp(open.size, through.count { it in open }) }
+
     /** How many relays are connected right now. */
     private val _connected = MutableStateFlow(0)
     override val connected: StateFlow<Int> = _connected.asStateFlow()
@@ -187,7 +194,7 @@ class RelayPool(
             val done = kotlinx.coroutines.CompletableDeferred<Unit>()
             val ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    synchronized(open) { open += url; heard[url] = System.currentTimeMillis(); _connected.value = open.size }
+                    synchronized(open) { open += url; through -= url; heard[url] = System.currentTimeMillis(); _connected.value = open.size; counted() }
                     backoff = 2_000L
                     opened = true
                     webSocket.send(subscription())
@@ -207,7 +214,7 @@ class RelayPool(
             })
             synchronized(sockets) { sockets[url] = ws }
             done.await()
-            synchronized(open) { open -= url; heard -= url; authed -= url; challenges -= url; unsubscribed -= url; _connected.value = open.size }
+            synchronized(open) { open -= url; through -= url; heard -= url; authed -= url; challenges -= url; unsubscribed -= url; _connected.value = open.size; counted() }
             if (closed) break
             if (synchronized(open) { hurry.remove(url) }) continue
             failed = if (opened) 0 else failed + 1
@@ -228,6 +235,7 @@ class RelayPool(
                 val fresh = synchronized(seen) { seen.put(event.id, Unit) == null }
                 if (fresh) _events.tryEmit(event)
             }
+            "EOSE" -> synchronized(open) { if (url in open && through.add(url)) counted() }
             "OK" -> {
                 val id = (msg.getOrNull(1) as? JsonPrimitive)?.contentOrNull.orEmpty()
                 val reason = (msg.getOrNull(3) as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -377,6 +385,7 @@ class RelayPool(
         synchronized(sockets) { sockets.values.forEach { it.close(1000, null) }; sockets.clear() }
         scope.cancel()
         _connected.value = 0
+        _catchUp.value = CatchUp()
     }
 
     companion object {

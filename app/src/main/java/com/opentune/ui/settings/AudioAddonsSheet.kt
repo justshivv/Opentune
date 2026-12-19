@@ -274,6 +274,11 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                         Spacer(Modifier.width(6.dp))
                                         Text(status, style = MaterialTheme.typography.bodyMedium, color = if (official) (if (officialLight) Color(0xFF4A3FA3) else Color(0xFFCFC8FF)) else c.onSurfaceVariant)
                                     }
+                                    // Came by Connect: where it was added, so one nobody here added is noticed.
+                                    addon.from?.let { from ->
+                                        Text(com.opentune.i18n.Tr.f("Added on {0}", from), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                                    }
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 com.opentune.ui.components.AppSwitch(on, { AddonStore.enable(addon.key, it) }, enabled = !addon.ownerOff)
