@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -132,6 +133,16 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
     var expanded by remember { mutableStateOf<String?>(null) }
     var checks by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val c = MaterialTheme.colorScheme
+    // The page lives in a dialog window, so its bars follow the page background here.
+    val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+    val darkIcons = c.background.luminance() > 0.5f
+    androidx.compose.runtime.DisposableEffect(dialogWindow, darkIcons) {
+        val controller = dialogWindow?.let { androidx.core.view.WindowCompat.getInsetsController(it, it.decorView) }
+        val old = controller?.isAppearanceLightStatusBars
+        controller?.isAppearanceLightStatusBars = darkIcons
+        controller?.isAppearanceLightNavigationBars = darkIcons
+        onDispose { if (old != null) controller?.isAppearanceLightStatusBars = old }
+    }
     Surface(Modifier.fillMaxSize(), color = c.background) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -206,6 +217,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                         // The official add-on, while on, wears its own card: a deep AerTune
                         // gradient with a fine light edge, apart from every other source.
                         val official = on && FirstPartyAddonAuth.isAerTune(addon.base)
+                        val officialLight = c.background.luminance() > 0.5f
                         Column(Modifier.fillMaxWidth()
                             .onSizeChanged { rowHeights[addon.key] = it.height }
                             .zIndex(if (dragging) 1f else 0f)
@@ -216,10 +228,9 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                 clip = false
                             }
                             .then(
-                                if (official) Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                if (official) Modifier
                                     .clip(AppShapes.large)
-                                    .background(Brush.horizontalGradient(listOf(Color(0xFF171430), Color(0xFF1E1A40), Color(0xFF241F4A))))
-                                    .border(1.dp, Color(0xFF8B7FF0).copy(alpha = 0.35f), AppShapes.large)
+                                    .background(Brush.horizontalGradient(if (officialLight) listOf(Color(0xFFE6E1FF), Color(0xFFDCD4FF), Color(0xFFCFC4FF)) else listOf(Color(0xFF171430), Color(0xFF1E1A40), Color(0xFF241F4A))))
                                 else Modifier.background(
                                     // Only a row being dragged has a card of its own, lifted off the list. At rest
                                     // the rows sit on the group's card (on the page itself in the Poster layout),
@@ -230,7 +241,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                             )) {
                             if (index > 0 && !official) com.opentune.ui.components.RowDivider()
                             Row(
-                                Modifier.fillMaxWidth().clickable { expanded = if (expanded == addon.key) null else addon.key }.padding(start = 20.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
+                                Modifier.fillMaxWidth().clickable { expanded = if (expanded == addon.key) null else addon.key }.padding(start = 20.dp, end = if (addons.size > 1) 4.dp else 20.dp, top = 14.dp, bottom = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 // Its place in the order, filled while it's in use.
@@ -244,7 +255,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                 Spacer(Modifier.width(16.dp))
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(addon.manifest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = if (official) Color.White else c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                        Text(addon.manifest.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = if (official && !officialLight) Color.White else c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                         if (addon.admin) {
                                             Text("Admin", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = c.tertiary,
                                                 modifier = Modifier.padding(start = 8.dp).background(c.tertiary.copy(alpha = 0.16f), AppShapes.extraSmall).padding(horizontal = 6.dp, vertical = 1.dp))
@@ -261,7 +272,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                             Tone.Bad -> c.error
                                         }))
                                         Spacer(Modifier.width(6.dp))
-                                        Text(status, style = MaterialTheme.typography.bodyMedium, color = if (official) Color(0xFFCFC8FF) else c.onSurfaceVariant)
+                                        Text(status, style = MaterialTheme.typography.bodyMedium, color = if (official) (if (officialLight) Color(0xFF4A3FA3) else Color(0xFFCFC8FF)) else c.onSurfaceVariant)
                                     }
                                     // Came by Connect: where it was added, so one nobody here added is noticed.
                                     addon.from?.let { from ->
@@ -271,7 +282,7 @@ internal fun AudioAddonsPage(onDismiss: () -> Unit, onAdd: () -> Unit, notice: S
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 com.opentune.ui.components.AppSwitch(on, { AddonStore.enable(addon.key, it) }, enabled = !addon.ownerOff)
-                                Icon(ImageVector.vectorResource(AppIcons.DragHandle), null, Modifier.size(48.dp)
+                                if (addons.size > 1) Icon(ImageVector.vectorResource(AppIcons.DragHandle), null, Modifier.size(48.dp)
                                     .semantics {
                                         contentDescription = com.opentune.i18n.Tr.f("Reorder {0}", addon.manifest.name)
                                         customActions = listOf(

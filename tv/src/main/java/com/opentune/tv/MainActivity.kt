@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
         val hook: (RemoteMessage) -> Unit = { message -> remote.deliver(message) }
         remoteHook = hook
         Connect.remoteInput = hook
-        setContent { TvTheme { TvRoot(viewModel(), voice, remote) } }
+        setContent { TvTheme { TvRoot(viewModel(), voice, remote); TvUnsealedQuestion() } }
         // One of the person's own add-ons came here from another of their devices: said, so one nobody here added is noticed.
         lifecycleScope.launch {
             Connect.addonArrivals.collect { a ->

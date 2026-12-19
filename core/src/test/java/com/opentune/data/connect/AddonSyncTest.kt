@@ -195,6 +195,7 @@ class AddonSyncTest {
         override var aloneAt = 0L
         override var kept = emptyList<KeptAddon>()
         override var freshSaid = emptySet<String>()
+        override var freshSeen = emptyMap<String, Long>()
     }
 
     private inner class Device(val id: String, relay: Relay, start: List<SyncedAddon>, val store: Store = Store(), list: FakeList? = null) {
@@ -423,7 +424,7 @@ class AddonSyncTest {
         // Nobody answered yet: the phone removes y, and its next fresh list says so.
         phone.list.edit(listOf(own("x")))
         waitFor { relay.list()?.bare() == listOf(own("x")) }
-        assertEquals(listOf(own("y").ref), relay.box()!!.gone)
+        assertEquals(listOf(AddonSyncRules.tagOf(own("y").ref)), relay.box()!!.gone)
         // A TV that still has y joins now: it drops y rather than merging it back.
         val tv = Device("tv", relay, listOf(own("x"), own("y")))
         waitFor { tv.store.settled && tv.list.items.value.bare() == listOf(own("x")) }
@@ -439,7 +440,7 @@ class AddonSyncTest {
         val phone = Device("phone", relay, listOf(own("x"), own("y")))
         waitFor { relay.kept != null && phone.store.settled }
         phone.list.edit(listOf(own("x")))
-        waitFor { relay.box()?.gone == listOf(own("y").ref) }
+        waitFor { relay.box()?.gone == listOf(AddonSyncRules.tagOf(own("y").ref)) }
         phone.stop()
         // A browser with its own y and w is asked, about its list as it is, and keeps its own.
         val web = Device("web", relay, listOf(own("y"), own("w")))
@@ -450,6 +451,81 @@ class AddonSyncTest {
         runBlocking { delay(300) }
         assertEquals(listOf(own("y"), own("w")), web.list.items.value.bare())
         web.stop()
+    }
+
+    @Test fun aDeviceWhoseOnlyAddOnWasRemovedElsewhereIsAskedNotDroppedSilently() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), own("y")))
+        waitFor { relay.kept != null && phone.store.settled }
+        phone.list.edit(listOf(own("x")))
+        waitFor { relay.box()?.gone == listOf(AddonSyncRules.tagOf(own("y").ref)) }
+        phone.stop()
+        // A PC that has its own y, the only one it has: asked, and nothing is dropped before the person picks.
+        val pc = Device("pc", relay, listOf(own("y")))
+        waitFor { pc.sync.question.value != null }
+        assertEquals(AddonSyncQuestion(theirs = 1, mine = 1, canCombine = true), pc.sync.question.value)
+        runBlocking { delay(300) }
+        assertEquals(listOf(own("y")), pc.list.items.value.bare())
+        pc.stop()
+    }
+
+    @Test fun bothTogetherGivesWhatTheQuestionCounted() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), own("y")))
+        waitFor { relay.kept != null && phone.store.settled }
+        phone.list.edit(listOf(own("x")))
+        waitFor { relay.box()?.gone == listOf(AddonSyncRules.tagOf(own("y").ref)) }
+        phone.stop()
+        val web = Device("web", relay, listOf(own("y"), own("w")))
+        waitFor { web.sync.question.value != null }
+        assertEquals(2, web.sync.question.value!!.mine)
+        web.sync.answer(AddonSyncChoice.BOTH)
+        // The group's list first, then this device's: nothing the question counted is left out.
+        waitFor { web.list.items.value.bare() == listOf(own("x"), own("y"), own("w")) }
+        web.stop()
+    }
+
+    @Test fun anOldFreshListReplayedAfterARestartDeletesNothing() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), own("y")))
+        waitFor { relay.kept != null && phone.store.settled }
+        phone.list.edit(listOf(own("x")))
+        waitFor { relay.box()?.gone == listOf(AddonSyncRules.tagOf(own("y").ref)) }
+        val old = relay.kept!!
+        // The web joins, takes that list (y goes there too) and the phone is told it was seen.
+        val webStore = Store()
+        val web = Device("web", relay, listOf(own("x"), own("y")), webStore)
+        waitFor { web.store.settled && web.list.items.value.bare() == listOf(own("x")) && !phone.store.alone }
+        // y is added back on the phone, and the web is restarted (what it handled is gone from memory).
+        phone.list.edit(listOf(own("x"), own("y")))
+        waitFor { web.list.items.value.bare() == listOf(own("x"), own("y")) }
+        val webList = web.list
+        web.stop()
+        val again = Device("web", relay, emptyList(), webStore, webList)
+        // A relay that missed the later sends delivers the old fresh list (with y gone) again.
+        runBlocking { delay(500) }
+        again.link.events.tryEmit(old)
+        runBlocking { delay(1000) }
+        assertEquals(listOf(own("x"), own("y")), again.list.items.value.bare())
+        assertEquals(listOf(own("x"), own("y")), phone.list.items.value.bare())
+        assertNull(again.sync.question.value)
+        phone.stop(); again.stop()
+    }
+
+    @Test fun theTagOfAnAddOnIsTheSameHereAsOnTheWeb() {
+        // The web's test holds the same value (a short SHA-256 of the ref).
+        assertEquals("0b2419bba366d62b", AddonSyncRules.tagOf("url:https://y.example/"))
+    }
+
+    @Test fun whatTheStateRemembersOfARemovedAddOnIsNotItsAddress() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), own("y")))
+        waitFor { relay.kept != null && phone.store.settled }
+        phone.list.edit(listOf(own("x")))
+        waitFor { relay.box()?.gone != null }
+        assertTrue(phone.store.freshSaid.none { it.contains("example") })
+        assertEquals(setOf(AddonSyncRules.tagOf(own("x").ref), AddonSyncRules.tagOf(own("y").ref)), phone.store.freshSaid)
+        phone.stop()
     }
 
     @Test fun aRemovalMadeOfflineSurvivesARestartBeforeTheAnswer() {

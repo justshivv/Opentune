@@ -73,10 +73,17 @@ interface AddonSyncStore {
     /** The group's add-ons this device can't take, said on as they are. */
     var kept: List<KeptAddon>
     /**
-     * The add-ons ([SyncedAddon.ref]) this device said in its fresh lists since it settled [alone], until one
-     * was merged: what it removed since is told from them ([AddonsBox.gone]). Kept over a restart.
+     * The add-ons ([AddonSyncRules.tagOf] of their [SyncedAddon.ref]) this device said in its fresh lists since it
+     * settled [alone], until one was merged: what it removed since is told from them ([AddonsBox.gone]). Kept over
+     * a restart.
      */
     var freshSaid: Set<String>
+    /**
+     * For each device, the time of the newest fresh list of its this device took in (merged or asked about): an
+     * older one or the same again, replayed by a relay that missed the newer, isn't taken in again. Kept over a
+     * restart, and as long as the group is the same.
+     */
+    var freshSeen: Map<String, Long>
 }
 
 /**
@@ -120,8 +127,6 @@ internal class AddonsSync(
     private var latestCreated = 0L
     /** The group's list [question] is about. */
     private var askedAbout: AddonsBox? = null
-    /** Fresh lists from other devices already merged here or asked about (by and time): not again. */
-    private val handledFresh = HashSet<String>()
     /** Lists the person kept this device's own over (their add-ons, by address): not asked about again. */
     private val declined = HashSet<Set<String>>()
 
@@ -193,10 +198,8 @@ internal class AddonsSync(
                         if (latest != box || over != null) { store.at = after(box); say(over) }
                     }
                     AddonSyncChoice.MINE -> { declined += ownOf(AddonSyncRules.clean(box.sources)); store.at = after(box); say(over) }
-                    AddonSyncChoice.BOTH -> {
-                        dropGone(box, mine()).let { if (it.size != mine().size) adopt(it) }
-                        combine(box)
-                    }
+                    // The lists as the question showed them: nothing is dropped from either.
+                    AddonSyncChoice.BOTH -> combine(box)
                 }
             }
         }
@@ -236,10 +239,11 @@ internal class AddonsSync(
     /**
      * Whether [box], another device's list, is to be merged here (or asked about) rather than taken or
      * outdone: this device's list was never merged with another's ([AddonSyncStore.alone]), so any other
-     * one may lack what it has; or [box] is such a list itself ([AddonsBox.fresh]), not merged here yet.
+     * one may lack what it has; or [box] is such a list itself ([AddonsBox.fresh]), newer than any fresh list of
+     * its device taken in here ([AddonSyncStore.freshSeen]).
      */
     private fun toMerge(box: AddonsBox): Boolean =
-        box.by != myId && (store.alone || (box.fresh && "${box.by}@${box.at}" !in handledFresh))
+        box.by != myId && (store.alone || (box.fresh && box.at > (store.freshSeen[box.by] ?: 0L)))
 
     /** Back to the first-time choice over [box]: this device's list and it are combined, or the person asked. */
     private suspend fun reopen(box: AddonsBox) {
@@ -263,7 +267,7 @@ internal class AddonsSync(
             else {
                 // Not what this device removed since it said it: that came back only because the answer is to an older list.
                 val here = mine().mapTo(HashSet()) { it.ref }
-                val came = AddonSyncRules.clean(box.sources).filter { it.ref in here || it.ref !in store.freshSaid }
+                val came = AddonSyncRules.clean(box.sources).filter { it.ref in here || AddonSyncRules.tagOf(it.ref) !in store.freshSaid }
                 settle()
                 adopt(AddonSyncRules.merged(mine(), came))
                 store.at = after(box)
@@ -291,27 +295,27 @@ internal class AddonsSync(
     }
 
     private suspend fun firstTime(box: AddonsBox) {
-        // What the other device removed from its earlier fresh list before any was merged: gone here too when the
-        // lists come together by themselves, not merged back. Asked, the person sees this device's list as it is.
+        // Decided on the lists as they are: this device's own add-ons count for what's to be asked, whatever the
+        // other device removed from its earlier fresh list before any was merged. That ([AddonsBox.gone]) is
+        // dropped here only where the lists come together by themselves (not asked), from the result.
         val all = mine()
-        val mine = dropGone(box, all)
         val theirs = AddonSyncRules.clean(box.sources)
-        if (box.fresh && box.by != myId) handledFresh += "${box.by}@${box.at}"
+        val gone = goneOf(box, theirs)
+        noteFresh(box)
         when {
-            AddonSyncRules.same(theirs, mine) -> {
+            AddonSyncRules.same(theirs, all) -> {
                 settle()
-                if (mine.size != all.size) adopt(mine)
                 store.at = maxOf(box.at, latest?.at ?: 0L)
                 // A fresh list here already: its device is told, by a list that isn't fresh, so it stops saying it is.
                 answering(box)?.let { store.at = after(box); say(it) }
             }
             // Only one side has add-ons of the person's own, or either already has all of the other's:
             // nothing to choose, both are kept.
-            mine.none { it.url != null } || theirs.none { it.url != null } ||
-                mine.filter { it.url != null }.all { m -> theirs.any { it.ref == m.ref } } ||
-                theirs.filter { it.url != null }.all { t -> mine.any { it.ref == t.ref } } -> {
+            all.none { it.url != null } || theirs.none { it.url != null } ||
+                all.filter { it.url != null }.all { m -> theirs.any { it.ref == m.ref } } ||
+                theirs.filter { it.url != null }.all { t -> all.any { it.ref == t.ref } } -> {
                 settle()
-                if (mine.size != all.size) adopt(mine)
+                all.filter { AddonSyncRules.tagOf(it.ref) !in gone }.let { if (it.size != all.size) adopt(it) }
                 combine(box)
             }
             // A list the person already kept this device's own over (the same one again, or a forged one
@@ -325,13 +329,20 @@ internal class AddonsSync(
     }
 
     /**
-     * [mine] without what [box]'s device removed from its earlier fresh list before any was merged
-     * ([AddonsBox.gone]); as it is for anything else. At most as many as a list holds: more is no list's.
+     * What [box]'s device removed from its earlier fresh list before any was merged ([AddonsBox.gone]), as
+     * [AddonSyncRules.tagOf]; nothing for any other list, for an older fresh list than one of the device's taken in
+     * (it lacks what the newer said, and may name what was added back since), or for what [theirs] has itself.
+     * At most as many as a list holds: more is no list's.
      */
-    private fun dropGone(box: AddonsBox, mine: List<SyncedAddon>): List<SyncedAddon> {
-        if (!box.fresh || box.by == myId) return mine
-        val gone = box.gone.orEmpty().take(MAX_GONE).toSet()
-        return if (gone.isEmpty()) mine else mine.filter { it.ref !in gone }
+    private fun goneOf(box: AddonsBox, theirs: List<SyncedAddon>): Set<String> {
+        if (!box.fresh || box.by == myId || box.at < (store.freshSeen[box.by] ?: 0L)) return emptySet()
+        return box.gone.orEmpty().take(MAX_GONE).toSet() - theirs.mapTo(HashSet()) { AddonSyncRules.tagOf(it.ref) }
+    }
+
+    /** [box], another device's fresh list, is taken in: the next one of its device has to be newer. */
+    private fun noteFresh(box: AddonsBox) {
+        if (!box.fresh || box.by == myId || box.at <= (store.freshSeen[box.by] ?: 0L)) return
+        store.freshSeen = (store.freshSeen + (box.by to box.at)).entries.sortedByDescending { it.value }.take(MAX_SEEN).associate { it.key to it.value }
     }
 
     private fun settle() {
@@ -399,13 +410,13 @@ internal class AddonsSync(
         // A list never merged with another device's (none heard yet), changed here since or not: the others
         // combine it, not take it, and answer with theirs. Once one is merged here, it's an edit like any.
         val fresh = store.alone
-        val refs = sources.map { it.ref }
-        val gone = if (fresh) (store.freshSaid - refs.toSet()).toList().takeLast(MAX_GONE).takeIf { it.isNotEmpty() } else null
+        val tags = sources.map { AddonSyncRules.tagOf(it.ref) }
+        val gone = if (fresh) (store.freshSaid - tags.toSet()).toList().takeLast(MAX_GONE).takeIf { it.isNotEmpty() } else null
         val box = AddonsBox(at = store.at, by = myId, sources = sources, fresh = fresh, over = over, gone = gone)
         val created = maxOf(clock() / 1000, latestCreated + 1)
         // Not sent (no relay open): said once they're back and through what they keep.
         if (!transport.publish(mail.event(box, created))) return
-        if (fresh) store.freshSaid = store.freshSaid + refs
+        if (fresh) store.freshSaid = store.freshSaid + tags
         latest = box
         latestCreated = created
         Log.i(TAG, "shared the add-on list (${sources.size})")
@@ -419,5 +430,7 @@ internal class AddonsSync(
         const val AHEAD_MS = 10 * 60_000L
         /** How many removed add-ons a fresh list names at most ([AddonsBox.gone]), and are heeded. */
         const val MAX_GONE = 64
+        /** How many devices' newest fresh lists are remembered ([AddonSyncStore.freshSeen]). */
+        const val MAX_SEEN = 16
     }
 }

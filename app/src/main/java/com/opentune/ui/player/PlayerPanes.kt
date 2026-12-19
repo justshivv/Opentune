@@ -686,7 +686,7 @@ private fun TrackingLine(
                 // the box above is its room, and only the room is reported on.
                 .layout { measurable, constraints ->
                     val placeable = measurable.measure(constraints.copy(maxWidth = androidx.compose.ui.unit.Constraints.Infinity))
-                    layout(minOf(placeable.width, constraints.maxWidth), placeable.height) { placeable.placeRelative(0, 0) }
+                    layout(minOf(placeable.width, constraints.maxWidth), placeable.height) { placeable.placeRelative(if (rtl) constraints.maxWidth - placeable.width else 0, 0) }
                 }
                 .onSizeChanged { full = it.width.toFloat() }
                 .graphicsLayer { translationX = -scroll.floatValue },

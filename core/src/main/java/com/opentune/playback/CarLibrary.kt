@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaSession
@@ -26,6 +27,7 @@ import com.opentune.data.model.SearchResult
 import com.opentune.data.model.ShelfItem
 import com.opentune.data.model.Song
 import com.opentune.data.model.artworkAt
+import com.opentune.data.podcasts.Podcasts
 import com.opentune.data.subsonic.Subsonic
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.async
@@ -74,13 +76,19 @@ class CarLibrary(private val context: Context) {
         if (limit > 0) rootLimits[browser.packageName] = limit else rootLimits.remove(browser.packageName)
     }
 
-    /** The tabs, trimmed to the first [limit] when a browser shows fewer than four (0: no limit). */
-    internal fun rootTabs(limit: Int): List<MediaItem> = listOf(
+    /** With one tab, show a directory so even offline browsers can reach every destination. */
+    internal fun rootTabs(limit: Int): List<MediaItem> = when (limit) {
+        1 -> listOf(tab(BROWSE, "Browse", "ic_car_library", grid = true))
+        2, 3 -> destinations().take(limit)
+        else -> destinations()
+    }
+
+    private fun destinations() = listOf(
         tab(HOME, "Home", "ic_car_home", grid = true),
         tab(LIBRARY, "Library", "ic_car_library", grid = true),
         tab(PODCASTS, "Podcasts", "ic_car_podcasts", grid = true, playableGrid = false),
         tab(DOWNLOADS, "Downloaded", "ic_car_downloads", grid = true, playableGrid = false),
-    ).let { if (limit > 0) it.take(limit) else it }
+    )
 
     fun root(): MediaItem = folder(ROOT, "NepTune", browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
 
@@ -94,9 +102,10 @@ class CarLibrary(private val context: Context) {
     fun item(mediaId: String): MediaItem? = known[mediaId] ?: if (mediaId == ROOT) root() else null
 
     suspend fun children(parentId: String, browser: MediaSession.ControllerInfo?): List<MediaItem> {
+        val limit = browser?.let { rootLimits[it.packageName] } ?: 0
         val items = when {
-            // Four tabs, each with its icon: the most Android Auto shows. Other car systems may show fewer.
-            parentId == ROOT -> rootTabs(browser?.let { rootLimits[it.packageName] } ?: 0)
+            parentId == ROOT -> rootTabs(limit)
+            parentId == BROWSE -> destinations()
             parentId == DOWNLOADS -> downloadedItems()
             parentId == DOWNLOADS_ALL -> songs(DOWNLOADS_ALL, Downloads.doneNow().sortedByDescending { it.addedAt }.map { it.song.toSong() })
             parentId.startsWith(DOWNLOADED_LIST) -> songs(parentId, downloadedSongs(DownloadedLists.get(parentId.removePrefix(DOWNLOADED_LIST))))
@@ -107,7 +116,10 @@ class CarLibrary(private val context: Context) {
             parentId.startsWith(PODCAST_SHOW) -> showItems(parentId)
             parentId == HOME -> homeItems()
             parentId == RECENT -> songs(RECENT, History.recents(History.records.value, MAX_SONGS))
-            parentId == LIBRARY -> libraryItems()
+            parentId == LIBRARY -> {
+                val hidden = if (limit in 2..3) destinations().drop(limit) else emptyList()
+                hidden + libraryItems()
+            }
             parentId == LIKED -> songs(LIKED, LibraryStore.liked.value.map { it.toSong() })
             // Favourite stations, then others played lately; next and previous change station.
             parentId == RADIO -> songs(RADIO, radioStations().map { it.toSong() })
@@ -156,6 +168,16 @@ class CarLibrary(private val context: Context) {
             // `downloads` was the list of every download before it became the Downloaded tab;
             // an id saved from then (what a car last played) still plays on through them all.
             val parent = if (listedIn == DOWNLOADS) DOWNLOADS_ALL else listedIn
+            // A started episode may have left New or its show. Its saved metadata also works offline.
+            if (parent?.startsWith(PODCAST_PREFIX) == true) {
+                Podcasts.progress.value[videoId]?.episode?.let { episode ->
+                    val item = episode.toSong().toMediaItem()
+                    val explicit = startPositionMs > 0
+                    val queued = if (explicit) item.buildUpon().setTag(ExplicitEpisodeStart).build() else item
+                    val position = if (explicit) startPositionMs else Podcasts.resumeAt(videoId) ?: startPositionMs
+                    return MediaSession.MediaItemsWithStartPosition(listOf(queued), 0, position)
+                }
+            }
             // After a restart the list is listed again first, which also brings back its episodes.
             val songs = parent?.let {
                 listed[it] ?: run {
@@ -164,7 +186,7 @@ class CarLibrary(private val context: Context) {
                 }
             }
             // An episode keeps its place from now on, and picks up where it was left.
-            episodes[videoId]?.let(com.opentune.data.podcasts.Podcasts::starting)
+            episodes[videoId]?.let(Podcasts::starting)
             if (parent != null) {
                 val at = songs?.indexOfFirst { it.videoId == videoId } ?: -1
                 if (songs != null && at >= 0) {
@@ -334,7 +356,7 @@ class CarLibrary(private val context: Context) {
     private fun episodes(parent: String, list: List<com.opentune.data.podcasts.PodcastEpisode>, group: String?): List<MediaItem> {
         list.forEach { episodes[it.videoId] = it }
         listed[parent] = list.map { it.toSong() }
-        val progress = com.opentune.data.podcasts.Podcasts.progress.value
+        val progress = Podcasts.progress.value
         return list.map { e ->
             val heard = progress[e.videoId]
             val status = when {
@@ -494,6 +516,15 @@ class CarLibrary(private val context: Context) {
     companion object {
         private const val TAG = "CarLibrary"
         const val ROOT = "root"
+        private const val BROWSE = "browse"
+        private object ExplicitEpisodeStart
+
+        // Only the initial setMediaItems transition owns the requested position. Later
+        // visits to this episode should still use the listener's saved progress.
+        internal fun hasExplicitEpisodeStart(item: MediaItem, reason: Int): Boolean =
+            reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED &&
+                item.localConfiguration?.tag === ExplicitEpisodeStart
+
         const val HOME = "home"
         const val RECENT = "recent"
         const val LIBRARY = "library"

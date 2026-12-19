@@ -53,9 +53,10 @@ data class KeptAddon(val after: String? = null, val addon: SyncedAddon)
 data class AddonsBox(
     val v: Int = 1, val at: Long, val by: String, val sources: List<SyncedAddon>, val fresh: Boolean = false, val over: String? = null,
     /**
-     * With a fresh list: the add-ons ([SyncedAddon.ref]) its device said in an earlier fresh list and has
-     * removed since, before any device merged one. The others drop them too rather than merge them back.
-     * Older versions don't say it, and don't heed it.
+     * With a fresh list: the add-ons its device said in an earlier fresh list and has removed since, before any
+     * device merged one, as [AddonSyncRules.tagOf] of their [SyncedAddon.ref] (not the address, which can carry
+     * a token). The others drop them too rather than merge them back. Older versions don't say it, and don't
+     * heed it.
      */
     val gone: List<String>? = null,
 )
@@ -102,6 +103,13 @@ class AddonMail(secret: ByteArray) {
 object AddonSyncRules {
     /** The listener's own add-ons a device takes in, as many as one can add. */
     const val MAX_OWN = 20
+
+    /**
+     * What [AddonsBox.gone] and the sync state remember of an add-on instead of its [SyncedAddon.ref]: a short
+     * hash, enough to tell it from the others and not to read the address (which can carry a token) back.
+     */
+    fun tagOf(ref: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(ref.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
     /** Whether [a] and [b] are the same list: the same add-ons, in the same order, switched the same. */
     fun same(a: List<SyncedAddon>, b: List<SyncedAddon>): Boolean =

@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { renderSVG } from 'uqr';
 import { PageHeader } from '@/components/PageHeader';
-import { disconnectAll, ensureGroup, joinGroup, setAccountSync, setDeviceName, setEnabled, setSyncAddons, setSyncPlays, transferTo, answerAddons, useConnect } from '@/connect/connect';
+import { codeLink, disconnectAll, ensureGroup, joinByInvite, joinGroup, lastLinkOutdated, newAccountInvite, newInvite, setAccountSync, setDeviceName, setEnabled, setSyncAddons, setSyncPlays, transferTo, answerAddons, useConnect } from '@/connect/connect';
+import { ConnectGroup } from '@/connect/group';
 import { useAddonQuestion } from '@/connect/addonsSync';
 import { DeviceIcon, doing } from '@/connect/parts';
 import { deviceForm } from '@/connect/deviceName';
@@ -39,13 +40,27 @@ export default function ConnectSettingsPage() {
   const [name, setName] = useState(saved.name);
   const [copied, setCopied] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [knocking, setKnocking] = useState(false);
+  const [inviteChanged, setInviteChanged] = useState(false);
+
+  /** An invite link: this browser knocks, and one of the other devices lets it in. */
+  const knock = (text: string) => {
+    setKnocking(true);
+    setError('');
+    void joinByInvite(text).then((joined) => {
+      setKnocking(false);
+      if (!joined) setError(lastLinkOutdated() ? 'This link no longer works. Make a new one on your other device.' : 'Nobody answered. Open NepTune on the device that made the link.');
+    });
+  };
 
   // A link from another device: straight in. This browser's other devices come along.
   useEffect(() => {
     const join = params.get('join');
-    if (!join) return;
+    const invite = params.get('invite');
+    if (!join && !invite) return;
     navigate('/settings/devices', { replace: true });
-    joinGroup(join);
+    if (join) void joinGroup(join);
+    else knock(`opentune://connect/invite#${invite}`);
   }, [params, navigate]);
 
   // Every visit to this page has a group to show: made here if this is the first device.
@@ -53,16 +68,29 @@ export default function ConnectSettingsPage() {
     if (!saved.secret) void ensureGroup();
   }, [saved.secret]);
 
-  const qr = useMemo(() => (link ? renderSVG(link.app, { ecc: 'M', border: 0, pixelSize: 4, blackColor: '#000', whiteColor: '#fff' }) : null), [link]);
+  // The code to scan: the group's, or once a group was left because its secret got out, an invite (made here, when shown).
+  const [code, setCode] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setCode(null);
+    if (link) void codeLink().then((c) => { if (live) setCode(c); });
+    return () => { live = false; };
+  }, [link]);
+  const qr = useMemo(() => (code ? renderSVG(code, { ecc: 'M', border: 0, pixelSize: 4, blackColor: '#000', whiteColor: '#fff' }) : null), [code]);
 
   const add = () => {
-    if (!joinGroup(paste)) return setError('That isn’t a devices link. Copy it from NepTune on your phone: Settings › Link a device › Your devices.');
+    if (/[#?&]invite=|^opentune:\/\/connect\/invite#/.test(paste.trim())) {
+      setPaste('');
+      return knock(paste.trim());
+    }
+    if (!ConnectGroup.parse(paste)) return setError('That isn’t a devices link. Copy it from NepTune on your phone: Settings › Link a device › Your devices.');
     setError('');
-    setPaste('');
+    // Refused (a group left because its secret got out): kept, with the notice saying why.
+    void joinGroup(paste).then((ok) => { if (ok) setPaste(''); });
   };
+  // An invite, not the group: one device, within an hour. The secret stays off the clipboard.
   const copy = () => {
-    if (!link) return;
-    void navigator.clipboard.writeText(link.web).then(() => {
+    void newInvite().then((invite) => navigator.clipboard.writeText(invite.webLink)).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     });
@@ -104,6 +132,7 @@ export default function ConnectSettingsPage() {
               {copied ? <Check size={16} /> : <Copy size={16} />}
               {copied ? 'Copied' : 'Copy link'}
             </button>
+            <p className="mt-2 type-callout text-secondary">A link lets one device in, within an hour, once you let it in here (keep {THIS} open).</p>
           </div>
         </section>
 
@@ -113,6 +142,7 @@ export default function ConnectSettingsPage() {
             <input className={field} aria-label="Link from your phone" value={paste} placeholder="https://justshivv.github.io/Opentune/player/#/settings/devices?join=…" onChange={(e) => setPaste(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === 'Enter') add(); }} />
             <button className={primary} onClick={add} disabled={!paste.trim()}>Add</button>
           </div>
+          {knocking && <p className="mt-2 type-callout text-secondary">Waiting for your other device to let this one in…</p>}
           {error && <p className="mt-2 type-callout text-[var(--systemRed)]">{error}</p>}
         </section>
 
@@ -123,6 +153,14 @@ export default function ConnectSettingsPage() {
             checked={saved.accountSync === true}
             onChange={setAccountSync}
           />
+          {saved.accountSync === true && (
+            <div className="px-4 py-3">
+              <button className={secondary} onClick={() => void newAccountInvite().then(() => setInviteChanged(true))}>Change the account's invite</button>
+              <p className="mt-2 type-callout text-secondary">
+                {inviteChanged ? 'The account has a new invite' : 'If someone else may have seen the NepTune Connect playlist. Your devices stay connected; new ones need you to let them in either way.'}
+              </p>
+            </div>
+          )}
           <Toggle
             label="Share plays between my devices"
             detail="Replay counts what you play on your phone too, and your phone counts what you play here. Plays are encrypted with your devices' key before they reach the relays."

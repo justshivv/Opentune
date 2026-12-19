@@ -29,7 +29,7 @@ object PodcastFeeds {
     const val EPISODE_PREFIX = "pod:"
     private const val DIRECTORY = "https://itunes.apple.com/search"
     private const val MAX_FEED_BYTES = 20L * 1024 * 1024
-    private const val MAX_EPISODES = 1000
+    internal const val MAX_EPISODES = 1000
     private const val FRESH_MS = 15 * 60_000L
 
     fun isFeedShow(id: String) = id.startsWith(SHOW_PREFIX)

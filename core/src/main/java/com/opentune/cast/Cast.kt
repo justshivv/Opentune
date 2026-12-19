@@ -3,6 +3,8 @@ package com.opentune.cast
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
@@ -22,16 +24,19 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -87,73 +92,122 @@ object Cast {
     private var scanJob: Job? = null
     private var connectJob: Job? = null
 
-    /**
-     * Looks for devices for a while, adding them to [devices] as they answer. [devices] starts
-     * empty each time: a device an earlier search found may be on another network now, and
-     * something else at its address.
-     */
-    fun scan(context: Context) {
+    private var viewers = 0
+    private var stopWatching: (() -> Unit)? = null
+
+    /** Keep listening between searches only while Play on is visible. Called on the main thread. */
+    fun openDiscovery(context: Context): AutoCloseable {
         val app = context.applicationContext
-        watchNetwork(app)
-        if (scanJob?.isActive == true) return
-        newScan()
+        if (++viewers == 1) {
+            watchNetworks(app)
+            scan(app)
+        }
+        var open = true
+        return AutoCloseable {
+            if (!open) return@AutoCloseable
+            open = false
+            if (--viewers == 0) {
+                stopWatching?.invoke()
+                stopWatching = null
+                clearSearch()
+            }
+        }
+    }
+
+    private fun clearSearch() {
+        scanJob?.cancel()
+        scanJob = null
+        _scanning.value = false
+        _devices.value = emptyList()
+    }
+
+    /** All search changes and publication of results run on Main, including replies from IO. */
+    fun scan(context: Context) {
+        if (viewers == 0 || scanJob?.isActive == true) return
+        val app = context.applicationContext
+        _devices.value = emptyList()
+        _scanning.value = true
         scanJob = scope.launch {
             val me = coroutineContext.job
-            _scanning.value = true
+            val found: suspend (CastTarget) -> Unit = { target ->
+                withContext(Dispatchers.Main.immediate) {
+                    if (scanJob === me && me.isActive && MaServer.allows(target)) add(target)
+                }
+            }
             try {
-                val chromecasts = launch { findChromecasts(app) }
-                val renderers = launch(Dispatchers.IO) { findRenderers(app) }
-                val assistant = launch { findMusicAssistant() }
+                launch { findChromecasts(app, found) }
+                launch(Dispatchers.IO) { findRenderers(app, found) }
+                launch { findMusicAssistant(found) }
                 delay(SCAN_MS)
-                chromecasts.cancel()
-                renderers.cancel()
-                assistant.cancel()
             } finally {
-                // A search cancelled for one on a new network doesn't end that one.
+                me.cancel()
                 if (scanJob === me) _scanning.value = false
             }
         }
     }
 
-    /** What earlier searches found is forgotten: only what the one starting now finds is listed. */
-    internal fun newScan() {
-        _devices.value = emptyList()
-    }
-
-    private var appContext: Context? = null
-    /** The handle of the network the devices in [devices] were found on. */
-    private var network: Long? = null
-
-    /** Starts a new search whenever the phone moves to another network (once set up, for good). */
-    private fun watchNetwork(app: Context) {
-        if (appContext != null) return
-        appContext = app
+    private fun watchNetworks(app: Context) {
         val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
-        runCatching {
-            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    val handle = network.networkHandle
-                    scope.launch { onNetwork(handle) }
+        // Wi-Fi without internet may never be the default network. Also keep watching
+        // the default route for changes on wired devices.
+        val wifi = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+        var closed = false
+        var restart: Job? = null
+
+        val wifiNetworks = mutableSetOf<Network>()
+        val defaultNetworks = mutableSetOf<Network>()
+        fun observer(defaultRoute: Boolean) = object : ConnectivityManager.NetworkCallback() {
+            private val available = if (defaultRoute) defaultNetworks else wifiNetworks
+
+            override fun onAvailable(network: Network) = changed(network, true)
+            override fun onLost(network: Network) = changed(network, false)
+
+            private fun changed(network: Network, present: Boolean) {
+                scope.launch {
+                    if (closed) return@launch
+                    if (present) {
+                        if (network in available) return@launch
+                        // A new default can replace the old one without an intervening loss.
+                        if (defaultRoute) available.clear()
+                        available.add(network)
+                    } else if (!available.remove(network)) return@launch
+                    // Both callbacks can describe the same change. Invalidate immediately
+                    // and let notifications in this turn of the main loop share a restart.
+                    clearSearch()
+                    if (restart?.isActive != true) restart = scope.launch { scan(app) }
                 }
-            })
-        }.onFailure { Log.w(TAG, "couldn't watch the network: ${it.message}") }
+            }
+        }
+        val callbacks = mutableListOf<ConnectivityManager.NetworkCallback>()
+        fun register(defaultRoute: Boolean, start: (ConnectivityManager.NetworkCallback) -> Unit) {
+            val callback = observer(defaultRoute)
+            runCatching { start(callback) }
+                .onSuccess { callbacks += callback }
+                .onFailure { Log.w(TAG, "couldn't watch the network: ${it.message}") }
+        }
+        register(defaultRoute = false) { cm.registerNetworkCallback(wifi, it) }
+        register(defaultRoute = true) { cm.registerDefaultNetworkCallback(it) }
+        // Register both first. A network that appears during registration is already covered
+        // by the initial scan. Callback updates are queued on Main, after this snapshot.
+        @Suppress("DEPRECATION") // One snapshot for Wi-Fi that isn't the default route.
+        runCatching {
+            cm.allNetworks.filterTo(wifiNetworks) {
+                cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+        }
+        runCatching { cm.activeNetwork?.let { defaultNetworks.add(it) } }
+        stopWatching = {
+            closed = true
+            restart?.cancel()
+            callbacks.forEach { runCatching { cm.unregisterNetworkCallback(it) } }
+        }
     }
 
-    /**
-     * The phone is on the network [handle] now. On another than before, what was found is
-     * forgotten, and a search running is started again here.
-     */
-    internal fun onNetwork(handle: Long) {
-        val before = network
-        network = handle
-        if (before == null || before == handle) return
-        val searching = scanJob?.isActive == true
-        scanJob?.cancel()
-        newScan()
-        if (searching) appContext?.let(::scan)
-    }
-
-    fun connect(context: Context, target: CastTarget) {
+    fun connect(context: Context, selected: CastTarget) {
+        // A row can still be on screen after a network change. Never stop the current
+        // session for an obsolete address, even if the new list contains the same id.
+        val target = devices.value.firstOrNull { it == selected && MaServer.allows(it) }
+            ?: return say(com.opentune.i18n.Tr.f("{0} is no longer available. Search again.", selected.name))
         val app = context.applicationContext
         disconnect()
         _session.value = Session(target, null)
@@ -358,12 +412,14 @@ object Cast {
     internal fun dropOtherServers() = _devices.update { list -> list.filter(MaServer::allows) }
 
     /** Chromecasts announce themselves over mDNS as `_googlecast._tcp`. */
-    private suspend fun findChromecasts(context: Context) = browse(context, "_googlecast._tcp") { info -> chromecastFrom(info)?.let(::add) }
+    private suspend fun findChromecasts(context: Context, found: suspend (CastTarget) -> Unit) =
+        browse(context, "_googlecast._tcp") { info -> chromecastFrom(info)?.let { found(it) } }
 
     /** The Music Assistant server set in Settings is asked for its players; no other is. */
-    internal suspend fun findMusicAssistant() {
+    internal suspend fun findMusicAssistant(found: suspend (CastTarget) -> Unit = { add(it) }) {
         val address = MaServer.address.value ?: return
-        if (MaServer.tokenFor(address) != null) withContext(Dispatchers.IO) { listMaPlayers(address) }
+        if (MaServer.serverIdFor(address) == null) return
+        if (MaServer.tokenFor(address) != null) withContext(Dispatchers.IO) { listMaPlayers(address, found) }
     }
 
     /**
@@ -375,14 +431,16 @@ object Cast {
         browse(context.applicationContext, "_mass._tcp") { info -> maServerFrom(info)?.let(MaServer::announce) }
     }
 
-    private suspend fun listMaPlayers(address: String) {
+    private suspend fun listMaPlayers(address: String, found: suspend (CastTarget) -> Unit) {
         val client = MaClient.forServer(address)
         client.retain()
         try {
             val info = client.connect()
             val players = client.call("players/all") as? org.json.JSONArray ?: return
             // Only if it's still the server set: that may have changed while it answered.
-            MaPlayers.castable(players).map { MaPlayers.target(it, address, info.serverId) }.filter(MaServer::allows).forEach(::add)
+            MaPlayers.castable(players).map { MaPlayers.target(it, address, info.serverId) }.filter(MaServer::allows).forEach { found(it) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Music Assistant at $address: ${e.message}")
             _messages.tryEmit(
@@ -405,12 +463,12 @@ object Cast {
     }
 
     /** Looks for [type] over mDNS for the length of a scan, handing each one found, resolved, to [found]. */
-    private suspend fun browse(context: Context, type: String, found: (NsdServiceInfo) -> Unit) {
-        val nsd = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
+    private suspend fun browse(context: Context, type: String, found: suspend (NsdServiceInfo) -> Unit) = coroutineScope {
+        val nsd = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return@coroutineScope
         val resolving = Mutex()
         val listener = object : NsdManager.DiscoveryListener {
             override fun onServiceFound(info: NsdServiceInfo) {
-                scope.launch { resolving.withLock { resolve(nsd, info)?.let(found) } }
+                launch { resolving.withLock { resolve(nsd, info)?.let { found(it) } } }
             }
             override fun onServiceLost(info: NsdServiceInfo) = Unit
             override fun onDiscoveryStarted(serviceType: String) = Unit
@@ -418,7 +476,7 @@ object Cast {
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) = Log.w(TAG, "mDNS search failed: $errorCode")
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
         }
-        runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) }.onFailure { return }
+        runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener) }.onFailure { return@coroutineScope }
         try {
             delay(SCAN_MS)
         } finally {
@@ -448,7 +506,7 @@ object Cast {
     }
 
     /** DLNA renderers answer an SSDP search with where their description is. */
-    private suspend fun findRenderers(context: Context) {
+    private suspend fun findRenderers(context: Context, found: suspend (CastTarget) -> Unit) = coroutineScope {
         val wifi = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         val lock = runCatching { wifi?.createMulticastLock("opentune-cast")?.apply { setReferenceCounted(false); acquire() } }.getOrNull()
         val seen = HashSet<String>()
@@ -466,7 +524,7 @@ object Cast {
                 val buffer = ByteArray(4096)
                 val end = System.currentTimeMillis() + SCAN_MS
                 var sent = 0
-                while (System.currentTimeMillis() < end) {
+                while (isActive && System.currentTimeMillis() < end) {
                     if (sent < 3) {
                         searches.forEach { search -> runCatching { socket.send(DatagramPacket(search, search.size, group, 1900)) } }
                         sent++
@@ -475,7 +533,7 @@ object Cast {
                     val reply = runCatching { socket.receive(packet); String(packet.data, 0, packet.length) }.getOrNull() ?: continue
                     val location = DlnaDescription.location(reply) ?: continue
                     if (!seen.add(location)) continue
-                    scope.launch(Dispatchers.IO) { describe(location)?.let(::add) }
+                    launch { describe(location)?.let { found(it) } }
                 }
             }
         } catch (e: Exception) {

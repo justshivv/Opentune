@@ -476,7 +476,14 @@ private fun Results(
         } else {
             // The mixed page comes back as one list; show it in sections the way
             // YouTube Music does: songs, then artists, albums, playlists.
-            val sections = remember(state.data) { state.data.groupBy(::sectionOf).toList() }
+            val shieldMode = com.opentune.data.settings.AppSettings.playback.collectAsState().value.aiShield
+            val sections = remember(state.data, shieldMode) {
+                state.data.filter { r ->
+                    val song = when (r) { is SearchResult.TopTrack -> r.song; is SearchResult.Track -> r.song; else -> null }
+                    song == null || com.opentune.data.library.AiShield.shows(
+                        com.opentune.data.library.AiShield.judge(song.title, song.artist, markedByYouTube = song.videoId in com.opentune.data.library.AiShieldStore.marked.value, hiddenChannels = com.opentune.data.library.AiShieldStore.hidden.value, allowed = com.opentune.data.library.AiShieldStore.allowed.value, videoId = song.videoId), shieldMode)
+                }.groupBy(::sectionOf).toList()
+            }
             val topSongs = remember(state.data) {
                 state.data.mapNotNull { r -> when (r) { is SearchResult.TopTrack -> r.song; is SearchResult.Track -> r.song; else -> null } }.take(3)
             }

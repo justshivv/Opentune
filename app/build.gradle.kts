@@ -6,6 +6,10 @@ plugins {
 }
 
 android {
+    packaging {
+        // BouncyCastle (ML-KEM, via :shared) and jspecify both carry this OSGi manifest; neither is needed in an APK.
+        resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+    }
     lint {
         // AGP 8.10's lint can't follow the class hierarchy of classes Kotlin 2.4 compiles, so it
         // reports every Activity and Service in the manifests as not extending one. Off until the
@@ -125,6 +129,7 @@ dependencies {
     implementation("com.materialkolor:material-kolor:4.0.0")
     // Frosted glass behind the floating nav bar and mini player.
     implementation("dev.chrisbanes.haze:haze:1.7.1")
+    implementation("sh.calvin.reorderable:reorderable:3.1.0")
     // Apple-style Liquid Glass (lens refraction, highlights) on Android 13+.
     implementation("io.github.kyant0:backdrop:2.0.0-alpha03")
     implementation("androidx.activity:activity-compose:1.9.3")

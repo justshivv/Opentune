@@ -551,6 +551,8 @@ data class PlaybackSettings(
     val losslessStreaming: Boolean = false,
     /** Liking a song downloads it at once. Off until the listener asks. */
     val downloadOnLike: Boolean = false,
+    /** Machine-made songs: "HIDE", "MARK" or "ALLOW". */
+    val aiShield: String = "MARK",
     /** Quality asked of add-on sources: AUTO, HI_RES, LOSSLESS or HIGH (see QualityPolicy). */
     val addonQuality: String = "AUTO",
     /** No longer read: its default let FLAC stream on mobile data. See [losslessWifiOnly]. */
@@ -1460,10 +1462,13 @@ object AppSettings {
 
     fun exportJson(): JsonElement = json.encodeToJsonElement(SettingsState.serializer(), _state.value)
 
-    fun importJson(element: JsonElement) {
+    fun importJson(element: JsonElement) = readImport(element)()
+
+    /** Reads [element] now (throwing if it isn't valid) and returns what applies it, for an import checked whole first. */
+    internal fun readImport(element: JsonElement): () -> Unit {
         // A backup made before the glass styles were renamed moves to the new default as an update would.
         val s = json.decodeFromJsonElement(SettingsState.serializer(), migrateGlassStyle(element))
-        update { s }
+        return { update { s } }
     }
 
     /** Settings saved by the previous version, one key per value. */

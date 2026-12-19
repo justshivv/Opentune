@@ -173,7 +173,7 @@ fun SongSelectionBar(
                 }
                 if (offerDownload) BarAction(ImageVector.vectorResource(AppIcons.Download), "Download", enabled && inOrder.any { isYouTubeId(it.videoId) }) {
                     val online = inOrder.filter { isYouTubeId(it.videoId) }
-                    online.forEach { Downloads.enqueue(context, it) }
+                    Downloads.enqueueAll(context, online)
                     fromList?.keepPicked(online)
                     com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Downloading {0} {1}", online.size, if (online.size == 1) "song" else "songs"), context)
                     selection.clear()

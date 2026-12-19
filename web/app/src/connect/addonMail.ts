@@ -1,4 +1,4 @@
-import { aesKey, gcmOpen, gcmSeal, publicKeyOf, toHex } from '@/together/crypto';
+import { aesKey, gcmOpen, gcmSeal, publicKeyOf, sha256, toHex } from '@/together/crypto';
 import { signedEvent, type NostrEvent } from '@/together/nostr';
 import { hkdf } from './group';
 
@@ -54,14 +54,20 @@ export interface AddonsBox {
    */
   over?: string;
   /**
-   * With a fresh list: the add-ons (refOf) its device said in an earlier fresh list and has removed since, before
-   * any device merged one. The others drop them too rather than merge them back. Older versions don't say it.
+   * With a fresh list: the add-ons its device said in an earlier fresh list and has removed since, before any
+   * device merged one, as tagOf of their refOf (not the address, which can carry a token). The others drop them
+   * too rather than merge them back. Older versions don't say it.
    */
   gone?: string[];
 }
 
 /** What the same add-on is on every device: "admin:<id>" or "url:<base>". */
 export const refOf = (s: SyncedAddon): string => (s.admin != null ? `admin:${s.admin}` : `url:${s.url}`);
+/**
+ * What AddonsBox.gone and the sync state remember of an add-on instead of its ref: a short hash, enough to tell it
+ * from the others and not to read the address (which can carry a token) back. As AddonSyncRules.tagOf.
+ */
+export const tagOf = async (ref: string): Promise<string> => toHex(await sha256(ref)).slice(0, 16);
 
 export class AddonMail {
   private constructor(

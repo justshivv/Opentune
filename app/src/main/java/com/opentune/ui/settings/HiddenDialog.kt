@@ -33,15 +33,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
 
-/** Songs marked "Not interested" and artists marked "Don't play", each with Unhide. */
+/** Everything the listener kept out: hidden songs and artists, machine-made channels, allowed songs. */
 @Composable
 fun HiddenDialog(onDismiss: () -> Unit) {
     val hidden by LibraryStore.hidden.collectAsState()
+    val shieldHidden by com.opentune.data.library.AiShieldStore.hidden.collectAsState()
+    val allowedSongs by com.opentune.data.library.AiShieldStore.allowedSongs.collectAsState()
     FloatingDialog(
         onDismissRequest = onDismiss,
         title = { Text("Hidden songs and artists") },
         text = {
-            if (hidden.isEmpty) {
+            if (hidden.isEmpty && shieldHidden.isEmpty() && allowedSongs.isEmpty()) {
                 Text(
                     "Nothing hidden. Use \"Not interested\" or \"Don't play\" in a song's menu to keep it out of autoplay, radio, smart shuffle and Home.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -68,6 +70,18 @@ fun HiddenDialog(onDismiss: () -> Unit) {
                             HiddenRow(s.thumbnailUrl.artworkAt(ROW_ART_PX), s.title, s.artist, AppShapes.extraSmall, ImageVector.vectorResource(AppIcons.MusicNote)) { LibraryStore.unhideSong(s.videoId) }
                         }
                     }
+                    if (shieldHidden.isNotEmpty()) {
+                        item { Heading("Machine-made channels") }
+                        items(shieldHidden.sorted(), key = { "c:$it" }) { channel ->
+                            HiddenRow(null, channel, null, CircleShape, ImageVector.vectorResource(AppIcons.Person)) { com.opentune.data.library.AiShieldStore.unhideChannel(channel) }
+                        }
+                    }
+                    if (allowedSongs.isNotEmpty()) {
+                        item { Heading("Allowed songs") }
+                        items(allowedSongs.entries.sortedBy { it.value.lowercase() }, key = { "al:${it.key}" }) { (videoId, label) ->
+                            HiddenRow(null, label.ifBlank { videoId }, null, AppShapes.extraSmall, ImageVector.vectorResource(AppIcons.MusicNote), action = "Remove") { com.opentune.data.library.AiShieldStore.disallowSong(videoId) }
+                        }
+                    }
                 }
             }
         },
@@ -87,6 +101,7 @@ private fun HiddenRow(
     subtitle: String?,
     shape: androidx.compose.ui.graphics.Shape,
     placeholder: androidx.compose.ui.graphics.vector.ImageVector,
+    action: String = "Unhide",
     onUnhide: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -98,6 +113,6 @@ private fun HiddenRow(
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        TextButton(onClick = onUnhide) { Text("Unhide") }
+        TextButton(onClick = onUnhide) { Text(action) }
     }
 }

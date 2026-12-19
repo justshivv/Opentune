@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NostrEvent } from '@/together/nostr';
 import { fromBase64Url } from './group';
-import { AddonMail, apply, canCombine, clean, keptOf, MAX_OWN, merged, refOf, shareable, withKept, type AddonsBox, type KeptAddon, type SyncedAddon } from './addonMail';
+import { AddonMail, apply, canCombine, clean, keptOf, MAX_OWN, merged, refOf, shareable, tagOf, withKept, type AddonsBox, type KeptAddon, type SyncedAddon } from './addonMail';
 import { AddonsSync, baseOf, type AddonArrival, type AddonSyncQuestion, type AddonSyncStore, type AddonsTransportFactory, type SyncedAddonList } from './addonsSync';
 import vectors from './addonsVectors.json';
 
@@ -96,6 +96,8 @@ describe('between devices', () => {
     liveMs = 0;
     private listeners = new Set<(e: NostrEvent) => void>();
     links: Link[] = [];
+    /** A box a relay that missed the later sends hands out again, to everyone listening. */
+    replay(event: NostrEvent) { for (const l of this.listeners) l(event); }
     factory: AddonsTransportFactory = (_filter, onEvent, onConnected, onCatchUp) => {
       let open = false;
       const up = () => {
@@ -152,7 +154,7 @@ describe('between devices', () => {
     }
   }
 
-  const store = (): AddonSyncStore => ({ at: 0, seenEdit: 0, settled: false, alone: false, aloneAt: 0, kept: [], freshSaid: [] });
+  const store = (): AddonSyncStore => ({ at: 0, seenEdit: 0, settled: false, alone: false, aloneAt: 0, kept: [], freshSaid: [], freshSeen: {} });
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const until = async (f: () => boolean) => { for (let i = 0; i < 250 && !f(); i++) await wait(10); expect(f()).toBe(true); };
   const bare = (l: SyncedAddon[] | undefined) => l?.map(({ from: _from, ...s }) => s);
@@ -391,6 +393,88 @@ describe('between devices', () => {
     expect(bare(tv.items)).toEqual([own('x')]);
     expect(b.asked()).toBeNull();
     a.sync.stop(); b.sync.stop();
+  });
+
+  it('a device whose only add-on was removed elsewhere is asked, not dropped silently', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), own('y')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    phone.set([own('x')]);
+    await untilKept(relay, [own('x')]);
+    a.sync.stop();
+    // A PC that has its own y, the only one it has: asked, and nothing is dropped before the person picks.
+    const pc = new List([own('y')]);
+    const b = await device('pc', relay, pc);
+    await until(() => b.asked() != null);
+    expect(b.asked()).toEqual({ theirs: 1, mine: 1, canCombine: true });
+    await wait(300);
+    expect(bare(pc.items)).toEqual([own('y')]);
+    b.sync.stop();
+  });
+
+  it('both together gives what the question counted', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), own('y')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    phone.set([own('x')]);
+    await untilKept(relay, [own('x')]);
+    a.sync.stop();
+    const web = new List([own('y'), own('w')]);
+    const b = await device('web', relay, web);
+    await until(() => b.asked() != null);
+    expect(b.asked()!.mine).toBe(2);
+    await b.sync.answer('both');
+    // The group's list first, then this browser's: nothing the question counted is left out.
+    await until(() => web.items.length === 3);
+    expect(bare(web.items)).toEqual([own('x'), own('y'), own('w')]);
+    b.sync.stop();
+  });
+
+  it('an old fresh list replayed after a reload deletes nothing', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), own('y')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    phone.set([own('x')]);
+    await untilKept(relay, [own('x')]);
+    const old = relay.kept!;
+    // The web joins, takes that list (y goes there too) and the phone is told it was seen.
+    const web = new List([own('x'), own('y')]);
+    const webStore = store();
+    const b = await device('web', relay, web, webStore);
+    await until(() => web.items.length === 1 && webStore.settled);
+    await wait(300);
+    // y is added back on the phone, and the web is reloaded (what it handled is gone from memory).
+    phone.set([own('x'), own('y')]);
+    await until(() => web.items.length === 2);
+    b.sync.stop();
+    const again = await device('web', relay, web, webStore);
+    await wait(500);
+    // A relay that missed the later sends hands out the old fresh list (with y gone) again.
+    relay.replay(old);
+    await wait(1000);
+    expect(bare(web.items)).toEqual([own('x'), own('y')]);
+    expect(bare(phone.items)).toEqual([own('x'), own('y')]);
+    expect(again.asked()).toBeNull();
+    a.sync.stop(); again.sync.stop();
+  });
+
+  it('what the state remembers of a removed add-on isn\'t its address', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), own('y')]);
+    const phoneStore = store();
+    const a = await device('phone', relay, phone, phoneStore);
+    await until(() => relay.kept != null);
+    phone.set([own('x')]);
+    await untilKept(relay, [own('x')]);
+    // A short hash of each add-on's ref, the same as the phone makes (see AddonSyncTest).
+    expect(await tagOf('url:https://y.example/')).toBe('0b2419bba366d62b');
+    await until(() => phoneStore.freshSaid.length === 2);
+    expect(new Set(phoneStore.freshSaid)).toEqual(new Set([await tagOf(refOf(own('x'))), await tagOf(refOf(own('y')))]));
+    expect(phoneStore.freshSaid.some((t) => t.includes('example'))).toBe(false);
+    a.sync.stop();
   });
 
   it('a removal made offline survives a reload before the answer', async () => {
