@@ -632,8 +632,10 @@ private fun DrawScope.drawWaveFront(
  *
  * 8D ([EightD], `circle()` in the DSP) is a flat circle at ear
  * level — side = sin(turn), front = cos(turn), no height ever —
- * so it is a flat radar ellipse seen from above: front at the
- * bottom, back at the top, right first, once per its real period.
+ * so it is a flat radar ellipse seen from above with the
+ * listener's back to us, as in the room picture: front at the
+ * top, back at the bottom, the listener's right on the
+ * screen's right, once per its real period.
  *
  * 3D ([Space3D]) is that same circle tipped about the left-right
  * axis: x = sin(turn), y = cos(turn)·cos(tilt),
@@ -645,7 +647,10 @@ private fun DrawScope.drawWaveFront(
  * when playback started — but the shape, the ±75° swing, the
  * three-turn swing and the period are the DSP's exactly.
  *
- * The shape eases between the two instead of snapping. Off, the
+ * The phase is integrated frame by frame, exactly as the DSP
+ * integrates it, so switching mode or speed never jumps the
+ * point: it keeps travelling from where it is at the new rate.
+ * The shape springs between the two as one piece. Off, the
  * guide still shows the selected mode's shape and the point waits
  * dim at its rest place, so the picture never claims the other
  * mode while the card is off.
@@ -679,11 +684,44 @@ internal fun OrbitPreview(
     )
     val tall by animateFloatAsState(
         if (spaceShown) 1f else 0f,
-        tween(if (reduced) 0 else 500),
+        if (reduced) tween(0) else spring(dampingRatio = 0.92f, stiffness = 90f),
         label = "orbitTall",
     )
+    // Integrated phase, never derived from elapsed time: a period
+    // change (mode or speed) must not teleport the point. The
+    // tilt clock integrates the same way, so the loop keeps its
+    // place in the swing across switches too. Runs at the
+    // display's own rate while the card's clock is live — the
+    // caller freezes that clock off screen, and a frozen clock
+    // freezes this with it.
+    val phase = remember { mutableFloatStateOf(0f) }
+    val tiltPhase = remember { mutableFloatStateOf(0f) }
+    val livePeriod = rememberUpdatedState(period)
+    LaunchedEffect(reduced) {
+        if (reduced) return@LaunchedEffect
+        var lastFrame = -1L
+        var lastCardTime = -1f
+        while (true) {
+            withFrameMillis { frame ->
+                val cardTime = time.value
+                if (lastFrame >= 0L && cardTime != lastCardTime) {
+                    val dt = ((frame - lastFrame) / 1000f).coerceIn(0f, 0.05f)
+                    val p = livePeriod.value
+                    if (p > 0f) {
+                        phase.floatValue =
+                            (phase.floatValue + dt / p * 2f * PI.toFloat()) %
+                                    (2f * PI.toFloat())
+                        tiltPhase.floatValue =
+                            (tiltPhase.floatValue + dt / (p * 3f) * 2f * PI.toFloat()) %
+                                    (2f * PI.toFloat())
+                    }
+                }
+                lastFrame = frame
+                lastCardTime = cardTime
+            }
+        }
+    }
     Canvas(modifier) {
-        val t = time.value
         val centre = Offset(size.width / 2f, size.height / 2f)
         val radius = min(size.width * 0.36f, size.height * 0.44f)
         val rx = radius
@@ -744,24 +782,23 @@ internal fun OrbitPreview(
                 strokeWidth = 1.dp.toPx(),
             )
         }
-        // Where the sound is at picture time [tau], and how far in
-        // front of the listener (for its size). Both modes start in
-        // front and travel to the listener's right first, as the
-        // DSP's sin(turn) does.
-        fun placeAt(tau: Float): Pair<Offset, Float> {
-            val turn = if (period > 0f) (tau / period) * 2f * PI.toFloat() else 0f
+        // Where the sound is at a phase, and how far in front of
+        // the listener (for its size). The listener's back is to
+        // us: front is up-screen, and side +1 — the right ear
+        // alone in the DSP's equal-power pan — is screen right.
+        fun placeAt(turn: Float, tiltAt: Float): Pair<Offset, Float> {
             val side = sin(turn)
             val ahead = cos(turn)
-            // 8D: flat, front at the bottom of the radar.
-            val flat = Offset(centre.x + side * rx, centre.y + ahead * ryFlat)
-            // 3D: the DSP's tilted circle, height drawn as height.
-            val tilt = ORBIT_TILT_MAX *
-                    if (period > 0f) cos((tau / (period * 3f)) * 2f * PI.toFloat()) else 1f
+            // 8D: flat, front at the top of the radar.
+            val flat = Offset(centre.x + side * rx, centre.y - ahead * ryFlat)
+            // 3D: the tilted circle, height drawn as height and
+            // depth leaning the same way as the flat radar.
+            val tilt = ORBIT_TILT_MAX * sin(tiltAt)
             val front = ahead * cos(tilt)
             val up = ahead * sin(tilt)
             val loop = Offset(
                 centre.x + side * rx,
-                centre.y - up * rz + front * ryFlat,
+                centre.y - up * rz - front * ryFlat,
             )
             val at = Offset(
                 flat.x + (loop.x - flat.x) * tall,
@@ -769,12 +806,15 @@ internal fun OrbitPreview(
             )
             return at to (ahead + (front - ahead) * tall)
         }
-        val (at, front) = placeAt(t)
+        val (at, front) = placeAt(phase.floatValue, tiltPhase.floatValue)
         val pointR = (4.2f + 2.4f * (0.5f + 0.5f * front)) * (0.75f + 0.25f * on)
         // The wake: where the point just was, fading behind it.
         if (on > 0.01f && period > 0f) {
             for (k in 1..5) {
-                val wake = placeAt(t - k * 0.13f * period / (2f * PI.toFloat())).first
+                val wake = placeAt(
+                    phase.floatValue - k * 0.13f,
+                    tiltPhase.floatValue - k * 0.13f / 3f,
+                ).first
                 dot(
                     wake,
                     pointR * (1f - k * 0.15f),
