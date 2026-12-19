@@ -47,7 +47,7 @@ internal class PodcastMail(secret: ByteArray) {
             require(part.device.length in 1..64 && part.index >= 0 && tag(part.device, part.index) == d)
             require(part.data.topics.isEmpty())
             // A row or date that doesn't check out is left out, not the whole part with it.
-            part.copy(data = part.data.checked(latest = System.currentTimeMillis() + 24 * 60 * 60_000L))
+            part.copy(data = part.data.checked())
         }.getOrNull()
     }
 

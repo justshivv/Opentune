@@ -9,11 +9,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -31,6 +34,12 @@ internal class PodcastSync(
 ) {
     private val jobs = mutableListOf<Job>()
     private var lastCreated = 0L
+    /**
+     * This device's parts the relays hold (seen replayed), by index. One past the parts there are
+     * now (the list shrank, here or before a restart) is replaced with an empty part: it may hold
+     * a removed show's private feed address.
+     */
+    private val stored = MutableStateFlow<Set<Int>>(emptySet())
 
     fun start(scope: CoroutineScope) {
         // Listen before the pool starts so an immediate replay cannot be missed.
@@ -39,6 +48,8 @@ internal class PodcastSync(
                 val part = mail.open(event) ?: return@collect
                 currentCoroutineContext().ensureActive()
                 if (part.device != myId) merge(part.data)
+                else if (part.data == PodcastBackup()) stored.update { it - part.index }
+                else stored.update { it + part.index }
             }
         }
         jobs += scope.launch {
@@ -64,8 +75,10 @@ internal class PodcastSync(
                 refreshAt = now + day
             }
             val revision = changes.value
-            val parts = PodcastMail.parts(myId, snapshot())
-            sent.keys.removeAll { it >= parts.size }
+            val current = PodcastMail.parts(myId, snapshot())
+            val known = stored.value
+            val stale = (known + sent.keys).filter { it >= current.size }.sorted()
+            val parts = current + stale.map { PodcastPart(myId, it, PodcastBackup()) }
             var failed = false
             // Use the same timestamp for different tags. Only replacements need a later second.
             val created = maxOf(System.currentTimeMillis() / 1000, lastCreated + 1)
@@ -84,7 +97,10 @@ internal class PodcastSync(
             // Throttle continuous playback without waiting for it to stop. Retry a refused
             // part even if the library doesn't change. Refresh stored events daily.
             delay(interval)
-            if (!failed) withTimeoutOrNull(refreshAt - elapsedMs()) { changes.first { it != revision } }
+            if (!failed) withTimeoutOrNull(refreshAt - elapsedMs()) {
+                // A change here, or a part of ours replayed that may now be past the end.
+                kotlinx.coroutines.flow.merge(changes.filter { it != revision }, stored.filter { it != known }).first()
+            }
         }
     }
 }

@@ -57,11 +57,15 @@ data class PodcastBackup internal constructor(
 
     /**
      * This data with what doesn't check out left out: a show or row (see [decode]), and a date
-     * for a show not here or one later than [latest]. Synced data gives the receiving device's
-     * clock plus a day, so a date from a device whose clock ran fast can't win every later merge.
+     * for a show not here. A date more than a day past [now] comes from a clock that ran fast and
+     * would win every later merge, and sync couldn't pass it on: its row or date is left out, and
+     * a show followed then with it (kept without its date, it would lose its removal later too).
      */
-    internal fun checked(latest: Long = Long.MAX_VALUE): PodcastBackup {
-        val kept = shows.filter { runCatching { checkShow(it.browseId) }.isSuccess }
+    internal fun checked(now: Long = System.currentTimeMillis()): PodcastBackup {
+        val latest = now + DAY_MS
+        val kept = shows.filter { show ->
+            runCatching { checkShow(show.browseId) }.isSuccess && followedAt[show.browseId]?.let { it in 0..latest } != false
+        }
         val ids = kept.mapTo(hashSetOf()) { it.browseId }
         return PodcastBackup(
             shows = kept,
@@ -73,6 +77,8 @@ data class PodcastBackup internal constructor(
     }
 
     companion object {
+        private const val DAY_MS = 24 * 60 * 60_000L
+
         private fun digest(id: String) = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(id.toByteArray()))
 
@@ -82,12 +88,19 @@ data class PodcastBackup internal constructor(
         /**
          * One row per episode, the one with progress first, then the newest. Played history and
          * queued-only rows are capped apart: a full history can't push out the episodes a queue
-         * just registered, whose positions then wouldn't be kept.
+         * just registered, whose positions then wouldn't be kept. The row of episode [keep] (just
+         * written) stays even if every other is newer, as rows from a clock running ahead can be.
          */
-        internal fun retainedProgress(rows: Collection<Podcasts.Progress>): List<Podcasts.Progress> {
+        internal fun retainedProgress(rows: Collection<Podcasts.Progress>, keep: String? = null): List<Podcasts.Progress> {
             val (history, queued) = rows.sortedWith(progressOrder)
                 .distinctBy { it.episode.videoId }.partition { it.hasProgress }
-            return history.take(Podcasts.MAX_PROGRESS) + queued.take(PodcastFeeds.MAX_EPISODES)
+            fun List<Podcasts.Progress>.capped(n: Int): List<Podcasts.Progress> {
+                val first = take(n)
+                if (keep == null || first.any { it.episode.videoId == keep }) return first
+                val row = firstOrNull { it.episode.videoId == keep } ?: return first
+                return first.take(n - 1) + row
+            }
+            return history.capped(Podcasts.MAX_PROGRESS) + queued.capped(PodcastFeeds.MAX_EPISODES)
         }
 
         private val progressOrder = compareByDescending<Podcasts.Progress> { it.hasProgress }

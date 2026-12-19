@@ -133,7 +133,8 @@ object Podcasts {
 
     @Synchronized
     internal fun mergeShared(data: PodcastBackup) {
-        val before = snapshot()
+        // Compared in the order a merge leaves them: a relay replaying parts already here changes nothing.
+        val before = snapshot().mergedWith(PodcastBackup())
         val after = before.mergedWith(data)
         if (before == after) return
         applyBackup(after)
@@ -223,7 +224,7 @@ object Podcasts {
     private fun updateProgress(row: Progress) {
         // The same caps as a merge (see PodcastBackup.retainedProgress): history and a queue's episodes apart.
         val rows = _progress.value + (row.episode.videoId to row)
-        _progress.value = PodcastBackup.retainedProgress(rows.values).associateBy { it.episode.videoId }
+        _progress.value = PodcastBackup.retainedProgress(rows.values, keep = row.episode.videoId).associateBy { it.episode.videoId }
         save()
     }
 

@@ -84,8 +84,45 @@ class PodcastSyncTest {
         )
         val opened = mail.open(mail.event(PodcastPart("phone", 0, odd), 102))!!.data
         assertEquals(followed.copy(progress = listOf(played)), opened)
+        // Followed on a clock running fast: kept without its date, a removal from there (as far
+        // ahead, so left out too) could never take it off again.
         val ahead = followed.copy(followedAt = followed.followedAt.mapValues { far })
-        assertEquals(followed.copy(followedAt = emptyMap()), mail.open(mail.event(PodcastPart("phone", 1, ahead), 103))!!.data)
+        assertEquals(PodcastBackup(), mail.open(mail.event(PodcastPart("phone", 1, ahead), 103))!!.data)
+    }
+
+    // Peers' rows up to a day ahead are newer than one saved here now: it isn't pushed out.
+    @Test fun theRowJustSavedStaysWhenEveryOtherIsNewer() {
+        val ahead = (1..Podcasts.MAX_PROGRESS).map { played.copy(episode = episode.copy(videoId = "ahead$it"), updatedAt = 1_000L + it) }
+        val saved = played.copy(updatedAt = 500)
+        val kept = PodcastBackup.retainedProgress(ahead + saved, keep = saved.episode.videoId)
+        assertEquals(Podcasts.MAX_PROGRESS, kept.size)
+        assertTrue(saved in kept)
+        assertFalse(saved in PodcastBackup.retainedProgress(ahead + saved))
+    }
+
+    // A part past the end of the list (it shrank, maybe before a restart) may hold a removed
+    // private feed: it's replaced with an empty one.
+    @Test fun partsPastTheEndAreEmptiedEvenAfterARestart() = runBlocking {
+        val sent = Channel<PodcastPart>(Channel.UNLIMITED)
+        val pool = object : RoomTransport {
+            override val connected = MutableStateFlow(1)
+            override val events = MutableSharedFlow<NostrEvent>(replay = 1)
+            override fun start() {}
+            override fun close() {}
+            override fun publish(event: NostrEvent) = sent.trySend(checkNotNull(mail.open(event))).isSuccess
+        }
+        // Stored before the restart: a second part, with the show since removed.
+        pool.events.emit(mail.event(PodcastPart("phone", 1, followed), 50))
+        val sync = PodcastSync(mail, "phone", pool, MutableStateFlow(0L), { PodcastBackup(progress = listOf(played)) }, {}, interval = 1, pace = 0)
+        sync.start(this)
+        try {
+            withTimeout(5000) {
+                val got = listOf(sent.receive(), sent.receive()).sortedBy { it.index }
+                assertEquals(listOf(PodcastPart("phone", 0, PodcastBackup(progress = listOf(played))), PodcastPart("phone", 1, PodcastBackup())), got)
+            }
+        } finally {
+            sync.stop()
+        }
     }
 
     @Test fun longRowsSplitWithoutSharingInterestsOrQueuedEpisodes() {
