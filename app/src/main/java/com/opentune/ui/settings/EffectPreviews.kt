@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -152,11 +153,21 @@ internal class PreviewMotion {
     }
 }
 
+/**
+ * Whether something covers the page the pictures live on — a
+ * page transition still moving over it, above all. The one
+ * settings page switch provides it, so every picture on every
+ * page (Audio effects, Transition, the room) holds still under
+ * a cover through this single gate instead of drawing unseen.
+ */
+internal val LocalPreviewCovered = compositionLocalOf { false }
+
 /** The page's shared picture clock; one per page that shows previews. */
 @Composable
 internal fun rememberPreviewMotion(reduced: Boolean): PreviewMotion {
     val motion = remember { PreviewMotion() }
-    val running = motion.subscribers > 0 && !reduced
+    val covered = LocalPreviewCovered.current
+    val running = motion.subscribers > 0 && !reduced && !covered
     LaunchedEffect(running) {
         if (!running) return@LaunchedEffect
         var last = -1L
