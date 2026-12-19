@@ -315,6 +315,8 @@ internal fun SpeedPitchPreview(
         if (reduced) tween(0) else spring(dampingRatio = 0.9f, stiffness = 90f),
         label = "previewPitch",
     )
+    val wavePath = remember { Path() }
+    val fillPath = remember { Path() }
     Canvas(modifier) {
         val t = time.value
         val discR = size.height * 0.37f
@@ -361,10 +363,10 @@ internal fun SpeedPitchPreview(
                 Offset(left, midY),
                 Offset(right, midY),
                 strokeWidth = 1.2f,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 7f)),
+                pathEffect = SPEED_DASH,
             )
-            val wave = Path()
-            val fill = Path().apply { moveTo(left, midY) }
+            val wave = wavePath.apply { reset() }
+            val fill = fillPath.apply { reset(); moveTo(left, midY) }
             val steps = 72
             for (i in 0..steps) {
                 val f = i / steps.toFloat()
@@ -600,6 +602,8 @@ internal fun SpatialPreview(
         tween(if (reduced) 0 else 400),
         label = "spatialOn",
     )
+    val nosePath = remember { Path() }
+    val arcPath = remember { Path() }
     Canvas(modifier) {
         val t = time.value
         val head = Offset(size.width / 2f, size.height * 0.66f)
@@ -610,7 +614,8 @@ internal fun SpatialPreview(
         // Head, nose up, ears.
         ring(head, r, ink.copy(alpha = 0.9f), 1.6.dp.toPx())
         val nose =
-            Path().apply {
+            nosePath.apply {
+                reset()
                 moveTo(head.x - 4.dp.toPx(), head.y - r + 1.dp.toPx())
                 lineTo(head.x, head.y - r - 6.dp.toPx())
                 lineTo(head.x + 4.dp.toPx(), head.y - r + 1.dp.toPx())
@@ -639,10 +644,10 @@ internal fun SpatialPreview(
         // ear, and the channels stand outside the ears.
         if (shown > 0.01f) {
             val lift = r * 2.4f
-            listOf(earL to earR to primary, earR to earL to tertiary).forEach { (pair, color) ->
-                val (from, to) = pair
+            fun leak(from: Offset, to: Offset, color: Color) {
                 val path =
-                    Path().apply {
+                    arcPath.apply {
+                        reset()
                         moveTo(from.x, from.y - 4.dp.toPx())
                         cubicTo(from.x, from.y - lift, to.x, to.y - lift, to.x, to.y - 4.dp.toPx())
                     }
@@ -661,6 +666,8 @@ internal fun SpatialPreview(
                         ),
                 )
             }
+            leak(earL, earR, primary)
+            leak(earR, earL, tertiary)
             dot(
                 Offset(earL.x - 10.dp.toPx(), earL.y),
                 5.dp.toPx(),
@@ -705,6 +712,7 @@ private fun DrawScope.drawCurveStage(
 }
 
 private val CURVE_DASH = PathEffect.dashPathEffect(floatArrayOf(6f, 7f))
+private val SPEED_DASH = PathEffect.dashPathEffect(floatArrayOf(5f, 7f))
 
 /** A curve filled against its flat line, gradient fading down. */
 private fun DrawScope.drawFilledCurve(
@@ -769,6 +777,8 @@ internal fun ReverbPreview(
         tween(if (reduced) 0 else 400),
         label = "reverbOn",
     )
+    val bodyPath = remember { Path() }
+    val frontPath = remember { Path() }
     // Level size runs 0.55..2 across the levels; room position
     // runs 0..1, so the wall travel is mapped between the two.
     val roomTarget = ((level.size - 0.55f) / 1.45f).coerceIn(0f, 1f)
@@ -809,11 +819,12 @@ internal fun ReverbPreview(
                 if (x > w + 20f) continue
                 val a = 0.75f * exp(-d / (w * 1.6f))
                 drawWaveFront(
+                    frontPath,
                     x,
                     cy,
                     h,
                     d,
-                    a * (if (d > first) 1f - on else 1f),
+                    alpha = a * (if (d > first) 1f - on else 1f),
                     rightward = true,
                     softness = 0f,
                     color = ink,
@@ -834,7 +845,7 @@ internal fun ReverbPreview(
             if (inLeg < span * 0.08f && !rightward) {
                 flash = max(flash, a * (1f - inLeg / (span * 0.08f)))
             }
-            drawWaveFront(x, cy, h, d, a, rightward, softness = level.damping, color = ink)
+            drawWaveFront(frontPath, x, cy, h, d, a, rightward, softness = level.damping, color = ink)
         }
 
         // The wall, lit for a moment by each wave that
@@ -849,7 +860,8 @@ internal fun ReverbPreview(
         // The small speaker the note leaves from, plain outline.
         val s = 9.dp.toPx()
         val body =
-            Path().apply {
+            bodyPath.apply {
+                reset()
                 moveTo(speakerX - s * 1.1f, cy - s * 0.45f)
                 lineTo(speakerX - s * 0.4f, cy - s * 0.45f)
                 lineTo(speakerX + s * 0.5f, cy - s * 1.1f)
@@ -867,6 +879,7 @@ internal fun ReverbPreview(
  * as it goes and softening with damping.
  */
 private fun DrawScope.drawWaveFront(
+    path: Path,
     x: Float,
     cy: Float,
     height: Float,
@@ -879,11 +892,11 @@ private fun DrawScope.drawWaveFront(
     if (alpha <= 0.005f) return
     val reach = min(height * 0.42f, 14.dp.toPx() + travelled * 0.18f)
     val bulge = reach * 0.42f * if (rightward) 1f else -1f
-    val path =
-        Path().apply {
-            moveTo(x - bulge * 0.2f, cy - reach)
-            quadraticTo(x + bulge, cy, x - bulge * 0.2f, cy + reach)
-        }
+    path.apply {
+        reset()
+        moveTo(x - bulge * 0.2f, cy - reach)
+        quadraticTo(x + bulge, cy, x - bulge * 0.2f, cy + reach)
+    }
     if (softness > 0.15f) {
         drawPath(
             path,
@@ -1469,6 +1482,8 @@ internal fun RoomPreview(
     )
     // What the gestures need from the last frame drawn.
     val lastCamera = remember { arrayOfNulls<RoomCamera>(1) }
+    val wedgePath = remember { Path() }
+    val bandPath = remember { Path() }
 
     // Reset belongs to the points, not the camera: turning the room
     // to look at it is not a change to undo, so only a moved point
@@ -1695,7 +1710,7 @@ internal fun RoomPreview(
                     drawRoomGuides(camera, listenerAt, primary)
                 }
             }
-            drawFacingWedge(camera, listenerAt, line, dim)
+            drawFacingWedge(wedgePath, camera, listenerAt, line, dim)
 
             // Far point first, so the nearer one covers it as the room turns.
             val srcSeen = camera.project(sourceAt.x, sourceHeightAt, sourceAt.y)
@@ -1716,6 +1731,7 @@ internal fun RoomPreview(
                     !interactive,
                 )
                 drawRoomListener(
+                    bandPath,
                     camera,
                     listenerAt,
                     listenerHeightAt,
@@ -1730,6 +1746,7 @@ internal fun RoomPreview(
                 )
             } else {
                 drawRoomListener(
+                    bandPath,
                     camera,
                     listenerAt,
                     listenerHeightAt,
@@ -1892,13 +1909,14 @@ private fun DrawScope.drawRoomGuides(
 
 /** A soft wedge on the floor the way the listener faces: toward the front wall. */
 private fun DrawScope.drawFacingWedge(
+    path: Path,
     camera: RoomCamera,
     at: Offset,
     line: Color,
     dim: Float,
 ) {
     val start = camera.project(at.x, 0f, at.y).point
-    val path = Path()
+    path.reset()
     path.moveTo(start.x, start.y)
     for (step in -4..4) {
         val angle = step * 0.11f
@@ -2072,6 +2090,7 @@ private fun DrawScope.drawPointLabel(
  * through the head, never popping in.
  */
 private fun DrawScope.drawRoomListener(
+    band: Path,
     camera: RoomCamera,
     at: Offset,
     height: Float,
@@ -2159,11 +2178,11 @@ private fun DrawScope.drawRoomListener(
     val right = part(1.02f, 0.25f, 0f, 0f, cup).point
     val top = part(0f, 1.25f, 0f, 0f, cup).point
     val control = top * 2f - (left + right) / 2f
-    val band =
-        Path().apply {
-            moveTo(left.x, left.y)
-            quadraticTo(control.x, control.y, right.x, right.y)
-        }
+    band.apply {
+        reset()
+        moveTo(left.x, left.y)
+        quadraticTo(control.x, control.y, right.x, right.y)
+    }
     val bandWidth = max(1.5.dp.toPx(), radius * 0.16f)
     drawPath(band, line.copy(alpha = 0.20f * dim), style = Stroke(bandWidth + 1.dp.toPx(), cap = StrokeCap.Round))
     drawPath(band, line.copy(alpha = 0.9f * dim), style = Stroke(bandWidth, cap = StrokeCap.Round))
@@ -2200,6 +2219,8 @@ internal fun TransitionPreview(
     val ink = MaterialTheme.colorScheme.onSurface
     val leaving = MaterialTheme.colorScheme.primary
     val arriving = MaterialTheme.colorScheme.tertiary
+    val curveOutPath = remember { Path() }
+    val curveInPath = remember { Path() }
     Canvas(Modifier.fillMaxSize().trackEffectVisible { visible = it }) {
         val w = size.width
         val h = size.height
@@ -2288,11 +2309,12 @@ internal fun TransitionPreview(
         // of the picture, flat again beyond. No sampled steps,
         // so no facets at any width; a soft glow pass under the
         // line keeps the edge anti-aliased and calm.
-        fun fadeCurve(fromTop: Boolean): Path {
+        fun fadeCurve(path: Path, fromTop: Boolean): Path {
             val startY = if (fromTop) curveTop else curveBottom
             val endY = if (fromTop) curveBottom else curveTop
             val run = max(1f, crossEnd - crossStart)
-            return Path().apply {
+            return path.apply {
+                reset()
                 moveTo(leftX, startY)
                 lineTo(crossStart, startY)
                 cubicTo(
@@ -2306,8 +2328,8 @@ internal fun TransitionPreview(
                 lineTo(rightX, endY)
             }
         }
-        val curveOut = fadeCurve(fromTop = true)
-        val curveIn = fadeCurve(fromTop = false)
+        val curveOut = fadeCurve(curveOutPath, fromTop = true)
+        val curveIn = fadeCurve(curveInPath, fromTop = false)
         val glowW = 5.dp.toPx()
         val lineW = 1.8.dp.toPx()
         drawPath(curveOut, leaving.copy(alpha = 0.14f * dim), style = Stroke(glowW, cap = StrokeCap.Round))
