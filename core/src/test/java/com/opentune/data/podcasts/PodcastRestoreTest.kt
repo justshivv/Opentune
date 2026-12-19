@@ -116,4 +116,21 @@ class PodcastRestoreTest {
         assertTrue(Podcasts.isSubscribed(show.browseId))
         assertEquals(75_000L, Podcasts.resumeAt(ep.videoId))
     }
+
+    // Dates written while the clock ran fast are brought back once and saved so: a later start
+    // mustn't date them again, past a change made elsewhere meanwhile.
+    @Test fun datesFromAClockThatRanFastAreSettledOnceAndSaved() = runBlocking {
+        Podcasts.reset()
+        val file = File(context.filesDir, "podcasts.json")
+        val far = System.currentTimeMillis() + 3 * 24 * 60 * 60_000L
+        val ep = PodcastEpisode("episode", "One", "Show")
+        val ahead = PodcastBackup(progress = listOf(Podcasts.Progress(ep, 75_000, 240_000, far)))
+        file.writeText(Json.encodeToString(PodcastBackup.serializer(), ahead))
+        Podcasts.init(context)
+        Podcasts.settled()
+        val settled = Json.decodeFromString(PodcastBackup.serializer(), file.readText()).progress.single().updatedAt
+        assertTrue(settled < far)
+        Podcasts.init(context)
+        assertEquals(settled, Podcasts.progress.value.getValue(ep.videoId).updatedAt)
+    }
 }

@@ -27,7 +27,7 @@ internal class PodcastSync(
     private val myId: String,
     private val transport: RoomTransport,
     private val changes: StateFlow<Long> = Podcasts.changes,
-    private val snapshot: () -> PodcastBackup = Podcasts::snapshot,
+    private val snapshot: () -> PodcastBackup = Podcasts::shared,
     private val merge: (PodcastBackup) -> Unit = Podcasts::mergeShared,
     private val interval: Long = 5_000L,
     private val pace: Long = 250L,
@@ -70,7 +70,8 @@ internal class PodcastSync(
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var last = 0
             transport.connected.collect { open ->
-                if (open > last) joined.update { it + 1 }
+                // From none, a new share starts with nothing sent: no join to count.
+                if (open > last && last > 0) joined.update { it + 1 }
                 last = open
             }
         }
