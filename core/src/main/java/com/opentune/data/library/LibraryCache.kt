@@ -281,7 +281,10 @@ object LibraryCache {
     private fun write(file: File, value: String): Boolean = runCatching {
         val tmp = File(file.path + ".tmp")
         tmp.writeText(value)
-        check(tmp.renameTo(file))
+        if (!tmp.renameTo(file)) {
+            file.delete()
+            check(tmp.renameTo(file))
+        }
     }.isSuccess
     private fun hash(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 }

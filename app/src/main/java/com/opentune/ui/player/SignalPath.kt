@@ -53,6 +53,7 @@ import com.opentune.data.NerdStats
 import com.opentune.data.settings.AppSettings
 import com.opentune.playback.AudioFormatInfo
 import com.opentune.playback.BitPerfectUsb
+import com.opentune.playback.nativeout.UsbDirect
 import com.opentune.ui.components.FloatingCard
 import com.opentune.ui.components.SheetButton
 import com.opentune.ui.components.SheetTone
@@ -92,6 +93,9 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
     val device = rememberOutputDeviceName()
     val route = rememberOutputRoute()
     val bitPerfect by BitPerfectUsb.status.collectAsState()
+    val direct by UsbDirect.status.collectAsState()
+    val directMode = pb.bitPerfectOutput == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT
+    val directStreaming = if (directMode) direct as? UsbDirect.Status.Streaming else null
     val mixerRate = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
     val volume = am?.getStreamVolume(AudioManager.STREAM_MUSIC)
     val maxVolume = am?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -104,8 +108,8 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
     val measured by com.opentune.playback.MeasuredBitrate.kbps.collectAsState()
     val kbps = com.opentune.playback.bestKbps(format, measured, source?.kbps)
     val pcmKbps = if (isLossless && bits != null && rate != null && channels != null) bits.toLong() * rate * channels / 1000 else null
-    val trackRate = pipe.outputSampleRateHz ?: rate
-    val resampled = trackRate != null && mixerRate != null && trackRate != mixerRate
+    val trackRate = directStreaming?.rate ?: pipe.outputSampleRateHz ?: rate
+    val resampled = directStreaming == null && trackRate != null && mixerRate != null && trackRate != mixerRate
 
     val dspStages = buildList {
         if (eq.enabled) add("Equalizer")
@@ -147,10 +151,14 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
         Stage(
             ImageVector.vectorResource(AppIcons.Tune), "Resampler",
             listOf(
-                "I/O Rate" to (if (trackRate != null) "${khz(trackRate)} → ${khz(mixerRate ?: trackRate)}" else "Unknown"),
+                "I/O Rate" to (if (trackRate != null) "${khz(trackRate)} → ${khz(if (directStreaming != null) trackRate else mixerRate ?: trackRate)}" else "Unknown"),
                 "Type" to if (resampled) "Android mixer resampler" else "None",
                 "Cutoff" to "—",
-                "Quality" to if (resampled) "Resampled" else "Passthrough",
+                "Quality" to when {
+                    directStreaming != null -> "Bit-perfect"
+                    resampled -> "Resampled"
+                    else -> "Passthrough"
+                },
             ),
         ),
         Stage(
@@ -186,15 +194,31 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
             if (route == OutputRoute.PHONE) ImageVector.vectorResource(AppIcons.Speaker) else route.icon,
             "Output",
             listOfNotNull(
-                "Device" to device,
-                "AudioTrack" to listOfNotNull(pipe.outputEncoding ?: if (pb.floatOutput) "Float32" else "16-bit PCM", trackRate?.let(::khz)).joinToString(" / "),
-                mixerRate?.let { "System" to com.opentune.i18n.Tr.f("AudioFlinger mixer, {0}", khz(it)) },
-                when (val bp = bitPerfect) {
-                    is BitPerfectUsb.Status.Active -> "Bit-perfect" to com.opentune.i18n.Tr.f("{0}, {1} {2}-bit", bp.device, khz(bp.sampleRate), bp.bits)
-                    is BitPerfectUsb.Status.NoMatch -> "Bit-perfect" to com.opentune.i18n.Tr.f("DAC lacks {0}", khz(bp.sampleRate))
-                    BitPerfectUsb.Status.NoDac -> "Bit-perfect" to "Waiting for a USB DAC"
-                    BitPerfectUsb.Status.Unsupported -> "Bit-perfect" to "Needs Android 14"
-                    BitPerfectUsb.Status.Off -> null
+                "Device" to (directStreaming?.device ?: device),
+                if (directStreaming != null) {
+                    "USB DAC" to "${directStreaming.bits}-bit / ${khz(directStreaming.rate)}"
+                } else {
+                    "AudioTrack" to listOfNotNull(pipe.outputEncoding ?: if (pb.floatOutput) "Float32" else "16-bit PCM", trackRate?.let(::khz)).joinToString(" / ")
+                },
+                if (directStreaming == null) {
+                    mixerRate?.let { "System" to com.opentune.i18n.Tr.f("AudioFlinger mixer, {0}", khz(it)) }
+                } else null,
+                when {
+                    directMode -> when (val d = direct) {
+                        is UsbDirect.Status.Streaming -> "Bit-perfect" to com.opentune.i18n.Tr.f("{0}, {1} {2}-bit", d.device, khz(d.rate), d.bits)
+                        is UsbDirect.Status.Failed -> "Bit-perfect" to d.why
+                        is UsbDirect.Status.NeedsPermission -> "Bit-perfect" to com.opentune.i18n.Tr.f("Needs USB access: {0}", d.device)
+                        UsbDirect.Status.NoDac -> "Bit-perfect" to "Waiting for a USB DAC"
+                        is UsbDirect.Status.Ready -> "Bit-perfect" to d.device
+                        UsbDirect.Status.Off -> "Bit-perfect" to "USB driver not started"
+                    }
+                    else -> when (val bp = bitPerfect) {
+                        is BitPerfectUsb.Status.Active -> "Bit-perfect" to com.opentune.i18n.Tr.f("{0}, {1} {2}-bit", bp.device, khz(bp.sampleRate), bp.bits)
+                        is BitPerfectUsb.Status.NoMatch -> "Bit-perfect" to com.opentune.i18n.Tr.f("DAC lacks {0}", khz(bp.sampleRate))
+                        BitPerfectUsb.Status.NoDac -> "Bit-perfect" to "Waiting for a USB DAC"
+                        BitPerfectUsb.Status.Unsupported -> "Bit-perfect" to "Needs Android 14"
+                        BitPerfectUsb.Status.Off -> null
+                    }
                 },
                 if (volume != null && maxVolume != null) "Volume" to com.opentune.i18n.Tr.f("{0} of {1}", volume, maxVolume) else null,
             ),

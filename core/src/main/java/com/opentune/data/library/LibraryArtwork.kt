@@ -87,7 +87,10 @@ object LibraryArtwork {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(tmp.path, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
-            if (!tmp.renameTo(target)) return
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                if (!tmp.renameTo(target)) return
+            }
             val files = dir?.listFiles()?.filter { !it.name.endsWith(".tmp") }.orEmpty().sortedBy { it.lastModified() }
             var bytes = files.sumOf { it.length() }
             for (file in files) {

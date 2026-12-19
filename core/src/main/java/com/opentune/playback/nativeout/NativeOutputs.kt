@@ -26,41 +26,88 @@ import java.util.concurrent.CopyOnWriteArraySet
 @OptIn(UnstableApi::class)
 class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutputProvider(delegate) {
     override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
+        // Until a native bit-perfect output is actually opened below, the new sink is
+        // Android's usual output. Do this before returning from any path so a mode switch
+        // never changes the DSP chain of the previous sink while it is still playing.
+        onBitPerfectDsp?.invoke(false)
         val mode = mode
         if (mode != BitPerfectOutput.USB_DIRECT && mode != BitPerfectOutput.BUILT_IN && mode != BitPerfectOutput.HEADPHONE_JACK) return super.getAudioOutput(config)
         // Any number of channels: a multichannel file (or decoded Dolby) goes out whole where the DAC takes that many.
         if (config.isOffload || config.isTunneling || config.encoding !in CARRIERS) return super.getAudioOutput(config)
         // The direct driver says itself why it can't open (UsbDirect.open); the others are reported here.
-        if (!NativeAudio.loaded && mode != BitPerfectOutput.USB_DIRECT) return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+        if (!NativeAudio.loaded && mode != BitPerfectOutput.USB_DIRECT) {
+            return super.getAudioOutput(config).also {
+                BitPerfectUsb.reportNative(null)
+                onBitPerfectDsp?.invoke(false)
+            }
+        }
         val channels = Integer.bitCount(config.channelMask)
-        val bits = BitPerfectUsb.bitsOf(BitPerfectUsb.sourceEncoding).coerceIn(16, 32)
+        // The sink's carrier is what the direct driver receives: a float carrier holds
+        // 24 bits exactly, so ask for 24-bit rather than cutting a 16-bit master to 16
+        // after gain/EQ. The other outputs keep their own format choice.
+        val bits = if (mode == BitPerfectOutput.USB_DIRECT) {
+            BitPerfectUsb.directBits(config.encoding)
+        } else {
+            BitPerfectUsb.bitsOf(BitPerfectUsb.sourceEncoding).coerceIn(16, 32)
+        }
         // The phone's own DAC or jack, opened exclusively through AAudio, only from Android 10:
         // a crash in there can't be caught and takes the whole app down. Android's own output instead.
-        if (mode != BitPerfectOutput.USB_DIRECT && !AAudioGuard.usable) return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+        if (mode != BitPerfectOutput.USB_DIRECT && !AAudioGuard.usable) {
+            return super.getAudioOutput(config).also {
+                BitPerfectUsb.reportNative(null)
+                onBitPerfectDsp?.invoke(false)
+            }
+        }
         if (mode == BitPerfectOutput.HEADPHONE_JACK) {
             // No headphones in the jack: Android's own output, wherever it plays.
-            val jack = BitPerfectUsb.wiredJack() ?: return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(BitPerfectUsb.Status.NoDac) }
+            val jack = BitPerfectUsb.wiredJack() ?: return super.getAudioOutput(config).also {
+                BitPerfectUsb.reportNative(BitPerfectUsb.Status.NoDac)
+                onBitPerfectDsp?.invoke(false)
+            }
             // The jack is stereo: more channels than that go to Android's output, which folds them down (or spatializes them).
-            if (channels > 2) return super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+            if (channels > 2) return super.getAudioOutput(config).also {
+                BitPerfectUsb.reportNative(null)
+                onBitPerfectDsp?.invoke(false)
+            }
             // Android's own bit-perfect mixer for the jack first, where the phone offers it (the
             // provider below sets it up); otherwise the jack itself, opened exclusively.
             if (BitPerfectUsb.jackMixerOffers(config.sampleRate, channels)) return super.getAudioOutput(config)
             val opened = runCatching { AAudioExclusiveOutput.open(config, channels, bits, deviceId = jack.id, name = "Headphone jack") }
                 .onFailure { Log.w("NativeOutput", "Couldn't open the headphone jack exclusively", it) }.getOrNull()
-            return opened ?: super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+            if (opened != null) {
+                onBitPerfectDsp?.invoke(true)
+                return opened
+            }
+            return super.getAudioOutput(config).also {
+                BitPerfectUsb.reportNative(null)
+                onBitPerfectDsp?.invoke(false)
+            }
         }
         val out = runCatching {
             when (mode) {
-                BitPerfectOutput.USB_DIRECT -> UsbDirect.open(config.sampleRate, channels, bits)?.let { UsbDirectOutput(it, config, channels) }
+                BitPerfectOutput.USB_DIRECT -> UsbDirect.open(config.sampleRate, channels, bits, BitPerfectUsb.sourceBits)?.let { UsbDirectOutput(it, config, channels) }
                 else -> AAudioExclusiveOutput.open(config, channels, bits)
             }
         }.onFailure { Log.w("NativeOutput", "Couldn't open the bit-perfect output", it) }.getOrNull()
-        return out ?: super.getAudioOutput(config).also { BitPerfectUsb.reportNative(null) }
+        if (out != null) {
+            onBitPerfectDsp?.invoke(true)
+            return out
+        }
+        return super.getAudioOutput(config).also {
+            BitPerfectUsb.reportNative(null)
+            onBitPerfectDsp?.invoke(false)
+        }
     }
 
     companion object {
         /** The bit-perfect path chosen in Settings. */
         @Volatile var mode: BitPerfectOutput = BitPerfectOutput.OFF
+        /**
+         * Called on the playback thread as a bit-perfect output opens (true) or falls back
+         * to Android (false), before any samples reach the new sink, so the service can set
+         * its DSP chain synchronously instead of waiting for a status flow update.
+         */
+        @Volatile var onBitPerfectDsp: ((Boolean) -> Unit)? = null
         private val CARRIERS = setOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT)
 
         internal fun encodingFor(bytes: Int) = when (bytes) {
@@ -189,8 +236,27 @@ internal class UsbDirectOutput(
             session.fd, s.endpoint, s.feedbackEndpoint, s.maxPacket, s.feedbackPacket,
             session.highSpeed, UsbAudioDescriptors.packetsPerMs(s, session.highSpeed), s.frameBytes, session.rate, RING_MS,
         )
-        check(handle != 0L) { "The DAC wouldn't stream" }
+        if (handle == 0L) {
+            // Let go of the DAC and leave the reason for the Audio Pipeline instead of
+            // silently falling back while UsbDirect still says Streaming.
+            val why = com.opentune.i18n.Tr.t("The DAC wouldn't stream")
+            UsbDirect.streamFailed(session, why)
+            error(why)
+        }
         BitPerfectUsb.reportNative(BitPerfectUsb.Status.Active(session.deviceName, session.rate, s.bits, "${s.bits}-bit, direct driver"))
+    }
+
+    override fun canReuseAudioOutput(
+        currentConfig: AudioOutputProvider.OutputConfig,
+        newFormat: AudioOutputProvider.FormatConfig,
+        newConfig: AudioOutputProvider.OutputConfig,
+    ): Boolean {
+        if (newConfig != currentConfig) return false
+        // A float carrier on a 16-bit-only DAC may have opened a 16-bit session for a
+        // 16-bit source. Do not reuse it for a 24-bit master, which would keep sending
+        // 24-bit audio as 16 bits and reporting it as bit-perfect.
+        val carrierBits = BitPerfectUsb.directBits(newConfig.encoding)
+        return UsbDirect.canReuseDirectSession(carrierBits, session.setting.bits, BitPerfectUsb.sourceBits)
     }
 
     override fun framesPlayed(): Long = NativeAudio.usbState(handle)[0]

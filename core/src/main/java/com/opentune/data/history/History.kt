@@ -337,9 +337,12 @@ object History {
      * it holds more than once is taken once, keeping the row that knows the
      * most of the listen.
      */
-    fun importJson(element: JsonElement) {
-        val read = json.decodeFromJsonElement(serializer, element)
-        _records.value = oneRowForEachPlay(read).sortedByDescending { it.playedAt }.take(MAX_RECORDS)
+    fun importJson(element: JsonElement) = readImport(element)()
+
+    /** Reads [element] now (throwing if it isn't valid) and returns what applies it, for an import checked whole first. */
+    internal fun readImport(element: JsonElement): () -> Unit {
+        val read = oneRowForEachPlay(json.decodeFromJsonElement(serializer, element)).sortedByDescending { it.playedAt }.take(MAX_RECORDS)
+        return { _records.value = read }
     }
 
     private fun oneRowForEachPlay(list: List<PlayRecord>): List<PlayRecord> {

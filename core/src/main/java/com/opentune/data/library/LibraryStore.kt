@@ -738,9 +738,15 @@ object LibraryStore {
 
     fun exportJson(): JsonElement = json.encodeToJsonElement(LibraryDocument.serializer(), doc.value)
 
-    fun importJson(element: JsonElement) {
-        synchronized(credited) { credited.clear() }
-        publish(json.decodeFromJsonElement(LibraryDocument.serializer(), element).withoutSingleNameLines())
+    fun importJson(element: JsonElement) = readImport(element)()
+
+    /** Reads [element] now (throwing if it isn't valid) and returns what applies it, for an import checked whole first. */
+    internal fun readImport(element: JsonElement): () -> Unit {
+        val read = json.decodeFromJsonElement(LibraryDocument.serializer(), element).withoutSingleNameLines()
+        return {
+            synchronized(credited) { credited.clear() }
+            publish(read)
+        }
     }
 
     /** Lines saved before only lines naming several artists were kept: a single name widens nothing. */

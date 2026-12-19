@@ -57,6 +57,15 @@ class PrecisionAudioSink(
     private var levelsBaseUs = 0L
     private var awaitingAnchor = true
     private var skippedUs = 0L
+    private data class SinkFormatKey(
+        val sampleRate: Int,
+        val channelCount: Int,
+        val encoding: Int,
+        val mime: String?,
+        val codecs: String?,
+    )
+    /** The format last handed to the sink; cleared whenever the output is released. */
+    private var configuredSink: SinkFormatKey? = null
 
     /** Whether this format comes through here: linear PCM in an encoding [decode] reads. */
     private fun readable(format: Format) =
@@ -75,6 +84,22 @@ class PrecisionAudioSink(
 
     override fun supportsFormat(format: Format): Boolean = getFormatSupport(format) != AudioSink.SINK_FORMAT_UNSUPPORTED
 
+    /**
+     * The DSP runs before Media3 builds the new AudioOutput, so on a new format tell the
+     * main sink's owner which chain it will need before the first buffer is processed.
+     * When the format matches the output already open Media3 reuses it, so the last state
+     * getAudioOutput set is kept instead.
+     */
+    private fun configureMainDsp(key: SinkFormatKey) {
+        if (!meterLevels) return
+        if (key != configuredSink) {
+            com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp?.invoke(
+                com.opentune.playback.nativeout.NativeOutputProvider.mode != com.opentune.data.settings.BitPerfectOutput.OFF,
+            )
+        }
+        configuredSink = key
+    }
+
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         val format = audioSinkConfig.format
         // Configured again at each new stream, for its period: whose audio comes next. Audio this
@@ -86,12 +111,19 @@ class PrecisionAudioSink(
         forwarded = null
         precise = readable(format)
         if (!precise) {
+            configureMainDsp(SinkFormatKey(format.sampleRate, format.channelCount, format.pcmEncoding, format.sampleMimeType, format.codecs))
             super.configure(audioSinkConfig)
             return
         }
         inputEncoding = format.pcmEncoding
-        // Read as the output opens, so an exclusive USB DAC is set to a format that holds it whole.
-        com.opentune.playback.BitPerfectUsb.sourceEncoding = inputEncoding
+        if (meterLevels) {
+            // Read as the output opens, so an exclusive USB DAC is set to a format that holds it whole.
+            com.opentune.playback.BitPerfectUsb.sourceEncoding = inputEncoding
+            if (inputEncoding != C.ENCODING_PCM_FLOAT) {
+                val bits = com.opentune.playback.BitPerfectUsb.bitsOf(inputEncoding)
+                if (bits > 0) com.opentune.playback.BitPerfectUsb.sourceBits = bits.coerceIn(16, 32)
+            }
+        }
         channels = format.channelCount
         sampleRate = format.sampleRate
         val floatFormat = format.buildUpon().setPcmEncoding(C.ENCODING_PCM_FLOAT).build()
@@ -100,6 +132,7 @@ class PrecisionAudioSink(
         } else {
             C.ENCODING_PCM_16BIT
         }
+        configureMainDsp(SinkFormatKey(sampleRate, channels, outputEncoding, null, null))
         dither = Dither16(channels)
         dsp.configure(AudioProcessor.AudioFormat(sampleRate, channels, C.ENCODING_PCM_FLOAT))
         dsp.flush()
@@ -293,8 +326,11 @@ class PrecisionAudioSink(
         forwarded = null
         awaitingAnchor = true
         skippedUs = 0L
-        if (meterLevels) com.opentune.playback.AudioLevels.flush()
-        if (meterLevels) com.opentune.playback.StreamLoudness.flushed()
+        if (meterLevels) {
+            configuredSink = null
+            com.opentune.playback.AudioLevels.flush()
+            com.opentune.playback.StreamLoudness.flushed()
+        }
         if (precise) dsp.flush()
         super.flush()
     }
@@ -305,8 +341,11 @@ class PrecisionAudioSink(
         precise = false
         awaitingAnchor = true
         skippedUs = 0L
-        if (meterLevels) com.opentune.playback.AudioLevels.flush()
-        if (meterLevels) com.opentune.playback.StreamLoudness.flushed()
+        if (meterLevels) {
+            configuredSink = null
+            com.opentune.playback.AudioLevels.flush()
+            com.opentune.playback.StreamLoudness.flushed()
+        }
         dsp.reset()
         super.reset()
     }
