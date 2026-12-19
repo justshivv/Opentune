@@ -1560,7 +1560,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "Pomija bas, którego mały głośnik nie odtworzy, żeby nie trzeszczał",
   "Left": "W lewo",
   "Left at {0}": "Zatrzymano na {0}",
-  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "Jeśli je pominiesz, z pliku zostaną pominięte także odcinki podcastów z historii, polubień i playlist.",
+  "Left out, episodes from podcast feeds in your history, likes and playlists are left out of the file as well.": "Jeśli je pominiesz, z pliku zostaną pominięte także odcinki z kanałów podcastów w historii, polubieniach i playlistach.",
   "Length": "Długość",
   "Less": "Mniej",
   "Let go to send it": "Puść, aby wysłać",

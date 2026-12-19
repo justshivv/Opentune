@@ -1572,7 +1572,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "Lässt Bass weg, den ein kleiner Lautsprecher nicht wiedergeben kann, damit nichts scheppert",
   "Left": "Links",
   "Left at {0}": "Stehen geblieben bei {0}",
-  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "Lässt du sie weg, fehlen in der Datei auch die Podcast-Folgen in deinem Verlauf, deinen Likes und Playlists.",
+  "Left out, episodes from podcast feeds in your history, likes and playlists are left out of the file as well.": "Lässt du sie weg, fehlen in der Datei auch die Folgen aus Podcast-Feeds in deinem Verlauf, deinen Likes und Playlists.",
   "Length": "Länge",
   "Less": "Weniger",
   "Let go to send it": "Loslassen zum Senden",

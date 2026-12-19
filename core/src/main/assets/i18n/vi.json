@@ -1533,7 +1533,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "Bỏ bớt âm trầm mà loa nhỏ không phát được để tránh rè",
   "Left": "Trái",
   "Left at {0}": "Đã rời lúc {0}",
-  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "Nếu bỏ qua, các tập podcast trong lịch sử, lượt thích và danh sách phát của bạn cũng không có trong tệp.",
+  "Left out, episodes from podcast feeds in your history, likes and playlists are left out of the file as well.": "Nếu bỏ qua, các tập từ nguồn cấp podcast trong lịch sử, lượt thích và danh sách phát của bạn cũng không có trong tệp.",
   "Length": "Độ dài",
   "Less": "Ít hơn",
   "Let go to send it": "Thả ra để gửi",

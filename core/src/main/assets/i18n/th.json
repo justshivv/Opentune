@@ -1533,7 +1533,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "ตัดเสียงเบสที่ลำโพงเล็กเล่นไม่ได้ออก เพื่อไม่ให้เสียงแตกพร่า",
   "Left": "ซ้าย",
   "Left at {0}": "ออกไปเมื่อ {0}",
-  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "หากไม่รวม ตอนพอดแคสต์ในประวัติ การถูกใจ และเพลย์ลิสต์ของคุณก็จะไม่อยู่ในไฟล์ด้วย",
+  "Left out, episodes from podcast feeds in your history, likes and playlists are left out of the file as well.": "หากไม่รวม ตอนจากฟีดพอดแคสต์ในประวัติ การถูกใจ และเพลย์ลิสต์ของคุณก็จะไม่อยู่ในไฟล์ด้วย",
   "Length": "ความยาว",
   "Less": "น้อยลง",
   "Let go to send it": "ปล่อยเพื่อส่ง",

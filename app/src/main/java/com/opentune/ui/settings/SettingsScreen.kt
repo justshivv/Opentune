@@ -1040,7 +1040,7 @@ private fun settingsSections(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Your podcast subscriptions and progress go in the file too. A private or paid feed's link can hold its access key, and anyone with the file could use it.")
-                    Text("Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.")
+                    Text("Left out, episodes from podcast feeds in your history, likes and playlists are left out of the file as well.")
                 }
             },
             confirmButton = { SheetButton("Include podcasts", onClick = { export(withPodcasts = true) }) },
@@ -2357,7 +2357,12 @@ private fun settingsSections(
                     NavRow("Wrapped", onOpenWrapped, summary = "Your listening as an animated story", icon = ImageVector.vectorResource(AppIcons.AutoAwesome))
                 },
                 Entry("Export data", "backup json podcasts rss") {
-                    NavRow("Export data", { if (DataBackup.hasPodcasts()) askPodcastExport = true else export(withPodcasts = false) }, summary = "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file", icon = ImageVector.vectorResource(AppIcons.Upload))
+                    NavRow("Export data", {
+                        // Looking through the history and library for feeds is too much for the main thread.
+                        scope.launch {
+                            if (withContext(Dispatchers.Default) { DataBackup.hasPodcasts() }) askPodcastExport = true else export(withPodcasts = false)
+                        }
+                    }, summary = "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file", icon = ImageVector.vectorResource(AppIcons.Upload))
                 },
                 Entry("Import data", "restore json podcasts rss") {
                     NavRow("Import data", { importer.launchSafely(context, arrayOf("application/json")) }, summary = "Replaces the settings, history, likes and playlists on this device, and adds any podcasts in the file", icon = ImageVector.vectorResource(AppIcons.Download))

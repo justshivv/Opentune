@@ -1572,7 +1572,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "بیسی را که بلندگوی کوچک نمی‌تواند پخش کند حذف می‌کند تا لرزش نداشته باشد",
   "Left": "چپ",
   "Left at {0}": "توقف در {0}",
-  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "اگر کنار گذاشته شوند، قسمت‌های پادکست در سابقه، پسندها و فهرست‌های پخش شما هم در فایل نخواهند بود.",
+  "Left out, episodes from podcast feeds in your history, likes and playlists are left out of the file as well.": "اگر کنار گذاشته شوند، قسمت‌های فیدهای پادکست در سابقه، پسندها و فهرست‌های پخش شما هم در فایل نخواهند بود.",
   "Length": "طول",
   "Less": "کمتر",
   "Let go to send it": "برای ارسال رها کنید",

@@ -1533,7 +1533,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "Küçük bir hoparlörün çalamadığı basları dışarıda bırakır, böylece tırmalamaz",
   "Left": "Sol",
   "Left at {0}": "{0} konumunda ayrıldı",
-  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "Dışarıda bırakılırsa geçmişinizdeki, beğenilerinizdeki ve çalma listelerinizdeki podcast bölümleri de dosyaya girmez.",
+  "Left out, episodes from podcast feeds in your history, likes and playlists are left out of the file as well.": "Dışarıda bırakılırsa geçmişinizdeki, beğenilerinizdeki ve çalma listelerinizdeki podcast akışı bölümleri de dosyaya girmez.",
   "Length": "Süre",
   "Less": "Daha az",
   "Let go to send it": "Göndermek için bırakın",

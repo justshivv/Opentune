@@ -1560,7 +1560,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "略過小喇叭無法播放的低音，避免產生雜音",
   "Left": "左",
   "Left at {0}": "停在 {0}",
-  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "如果不包含，你的記錄、喜歡和播放清單中的 Podcast 單集也不會寫入檔案。",
+  "Left out, episodes from podcast feeds in your history, likes and playlists are left out of the file as well.": "如果不包含，你的記錄、喜歡和播放清單中來自 Podcast 訂閱來源的單集也不會寫入檔案。",
   "Length": "長度",
   "Less": "收合",
   "Let go to send it": "放開即可傳送",

@@ -1572,7 +1572,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "小さなスピーカーで鳴らせない低音を省き、ビビリを防ぎます",
   "Left": "左",
   "Left at {0}": "{0} で中断",
-  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "含めない場合、履歴・高評価・プレイリストにあるポッドキャストのエピソードもファイルから除かれます。",
+  "Left out, episodes from podcast feeds in your history, likes and playlists are left out of the file as well.": "含めない場合、履歴・高評価・プレイリストにあるポッドキャストフィードのエピソードもファイルから除かれます。",
   "Length": "曲の長さ",
   "Less": "閉じる",
   "Let go to send it": "指を離すと送信",

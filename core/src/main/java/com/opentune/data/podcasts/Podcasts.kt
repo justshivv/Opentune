@@ -92,8 +92,9 @@ object Podcasts {
     }
 
     /**
-     * Each [init] and [reset] starts a new generation: a save queued under an earlier one writes
-     * nothing, even to a file at the same path.
+     * Each [init] and [reset] starts a new generation. A save queued under an earlier one writes
+     * what's there now to the file there is now, or nothing after a [reset]: never the state it
+     * was queued with to a file it no longer belongs to.
      */
     @Volatile private var generation = 0
 
