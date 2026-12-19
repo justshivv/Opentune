@@ -24,10 +24,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -92,39 +95,102 @@ import kotlin.math.sqrt
  * the clarity curve, the stereo field widening, the room the music
  * stands in — never a decoration that promises more than the DSP gives.
  *
- * Smooth without costing the phone: one clock per card, stepped at
- * about 30 frames a second, read only inside the draw phase so a frame
- * repaints the picture and recomposes nothing. The clock runs only
- * while its card is on screen and its effect is on, and stops dead
- * under Reduce animation, leaving a still, honest picture. Every
- * picture is a bounded handful of lines and dots; nothing allocates
- * per frame beyond the paths it strokes.
+ * Smooth without costing the phone: every picture shares the one
+ * PreviewMotion clock below, read only inside the draw phase so a
+ * step repaints pictures and recomposes nothing.
+ *
+ * The one motion system every effect picture shares. A single
+ * clock loop serves the whole page instead of one loop per card
+ * waking on every display frame: it steps at about 30 frames a
+ * second, and slows itself to 20, then 15, while the display is
+ * missing frames, so a weak phone spends its frame budget on
+ * scrolling and sound rather than on pictures. It runs only
+ * while at least one picture is active — on screen, its effect
+ * on — and stops dead under Reduce animation.
+ *
+ * Each picture keeps its own place in time: while it is off
+ * screen or its effect is off, its time stands still and the
+ * shared clock passing does not repaint it; when it returns, it
+ * resumes from where it stopped instead of snapping to the
+ * shared clock's present. Times are read only inside the draw
+ * phase, so a step repaints pictures and recomposes nothing.
  */
+internal class PreviewMotion {
+    internal val time = mutableFloatStateOf(0f)
+    internal var subscribers by mutableIntStateOf(0)
+        private set
 
-/** Seconds for a card's picture, advancing only while [active]. */
+    internal fun retain() {
+        subscribers++
+    }
+
+    internal fun release() {
+        subscribers = (subscribers - 1).coerceAtLeast(0)
+    }
+}
+
+/** The page's shared picture clock; one per page that shows previews. */
 @Composable
-internal fun rememberEffectClock(active: Boolean): State<Float> {
-    val time = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(active) {
-        if (!active) return@LaunchedEffect
-        // Resume from where the picture stopped, so scrolling a card
-        // back into view never snaps its motion to the start.
-        val base = time.floatValue
+internal fun rememberPreviewMotion(reduced: Boolean): PreviewMotion {
+    val motion = remember { PreviewMotion() }
+    val running = motion.subscribers > 0 && !reduced
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
         var last = -1L
         var shown = -1L
+        var frameMs = 16f
         while (true) {
             withFrameMillis { frame ->
-                if (last < 0L) last = frame
-                // About 30 steps a second is plenty for a picture this
-                // size, and half the work of the display's own rate.
-                if (frame - shown >= 33L) {
+                if (last < 0L) {
+                    last = frame
                     shown = frame
-                    time.floatValue = base + (frame - last) / 1000f
+                }
+                // How long frames are really taking, smoothed: a
+                // display missing its rate steps the pictures
+                // down instead of competing with the scroll.
+                val delta = (frame - last).coerceIn(1L, 250L).toFloat()
+                frameMs += (delta - frameMs) * 0.05f
+                last = frame
+                val step = when {
+                    frameMs > 40f -> 66L
+                    frameMs > 24f -> 50L
+                    else -> 33L
+                }
+                if (frame - shown >= step) {
+                    motion.time.floatValue += (frame - shown) / 1000f
+                    shown = frame
                 }
             }
         }
     }
-    return time
+    return motion
+}
+
+/**
+ * One picture's place in the shared time: advancing only while
+ * [active], standing still — and unrepainted — while it is not.
+ */
+@Composable
+internal fun PreviewMotion.rememberTime(active: Boolean): State<Float> {
+    val frozen = remember { mutableFloatStateOf(0f) }
+    val offset = remember { mutableFloatStateOf(0f) }
+    DisposableEffect(active) {
+        if (active) {
+            offset.floatValue = time.floatValue - frozen.floatValue
+            retain()
+        }
+        onDispose {
+            if (active) {
+                frozen.floatValue = time.floatValue - offset.floatValue
+                release()
+            }
+        }
+    }
+    return remember(active) {
+        derivedStateOf {
+            if (active) time.floatValue - offset.floatValue else frozen.floatValue
+        }
+    }
 }
 
 /** Whether this card is inside the window, for holding its clock still off screen. */

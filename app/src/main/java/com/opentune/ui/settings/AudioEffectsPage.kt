@@ -88,6 +88,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
     val sound by AppSettings.sound.collectAsState()
     val ui by AppSettings.ui.collectAsState()
     val reduced = ui.reduceAnimation
+    val motion = rememberPreviewMotion(reduced)
     // The turntable link is a way of moving the sliders, not part
     // of the sound: it lives here so a preset tap can set it the
     // way the sheet did, and the speed card reads the same state.
@@ -152,7 +153,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
         // The 3D room: a gallery card — picture, switch, and the way
         // into its own page, where the placing and shaping live.
         var roomVisible by remember { mutableStateOf(true) }
-        val roomTime = rememberEffectClock(roomVisible && !reduced)
+        val roomTime = motion.rememberTime(roomVisible)
         EffectCard(
             title = "3D room",
             summary = if (pb.room.enabled) "${pb.room.preset.label} room, placed by hand — made for headphones"
@@ -208,7 +209,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
         // picture is the remix waveform with the other effects
         // taken out, so it shows this card's truth alone.
         var speedVisible by remember { mutableStateOf(true) }
-        val speedTime = rememberEffectClock(
+        val speedTime = motion.rememberTime(
             (sound.speed != 1f || sound.pitch != 1f) && speedVisible && !reduced,
         )
         EffectCard(
@@ -269,7 +270,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
         // tail engine. The switch remembers the last level chosen;
         // the amount is how much of that level is heard.
         var reverbVisible by remember { mutableStateOf(true) }
-        val reverbTime = rememberEffectClock(
+        val reverbTime = motion.rememberTime(
             sound.reverb != ReverbLevel.OFF && reverbVisible && !reduced,
         )
         var lastReverb by rememberSaveable {
@@ -431,7 +432,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
         // Bass boost: the low shelf itself, lifted as far as the
         // slider says. The switch remembers the last amount.
         var bassVisible by remember { mutableStateOf(true) }
-        val bassTime = rememberEffectClock(sound.bassBoost > 0 && bassVisible && !reduced)
+        val bassTime = motion.rememberTime(sound.bassBoost > 0 && bassVisible)
         var lastBass by rememberSaveable {
             mutableStateOf(if (sound.bassBoost > 0) sound.bassBoost else 800)
         }
@@ -463,7 +464,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
 
         // Clarity: its own curve over the flat line it replaces.
         var clarityVisible by remember { mutableStateOf(true) }
-        val clarityTime = rememberEffectClock(pb.clarity && clarityVisible && !reduced)
+        val clarityTime = motion.rememberTime(pb.clarity && clarityVisible)
         EffectCard(
             title = "Clarity",
             summary = "Firmer bass and clearer sound at the same loudness",
@@ -481,7 +482,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
         // audio under the same roof, in the footer — it is its own
         // switch, so it stands whether widening is on or not.
         var spatialVisible by remember { mutableStateOf(true) }
-        val spatialTime = rememberEffectClock(pb.spatialAudio && spatialVisible && !reduced)
+        val spatialTime = motion.rememberTime(pb.spatialAudio && spatialVisible)
         EffectCard(
             title = "Spatial audio",
             summary = "Widens stereo tracks for a more open sound",
@@ -694,7 +695,8 @@ internal fun RoomStage(session: RoomPageSession, collapse: Float) {
     val ui by AppSettings.ui.collectAsState()
     val reduced = ui.reduceAnimation
     val room = pb.room
-    val roomTime = rememberEffectClock(room.enabled && session.stageVisible && !reduced)
+    val motion = rememberPreviewMotion(reduced)
+    val roomTime = motion.rememberTime(room.enabled && session.stageVisible)
     fun move(source: Boolean, x: Float, y: Float) =
         AppSettings.updatePlayback {
             it.copy(
