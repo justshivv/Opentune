@@ -375,6 +375,7 @@ fun SettingsScreen(
                                                     { openKey = child.key },
                                                     summary = sectionPageSummary(child),
                                                     icon = ImageVector.vectorResource(child.iconRes),
+                                                    beta = child.beta,
                                                     titleMaxLines = 2,
                                                     summaryMaxLines = 2,
                                                 )
@@ -530,6 +531,7 @@ fun SettingsScreen(
                                                     dot = c.key == "updates" && updatePending,
                                                     badge = if (c.key == "updates") BuildConfig.VERSION_NAME else null,
                                                     leading = avatar?.let { url -> { Artwork(url, Modifier.size(28.dp), CircleShape) } },
+                                                    beta = c.beta,
                                                     titleMaxLines = 2,
                                                     summaryMaxLines = 2,
                                                 )

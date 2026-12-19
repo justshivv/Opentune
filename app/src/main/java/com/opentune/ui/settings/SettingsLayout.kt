@@ -10,6 +10,8 @@ internal class SettingsCategory(
     val iconRes: Int,
     /** Subsections, each a heading and the titles of the settings under it, in order. */
     val groups: List<Pair<String, List<String>>>,
+    /** Still being worked on: its row wears the general Beta tag. */
+    val beta: Boolean = false,
 )
 
 /**
@@ -100,6 +102,7 @@ internal val SETTINGS_CATEGORIES = listOf(
         listOf(
             "Audio effects" to listOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
         ),
+        beta = true,
     ),
     // The 3D room's own page, opened from its gallery card in Audio
     // effects. Its one claimed row is the switch the page itself owns.
