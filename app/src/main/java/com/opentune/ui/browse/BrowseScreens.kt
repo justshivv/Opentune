@@ -1115,13 +1115,16 @@ internal fun ListPlayRow(
     onToggle: (() -> Unit)? = null,
     /** This list's queue is still loading: the Play button shows but cannot be pressed again. */
     busy: Boolean = false,
+    /** A preview can still be saved, and an existing queue can still be paused or resumed. */
+    canStartQueue: Boolean = true,
 ) {
+    val playEnabled = enabled && !busy && (canStartQueue || onToggle != null)
     val colors = MaterialTheme.colorScheme
     if (posterLayout()) {
         // Play as a glass pill, then round glass buttons beside it, centred under the title.
         Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            PosterPill(com.opentune.ui.theme.tr(if (showPause) "Pause" else "Play"), ImageVector.vectorResource(if (showPause) AppIcons.Pause else AppIcons.PlayArrow), enabled && !busy, onToggle ?: onPlay)
-            ShuffleButton(onShuffle, onSmartShuffle, Modifier.size(POSTER_ROUND), enabled = enabled, compact = true)
+            PosterPill(com.opentune.ui.theme.tr(if (showPause) "Pause" else "Play"), ImageVector.vectorResource(if (showPause) AppIcons.Pause else AppIcons.PlayArrow), playEnabled, onToggle ?: onPlay)
+            ShuffleButton(onShuffle, onSmartShuffle, Modifier.size(POSTER_ROUND), enabled = enabled && canStartQueue, compact = true)
             if (onSave != null) PosterRound(
                 if (saved) ImageVector.vectorResource(AppIcons.Check) else ImageVector.vectorResource(AppIcons.Add),
                 actionLabel ?: if (saved) "Remove from library" else "Save to library",
@@ -1131,10 +1134,10 @@ internal fun ListPlayRow(
         return
     }
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        ShuffleButton(onShuffle, onSmartShuffle, Modifier.size(56.dp), enabled = enabled, compact = true)
+        ShuffleButton(onShuffle, onSmartShuffle, Modifier.size(56.dp), enabled = enabled && canStartQueue, compact = true)
         androidx.compose.material3.Button(
             onClick = onToggle ?: onPlay,
-            enabled = enabled && !busy,
+            enabled = playEnabled,
             modifier = Modifier.weight(1f).height(56.dp),
             colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = colors.onSurface, contentColor = colors.surface),
         ) {
@@ -1402,7 +1405,8 @@ fun CollectionScreen(
     }
     val loadingState by loader.state.collectAsState()
     val firstPage by loader.preview.collectAsState()
-    val state = firstPage?.let { UiState.Success(it) } ?: loadingState
+    val presentation = CollectionPresentation(firstPage, loadingState)
+    val state = presentation.state
     val listState = rememberLazyListState()
     val band = com.opentune.ui.components.rememberRubberBand()
     val isAlbum = MusicRepository.typeOf(browseId) == BrowseType.ALBUM
@@ -1609,6 +1613,7 @@ fun CollectionScreen(
                                             val accountSaved = rememberAccountSaved(c, own != null)
                                             ListPlayRow(
                                                 enabled = c.songs.isNotEmpty(),
+                                                canStartQueue = presentation.canStartQueue,
                                                 saved = saved || accountSaved.saved,
                                                 onPlay = { actions.playAll(shown.ifEmpty { c.songs }, 0, false, c.title) },
                                                 showPause = actions.queueSource == c.title && actions.currentVideoId != null && actions.isSounding,

@@ -782,7 +782,10 @@ object MusicRepository {
             onPage?.invoke(snapshot())
             token = next.continuation
         }
-        snapshot().also { com.opentune.data.library.LibraryCache.save(it, owner, since = edits) }
+        // A repeated token or the page limit can leave a usable but incomplete playlist.
+        snapshot().also {
+            if (token == null) com.opentune.data.library.LibraryCache.save(it, owner, since = edits)
+        }
     }
 
     /** A mix read as the player's queue for it, or null when that has no songs either. */

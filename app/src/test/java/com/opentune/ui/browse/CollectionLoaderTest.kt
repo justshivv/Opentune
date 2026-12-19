@@ -26,6 +26,25 @@ class CollectionLoaderTest {
         peek: CachedCollection? = null,
     ) = CollectionLoader("VLmix", "test", fetch = fetch, cached = { cached }, peek = { peek }, now = { now })
 
+    @Test fun previewIsVisibleButListPlaybackWaitsForAll1400Tracks() {
+        val all = first.copy(songs = (1..1400).map { Song("s$it", "Song $it", "Artist", null) })
+        val preview = all.copy(songs = all.songs.take(100))
+        val pending = CollectionPresentation(preview, UiState.Loading)
+        assertSame(preview, (pending.state as UiState.Success).data)
+        assertFalse(pending.canStartQueue)
+
+        // The result may reach the screen before the last preview emission.
+        val ready = CollectionPresentation(preview, UiState.Success(all))
+        assertTrue(ready.canStartQueue)
+        assertSame(all, (ready.state as UiState.Success).data)
+    }
+
+    @Test fun failedContinuationLeavesThePreviewVisibleForRetry() {
+        val page = CollectionPresentation(first, UiState.Error("Timed out"))
+        assertSame(first, (page.state as UiState.Success).data)
+        assertFalse(page.canStartQueue)
+    }
+
     @Test fun firstTracksAreUsableWhileLaterPagesArePending() {
         val later = CompletableDeferred<Collection>()
         val loader = loader(fetch = { progress -> progress(first); later.await() })

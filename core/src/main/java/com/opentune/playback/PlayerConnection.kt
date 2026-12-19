@@ -499,9 +499,10 @@ class PlayerConnection(private val context: Context) {
         // have, so the first song plays at once; the picks are slotted in later.
         val list = songs.map { it.copy(queueTier = QueueTier.CONTEXT, queueSource = source) }
         val ordered = when {
-            keepShuffle -> listOf(list[picked]) + QueueEngine.shuffle(list.filterIndexed { i, _ -> i != picked }, Random(seed), listenerProfile()) { it }
-            // Artists spread out and songs heard in the last few hours further back (see QueueEngine.shuffle).
-            shuffled -> QueueEngine.shuffle(list, Random(seed), listenerProfile()) { it }
+            keepShuffle -> listOf(list[picked]) + QueueShuffle.uniform(list.filterIndexed { i, _ -> i != picked }, Random(seed))
+            // Keep artist spacing and listening-history weighting for smart shuffle only.
+            mixing -> QueueEngine.shuffle(list, Random(seed), listenerProfile()) { it }
+            shuffled -> QueueShuffle.uniform(list, Random(seed))
             else -> list
         }.let { o ->
             // Songs queued by hand come right after the first song. Smart shuffle
@@ -677,8 +678,7 @@ class PlayerConnection(private val context: Context) {
         val from = shownIndex(controller) + 1
         val items = (from until controller.mediaItemCount).map(controller::getMediaItemAt)
         shuffled = QueueShuffle.movable(items) { it.queueTier }
-        val profile = listenerProfile()
-        val (mixed, _) = QueueShuffle.mix(items, shuffled, order = { songs -> QueueEngine.shuffle(songs, Random, profile) { it.toSong() } })
+        val (mixed, _) = QueueShuffle.mix(items, shuffled)
         beforeShuffle = items.filter(::restorable)
         shuffleKnown.clear()
         (0 until controller.mediaItemCount).mapTo(shuffleKnown) { controller.getMediaItemAt(it).mediaId }
