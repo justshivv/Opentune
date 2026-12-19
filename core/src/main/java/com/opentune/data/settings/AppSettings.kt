@@ -1353,6 +1353,50 @@ data class LyricsSettings(
 
 val DEFAULT_LYRICS_SOURCES = LyricsSource.entries.map(::LyricsSourceEntry)
 
+/**
+ * The orbit and the room take turns. 8D and Space move the sound round
+ * the listener's head; the room stands it in one placed spot. Both at
+ * once fight over the same ear cues, so the settings themselves refuse
+ * the pair — here, in one place every change passes through, not in
+ * each screen that can flip either switch. Presets and imports obey
+ * for free: an orbit preset (8D, 3D) turns the room off, every other
+ * preset leaves the room exactly as it was, and a backup carrying both
+ * comes in with one of them off. Reverb is not part of this: it rings
+ * on the room's own tail, the room wins while it is on, and neither
+ * turns the other off.
+ *
+ * Who wins is whoever was just switched on. When both arrive together
+ * — a stored or imported state already carrying the pair — the room
+ * wins: its placing is work the listener did by hand, the orbit is one
+ * tap to bring back. The same goes for a state that somehow already
+ * holds both: the next change settles it, for whichever side that
+ * change touched, and for the room when it touched neither. Nothing
+ * is ever switched back on here: turning the winner off leaves the
+ * loser off, to be chosen again on purpose.
+ */
+fun reconcileOrbitAndRoom(old: SettingsState, new: SettingsState): SettingsState {
+    val orbitOn = new.sound.eightD != EightD.OFF || new.sound.space != Space3DSpeed.OFF
+    if (!orbitOn || !new.playback.room.enabled) return new
+    val orbitArrived = old.sound.eightD == EightD.OFF && old.sound.space == Space3DSpeed.OFF
+    val roomArrived = !old.playback.room.enabled
+    val orbitTouched = new.sound.eightD != old.sound.eightD || new.sound.space != old.sound.space
+    val roomTouched = new.playback.room != old.playback.room
+    val orbitWins = when {
+        // Just switched on, alone: the newest choice stands.
+        orbitArrived && !roomArrived -> true
+        // The room just arrived, alone or together with the orbit.
+        roomArrived -> false
+        // Both were already on: the side this change touched stands.
+        orbitTouched && !roomTouched -> true
+        else -> false
+    }
+    return if (orbitWins) {
+        new.copy(playback = new.playback.copy(room = new.playback.room.copy(enabled = false)))
+    } else {
+        new.copy(sound = new.sound.copy(eightD = EightD.OFF, space = Space3DSpeed.OFF))
+    }
+}
+
 /** Everything persisted, as one document: what's stored, exported and imported. */
 @Serializable
 data class SettingsState(
@@ -1508,7 +1552,9 @@ object AppSettings {
         val saved = p.getString(K_STATE, null)?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
         val migrated = saved?.let(::migrateGlassStyle)
         val stored = migrated?.let { runCatching { json.decodeFromJsonElement(SettingsState.serializer(), it) }.getOrNull() }
-        publish(stored ?: migrateLegacy(p))
+        // A state saved before the orbit and the room took turns may
+        // carry both; it loads settled, the room standing.
+        publish(reconcileOrbitAndRoom(SettingsState(), stored ?: migrateLegacy(p)))
         // Moved to the new glass style: written back at once, so it's moved only this once
         // and a later choice of the old default (now Frosted) is kept.
         if (stored != null && migrated !== saved) {
@@ -1558,7 +1604,9 @@ object AppSettings {
     }
 
     private fun update(transform: (SettingsState) -> SettingsState) {
-        publish(transform(_state.value))
+        // Every change — a switch, a preset, an import — settles the
+        // orbit against the room here, against what stood before it.
+        publish(reconcileOrbitAndRoom(_state.value, transform(_state.value)))
         dirty.set(true)
         persistJob?.cancel()
         persistJob = persistScope.launch {

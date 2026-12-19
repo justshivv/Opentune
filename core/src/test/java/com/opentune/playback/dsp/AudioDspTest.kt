@@ -2,17 +2,23 @@ package com.opentune.playback.dsp
 
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import com.opentune.data.settings.EightD
 import com.opentune.data.settings.EqualizerSettings
+import com.opentune.data.settings.PlaybackSettings
 import com.opentune.data.settings.RemixPreset
 import com.opentune.data.settings.ReverbLevel
 import com.opentune.data.settings.RoomSettings
+import com.opentune.data.settings.SettingsState
 import com.opentune.data.settings.SoundSettings
+import com.opentune.data.settings.Space3DSpeed
+import com.opentune.data.settings.reconcileOrbitAndRoom
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -520,5 +526,90 @@ class FifteenBandTest {
     @Test
     fun everyPresetHasFifteenBands() {
         com.opentune.data.settings.EqPreset.entries.forEach { assertEquals(it.label, 15, it.bands.size) }
+    }
+}
+
+class OrbitRoomExclusionTest {
+    private fun state(sound: SoundSettings, roomEnabled: Boolean) = SettingsState(
+        sound = sound,
+        playback = PlaybackSettings(room = RoomSettings(enabled = roomEnabled)),
+    )
+
+    @Test
+    fun enablingTheOrbitTurnsTheRoomOff() {
+        val before = state(SoundSettings(), roomEnabled = true)
+        val eightD = reconcileOrbitAndRoom(before, state(SoundSettings(eightD = EightD.MEDIUM), true))
+        assertEquals(EightD.MEDIUM, eightD.sound.eightD)
+        assertFalse(eightD.playback.room.enabled)
+        val space = reconcileOrbitAndRoom(before, state(SoundSettings(space = Space3DSpeed.FAST), true))
+        assertEquals(Space3DSpeed.FAST, space.sound.space)
+        assertFalse(space.playback.room.enabled)
+    }
+
+    @Test
+    fun enablingTheRoomTurnsBothOrbitsOff() {
+        val before = state(SoundSettings(eightD = EightD.SLOW, space = Space3DSpeed.SLOW), false)
+        val after = reconcileOrbitAndRoom(before, state(before.sound, roomEnabled = true))
+        assertTrue(after.playback.room.enabled)
+        assertEquals(EightD.OFF, after.sound.eightD)
+        assertEquals(Space3DSpeed.OFF, after.sound.space)
+    }
+
+    @Test
+    fun presetsObeyWithoutTouchingTheRoomOtherwise() {
+        val roomOn = state(SoundSettings(), roomEnabled = true)
+        // The orbit presets are the one way a preset reaches the room.
+        for (preset in listOf(RemixPreset.EIGHT_D, RemixPreset.SPACE_3D)) {
+            val after = reconcileOrbitAndRoom(roomOn, state(preset.sound, roomEnabled = true))
+            assertFalse("${preset.label} turns the room off", after.playback.room.enabled)
+            assertEquals(preset.sound, after.sound)
+        }
+        // Every other preset leaves the room exactly as it was — and
+        // reverb beside the room is no conflict at all.
+        for (preset in RemixPreset.entries - RemixPreset.EIGHT_D - RemixPreset.SPACE_3D) {
+            val after = reconcileOrbitAndRoom(roomOn, state(preset.sound, roomEnabled = true))
+            assertTrue("${preset.label} leaves the room on", after.playback.room.enabled)
+            assertEquals(preset.sound, after.sound)
+        }
+    }
+
+    @Test
+    fun bothArrivingTogetherLeavesTheRoomStanding() {
+        // A stored or imported state carrying the pair, settled
+        // against a state with neither: the room's placing is work
+        // done by hand, the orbit one tap to bring back.
+        val both = state(SoundSettings(eightD = EightD.MEDIUM), roomEnabled = true)
+        val after = reconcileOrbitAndRoom(SettingsState(), both)
+        assertTrue(after.playback.room.enabled)
+        assertEquals(EightD.OFF, after.sound.eightD)
+    }
+
+    @Test
+    fun aStateAlreadyHoldingBothSettlesOnTheNextChange() {
+        val both = state(SoundSettings(space = Space3DSpeed.MEDIUM), roomEnabled = true)
+        // An unrelated change: the room stands.
+        val unrelated = reconcileOrbitAndRoom(both, both.copy(sound = both.sound.copy(speed = 1.1f)))
+        assertTrue(unrelated.playback.room.enabled)
+        assertEquals(Space3DSpeed.OFF, unrelated.sound.space)
+        // Touching the orbit instead: the orbit stands, the room goes.
+        val orbitTouched = reconcileOrbitAndRoom(
+            both, both.copy(sound = both.sound.copy(space = Space3DSpeed.FAST)),
+        )
+        assertEquals(Space3DSpeed.FAST, orbitTouched.sound.space)
+        assertFalse(orbitTouched.playback.room.enabled)
+    }
+
+    @Test
+    fun nothingIsSwitchedBackOn() {
+        // The room won and the orbit went off; turning the room off
+        // afterwards does not resurrect the orbit.
+        val settled = state(SoundSettings(), roomEnabled = true)
+        val after = reconcileOrbitAndRoom(settled, state(settled.sound, roomEnabled = false))
+        assertFalse(after.playback.room.enabled)
+        assertEquals(EightD.OFF, after.sound.eightD)
+        assertEquals(Space3DSpeed.OFF, after.sound.space)
+        // And with no conflict, a change passes through untouched.
+        val plain = state(SoundSettings(reverb = ReverbLevel.PLATE), roomEnabled = true)
+        assertEquals(plain, reconcileOrbitAndRoom(SettingsState(), plain))
     }
 }
