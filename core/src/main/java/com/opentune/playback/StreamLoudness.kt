@@ -129,7 +129,9 @@ object StreamLoudness {
 
     // The playback thread's.
     private var offsetUs = 0L
-    private var period: Any? = null
+    @Volatile private var period: Any? = null
+    /** A new stream began and the configuration that names its play hasn't come yet. */
+    private var periodDue = false
     /** Audio copied over since the last new play or flush while nothing was [wanted]. */
     private var leadInUs = 0L
 
@@ -217,13 +219,23 @@ object StreamLoudness {
         // configure again for a new stream (FFmpeg's, in a gapless run) leaves it unknown, and
         // its audio unmeasured, rather than counted as the song before.
         period = null
+        periodDue = true
     }
 
     /** The audio the sink takes from now on is of the play [period] (from the sink's configuration). Playback thread. */
     fun streamPeriod(period: Any?) {
+        // Only the configuration that follows a new stream names its play. Media3 labels a
+        // configuration with the stream it's reading, which by a song's last moments may be the
+        // next one: one partway through a stream (its output format changed) would name the
+        // rest of it as the next song.
+        if (!periodDue) return
+        periodDue = false
         if (period != this.period) leadInUs = 0L
         this.period = period
     }
+
+    /** Whether the main player's sink is taking the audio of the play [period] now. */
+    fun hearing(period: Any?): Boolean = period != null && this.period == period
 
     /** The sink was flushed: a seek, a skip, a crossfade handing over. Playback thread. */
     fun flushed() {

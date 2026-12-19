@@ -22,7 +22,8 @@ class StreamLoudnessTest {
     @Before fun fresh() {
         StreamLoudness.stop()
         StreamLoudness.awaitIdle()
-        StreamLoudness.streamPeriod(null)
+        // No play known until the sink is configured for one.
+        StreamLoudness.streamOffset(0L)
     }
 
     @Test fun aSongHeardWholeKeepsLoudnessAndPeak() {
@@ -382,6 +383,22 @@ class StreamLoudnessTest {
         StreamLoudness.play(null, "b", 0)
         assertEquals(-20.0, figure("addon:ffmpeg-a")!!.second!!, 0.2)
         assertNull(figure("addon:ffmpeg-b"))
+    }
+
+    // Media3 labels a configuration with the stream it's reading: one partway through a song,
+    // after the next is read, would name the rest of the song as the next one.
+    @Test fun onlyTheConfigurationAtANewStreamNamesItsPlay() {
+        StreamLoudness.play("addon:configured", "a", 40_000)
+        play("a", first, tone(-20.0, 20))
+        assertTrue(StreamLoudness.hearing("a"))
+        // Its output format changes in its last stretch, with the next song already read.
+        StreamLoudness.streamPeriod("b")
+        assertFalse(StreamLoudness.hearing("b"))
+        val rest = tone(-20.0, 20)
+        StreamLoudness.feed(rest, C.ENCODING_PCM_16BIT, 2, 44_100, first + 20_000_000L)
+        StreamLoudness.play("addon:configured-next", "b", 40_000)
+        assertEquals(-20.0, figure("addon:configured")!!.second!!, 0.2)
+        assertNull(figure("addon:configured-next"))
     }
 
     // Media3 hadn't yet said which play is under way: the one being measured goes on.

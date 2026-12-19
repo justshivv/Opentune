@@ -1412,7 +1412,8 @@ class PlaybackService : MediaLibraryService() {
         PlayingHereNotice.cancel(this)
         releaseConnect()
         ExternalStreams.playing(null, null)
-        // A stream being measured keeps what was heard of it, written now.
+        // A stream being measured keeps what was heard of it, written now; nothing names a play after.
+        (mediaSession?.player as? ExoPlayer)?.removeAnalyticsListener(periodWatch)
         StreamLoudness.stop()
         // As the queue is saved while it plays, with shuffle, repeat and the songs queued by hand:
         // saved bare here, the last save before the app closed lost them all.
@@ -1896,7 +1897,8 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             // The queue played out: the last stream's play is finished.
-            if (playbackState == Player.STATE_ENDED) StreamLoudness.play(null, (mediaSession?.player as? ExoPlayer)?.let(::periodPlaying), 0L)
+            // The period last known, whatever the queue position says: the play to finish is that one.
+            if (playbackState == Player.STATE_ENDED) StreamLoudness.play(null, playingPeriod, 0L)
             watchStall(playbackState)
             watchVideoStall(playbackState)
             if (playbackState == Player.STATE_READY) {
@@ -2265,12 +2267,15 @@ class PlaybackService : MediaLibraryService() {
     private val periodWatch = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
         override fun onEvents(player: Player, events: androidx.media3.exoplayer.analytics.AnalyticsListener.Events) {
             if (events.size() == 0) return
-            // The latest of the batch: they're listed by kind, not in the order they came.
-            val time = (0 until events.size()).map { events.getEventTime(events.get(it)) }.maxBy { it.realtimeMs }
+            // The latest of the batch: they're listed by kind, not in the order they came (a tie
+            // goes to the one listed later, as likely the later as not).
+            var time = events.getEventTime(events.get(0))
+            for (i in 1 until events.size()) events.getEventTime(events.get(i)).let { if (it.realtimeMs >= time.realtimeMs) time = it }
             if (time.currentMediaPeriodId == playingPeriod && time.currentWindowIndex == playingPeriodIndex) return
             playingPeriod = time.currentMediaPeriodId
             playingPeriodIndex = time.currentWindowIndex
-            (player as? ExoPlayer)?.let(::nameStreamPlay)
+            // Applied again, which names the play: what Signal Path says depends on it too.
+            applyLoudness()
         }
     }
 
@@ -2534,7 +2539,9 @@ class PlaybackService : MediaLibraryService() {
                         BitPerfectUsb.active -> LoudnessState.BYPASSED
                         loudnessRetry?.isActive == true || loudnessMeasure?.isActive == true || pendingSelection -> LoudnessState.WAITING
                         // Only a song long enough to leave a figure says it'll be levelled next time.
-                        streamKey != null && StreamLoudness.canKeep(streamDurationMs, player.currentPosition) -> LoudnessState.MEASURING_PLAY
+                        // Only while its audio is reaching the meter: not with its play still unknown.
+                        streamKey != null && StreamLoudness.hearing(periodPlaying(player)) &&
+                            StreamLoudness.canKeep(streamDurationMs, player.currentPosition) -> LoudnessState.MEASURING_PLAY
                         else -> LoudnessState.UNAVAILABLE
                     },
                     route = route,
