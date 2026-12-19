@@ -3,6 +3,7 @@ package com.opentune.playback.dsp
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import com.opentune.data.settings.EqualizerSettings
+import com.opentune.data.settings.RoomSettings
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -165,6 +166,33 @@ class DspAudioProcessorTest {
         assert(level(near, 0) > 1.4 * level(far, 0)) { "further away is quieter" }
         assertEquals(false, right.isNeutral)
         assertEquals(true, right.canBoost)
+    }
+
+    @Test
+    fun roomSourceByTheListenersLeftEarIsHeardOnTheLeft() {
+        // The listener faces the front wall (toward the viewer in the
+        // room picture), so their left ear is toward growing x: a
+        // source placed at larger x than the listener stands by the
+        // left ear. Its azimuth must be negative, and through the
+        // whole chain the left channel must carry it louder.
+        val placed = RoomSettings(sourceX = 0.8f, sourceY = -0.45f, listenerX = 0f, listenerY = -0.45f)
+        assertTrue("source by the left ear has negative azimuth", placed.azimuth < 0f)
+        fun level(channel: Int): Double {
+            val params = DspParams(
+                room = RoomParams(
+                    azimuth = placed.azimuth, front = placed.front,
+                    distance = placed.distance, wet = 0f,
+                ),
+            )
+            val out = run(configured(params), pcm16Stereo(48_000) { 0.4f })
+            var sum = 0.0
+            for (i in 24_000 until 48_000) sum += abs(out.getShort((i * 2 + channel) * 2).toInt())
+            return sum / 24_000
+        }
+        assertTrue("left ear hears it louder", level(0) > 2 * level(1))
+        // And mirrored: smaller x than the listener is their right side.
+        val mirrored = RoomSettings(sourceX = -0.8f, sourceY = -0.45f, listenerX = 0f, listenerY = -0.45f)
+        assertTrue("source by the right ear has positive azimuth", mirrored.azimuth > 0f)
     }
 
     @Test

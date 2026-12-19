@@ -462,8 +462,14 @@ data class RoomSettings(
     val listenerX: Float = 0f,
     val listenerY: Float = -0.45f,
 ) {
-    /** Where the source sits from the listener: -1 hard left, 1 hard right. */
-    val azimuth: Float get() = (sourceX - listenerX).coerceIn(-1.6f, 1.6f) / 1.6f
+    /**
+     * Where the source sits from the listener: -1 at their left ear,
+     * 1 at their right. The listener faces the front wall (toward the
+     * viewer in the room picture), so their left hand points at
+     * growing x — a source placed at larger x than the listener
+     * stands by their left ear and must be heard on the left.
+     */
+    val azimuth: Float get() = (listenerX - sourceX).coerceIn(-1.6f, 1.6f) / 1.6f
 
     /** How far in front of the listener the source is: 1 front wall, -1 behind. */
     val front: Float get() = ((sourceY - listenerY) / 1.6f).coerceIn(-1f, 1f)
