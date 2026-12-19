@@ -1,8 +1,23 @@
 package com.opentune.ui.settings
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.material3.MaterialTheme
@@ -17,6 +32,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -24,11 +40,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -36,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import com.opentune.data.settings.ReverbLevel
 import com.opentune.data.settings.RoomSettings
 import com.opentune.data.settings.SoundSettings
+import com.opentune.ui.theme.AppIcons
+import com.opentune.ui.theme.Icon
+import com.opentune.ui.theme.Text
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -377,8 +399,8 @@ internal fun RoomPreview(
     val faint = MaterialTheme.colorScheme.onSurfaceVariant
     val line = MaterialTheme.colorScheme.onSurface
 
-    var yaw by rememberSaveable { mutableFloatStateOf(-28f) }
-    var pitch by rememberSaveable { mutableFloatStateOf(24f) }
+    var yaw by rememberSaveable { mutableFloatStateOf(HOME_YAW) }
+    var pitch by rememberSaveable { mutableFloatStateOf(HOME_PITCH) }
     var draggingSource by remember { mutableStateOf<Boolean?>(null) }
     // Drawn positions: the finger's own, updated the moment it moves.
     var sourceAt by remember { mutableStateOf(Offset(room.sourceX, room.sourceY)) }
@@ -402,125 +424,166 @@ internal fun RoomPreview(
     // What the gestures need from the last frame drawn.
     val lastCamera = remember { arrayOfNulls<RoomCamera>(1) }
 
-    Canvas(
-        modifier.pointerInput(Unit) {
-            var lastTap = 0L
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                val camera = lastCamera[0] ?: return@awaitEachGesture
-                val reach = 40.dp.toPx()
-                val srcSeen = camera.project(sourceAt.x, SOURCE_HEIGHT, sourceAt.y)
-                val lisSeen = camera.project(listenerAt.x, LISTENER_HEIGHT, listenerAt.y)
-                val srcDistance = (down.position - srcSeen.point).getDistance()
-                val lisDistance = (down.position - lisSeen.point).getDistance()
-                val hit: Boolean? = when {
-                    srcDistance <= reach && srcDistance <= lisDistance -> true
-                    lisDistance <= reach -> false
-                    else -> null
-                }
-                var dragging = false
-                var grab = Offset.Zero
-                var lastPublish = 0L
-                var pending: Offset? = null
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.pressed } ?: break
-                    if (!dragging &&
-                        (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-                    ) {
-                        dragging = true
+    // Away from home — a point moved, or the room turned — the
+    // picture offers its way back, and only then.
+    val away = abs(sourceAt.x - HOME_SOURCE.x) > 0.001f ||
+            abs(sourceAt.y - HOME_SOURCE.y) > 0.001f ||
+            abs(listenerAt.x - HOME_LISTENER.x) > 0.001f ||
+            abs(listenerAt.y - HOME_LISTENER.y) > 0.001f ||
+            abs(yaw - HOME_YAW) > 0.1f || abs(pitch - HOME_PITCH) > 0.1f
+
+    Box(modifier) {
+        Canvas(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                var lastTap = 0L
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val camera = lastCamera[0] ?: return@awaitEachGesture
+                    val reach = 40.dp.toPx()
+                    val srcSeen = camera.project(sourceAt.x, SOURCE_HEIGHT, sourceAt.y)
+                    val lisSeen = camera.project(listenerAt.x, LISTENER_HEIGHT, listenerAt.y)
+                    val srcDistance = (down.position - srcSeen.point).getDistance()
+                    val lisDistance = (down.position - lisSeen.point).getDistance()
+                    val hit: Boolean? = when {
+                        srcDistance <= reach && srcDistance <= lisDistance -> true
+                        lisDistance <= reach -> false
+                        else -> null
+                    }
+                    var dragging = false
+                    var grab = Offset.Zero
+                    var lastPublish = 0L
+                    var pending: Offset? = null
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.pressed } ?: break
+                        if (!dragging &&
+                            (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                        ) {
+                            dragging = true
+                            if (hit != null) {
+                                draggingSource = hit
+                                // Keep the point where the finger took it:
+                                // the offset between point and fingertip
+                                // rides along for the whole drag.
+                                val floor = camera.onFloor(down.position)
+                                val at = if (hit) sourceAt else listenerAt
+                                grab = if (floor != null) at - floor else Offset.Zero
+                            }
+                        }
+                        if (!dragging) continue
                         if (hit != null) {
-                            draggingSource = hit
-                            // Keep the point where the finger took it:
-                            // the offset between point and fingertip
-                            // rides along for the whole drag.
-                            val floor = camera.onFloor(down.position)
-                            val at = if (hit) sourceAt else listenerAt
-                            grab = if (floor != null) at - floor else Offset.Zero
+                            // Every sample the finger left between frames,
+                            // not just the last: the point walks the same
+                            // path the finger took, at the finger's pace.
+                            // The camera is the latest drawn, so a room
+                            // still growing under a preset change is the
+                            // room the finger is measured against.
+                            val live = lastCamera[0] ?: camera
+                            val samples = change.historical.map { it.position } + change.position
+                            for (sample in samples) {
+                                val floor = live.onFloor(sample) ?: continue
+                                val at = Offset(
+                                    (floor.x + grab.x).coerceIn(-1f, 1f),
+                                    (floor.y + grab.y).coerceIn(-1f, 1f),
+                                )
+                                if (hit) sourceAt = at else listenerAt = at
+                                pending = at
+                            }
+                            // The picture follows the finger at once; the
+                            // settings follow at frame pace, so publishing
+                            // never makes the drag itself stutter. The
+                            // release below always sends the final spot.
+                            val now = change.uptimeMillis
+                            if (pending != null && now - lastPublish >= 33L) {
+                                lastPublish = now
+                                currentOnMove(hit, pending!!.x, pending!!.y)
+                                pending = null
+                            }
+                        } else {
+                            val delta = change.positionChange()
+                            // The room turns with the finger: drag left
+                            // and its left side comes toward you.
+                            var turned = yaw - delta.x * 0.35f
+                            if (turned > 180f) turned -= 360f
+                            if (turned < -180f) turned += 360f
+                            yaw = turned
+                            pitch = (pitch + delta.y * 0.3f).coerceIn(8f, 72f)
                         }
+                        change.consume()
                     }
-                    if (!dragging) continue
-                    if (hit != null) {
-                        // Every sample the finger left between frames,
-                        // not just the last: the point walks the same
-                        // path the finger took, at the finger's pace.
-                        // The camera is the latest drawn, so a room
-                        // still growing under a preset change is the
-                        // room the finger is measured against.
-                        val live = lastCamera[0] ?: camera
-                        val samples = change.historical.map { it.position } + change.position
-                        for (sample in samples) {
-                            val floor = live.onFloor(sample) ?: continue
-                            val at = Offset(
-                                (floor.x + grab.x).coerceIn(-1f, 1f),
-                                (floor.y + grab.y).coerceIn(-1f, 1f),
-                            )
-                            if (hit) sourceAt = at else listenerAt = at
-                            pending = at
+                    if (hit != null && pending != null) {
+                        currentOnMove(hit, pending!!.x, pending!!.y)
+                    }
+                    draggingSource = null
+                    if (!dragging && hit == null) {
+                        if (down.uptimeMillis - lastTap < 320L) {
+                            yaw = HOME_YAW
+                            pitch = HOME_PITCH
                         }
-                        // The picture follows the finger at once; the
-                        // settings follow at frame pace, so publishing
-                        // never makes the drag itself stutter. The
-                        // release below always sends the final spot.
-                        val now = change.uptimeMillis
-                        if (pending != null && now - lastPublish >= 33L) {
-                            lastPublish = now
-                            currentOnMove(hit, pending!!.x, pending!!.y)
-                            pending = null
-                        }
-                    } else {
-                        val delta = change.positionChange()
-                        // The room turns with the finger: drag left
-                        // and its left side comes toward you.
-                        var turned = yaw - delta.x * 0.35f
-                        if (turned > 180f) turned -= 360f
-                        if (turned < -180f) turned += 360f
-                        yaw = turned
-                        pitch = (pitch + delta.y * 0.3f).coerceIn(8f, 72f)
+                        lastTap = down.uptimeMillis
                     }
-                    change.consume()
                 }
-                if (hit != null && pending != null) {
-                    currentOnMove(hit, pending!!.x, pending!!.y)
-                }
-                draggingSource = null
-                if (!dragging && hit == null) {
-                    if (down.uptimeMillis - lastTap < 320L) {
-                        yaw = -28f
-                        pitch = 24f
-                    }
-                    lastTap = down.uptimeMillis
-                }
+            },
+        ) {
+            val t = time.value
+            val on = room.enabled
+            val dim = if (on) 1f else 0.5f
+            val camera = RoomCamera(size.width, size.height, yaw, pitch, roomScale)
+            lastCamera[0] = camera
+
+            drawRoomBox(camera, line, dim)
+            // Guides through whichever point the finger holds.
+            when (draggingSource) {
+                true -> drawRoomGuides(camera, sourceAt, tertiary)
+                false -> drawRoomGuides(camera, listenerAt, primary)
+                null -> Unit
             }
-        },
-    ) {
-        val t = time.value
-        val on = room.enabled
-        val dim = if (on) 1f else 0.5f
-        val camera = RoomCamera(size.width, size.height, yaw, pitch, roomScale)
-        lastCamera[0] = camera
+            drawFacingWedge(camera, listenerAt, line, dim)
 
-        drawRoomBox(camera, line, dim)
-        // Guides through whichever point the finger holds.
-        when (draggingSource) {
-            true -> drawRoomGuides(camera, sourceAt, tertiary)
-            false -> drawRoomGuides(camera, listenerAt, primary)
-            null -> Unit
+            // Far point first, so the nearer one covers it as the room turns.
+            val srcSeen = camera.project(sourceAt.x, SOURCE_HEIGHT, sourceAt.y)
+            val lisSeen = camera.project(listenerAt.x, LISTENER_HEIGHT, listenerAt.y)
+            if (srcSeen.depth >= lisSeen.depth) {
+                drawRoomSource(camera, sourceAt, tertiary, primary, t, on, dim, draggingSource == true)
+                drawRoomListener(camera, listenerAt, line, faint, primary, dim, draggingSource == false)
+            } else {
+                drawRoomListener(camera, listenerAt, line, faint, primary, dim, draggingSource == false)
+                drawRoomSource(camera, sourceAt, tertiary, primary, t, on, dim, draggingSource == true)
+            }
         }
-        drawFacingWedge(camera, listenerAt, line, dim)
-
-        // Far point first, so the nearer one covers it as the room turns.
-        val srcSeen = camera.project(sourceAt.x, SOURCE_HEIGHT, sourceAt.y)
-        val lisSeen = camera.project(listenerAt.x, LISTENER_HEIGHT, listenerAt.y)
-        if (srcSeen.depth >= lisSeen.depth) {
-            drawRoomSource(camera, sourceAt, tertiary, primary, t, on, dim, draggingSource == true)
-            drawRoomListener(camera, listenerAt, line, faint, primary, dim, draggingSource == false)
-        } else {
-            drawRoomListener(camera, listenerAt, line, faint, primary, dim, draggingSource == false)
-            drawRoomSource(camera, sourceAt, tertiary, primary, t, on, dim, draggingSource == true)
+        AnimatedVisibility(
+            visible = away,
+            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+            enter = if (reducedMotion) fadeIn(tween(0)) else fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
+            exit = if (reducedMotion) fadeOut(tween(0)) else fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f),
+        ) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
+                    .clickable {
+                        sourceAt = HOME_SOURCE
+                        listenerAt = HOME_LISTENER
+                        yaw = HOME_YAW
+                        pitch = HOME_PITCH
+                        currentOnMove(true, HOME_SOURCE.x, HOME_SOURCE.y)
+                        currentOnMove(false, HOME_LISTENER.x, HOME_LISTENER.y)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(ImageVector.vectorResource(AppIcons.RestartAlt), null, Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Reset", style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }
+
+private const val HOME_YAW = -28f
+private const val HOME_PITCH = 24f
+private val HOME_SOURCE = Offset(0f, 0.55f)
+private val HOME_LISTENER = Offset(0f, -0.45f)
 
 private const val SOURCE_HEIGHT = 0.42f
 private const val LISTENER_HEIGHT = 0.20f
