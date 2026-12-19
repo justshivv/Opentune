@@ -48,6 +48,7 @@ import com.opentune.ui.components.ChoiceSheet
 import com.opentune.ui.components.GroupCard
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.PillSegmented
+import com.opentune.ui.components.ResetRow
 import com.opentune.ui.components.RowDivider
 import com.opentune.ui.components.ToggleRow
 import com.opentune.ui.theme.AppIcons
@@ -575,8 +576,13 @@ internal fun RoomControls(session: RoomPageSession) {
         }
 
         GroupCard(Modifier.padding(top = 12.dp)) {
-            Row(
-                Modifier.fillMaxWidth().clickable {
+            ResetRow(
+                "Reset the room",
+                changed = room.sourceX != 0f || room.sourceY != 0.45f ||
+                        room.listenerX != 0f || room.listenerY != -0.2f ||
+                        room.sourceHeight != 0.42f || room.listenerHeight != 0.39f ||
+                        room.walls != RoomWalls.WOOD || room.sizeScale != 1f || room.amount != 1f,
+                onReset = {
                     update {
                         it.copy(
                             sourceX = 0f, sourceY = 0.45f,
@@ -585,29 +591,9 @@ internal fun RoomControls(session: RoomPageSession) {
                             walls = RoomWalls.WOOD, sizeScale = 1f, amount = 1f,
                         )
                     }
-                }.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    ImageVector.vectorResource(AppIcons.RestartAlt), null,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(26.dp),
-                )
-                Spacer(Modifier.width(26.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        tr("Reset the room"),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        tr("Placing and height, walls, size and room sound back as designed; the room itself stays chosen"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-            }
+                },
+                summary = "Placing and height, walls, size and room sound back as designed; the room itself stays chosen",
+            )
         }
         Text(
             tr("A placement made for headphones, not a measured room. On speakers the ear cues mostly cancel, and bit-perfect output passes it by untouched."),

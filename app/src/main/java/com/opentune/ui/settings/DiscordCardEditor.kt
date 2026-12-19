@@ -38,6 +38,7 @@ import com.opentune.ui.components.ChoiceSheet
 import com.opentune.ui.components.GroupCard
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.NavRow
+import com.opentune.ui.components.ResetRow
 import com.opentune.ui.components.RowDivider
 import com.opentune.ui.components.ToggleRow
 import com.opentune.ui.theme.AppIcons
@@ -167,11 +168,12 @@ internal fun DiscordCardEditor() {
         }
         GroupLabel("Reset")
         GroupCard {
-            NavRow(
-                "Reset card", { DiscordRpc.setCard(DiscordCard.DEFAULT) },
+            ResetRow(
+                "Reset card",
+                changed = card != DiscordCard.DEFAULT,
+                onReset = { DiscordRpc.setCard(DiscordCard.DEFAULT) },
                 summary = "Back to the original design. The NepTune mark stays on the cover, always.",
-                icon = ImageVector.vectorResource(AppIcons.Autorenew),
-                enabled = cardOn && card != DiscordCard.DEFAULT,
+                enabled = cardOn,
             )
         }
     }
