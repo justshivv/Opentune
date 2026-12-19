@@ -627,13 +627,28 @@ private fun DrawScope.drawWaveFront(
 }
 
 /**
- * Orbit as a radar over the listener: rings and cross hairs, the
- * headset in the middle, and the sound going round it once per
- * the real period chosen, leaving a short wake. 8D circles flat
- * at ear level; 3D tips over and under, so the path stands tall
- * and the point swells passing in front, shrinks behind. The
- * shape eases between the two instead of snapping. Off, the
- * point waits at the front, dim.
+ * Orbit around the listener, drawn from the DSP's own geometry so
+ * the two modes can never be mistaken for each other:
+ *
+ * 8D ([EightD], `circle()` in the DSP) is a flat circle at ear
+ * level — side = sin(turn), front = cos(turn), no height ever —
+ * so it is a flat radar ellipse seen from above: front at the
+ * bottom, back at the top, right first, once per its real period.
+ *
+ * 3D ([Space3D]) is that same circle tipped about the left-right
+ * axis: x = sin(turn), y = cos(turn)·cos(tilt),
+ * z = cos(turn)·sin(tilt), the tilt swinging to ±75° and back
+ * over three turns. Screen height here is real height (z), not
+ * depth, so the point passes over the head and under it on a tall
+ * loop, swelling in front and shrinking behind. The picture's
+ * tilt phase starts at full tip — the DSP's own phase depends on
+ * when playback started — but the shape, the ±75° swing, the
+ * three-turn swing and the period are the DSP's exactly.
+ *
+ * The shape eases between the two instead of snapping. Off, the
+ * guide still shows the selected mode's shape and the point waits
+ * dim at its rest place, so the picture never claims the other
+ * mode while the card is off.
  */
 @Composable
 internal fun OrbitPreview(
@@ -642,22 +657,28 @@ internal fun OrbitPreview(
     time: State<Float>,
     modifier: Modifier = Modifier,
     reduced: Boolean = false,
+    // Which mode the card has selected, for the shape shown while
+    // both are off; the live setting wins whenever one is on.
+    showSpace: Boolean = false,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
     val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    // Same precedence as the DSP: 3D takes over from 8D.
     val period = when {
         space.periodSeconds > 0f -> space.periodSeconds
         eightD.periodSeconds > 0f -> eightD.periodSeconds
         else -> 0f
     }
+    val spaceShown = space != Space3DSpeed.OFF ||
+            (eightD == EightD.OFF && showSpace)
     val on by animateFloatAsState(
         if (period > 0f) 1f else 0f,
         tween(if (reduced) 0 else 400),
         label = "orbitOn",
     )
     val tall by animateFloatAsState(
-        if (space != Space3DSpeed.OFF) 1f else 0f,
+        if (spaceShown) 1f else 0f,
         tween(if (reduced) 0 else 500),
         label = "orbitTall",
     )
@@ -666,39 +687,94 @@ internal fun OrbitPreview(
         val centre = Offset(size.width / 2f, size.height / 2f)
         val radius = min(size.width * 0.36f, size.height * 0.44f)
         val rx = radius
-        val ry = radius * (0.42f + 0.58f * tall)
-        // The radar: three rings and the cross through the head.
-        for (ringIndex in 1..3) {
-            drawOval(
-                faint.copy(alpha = 0.20f),
-                topLeft = Offset(centre.x - rx * ringIndex / 3f, centre.y - ry * ringIndex / 3f),
-                size = Size(rx * 2f * ringIndex / 3f, ry * 2f * ringIndex / 3f),
-                style = Stroke(1.dp.toPx()),
+        // Flat radar depth (front/back) and the tall loop's height.
+        val ryFlat = radius * 0.42f
+        val rz = radius * 0.82f
+        // 8D guide: three flat rings and the cross through the head,
+        // fading out as the loop stands up.
+        if (tall < 0.99f) {
+            val guide = faint.copy(alpha = 0.20f * (1f - tall))
+            for (ringIndex in 1..3) {
+                drawOval(
+                    guide,
+                    topLeft = Offset(
+                        centre.x - rx * ringIndex / 3f,
+                        centre.y - ryFlat * ringIndex / 3f,
+                    ),
+                    size = Size(rx * 2f * ringIndex / 3f, ryFlat * 2f * ringIndex / 3f),
+                    style = Stroke(1.dp.toPx()),
+                )
+            }
+            drawLine(
+                guide,
+                Offset(centre.x - rx, centre.y), Offset(centre.x + rx, centre.y),
+                strokeWidth = 1.dp.toPx(),
+            )
+            drawLine(
+                guide,
+                Offset(centre.x, centre.y - ryFlat), Offset(centre.x, centre.y + ryFlat),
+                strokeWidth = 1.dp.toPx(),
             )
         }
-        drawLine(
-            faint.copy(alpha = 0.20f),
-            Offset(centre.x - rx, centre.y), Offset(centre.x + rx, centre.y),
-            strokeWidth = 1.dp.toPx(),
-        )
-        drawLine(
-            faint.copy(alpha = 0.20f),
-            Offset(centre.x, centre.y - ry), Offset(centre.x, centre.y + ry),
-            strokeWidth = 1.dp.toPx(),
-        )
-        val angle = if (period > 0f) (t / period) * 2f * PI.toFloat() else 0f
-        // Front is the bottom of the picture, nearest the
-        // listener: the point starts there, travels to their
-        // left first, swelling in front and shrinking behind.
-        fun pointAt(a: Float): Offset =
-            Offset(centre.x - sin(a) * rx, centre.y + cos(a) * ry)
-        val at = pointAt(angle)
-        val front = cos(angle)
+        // 3D guide: the tall loop over and under the head, dashed so
+        // it reads as a path through height, not another radar ring.
+        // Its height is the loop at full 75° tip, depth counted in.
+        if (tall > 0.01f) {
+            val loopRy = rz * ORBIT_TILT_SIN + ryFlat * ORBIT_TILT_COS
+            drawOval(
+                tertiary.copy(alpha = 0.35f * tall),
+                topLeft = Offset(centre.x - rx, centre.y - loopRy),
+                size = Size(rx * 2f, loopRy * 2f),
+                style = Stroke(
+                    1.2.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(
+                        floatArrayOf(5.dp.toPx(), 4.dp.toPx()),
+                    ),
+                ),
+            )
+            drawLine(
+                faint.copy(alpha = 0.20f * tall),
+                Offset(centre.x, centre.y - loopRy), Offset(centre.x, centre.y + loopRy),
+                strokeWidth = 1.dp.toPx(),
+            )
+            // Ear level stays marked, so over/under reads against it.
+            drawLine(
+                faint.copy(alpha = 0.20f * tall),
+                Offset(centre.x - rx, centre.y), Offset(centre.x + rx, centre.y),
+                strokeWidth = 1.dp.toPx(),
+            )
+        }
+        // Where the sound is at picture time [tau], and how far in
+        // front of the listener (for its size). Both modes start in
+        // front and travel to the listener's right first, as the
+        // DSP's sin(turn) does.
+        fun placeAt(tau: Float): Pair<Offset, Float> {
+            val turn = if (period > 0f) (tau / period) * 2f * PI.toFloat() else 0f
+            val side = sin(turn)
+            val ahead = cos(turn)
+            // 8D: flat, front at the bottom of the radar.
+            val flat = Offset(centre.x + side * rx, centre.y + ahead * ryFlat)
+            // 3D: the DSP's tilted circle, height drawn as height.
+            val tilt = ORBIT_TILT_MAX *
+                    if (period > 0f) cos((tau / (period * 3f)) * 2f * PI.toFloat()) else 1f
+            val front = ahead * cos(tilt)
+            val up = ahead * sin(tilt)
+            val loop = Offset(
+                centre.x + side * rx,
+                centre.y - up * rz + front * ryFlat,
+            )
+            val at = Offset(
+                flat.x + (loop.x - flat.x) * tall,
+                flat.y + (loop.y - flat.y) * tall,
+            )
+            return at to (ahead + (front - ahead) * tall)
+        }
+        val (at, front) = placeAt(t)
         val pointR = (4.2f + 2.4f * (0.5f + 0.5f * front)) * (0.75f + 0.25f * on)
         // The wake: where the point just was, fading behind it.
-        if (on > 0.01f) {
+        if (on > 0.01f && period > 0f) {
             for (k in 1..5) {
-                val wake = pointAt(angle - k * 0.13f)
+                val wake = placeAt(t - k * 0.13f * period / (2f * PI.toFloat())).first
                 dot(
                     wake,
                     pointR * (1f - k * 0.15f),
@@ -738,6 +814,11 @@ internal fun OrbitPreview(
         glowDot(at, pointR, tertiary, 0.45f + 0.55f * on)
     }
 }
+
+/** How far the 3D circle tips, as in Space3D: 75 degrees, in radians. */
+private const val ORBIT_TILT_MAX = 1.3089969f
+private val ORBIT_TILT_SIN = sin(ORBIT_TILT_MAX)
+private val ORBIT_TILT_COS = cos(ORBIT_TILT_MAX)
 
 /**
  * Bass boost as the shelf it is: the low end lifted as high as

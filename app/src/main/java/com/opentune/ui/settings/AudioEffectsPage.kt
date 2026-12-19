@@ -374,7 +374,12 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             },
             onVisible = { orbitVisible = it },
             preview = {
-                OrbitPreview(sound.eightD, sound.space, orbitTime, Modifier.fillMaxWidth().height(132.dp), reduced = reduced)
+                OrbitPreview(
+                    sound.eightD, sound.space, orbitTime,
+                    Modifier.fillMaxWidth().height(132.dp),
+                    reduced = reduced,
+                    showSpace = shownMode == "3D",
+                )
             },
             options = {
                 PillSegmented(
