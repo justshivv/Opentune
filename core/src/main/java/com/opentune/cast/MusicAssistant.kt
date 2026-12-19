@@ -574,6 +574,27 @@ class MusicAssistant(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w(TAG, "$name: ${e.message}") })
     private val _status = MutableStateFlow(RemoteStatus())
     override val status: StateFlow<RemoteStatus> = _status
+    /** A single decision for this receiver. Stale taps cannot answer a later hand-off. */
+    class HandOffPrompt internal constructor(val action: Action, internal val proceed: () -> Unit) {
+        enum class Action { PLAY_NEXT, RETRY, NONE }
+    }
+
+    private val _handOffPrompt = MutableStateFlow<HandOffPrompt?>(null)
+    val handOffPrompt: StateFlow<HandOffPrompt?> = _handOffPrompt
+
+    internal fun offerHandOff(action: HandOffPrompt.Action, proceed: () -> Unit) {
+        if (!closed) _handOffPrompt.value = HandOffPrompt(action, proceed)
+    }
+
+    internal fun clearHandOffPrompt() {
+        _handOffPrompt.value = null
+    }
+
+    fun answerHandOff(prompt: HandOffPrompt, confirm: Boolean) {
+        if (!_handOffPrompt.compareAndSet(prompt, null)) return
+        if (confirm && !closed && prompt.action != HandOffPrompt.Action.NONE) prompt.proceed()
+    }
+
     private val _queue = MutableStateFlow(MaQueue())
     /** The queue as it last said it was. */
     val queue: StateFlow<MaQueue> = _queue
@@ -964,6 +985,7 @@ class MusicAssistant(
 
     override fun close() {
         closed = true
+        clearHandOffPrompt()
         listening?.cancel()
         seeking?.cancel()
         unreachable?.cancel()

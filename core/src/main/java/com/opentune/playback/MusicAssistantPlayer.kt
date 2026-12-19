@@ -17,6 +17,7 @@ import com.opentune.cast.Cast
 import com.opentune.cast.CastMedia
 import com.opentune.cast.MaItem
 import com.opentune.cast.MusicAssistant
+import com.opentune.cast.MusicAssistant.HandOffPrompt.Action
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.model.Song
 import kotlin.math.abs
@@ -30,6 +31,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -76,6 +78,18 @@ class MusicAssistantPlayer(
     /** Its own work, all stopped when it's released. */
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     private var local: Local? = null
+        set(value) {
+            val previous = field
+            field = value
+            // A queue edit can change which action is available. Retire the old buttons
+            // even when the replacement has the same label.
+            if (ma.handOffPrompt.value == null || previous == null) return
+            when {
+                value == null || value.sending || previous.items[previous.index].mediaId != value.items[value.index].mediaId ->
+                    ma.clearHandOffPrompt()
+                previous.items !== value.items -> offerHandOff()
+            }
+        }
     private var pendingSeek: PendingSeek? = null
     private var pendingPlay: Boolean? = null
     private var pendingPlayUntil = 0L
@@ -115,6 +129,9 @@ class MusicAssistantPlayer(
     /** Shows the phone's [items], paused, and hands them over when played. */
     fun stage(items: List<MediaItem>, index: Int, positionMs: Long) {
         if (items.isEmpty()) return
+        ma.clearHandOffPrompt()
+        handing?.cancel()
+        cancelPendingEdits()
         local = Local(items, index.coerceIn(0, items.lastIndex), positionMs, play = false, sending = false)
         invalidateState()
     }
@@ -124,9 +141,33 @@ class MusicAssistantPlayer(
         edits.clear()
     }
 
+    private fun Local.nextCandidate() = (index + 1..items.lastIndex).firstOrNull { !Cast.phoneOnly(items[it]) }
+
+    private fun offerHandOff() {
+        val paused = local ?: return
+        val action = when {
+            !Cast.phoneOnly(paused.items[paused.index]) -> Action.RETRY
+            paused.nextCandidate() != null -> Action.PLAY_NEXT
+            else -> Action.NONE
+        }
+        ma.offerHandOff(action) proceed@{
+            // The queue or position may have changed while the question was visible.
+            val current = local ?: return@proceed
+            if (!scope.isActive || current.sending || current.play) return@proceed
+            val next = action == Action.PLAY_NEXT
+            val index = if (next) current.nextCandidate() ?: return@proceed else current.index
+            handOff(current.items, index, if (next) 0L else current.positionMs)
+        }
+    }
+
+    private fun notifySkipped() {
+        Cast.say(com.opentune.i18n.Tr.t("Skipped Telegram audio. It can only play on this device."))
+    }
+
     // Kept apart from the public calls: a command's handler mustn't refresh the state itself.
     private fun startHandOff(items: List<MediaItem>, index: Int, positionMs: Long) {
         if (items.isEmpty()) return
+        ma.clearHandOffPrompt()
         val at = index.coerceIn(0, items.lastIndex)
         local = Local(items, at, positionMs, play = true, sending = true, before = ma.queue.value.itemId)
         pendingSeek = null
@@ -142,15 +183,14 @@ class MusicAssistantPlayer(
                 handed.clear()
                 itemsById.clear()
             }
-            // Keep the selected song and its position paused if preparation fails, even for
-            // unsupported tracks. Let the listener retry or choose another song.
+            // A phone-only selection must never silently give its resume position to the next song.
             val first = withTimeoutOrNull(HAND_OFF_GIVE_UP_MS) { prepared(songs.first(), true) }
             if (first == null) {
                 // Edits are already in the phone queue. The speaker still has its previous queue.
                 cancelPendingEdits()
                 local = local?.copy(play = false, sending = false)
                 pendingPlay = null
-                Cast.say(com.opentune.i18n.Tr.t("Couldn't cast this song. Try again or choose another song."))
+                offerHandOff()
                 handler.post { invalidateState() }
                 return@launch
             }
@@ -158,7 +198,13 @@ class MusicAssistantPlayer(
             local = local?.copy(since = SystemClock.elapsedRealtime())
             handler.postDelayed({ settle(); invalidateState() }, HAND_OFF_GIVE_UP_MS + 100)
             val ready = flow {
+                var notified = false
                 songs.forEachIndexed { i, item ->
+                    if (i > 0 && Cast.phoneOnly(item)) {
+                        if (!notified) notifySkipped()
+                        notified = true
+                        return@forEachIndexed
+                    }
                     val media = if (i == 0) first else prepared(item, false) ?: return@forEachIndexed
                     synchronized(handed) { handed += media to item }
                     emit(media)
@@ -303,7 +349,7 @@ class MusicAssistantPlayer(
 
     /** [item] as the speaker should get it, or null if it can't be: the cast ended meanwhile, say, which is no reason to crash. */
     private suspend fun prepared(item: MediaItem, lookUpNow: Boolean): CastMedia? = try {
-        prepare(item, lookUpNow)
+        if (Cast.phoneOnly(item)) null else prepare(item, lookUpNow)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -403,7 +449,10 @@ class MusicAssistantPlayer(
         local?.let { l ->
             val index = mediaItemIndex.coerceIn(0, l.items.lastIndex)
             when {
-                !l.sending -> local = l.copy(index = index, positionMs = position)
+                !l.sending -> {
+                    if (index != l.index) ma.clearHandOffPrompt()
+                    local = l.copy(index = index, positionMs = position)
+                }
                 // Another song picked while they go over: they go again, from it.
                 index != l.index -> startHandOff(l.items, index, position)
                 else -> local = l.copy(positionMs = position)
@@ -452,6 +501,7 @@ class MusicAssistantPlayer(
         val position = if (startPositionMs == C.TIME_UNSET) 0 else startPositionMs
         // Something new picked while casting: it goes to the speaker, unless nothing's been sent yet.
         if (local?.sending == false) {
+            ma.clearHandOffPrompt()
             if (mediaItems.isNotEmpty()) local = Local(mediaItems, index, position, play = false, sending = false)
         } else {
             startHandOff(mediaItems, index, position)
@@ -460,6 +510,7 @@ class MusicAssistantPlayer(
     }
 
     override fun handleAddMediaItems(index: Int, mediaItems: List<MediaItem>): ListenableFuture<*> {
+        if (local?.sending != false && mediaItems.any(Cast::phoneOnly)) notifySkipped()
         local?.let { l ->
             val at = index.coerceIn(0, l.items.size)
             local = l.copy(
@@ -570,6 +621,7 @@ class MusicAssistantPlayer(
 
     override fun handleRelease(): ListenableFuture<*> {
         // The hand-off too: songs still going over would land after the cast has ended.
+        ma.clearHandOffPrompt()
         scope.cancel()
         handler.removeCallbacksAndMessages(null)
         return Futures.immediateVoidFuture()
