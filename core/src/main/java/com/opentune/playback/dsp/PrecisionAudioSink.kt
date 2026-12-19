@@ -77,6 +77,8 @@ class PrecisionAudioSink(
 
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         val format = audioSinkConfig.format
+        // Configured again at each new stream, for its period: whose audio comes next.
+        if (meterLevels) com.opentune.playback.StreamLoudness.streamPeriod(audioSinkConfig.mediaPeriodId)
         // A buffer still being written is never left behind here: handleBuffer doesn't let the
         // decoder's buffer go (so no new format can come) until all of it is written.
         pending = null
@@ -265,7 +267,7 @@ class PrecisionAudioSink(
     /**
      * The audio from here on is of a new stream (the next song in a gapless run, or one sought
      * to), whose place in its song is its stamp less [outputStreamOffsetUs]. Called in step with
-     * the audio: before the new stream's first buffer, after the last of the one before.
+     * the audio: after the last buffer of the one before, and before [configure] for the new one.
      */
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
         if (meterLevels) com.opentune.playback.StreamLoudness.streamOffset(outputStreamOffsetUs)

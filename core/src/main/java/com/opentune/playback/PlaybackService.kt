@@ -613,6 +613,7 @@ class PlaybackService : MediaLibraryService() {
         }
         player.addListener(playerListener)
         player.addAnalyticsListener(PipelineTelemetry)
+        player.addAnalyticsListener(periodWatch)
 
         val effects = SoundEffects(player)
         soundEffects = effects
@@ -1816,13 +1817,6 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            // A new play, even of the same song again (repeat one): measured afresh (see StreamLoudness.play).
-            // Not the same item updated where it stands (its artist credit corrected): that's still the
-            // same play, with no flush, and counting it anew dropped the rest of its audio. The same
-            // song loaded again (a new queue holding it) is a new play: it comes as a new period.
-            val playItem = mediaItem?.let { Triple(it.mediaId, it.localConfiguration?.uri, playingPeriodUid()) }
-            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED || playItem != streamPlayItem) streamPlay++
-            streamPlayItem = playItem
             nowPlayingId = mediaItem?.mediaId
             if (mediaItem?.mediaId != videoModeSongId) videoModeSongId = null
             // A video picked to play as a video (a Home video card): onto its picture as it starts.
@@ -1902,7 +1896,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             // The queue played out: the last stream's play is finished.
-            if (playbackState == Player.STATE_ENDED) StreamLoudness.play(null, streamPlay, 0L)
+            if (playbackState == Player.STATE_ENDED) StreamLoudness.play(null, (mediaSession?.player as? ExoPlayer)?.let(::periodPlaying), 0L)
             watchStall(playbackState)
             watchVideoStall(playbackState)
             if (playbackState == Player.STATE_READY) {
@@ -2260,17 +2254,31 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private var loudnessRetry: Job? = null
-    /** Counts the player's moves from song to song, for [StreamLoudness] to tell one play from the next. */
-    private var streamPlay = 0L
-    /** The song, address and period [streamPlay] last counted. */
-    private var streamPlayItem: Triple<String, android.net.Uri?, Any?>? = null
-
-    /** The player's period playing now, which an in-place update keeps and a reload replaces. */
-    private fun playingPeriodUid(): Any? = (mediaSession?.player as? ExoPlayer)?.let { p ->
-        p.currentTimeline.takeUnless { it.isEmpty }?.let { t ->
-            runCatching { t.getPeriod(p.currentPeriodIndex, androidx.media3.common.Timeline.Period(), true).uid }.getOrNull()
+    /**
+     * The Media3 period playing: one play of one queue item, a new one for a repeat, a reload or a
+     * return to it, the same through an in-place update (its artist credit corrected). The sink
+     * is told each stream's, so [StreamLoudness] knows whose audio it's given.
+     */
+    private var playingPeriod: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId? = null
+    /** The queue position [playingPeriod] is at. */
+    private var playingPeriodIndex = C.INDEX_UNSET
+    private val periodWatch = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+        override fun onEvents(player: Player, events: androidx.media3.exoplayer.analytics.AnalyticsListener.Events) {
+            if (events.size() == 0) return
+            val time = events.getEventTime(events.get(events.size() - 1))
+            if (time.currentMediaPeriodId == playingPeriod && time.currentWindowIndex == playingPeriodIndex) return
+            playingPeriod = time.currentMediaPeriodId
+            playingPeriodIndex = time.currentWindowIndex
+            (player as? ExoPlayer)?.let(::nameStreamPlay)
         }
     }
+
+    /**
+     * The period playing, once known for the item the player is on: a song's own transition is
+     * heard here before or after the period's (Media3 doesn't say which), and until both agree
+     * the play is named with none, which measures nothing rather than the wrong song.
+     */
+    private fun periodPlaying(player: ExoPlayer) = playingPeriod?.takeIf { playingPeriodIndex == player.currentMediaItemIndex }
     /**
      * Each stream's lasting identity, as first found: [ExternalStreams] lets its renditions go
      * (after two hours, or when one fails), and a song still playing keeps its identity.
@@ -2403,7 +2411,7 @@ class PlaybackService : MediaLibraryService() {
         val key = external?.takeIf { normalizing }?.let { streamKeyFor(item, it) }
             ?.takeIf { loudnessPickFor(item).let { pick -> pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null && !blended) } }
         val durationMs = player.duration.takeIf { it > 0 } ?: item?.mediaMetadata?.durationMs ?: 0L
-        StreamLoudness.play(key, streamPlay, durationMs, levelling = normalizing)
+        StreamLoudness.play(key, periodPlaying(player), durationMs, levelling = normalizing)
         return key to durationMs
     }
 

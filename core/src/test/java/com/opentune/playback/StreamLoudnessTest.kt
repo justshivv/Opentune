@@ -22,6 +22,7 @@ class StreamLoudnessTest {
     @Before fun fresh() {
         StreamLoudness.stop()
         StreamLoudness.awaitIdle()
+        StreamLoudness.streamPeriod(null)
     }
 
     @Test fun aSongHeardWholeKeepsLoudnessAndPeak() {
@@ -122,12 +123,20 @@ class StreamLoudnessTest {
         return buf
     }
 
+    private var lastPeriod: String? = null
+    private var lastOffset = Long.MIN_VALUE
+
     /**
-     * [audio] of the stream at [offset], in decoder-sized pieces of whole frames as the sink sees
-     * them, the first [fromUs] into its song.
+     * [audio] of the play [period] whose song starts at [offset] on the player's clock, in
+     * decoder-sized pieces of whole frames as the sink sees them, the first [fromUs] into its
+     * song. A new period or offset is told to the sink first, as Media3 does at a new stream.
      */
-    private fun play(offset: Long, audio: ByteBuffer, fromUs: Long = 0L, encoding: Int = C.ENCODING_PCM_16BIT, rate: Int = 44_100) {
-        StreamLoudness.streamOffset(offset)
+    private fun play(period: String, offset: Long, audio: ByteBuffer, fromUs: Long = 0L, encoding: Int = C.ENCODING_PCM_16BIT, rate: Int = 44_100) {
+        if (offset != lastOffset || period != lastPeriod) {
+            StreamLoudness.streamOffset(offset)
+            StreamLoudness.streamPeriod(period)
+            lastOffset = offset; lastPeriod = period
+        }
         val frameBytes = 2 * when (encoding) { C.ENCODING_PCM_8BIT -> 1; C.ENCODING_PCM_16BIT -> 2; C.ENCODING_PCM_24BIT -> 3; else -> 4 }
         var frames = 0L
         while (audio.hasRemaining()) {
@@ -136,6 +145,10 @@ class StreamLoudnessTest {
             frames += piece.limit() / frameBytes
             audio.position(audio.position() + piece.limit())
         }
+    }
+
+    private fun flushed() {
+        StreamLoudness.flushed()
     }
 
     private fun figure(key: String): Pair<Double, Double?>? {
@@ -148,9 +161,9 @@ class StreamLoudnessTest {
             // 8 bits round a -20 dBFS tone's crest by a few tenths of a dB.
             val within = if (encoding == C.ENCODING_PCM_8BIT) 0.5 else 0.2
             val key = "addon:test-$n"
-            StreamLoudness.play(key, 10L + n, 40_000)
-            play(first + n, tone(-20.0, 40, encoding), encoding = encoding)
-            StreamLoudness.play(null, 10L + n, 0)
+            StreamLoudness.play(key, "whole-$n", 40_000)
+            play("whole-$n", first + n, tone(-20.0, 40, encoding), encoding = encoding)
+            StreamLoudness.play(null, "whole-$n", 0)
             val (db, peak) = figure(key)!!
             assertEquals("encoding $encoding", -20.0 + 14.0, db, 0.15)
             assertEquals(-20.0, peak!!, within)
@@ -158,62 +171,72 @@ class StreamLoudnessTest {
     }
 
     @Test fun aPlayNotHeardEnoughLeavesNoFigure() {
-        StreamLoudness.play("addon:short", 1, 200_000)
-        play(first, tone(-20.0, 35))
-        StreamLoudness.play(null, 1, 0, levelling = true)
+        StreamLoudness.play("addon:short", "p", 200_000)
+        play("p", first, tone(-20.0, 35))
+        StreamLoudness.play(null, "p", 0)
         assertNull(figure("addon:short"))
     }
 
     @Test fun aPartHeardAgainAfterASeekBackIsCountedOnce() {
         // 25 s, then back to the start and the same 25 s again: 25 s heard, too little to keep.
-        StreamLoudness.play("addon:seek", 1, 40_000)
-        play(first, tone(-20.0, 25))
-        StreamLoudness.flushed()
-        play(first, tone(-20.0, 25))
-        StreamLoudness.play(null, 1, 0, levelling = true)
+        StreamLoudness.play("addon:seek", "p", 40_000)
+        play("p", first, tone(-20.0, 25))
+        flushed()
+        play("p", first, tone(-20.0, 25))
+        StreamLoudness.play(null, "p", 0)
         assertNull(figure("addon:seek"))
         // Back to 10 s and on to the end: all 40 s heard once, kept with its peak.
-        StreamLoudness.play("addon:seek2", 2, 40_000)
-        play(first + 1, tone(-20.0, 25))
-        StreamLoudness.flushed()
-        play(first + 1, tone(-20.0, 30), fromUs = 10_000_000L)
-        StreamLoudness.play(null, 2, 0)
+        StreamLoudness.play("addon:seek2", "q", 40_000)
+        play("q", first + 1, tone(-20.0, 25))
+        flushed()
+        play("q", first + 1, tone(-20.0, 30), fromUs = 10_000_000L)
+        StreamLoudness.play(null, "q", 0)
         assertNotNull(figure("addon:seek2")!!.second)
     }
 
     @Test fun aSeekForwardKeepsLoudnessButNoPeak() {
-        StreamLoudness.play("addon:seek-forward", 1, 40_000)
-        play(first, tone(-20.0, 20))
-        StreamLoudness.flushed()
+        StreamLoudness.play("addon:seek-forward", "p", 40_000)
+        play("p", first, tone(-20.0, 20))
+        flushed()
         // 1.5 s skipped over: nearly all of it heard, but not every peak.
-        play(first, tone(-20.0, 20), fromUs = 21_500_000L)
-        StreamLoudness.play(null, 1, 0, levelling = true)
+        play("p", first, tone(-20.0, 20), fromUs = 21_500_000L)
+        StreamLoudness.play(null, "p", 0)
         assertNull(figure("addon:seek-forward")!!.second)
     }
 
-    // A play joined partway (levelling turned on, a stream named late) used to keep a peak.
+    // A play joined partway (levelling turned on) used to keep a peak.
     @Test fun aPlayJoinedPartwayKeepsNoPeak() {
-        StreamLoudness.play(null, 1, 0, levelling = true)
-        play(first, tone(-20.0, 30))
-        StreamLoudness.play("addon:joined", 1, 70_000)
-        play(first, tone(-20.0, 40), fromUs = 30_000_000L)
-        StreamLoudness.play(null, 1, 0, levelling = true)
+        StreamLoudness.play(null, "p", 0, levelling = true)
+        play("p", first, tone(-20.0, 30))
+        StreamLoudness.play("addon:joined", "p", 70_000)
+        play("p", first, tone(-20.0, 40), fromUs = 30_000_000L)
+        StreamLoudness.play(null, "p", 0)
         val (db, peak) = figure("addon:joined")!!
         assertEquals(-6.0, db, 0.15)
         assertNull(peak)
     }
 
+    // Its rendition chosen a moment after it started: the start copied meanwhile is kept.
+    @Test fun aPlayNamedWithItsStreamAMomentInKeepsItsStart() {
+        StreamLoudness.play(null, "p", 0, levelling = true)
+        play("p", first, tone(-20.0, 1))
+        StreamLoudness.play("addon:chosen-late", "p", 40_000)
+        play("p", first, tone(-20.0, 39), fromUs = 1_000_000L)
+        StreamLoudness.play(null, "p", 0)
+        assertEquals(-20.0, figure("addon:chosen-late")!!.second!!, 0.2)
+    }
+
     // In a gapless run the next song reaches the sink before it's heard and named: it used to
     // be counted as the end of the song before.
     @Test fun theNextSongTakenAheadIsCountedAsItsOwn() {
-        StreamLoudness.play("addon:before", 1, 40_000)
-        play(first, tone(-20.0, 40))
+        StreamLoudness.play("addon:before", "a", 40_000)
+        play("a", first, tone(-20.0, 40))
         // The next song, far louder, its first second taken ahead.
         val next = first + 40_000_000L
-        play(next, tone(-6.0, 1))
-        StreamLoudness.play("addon:after", 2, 40_000)
-        play(next, tone(-6.0, 39), fromUs = 1_000_000L)
-        StreamLoudness.play(null, 2, 0)
+        play("b", next, tone(-6.0, 1))
+        StreamLoudness.play("addon:after", "b", 40_000)
+        play("b", next, tone(-6.0, 39), fromUs = 1_000_000L)
+        StreamLoudness.play(null, "b", 0)
         val (db, peak) = figure("addon:before")!!
         assertEquals(-6.0, db, 0.15)
         assertEquals(-20.0, peak!!, 0.2)
@@ -224,30 +247,30 @@ class StreamLoudnessTest {
     }
 
     @Test fun aStreamAfterAnUnmeasuredSongKeepsItsStart() {
-        StreamLoudness.play(null, 1, 0, levelling = true)
-        play(first, tone(-6.0, 10))
+        StreamLoudness.play(null, "a", 0, levelling = true)
+        play("a", first, tone(-6.0, 10))
         val next = first + 10_000_000L
-        play(next, tone(-20.0, 1))
-        StreamLoudness.play("addon:after-youtube", 2, 40_000)
-        play(next, tone(-20.0, 39), fromUs = 1_000_000L)
-        StreamLoudness.play(null, 2, 0)
+        play("b", next, tone(-20.0, 1))
+        StreamLoudness.play("addon:after-youtube", "b", 40_000)
+        play("b", next, tone(-20.0, 39), fromUs = 1_000_000L)
+        StreamLoudness.play(null, "b", 0)
         val (db, peak) = figure("addon:after-youtube")!!
         assertEquals(-6.0, db, 0.15)
         assertNotNull(peak)
     }
 
     // A play named again without moving (a figure landed, levelling switched) stays on its own
-    // stream: it used to take the next song's start, already in, and drop that song's audio.
-    @Test fun aPlayNamedAgainKeepsToItsOwnStream() {
-        StreamLoudness.play(null, 1, 0, levelling = true)
-        play(first, tone(-20.0, 39))
+    // audio: it used to take the next song's start, already in, and drop that song's audio.
+    @Test fun aPlayNamedAgainKeepsToItsOwnAudio() {
+        StreamLoudness.play(null, "a", 0, levelling = true)
+        play("a", first, tone(-20.0, 39))
         val next = first + 40_000_000L
-        play(next, tone(-6.0, 1))
+        play("b", next, tone(-6.0, 1))
         // The song playing named as a stream to measure, its last moment still to be heard.
-        StreamLoudness.play("addon:own", 1, 40_000)
-        StreamLoudness.play("addon:next", 2, 40_000)
-        play(next, tone(-6.0, 39), fromUs = 1_000_000L)
-        StreamLoudness.play(null, 2, 0)
+        StreamLoudness.play("addon:own", "a", 40_000)
+        StreamLoudness.play("addon:next", "b", 40_000)
+        play("b", next, tone(-6.0, 39), fromUs = 1_000_000L)
+        StreamLoudness.play(null, "b", 0)
         val (db, peak) = figure("addon:next")!!
         assertEquals(8.0, db, 0.15)
         assertEquals(-6.0, peak!!, 0.2)
@@ -256,71 +279,71 @@ class StreamLoudnessTest {
     // Levelling turned on partway through a song, with nothing copied while it was off: the song
     // playing is measured, not a stream from songs before.
     @Test fun levellingTurnedOnMeasuresTheSongPlaying() {
-        // On for the song before, which had its start copied; off for this one.
-        StreamLoudness.play(null, 1, 0, levelling = true)
-        play(first, tone(-6.0, 1))
-        StreamLoudness.play(null, 2, 0, levelling = false)
+        StreamLoudness.play(null, "a", 0, levelling = true)
+        play("a", first, tone(-6.0, 1))
+        StreamLoudness.play(null, "b", 0, levelling = false)
         val second = first + 100_000_000L
-        play(second, tone(-6.0, 1))
-        StreamLoudness.play("addon:turned-on", 2, 60_000, levelling = true)
-        play(second, tone(-20.0, 40), fromUs = 10_000_000L)
-        StreamLoudness.play(null, 2, 0)
+        play("b", second, tone(-6.0, 1))
+        StreamLoudness.play("addon:turned-on", "b", 60_000, levelling = true)
+        play("b", second, tone(-20.0, 40), fromUs = 10_000_000L)
+        StreamLoudness.play(null, "b", 0)
         val (db, peak) = figure("addon:turned-on")!!
         assertEquals(-6.0, db, 0.15)
         assertNull(peak)
     }
 
     @Test fun withLevellingOffNothingIsCopiedAhead() {
-        StreamLoudness.play(null, 1, 0, levelling = false)
-        play(first, tone(-6.0, 1))
+        StreamLoudness.play(null, "a", 0, levelling = false)
+        play("a", first, tone(-6.0, 1))
         val next = first + 10_000_000L
-        play(next, tone(-20.0, 2))
+        play("b", next, tone(-20.0, 2))
         // Levelling turned on as the stream starts: its first 2 s weren't taken, so no peak.
-        StreamLoudness.play("addon:levelling-off", 2, 40_000)
-        play(next, tone(-20.0, 38), fromUs = 2_000_000L)
-        StreamLoudness.play(null, 2, 0)
+        StreamLoudness.play("addon:levelling-off", "b", 40_000)
+        play("b", next, tone(-20.0, 38), fromUs = 2_000_000L)
+        StreamLoudness.play(null, "b", 0)
         assertNull(figure("addon:levelling-off")!!.second)
     }
 
-    // A song taken ahead, then not the one moved to, with no flush between: the stream that
-    // comes next is the song's own.
-    @Test fun aSongNamedBeforeItsAudioCameIsMeasuredFromItsOwn() {
-        StreamLoudness.play(null, 1, 0, levelling = true)
-        play(first, tone(-20.0, 1))
-        play(first + 100_000_000L, tone(-1.0, 2))
-        StreamLoudness.play("addon:late", 2, 40_000)
-        play(first + 200_000_000L, tone(-20.0, 40))
-        StreamLoudness.play(null, 2, 0)
-        val (db, peak) = figure("addon:late")!!
-        assertEquals(-6.0, db, 0.15)
-        assertEquals(-20.0, peak!!, 0.2)
-    }
-
-    // Skipped to: the song skipped from goes on reaching the sink until it's flushed.
+    // Skipped to: the song skipped from goes on reaching the sink until it's flushed, and Media3
+    // starts the song sought to at the same offset again.
     @Test fun whatCameBeforeTheSkipsFlushIsNotTheNewSong() {
-        StreamLoudness.play("addon:from", 1, 200_000)
-        play(first, tone(-20.0, 10))
-        StreamLoudness.play("addon:skipped-to", 2, 40_000)
-        // The song skipped from, far louder, still coming.
-        play(first, tone(-1.0, 1), fromUs = 10_000_000L)
-        StreamLoudness.flushed()
-        // Media3 starts the song sought to at the same offset again.
-        play(first, tone(-20.0, 40))
-        StreamLoudness.play(null, 2, 0)
+        StreamLoudness.play("addon:from", "a", 200_000)
+        play("a", first, tone(-20.0, 10))
+        StreamLoudness.play("addon:skipped-to", "c", 40_000)
+        play("a", first, tone(-1.0, 1), fromUs = 10_000_000L)
+        flushed()
+        play("c", first, tone(-20.0, 40))
+        StreamLoudness.play(null, "c", 0)
         val (db, peak) = figure("addon:skipped-to")!!
         assertEquals(-6.0, db, 0.15)
         assertEquals(-20.0, peak!!, 0.2)
     }
 
+    // The same skip, with the flush and the new song's audio heard of before the song is named:
+    // it used to be counted as the song skipped from, at the same offset.
+    @Test fun aSkipsNewAudioHeardOfFirstIsStillTheNewSongs() {
+        StreamLoudness.play("addon:left", "a", 200_000)
+        play("a", first, tone(-1.0, 10))
+        flushed()
+        play("c", first, tone(-20.0, 2))
+        StreamLoudness.play("addon:arrived", "c", 40_000)
+        play("c", first, tone(-20.0, 38), fromUs = 2_000_000L)
+        StreamLoudness.play(null, "c", 0)
+        val (db, peak) = figure("addon:arrived")!!
+        assertEquals(-6.0, db, 0.15)
+        assertEquals(-20.0, peak!!, 0.2)
+        assertNull(figure("addon:left"))
+    }
+
     @Test fun aSkipPastTheSongTakenAheadMeasuresTheSongSkippedTo() {
-        StreamLoudness.play("addon:playing", 1, 200_000)
-        play(first, tone(-20.0, 10))
+        StreamLoudness.play("addon:playing", "a", 200_000)
+        play("a", first, tone(-20.0, 10))
         // The next song's start, taken ahead, then a skip to another one.
-        play(first + 200_000_000L, tone(-1.0, 1))
-        StreamLoudness.play("addon:chosen", 2, 40_000)
-        StreamLoudness.flushed()
-        play(first, tone(-20.0, 40))
-        StreamLoudness.play(null, 2, 0)
+        play("b", first + 200_000_000L, tone(-1.0, 1))
+        StreamLoudness.play("addon:chosen", "c", 40_000)
+        flushed()
+        play("c", first, tone(-20.0, 40))
+        StreamLoudness.play(null, "c", 0)
         val (db, peak) = figure("addon:chosen")!!
         assertEquals(-6.0, db, 0.15)
         assertEquals(-20.0, peak!!, 0.2)
@@ -330,20 +353,30 @@ class StreamLoudnessTest {
     // second, which used to be read before it was kept.
     @Test fun repeatingASongKeepsTheFirstPlayAndSaysSo() {
         val before = StreamLoudness.revision.value
-        StreamLoudness.play("addon:repeat", 1, 40_000)
-        play(first, tone(-20.0, 40))
-        play(first + 40_000_000L, tone(-20.0, 1))
-        StreamLoudness.play("addon:repeat", 2, 40_000)
+        StreamLoudness.play("addon:repeat", "once", 40_000)
+        play("once", first, tone(-20.0, 40))
+        play("again", first + 40_000_000L, tone(-20.0, 1))
+        StreamLoudness.play("addon:repeat", "again", 40_000)
         assertNotNull(figure("addon:repeat")!!.second)
         assertTrue(StreamLoudness.revision.value > before)
     }
 
+    // Prepared again after an error: the same play goes on at another offset.
+    @Test fun aPlayPreparedAgainGoesOnWhereItWas() {
+        StreamLoudness.play("addon:recovered", "p", 40_000)
+        play("p", first + 300_000_000L, tone(-20.0, 20))
+        flushed()
+        play("p", first, tone(-20.0, 20), fromUs = 20_000_000L)
+        StreamLoudness.play(null, "p", 0)
+        assertEquals(-20.0, figure("addon:recovered")!!.second!!, 0.2)
+    }
+
     @Test fun theNextSongInAnotherFormatEndsNothingEarly() {
-        StreamLoudness.play("addon:gapless", 1, 40_000)
-        play(first, tone(-20.0, 40))
+        StreamLoudness.play("addon:gapless", "a", 40_000)
+        play("a", first, tone(-20.0, 40))
         // The next song, at 48 kHz and far louder, taken ahead before the song changes.
-        play(first + 40_000_000L, tone(-1.0, 1, rate = 48_000), rate = 48_000)
-        StreamLoudness.play(null, 2, 0)
+        play("b", first + 40_000_000L, tone(-1.0, 1, rate = 48_000), rate = 48_000)
+        StreamLoudness.play(null, "b", 0)
         val (db, peak) = figure("addon:gapless")!!
         assertEquals(-6.0, db, 0.15)
         assertEquals(-20.0, peak!!, 0.2)

@@ -28,9 +28,12 @@ import kotlinx.serialization.json.Json
  * the song plays, before any effect touches it, and the figure is kept for the next time that
  * same stream plays. The first play goes unlevelled; later ones don't.
  *
- * Every piece of audio is placed by where in its song it falls: the player names each new
- * stream's offset as its audio starts reaching the sink ([streamOffset]), in step with the
- * audio itself, so a gapless run's next song, taken ahead, is never counted as the song before.
+ * Every piece of audio is known by the play it belongs to: Media3 tells the sink which period
+ * (one play of one queue item: a repeat, a reload or a return to it is another) each stream is
+ * ([streamPeriod]) and where its song starts ([streamOffset]), in step with the audio, and the
+ * main thread names the period playing and its stream's identity ([play]). So a gapless run's
+ * next song, taken ahead, is never counted as the song before, nor the rest of a song skipped
+ * from as the song skipped to, whichever of the two the metering thread hears of first.
  * A play is kept only from enough of its song: all of it, to within [GAP_US] at the start, the
  * end and anywhere between, for loudness and true peak; half of it for loudness alone (peaks in
  * the part not heard may be higher, so a lift keeps the cautious cap); less, nothing.
@@ -90,16 +93,11 @@ object StreamLoudness {
         }
     }
 
-    /** The main player's audio from one stream: one play of one song, placed by [offsetUs]. */
-    private class Segment(val offsetUs: Long) {
-        /** Taken as a play's own stream; [key] null for a play not measured, which still owns its stream. */
-        var claimed = false
+    /** The main player's audio from one play of one song (one Media3 period). */
+    private class Segment(val period: Any) {
+        /** The stream identity it's measured as; null while unclaimed (copied ahead, not yet named). */
         var key: String? = null
         var durationMs = 0L
-        /** When it was given its song ([System.nanoTime]), to tell a skip's flush from a seek within it. */
-        var boundNs = 0L
-        /** Given its song from audio that came before the song was named: taken ahead, or the song skipped from. */
-        var claimedAhead = false
         var meter: LoudnessMeter? = null
         var format: Pair<Int, Int>? = null
         val coverage = Coverage()
@@ -122,7 +120,7 @@ object StreamLoudness {
 
     // The main thread's: what it last said was playing.
     private var playingKey: String? = null
-    private var playingId = Long.MIN_VALUE
+    private var playingPeriod: Any? = null
     private var playingDurationMs = 0L
     /** Whether a stream is to be measured now: the playback thread copies audio over only then (and see [leadInUs]). */
     @Volatile private var wanted = false
@@ -131,17 +129,16 @@ object StreamLoudness {
 
     // The playback thread's.
     private var offsetUs = 0L
-    /** Audio copied over since the last stream change or flush while nothing was [wanted]. */
+    private var period: Any? = null
+    /** Audio copied over since the last new play or flush while nothing was [wanted]. */
     private var leadInUs = 0L
 
     // The metering thread's.
-    private val segments = LinkedHashMap<Long, Segment>()
-    /** The play being measured, once its audio has come. */
+    /** By period: the play being measured ([bound]) and audio copied ahead for plays not yet named. */
+    private val segments = LinkedHashMap<Any, Segment>()
     private var bound: Segment? = null
-    /** A play named before any of its audio came: it takes the next stream's audio that does. */
-    private var awaiting: Segment? = null
-    /** Streams whose play is finished: what's left of them in the sink isn't a new play. */
-    private val closed = HashSet<Long>()
+    /** Plays finished: what's left of their audio in the sink (a skip's, before the flush) isn't heard. */
+    private val closed = HashSet<Any>()
 
     fun init(context: Context) {
         val f = File(context.filesDir, "stream_loudness.json")
@@ -178,65 +175,66 @@ object StreamLoudness {
         durationMs >= MIN_SECONDS * 1000 && durationMs - fromMs.coerceAtLeast(0L) >= maxOf(PARTIAL * durationMs, MIN_SECONDS * 1000)
 
     /**
-     * The song playing is [key] (null: nothing to measure), the [playId]th song the player has
-     * moved to: a new one each time it moves, even to the same song again (repeat one). The play
-     * measured before is finished, and kept if enough of it was heard. [levelling] says whether
-     * the next song's start is worth copying ahead (see [LEAD_IN_US]); null leaves that as it was.
-     * Called on the main thread.
+     * The play under way is [period] (Media3's period for it: a new one for each play, even of
+     * the same song again), and its stream is [key] (null: nothing to measure). A play measured
+     * before is finished, and kept if enough of it was heard; a new key for the same play starts
+     * measuring it afresh from there. [levelling] says whether the next song's start is worth
+     * copying ahead (see [LEAD_IN_US]); null leaves that as it was. Called on the main thread.
      */
-    fun play(key: String?, playId: Long, durationMs: Long, levelling: Boolean? = null) {
+    fun play(key: String?, period: Any?, durationMs: Long, levelling: Boolean? = null) {
         levelling?.let { ahead = it }
-        if (key == playingKey && playId == playingId) {
+        if (key == playingKey && period == playingPeriod) {
             if (durationMs > 0 && durationMs != playingDurationMs) {
                 playingDurationMs = durationMs
-                worker.execute { (bound ?: awaiting)?.takeIf { it.key == key }?.durationMs = durationMs }
+                worker.execute { bound?.takeIf { it.key == key && it.period == period }?.durationMs = durationMs }
             }
             return
         }
-        val moved = playId != playingId
-        playingKey = key; playingId = playId; playingDurationMs = durationMs
-        wanted = key != null
-        val at = System.nanoTime()
-        worker.execute { name(key, durationMs, moved, at) }
+        playingKey = key; playingPeriod = period; playingDurationMs = durationMs
+        wanted = key != null && period != null
+        worker.execute { name(key, period, durationMs) }
     }
 
     /** Stops measuring, keeps what was heard, and writes the figures now: the service is going. */
     fun stop() {
-        playingKey = null; playingId = Long.MIN_VALUE; playingDurationMs = 0L
+        playingKey = null; playingPeriod = null; playingDurationMs = 0L
         wanted = false
         ahead = false
         worker.execute {
             bound?.let(::finish)
-            bound = null; awaiting = null
+            bound = null
             segments.clear(); closed.clear()
             pending?.cancel()
             write()
         }
     }
 
-    /** The audio the sink takes from now on is of the stream at [offsetUs] (Media3's offset for it). Playback thread. */
+    /** The audio the sink takes from now on starts its song at [offsetUs] (Media3's offset for it). Playback thread. */
     fun streamOffset(offsetUs: Long) {
         this.offsetUs = offsetUs
         leadInUs = 0L
-        // Marked even when nothing is copied over, so each play knows which stream is its own.
-        val at = System.nanoTime()
-        worker.execute { started(offsetUs, at) }
+    }
+
+    /** The audio the sink takes from now on is of the play [period] (from the sink's configuration). Playback thread. */
+    fun streamPeriod(period: Any?) {
+        if (period != this.period) leadInUs = 0L
+        this.period = period
     }
 
     /** The sink was flushed: a seek, a skip, a crossfade handing over. Playback thread. */
     fun flushed() {
         leadInUs = 0L
-        val at = System.nanoTime()
-        worker.execute { flush(at) }
+        worker.execute(::flush)
     }
 
     /**
      * Decoded audio from the main player's sink, before the effects, that will be heard at
      * [presentationTimeUs] on the player's clock. Called on the playback thread, which only
-     * copies it out. While nothing is being measured, the first moments of each new stream are
+     * copies it out. While nothing is being measured, the first moments of each new play are
      * still copied, for the song they turn out to be (see [LEAD_IN_US]).
      */
     fun feed(buffer: ByteBuffer, encoding: Int, channels: Int, sampleRate: Int, presentationTimeUs: Long) {
+        val play = period ?: return
         if (channels <= 0 || sampleRate <= 0 || presentationTimeUs == androidx.media3.common.C.TIME_UNSET) return
         if (!wanted && (!ahead || leadInUs >= LEAD_IN_US)) return
         val width = when (encoding) {
@@ -263,106 +261,53 @@ object StreamLoudness {
             androidx.media3.common.C.ENCODING_PCM_32BIT -> for (i in 0 until count) samples[i] = (view.getInt(at + i * 4) / 2147483648.0).toFloat()
             else -> for (i in 0 until count) samples[i] = view.getFloat(at + i * 4)
         }
-        val stream = offsetUs
-        val fedNs = System.nanoTime()
-        worker.execute { meter(stream, samples, channels, sampleRate, presentationTimeUs - stream, fedNs) }
+        val songUs = presentationTimeUs - offsetUs
+        worker.execute { meter(play, samples, channels, sampleRate, songUs) }
     }
 
-    /** On the metering thread: the main thread named the song playing (see [play]). */
-    private fun name(key: String?, durationMs: Long, moved: Boolean, at: Long) {
+    /** On the metering thread: the main thread named the play under way (see [play]). */
+    private fun name(key: String?, period: Any?, durationMs: Long) {
         val old = bound
-        if (!moved && old != null) {
-            // The same play, newly measured or no longer (levelling turned on, its rendition named
-            // late, a figure landed): on its own stream, from now on. Never the next song's,
-            // which may have come in already.
+        if (old != null && old.period == period && old.key == key) {
+            old.durationMs = durationMs
+            return
+        }
+        if (old != null) {
             finish(old)
-            val s = Segment(old.offsetUs).also { claim(it, key, durationMs, old.boundNs, old.claimedAhead) }
-            segments[old.offsetUs] = s
-            bound = s
-            return
+            segments.remove(old.period)
+            bound = null
+            // Moved on: the rest of that play's audio, still in the sink until a flush, isn't heard.
+            if (old.period != period) closed += old.period
         }
-        val waiting = awaiting
-        if (!moved && waiting != null) {
-            waiting.key = key
-            waiting.durationMs = durationMs
-            return
-        }
-        old?.let { s ->
-            finish(s)
-            segments.remove(s.offsetUs)
-            closed += s.offsetUs
-        }
-        bound = null
-        awaiting = null
-        // Unclaimed streams: the newest is this song's, if it came first (a gapless run's next song,
-        // taken ahead); anything older belonged to a song moved past before it was named.
-        val newest = segments.values.lastOrNull { !it.claimed }
-        segments.values.removeIf { !it.claimed && it !== newest }
-        val s = newest ?: Segment(Long.MIN_VALUE)
-        claim(s, key, durationMs, at, ahead = newest != null)
-        if (newest != null) bound = s else awaiting = s
-    }
-
-    /** [s] is a play's own stream: [key]'s, or a play not measured (null). */
-    private fun claim(s: Segment, key: String?, durationMs: Long, boundNs: Long, ahead: Boolean) {
-        s.claimed = true
+        if (key == null || period == null) return
+        closed -= period
+        // Its audio may have come already (a gapless run's next song, taken ahead, or its start
+        // copied before its stream was named); a play measured afresh under a new key starts anew.
+        val s = segments[period]?.takeIf { it.key == null } ?: Segment(period).also { segments[period] = it }
         s.key = key
         s.durationMs = durationMs
-        s.boundNs = boundNs
-        s.claimedAhead = ahead
-        // A play not measured keeps nothing of what was copied ahead for it.
-        if (key == null) { s.meter = null; s.format = null }
+        bound = s
     }
 
-    /** On the metering thread: the sink was flushed at [at]. */
-    private fun flush(at: Long) {
-        // What was taken ahead and never heard goes; so does a finished play's tail.
-        segments.values.removeIf { !it.claimed }
+    /** On the metering thread: the sink was flushed. */
+    private fun flush() {
+        // Audio copied ahead and not yet named was never heard; it comes again if it's played.
+        segments.values.removeIf { it.key == null }
         closed.clear()
-        // Named just before the flush, from a stream that had already come: a skip, and that stream
-        // was the song skipped from, or the next one taken ahead and skipped past. The play's
-        // stream is the next to come. (A song whose stream came after it was named is its own.)
-        val s = bound ?: return
-        if (!s.claimedAhead || at - s.boundNs > FRESH_NS) return
-        segments.remove(s.offsetUs)
-        bound = null
-        awaiting = Segment(Long.MIN_VALUE).also { claim(it, s.key, s.durationMs, s.boundNs, ahead = false) }
     }
 
-    /** On the metering thread: the stream at [stream] began reaching the sink at [at]. */
-    private fun started(stream: Long, at: Long) {
-        if (stream in closed || segments.containsKey(stream)) return
-        val s = Segment(stream)
-        segments[stream] = s
-        // A new stream just after a song was given one that had come before it was named: that was
-        // the song before's (still on its way when the player moved on), and this is the song's own.
-        val misclaimed = bound?.takeIf { it.claimedAhead && at - it.boundNs <= FRESH_NS }
-        if (misclaimed != null) {
-            segments.remove(misclaimed.offsetUs)
-            bound = null
-            awaiting = misclaimed
+    /** On the metering thread: [samples] of the play [period], heard from [songUs] into its song. */
+    private fun meter(period: Any, samples: FloatArray, channels: Int, sampleRate: Int, songUs: Long) {
+        if (period in closed) return
+        val s = segments[period] ?: Segment(period).also {
+            segments[period] = it
+            // Copied ahead for more than a couple of plays not yet named: the oldest won't be now.
+            while (segments.values.count { u -> u.key == null } > MAX_UNCLAIMED) {
+                segments.values.firstOrNull { u -> u.key == null }?.let { u -> segments.remove(u.period) }
+            }
         }
-        val waiting = awaiting
-        if (waiting != null) {
-            claim(s, waiting.key, waiting.durationMs, waiting.boundNs, ahead = false)
-            awaiting = null
-            bound = s
-        }
-        // Unclaimed streams from more than a couple back won't be claimed now.
-        while (segments.values.count { !it.claimed } > MAX_UNCLAIMED) {
-            segments.values.firstOrNull { !it.claimed }?.let { segments.remove(it.offsetUs) }
-        }
-    }
-
-    /** On the metering thread: [samples] of the stream at [stream], heard from [songUs] into its song. */
-    private fun meter(stream: Long, samples: FloatArray, channels: Int, sampleRate: Int, songUs: Long, fedNs: Long) {
-        if (stream in closed) return
-        // A stream whose start wasn't marked (Media3 names each one; this is only a fallback).
-        if (!segments.containsKey(stream)) started(stream, fedNs)
-        val s = segments[stream] ?: return
-        if (s.claimed && s.key == null) return
         if (s.frozen) return
-        // Another shape within one stream: another rendition swapped in under it.
+        // Another shape within one play: another rendition swapped in under it.
         if (s.format != null && s.format != sampleRate to channels) { s.frozen = true; return }
         if (s.format == null) { s.format = sampleRate to channels; s.meter = LoudnessMeter(channels, sampleRate) }
         val meter = s.meter ?: return
@@ -439,12 +384,11 @@ object StreamLoudness {
     private const val GAP_US = 1_000_000L
     /** Two stretches this close are one: decoder stamps round to the microsecond. */
     private const val JOIN_US = 1_000L
-    /** A flush this soon after a song is named is the skip that named it (see [flush]). */
-    private const val FRESH_NS = 3_000_000_000L
     /**
-     * Copied over at each new stream even with nothing being measured: in a gapless run the next
+     * Copied over at each new play even with nothing being measured: in a gapless run the next
      * song reaches the sink about half a second before it's heard and named, and a stream that
-     * turns out to want measuring then has its start.
+     * turns out to want measuring then has its start. So does a play first named with no stream
+     * to measure (its rendition not chosen yet) and named again with one a moment later.
      */
     private const val LEAD_IN_US = 3_000_000L
     private const val MAX_UNCLAIMED = 2
