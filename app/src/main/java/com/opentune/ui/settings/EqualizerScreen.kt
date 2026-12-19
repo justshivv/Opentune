@@ -38,7 +38,6 @@ import com.opentune.ui.theme.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import com.opentune.ui.theme.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -76,6 +75,7 @@ import com.opentune.ui.components.GroupCard
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.NavRow
 import com.opentune.ui.components.PageHeader
+import com.opentune.ui.components.ResetTextButton
 import com.opentune.ui.components.SettingRow
 import com.opentune.ui.components.ToggleRow
 import com.opentune.ui.components.rememberHaptics
@@ -162,13 +162,10 @@ fun EqualizerContent() {
                         maxLines = 2,
                     )
                 }
-                if (eq.bands.any { it != 0f } || eq.bassDb != 0f || eq.trebleDb != 0f || eq.preampDb != 0f) {
-                    TextButton(onClick = { AppSettings.updateEqualizer { it.copy(bands = List(EQ_BANDS_HZ.size) { 0f }, bassDb = 0f, trebleDb = 0f, preampDb = 0f) } }) {
-                        Icon(ImageVector.vectorResource(AppIcons.RestartAlt), null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Reset")
-                    }
-                }
+                ResetTextButton(
+                    changed = eq.bands.any { it != 0f } || eq.bassDb != 0f || eq.trebleDb != 0f || eq.preampDb != 0f,
+                    onReset = { AppSettings.updateEqualizer { it.copy(bands = List(EQ_BANDS_HZ.size) { 0f }, bassDb = 0f, trebleDb = 0f, preampDb = 0f) } },
+                )
             }
             ResponseGraph(eq, shown, onBand = setBand, Modifier.fillMaxWidth().height(230.dp).padding(horizontal = 12.dp, vertical = 12.dp))
             // Fifteen faders don't fit across a phone, so the row scrolls.

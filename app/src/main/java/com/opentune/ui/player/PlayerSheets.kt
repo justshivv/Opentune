@@ -30,6 +30,7 @@ import com.opentune.data.settings.RemixPreset
 import com.opentune.data.settings.ReverbLevel
 import com.opentune.playback.SoundEffects
 import com.opentune.ui.components.FloatingCard
+import com.opentune.ui.components.ResetSheetButton
 import com.opentune.ui.components.SheetButton
 import com.opentune.ui.components.SheetTone
 import kotlin.math.roundToInt
@@ -59,7 +60,7 @@ fun RemixSheet(onDismiss: () -> Unit) {
         fullFraction = 1f,
         fitContent = false,
         actions = {
-            SheetButton("Reset", onClick = { AppSettings.updateSound { RemixPreset.NORMAL.sound } }, modifier = Modifier.weight(1f), enabled = !sound.isDefault)
+            ResetSheetButton(changed = !sound.isDefault, onReset = { AppSettings.updateSound { RemixPreset.NORMAL.sound } }, modifier = Modifier.weight(1f))
             SheetButton("Done", onClick = onDismiss, modifier = Modifier.weight(1f), tone = SheetTone.Primary, closes = true)
         },
     ) {
@@ -200,7 +201,7 @@ fun PlaybackSpeedSheet(onDismiss: () -> Unit) {
         icon = ImageVector.vectorResource(AppIcons.Speed),
         subtitle = "%.2f×".format(sound.speed),
         actions = {
-            SheetButton("Reset", onClick = { AppSettings.updateSound { it.copy(speed = 1f) } }, modifier = Modifier.weight(1f), enabled = sound.speed != 1f)
+            ResetSheetButton(changed = sound.speed != 1f, onReset = { AppSettings.updateSound { it.copy(speed = 1f) } }, modifier = Modifier.weight(1f))
             SheetButton("Done", onClick = onDismiss, modifier = Modifier.weight(1f), tone = SheetTone.Primary, closes = true)
         },
     ) {

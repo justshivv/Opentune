@@ -129,6 +129,7 @@ import com.opentune.ui.components.LocalHazeState
 import com.opentune.ui.components.LocalSongMenu
 import com.opentune.ui.components.MarqueeText
 import com.opentune.ui.components.MenuRow
+import com.opentune.ui.components.ResetSheetButton
 import com.opentune.ui.components.SheetButton
 import com.opentune.ui.components.SongMenuSheet
 import com.opentune.ui.components.glass
@@ -2870,9 +2871,10 @@ private fun LyricsOffsetDialog(videoId: String, autoMs: Long, onDismiss: () -> U
         },
         confirmButton = { SheetButton("Done", onClick = onDismiss, closes = true) },
         dismissButton = {
-            SheetButton(
-                "Reset",
-                onClick = { AppSettings.setLyricsOffset(videoId, 0) })
+            ResetSheetButton(
+                changed = ms != 0L,
+                onReset = { AppSettings.setLyricsOffset(videoId, 0) },
+            )
         },
     )
 }
