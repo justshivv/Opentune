@@ -168,7 +168,10 @@ private val PAGE_OWNED: Map<String, Set<String>> = mapOf(
     "audio-equalizer" to setOf("Equalizer"),
     // The effects page is its cards; every claimed row lives on one, so
     // none renders again under them. Search still finds each by name.
-    "audio-effects" to setOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
+    "audio-effects" to setOf(
+        "Remix", "Clarity", "Spatial audio", "System spatial audio",
+        "Loudness normalization", "Volume level", "Normalize on the phone speaker",
+    ),
     "audio-room" to setOf("3D room"),
     // The transition page is its cards; every claimed row lives
     // on one, so none renders again under them.
@@ -1462,24 +1465,6 @@ private fun settingsSections(
         Section(
             "Playback",
             listOfNotNull(
-                Entry("Loudness normalization", "volume level") {
-                    ToggleRow("Loudness normalization", pb.loudnessNormalization, { v -> AppSettings.updatePlayback { it.copy(loudnessNormalization = v) } }, summary = "Keeps every song at one steady volume", icon = ImageVector.vectorResource(AppIcons.VolumeUp))
-                },
-                if (pb.loudnessNormalization) Entry("Volume level", "loud louder quiet normal volume level loudness target boost") {
-                    SettingRow("Volume level", summary = pb.volumeLevel.summary, icon = ImageVector.vectorResource(AppIcons.VolumeUp), below = {
-                        PillSegmented(VolumeLevel.entries, pb.volumeLevel, { it.label }, { v -> AppSettings.updatePlayback { it.copy(volumeLevel = v) } })
-                    })
-                } else null,
-                if (pb.loudnessNormalization) Entry("Normalize on the phone speaker", "loudness volume speaker louder quiet normalization level") {
-                    ToggleRow(
-                        "Normalize on the phone speaker",
-                        pb.normalizeOnSpeaker,
-                        { v -> AppSettings.updatePlayback { it.copy(normalizeOnSpeaker = v) } },
-                        summary = if (pb.normalizeOnSpeaker) "Songs are levelled on the speaker too, which turns loud ones down"
-                        else "Off: the speaker never turns a song down, only lifts quiet ones; headphones and Bluetooth are fully levelled",
-                        icon = ImageVector.vectorResource(AppIcons.Speaker),
-                    )
-                } else null,
                 Entry("Data saver", "data saver usage mobile data cellular metered hotspot megabytes buffer pause preload save internet") {
                     SettingRow(
                         "Data saver",

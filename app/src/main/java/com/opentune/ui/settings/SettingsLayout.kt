@@ -99,7 +99,10 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "audio-effects", "Audio effects", "Remix, clarity and spatial sound", AppIcons.AutoAwesome,
         listOf(
-            "Audio effects" to listOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
+            "Audio effects" to listOf(
+                "Remix", "Clarity", "Spatial audio", "System spatial audio",
+                "Loudness normalization", "Volume level", "Normalize on the phone speaker",
+            ),
         ),
         beta = true,
     ),
@@ -113,13 +116,12 @@ internal val SETTINGS_CATEGORIES = listOf(
     ),
     // Audio Lab section page, opened from Audio Lab's Audio quality row.
     SettingsCategory(
-        "audio-quality", "Audio quality", "Streaming quality, lossless, sources and loudness", AppIcons.HighQuality,
+        "audio-quality", "Audio quality", "Streaming quality, lossless and sources", AppIcons.HighQuality,
         listOf(
             "Audio quality" to listOf(
                 "On Wi-Fi", "On mobile data", "Add-on quality", "Upgrade quality while playing",
                 "Lossless streaming", "Dolby Atmos", "Audio sources", "Unmetered networks only",
-                "Not on the phone's speaker", "Loudness normalization", "Volume level",
-                "Normalize on the phone speaker",
+                "Not on the phone's speaker",
             ),
         ),
     ),
