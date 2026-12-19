@@ -52,6 +52,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -66,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -152,12 +154,13 @@ private class Placed(val entry: Entry, val category: SettingsCategory, val group
  * audio effects), except the titles the content already owns — those stay
  * claimed once for search, where their row opens this page, and are never
  * shown twice. A future section with its own screen joins with one line
- * in each map.
+ * in each map. The 3D room is the one page split in two instead: its
+ * stage sticks over its controls (see the sticky preview below), so it
+ * is wired where the list is built rather than as one content item.
  */
 private val PAGE_CONTENT: Map<String, @Composable (openPage: (String) -> Unit) -> Unit> = mapOf(
     "audio-equalizer" to { EqualizerContent() },
     "audio-effects" to { openPage -> AudioEffectsContent(onOpenRoom = { openPage("audio-room") }) },
-    "audio-room" to { RoomContent() },
 )
 
 private val PAGE_OWNED: Map<String, Set<String>> = mapOf(
@@ -167,6 +170,32 @@ private val PAGE_OWNED: Map<String, Set<String>> = mapOf(
     "audio-effects" to setOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
     "audio-room" to setOf("3D room"),
 )
+
+/**
+ * The one sticky-preview dress: a live picture pinned to the top
+ * of its page's list while the controls that shape it scroll
+ * under it, on the page's own background so nothing shows
+ * through. The Discord card preview wears it at rest; the 3D
+ * room's stage wears it shrinking, [collapse] carrying the
+ * scroll's progress so its padding tightens with its height.
+ */
+@Composable
+private fun StickyPreview(collapse: Float = 0f, joined: Boolean = false, content: @Composable () -> Unit) {
+    // The Discord preview keeps its top inset under the status
+    // bar. A joined preview — the room's inner card, breaking
+    // out of its outer card as it sticks — carries no inset or
+    // background of its own: the inner card's own background
+    // reaches the top of the list and the page paints the strip
+    // behind the status bar in that same colour, so the stuck
+    // band runs edge to edge with no transparent gap, while its
+    // picture stays below the status bar.
+    val top = if (joined) 0.dp else (12f - 6f * collapse).dp
+    val bottom = if (joined) 0.dp else (12f - 6f * collapse).dp
+    val dress = if (joined) Modifier else Modifier.background(MaterialTheme.colorScheme.background)
+    Box(dress.padding(top = top, bottom = bottom)) {
+        content()
+    }
+}
 
 /**
  * Settings as a short list of categories, each opening its own page of
@@ -289,15 +318,47 @@ fun SettingsScreen(
                         onOpenMatches = { amazonImportHelp = false; openKey = "amazonmatches" },
                     )
                 } else {
+                    val listState = pageLists.getOrPut(page?.key ?: "settings-root") { LazyListState() }
+                    // How far this page has scrolled into its sticky
+                    // stage's shrink: the header walking off the top
+                    // is the measure, so the stage is compact exactly
+                    // when it sticks and full again back at the top.
+                    // Reduce animation snaps instead of shrinking.
+                    val density = LocalDensity.current
+                    val stageCollapse by remember(listState, motion.reduceAnimation) {
+                        derivedStateOf {
+                            val header = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+                            val scrolled = if (header == null) Float.MAX_VALUE else -header.offset.toFloat()
+                            val range = with(density) { 180.dp.toPx() }
+                            val fraction = (scrolled / range).coerceIn(0f, 1f)
+                            if (motion.reduceAnimation) if (fraction > 0.5f) 1f else 0f else fraction
+                        }
+                    }
+                    val roomSession = remember { RoomPageSession() }
                     LazyColumn(
-                        state = pageLists.getOrPut(page?.key ?: "settings-root") { LazyListState() },
+                        state = listState,
                         contentPadding = contentPadding,
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         if (page != null) {
                             item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = { openKey = NESTED_PAGES[openKey] }) }
-                            PAGE_CONTENT[page.key]?.let { content ->
-                                item(key = "content:${page.key}") { content { openKey = it } }
+                            if (page.key == "audio-room") {
+                                // The stage sticks and shrinks over its
+                                // controls, the Discord preview's system
+                                // with the shrink the tall picture needs.
+                                stickyHeader(key = "preview:audio-room") {
+                                    StickyPreview(stageCollapse, joined = true) { RoomStage(roomSession, stageCollapse) }
+                                }
+                                // The hint is the foot of the stage's
+                                // own card, joined directly under it;
+                                // only the stage sticks, the hint
+                                // scrolls away under it.
+                                item(key = "hint:audio-room") { RoomHint() }
+                                item(key = "content:audio-room") { RoomControls(roomSession) }
+                            } else {
+                                PAGE_CONTENT[page.key]?.let { content ->
+                                    item(key = "content:${page.key}") { content { openKey = it } }
+                                }
                             }
                             // A page of section pages (Audio Lab): one row per section, each
                             // opening its own page. The sections' settings are claimed on
@@ -340,7 +401,7 @@ fun SettingsScreen(
                                 }
                                 if (group == "Discord card") {
                                     stickyHeader(key = "preview:$group") {
-                                        Box(Modifier.background(MaterialTheme.colorScheme.background).padding(top = 12.dp, bottom = 12.dp)) {
+                                        StickyPreview {
                                             rows.firstOrNull()?.entry?.content()
                                         }
                                     }
@@ -490,11 +551,17 @@ fun SettingsScreen(
                     }
                     // The sticky preview stops below the top padding, so without this
                     // strip the scrolling rows show through behind the status bar.
-                    if (page?.key == "discordcard") {
+                    // The room's stuck inner card runs under the status bar in its
+                    // own colour, fading in with the stick so at rest the strip
+                    // is the page's own background.
+                    if (page?.key == "discordcard" || page?.key == "audio-room") {
+                        val strip = if (page.key == "audio-room")
+                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = stageCollapse)
+                        else MaterialTheme.colorScheme.background
                         Box(
                             Modifier.align(Alignment.TopCenter).fillMaxWidth()
                                 .height(contentPadding.calculateTopPadding())
-                                .background(MaterialTheme.colorScheme.background)
+                                .background(strip)
                         )
                     }
                 }

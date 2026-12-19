@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
@@ -19,15 +20,19 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.opentune.data.settings.AppSettings
@@ -275,20 +280,168 @@ private fun EffectCard(
 }
 
 /**
- * The 3D room's own page: the big stage, then every control that
- * shapes it, each living here and nowhere else. The gallery card
- * only shows the room and switches it; depth lives on this page.
+ * What the room page's two halves share while it is open: which
+ * point the sliders are placing, and whether the stage is on
+ * screen for its clock. Held above the page's list, because the
+ * stage sticks to the top of that list while the controls scroll
+ * under it — the same sticky-preview system the Discord card
+ * page uses, with the stage shrinking as it sticks so a tall
+ * picture never eats the controls' room.
+ */
+internal class RoomPageSession {
+    var placingMusic by mutableStateOf(true)
+    var stageVisible by mutableStateOf(true)
+}
+
+/**
+ * The top corner a shape is drawn with, in dp, so a card wearing
+ * it can melt that corner to square as it sticks. The app's
+ * shapes are dp corners in both looks; anything else falls back
+ * to the classic card corner.
+ */
+private fun Shape.topCornerDp(density: Density): Dp =
+    (this as? RoundedCornerShape)?.topStart
+        ?.toPx(Size(4096f, 4096f), density)
+        ?.let { with(density) { it.toDp() } } ?: 32.dp
+
+/**
+ * The outer card — the room picture and its hint inside it —
+ * never changes: same margins, same corners, same surface, at
+ * rest and while scrolling, and the hint scrolls away with it.
+ * Only the INNER room card sticks: as the controls scroll up it
+ * breaks out of the outer card, widening to the screen's edges,
+ * its corners melting to square and its height settling to a
+ * compact band whose background runs under the status bar (the
+ * page paints that strip in the inner card's own colour). The
+ * outer card stays whole throughout: its shell reaches the
+ * stage's bottom edge at every moment, joining the hint below
+ * with unbroken side walls, until the hint scrolls away under
+ * the stuck band. Scrolling back reverses the whole melt,
+ * so the inner card settles back into the outer card it came
+ * from. [collapse] is the scroll's own progress, 0 at rest and
+ * 1 fully stuck, so every part of the melt is the finger's,
+ * never a timer's. The points stay draggable and the room
+ * turnable at every size.
  */
 @Composable
-internal fun RoomContent() {
+internal fun RoomStage(session: RoomPageSession, collapse: Float) {
     val pb by AppSettings.playback.collectAsState()
     val ui by AppSettings.ui.collectAsState()
     val reduced = ui.reduceAnimation
     val room = pb.room
-    var stageVisible by remember { mutableStateOf(true) }
-    val roomTime = rememberEffectClock(room.enabled && stageVisible && !reduced)
-    // Which point the sliders below are placing: the music, or you.
-    var placingMusic by rememberSaveable { mutableStateOf(true) }
+    val roomTime = rememberEffectClock(room.enabled && session.stageVisible && !reduced)
+    fun move(source: Boolean, x: Float, y: Float) =
+        AppSettings.updatePlayback {
+            it.copy(
+                room = if (source) it.room.copy(sourceX = x, sourceY = y)
+                else it.room.copy(listenerX = x, listenerY = y),
+            )
+        }
+    val density = LocalDensity.current
+    val cardShape = AppShapes.extraLarge
+    val pictureShape = AppShapes.large
+    val cardCorner = remember(cardShape, density) { cardShape.topCornerDp(density) }
+    val pictureCorner = remember(pictureShape, density) { pictureShape.topCornerDp(density) }
+    val poster = ui.pageLayout == com.opentune.data.settings.PageLayout.POSTER
+    // Compact, not cramped: 200dp stuck, down from 330 at rest.
+    val stageHeight = (330f - 130f * collapse).dp
+    // The outer card's geometry is fixed, and its shell always
+    // reaches the stage's bottom edge, where the hint joins it:
+    // the shell's side walls run unbroken into the hint's, so
+    // the outer card reads whole until it scrolls away under
+    // the sticking inner card. (Shrinking the shell on its own
+    // ended its walls mid-card — the notch at its sides.)
+    val outerMargin = if (poster) 8.dp else 16.dp
+    val shellHeight = (342f - 154f * collapse).dp
+    // The inner card first fills the outer card — its inset
+    // melts to the outer card's own margin and top — and only
+    // then breaks out to the screen's edges, so its edges cross
+    // the outer card's exactly once, together, never stepping
+    // past one wall while still inside another.
+    val fill = (collapse * 2f).coerceAtMost(1f)
+    val breakout = ((collapse - 0.5f) * 2f).coerceIn(0f, 1f)
+    val restSide = if (poster) 20f else 28f
+    val outerSide = if (poster) 8f else 16f
+    val innerSide = ((restSide - (restSide - outerSide) * fill) * (1f - breakout)).dp
+    val innerTop = ((24f - 12f * fill) * (1f - breakout)).dp
+    Box(Modifier.trackEffectVisible { session.stageVisible = it }.fillMaxWidth()) {
+        // The outer card's shell, unchanged in margin, corner
+        // and surface; it only leaves upward behind the inner
+        // card. No card at all in the Poster layout.
+        Box(
+            Modifier.fillMaxWidth()
+                .padding(top = 12.dp, start = outerMargin, end = outerMargin)
+                .height(shellHeight)
+                .clip(RoundedCornerShape(topStart = cardCorner, topEnd = cardCorner))
+                .background(
+                    if (poster) MaterialTheme.colorScheme.background
+                    else MaterialTheme.colorScheme.surfaceContainer,
+                ),
+        )
+        Box(
+            Modifier.fillMaxWidth()
+                .padding(top = innerTop, start = innerSide, end = innerSide)
+                .clip(RoundedCornerShape(pictureCorner * (1f - collapse)))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        ) {
+            RoomPreview(
+                room = room,
+                time = roomTime,
+                onMove = { source, x, y -> move(source, x, y) },
+                modifier = Modifier.fillMaxWidth().height(stageHeight),
+                reducedMotion = reduced,
+                // One selection, shared both ways: tapping a
+                // point on the stage chooses it here, and the
+                // Music/You segmented below chooses it there.
+                selectedSource = session.placingMusic,
+                onSelect = { session.placingMusic = it },
+            )
+        }
+    }
+}
+
+/**
+ * The hint is the foot of the stage's own card — same margins,
+ * same surface, the card's bottom corners — never a card of its
+ * own. It is not carried: it scrolls away under the sticking
+ * stage like every control below it, and scrolling back to the
+ * top rejoins it to the stage above.
+ */
+@Composable
+internal fun RoomHint() {
+    val ui by AppSettings.ui.collectAsState()
+    val poster = ui.pageLayout == com.opentune.data.settings.PageLayout.POSTER
+    val density = LocalDensity.current
+    val cardShape = AppShapes.extraLarge
+    val corner = remember(cardShape, density) { cardShape.topCornerDp(density) }
+    Box(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = if (poster) 8.dp else 16.dp)
+            .clip(RoundedCornerShape(bottomStart = corner, bottomEnd = corner))
+            .background(
+                if (poster) MaterialTheme.colorScheme.background
+                else MaterialTheme.colorScheme.surfaceContainer,
+            ),
+    ) {
+        Text(
+            tr("Tap a point to select it, drag it to move it, drag the room to turn it, double-tap to face it again"),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 14.dp),
+        )
+    }
+}
+
+/**
+ * Every control that shapes the room, scrolling under its sticky
+ * stage, each living here and nowhere else. The gallery card
+ * only shows the room and switches it; depth lives on this page.
+ */
+@Composable
+internal fun RoomControls(session: RoomPageSession) {
+    val pb by AppSettings.playback.collectAsState()
+    val room = pb.room
+    var placingMusic by session::placingMusic
 
     fun update(change: (com.opentune.data.settings.RoomSettings) -> com.opentune.data.settings.RoomSettings) {
         AppSettings.updatePlayback { it.copy(room = change(it.room)) }
@@ -298,32 +451,6 @@ internal fun RoomContent() {
     }
 
     Column {
-        GroupCard(Modifier.trackEffectVisible { stageVisible = it }.padding(top = 12.dp)) {
-            Box(
-                Modifier.fillMaxWidth().padding(12.dp).clip(AppShapes.large)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            ) {
-                RoomPreview(
-                    room = room,
-                    time = roomTime,
-                    onMove = { source, x, y -> move(source, x, y) },
-                    modifier = Modifier.fillMaxWidth().height(330.dp),
-                    reducedMotion = reduced,
-                    // One selection, shared both ways: tapping a
-                    // point on the stage chooses it here, and the
-                    // Music/You segmented below chooses it there.
-                    selectedSource = placingMusic,
-                    onSelect = { placingMusic = it },
-                )
-            }
-            Text(
-                tr("Tap a point to select it, drag it to move it, drag the room to turn it, double-tap to face it again"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
-            )
-        }
-
         GroupLabel("Placing")
         GroupCard {
             ToggleRow(
