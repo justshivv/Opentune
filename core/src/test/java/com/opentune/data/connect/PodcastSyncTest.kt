@@ -240,8 +240,9 @@ class PodcastSyncTest {
         }
     }
 
-    // A relay that connects after a part was sent replays an older copy: it's sent again.
-    @Test fun anOlderCopyReplayedLaterIsSentAgain() = runBlocking {
+    // The pool sends only to relays open at the time and passes each event on once: a relay
+    // that connects later gets every part again, and after a drop, a part past the end is emptied.
+    @Test fun aRelayConnectingLaterGetsEveryPartAndADropDoesntForgetOldParts() = runBlocking {
         val sent = Channel<PodcastPart>(Channel.UNLIMITED)
         val pool = object : RoomTransport {
             override val connected = MutableStateFlow(1)
@@ -250,15 +251,22 @@ class PodcastSyncTest {
             override fun close() {}
             override fun publish(event: NostrEvent) = sent.trySend(checkNotNull(mail.open(event))).isSuccess
         }
-        val sync = PodcastSync(mail, "phone", pool, MutableStateFlow(0L), { followed }, {}, interval = 1, pace = 0)
+        var local = followed.copy(progress = listOf(played))
+        val revision = MutableStateFlow(0L)
+        val sync = PodcastSync(mail, "phone", pool, revision, { local }, {}, interval = 1, pace = 0)
         sync.start(this)
         try {
             withTimeout(5000) {
-                assertEquals(followed, sent.receive().data)
-                pool.events.emit(mail.event(PodcastPart("phone", 0, PodcastBackup()), 10))
-                assertEquals(followed, sent.receive().data)
-                // The copy sent, echoed back, changes nothing.
-                pool.events.emit(mail.event(PodcastPart("phone", 0, followed), 11))
+                assertEquals(listOf(followed, PodcastBackup(progress = listOf(played))), listOf(sent.receive().data, sent.receive().data))
+                pool.connected.value = 2
+                assertEquals(listOf(followed, PodcastBackup(progress = listOf(played))), listOf(sent.receive().data, sent.receive().data))
+                pool.connected.value = 0
+                // Seen as a drop (not folded into the next count), as a real one is.
+                delay(50)
+                local = followed
+                revision.value++
+                pool.connected.value = 1
+                assertEquals(listOf(PodcastPart("phone", 0, followed), PodcastPart("phone", 1, PodcastBackup())), listOf(sent.receive(), sent.receive()))
                 delay(50)
                 assertTrue(sent.tryReceive().isFailure)
             }

@@ -134,7 +134,10 @@ data class PodcastBackup internal constructor(
          */
         fun decode(value: JsonElement): PodcastBackup {
             val data = runCatching { json.decodeFromJsonElement(serializer(), value) }.getOrElse { error("Invalid podcast data") }
-            return data.checked()
+            // A backup made while a clock ran fast is still the person's own: its dates are
+            // brought back, not its shows and rows left out.
+            val now = System.currentTimeMillis()
+            return data.datedBy(now).checked(now)
         }
 
         private fun checkRow(row: Podcasts.Progress, latest: Long) {
