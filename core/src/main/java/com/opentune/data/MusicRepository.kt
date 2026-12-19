@@ -744,12 +744,30 @@ object MusicRepository {
         loadCollection(browseId, onPage).also { com.opentune.data.library.LibraryCache.save(it, owner, since = edits) }
     }
 
+    private val bareRadioId = Regex("^RD[A-Za-z0-9_-]{11}$")
+
     /**
-     * Reads an album, playlist or mix with the network calls injectable for tests. A mix
-     * (`RD…`) is a radio queue on YouTube Music: its playlist page never runs out, every
-     * continuation carrying new songs and a fresh token (issue #256), so read the player's
-     * queue for it instead. If that has no songs, fall back to the page's first shelf only,
-     * never its continuation.
+     * The id of an endless YouTube Music mix (a Supermix, a "My Mix" or a radio),
+     * or null for a finite playlist. Curated playlists such as `RDCLAK5uy_…` and
+     * unknown `RD` kinds have a normal finite shelf with continuations.
+     */
+    private fun endlessMixId(browseId: String): String? {
+        val id = browseId.removePrefix("VL")
+        if (id.startsWith("RDCLAK5uy_")) return null
+        val endless = id.startsWith("RDTMAK5uy_") ||
+            id.startsWith("RDAMVM") ||
+            id.startsWith("RDAMPL") ||
+            id.startsWith("RDEM") ||
+            bareRadioId.matches(id)
+        return id.takeIf { endless }
+    }
+
+    /**
+     * Reads an album, playlist or mix with the network calls injectable for tests. An
+     * endless mix (`RDTMAK5uy_…`, a radio) is a queue on YouTube Music: its playlist page
+     * never runs out, every continuation carrying new songs and a fresh token (issue #256),
+     * so read the player's queue for it instead. If that has no songs, fall back to the
+     * page's first shelf only, never its continuation.
      */
     internal suspend fun loadCollection(
         browseId: String,
@@ -758,13 +776,14 @@ object MusicRepository {
         browseContinuation: suspend (String) -> JsonObject = { Innertube.browseContinuation(it) },
         mixQueue: suspend (String) -> JsonObject = { Innertube.mixQueue(it) },
     ): Collection {
-        val mixId = browseId.removePrefix("VL").takeIf { it.startsWith("RD") }
+        val mixId = endlessMixId(browseId)
         if (mixId != null) {
             val mix = try {
                 mixCollection(browseId, mixId, mixQueue)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                DebugLog.w("MusicRepository", "Mix queue for $mixId failed; trying the playlist page", e)
                 null
             }
             if (mix != null) {

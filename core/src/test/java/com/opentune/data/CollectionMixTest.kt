@@ -98,6 +98,68 @@ class CollectionMixTest {
         assertEquals(listOf("p1"), result.songs.map { it.videoId })
     }
 
+    @Test fun everyEndlessMixKindReadsThePlayerQueue() = runBlocking {
+        val ids = listOf(
+            "VLRDTMAK5uy_mix1" to "RDTMAK5uy_mix1",
+            "VLRDAMVMabcdefghijk" to "RDAMVMabcdefghijk",
+            "VLRDAMPLPLplaylist" to "RDAMPLPLplaylist",
+            "VLRDEMabcdefghijk" to "RDEMabcdefghijk",
+            "VLRDabcdefghijk" to "RDabcdefghijk",
+        )
+        for ((browseId, playlistId) in ids) {
+            val asked = mutableListOf<String>()
+            MusicRepository.loadCollection(
+                browseId = browseId,
+                browse = { error("$browseId must not be read from its endless playlist page") },
+                browseContinuation = { error("$browseId must not follow continuations") },
+                mixQueue = { id ->
+                    asked += id
+                    watchQueue("Supermix", "q1")
+                },
+            )
+            assertEquals(listOf(playlistId), asked)
+        }
+    }
+
+    @Test fun aCuratedRdPlaylistStillFollowsItsContinuations() = runBlocking {
+        val tokens = mutableListOf<String>()
+        var pages = 0
+        val result = MusicRepository.loadCollection(
+            browseId = "VLRDCLAK5uy_hits",
+            onPage = { pages++ },
+            browse = { shelfPage("a", "t1") },
+            browseContinuation = { token ->
+                tokens += token
+                when (token) {
+                    "t1" -> continuationPage("b", "t2")
+                    "t2" -> continuationPage("c", null)
+                    else -> error("unexpected token $token")
+                }
+            },
+            mixQueue = { error("a curated playlist is not an endless mix") },
+        )
+        assertEquals(listOf("a", "b", "c"), result.songs.map { it.videoId })
+        assertEquals(listOf("t1", "t2"), tokens)
+        assertEquals(3, pages)
+    }
+
+    @Test fun unknownRdKindsStayOnThePlaylistPath() = runBlocking {
+        for (browseId in listOf("VLRDGMEMabc", "VLRDQMabc", "VLRDAOabc")) {
+            val tokens = mutableListOf<String>()
+            val result = MusicRepository.loadCollection(
+                browseId = browseId,
+                browse = { shelfPage("a", "t1") },
+                browseContinuation = { token ->
+                    tokens += token
+                    continuationPage("b", null)
+                },
+                mixQueue = { error("$browseId is not an endless mix") },
+            )
+            assertEquals(listOf("a", "b"), result.songs.map { it.videoId })
+            assertEquals(listOf("t1"), tokens)
+        }
+    }
+
     @Test fun aPlainPlaylistStillFollowsItsContinuations() = runBlocking {
         val tokens = mutableListOf<String>()
         var pages = 0
