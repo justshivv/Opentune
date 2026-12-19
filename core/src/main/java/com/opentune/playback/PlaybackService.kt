@@ -614,6 +614,10 @@ class PlaybackService : MediaLibraryService() {
         }
         player.addListener(playerListener)
         player.addAnalyticsListener(PipelineTelemetry)
+        // Where the song is being heard, for pictures that move with
+        // the sound; read on the main thread, where the player lives.
+        PlaybackRequests.heardPosition = { player.currentPosition }
+        PlaybackRequests.playing = { player.isPlaying }
 
         val effects = SoundEffects(player)
         soundEffects = effects
@@ -1430,6 +1434,8 @@ class PlaybackService : MediaLibraryService() {
         remoteSession = null
         remotePlayer?.release()
         remotePlayer = null
+        PlaybackRequests.heardPosition = null
+        PlaybackRequests.playing = null
         mediaSession?.run {
             player.removeListener(playerListener)
             player.release()

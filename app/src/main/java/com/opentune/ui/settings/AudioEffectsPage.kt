@@ -326,7 +326,6 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
         // themselves, and the footer says so before it happens.
         var orbitVisible by remember { mutableStateOf(true) }
         val orbitOn = sound.eightD != EightD.OFF || sound.space != Space3DSpeed.OFF
-        val orbitTime = rememberEffectClock(orbitOn && orbitVisible && !reduced)
         var orbitMode by rememberSaveable {
             mutableStateOf(if (sound.space != Space3DSpeed.OFF) "3D" else "8D")
         }
@@ -375,9 +374,10 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             onVisible = { orbitVisible = it },
             preview = {
                 OrbitPreview(
-                    sound.eightD, sound.space, orbitTime,
+                    sound.eightD, sound.space,
                     Modifier.fillMaxWidth().height(132.dp),
                     reduced = reduced,
+                    visible = orbitVisible,
                     showSpace = shownMode == "3D",
                 )
             },

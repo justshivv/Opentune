@@ -128,9 +128,17 @@ class DspAudioProcessorTest {
         val space = Space3D(fs)
         val frame = FloatArray(2)
         var maxX = 0f; var minX = 0f; var maxY = 0f; var minY = 0f; var maxZ = 0f; var minZ = 0f
+        // The phase is integrated by the processor now, once for both
+        // modes; here it is advanced the same way, a 4-second turn
+        // with the tilt swinging once per three turns.
+        var turn = 0.0
+        var tilt = 0.0
         repeat(fs * 4 * 3) {
             frame[0] = 0.3f; frame[1] = 0.3f
-            space.process(frame, 4f)
+            val step = 2 * PI / (4.0 * fs)
+            turn += step
+            tilt += step / 3.0
+            space.process(frame, turn, tilt)
             maxX = maxOf(maxX, space.x); minX = minOf(minX, space.x)
             maxY = maxOf(maxY, space.y); minY = minOf(minY, space.y)
             maxZ = maxOf(maxZ, space.z); minZ = minOf(minZ, space.z)
@@ -156,6 +164,53 @@ class DspAudioProcessorTest {
         assert(level(3 * q - 1_000, 3 * q + 1_000, 0) > 2 * level(3 * q - 1_000, 3 * q + 1_000, 1)) { "left ear louder at three quarters" }
         assertEquals(false, DspParams(spacePeriod = 4f).isNeutral)
         assertEquals(true, DspParams(spacePeriod = 4f).canBoost)
+    }
+
+    @Test
+    fun switchingOrbitModesKeepsThePhase() {
+        // One integrator turns both modes: a second of 8D at a
+        // 4-second period stands a quarter turn round, and switching
+        // to 3D (or changing speed) carries on from there at the new
+        // rate — the sound never jumps to wherever a second clock
+        // had wandered, and the tilt keeps its place in the swing.
+        val p = configured(DspParams(eightDPeriod = 4f))
+        run(p, pcm16Stereo(48_000) { 0.4f })
+        assertEquals(PI / 2, p.orbitPhase, 1e-9)
+        assertEquals(PI / 6, p.orbitTiltPhase, 1e-9)
+
+        p.params = DspParams(spacePeriod = 2f)
+        run(p, pcm16Stereo(48_000) { 0.4f })
+        // Half a turn more at the faster period, from the same place.
+        assertEquals(PI / 2 + PI, p.orbitPhase, 1e-9)
+        assertEquals(PI / 6 + PI / 3, p.orbitTiltPhase, 1e-9)
+
+        // Off means off: the phase stands still.
+        p.params = DspParams()
+        run(p, pcm16Stereo(48_000) { 0.4f })
+        assertEquals(PI / 2 + PI, p.orbitPhase, 1e-9)
+    }
+
+    @Test
+    fun orbitAnchorReadsBackWhereTheSoundStands() {
+        // Buffers starting at song positions 10.0s and 11.0s, one
+        // second of frames each at a 4-second period: the anchor
+        // after the second buffer stands at 11.0s with a quarter
+        // turn of phase, and reading it back at 10.0s — behind the
+        // anchor, where the ear still is — gives the phase the
+        // sound had there. Rate is measured from the starts.
+        val p = configured(DspParams(eightDPeriod = 4f))
+        p.bufferSongUs = 10_000_000L
+        run(p, pcm16Stereo(48_000) { 0.4f })
+        p.bufferSongUs = 11_000_000L
+        run(p, pcm16Stereo(48_000) { 0.4f })
+        val into = DoubleArray(2)
+        OrbitTurn.phaseAt(11_000L, 4f, into)
+        assertEquals(PI / 2, into[0], 1e-9)
+        OrbitTurn.phaseAt(10_000L, 4f, into)
+        assertEquals(0.0, into[0], 1e-9)
+        OrbitTurn.phaseAt(12_000L, 4f, into)
+        assertEquals(PI, into[0], 1e-9)
+        assertEquals(1.0, OrbitTurn.rate(), 1e-9)
     }
 
     @Test

@@ -34,6 +34,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +55,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
@@ -69,6 +71,8 @@ import com.opentune.data.settings.EightD
 import com.opentune.data.settings.ReverbLevel
 import com.opentune.data.settings.RoomSettings
 import com.opentune.data.settings.Space3DSpeed
+import com.opentune.playback.dsp.OrbitTurn
+import com.opentune.playback.PlaybackRequests
 import com.opentune.ui.theme.AppIcons
 import com.opentune.ui.theme.Icon
 import com.opentune.ui.theme.Text
@@ -637,31 +641,34 @@ private fun DrawScope.drawWaveFront(
  * top, back at the bottom, the listener's right on the
  * screen's right, once per its real period.
  *
- * 3D ([Space3D]) is that same circle tipped about the left-right
- * axis: x = sin(turn), y = cos(turn)·cos(tilt),
- * z = cos(turn)·sin(tilt), the tilt swinging to ±75° and back
- * over three turns. Screen height here is real height (z), not
- * depth, so the point passes over the head and under it on a tall
- * loop, swelling in front and shrinking behind. The picture's
- * tilt phase starts at full tip — the DSP's own phase depends on
- * when playback started — but the shape, the ±75° swing, the
- * three-turn swing and the period are the DSP's exactly.
+ * 3D is that same circle tipped about the left-right axis:
+ * x = sin(turn), y = cos(turn)·cos(tilt), z = cos(turn)·sin(tilt),
+ * the tilt swinging to ±75° and back over three turns. Screen
+ * height here is real height (z), not depth, so the point passes
+ * over the head and under it on a tall loop, swelling in front
+ * and shrinking behind.
  *
- * The phase is integrated frame by frame, exactly as the DSP
- * integrates it, so switching mode or speed never jumps the
- * point: it keeps travelling from where it is at the new rate.
- * The shape springs between the two as one piece. Off, the
- * guide still shows the selected mode's shape and the point waits
- * dim at its rest place, so the picture never claims the other
- * mode while the card is off.
+ * The point is not integrated here. The DSP publishes one anchor
+ * — a song position and the phase there — and the picture reads
+ * the phase at the position being heard from it ([OrbitTurn]), so
+ * the point stands where the sound stands: right ear, screen
+ * right. Paused, the heard position stands still and so does the
+ * point. The heard position is carried between readings at the
+ * song's own rate so the turning is smooth at the display's
+ * rate, and it only ever advances while playing, so a chunky
+ * reading can never make the point step back. Off, the guide
+ * still shows the selected mode's shape and the point waits dim.
  */
 @Composable
 internal fun OrbitPreview(
     eightD: EightD,
     space: Space3DSpeed,
-    time: State<Float>,
     modifier: Modifier = Modifier,
     reduced: Boolean = false,
+    // Whether the card is on screen, from the card's own tracking.
+    // The read loop runs only while it is, directly — no clock
+    // stands between the card being seen and the point moving.
+    visible: Boolean = true,
     // Which mode the card has selected, for the shape shown while
     // both are off; the live setting wins whenever one is on.
     showSpace: Boolean = false,
@@ -687,37 +694,81 @@ internal fun OrbitPreview(
         if (reduced) tween(0) else spring(dampingRatio = 0.92f, stiffness = 90f),
         label = "orbitTall",
     )
-    // Integrated phase, never derived from elapsed time: a period
-    // change (mode or speed) must not teleport the point. The
-    // tilt clock integrates the same way, so the loop keeps its
-    // place in the swing across switches too. Runs at the
-    // display's own rate while the card's clock is live — the
-    // caller freezes that clock off screen, and a frozen clock
-    // freezes this with it.
+    // One anchor, one formula (see OrbitTurn): the phase at the
+    // heard position. The position itself is carried between
+    // readings — advanced each frame at the song's rate while
+    // playing, pulled gently onto each reading, never backward —
+    // so the point glides at the display's rate even when the
+    // position arrives in chunks, and freezes exactly on pause.
+    // Phase states are read only inside the canvas, so a write
+    // repaints the picture and recomposes nothing.
     val phase = remember { mutableFloatStateOf(0f) }
     val tiltPhase = remember { mutableFloatStateOf(0f) }
-    val livePeriod = rememberUpdatedState(period)
-    LaunchedEffect(reduced) {
-        if (reduced) return@LaunchedEffect
+    var readingLive by remember { mutableStateOf(false) }
+    val lit by animateFloatAsState(
+        if (readingLive) 1f else 0f,
+        tween(if (reduced) 0 else 400),
+        label = "orbitLit",
+    )
+    val holder = remember { DoubleArray(2) }
+    val density = LocalDensity.current
+    val dash = remember(density) {
+        with(density) {
+            PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
+        }
+    }
+    val guideStroke = remember(density) { Stroke(with(density) { 1.dp.toPx() }) }
+    val loopStroke = remember(density) {
+        Stroke(with(density) { 1.2.dp.toPx() }, pathEffect = dash)
+    }
+    val bandStroke = remember(density) {
+        Stroke(with(density) { 3.dp.toPx() }, cap = StrokeCap.Round)
+    }
+    LaunchedEffect(period, reduced, visible) {
+        if (period <= 0f || reduced || !visible) {
+            readingLive = false
+            return@LaunchedEffect
+        }
+        var shownMs = Double.NaN
         var lastFrame = -1L
-        var lastCardTime = -1f
         while (true) {
-            withFrameMillis { frame ->
-                val cardTime = time.value
-                if (lastFrame >= 0L && cardTime != lastCardTime) {
-                    val dt = ((frame - lastFrame) / 1000f).coerceIn(0f, 0.05f)
-                    val p = livePeriod.value
-                    if (p > 0f) {
-                        phase.floatValue =
-                            (phase.floatValue + dt / p * 2f * PI.toFloat()) %
-                                    (2f * PI.toFloat())
-                        tiltPhase.floatValue =
-                            (tiltPhase.floatValue + dt / (p * 3f) * 2f * PI.toFloat()) %
-                                    (2f * PI.toFloat())
-                    }
+            withFrameNanos { frame ->
+                val heardMs = PlaybackRequests.soundingPosition?.invoke()
+                    ?: PlaybackRequests.heardPosition?.invoke()
+                if (heardMs == null) {
+                    if (readingLive) readingLive = false
+                    shownMs = Double.NaN
+                    lastFrame = -1L
+                    return@withFrameNanos
+                }
+                if (!readingLive) readingLive = true
+                val playing = PlaybackRequests.playing?.invoke() ?: false
+                val dtMs = if (lastFrame < 0L) {
+                    0.0
+                } else {
+                    ((frame - lastFrame) / 1_000_000.0).coerceIn(0.0, 50.0)
                 }
                 lastFrame = frame
-                lastCardTime = cardTime
+                shownMs = when {
+                    shownMs.isNaN() || abs(heardMs - shownMs) > 300.0 -> heardMs.toDouble()
+                    !playing -> heardMs.toDouble()
+                    else -> {
+                        // Advance only, at the song's rate trimmed
+                        // by the reading error — never correct the
+                        // position itself. A position correction
+                        // applied per frame surges when a chunky
+                        // reading lands and freezes between chunks;
+                        // trimming the speed instead keeps every
+                        // frame's step near the song's own, so the
+                        // point glides and cannot step back.
+                        val errorMs = heardMs - shownMs
+                        val trim = (1.0 + errorMs / 400.0).coerceIn(0.55, 1.45)
+                        shownMs + dtMs * OrbitTurn.rate() * trim
+                    }
+                }
+                OrbitTurn.phaseAt(shownMs.toLong(), period, holder)
+                phase.floatValue = (holder[0] % (2.0 * PI)).toFloat()
+                tiltPhase.floatValue = (holder[1] % (2.0 * PI)).toFloat()
             }
         }
     }
@@ -740,7 +791,7 @@ internal fun OrbitPreview(
                         centre.y - ryFlat * ringIndex / 3f,
                     ),
                     size = Size(rx * 2f * ringIndex / 3f, ryFlat * 2f * ringIndex / 3f),
-                    style = Stroke(1.dp.toPx()),
+                    style = guideStroke,
                 )
             }
             drawLine(
@@ -763,12 +814,7 @@ internal fun OrbitPreview(
                 tertiary.copy(alpha = 0.35f * tall),
                 topLeft = Offset(centre.x - rx, centre.y - loopRy),
                 size = Size(rx * 2f, loopRy * 2f),
-                style = Stroke(
-                    1.2.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(
-                        floatArrayOf(5.dp.toPx(), 4.dp.toPx()),
-                    ),
-                ),
+                style = loopStroke,
             )
             drawLine(
                 faint.copy(alpha = 0.20f * tall),
@@ -786,43 +832,45 @@ internal fun OrbitPreview(
         // the listener (for its size). The listener's back is to
         // us: front is up-screen, and side +1 — the right ear
         // alone in the DSP's equal-power pan — is screen right.
-        fun placeAt(turn: Float, tiltAt: Float): Pair<Offset, Float> {
+        // Packed into reused floats: no pair or offset is
+        // allocated per point per frame.
+        var placeX = 0f
+        var placeY = 0f
+        var placeFront = 0f
+        fun placeAt(turn: Float, tiltAt: Float) {
             val side = sin(turn)
             val ahead = cos(turn)
             // 8D: flat, front at the top of the radar.
-            val flat = Offset(centre.x + side * rx, centre.y - ahead * ryFlat)
+            val flatY = centre.y - ahead * ryFlat
             // 3D: the tilted circle, height drawn as height and
             // depth leaning the same way as the flat radar.
             val tilt = ORBIT_TILT_MAX * sin(tiltAt)
             val front = ahead * cos(tilt)
             val up = ahead * sin(tilt)
-            val loop = Offset(
-                centre.x + side * rx,
-                centre.y - up * rz - front * ryFlat,
-            )
-            val at = Offset(
-                flat.x + (loop.x - flat.x) * tall,
-                flat.y + (loop.y - flat.y) * tall,
-            )
-            return at to (ahead + (front - ahead) * tall)
+            val loopY = centre.y - up * rz - front * ryFlat
+            placeX = centre.x + side * rx
+            placeY = flatY + (loopY - flatY) * tall
+            placeFront = ahead + (front - ahead) * tall
         }
-        val (at, front) = placeAt(phase.floatValue, tiltPhase.floatValue)
+        placeAt(phase.floatValue, tiltPhase.floatValue)
+        val at = Offset(placeX, placeY)
+        val front = placeFront
         val pointR = (4.2f + 2.4f * (0.5f + 0.5f * front)) * (0.75f + 0.25f * on)
         // The wake: where the point just was, fading behind it.
-        if (on > 0.01f && period > 0f) {
+        if (on > 0.01f && lit > 0.01f && period > 0f) {
             for (k in 1..5) {
-                val wake = placeAt(
+                placeAt(
                     phase.floatValue - k * 0.13f,
                     tiltPhase.floatValue - k * 0.13f / 3f,
-                ).first
+                )
                 dot(
-                    wake,
+                    Offset(placeX, placeY),
                     pointR * (1f - k * 0.15f),
-                    primary.copy(alpha = (0.34f - k * 0.06f) * on),
+                    primary.copy(alpha = (0.34f - k * 0.06f) * on * lit),
                 )
             }
             drawLine(
-                tertiary.copy(alpha = 0.30f * on),
+                tertiary.copy(alpha = 0.30f * on * lit),
                 centre, at,
                 strokeWidth = 1.dp.toPx(),
             )
@@ -837,7 +885,7 @@ internal fun OrbitPreview(
             useCenter = false,
             topLeft = Offset(centre.x - headR, centre.y - headR),
             size = Size(headR * 2f, headR * 2f),
-            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+            style = bandStroke,
         )
         drawRoundRect(
             faint.copy(alpha = 0.9f),
@@ -851,7 +899,7 @@ internal fun OrbitPreview(
             Size(5.dp.toPx(), 13.dp.toPx()),
             CornerRadius(2.5.dp.toPx()),
         )
-        glowDot(at, pointR, tertiary, 0.45f + 0.55f * on)
+        glowDot(at, pointR, tertiary, 0.45f + 0.55f * on * lit)
     }
 }
 

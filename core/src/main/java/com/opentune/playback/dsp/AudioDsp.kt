@@ -262,6 +262,37 @@ class DspAudioProcessor : BaseAudioProcessor() {
     val bassIdle: Boolean get() = bassGain >= 0.999f && restGain >= 0.999f && (bass?.idle ?: true)
 
     /**
+     * The one orbit both modes turn on: where the sound stands around
+     * the head, in radians, unwrapped — 0 in front, a quarter turn at
+     * the right ear — and the 3D circle's slow tip beside it, turning
+     * once per three turns. One integrator advances them, once per
+     * frame, whichever mode is on, so switching between 8D and 3D
+     * (or changing speed) keeps the sound travelling from where it
+     * is instead of jumping to wherever a second integrator had
+     * wandered.
+     *
+     * Before each buffer the sink hands over where in the song it
+     * starts ([bufferSongUs], -1 when that isn't known yet). From
+     * that, one anchor is published per buffer — song position,
+     * phase there, period, and how fast the song position itself is
+     * advancing — and a picture of the orbit reads the phase at the
+     * position being heard from that single anchor. No ring of
+     * stamps, no correction loop: while period and rate hold, the
+     * anchor extrapolates exactly, in either direction.
+     */
+    var orbitPhase = 0.0
+        private set
+    var orbitTiltPhase = 0.0
+        private set
+
+    /** Where in the song the next buffer starts, microseconds; -1 unknown. Set by the sink. */
+    var bufferSongUs = -1L
+
+    private var lastBufferSongUs = -1L
+    private var lastBufferFrames = 0
+    private var songRate = 1.0
+
+    /**
      * Measures how long the sound has been silent (see [measure], which the sink calls for
      * every buffer). A song's silent ending is seen as it's decoded, before it's heard, so a
      * mix can skip it. Stops counting when no sound arrives at all (the end of the file), so
@@ -371,6 +402,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         val leftGain = if (balance > 0) 1 - balance else 1f
         val rightGain = if (balance < 0) 1 + balance else 1f
         val limit = p.canBoost
+        publishOrbitAnchor(p, frames)
         repeat(frames) {
             for (c in 0 until channels) {
                 frame[c] = if (isFloat) inputBuffer.getFloat() else inputBuffer.getShort() / 32768f
@@ -417,6 +449,45 @@ class DspAudioProcessor : BaseAudioProcessor() {
         return (u1 - 0.5f) + (u2 - 0.5f)
     }
 
+    /** The period the orbit turns at under [p]; 0 when it doesn't turn. */
+    private fun orbitPeriod(p: DspParams): Float = when {
+        p.spacePeriod > 0f && space != null -> p.spacePeriod
+        p.eightDPeriod > 0f -> p.eightDPeriod
+        else -> 0f
+    }
+
+    /**
+     * Publishes the one anchor a picture of the orbit reads: this
+     * buffer's song position and the phase at its first frame,
+     * before the integrator advances through it. The rate is how
+     * fast the song position advances per real second, measured
+     * from consecutive buffer starts — playback speed included,
+     * with nothing to configure. A jump (seek, new song) simply
+     * re-anchors; the next buffer's anchor is already true.
+     */
+    private fun publishOrbitAnchor(p: DspParams, frames: Int) {
+        val startUs = bufferSongUs
+        bufferSongUs = -1L
+        if (startUs < 0L || sampleRate <= 0) {
+            lastBufferSongUs = -1L
+            return
+        }
+        if (lastBufferSongUs >= 0L && lastBufferFrames > 0) {
+            val advancedUs = (startUs - lastBufferSongUs).toDouble()
+            val bufferUs = lastBufferFrames * 1_000_000.0 / sampleRate
+            val measured = advancedUs / bufferUs
+            // A seek lands far from the expected next start; only a
+            // plausible rate is a rate.
+            if (measured in 0.25..4.0) songRate = measured
+        }
+        lastBufferSongUs = startUs
+        lastBufferFrames = frames
+        val period = orbitPeriod(p)
+        if (period > 0f) {
+            OrbitTurn.publish(startUs, orbitPhase, orbitTiltPhase, period, songRate)
+        }
+    }
+
     private fun processFrame(p: DspParams, pre: Float, leftGain: Float, rightGain: Float, limit: Boolean) {
         for (c in 0 until channels) {
             var x = (frame[c] * pre).toDouble()
@@ -431,8 +502,20 @@ class DspAudioProcessor : BaseAudioProcessor() {
                 frame[1] = mid - side
             }
             val around = space
-            if (p.spacePeriod > 0f && around != null) around.process(frame, p.spacePeriod)
-            else if (p.eightDPeriod > 0f) circle(p.eightDPeriod)
+            // 3D takes over from 8D, as before; either way the one
+            // integrator advances first and the frame is placed at
+            // the phase it lands on.
+            val period = orbitPeriod(p)
+            if (period > 0f) {
+                val step = 2.0 * Math.PI / (period * sampleRate)
+                orbitPhase += step
+                orbitTiltPhase += step / 3.0
+                if (p.spacePeriod > 0f && around != null) {
+                    around.process(frame, orbitPhase, orbitTiltPhase)
+                } else {
+                    circle()
+                }
+            }
             // The room last: wherever the sound has been moved to, it is
             // then heard standing in the room at its placed spot.
             val room = p.room
@@ -443,8 +526,8 @@ class DspAudioProcessor : BaseAudioProcessor() {
         if (limit) for (c in 0 until channels) frame[c] = softLimit(frame[c])
     }
 
-    // 8D audio: where the sound is on its circle, and the ears' short delay lines.
-    private var orbit = 0.0
+    // 8D audio: the ears' short delay lines. Where the sound is on
+    // its circle is [orbitPhase], the integrator both modes share.
     private val earDelay = Array(2) { FloatArray(DELAY_SLOTS) }
     private var earAt = 0
     private val behindLow = FloatArray(2)
@@ -455,11 +538,9 @@ class DspAudioProcessor : BaseAudioProcessor() {
      * is what puts it outside the head), and a little duller as it passes
      * behind.
      */
-    private fun circle(periodSeconds: Float) {
-        orbit += 2.0 * Math.PI / (periodSeconds * sampleRate)
-        if (orbit > 2.0 * Math.PI) orbit -= 2.0 * Math.PI
-        val side = kotlin.math.sin(orbit).toFloat() // -1 left, 1 right
-        val front = kotlin.math.cos(orbit).toFloat() // 1 in front, -1 behind
+    private fun circle() {
+        val side = kotlin.math.sin(orbitPhase).toFloat() // -1 left, 1 right
+        val front = kotlin.math.cos(orbitPhase).toFloat() // 1 in front, -1 behind
         // Mostly one voice going round, with a little of the stereo kept for width.
         val mono = (frame[0] + frame[1]) * 0.5f
         val l = mono * 0.85f + frame[0] * 0.15f
