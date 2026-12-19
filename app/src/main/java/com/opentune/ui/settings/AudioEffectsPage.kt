@@ -1,9 +1,18 @@
 package com.opentune.ui.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -15,6 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
@@ -23,6 +34,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,12 +51,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.opentune.data.settings.AppSettings
+import com.opentune.data.settings.EightD
 import com.opentune.data.settings.RemixPreset
+import com.opentune.data.settings.ReverbLevel
 import com.opentune.data.settings.RoomPreset
 import com.opentune.data.settings.RoomWalls
+import com.opentune.data.settings.Space3DSpeed
 import com.opentune.ui.components.AppSwitch
 import com.opentune.ui.components.BetaTag
-import com.opentune.ui.components.ChoiceSheet
 import com.opentune.ui.components.GroupCard
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.PillSegmented
@@ -61,28 +75,79 @@ import kotlin.math.roundToInt
 /**
  * Audio Lab's Audio effects page: a gallery of effect cards, each
  * picture the effect itself, moving only while it is on and on
- * screen. The 3D room's card only shows and switches it; its
- * placing and shaping live on its own page.
+ * screen. Presets stand at the top as one-tap whole sounds; every
+ * effect below them is its own card with its controls inside it,
+ * folded away while it is off. Only the 3D room opens its own
+ * page — its placing and shaping do not fit a card.
  */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
     val pb by AppSettings.playback.collectAsState()
     val sound by AppSettings.sound.collectAsState()
     val ui by AppSettings.ui.collectAsState()
     val reduced = ui.reduceAnimation
-    var remixOpen by remember { mutableStateOf(false) }
-    if (remixOpen) {
-        ChoiceSheet(
-            title = "Remix",
-            options = RemixPreset.entries,
-            selected = RemixPreset.matching(sound) ?: RemixPreset.NORMAL,
-            label = { it.label },
-            onSelect = { preset -> AppSettings.updateSound { preset.sound } },
-            onDismiss = { remixOpen = false },
-        )
-    }
+    // The turntable link is a way of moving the sliders, not part
+    // of the sound: it lives here so a preset tap can set it the
+    // way the sheet did, and the speed card reads the same state.
+    var linked by rememberSaveable { mutableStateOf(sound.speed == sound.pitch) }
+    val preset = RemixPreset.matching(sound)
 
     Column {
+        // Presets: a whole sound in one tap, standing above the
+        // cards it sets. Tapping the chosen one again lets it go
+        // back to Normal; a sound no preset matches is Custom,
+        // said plainly beside the title.
+        GroupCard(Modifier.padding(top = 12.dp)) {
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        tr("Presets"),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (preset == null) {
+                        Text(
+                            tr("Custom"),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                FlowRow(
+                    Modifier.padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RemixPreset.entries.forEach { p ->
+                        FilterChip(
+                            selected = preset == p,
+                            onClick = {
+                                // Re-tapping the chosen preset
+                                // clears it to Normal sound.
+                                val next = if (preset == p && p != RemixPreset.NORMAL) {
+                                    RemixPreset.NORMAL
+                                } else {
+                                    p
+                                }
+                                AppSettings.updateSound { next.sound }
+                                linked = next.sound.speed == next.sound.pitch
+                            },
+                            label = { Text(tr(p.label)) },
+                        )
+                    }
+                }
+                Text(
+                    tr("A preset sets speed, pitch, reverb, bass and orbit together. It never touches the 3D room."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            }
+        }
+
         // The 3D room: a gallery card — picture, switch, and the way
         // into its own page, where the placing and shaping live.
         var roomVisible by remember { mutableStateOf(true) }
@@ -134,18 +199,257 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             },
         )
 
-        // Remix: one tap presets, the picture travelling at their speed.
-        var remixVisible by remember { mutableStateOf(true) }
-        val remixTime = rememberEffectClock(!sound.isDefault && remixVisible && !reduced)
+        // Speed & pitch: no switch — 1x is off — so the card stands
+        // open, its waveform travelling at the chosen speed. The
+        // picture is the remix waveform with the other effects
+        // taken out, so it shows this card's truth alone.
+        var speedVisible by remember { mutableStateOf(true) }
+        val speedTime = rememberEffectClock(
+            (sound.speed != 1f || sound.pitch != 1f) && speedVisible && !reduced,
+        )
         EffectCard(
-            title = "Remix",
-            summary = "Slowed + reverb, 8D, 3D, speed and pitch",
-            icon = ImageVector.vectorResource(AppIcons.AutoAwesome),
-            value = RemixPreset.matching(sound)?.label ?: "Custom",
-            onOpen = { remixOpen = true },
-            onVisible = { remixVisible = it },
+            title = "Speed & pitch",
+            summary = "Slower and deeper, or faster and brighter",
+            icon = ImageVector.vectorResource(AppIcons.Speed),
+            value = "%.2f×".format(sound.speed),
+            expanded = true,
+            onVisible = { speedVisible = it },
             preview = {
-                RemixPreview(sound, remixTime, Modifier.fillMaxWidth().height(132.dp))
+                RemixPreview(
+                    sound.copy(
+                        reverb = ReverbLevel.OFF, bassBoost = 0,
+                        eightD = EightD.OFF, space = Space3DSpeed.OFF,
+                    ),
+                    speedTime,
+                    Modifier.fillMaxWidth().height(132.dp),
+                )
+            },
+            options = {
+                EffectSlider("Speed", "%.2f×".format(sound.speed), sound.speed, 0.5f..2f) { v ->
+                    val snapped = snapToNormal(v)
+                    AppSettings.updateSound {
+                        if (linked) it.copy(speed = snapped, pitch = snapped) else it.copy(speed = snapped)
+                    }
+                }
+                EffectSlider("Pitch", semitones(sound.pitch), sound.pitch, 0.5f..2f) { v ->
+                    val snapped = snapToNormal(v)
+                    AppSettings.updateSound {
+                        if (linked) it.copy(speed = snapped, pitch = snapped) else it.copy(pitch = snapped)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            tr("Link pitch to speed"),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            tr("Like a turntable: slower sounds deeper"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    AppSwitch(linked, { on ->
+                        linked = on
+                        if (on) AppSettings.updateSound { it.copy(pitch = it.speed) }
+                    }, true)
+                }
+            },
+        )
+
+        // Reverb: the space the music plays in, on the room's own
+        // tail engine. The switch remembers the last level chosen;
+        // the amount is how much of that level is heard.
+        var reverbVisible by remember { mutableStateOf(true) }
+        val reverbTime = rememberEffectClock(
+            sound.reverb != ReverbLevel.OFF && reverbVisible && !reduced,
+        )
+        var lastReverb by rememberSaveable {
+            mutableStateOf(
+                if (sound.reverb != ReverbLevel.OFF) sound.reverb.name else ReverbLevel.MEDIUM_ROOM.name,
+            )
+        }
+        EffectCard(
+            title = "Reverb",
+            summary = "The space the music plays in, from a small room to a hall",
+            icon = ImageVector.vectorResource(AppIcons.Waves),
+            checked = sound.reverb != ReverbLevel.OFF,
+            onChecked = { on ->
+                AppSettings.updateSound {
+                    it.copy(reverb = if (on) ReverbLevel.valueOf(lastReverb) else ReverbLevel.OFF)
+                }
+            },
+            onVisible = { reverbVisible = it },
+            preview = {
+                ReverbPreview(sound.reverb, sound.reverbAmount, reverbTime, Modifier.fillMaxWidth().height(132.dp))
+            },
+            options = {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ReverbLevel.entries.filter { it != ReverbLevel.OFF }.forEach { level ->
+                        FilterChip(
+                            selected = sound.reverb == level,
+                            onClick = {
+                                lastReverb = level.name
+                                AppSettings.updateSound { it.copy(reverb = level) }
+                            },
+                            label = { Text(tr(level.label)) },
+                        )
+                    }
+                }
+                EffectSlider(
+                    "Amount",
+                    "${(sound.reverbAmount * 100).roundToInt()}%",
+                    sound.reverbAmount,
+                    0f..1.5f,
+                ) { v -> AppSettings.updateSound { it.copy(reverbAmount = v) } }
+            },
+            footer = if (pb.room.enabled) {
+                {
+                    EffectNote("The 3D room is on, and its tail is the reverb — this card shapes the space for when the room is off.")
+                }
+            } else {
+                null
+            },
+        )
+
+        // Orbit: 8D circles flat around the head, 3D goes all the
+        // way round, overhead and below. It and the room move the
+        // sound around the same head, so they never play together:
+        // turning one on turns the other off, in the settings
+        // themselves, and the footer says so before it happens.
+        var orbitVisible by remember { mutableStateOf(true) }
+        val orbitOn = sound.eightD != EightD.OFF || sound.space != Space3DSpeed.OFF
+        val orbitTime = rememberEffectClock(orbitOn && orbitVisible && !reduced)
+        var orbitMode by rememberSaveable {
+            mutableStateOf(if (sound.space != Space3DSpeed.OFF) "3D" else "8D")
+        }
+        var lastOrbitTier by rememberSaveable {
+            mutableStateOf(
+                when {
+                    sound.eightD != EightD.OFF -> sound.eightD.name
+                    sound.space != Space3DSpeed.OFF -> sound.space.name
+                    else -> EightD.MEDIUM.name
+                },
+            )
+        }
+        val shownMode = when {
+            sound.space != Space3DSpeed.OFF -> "3D"
+            sound.eightD != EightD.OFF -> "8D"
+            else -> orbitMode
+        }
+        val shownTier = when {
+            sound.eightD != EightD.OFF -> sound.eightD.name
+            sound.space != Space3DSpeed.OFF -> sound.space.name
+            else -> lastOrbitTier
+        }
+        fun applyOrbit(mode: String, tier: String) {
+            orbitMode = mode
+            lastOrbitTier = tier
+            AppSettings.updateSound {
+                if (mode == "3D") {
+                    it.copy(space = Space3DSpeed.valueOf(tier), eightD = EightD.OFF)
+                } else {
+                    it.copy(eightD = EightD.valueOf(tier), space = Space3DSpeed.OFF)
+                }
+            }
+        }
+        EffectCard(
+            title = "8D / 3D orbit",
+            summary = "The sound circles around your head — made for headphones",
+            icon = ImageVector.vectorResource(AppIcons.Headphones),
+            checked = orbitOn,
+            onChecked = { on ->
+                if (on) {
+                    applyOrbit(orbitMode, lastOrbitTier)
+                } else {
+                    AppSettings.updateSound { it.copy(eightD = EightD.OFF, space = Space3DSpeed.OFF) }
+                }
+            },
+            onVisible = { orbitVisible = it },
+            preview = {
+                OrbitPreview(sound.eightD, sound.space, orbitTime, Modifier.fillMaxWidth().height(132.dp))
+            },
+            options = {
+                PillSegmented(
+                    listOf("8D", "3D"), shownMode,
+                    { it },
+                    { mode -> applyOrbit(mode, shownTier) },
+                )
+                Text(
+                    tr(
+                        if (shownMode == "3D") {
+                            "The music goes all the way round you: in front, overhead, behind and below. Best on headphones."
+                        } else {
+                            "The sound circles slowly around your head. Best on headphones."
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                PillSegmented(
+                    listOf("SLOW", "MEDIUM", "FAST"), shownTier,
+                    { tier ->
+                        if (shownMode == "3D") Space3DSpeed.valueOf(tier).label
+                        else EightD.valueOf(tier).label
+                    },
+                    { tier -> applyOrbit(shownMode, tier) },
+                    Modifier.padding(top = 12.dp),
+                )
+            },
+            footer = when {
+                pb.room.enabled -> {
+                    {
+                        EffectNote("The 3D room is on. Turning orbit on turns the room off — both move the sound around your head.")
+                    }
+                }
+                orbitOn -> {
+                    {
+                        EffectNote("Orbit is on, so the 3D room stays off — both move the sound around your head.")
+                    }
+                }
+                else -> null
+            },
+        )
+
+        // Bass boost: the low shelf itself, lifted as far as the
+        // slider says. The switch remembers the last amount.
+        var bassVisible by remember { mutableStateOf(true) }
+        val bassTime = rememberEffectClock(sound.bassBoost > 0 && bassVisible && !reduced)
+        var lastBass by rememberSaveable {
+            mutableStateOf(if (sound.bassBoost > 0) sound.bassBoost else 800)
+        }
+        EffectCard(
+            title = "Bass boost",
+            summary = "A firmer low end, lifted under everything else",
+            icon = ImageVector.vectorResource(AppIcons.Speaker),
+            checked = sound.bassBoost > 0,
+            onChecked = { on ->
+                AppSettings.updateSound { it.copy(bassBoost = if (on) lastBass.coerceAtLeast(1) else 0) }
+            },
+            onVisible = { bassVisible = it },
+            preview = {
+                BassPreview(sound.bassBoost, bassTime, Modifier.fillMaxWidth().height(132.dp))
+            },
+            options = {
+                EffectSlider(
+                    "Bass boost",
+                    "${(sound.bassBoost / 10f).roundToInt()}%",
+                    sound.bassBoost / 1000f,
+                    0f..1f,
+                ) { v ->
+                    val boost = (v * 1000).roundToInt()
+                    if (boost > 0) lastBass = boost
+                    AppSettings.updateSound { it.copy(bassBoost = boost) }
+                }
             },
         )
 
@@ -166,7 +470,8 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
         )
 
         // Spatial: the field opening out, and the phone's own spatial
-        // audio under the same roof.
+        // audio under the same roof, in the footer — it is its own
+        // switch, so it stands whether widening is on or not.
         var spatialVisible by remember { mutableStateOf(true) }
         val spatialTime = rememberEffectClock(pb.spatialAudio && spatialVisible && !reduced)
         EffectCard(
@@ -180,7 +485,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             preview = {
                 SpatialPreview(pb.spatialAudio, spatialTime, Modifier.fillMaxWidth().height(132.dp))
             },
-            below = {
+            footer = {
                 RowDivider()
                 ToggleRow(
                     "System spatial audio",
@@ -196,9 +501,12 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
 }
 
 /**
- * One effect card in the app's own dress: its moving picture on a
- * stage, then its name, what it does, and its switch — or its value
- * and the way in, for an effect chosen rather than switched.
+ * One effect card in the app's own dress, the one template every
+ * effect stands in: its moving picture on a stage, then its name,
+ * what it does, and its switch — or its value, for an effect
+ * chosen or always open rather than switched. Its controls live
+ * inside the card and fold away while it is off; a footer, when
+ * the effect has one, stands under them either way.
  */
 @Composable
 private fun EffectCard(
@@ -210,10 +518,13 @@ private fun EffectCard(
     onChecked: ((Boolean) -> Unit)? = null,
     value: String? = null,
     onOpen: (() -> Unit)? = null,
+    expanded: Boolean = checked == true,
     onVisible: (Boolean) -> Unit,
     preview: @Composable () -> Unit,
-    below: (@Composable () -> Unit)? = null,
+    options: (@Composable () -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
 ) {
+    val reduced = AppSettings.ui.collectAsState().value.reduceAnimation
     GroupCard(Modifier.trackEffectVisible(onVisible).padding(top = 12.dp)) {
         // The stage sits inside the card's own padding on every
         // side, like every other row the card holds — GroupCard
@@ -270,16 +581,58 @@ private fun EffectCard(
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Icon(
-                        ImageVector.vectorResource(AppIcons.ChevronRight),
-                        null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp).size(22.dp),
-                    )
+                    if (onOpen != null) {
+                        Icon(
+                            ImageVector.vectorResource(AppIcons.ChevronRight),
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp).size(22.dp),
+                        )
+                    }
                 }
             }
         }
-        below?.invoke()
+        if (options != null) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = if (reduced) fadeIn(tween(0)) else expandVertically(tween(220)) + fadeIn(tween(220)),
+                exit = if (reduced) fadeOut(tween(0)) else shrinkVertically(tween(180)) + fadeOut(tween(180)),
+            ) {
+                Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+                    options()
+                }
+            }
+        }
+        footer?.invoke()
+    }
+}
+
+/** A quiet line at a card's foot: what another effect means for this one. */
+@Composable
+private fun EffectNote(text: String) {
+    RowDivider()
+    Text(
+        tr(text),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 14.dp),
+    )
+}
+
+/** Snap to two decimals, and onto 1.0 when close, so "normal" is easy to hit. */
+private fun snapToNormal(v: Float): Float {
+    val rounded = (v * 100).roundToInt() / 100f
+    return if (kotlin.math.abs(rounded - 1f) < 0.03f) 1f else rounded
+}
+
+/** Pitch read the way musicians count it: semitones from normal. */
+private fun semitones(pitch: Float): String {
+    val st = 12 * kotlin.math.ln(pitch.toDouble()) / kotlin.math.ln(2.0)
+    val r = (st * 10).roundToInt() / 10.0
+    return when {
+        r > 0 -> com.opentune.i18n.Tr.f("+{0} st", r)
+        r < 0 -> com.opentune.i18n.Tr.f("{0} st", r)
+        else -> "0 st"
     }
 }
 
@@ -497,7 +850,7 @@ internal fun RoomControls(session: RoomPageSession) {
                 // end. Their direction is physical — it must not
                 // mirror with the layout direction, or the thumb
                 // would walk the point the wrong way in RTL.
-                RoomSlider(
+                EffectSlider(
                     "Left to right",
                     when {
                         x < -0.05f -> "${(-x * 2).oneDecimal()} m left"
@@ -506,7 +859,7 @@ internal fun RoomControls(session: RoomPageSession) {
                     },
                     x, -1f..1f, physical = true,
                 ) { v -> move(placingMusic, v, y) }
-                RoomSlider(
+                EffectSlider(
                     "Back to front",
                     when {
                         y < -0.05f -> "${(-y * 2).oneDecimal()} m to the back"
@@ -515,7 +868,7 @@ internal fun RoomControls(session: RoomPageSession) {
                     },
                     y, -1f..1f, physical = true,
                 ) { v -> move(placingMusic, x, v) }
-                RoomSlider(
+                EffectSlider(
                     "Height",
                     "${(height * room.ceilingMetres).oneDecimal()} m up",
                     height, 0f..1f,
@@ -562,12 +915,12 @@ internal fun RoomControls(session: RoomPageSession) {
                     { it.label },
                     { walls -> update { it.copy(walls = walls) } },
                 )
-                RoomSlider(
+                EffectSlider(
                     "Room size",
                     "${(room.heardSize * 4).oneDecimal()} m across",
                     room.sizeScale, 0.6f..1.6f,
                 ) { v -> update { it.copy(sizeScale = v) } }
-                RoomSlider(
+                EffectSlider(
                     "Room sound",
                     "${(room.amount * 100).roundToInt()}%",
                     room.amount, 0f..1f,
@@ -611,7 +964,7 @@ internal fun RoomControls(session: RoomPageSession) {
  * direction; a plain one is a magnitude and follows the layout.
  */
 @Composable
-private fun RoomSlider(
+private fun EffectSlider(
     label: String,
     value: String,
     at: Float,

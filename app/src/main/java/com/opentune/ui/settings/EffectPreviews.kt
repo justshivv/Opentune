@@ -61,7 +61,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.opentune.data.settings.EightD
 import com.opentune.data.settings.ReverbLevel
+import com.opentune.data.settings.Space3DSpeed
 import com.opentune.data.settings.RoomSettings
 import com.opentune.data.settings.SoundSettings
 import com.opentune.ui.theme.AppIcons
@@ -294,6 +296,176 @@ internal fun SpatialPreview(on: Boolean, time: State<Float>, modifier: Modifier 
         dot(Offset(centre.x - headR, centre.y), 4f, faint)
         dot(Offset(centre.x + headR, centre.y), 4f, faint)
         dot(Offset(centre.x, centre.y - headR * 0.55f), 3f, faint.copy(alpha = 0.7f))
+    }
+}
+
+/**
+ * Reverb as its tail: a note struck at the left, and the space
+ * answering behind it — echoes standing as far as the level's own
+ * tail reaches, fading the way its decay says, as strong as the
+ * amount asks. A small room answers close and dry; a hall answers
+ * long. Off, the note stands alone.
+ */
+@Composable
+internal fun ReverbPreview(
+    level: ReverbLevel,
+    amount: Float,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(modifier) {
+        val t = time.value
+        val midY = size.height * 0.54f
+        val noteX = size.width * 0.16f
+        val noteH = size.height * 0.36f
+        // The floor the tail decays along.
+        drawLine(
+            faint.copy(alpha = 0.35f),
+            Offset(size.width * 0.07f, midY), Offset(size.width * 0.93f, midY),
+            strokeWidth = 1.2f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 7f)),
+        )
+        val on = level != ReverbLevel.OFF
+        if (on) {
+            // Echoes out to the level's tail, each weaker by its
+            // decay; the amount is how much of them is heard.
+            val reach = size.width * (0.18f + 0.62f * level.tail)
+            val echoes = 9
+            for (i in 1..echoes) {
+                val f = i / echoes.toFloat()
+                val decayed = kotlin.math.exp(-f * 2.2f / level.decay.coerceAtLeast(0.2f))
+                val strength = (level.wet * amount).coerceIn(0f, 1.2f)
+                // A pulse of sound travelling out through the tail.
+                val travelling = 0.55f + 0.45f * sin(t * 2.6f - f * 5.2f)
+                val h = noteH * decayed * strength * travelling
+                val x = noteX + reach * f
+                drawLine(
+                    tertiary.copy(alpha = (0.75f * decayed * strength).coerceIn(0f, 0.85f)),
+                    Offset(x, midY - h), Offset(x, midY + h),
+                    strokeWidth = size.width * 0.012f, cap = StrokeCap.Round,
+                )
+            }
+        }
+        // The note itself, dry and first.
+        drawLine(
+            primary.copy(alpha = if (on) 0.95f else 0.45f),
+            Offset(noteX, midY - noteH), Offset(noteX, midY + noteH),
+            strokeWidth = size.width * 0.016f, cap = StrokeCap.Round,
+        )
+    }
+}
+
+/**
+ * Orbit from the listener's own seat: the head in the middle and
+ * the sound going round it once per the real period chosen. 8D
+ * circles flat, level with the ears; 3D tips over the top and
+ * under, so its path stands tall and the point swells as it
+ * passes in front and shrinks behind. Off, the path stands still
+ * at the last mode's shape, the point waiting at the front.
+ */
+@Composable
+internal fun OrbitPreview(
+    eightD: EightD,
+    space: Space3DSpeed,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(modifier) {
+        val t = time.value
+        val centre = Offset(size.width / 2f, size.height * 0.54f)
+        val headR = size.height * 0.17f
+        val threeD = space != Space3DSpeed.OFF
+        val period = when {
+            space.periodSeconds > 0f -> space.periodSeconds
+            eightD.periodSeconds > 0f -> eightD.periodSeconds
+            else -> 0f
+        }
+        val rx = size.width * 0.38f
+        // Flat for 8D, tall for 3D: the tip over and under.
+        val ry = size.height * if (threeD) 0.40f else 0.16f
+        val on = period > 0f
+        drawOval(
+            faint.copy(alpha = if (on) 0.40f else 0.25f),
+            topLeft = Offset(centre.x - rx, centre.y - ry),
+            size = Size(rx * 2f, ry * 2f),
+            style = Stroke(1.2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 7f))),
+        )
+        val angle = if (on) (t / period) * 2f * PI.toFloat() else 0f
+        // Front is the bottom of the picture, nearest the listener:
+        // the point starts there and travels to their left first,
+        // swelling in front and shrinking behind.
+        val front = cos(angle)
+        val at = Offset(centre.x - sin(angle) * rx, centre.y + front * ry)
+        val pointR = 4.5f + 2.5f * (0.5f + 0.5f * front)
+        // The listener from above, ears at the sides, facing the
+        // bottom of the picture where the sound starts.
+        ring(centre, headR, faint.copy(alpha = 0.85f), 2f)
+        dot(Offset(centre.x - headR, centre.y), 4f, faint)
+        dot(Offset(centre.x + headR, centre.y), 4f, faint)
+        dot(Offset(centre.x, centre.y + headR * 0.55f), 3f, faint.copy(alpha = 0.7f))
+        dot(at, pointR * 1.9f, tertiary.copy(alpha = if (on) 0.25f else 0.10f))
+        dot(at, pointR, tertiary.copy(alpha = if (on) 0.95f else 0.45f))
+        if (on) {
+            // A short wake behind the point, along its own path.
+            for (k in 1..3) {
+                val wakeAngle = angle - k * 0.16f
+                val wake = Offset(
+                    centre.x - sin(wakeAngle) * rx,
+                    centre.y + cos(wakeAngle) * ry,
+                )
+                dot(wake, pointR * (1f - k * 0.22f), primary.copy(alpha = 0.30f - k * 0.08f))
+            }
+        }
+    }
+}
+
+/**
+ * Bass boost as the shelf it is: the low end lifted, settling
+ * back to flat through the mids, as high as the amount set —
+ * over the flat line it replaces. Nothing else moves.
+ */
+@Composable
+internal fun BassPreview(boost: Int, time: State<Float>, modifier: Modifier = Modifier) {
+    val primary = MaterialTheme.colorScheme.primary
+    val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(modifier) {
+        val t = time.value
+        val left = size.width * 0.07f
+        val right = size.width * 0.93f
+        val midY = size.height * 0.62f
+        val lift = size.height * 0.42f * (boost / 1000f)
+        // The flat line, dashed: the sound as it was.
+        drawLine(
+            faint.copy(alpha = 0.45f), Offset(left, midY), Offset(right, midY),
+            strokeWidth = 1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 7f)),
+        )
+        // A low shelf: full lift at the bottom, gone by the mids.
+        fun curveY(f: Float): Float = midY - lift * (1f - smoothStep(0.08f, 0.42f, f))
+        val path = Path()
+        val steps = 48
+        for (i in 0..steps) {
+            val f = i / steps.toFloat()
+            val x = left + (right - left) * f
+            if (i == 0) path.moveTo(x, curveY(f)) else path.lineTo(x, curveY(f))
+        }
+        drawPath(
+            path,
+            primary.copy(alpha = if (boost > 0) 0.95f else 0.35f),
+            style = Stroke(3f, cap = StrokeCap.Round),
+        )
+        if (boost > 0) {
+            // A point of sound travelling the shelf, low to high.
+            val f = (t * 0.16f) % 1f
+            val at = Offset(left + (right - left) * f, curveY(f))
+            dot(at, 10f, primary.copy(alpha = 0.22f))
+            dot(at, 4.5f, primary)
+        }
     }
 }
 
