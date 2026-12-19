@@ -1818,8 +1818,9 @@ class PlaybackService : MediaLibraryService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             // A new play, even of the same song again (repeat one): measured afresh (see StreamLoudness.play).
             // Not the same item updated where it stands (its artist credit corrected): that's still the
-            // same play, with no flush, and counting it anew dropped the rest of its audio.
-            val playItem = mediaItem?.let { it.mediaId to it.localConfiguration?.uri }
+            // same play, with no flush, and counting it anew dropped the rest of its audio. The same
+            // song loaded again (a new queue holding it) is a new play: it comes as a new period.
+            val playItem = mediaItem?.let { Triple(it.mediaId, it.localConfiguration?.uri, playingPeriodUid()) }
             if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED || playItem != streamPlayItem) streamPlay++
             streamPlayItem = playItem
             nowPlayingId = mediaItem?.mediaId
@@ -2261,8 +2262,15 @@ class PlaybackService : MediaLibraryService() {
     private var loudnessRetry: Job? = null
     /** Counts the player's moves from song to song, for [StreamLoudness] to tell one play from the next. */
     private var streamPlay = 0L
-    /** The song and address [streamPlay] last counted. */
-    private var streamPlayItem: Pair<String, android.net.Uri?>? = null
+    /** The song, address and period [streamPlay] last counted. */
+    private var streamPlayItem: Triple<String, android.net.Uri?, Any?>? = null
+
+    /** The player's period playing now, which an in-place update keeps and a reload replaces. */
+    private fun playingPeriodUid(): Any? = (mediaSession?.player as? ExoPlayer)?.let { p ->
+        p.currentTimeline.takeUnless { it.isEmpty }?.let { t ->
+            runCatching { t.getPeriod(p.currentPeriodIndex, androidx.media3.common.Timeline.Period(), true).uid }.getOrNull()
+        }
+    }
     /**
      * Each stream's lasting identity, as first found: [ExternalStreams] lets its renditions go
      * (after two hours, or when one fails), and a song still playing keeps its identity.
@@ -2389,8 +2397,11 @@ class PlaybackService : MediaLibraryService() {
         val item = player.currentMediaItem
         val normalizing = AppSettings.playback.value.loudnessNormalization && !BitPerfectUsb.active
         val external = item?.let(::playingRendition) as? PlayingRendition.External
+        // With crossfade on, the second player plays each song's start, so a play here never hears
+        // all of it: a figure from part of a play is as good as it gets, and isn't measured again.
+        val blended = AppSettings.playback.value.let { it.automix || it.crossfadeSeconds > 0 }
         val key = external?.takeIf { normalizing }?.let { streamKeyFor(item, it) }
-            ?.takeIf { loudnessPickFor(item).let { pick -> pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null) } }
+            ?.takeIf { loudnessPickFor(item).let { pick -> pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null && !blended) } }
         val durationMs = player.duration.takeIf { it > 0 } ?: item?.mediaMetadata?.durationMs ?: 0L
         StreamLoudness.play(key, streamPlay, durationMs, levelling = normalizing)
         return key to durationMs

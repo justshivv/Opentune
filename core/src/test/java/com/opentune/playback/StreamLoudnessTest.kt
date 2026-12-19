@@ -236,8 +236,43 @@ class StreamLoudnessTest {
         assertNotNull(peak)
     }
 
+    // A play named again without moving (a figure landed, levelling switched) stays on its own
+    // stream: it used to take the next song's start, already in, and drop that song's audio.
+    @Test fun aPlayNamedAgainKeepsToItsOwnStream() {
+        StreamLoudness.play(null, 1, 0, levelling = true)
+        play(first, tone(-20.0, 39))
+        val next = first + 40_000_000L
+        play(next, tone(-6.0, 1))
+        // The song playing named as a stream to measure, its last moment still to be heard.
+        StreamLoudness.play("addon:own", 1, 40_000)
+        StreamLoudness.play("addon:next", 2, 40_000)
+        play(next, tone(-6.0, 39), fromUs = 1_000_000L)
+        StreamLoudness.play(null, 2, 0)
+        val (db, peak) = figure("addon:next")!!
+        assertEquals(8.0, db, 0.15)
+        assertEquals(-6.0, peak!!, 0.2)
+    }
+
+    // Levelling turned on partway through a song, with nothing copied while it was off: the song
+    // playing is measured, not a stream from songs before.
+    @Test fun levellingTurnedOnMeasuresTheSongPlaying() {
+        // On for the song before, which had its start copied; off for this one.
+        StreamLoudness.play(null, 1, 0, levelling = true)
+        play(first, tone(-6.0, 1))
+        StreamLoudness.play(null, 2, 0, levelling = false)
+        val second = first + 100_000_000L
+        play(second, tone(-6.0, 1))
+        StreamLoudness.play("addon:turned-on", 2, 60_000, levelling = true)
+        play(second, tone(-20.0, 40), fromUs = 10_000_000L)
+        StreamLoudness.play(null, 2, 0)
+        val (db, peak) = figure("addon:turned-on")!!
+        assertEquals(-6.0, db, 0.15)
+        assertNull(peak)
+    }
+
     @Test fun withLevellingOffNothingIsCopiedAhead() {
         StreamLoudness.play(null, 1, 0, levelling = false)
+        play(first, tone(-6.0, 1))
         val next = first + 10_000_000L
         play(next, tone(-20.0, 2))
         // Levelling turned on as the stream starts: its first 2 s weren't taken, so no peak.
@@ -247,11 +282,12 @@ class StreamLoudnessTest {
         assertNull(figure("addon:levelling-off")!!.second)
     }
 
-    // Moved on before the next song's audio came (it was still loading): the song before's
-    // start, copied ahead, isn't taken for it.
+    // A song taken ahead, then not the one moved to, with no flush between: the stream that
+    // comes next is the song's own.
     @Test fun aSongNamedBeforeItsAudioCameIsMeasuredFromItsOwn() {
         StreamLoudness.play(null, 1, 0, levelling = true)
-        play(first, tone(-1.0, 2))
+        play(first, tone(-20.0, 1))
+        play(first + 100_000_000L, tone(-1.0, 2))
         StreamLoudness.play("addon:late", 2, 40_000)
         play(first + 200_000_000L, tone(-20.0, 40))
         StreamLoudness.play(null, 2, 0)
