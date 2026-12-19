@@ -67,7 +67,7 @@ object Podcasts {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var file: File? = null
+    @Volatile private var file: File? = null
 
     private val _subscriptions = MutableStateFlow<List<PodcastShow>>(emptyList())
     val subscriptions: StateFlow<List<PodcastShow>> = _subscriptions.asStateFlow()
@@ -350,13 +350,19 @@ object Podcasts {
         // A queue of a thousand episodes registers each one: one write covers them all.
         if (!saveWaiting.compareAndSet(false, true)) return
         scope.launch {
-            saveWaiting.set(false)
             runCatching { write(f) }.onFailure { Log.w(TAG, "Could not save podcasts") }
         }
     }
 
-    /** Writes what's there now to [f], unless Podcasts has let go of it meanwhile (see [reset]). */
-    private suspend fun write(f: File) = writes.withLock { if (file == f) writeFile(f, snapshot()) }
+    /**
+     * Writes what's there now to [f], unless Podcasts has let go of it meanwhile (see [reset]).
+     * The waiting flag clears only once this write has its turn, so changes made while it
+     * waited ride on it rather than queue writes of their own.
+     */
+    private suspend fun write(f: File) = writes.withLock {
+        saveWaiting.set(false)
+        if (file == f) writeFile(f, snapshot())
+    }
 
     private fun writeFile(f: File, data: PodcastBackup) {
         val tmp = File(f.parentFile, "${f.name}.tmp")
