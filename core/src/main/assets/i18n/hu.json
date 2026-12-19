@@ -1572,6 +1572,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "Kihagyja a mélyet, amit egy kis hangszóró nem tud megszólaltatni, így nem zörög",
   "Left": "Balra",
   "Left at {0}": "Itt hagytad abba: {0}",
+  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "Ha kihagyod őket, az előzményeidben, kedveléseid és lejátszási listáid között lévő podcastepizódok is kimaradnak a fájlból.",
   "Length": "Hossz",
   "Less": "Kevesebb",
   "Let go to send it": "Engedd el a küldéshez",

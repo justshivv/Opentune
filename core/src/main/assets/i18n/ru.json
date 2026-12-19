@@ -1572,6 +1572,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "Убирает бас, который маленький динамик не воспроизводит, чтобы он не дребезжал",
   "Left": "Влево",
   "Left at {0}": "Остановились на {0}",
+  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "Если их не добавлять, выпуски подкастов из вашей истории, лайков и плейлистов тоже не попадут в файл.",
   "Length": "Длительность",
   "Less": "Меньше",
   "Let go to send it": "Отпустите, чтобы отправить",

@@ -33,6 +33,8 @@ class DataBackupTest {
         runBlocking { Podcasts.settled() }
         AppSettings.init(context)
         File(context.filesDir, "podcasts.json").delete()
+        // Another test class may have left podcasts in the shared object.
+        Podcasts.reset()
         Podcasts.init(context)
     }
 
@@ -98,11 +100,18 @@ class DataBackupTest {
             "playlists": [{"id":"p1","name":"Mix","songs":[{"videoId":"$episode","title":"Ep","artist":"Show"}]}],
             "disliked": ["$episode", "song2"],
             "savedLists": [{"browseId":"${show.browseId}","title":"Feed show"}],
-            "artistLines": {"$episode":"Show", "song1":"Artist"}
+            "artistLines": {"$episode":"Show", "song1":"Artist"},
+            "listOrders": {"collection:${show.browseId}": "newest", "collection:VLPL1": "oldest"},
+            "pinned": {"list": "${show.browseId}"},
+            "named": [{"id":"p2","name":"pod: morning","songs":[]}]
         }""")
         val text = DataBackup.withoutFeeds(section).toString()
-        assertFalse(text, text.contains("pod:") || text.contains("rss:"))
-        assertTrue(text.contains("song1") && text.contains("song2") && text.contains("\"Mix\""))
+        assertFalse(text, text.contains(episode) || text.contains(show.browseId))
+        assertTrue(text.contains("song1") && text.contains("song2") && text.contains("\"Mix\"") && text.contains("VLPL1"))
+        // A title that only starts like a feed id isn't one.
+        assertTrue(text, text.contains("pod: morning"))
+        assertFalse(DataBackup.holdsFeed("pod: morning"))
+        assertTrue(DataBackup.holdsFeed("collection:${show.browseId}"))
         val history = Json.parseToJsonElement("""[{"videoId":"$episode","title":"Ep","artist":"Show","playedAt":1}]""")
         assertEquals("[]", DataBackup.withoutFeeds(history).toString())
     }

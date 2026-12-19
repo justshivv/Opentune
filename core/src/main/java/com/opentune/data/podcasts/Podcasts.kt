@@ -377,7 +377,10 @@ object Podcasts {
      */
     private suspend fun write(f: File, g: Int) = writes.withLock {
         saveWaiting.set(false)
-        if (generation == g && file == f) writeFile(f, snapshot())
+        // Started again since (init or reset): what's there now goes to the file there is now,
+        // as later changes rode on this save.
+        val current = if (generation == g) f else file
+        current?.let { writeFile(it, snapshot()) }
     }
 
     private fun writeFile(f: File, data: PodcastBackup) {

@@ -1540,6 +1540,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "Відсікає баси, які мала колонка не відтворить, щоб вона не деренчала",
   "Left": "Ліворуч",
   "Left at {0}": "Вийшов о {0}",
+  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "Якщо їх не додати, випуски подкастів з вашої історії, вподобань і плейлистів теж не потраплять у файл.",
   "Length": "Тривалість",
   "Less": "Менше",
   "Let go to send it": "Відпустіть, щоб надіслати",

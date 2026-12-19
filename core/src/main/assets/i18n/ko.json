@@ -1572,6 +1572,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "작은 스피커가 낼 수 없는 저음을 빼서 떨리지 않게 해요",
   "Left": "왼쪽",
   "Left at {0}": "{0}에서 멈춤",
+  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "빼면 기록, 좋아요, 재생목록에 있는 팟캐스트 에피소드도 파일에서 빠집니다.",
   "Length": "길이",
   "Less": "간략히",
   "Let go to send it": "손을 떼면 전송",

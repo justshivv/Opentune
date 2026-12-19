@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Export data and Import data in Settings: settings, history, likes and playlists in one JSON
@@ -23,37 +24,52 @@ import kotlinx.serialization.json.put
  */
 object DataBackup {
 
-    /** Whether there are podcasts to ask about. */
+    /**
+     * Whether there's anything podcast to ask about: subscriptions or progress, or an RSS feed's
+     * show or episode anywhere in the other sections (played, liked, in a playlist, pinned).
+     */
     fun hasPodcasts(): Boolean = Podcasts.subscriptions.value.isNotEmpty() || Podcasts.progress.value.isNotEmpty() ||
-        Podcasts.topicUse.value.isNotEmpty()
+        sections().any { (_, section) -> withoutFeeds(section) != section }
+
+    private fun sections() = listOf("settings" to AppSettings.exportJson(), "history" to History.exportJson(), "library" to LibraryStore.exportJson())
 
     fun export(includePodcasts: Boolean): JsonObject = buildJsonObject {
         put("app", "NepTune")
         put("version", 1)
-        put("settings", AppSettings.exportJson())
         // Left out, podcasts leave no feed link behind in the other sections either: an episode
-        // played is in the history under an id that holds its audio address, and may be liked
-        // or in a playlist.
-        put("history", History.exportJson().let { if (includePodcasts) it else withoutFeeds(it) })
-        put("library", LibraryStore.exportJson().let { if (includePodcasts) it else withoutFeeds(it) })
+        // played is in the history under an id that holds its audio address, and may be liked,
+        // in a playlist, or named in a setting.
+        for ((name, section) in sections()) put(name, if (includePodcasts) section else withoutFeeds(section))
         if (includePodcasts) put("podcasts", Podcasts.exportJson())
     }
 
     /**
-     * [section] with every entry that is, or directly names, an RSS feed show or episode left
-     * out of its lists, and every key that is one left out of its maps.
+     * [section] without any RSS feed show or episode: list entries that are one or directly
+     * name one, and keys and properties that are or hold one, are left out.
      */
     internal fun withoutFeeds(section: JsonElement): JsonElement = when (section) {
         is JsonArray -> JsonArray(section.filterNot(::namesFeed).map(::withoutFeeds))
-        is JsonObject -> JsonObject(section.filterKeys { !isFeed(it) }.mapValues { (_, v) -> withoutFeeds(v) })
+        is JsonObject -> JsonObject(section.filter { (k, v) -> !holdsFeed(k) && !namesFeed(v) }.mapValues { (_, v) -> withoutFeeds(v) })
         else -> section
     }
 
     private fun namesFeed(e: JsonElement): Boolean = isFeedString(e) || (e is JsonObject && e.values.any(::isFeedString))
 
-    private fun isFeedString(e: JsonElement) = e is JsonPrimitive && e.isString && isFeed(e.content)
+    private fun isFeedString(e: JsonElement) = e is JsonPrimitive && e.isString && holdsFeed(e.content)
 
-    private fun isFeed(id: String) = PodcastFeeds.isFeedEpisode(id) || PodcastFeeds.isFeedShow(id)
+    /**
+     * Whether [text] holds an RSS feed's show or episode id, alone or within a longer key
+     * ("collection:rss:…"): the prefix followed by a web address, so a title such as
+     * "pod: morning" isn't taken for one.
+     */
+    internal fun holdsFeed(text: String): Boolean {
+        val parts = text.split(':')
+        return parts.indices.any { i ->
+            val prefix = parts[i] + ":"
+            i + 1 < parts.size && (prefix == PodcastFeeds.SHOW_PREFIX || prefix == PodcastFeeds.EPISODE_PREFIX) &&
+                runCatching { PodcastFeeds.urlOf(PodcastFeeds.EPISODE_PREFIX + parts[i + 1]).toHttpUrlOrNull() != null }.getOrDefault(false)
+        }
+    }
 
     /**
      * Imports [doc]; true when it held podcasts, which are merged in. Every section is read and

@@ -1037,7 +1037,12 @@ private fun settingsSections(
         FloatingDialog(
             onDismissRequest = { askPodcastExport = false },
             title = { Text("Include podcasts?") },
-            text = { Text("Your podcast subscriptions and progress go in the file too. A private or paid feed's link can hold its access key, and anyone with the file could use it.") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Your podcast subscriptions and progress go in the file too. A private or paid feed's link can hold its access key, and anyone with the file could use it.")
+                    Text("Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.")
+                }
+            },
             confirmButton = { SheetButton("Include podcasts", onClick = { export(withPodcasts = true) }) },
             dismissButton = { SheetButton("Leave them out", onClick = { export(withPodcasts = false) }) },
         )

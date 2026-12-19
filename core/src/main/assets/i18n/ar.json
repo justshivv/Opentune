@@ -1572,6 +1572,7 @@
   "Leaves out bass a small speaker can't play, so it doesn't rattle": "يستبعد الجهير الذي لا يستطيع مكبّر صوت صغير تشغيله، حتى لا يهتز",
   "Left": "يسار",
   "Left at {0}": "توقفت عند {0}",
+  "Left out, the podcast episodes in your history, likes and playlists are left out of the file as well.": "إذا استُبعدت، تُستبعد أيضًا حلقات البودكاست الموجودة في سجلك وإعجاباتك وقوائم التشغيل من الملف.",
   "Length": "المدة",
   "Less": "أقل",
   "Let go to send it": "اترك للإرسال",
