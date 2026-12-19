@@ -667,6 +667,13 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             AppSettings.playback.map { Triple(it.loudnessNormalization, it.normalizeOnSpeaker, it.volumeLevel) }.distinctUntilChanged().collect { applyLoudness() }
         }
+        // A stream's audio reaching the meter (after the service last looked, on a skip): Signal
+        // Path says it's being measured.
+        scope.launch {
+            StreamLoudness.heard.drop(1).collect {
+                if (player.currentMediaItem?.let(::playingRendition) is PlayingRendition.External) applyLoudness()
+            }
+        }
         // A stream's figure kept (a play of it just finished, repeat one starting it again) or read
         // in at start: the song playing may have one now.
         scope.launch {
@@ -2262,8 +2269,9 @@ class PlaybackService : MediaLibraryService() {
      * is told each stream's, so [StreamLoudness] knows whose audio it's given.
      */
     private var playingPeriod: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId? = null
-    /** The queue position [playingPeriod] is at. */
+    /** The queue position [playingPeriod] is at, and the song there. */
     private var playingPeriodIndex = C.INDEX_UNSET
+    private var playingPeriodSong: String? = null
     private val periodWatch = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
         override fun onEvents(player: Player, events: androidx.media3.exoplayer.analytics.AnalyticsListener.Events) {
             if (events.size() == 0) return
@@ -2274,6 +2282,8 @@ class PlaybackService : MediaLibraryService() {
             if (time.currentMediaPeriodId == playingPeriod && time.currentWindowIndex == playingPeriodIndex) return
             playingPeriod = time.currentMediaPeriodId
             playingPeriodIndex = time.currentWindowIndex
+            playingPeriodSong = time.currentTimeline.takeUnless { it.isEmpty || time.currentWindowIndex !in 0 until it.windowCount }
+                ?.getWindow(time.currentWindowIndex, androidx.media3.common.Timeline.Window())?.mediaItem?.mediaId
             // Applied again, which names the play: what Signal Path says depends on it too.
             applyLoudness()
         }
@@ -2284,7 +2294,10 @@ class PlaybackService : MediaLibraryService() {
      * heard here before or after the period's (Media3 doesn't say which), and until both agree
      * the play is named with none, which measures nothing rather than the wrong song.
      */
-    private fun periodPlaying(player: ExoPlayer) = playingPeriod?.takeIf { playingPeriodIndex == player.currentMediaItemIndex }
+    private fun periodPlaying(player: ExoPlayer) = playingPeriod?.takeIf {
+        // The same place and song: a song removed from under it puts the next at its place.
+        playingPeriodIndex == player.currentMediaItemIndex && playingPeriodSong == player.currentMediaItem?.mediaId
+    }
     /**
      * Each stream's lasting identity, as first found: [ExternalStreams] lets its renditions go
      * (after two hours, or when one fails), and a song still playing keeps its identity.

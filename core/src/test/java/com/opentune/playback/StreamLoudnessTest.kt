@@ -401,6 +401,26 @@ class StreamLoudnessTest {
         assertNull(figure("addon:configured-next"))
     }
 
+    @Test fun theSongBeforeIsStillHeardWhileTheNextIsTakenAhead() {
+        StreamLoudness.play("addon:heard", "a", 40_000)
+        play("a", first, tone(-20.0, 2))
+        play("b", first + 40_000_000L, tone(-20.0, 1))
+        assertTrue(StreamLoudness.hearing("a"))
+        assertTrue(StreamLoudness.hearing("b"))
+        assertFalse(StreamLoudness.hearing("c"))
+    }
+
+    // FFmpeg at a gapless change: no configuration for the new stream, then one later in it,
+    // labelled with the song Media3 is reading next, mustn't name the rest of it.
+    @Test fun aConfigurationLaterInAnUnnamedStreamDoesntNameIt() {
+        StreamLoudness.play("addon:unnamed", "a", 40_000)
+        play("a", first, tone(-20.0, 1))
+        StreamLoudness.streamOffset(first + 40_000_000L)
+        StreamLoudness.feed(tone(-1.0, 1), C.ENCODING_PCM_16BIT, 2, 44_100, first + 40_000_000L)
+        StreamLoudness.streamPeriod("c")
+        assertFalse(StreamLoudness.hearing("c"))
+    }
+
     // Media3 hadn't yet said which play is under way: the one being measured goes on.
     @Test fun aMomentWithThePlayUnknownEndsNothing() {
         StreamLoudness.play("addon:unknown-moment", "p", 40_000)

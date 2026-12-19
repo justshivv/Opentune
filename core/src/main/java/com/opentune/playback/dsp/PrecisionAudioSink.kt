@@ -77,8 +77,9 @@ class PrecisionAudioSink(
 
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         val format = audioSinkConfig.format
-        // Configured again at each new stream, for its period: whose audio comes next.
-        if (meterLevels) com.opentune.playback.StreamLoudness.streamPeriod(audioSinkConfig.mediaPeriodId)
+        // Configured again at each new stream, for its period: whose audio comes next. Audio this
+        // sink doesn't read (passed through to a receiver) is measured as no one's.
+        if (meterLevels) com.opentune.playback.StreamLoudness.streamPeriod(audioSinkConfig.mediaPeriodId.takeIf { readable(format) })
         // A buffer still being written is never left behind here: handleBuffer doesn't let the
         // decoder's buffer go (so no new format can come) until all of it is written.
         pending = null

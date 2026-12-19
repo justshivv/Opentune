@@ -130,6 +130,8 @@ object StreamLoudness {
     // The playback thread's.
     private var offsetUs = 0L
     @Volatile private var period: Any? = null
+    /** The play before [period]: in a gapless run still being heard while the next is taken ahead. */
+    @Volatile private var periodBefore: Any? = null
     /** A new stream began and the configuration that names its play hasn't come yet. */
     private var periodDue = false
     /** Audio copied over since the last new play or flush while nothing was [wanted]. */
@@ -218,6 +220,7 @@ object StreamLoudness {
         // Whose it is comes with the sink's configuration for it, next. A renderer that doesn't
         // configure again for a new stream (FFmpeg's, in a gapless run) leaves it unknown, and
         // its audio unmeasured, rather than counted as the song before.
+        period?.let { periodBefore = it }
         period = null
         periodDue = true
     }
@@ -232,10 +235,15 @@ object StreamLoudness {
         periodDue = false
         if (period != this.period) leadInUs = 0L
         this.period = period
+        _heard.value = period
     }
 
-    /** Whether the main player's sink is taking the audio of the play [period] now. */
-    fun hearing(period: Any?): Boolean = period != null && this.period == period
+    /** Whether the main player's sink takes the audio of the play [period]: now, or until a moment ago. */
+    fun hearing(period: Any?): Boolean = period != null && (this.period == period || periodBefore == period)
+
+    /** The play whose audio the sink last began to take: a stream's measuring may be under way now. */
+    val heard: StateFlow<Any?> get() = _heard.asStateFlow()
+    private val _heard = MutableStateFlow<Any?>(null)
 
     /** The sink was flushed: a seek, a skip, a crossfade handing over. Playback thread. */
     fun flushed() {
@@ -250,7 +258,9 @@ object StreamLoudness {
      * still copied, for the song they turn out to be (see [LEAD_IN_US]).
      */
     fun feed(buffer: ByteBuffer, encoding: Int, channels: Int, sampleRate: Int, presentationTimeUs: Long) {
-        val play = period ?: return
+        // A new stream's audio before any configuration named its play: none will (FFmpeg's renderer,
+        // in a gapless run), and one later in the stream would be labelled with the next song's.
+        val play = period ?: run { periodDue = false; return }
         if (channels <= 0 || sampleRate <= 0 || presentationTimeUs == androidx.media3.common.C.TIME_UNSET) return
         if (!wanted && (!ahead || leadInUs >= LEAD_IN_US)) return
         val width = when (encoding) {
@@ -288,7 +298,7 @@ object StreamLoudness {
         if (period == null) return
         val old = bound
         if (old != null && old.period == period && old.key == key) {
-            old.durationMs = durationMs
+            if (durationMs > 0) old.durationMs = durationMs
             return
         }
         if (old != null) {
