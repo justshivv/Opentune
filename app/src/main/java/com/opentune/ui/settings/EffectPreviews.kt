@@ -107,6 +107,9 @@ internal fun rememberEffectClock(active: Boolean): State<Float> {
     val time = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
+        // Resume from where the picture stopped, so scrolling a card
+        // back into view never snaps its motion to the start.
+        val base = time.floatValue
         var last = -1L
         var shown = -1L
         while (true) {
@@ -116,7 +119,7 @@ internal fun rememberEffectClock(active: Boolean): State<Float> {
                 // size, and half the work of the display's own rate.
                 if (frame - shown >= 33L) {
                     shown = frame
-                    time.floatValue = (frame - last) / 1000f
+                    time.floatValue = base + (frame - last) / 1000f
                 }
             }
         }
@@ -1135,6 +1138,11 @@ internal fun RoomPreview(
         animationSpec = tween(if (reducedMotion) 0 else 450),
         label = "roomScale",
     )
+    val onEased by animateFloatAsState(
+        targetValue = if (room.enabled) 1f else 0f,
+        animationSpec = tween(if (reducedMotion) 0 else 400),
+        label = "roomOn",
+    )
     // What the gestures need from the last frame drawn.
     val lastCamera = remember { arrayOfNulls<RoomCamera>(1) }
 
@@ -1324,8 +1332,20 @@ internal fun RoomPreview(
         ) {
             val t = time.value
             val on = room.enabled
-            val dim = if (on) 1f else 0.5f
-            val camera = RoomCamera(size.width, size.height, yaw, pitch, roomScale)
+            val dim = 0.5f + 0.5f * onEased
+            // The gallery picture turns on its own: one full, steady
+            // turn every thirty seconds at a constant rate, so the
+            // motion never speeds up, slows down or jumps — toggling
+            // the room only eases the light, never the angle. The
+            // room page camera is the listener's own and never turns
+            // by itself.
+            val turned = (HOME_YAW + t * 12f) % 360f
+            val camera = RoomCamera(
+                size.width, size.height,
+                if (interactive) yaw else turned,
+                if (interactive) pitch else HOME_PITCH + 6f,
+                roomScale,
+            )
             lastCamera[0] = camera
 
             drawRoomBox(camera, line, dim)

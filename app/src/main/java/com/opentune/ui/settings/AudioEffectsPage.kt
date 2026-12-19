@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -151,7 +152,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
         // The 3D room: a gallery card — picture, switch, and the way
         // into its own page, where the placing and shaping live.
         var roomVisible by remember { mutableStateOf(true) }
-        val roomTime = rememberEffectClock(pb.room.enabled && roomVisible && !reduced)
+        val roomTime = rememberEffectClock(roomVisible && !reduced)
         EffectCard(
             title = "3D room",
             summary = if (pb.room.enabled) "${pb.room.preset.label} room, placed by hand — made for headphones"
@@ -163,12 +164,15 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             onOpen = onOpenRoom,
             onVisible = { roomVisible = it },
             preview = {
-                Box(Modifier.fillMaxWidth()) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onOpenRoom() },
+                ) {
                     RoomPreview(
                         room = pb.room,
                         time = roomTime,
                         onMove = { _, _, _ -> },
-                        modifier = Modifier.fillMaxWidth().height(190.dp),
+                        modifier = Modifier.fillMaxWidth().height(132.dp),
                         reducedMotion = reduced,
                         interactive = false,
                     )
