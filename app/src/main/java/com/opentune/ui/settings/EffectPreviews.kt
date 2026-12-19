@@ -317,7 +317,7 @@ private class RoomCamera(
     val height: Float,
     yawDegrees: Float,
     pitchDegrees: Float,
-    roomScale: Float = 1f,
+    val roomScale: Float = 1f,
 ) {
     // The preset's room, honestly sized: a bigger preset stands its
     // walls further out and its ceiling higher, in the same frame.
@@ -417,6 +417,7 @@ internal fun RoomPreview(
     val tertiary = MaterialTheme.colorScheme.tertiary
     val faint = MaterialTheme.colorScheme.onSurfaceVariant
     val line = MaterialTheme.colorScheme.onSurface
+    val stage = MaterialTheme.colorScheme.surfaceContainerHigh
 
     var yaw by rememberSaveable { mutableFloatStateOf(HOME_YAW) }
     var pitch by rememberSaveable { mutableFloatStateOf(HOME_PITCH) }
@@ -535,17 +536,18 @@ internal fun RoomPreview(
                             }
                         } else {
                             val delta = change.positionChange()
-                            // The room turns with the finger, as if
-                            // grabbed: drag left and the room follows
-                            // left, drag down and it tips down with
-                            // you. The camera stands behind the
-                            // listener, so yaw and pitch run against
-                            // the finger's own axes to do it.
-                            var turned = yaw + delta.x * 0.35f
+                            // The room turns with the finger: the near
+                            // side, the side the finger is on, travels
+                            // the way the finger travels — drag left
+                            // and the near wall comes left with you,
+                            // drag down and it tips down. In this
+                            // camera's axes that is yaw against the
+                            // finger's x and pitch with its y.
+                            var turned = yaw - delta.x * 0.35f
                             if (turned > 180f) turned -= 360f
                             if (turned < -180f) turned += 360f
                             yaw = turned
-                            pitch = (pitch - delta.y * 0.3f).coerceIn(8f, 72f)
+                            pitch = (pitch + delta.y * 0.3f).coerceIn(8f, 72f)
                         }
                         change.consume()
                     }
@@ -592,12 +594,12 @@ internal fun RoomPreview(
                 )
                 drawRoomListener(
                     camera, listenerAt, line, faint, if (interactive) youLabel else null,
-                    dim, interactive && !selectedSource, draggingSource == false, !interactive,
+                    dim, interactive && !selectedSource, draggingSource == false, !interactive, stage,
                 )
             } else {
                 drawRoomListener(
                     camera, listenerAt, line, faint, if (interactive) youLabel else null,
-                    dim, interactive && !selectedSource, draggingSource == false, !interactive,
+                    dim, interactive && !selectedSource, draggingSource == false, !interactive, stage,
                 )
                 drawRoomSource(
                     camera, sourceAt, tertiary, line, if (interactive) musicLabel else null,
@@ -740,7 +742,7 @@ private fun DrawScope.drawFacingWedge(camera: RoomCamera, at: Offset, line: Colo
 private fun DrawScope.drawRoomStem(camera: RoomCamera, at: Offset, height: Float, color: Color, dim: Float) {
     val top = camera.project(at.x, height, at.y)
     val floor = camera.project(at.x, 0f, at.y)
-    val rx = 8.dp.toPx() * floor.scale
+    val rx = 8.dp.toPx() * floor.scale * camera.roomScale
     val ry = rx * (0.2f + 0.7f * camera.floorSquash)
     // The floor shadow in two soft layers, so its edge feathers
     // into the floor instead of ending in a hard stepped rim.
@@ -765,8 +767,10 @@ private fun DrawScope.drawRoomStem(camera: RoomCamera, at: Offset, height: Float
  * the room plays, a solid core with a feathered edge, and a
  * highlight that fades instead of ending in a hard disc. Every
  * layer is a gradient or a low-alpha feather, so no edge steps —
- * at any depth, on any density. Sizes are dp scaled by depth,
- * never raw pixels.
+ * at any depth, on any density. Sizes are dp scaled by depth and
+ * by the room's own scale, never raw pixels: a bigger room
+ * stands its walls further out in the same frame, and its points
+ * grow with it, keeping their proportion of the room.
  */
 private fun DrawScope.drawRoomSource(
     camera: RoomCamera,
@@ -783,7 +787,7 @@ private fun DrawScope.drawRoomSource(
 ) {
     drawRoomStem(camera, at, SOURCE_HEIGHT, color, dim)
     val seen = camera.project(at.x, SOURCE_HEIGHT, at.y)
-    val r = (if (compact) 4.5f else 6f).dp.toPx() * seen.scale
+    val r = (if (compact) 4.5f else 6f).dp.toPx() * seen.scale * camera.roomScale
     val pulse = if (on) 0.5f + 0.5f * sin(t * 2.2f) else 0f
     val glow = r * (2.35f + 0.35f * pulse)
     val glowAlpha = (0.36f + 0.10f * pulse) * dim
@@ -821,8 +825,8 @@ private fun DrawScope.drawRoomSource(
         radius = r * 0.62f,
         center = seen.point + Offset(-r * 0.3f, -r * 0.3f),
     )
-    if (selected) drawSelectedRing(seen.point, r + 4.dp.toPx(), line, held)
-    if (label != null) drawPointLabel(label, seen.point, r, line, dim)
+    if (selected) drawSelectedRing(seen.point, r + 4.dp.toPx() * camera.roomScale, line, held)
+    if (label != null) drawPointLabel(label, seen.point, r, line, dim, camera.roomScale)
 }
 
 /**
@@ -845,11 +849,12 @@ private fun DrawScope.drawPointLabel(
     radius: Float,
     line: Color,
     dim: Float,
+    roomScale: Float = 1f,
 ) {
     drawText(
         label,
         color = line.copy(alpha = 0.85f * dim),
-        topLeft = Offset(at.x - label.size.width / 2f, at.y + radius + 5.dp.toPx()),
+        topLeft = Offset(at.x - label.size.width / 2f, at.y + radius + 5.dp.toPx() * roomScale),
     )
 }
 
@@ -857,10 +862,11 @@ private fun DrawScope.drawPointLabel(
  * The listener's head in headphones, built in room space so it
  * turns with the room. The camera stands behind them: from home
  * we see the back of the head — cups at the ears, the band over
- * the top, no face. Nose and eyes live on the front side and
- * only appear if the room is turned around to face us; from
- * behind they are never drawn, so no face feature can peek
- * around the silhouette. Parts behind the head draw before it.
+ * the top, no face. Every part is drawn in depth order around an
+ * opaque head: parts on the far side are covered by the head
+ * itself, so turning the room brings the nose and eyes around
+ * the silhouette gradually, occluded edge first — never fading
+ * through the head, never popping in.
  */
 private fun DrawScope.drawRoomListener(
     camera: RoomCamera,
@@ -872,43 +878,50 @@ private fun DrawScope.drawRoomListener(
     selected: Boolean,
     held: Boolean,
     compact: Boolean,
+    stage: Color,
 ) {
     drawRoomStem(camera, at, LISTENER_HEIGHT, line, dim)
-    val headSize = 0.11f
+    // The head is a thing in the room, so it grows with the room
+    // the way the walls do, keeping its proportion of it.
+    val headSize = 0.11f * camera.roomScale
     val cx = at.x * camera.halfX
     val cy = (LISTENER_HEIGHT - 0.5f) * 2f * camera.halfY
     val cz = at.y * camera.halfZ
     val center = camera.projectWorld(cx, cy, cz)
-    val radius = max(camera.pixels(center, headSize), (if (compact) 7f else 9f).dp.toPx())
+    val radius = max(camera.pixels(center, headSize), (if (compact) 7f else 9f).dp.toPx() * camera.roomScale)
 
-    class Part(val point: Offset, val depth: Float, val r: Float, val color: Color, val face: Boolean)
-    fun part(right: Float, up: Float, forward: Float, partR: Float, color: Color, face: Boolean = false): Part {
+    class Part(val point: Offset, val depth: Float, val r: Float, val color: Color)
+    fun part(right: Float, up: Float, forward: Float, partR: Float, color: Color): Part {
         val seen = camera.projectWorld(
             cx + right * headSize,
             cy + up * headSize,
             cz + forward * headSize,
         )
-        return Part(seen.point, seen.depth, radius * partR, color, face)
+        return Part(seen.point, seen.depth, radius * partR, color)
     }
 
     val cup = faint.copy(alpha = dim)
     val parts = listOf(
         part(-1.02f, 0f, 0f, 0.38f, cup),
         part(1.02f, 0f, 0f, 0.38f, cup),
-        part(0f, -0.05f, 1.02f, 0.20f, tertiarySkin(dim), face = true),
-        part(-0.36f, 0.22f, 0.86f, 0.09f, line.copy(alpha = 0.85f * dim), face = true),
-        part(0.36f, 0.22f, 0.86f, 0.09f, line.copy(alpha = 0.85f * dim), face = true),
+        part(0f, -0.05f, 1.02f, 0.20f, tertiarySkin(dim)),
+        part(-0.36f, 0.22f, 0.86f, 0.09f, line.copy(alpha = 0.85f * dim)),
+        part(0.36f, 0.22f, 0.86f, 0.09f, line.copy(alpha = 0.85f * dim)),
     )
-    // A face part shows only when its side of the head is the
-    // side toward the camera; the cups always show.
-    val shown = parts.filter { !it.face || it.depth < center.depth }
-    val (behind, front) = shown.partition { it.depth > center.depth }
+    // Depth order around the head: far-side parts first, then the
+    // opaque head covers them, then near-side parts over it.
+    val (behind, front) = parts.partition { it.depth > center.depth }
     fun drawPart(part: Part) {
         // Feathered rim, then the part — small circles stay smooth.
         drawCircle(part.color.copy(alpha = part.color.alpha * 0.25f), part.r + 0.6.dp.toPx(), part.point)
         drawCircle(part.color, part.r, part.point)
     }
     behind.forEach { drawPart(it) }
+    // The head itself is opaque: a stage-coloured base under the
+    // shaded disc, so nothing behind it — nose, eyes, far cup —
+    // can show through while the room turns. The dim off-state
+    // still reads, shaded over the base instead of through it.
+    drawCircle(stage, radius, center.point)
     drawCircle(line.copy(alpha = 0.12f * dim), radius + 0.8.dp.toPx(), center.point)
     drawCircle(
         Brush.radialGradient(
@@ -933,8 +946,8 @@ private fun DrawScope.drawRoomListener(
     val bandWidth = max(1.5.dp.toPx(), radius * 0.16f)
     drawPath(band, line.copy(alpha = 0.20f * dim), style = Stroke(bandWidth + 1.dp.toPx(), cap = StrokeCap.Round))
     drawPath(band, line.copy(alpha = 0.9f * dim), style = Stroke(bandWidth, cap = StrokeCap.Round))
-    if (selected) drawSelectedRing(center.point, radius + 6.dp.toPx(), line, held)
-    if (label != null) drawPointLabel(label, center.point, radius, line, dim)
+    if (selected) drawSelectedRing(center.point, radius + 6.dp.toPx() * camera.roomScale, line, held)
+    if (label != null) drawPointLabel(label, center.point, radius, line, dim, camera.roomScale)
 }
 
 private fun tertiarySkin(dim: Float): Color = Color(0xFFF2C6B4).copy(alpha = dim)
