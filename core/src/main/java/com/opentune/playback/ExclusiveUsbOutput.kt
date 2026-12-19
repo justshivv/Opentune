@@ -26,7 +26,11 @@ class ExclusiveUsbOutputProvider(delegate: AudioOutputProvider) : ForwardingAudi
         val carrier = config.encoding
         if (config.isOffload || config.isTunneling || carrier !in CARRIERS || !BitPerfectUsb.wanted) return super.getAudioOutput(config)
         val channels = Integer.bitCount(config.channelMask)
-        val target = BitPerfectUsb.prepare(config.sampleRate, channels) ?: return super.getAudioOutput(config)
+        val target = BitPerfectUsb.prepare(config.sampleRate, channels) ?: run {
+            com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp?.invoke(false)
+            return super.getAudioOutput(config)
+        }
+        com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp?.invoke(true)
         if (target == carrier) return super.getAudioOutput(config)
         val opened = config.buildUpon()
             .setEncoding(target)

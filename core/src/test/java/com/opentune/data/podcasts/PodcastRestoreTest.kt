@@ -23,12 +23,15 @@ class PodcastRestoreTest {
 
     // Podcasts is shared by every test in the run (CarLibraryTest uses it too): it's let go of here.
     @After fun clear() {
+        runBlocking { Podcasts.settled() }
         Podcasts.reset()
         File(context.filesDir, "podcasts.json").delete()
-        File(context.filesDir, "podcasts.json.tmp").deleteRecursively()
+        // The empty folder a failed-write test leaves; a save may be renaming the file of that name meanwhile.
+        File(context.filesDir, "podcasts.json.tmp").takeIf { it.isDirectory }?.delete()
     }
 
     private fun fresh() {
+        runBlocking { Podcasts.settled() }
         File(context.filesDir, "podcasts.json").delete()
         Podcasts.reset()
         Podcasts.init(context)
@@ -37,7 +40,9 @@ class PodcastRestoreTest {
     @Test fun aFailedWriteLeavesEverythingAsItWas() = runBlocking {
         fresh()
         Podcasts.setSubscribed(PodcastShow("MPSPkept", "Kept"), true)
-        File(context.filesDir, "podcasts.json.tmp").mkdirs()
+        // The subscription's own save goes first; then the write is made to fail.
+        Podcasts.settled()
+        assertTrue(File(context.filesDir, "podcasts.json.tmp").mkdirs())
         val incoming = PodcastShow(PodcastFeeds.showId("https://example.org/feed"), "Incoming")
         val failed = runCatching { Podcasts.restore(PodcastBackup(listOf(incoming))) }.isFailure
         assertTrue(failed)
@@ -58,7 +63,7 @@ class PodcastRestoreTest {
             assertTrue(Podcasts.isSubscribed(added.browseId))
         }
         // Once the saves settle, the file holds both too.
-        Podcasts.restore(PodcastBackup())
+        Podcasts.settled()
         val onDisk = PodcastBackup.decode(Json.parseToJsonElement(File(context.filesDir, "podcasts.json").readText()))
         assertEquals(40, onDisk.shows.size)
     }
@@ -75,6 +80,23 @@ class PodcastRestoreTest {
         Podcasts.restore(PodcastBackup(progress = listOf(Podcasts.Progress(ep, 90_000, 600_000, 1))))
         assertEquals(45_000L, Podcasts.resumeAt(ep.videoId))
         assertFalse(Podcasts.progress.value.getValue(ep.videoId).markedUnplayed)
+    }
+
+    // A full history used to push out the episodes a queue had just registered, which then kept no position.
+    @Test fun aFullHistoryLeavesTheQueueItsEpisodes() = runBlocking {
+        fresh()
+        val queued = (1..10).map { PodcastEpisode("queued$it", "Queued", "Show") }
+        queued.forEach(Podcasts::starting)
+        val history = (1..Podcasts.MAX_PROGRESS).map { Podcasts.Progress(PodcastEpisode("past$it", "Earlier", "Show"), 40_000, 180_000, it.toLong()) }
+        Podcasts.restore(PodcastBackup(progress = history))
+        queued.forEach { assertTrue(it.videoId, it.videoId in Podcasts.progress.value) }
+        Podcasts.savePosition("queued1", 60_000, 600_000)
+        assertEquals(60_000L, Podcasts.resumeAt("queued1"))
+        // Saving a position keeps to the same caps: a full history (now with queued1 in it) and the
+        // nine episodes still queued. Counted as one cap, the queue used to push out history.
+        val rows = Podcasts.progress.value.values
+        assertEquals(Podcasts.MAX_PROGRESS, rows.count { it.hasProgress })
+        assertEquals(9, rows.count { !it.hasProgress })
     }
 
     @Test fun existingFileAndImportedEpisodesSurviveRestart() = runBlocking {

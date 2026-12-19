@@ -214,7 +214,10 @@ object PlaylistSync {
         runCatching {
             val tmp = File(f.parentFile, "playlist-sync.json.tmp")
             tmp.writeText(json.encodeToString(ListSerializer(PlaylistEdit.serializer()), next))
-            check(tmp.renameTo(f))
+            if (!tmp.renameTo(f)) {
+                f.delete()
+                check(tmp.renameTo(f))
+            }
         }.onFailure { Log.w(TAG, "Couldn't save the playlist changes still to send", it) }
     }
 

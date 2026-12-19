@@ -72,7 +72,20 @@ class PodcastSyncTest {
         assertNull(mail.open(event.copy(content = "bad")))
         assertNull(mail.open(event.copy(kind = 1)))
         assertNull(mail.open(event.copy(content = "x".repeat(65000))))
-        assertNull(mail.open(mail.event(part.copy(data = followed.copy(followedAt = mapOf("unknown" to 1L))), 102)))
+    }
+
+    // One row or date that doesn't check out is left out; the rest of its part still merges.
+    @Test fun aPartKeepsWhatChecksOutAndLeavesOutTheRest() {
+        val far = System.currentTimeMillis() + 2 * 24 * 60 * 60_000L
+        val other = played.copy(episode = episode.copy(videoId = "other"))
+        val odd = followed.copy(
+            followedAt = followed.followedAt + ("unknown" to 1L),
+            progress = listOf(played, other.copy(positionMs = -1), played.copy(episode = episode.copy(videoId = "later"), updatedAt = far)),
+        )
+        val opened = mail.open(mail.event(PodcastPart("phone", 0, odd), 102))!!.data
+        assertEquals(followed.copy(progress = listOf(played)), opened)
+        val ahead = followed.copy(followedAt = followed.followedAt.mapValues { far })
+        assertEquals(followed.copy(followedAt = emptyMap()), mail.open(mail.event(PodcastPart("phone", 1, ahead), 103))!!.data)
     }
 
     @Test fun longRowsSplitWithoutSharingInterestsOrQueuedEpisodes() {

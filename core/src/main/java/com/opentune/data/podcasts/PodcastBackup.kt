@@ -55,19 +55,21 @@ data class PodcastBackup internal constructor(
         )
     }
 
-    internal fun validate() {
-        val latest = System.currentTimeMillis() + 24 * 60 * 60_000L
-        val ids = shows.mapTo(hashSetOf()) { it.browseId.also(::checkShow) }
-        require(followedAt.all { (id, at) -> id in ids && at in 0..latest })
-        require(removedAt.all { (key, at) -> key.length == 43 && at in 0..latest })
-        progress.forEach { row ->
-            require(row.positionMs >= 0 && row.durationMs >= 0 && row.updatedAt in 0..latest)
-            val id = row.episode.videoId
-            require(id.isNotBlank())
-            if (PodcastFeeds.isFeedEpisode(id)) require(PodcastFeeds.urlOf(id).toHttpUrlOrNull() != null)
-            row.episode.showBrowseId?.let(::checkShow)
-        }
-        require(topics.values.all { it >= 0 })
+    /**
+     * This data with what doesn't check out left out: a show or row (see [decode]), and a date
+     * for a show not here or one later than [latest]. Synced data gives the receiving device's
+     * clock plus a day, so a date from a device whose clock ran fast can't win every later merge.
+     */
+    internal fun checked(latest: Long = Long.MAX_VALUE): PodcastBackup {
+        val kept = shows.filter { runCatching { checkShow(it.browseId) }.isSuccess }
+        val ids = kept.mapTo(hashSetOf()) { it.browseId }
+        return PodcastBackup(
+            shows = kept,
+            progress = progress.filter { row -> runCatching { checkRow(row, latest) }.isSuccess },
+            topics = topics.filterValues { it >= 0 },
+            followedAt = followedAt.filter { (id, at) -> id in ids && at in 0..latest },
+            removedAt = removedAt.filter { (key, at) -> key.length == 43 && at in 0..latest },
+        )
     }
 
     companion object {
@@ -77,8 +79,11 @@ data class PodcastBackup internal constructor(
         private fun latest(a: Map<String, Long>, b: Map<String, Long>) =
             (a.keys + b.keys).associateWith { maxOf(a[it] ?: 0, b[it] ?: 0) }
 
-        // Playback uses queued rows to identify podcasts before their first position is
-        // saved. Reserve room for one full feed without evicting any listening history.
+        /**
+         * One row per episode, the one with progress first, then the newest. Played history and
+         * queued-only rows are capped apart: a full history can't push out the episodes a queue
+         * just registered, whose positions then wouldn't be kept.
+         */
         internal fun retainedProgress(rows: Collection<Podcasts.Progress>): List<Podcasts.Progress> {
             val (history, queued) = rows.sortedWith(progressOrder)
                 .distinctBy { it.episode.videoId }.partition { it.hasProgress }
@@ -92,10 +97,25 @@ data class PodcastBackup internal constructor(
 
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** Validate before replacing any other section. Keep private URLs out of error messages. */
-        fun decode(value: JsonElement): PodcastBackup = runCatching {
-            json.decodeFromJsonElement(serializer(), value).also { it.validate() }
-        }.getOrElse { error("Invalid podcast data") }
+        /**
+         * Reads an imported podcast section, before any other section replaces anything. A section
+         * that isn't podcast data fails (with no private URL in the message). Single rows that
+         * don't check out (a feed address that isn't a web address, a negative position) are left
+         * out rather than failing the whole import: the app keeps some such rows itself, and
+         * shouldn't refuse its own backup over one.
+         */
+        fun decode(value: JsonElement): PodcastBackup {
+            val data = runCatching { json.decodeFromJsonElement(serializer(), value) }.getOrElse { error("Invalid podcast data") }
+            return data.checked()
+        }
+
+        private fun checkRow(row: Podcasts.Progress, latest: Long) {
+            require(row.positionMs >= 0 && row.durationMs >= 0 && row.updatedAt in 0..latest)
+            val id = row.episode.videoId
+            require(id.isNotBlank())
+            if (PodcastFeeds.isFeedEpisode(id)) require(PodcastFeeds.urlOf(id).toHttpUrlOrNull() != null)
+            row.episode.showBrowseId?.let(::checkShow)
+        }
 
         private fun checkShow(id: String) {
             require(id.isNotBlank())

@@ -679,8 +679,9 @@ private fun settingsSections(
     }
 
     // Podcasts go in the export only when the person says so: a private feed's link can hold its key.
-    var askPodcastExport by remember { mutableStateOf(false) }
-    var exportPodcasts by remember { mutableStateOf(false) }
+    // Saveable: the file picker's answer can come back to a recreated screen.
+    var askPodcastExport by rememberSaveable { mutableStateOf(false) }
+    var exportPodcasts by rememberSaveable { mutableStateOf(false) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         val withPodcasts = exportPodcasts
@@ -1036,7 +1037,12 @@ private fun settingsSections(
         FloatingDialog(
             onDismissRequest = { askPodcastExport = false },
             title = { Text("Include podcasts?") },
-            text = { Text("Your podcast subscriptions and progress go in the file too. A private or paid feed's link can hold its access key, and anyone with the file could use it.") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Your podcast subscriptions and progress go in the file too. A private or paid feed's link can hold its access key, and anyone with the file could use it.")
+                    Text("Left out, episodes from podcast feeds in your history, likes and playlists are left out of the file as well.")
+                }
+            },
             confirmButton = { SheetButton("Include podcasts", onClick = { export(withPodcasts = true) }) },
             dismissButton = { SheetButton("Leave them out", onClick = { export(withPodcasts = false) }) },
         )
@@ -2351,10 +2357,15 @@ private fun settingsSections(
                     NavRow("Wrapped", onOpenWrapped, summary = "Your listening as an animated story", icon = ImageVector.vectorResource(AppIcons.AutoAwesome))
                 },
                 Entry("Export data", "backup json podcasts rss") {
-                    NavRow("Export data", { if (DataBackup.hasPodcasts()) askPodcastExport = true else export(withPodcasts = false) }, summary = "Settings, history, likes and playlists, as one JSON file", icon = ImageVector.vectorResource(AppIcons.Upload))
+                    NavRow("Export data", {
+                        // Looking through the history and library for feeds is too much for the main thread.
+                        scope.launch {
+                            if (withContext(Dispatchers.Default) { DataBackup.hasPodcasts() }) askPodcastExport = true else export(withPodcasts = false)
+                        }
+                    }, summary = "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file", icon = ImageVector.vectorResource(AppIcons.Upload))
                 },
                 Entry("Import data", "restore json podcasts rss") {
-                    NavRow("Import data", { importer.launchSafely(context, arrayOf("application/json")) }, summary = "Replaces the settings, history, likes and playlists on this device", icon = ImageVector.vectorResource(AppIcons.Download))
+                    NavRow("Import data", { importer.launchSafely(context, arrayOf("application/json")) }, summary = "Replaces the settings, history, likes and playlists on this device, and adds any podcasts in the file", icon = ImageVector.vectorResource(AppIcons.Download))
                 },
                 Entry("Clear listening history", "delete history") {
                     NavRow("Clear listening history", { History.clear(); com.opentune.data.history.ListenedCollections.clear(); message = "Listening history cleared." }, summary = "Removes Recents and Replay data", icon = ImageVector.vectorResource(AppIcons.DeleteSweep))

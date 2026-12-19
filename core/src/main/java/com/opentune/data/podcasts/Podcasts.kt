@@ -67,7 +67,7 @@ object Podcasts {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var file: File? = null
+    @Volatile private var file: File? = null
 
     private val _subscriptions = MutableStateFlow<List<PodcastShow>>(emptyList())
     val subscriptions: StateFlow<List<PodcastShow>> = _subscriptions.asStateFlow()
@@ -78,6 +78,7 @@ object Podcasts {
     fun init(context: Context) {
         val f = File(context.filesDir, "podcasts.json")
         file = f
+        generation++
         if (f.isFile) runCatching { json.decodeFromString(PodcastBackup.serializer(), f.readText()) }
             .onSuccess { applyBackup(it) }
     }
@@ -86,7 +87,21 @@ object Podcasts {
     @Synchronized
     internal fun reset() {
         file = null
+        generation++
         applyBackup(PodcastBackup())
+    }
+
+    /**
+     * Each [init] and [reset] starts a new generation. A save queued under an earlier one writes
+     * what's there now to the file there is now, or nothing after a [reset]: never the state it
+     * was queued with to a file it no longer belongs to.
+     */
+    @Volatile private var generation = 0
+
+    /** Returns once no save is waiting or writing: for tests to start from a settled file. */
+    internal suspend fun settled() {
+        while (saveWaiting.get()) kotlinx.coroutines.delay(5)
+        writes.withLock { }
     }
 
     @Synchronized
@@ -206,6 +221,7 @@ object Podcasts {
     }
 
     private fun updateProgress(row: Progress) {
+        // The same caps as a merge (see PodcastBackup.retainedProgress): history and a queue's episodes apart.
         val rows = _progress.value + (row.episode.videoId to row)
         _progress.value = PodcastBackup.retainedProgress(rows.values).associateBy { it.episode.videoId }
         save()
@@ -375,15 +391,34 @@ object Podcasts {
     // never overwrite a restore or share its temporary file with another writer.
     private val writes = Mutex()
 
+    /** A save is waiting to start: later changes ride on it, as it writes what's there when it starts. */
+    private val saveWaiting = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private fun save(notifySync: Boolean = true) {
+        // Before any early return: a change riding on a waiting save is still shared.
         if (notifySync) revision.value++
         val f = file ?: return
+        val g = generation
+        // A queue of a thousand episodes registers each one: one write covers them all.
+        if (!saveWaiting.compareAndSet(false, true)) return
         scope.launch {
-            runCatching { write(f) }.onFailure { Log.w(TAG, "Could not save podcasts") }
+            runCatching { write(f, g) }.onFailure { Log.w(TAG, "Could not save podcasts") }
         }
     }
 
-    private suspend fun write(f: File) = writes.withLock { writeFile(f, snapshot()) }
+    /**
+     * Writes what's there now to [f], unless Podcasts has let go of it, or started again, since
+     * the save was asked for (generation [g], see [reset]). The waiting flag clears only once this
+     * write has its turn, so changes made while it waited ride on it rather than queue writes of
+     * their own.
+     */
+    private suspend fun write(f: File, g: Int) = writes.withLock {
+        saveWaiting.set(false)
+        // Started again since (init or reset): what's there now goes to the file there is now,
+        // as later changes rode on this save.
+        val current = if (generation == g) f else file
+        current?.let { writeFile(it, snapshot()) }
+    }
 
     private fun writeFile(f: File, data: PodcastBackup) {
         val tmp = File(f.parentFile, "${f.name}.tmp")
