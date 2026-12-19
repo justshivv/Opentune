@@ -556,8 +556,8 @@ object Connect {
         }
         prefs?.edit {
             if (origin == null) remove("moved_from") else putString("moved_from", origin)
-            // A group this device is in isn't one it was told was left (a holder of an old secret can name any tag).
-            heardTags().takeIf { group.tag in it }?.let { h -> putString("heard_left", (h - group.tag).joinToString(",")) }
+            // What was heard in the old group stays behind: only what the device letting this one in named comes along.
+            putString("heard_left", LeftGroups.onJoin(knownLeft, leftTags(), group.tag).joinToString(","))
         }
         _group.value = group
         // The old group is listened to for a while longer, for its devices that were off just now.

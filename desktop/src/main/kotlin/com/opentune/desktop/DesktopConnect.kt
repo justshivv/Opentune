@@ -280,8 +280,8 @@ internal object DesktopConnect {
             // Followed there: where it first followed others from is remembered. Joined on purpose, it goes with the
             // groups reached by following while they're kept as former ones; once they aren't, it's behind it.
             val origin = if (followed && prev != null) movedFrom ?: prev.tag else if (!tainted) movedFrom else null
-            // A group this computer is in isn't one it was told was left (a holder of an old secret can name any tag).
-            val heard = leftTags().filter { it != next.tag }
+            // What was heard in the old group stays behind: only what the device letting this one in named comes along.
+            val heard = com.opentune.data.connect.LeftGroups.onJoin(knownLeft, emptyList(), next.tag)
             prefs.edit().apply {
                 if (origin == null) remove(KEY_MOVED_FROM) else putString(KEY_MOVED_FROM, origin)
                 putString(KEY_LEFT, heard.joinToString(","))
