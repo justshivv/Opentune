@@ -262,6 +262,16 @@ class PrecisionAudioSink(
         }
     }
 
+    /**
+     * The audio from here on is of a new stream (the next song in a gapless run, or one sought
+     * to), whose place in its song is its stamp less [outputStreamOffsetUs]. Called in step with
+     * the audio: before the new stream's first buffer, after the last of the one before.
+     */
+    override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
+        if (meterLevels) com.opentune.playback.StreamLoudness.streamOffset(outputStreamOffsetUs)
+        super.setOutputStreamOffsetUs(outputStreamOffsetUs)
+    }
+
     override fun playToEndOfStream() {
         pending?.let { p ->
             if (!super.handleBuffer(p, pendingTimeUs, 1)) return
