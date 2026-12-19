@@ -4029,8 +4029,8 @@ class PlaybackService : MediaLibraryService() {
                 room = pb.room.takeIf { it.enabled }?.let { room ->
                     com.opentune.playback.dsp.RoomParams(
                         azimuth = room.azimuth, front = room.front, distance = room.distance,
-                        size = room.preset.size, wet = room.preset.wet, damping = room.preset.damping,
-                        decay = room.preset.decay, tail = room.preset.tail,
+                        size = room.heardSize, wet = room.heardWet, damping = room.heardDamping,
+                        decay = room.heardDecay, tail = room.heardTail,
                     )
                 },
             )

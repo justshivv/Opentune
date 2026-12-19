@@ -10,10 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -445,16 +445,17 @@ enum class EqPreset(val label: String, val bands: List<Float>, val summary: Stri
 @Serializable
 enum class RoomPreset(
     val label: String,
+    val summary: String,
     val size: Float,
     val wet: Float,
     val damping: Float,
     val decay: Float,
     val tail: Float,
 ) {
-    STUDIO("Studio", 0.55f, 0.3f, 0.65f, 0.5f, 0.25f),
-    LIVING_ROOM("Living room", 1f, 0.5f, 0.5f, 1.1f, 0.42f),
-    HALL("Hall", 1.9f, 0.8f, 0.4f, 3.4f, 0.75f),
-    CLUB("Club", 1.35f, 0.65f, 0.25f, 1.9f, 0.6f),
+    STUDIO("Studio", "Close and dry — the room stops with the note", 0.55f, 0.3f, 0.65f, 0.5f, 0.25f),
+    LIVING_ROOM("Living room", "A short warm ring around the music", 1f, 0.5f, 0.5f, 1.1f, 0.42f),
+    HALL("Hall", "Answers late and keeps ringing after the note", 1.9f, 0.8f, 0.4f, 3.4f, 0.75f),
+    CLUB("Club", "Bigger and brighter, hanging in the air", 1.35f, 0.65f, 0.25f, 1.9f, 0.6f),
 }
 
 /**
@@ -464,6 +465,14 @@ enum class RoomPreset(
  * moves the sound with it; the gap between them is what the ears are
  * given — direction, distance and the room's own echoes.
  */
+/** What the room's walls are made of: how much treble each echo keeps. */
+@Serializable
+enum class RoomWalls(val label: String, val dampingScale: Float) {
+    SOFT("Soft", 1.35f),
+    WOOD("Wood", 1f),
+    CONCRETE("Concrete", 0.55f),
+}
+
 @Serializable
 data class RoomSettings(
     val enabled: Boolean = false,
@@ -472,7 +481,20 @@ data class RoomSettings(
     val sourceY: Float = 0.55f,
     val listenerX: Float = 0f,
     val listenerY: Float = -0.45f,
+    /** Wall material over the preset's own damping; Wood leaves it as designed. */
+    val walls: RoomWalls = RoomWalls.WOOD,
+    /** Room size over the preset's: 0.6 a closer room, 1.6 a larger one. */
+    val sizeScale: Float = 1f,
+    /** How much of the room is heard: 0 dry placement only, 1 the preset as designed. */
+    val amount: Float = 1f,
 ) {
+    /** The room as heard, preset and the listener's own shaping together. */
+    val heardSize: Float get() = preset.size * sizeScale.coerceIn(0.6f, 1.6f)
+    val heardWet: Float get() = preset.wet * amount.coerceIn(0f, 1f)
+    val heardDamping: Float get() = (preset.damping * walls.dampingScale).coerceIn(0.05f, 0.95f)
+    val heardDecay: Float get() = preset.decay * (0.7f + 0.3f * sizeScale.coerceIn(0.6f, 1.6f))
+    val heardTail: Float get() = preset.tail * amount.coerceIn(0f, 1f)
+
     /**
      * Where the source sits from the listener: -1 at their left ear,
      * 1 at their right. The listener faces the front wall (toward the
