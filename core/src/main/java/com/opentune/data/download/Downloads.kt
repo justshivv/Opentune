@@ -286,8 +286,6 @@ object Downloads {
     fun artFor(videoId: String): File? =
         _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE }?.artPath?.let(::File)?.takeIf { it.exists() }
 
-    fun loudnessFor(videoId: String): Double? = _entries.value[videoId]?.loudnessDb
-
     /** What [videoId]'s finished download knows of its own loudness, for playback to match it to what plays. */
     internal fun downloadedLoudness(videoId: String): com.opentune.playback.DownloadedLoudness? =
         _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE }?.let {
@@ -808,10 +806,9 @@ object Downloads {
             if (entry.exportUri != null) continue
             val file = entry.path?.let(::File)?.takeIf { it.exists() } ?: continue
             if (!DownloadExport.compatible(file)) { skipped++; continue }
-            // A file not from YouTube goes by its own figure for its ReplayGain tag: measured now if it has none.
-            if (!entry.isYouTubeFile && entry.currentMeasurement() == null) measureLoudness(entry.song.videoId, urgent = false)
-            val tagged = entryNow(entry.song.videoId)?.takeIf { it.path == entry.path } ?: entry
-            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), replayGainDb(tagged)) ?: continue
+            // Tagged with the figure the file has now; one not measured yet isn't decoded here
+            // (a whole library's worth would hold the export up for a long time).
+            val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), replayGainDb(entry)) ?: continue
             put(entry.song.videoId) { (it ?: entry).copy(exportUri = uri.toString()) }
             copied++
         }

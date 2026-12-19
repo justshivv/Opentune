@@ -2263,8 +2263,11 @@ class PlaybackService : MediaLibraryService() {
      */
     private val loudnessGaveUp = HashMap<Pair<String, PlayingRendition>, Long>()
 
-    private fun gaveUpOn(key: Pair<String, PlayingRendition>): Boolean =
-        loudnessGaveUp[key]?.let { SystemClock.elapsedRealtime() - it < LOUDNESS_GIVE_UP_MS } == true
+    private fun gaveUpOn(key: Pair<String, PlayingRendition>): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        loudnessGaveUp.values.removeAll { now - it >= LOUDNESS_GIVE_UP_MS }
+        return key in loudnessGaveUp
+    }
     /**
      * The song a crossfade's second player carried in, and the gain it gave it: the main player
      * takes the song over from there at the hand-over, and eases to its own figure if one
@@ -2432,7 +2435,8 @@ class PlaybackService : MediaLibraryService() {
             } else {
                 // A figure gone mid-song (its download replaced, levelling turned off) eases out:
                 // the effect stays on at 0 dB for the rest of the song, rather than jump.
-                val easeOut = enhancer.enabled && id == loudnessSongId && (enhancerMb ?: 0) != 0 &&
+                // Never into bit-perfect output, which the effect must stay off.
+                val easeOut = !BitPerfectUsb.active && enhancer.enabled && id == loudnessSongId && (enhancerMb ?: 0) != 0 &&
                     player.currentPosition > LOUDNESS_EASE_AFTER_MS
                 if (easeOut) setLoudnessGain(enhancer, 0, ease = true)
                 else {
@@ -2494,7 +2498,12 @@ class PlaybackService : MediaLibraryService() {
 
     /** Measures the next song's file ahead of it, when it has none, so it starts at its own level. */
     private fun prepareNextLoudness(player: Player) {
-        if (!AppSettings.playback.value.loudnessNormalization || BitPerfectUsb.active) return
+        if (!AppSettings.playback.value.loudnessNormalization || BitPerfectUsb.active) {
+            // Levelling off: no file is measured for it.
+            loudnessAhead?.cancel()
+            loudnessAheadId = null
+            return
+        }
         val next = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let(player::getMediaItemAt) ?: return
         if (loudnessAhead?.isActive == true) {
             if (loudnessAheadId == next.mediaId) return
