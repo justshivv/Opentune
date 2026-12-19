@@ -436,7 +436,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             },
             onVisible = { bassVisible = it },
             preview = {
-                BassPreview(sound.bassBoost, bassTime, Modifier.fillMaxWidth().height(132.dp))
+                BassPreview(sound.bassBoost, bassTime, Modifier.fillMaxWidth().height(132.dp), reduced = reduced)
             },
             options = {
                 EffectSlider(
@@ -464,7 +464,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             onChecked = { v -> AppSettings.updatePlayback { it.copy(clarity = v) } },
             onVisible = { clarityVisible = it },
             preview = {
-                ClarityPreview(pb.clarity, clarityTime, Modifier.fillMaxWidth().height(132.dp))
+                ClarityPreview(pb.clarity, clarityTime, Modifier.fillMaxWidth().height(132.dp), reduced = reduced)
             },
         )
 
@@ -482,7 +482,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             onChecked = { v -> AppSettings.updatePlayback { it.copy(spatialAudio = v) } },
             onVisible = { spatialVisible = it },
             preview = {
-                SpatialPreview(pb.spatialAudio, spatialTime, Modifier.fillMaxWidth().height(132.dp))
+                SpatialPreview(pb.spatialAudio, spatialTime, Modifier.fillMaxWidth().height(132.dp), reduced = reduced)
             },
             footer = {
                 RowDivider()

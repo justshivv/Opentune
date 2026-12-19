@@ -266,26 +266,32 @@ internal fun SpeedPitchPreview(
 }
 
 /**
- * Clarity's own curve: firmer bass, the low-mid mud dipped, presence and
- * air lifted — the same shape its filters make, over the flat line it
- * replaces.
+ * Clarity's own curve: firmer bass, the low-mid mud dipped,
+ * presence and air lifted — the same shape its filters make,
+ * filled against the flat line it replaces. Switching it on
+ * morphs the curve out of flat instead of snapping, and a point
+ * of sound travels it low to high while it plays.
  */
 @Composable
-internal fun ClarityPreview(on: Boolean, time: State<Float>, modifier: Modifier = Modifier) {
+internal fun ClarityPreview(
+    on: Boolean,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+    reduced: Boolean = false,
+) {
     val primary = MaterialTheme.colorScheme.primary
     val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val shown by animateFloatAsState(
+        if (on) 1f else 0f,
+        tween(if (reduced) 0 else 450),
+        label = "clarityOn",
+    )
     Canvas(modifier) {
         val t = time.value
         val left = size.width * 0.07f
         val right = size.width * 0.93f
         val midY = size.height * 0.56f
-        val lift = size.height * 0.30f
-        // The flat line, dashed: the sound as it was.
-        drawLine(
-            faint.copy(alpha = 0.45f), Offset(left, midY), Offset(right, midY),
-            strokeWidth = 1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 7f)),
-        )
-        // Bass up, mud down, presence and air up — log-spaced like hearing.
+        val lift = size.height * 0.30f * shown
         fun curveY(f: Float): Float {
             val bass = expBump(f, 0.10f, 0.16f) * 0.75f
             val mud = expBump(f, 0.34f, 0.13f) * -0.5f
@@ -294,20 +300,20 @@ internal fun ClarityPreview(on: Boolean, time: State<Float>, modifier: Modifier 
             val rumble = smoothStep(0.06f, 0f, f) * -0.7f
             return midY - (bass + mud + presence + air + rumble) * lift
         }
-        val path = Path()
-        val steps = 48
-        for (i in 0..steps) {
-            val f = i / steps.toFloat()
-            val x = left + (right - left) * f
-            if (i == 0) path.moveTo(x, curveY(f)) else path.lineTo(x, curveY(f))
-        }
-        drawPath(path, primary.copy(alpha = if (on) 0.95f else 0.35f), style = Stroke(3f, cap = StrokeCap.Round))
-        if (on) {
-            // A point of sound travelling the curve, low to high.
+        drawCurveStage(left, right, midY, faint)
+        drawFilledCurve(left, right, midY, primary, 0.35f + 0.60f * shown) { curveY(it) }
+        if (shown > 0.01f) {
             val f = (t * 0.16f) % 1f
             val at = Offset(left + (right - left) * f, curveY(f))
-            dot(at, 10f, primary.copy(alpha = 0.22f))
-            dot(at, 4.5f, primary)
+            for (k in 1..3) {
+                val back = (f - k * 0.035f).coerceAtLeast(0f)
+                dot(
+                    Offset(left + (right - left) * back, curveY(back)),
+                    3.4f - k * 0.7f,
+                    primary.copy(alpha = (0.30f - k * 0.08f) * shown),
+                )
+            }
+            glowDot(at, 4.6f, primary, shown)
         }
     }
 }
@@ -323,46 +329,155 @@ private fun smoothStep(from: Float, to: Float, x: Float): Float {
 }
 
 /**
- * Spatial audio from above: the listener, and the stereo field opening
- * out to the sides when widening is on, sitting narrow when it is off.
+ * Spatial audio from above: the head, nose up, ears at the
+ * sides. Off, each channel sits inside its own ear — two dots
+ * in the head. On, the sound moves out to two speakers in
+ * front, each heard by both ears, the far one fainter and
+ * later, with dots running along the paths. The field opens
+ * and closes by easing, never by snapping.
  */
 @Composable
-internal fun SpatialPreview(on: Boolean, time: State<Float>, modifier: Modifier = Modifier) {
+internal fun SpatialPreview(
+    on: Boolean,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+    reduced: Boolean = false,
+) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
     val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val shown by animateFloatAsState(
+        if (on) 1f else 0f,
+        tween(if (reduced) 0 else 450),
+        label = "spatialOn",
+    )
     Canvas(modifier) {
         val t = time.value
-        val centre = Offset(size.width / 2f, size.height * 0.60f)
-        val headR = size.height * 0.17f
-        val spread = if (on) 1f else 0.38f
-        // The field the sound fills, opening with the widening.
-        for (side in intArrayOf(-1, 1)) {
-            val speaker = Offset(
-                centre.x + side * size.width * 0.34f * spread,
-                size.height * 0.24f,
-            )
-            drawLine(faint.copy(alpha = 0.30f), centre, speaker, strokeWidth = 1.2f)
-            dot(speaker, 12f, tertiary.copy(alpha = if (on) 0.22f else 0.08f))
-            dot(speaker, 5.5f, tertiary.copy(alpha = if (on) 0.95f else 0.4f))
-            if (on) {
-                // Sound travelling out to the widened sides.
-                for (k in 0 until 3) {
-                    val f = ((t * 0.45f + k / 3f) % 1f)
-                    val at = Offset(
-                        centre.x + (speaker.x - centre.x) * f,
-                        centre.y + (speaker.y - centre.y) * f,
-                    )
-                    dot(at, 3.2f, primary.copy(alpha = 0.75f * (1f - f) + 0.15f))
-                }
+        val head = Offset(size.width / 2f, size.height * 0.66f)
+        val headR = 17.dp.toPx()
+        val earL = Offset(head.x - headR, head.y)
+        val earR = Offset(head.x + headR, head.y)
+        // The speakers the field opens to, thirty degrees out.
+        val ring = min(size.width * 0.34f, size.height * 0.58f)
+        val speakerL = Offset(head.x - ring * 0.5f, head.y - ring * 0.87f)
+        val speakerR = Offset(head.x + ring * 0.5f, head.y - ring * 0.87f)
+        val inside = 1f - shown
+        if (inside > 0.01f) {
+            // Each channel alone in its ear, inside the head.
+            glowDot(Offset(head.x - headR * 0.45f, head.y), 5.dp.toPx(), primary, 0.75f * inside)
+            glowDot(Offset(head.x + headR * 0.45f, head.y), 5.dp.toPx(), tertiary, 0.75f * inside)
+        }
+        if (shown > 0.01f) {
+            // Each speaker reaches both ears: near strong, far
+            // faint — the crossfeed the widening adds.
+            flowLine(speakerL, earL, primary, t, 1f, shown)
+            flowLine(speakerL, earR, primary, t - 0.08f, 0.55f, shown * 0.45f)
+            flowLine(speakerR, earR, tertiary, t, 1f, shown)
+            flowLine(speakerR, earL, tertiary, t - 0.08f, 0.55f, shown * 0.45f)
+            for ((speaker, color) in listOf(speakerL to primary, speakerR to tertiary)) {
+                drawRoundRect(
+                    color.copy(alpha = 0.92f * shown),
+                    Offset(speaker.x - 6.dp.toPx(), speaker.y - 8.dp.toPx()),
+                    Size(12.dp.toPx(), 16.dp.toPx()),
+                    CornerRadius(3.dp.toPx()),
+                )
+                dot(speaker, 2.6.dp.toPx(), Color.White.copy(alpha = 0.85f * shown))
             }
         }
-        // The listener from above, ears at the sides, facing the top.
-        ring(centre, headR, faint.copy(alpha = 0.85f), 2f)
-        dot(Offset(centre.x - headR, centre.y), 4f, faint)
-        dot(Offset(centre.x + headR, centre.y), 4f, faint)
-        dot(Offset(centre.x, centre.y - headR * 0.55f), 3f, faint.copy(alpha = 0.7f))
+        // The head itself, over the paths: outline, nose, ears.
+        ring(head, headR, faint.copy(alpha = 0.9f), 1.6.dp.toPx())
+        val nose = Path().apply {
+            moveTo(head.x - 4.dp.toPx(), head.y - headR + 1.dp.toPx())
+            lineTo(head.x, head.y - headR - 6.dp.toPx())
+            lineTo(head.x + 4.dp.toPx(), head.y - headR + 1.dp.toPx())
+        }
+        drawPath(nose, faint.copy(alpha = 0.9f), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
+        dot(earL, 3.dp.toPx(), faint)
+        dot(earR, 3.dp.toPx(), faint)
     }
+}
+
+/** A path with dots running along it, from one point to another. */
+private fun DrawScope.flowLine(
+    from: Offset,
+    to: Offset,
+    color: Color,
+    t: Float,
+    weight: Float,
+    strength: Float,
+) {
+    drawLine(
+        color.copy(alpha = 0.28f * strength),
+        from, to,
+        strokeWidth = 1.2.dp.toPx() * weight,
+    )
+    for (k in 0 until 3) {
+        val f = (t * 0.85f + k / 3f) % 1f
+        dot(
+            Offset(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f),
+            2.2.dp.toPx() * weight,
+            color.copy(alpha = 0.85f * strength),
+        )
+    }
+}
+
+/**
+ * The stage every curve picture stands on: the flat line the
+ * effect replaces, dashed, and faint decade ticks so low and
+ * high read at a glance.
+ */
+private fun DrawScope.drawCurveStage(left: Float, right: Float, midY: Float, faint: Color) {
+    for (tick in 1..3) {
+        val x = left + (right - left) * tick / 4f
+        drawLine(
+            faint.copy(alpha = 0.16f),
+            Offset(x, size.height * 0.14f),
+            Offset(x, size.height * 0.86f),
+            strokeWidth = 1f,
+        )
+    }
+    drawLine(
+        faint.copy(alpha = 0.45f),
+        Offset(left, midY), Offset(right, midY),
+        strokeWidth = 1.4f,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 7f)),
+    )
+}
+
+/** A curve filled against its flat line, gradient fading down. */
+private fun DrawScope.drawFilledCurve(
+    left: Float,
+    right: Float,
+    midY: Float,
+    color: Color,
+    strength: Float,
+    curveY: (Float) -> Float,
+) {
+    val curve = Path()
+    val fill = Path().apply { moveTo(left, midY) }
+    val steps = 56
+    for (i in 0..steps) {
+        val f = i / steps.toFloat()
+        val x = left + (right - left) * f
+        val y = curveY(f)
+        if (i == 0) curve.moveTo(x, y) else curve.lineTo(x, y)
+        fill.lineTo(x, y)
+    }
+    fill.lineTo(right, midY)
+    fill.close()
+    drawPath(
+        fill,
+        Brush.verticalGradient(
+            listOf(color.copy(alpha = 0.22f * strength), Color.Transparent),
+            size.height * 0.12f,
+            midY,
+        ),
+    )
+    drawPath(
+        curve,
+        color.copy(alpha = strength.coerceAtMost(1f)),
+        style = Stroke(2.6f, cap = StrokeCap.Round),
+    )
 }
 
 /**
@@ -612,45 +727,50 @@ internal fun OrbitPreview(
 }
 
 /**
- * Bass boost as the shelf it is: the low end lifted, settling
- * back to flat through the mids, as high as the amount set —
- * over the flat line it replaces. Nothing else moves.
+ * Bass boost as the shelf it is: the low end lifted as high as
+ * the slider says, settling back to flat through the mids,
+ * filled against the line it replaces. The shelf eases to each
+ * new amount, and a point of sound travels the low end while
+ * it is on. Nothing else in the picture moves.
  */
 @Composable
-internal fun BassPreview(boost: Int, time: State<Float>, modifier: Modifier = Modifier) {
+internal fun BassPreview(
+    boost: Int,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+    reduced: Boolean = false,
+) {
     val primary = MaterialTheme.colorScheme.primary
     val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val shown by animateFloatAsState(
+        boost / 1000f,
+        if (reduced) tween(0) else spring(dampingRatio = 0.9f, stiffness = 110f),
+        label = "bassBoost",
+    )
     Canvas(modifier) {
         val t = time.value
         val left = size.width * 0.07f
         val right = size.width * 0.93f
-        val midY = size.height * 0.62f
-        val lift = size.height * 0.42f * (boost / 1000f)
-        // The flat line, dashed: the sound as it was.
-        drawLine(
-            faint.copy(alpha = 0.45f), Offset(left, midY), Offset(right, midY),
-            strokeWidth = 1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 7f)),
-        )
-        // A low shelf: full lift at the bottom, gone by the mids.
+        val midY = size.height * 0.64f
+        val lift = size.height * 0.44f * shown
         fun curveY(f: Float): Float = midY - lift * (1f - smoothStep(0.08f, 0.42f, f))
-        val path = Path()
-        val steps = 48
-        for (i in 0..steps) {
-            val f = i / steps.toFloat()
-            val x = left + (right - left) * f
-            if (i == 0) path.moveTo(x, curveY(f)) else path.lineTo(x, curveY(f))
+        drawCurveStage(left, right, midY, faint)
+        drawFilledCurve(left, right, midY, primary, 0.35f + 0.60f * shown.coerceAtMost(1f)) {
+            curveY(it)
         }
-        drawPath(
-            path,
-            primary.copy(alpha = if (boost > 0) 0.95f else 0.35f),
-            style = Stroke(3f, cap = StrokeCap.Round),
-        )
-        if (boost > 0) {
-            // A point of sound travelling the shelf, low to high.
-            val f = (t * 0.16f) % 1f
+        if (shown > 0.01f) {
+            // The point rides the shelf where the lift lives.
+            val f = (t * 0.14f) % 0.55f
             val at = Offset(left + (right - left) * f, curveY(f))
-            dot(at, 10f, primary.copy(alpha = 0.22f))
-            dot(at, 4.5f, primary)
+            for (k in 1..3) {
+                val back = (f - k * 0.035f).coerceAtLeast(0f)
+                dot(
+                    Offset(left + (right - left) * back, curveY(back)),
+                    3.4f - k * 0.7f,
+                    primary.copy(alpha = (0.30f - k * 0.08f) * shown.coerceAtMost(1f)),
+                )
+            }
+            glowDot(at, 4.6f, primary, shown.coerceAtMost(1f))
         }
     }
 }
