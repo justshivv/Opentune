@@ -24,9 +24,9 @@ class MeasuringTurnTest {
             val waiting = (2..4).map { n ->
                 launch(Dispatchers.Default) { SpectralDecoder.measuringTurn(urgent = false) { order += "export $n" } }
             }
-            delay(100)
             val playing = launch(Dispatchers.Default) { SpectralDecoder.measuringTurn(urgent = true) { order += "playing" } }
-            delay(100)
+            // Once the song playing waits, the exports step aside; no fixed sleep to race a busy machine.
+            while (SpectralDecoder.urgentWaiting.get() == 0) delay(10)
             holding.complete(Unit)
             first.join(); playing.join(); waiting.forEach { it.join() }
         }

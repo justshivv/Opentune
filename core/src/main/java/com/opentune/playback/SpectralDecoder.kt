@@ -17,7 +17,7 @@ object SpectralDecoder {
 
     /** One whole-file loudness measurement at a time, app-wide: downloads, the phone's music and exports alike. */
     private val measuring = kotlinx.coroutines.sync.Mutex()
-    private val urgentWaiting = java.util.concurrent.atomic.AtomicInteger(0)
+    internal val urgentWaiting = java.util.concurrent.atomic.AtomicInteger(0)
 
     /**
      * Runs [block] in its turn to measure. An [urgent] one (the song playing, or the next) waits
