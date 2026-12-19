@@ -618,15 +618,8 @@ class PlaybackService : MediaLibraryService() {
         soundEffects = effects
         scope.launch { AppSettings.sound.collect(effects::apply) }
         scope.launch {
-            combine(AppSettings.equalizer, AppSettings.sound, AppSettings.playback, BitPerfectUsb.status, volumeTick) { eq, sound, pb, bp, _ ->
-                // Bit-perfect means nothing but the volume touches the samples.
-                if (bp is BitPerfectUsb.Status.Active) {
-                    DspParams(outputGainDb = audioManager?.let(BitPerfectUsb::softwareGainDb) ?: 0f)
-                } else {
-                    // Saving an output's settings (OutputEqualizer) doesn't change the sound.
-                    DspParams(eq.forSound(), sound.bassBoost, pb.spatialAudio, pb.clarity, eightDPeriod = sound.eightD.periodSeconds, spacePeriod = sound.space.periodSeconds)
-                }
-            }.distinctUntilChanged().collect { dsp.params = it; bridgeDsp.params = it; tailDsp.params = it }
+            combine(AppSettings.equalizer, AppSettings.sound, AppSettings.playback, BitPerfectUsb.status, volumeTick) { _, _, _, _, _ -> Unit }
+                .collect { applyDspParams() }
         }
         scope.launch {
             AppSettings.playback.map { it.skipSilence }.distinctUntilChanged().collect { player.skipSilenceEnabled = it }
@@ -923,6 +916,7 @@ class PlaybackService : MediaLibraryService() {
             am.registerAudioDeviceCallback(deviceCallback, null)
             am.registerAudioPlaybackCallback(otherAudioCallback, null)
         }
+        com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = bitPerfectDspHook
         scope.launch {
             AppSettings.playback.map { it.preferUsbDac }.distinctUntilChanged().collect { applyPreferredDevice() }
         }
@@ -934,13 +928,11 @@ class PlaybackService : MediaLibraryService() {
             // the song playing moves onto it now, instead of staying on Android's mixer until the next.
             var before: com.opentune.playback.nativeout.UsbDirect.Status? = null
             com.opentune.playback.nativeout.UsbDirect.status.collect { now ->
-                val waited = before is com.opentune.playback.nativeout.UsbDirect.Status.NeedsPermission ||
-                        before is com.opentune.playback.nativeout.UsbDirect.Status.NoDac
+                val rebuild = UsbRoutePolicy.rebuildOnDirectStatus(
+                    before, now, com.opentune.playback.nativeout.NativeOutputProvider.mode,
+                )
                 before = now
-                if (waited && now is com.opentune.playback.nativeout.UsbDirect.Status.Ready &&
-                    com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) {
-                    (mediaSession?.player as? ExoPlayer)?.let(::reopenOutput)
-                }
+                if (rebuild) rebuildOutput(force = true)
             }
         }
         scope.launch {
@@ -1395,6 +1387,9 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        if (com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp === bitPerfectDspHook) {
+            com.opentune.playback.nativeout.NativeOutputProvider.onBitPerfectDsp = null
+        }
         handBack(resume = false)
         // The card comes down with the service, and the session closes with it,
         // now: a socket left to die on its own keeps the card up until Discord's
@@ -3829,14 +3824,15 @@ class PlaybackService : MediaLibraryService() {
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
             if (devicesListed) recheckLoudnessRoute()
+            val added = addedDevices.orEmpty()
             applyPreferredDevice()
             // An HDMI or optical output may take Dolby as it is.
             DolbyOutput.refresh(this@PlaybackService)
-            // A DAC plugged in mid-song: the song moves onto it exclusively at once.
-            if (devicesListed && (BitPerfectUsb.wanted || com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT) &&
-                addedDevices.orEmpty().any { it.type in USB_OUTPUTS }) {
-                (mediaSession?.player as? ExoPlayer)?.let(::reopenOutput)
-            }
+            val usbAdded = added.any { it.type in USB_OUTPUTS }
+            val directMode = com.opentune.playback.nativeout.NativeOutputProvider.mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT
+            val rebuild = UsbRoutePolicy.rebuildOnDevicesAdded(devicesListed, usbAdded, directMode, BitPerfectUsb.wanted)
+            Log.i(TAG, "Audio devices added: ${added.joinToString { "${it.type}:${it.productName}:${it.id}" }}; usb=$usbAdded direct=$directMode rebuild=$rebuild listed=$devicesListed")
+            if (rebuild) rebuildOutput(force = true)
             // The callback reports every device already there as it's
             // registered; only one that turns up afterwards is a connection.
             if (!devicesListed) {
@@ -3849,9 +3845,11 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
             recheckLoudnessRoute()
+            val removed = removedDevices.orEmpty()
+            Log.i(TAG, "Audio devices removed: ${removed.joinToString { "${it.type}:${it.productName}:${it.id}" }}")
             applyPreferredDevice()
             DolbyOutput.refresh(this@PlaybackService)
-            if (removedDevices.orEmpty().any { it.type in USB_OUTPUTS }) BitPerfectUsb.devicesChanged()
+            if (removed.any { it.type in USB_OUTPUTS }) BitPerfectUsb.devicesChanged()
             outputsChanged(removedDevices)
         }
     }
@@ -3964,14 +3962,86 @@ class PlaybackService : MediaLibraryService() {
 
     private var exclusiveWas: com.opentune.data.settings.BitPerfectOutput? = null
 
+    /** Whether the output actually open right now is a native bit-perfect one. */
+    @Volatile private var bitPerfectDsp = false
+
+    /** Set the DSP chain synchronously as a bit-perfect output opens or falls back. */
+    private val bitPerfectDspHook: (Boolean) -> Unit = { active ->
+        bitPerfectDsp = active
+        applyDspParams()
+    }
+
+    /** Pending resume after handing the USB DAC from the direct driver back to Android's audio stack. */
+    private var usbHandoffJob: Job? = null
+
+    /**
+     * Stops the current direct output now so UsbDirect releases the DAC, then
+     * prepares the fallback output once Android has had time to re-register the
+     * USB audio sink. Opening the fallback AudioTrack immediately can attach it
+     * to a USB route whose kernel stream is not back yet, leaving it silent
+     * while the player clock keeps running.
+     */
+    private fun rebuildOutputAfterUsbHandoff() {
+        val player = mediaSession?.player as? ExoPlayer ?: return
+        if (player.currentMediaItem == null) return
+        if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
+        val id = player.currentMediaItem?.mediaId
+        val at = player.currentPosition
+        usbHandoffJob?.cancel()
+        Log.i(TAG, "Handing USB DAC back to Android; rebuilding output after ${USB_HANDOFF_SETTLE_MS} ms at $at ms")
+        player.stop()
+        usbHandoffJob = scope.launch {
+            delay(USB_HANDOFF_SETTLE_MS)
+            val currentId = player.currentMediaItem?.mediaId ?: return@launch
+            val state = player.playbackState
+            if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) {
+                if (currentId == id) {
+                    Log.i(TAG, "Rebuilding output after USB handoff at $at ms")
+                    player.prepare()
+                    player.seekTo(at)
+                } else {
+                    // A skip during the wait changed the item while the player was stopped.
+                    Log.i(TAG, "Rebuilding output after USB handoff for $currentId")
+                    player.prepare()
+                }
+            }
+        }
+    }
+
+    /**
+     * Sets the same DSP chain on all three players. Bit-perfect output bypasses
+     * Android's system volume, so it gets the matching software gain. The state
+     * changes only when a new output actually opens, not when the mode toggles,
+     * so the old sink keeps its gain right up until it is stopped.
+     */
+    private fun applyDspParams() {
+        val pb = AppSettings.playback.value
+        val sound = AppSettings.sound.value
+        val eq = AppSettings.equalizer.value
+        val params = if (bitPerfectDsp) {
+            DspParams(outputGainDb = audioManager?.let(BitPerfectUsb::softwareGainDb) ?: 0f)
+        } else {
+            // Bit-perfect means nothing but the volume touches the samples. Saving an
+            // output's settings (OutputEqualizer) doesn't change the sound.
+            DspParams(eq.forSound(), sound.bassBoost, pb.spatialAudio, pb.clarity, eightDPeriod = sound.eightD.periodSeconds, spacePeriod = sound.space.periodSeconds)
+        }
+        if (dsp.params != params) dsp.params = params
+        if (bridgeDsp.params != params) bridgeDsp.params = params
+        if (tailDsp.params != params) tailDsp.params = params
+    }
+
     /**
      * Turns exclusive USB output on or off. With [reopen], a song already
-     * playing has its output opened again where it is (a seek in place does
-     * it), so the change is heard now and not from the next song.
+     * playing has its sink rebuilt at the same place, so the change is heard
+     * now and not from the next song.
      */
     private fun applyBitPerfect(reopen: Boolean = false) {
         val pb = AppSettings.playback.value
         val mode = pb.bitPerfectMode
+        val directWasHeld = com.opentune.playback.nativeout.UsbDirect.status.value.let {
+            it is com.opentune.playback.nativeout.UsbDirect.Status.Ready ||
+                it is com.opentune.playback.nativeout.UsbDirect.Status.Streaming
+        }
         com.opentune.playback.nativeout.NativeOutputProvider.mode = mode
         // The jack goes the same way as a USB DAC where Android 14 offers its bit-perfect mixer for it.
         BitPerfectUsb.setJack(mode == com.opentune.data.settings.BitPerfectOutput.HEADPHONE_JACK)
@@ -3979,10 +4049,22 @@ class PlaybackService : MediaLibraryService() {
         com.opentune.playback.nativeout.UsbDirect.setWanted(mode == com.opentune.data.settings.BitPerfectOutput.USB_DIRECT)
         applyLoudness()
         val player = mediaSession?.player as? ExoPlayer ?: return
+        // Refresh the preferred output as well: the direct driver's claim can make the
+        // USB DAC disappear and come back with a new id, and a stale preferred device
+        // would leave the fallback AudioTrack on the phone speaker.
+        val usb = preferredUsbDevice()
+        player.setPreferredAudioDevice(usb)
         openEffectSession(player.audioSessionId)
         val changed = exclusiveWas != null && exclusiveWas != mode
         exclusiveWas = mode
-        if (reopen && (changed || mode != com.opentune.data.settings.BitPerfectOutput.OFF)) reopenOutput(player)
+        val rebuild = reopen && (changed || mode != com.opentune.data.settings.BitPerfectOutput.OFF)
+        Log.i(TAG, "Bit-perfect mode=$mode preferredUsb=${usb?.let { "${it.productName}:${it.id}" }} changed=$changed rebuild=$rebuild")
+        if (rebuild) {
+            val handedToAndroidUsb = directWasHeld && mode != com.opentune.data.settings.BitPerfectOutput.USB_DIRECT &&
+                mode != com.opentune.data.settings.BitPerfectOutput.BUILT_IN &&
+                mode != com.opentune.data.settings.BitPerfectOutput.HEADPHONE_JACK
+            if (handedToAndroidUsb) rebuildOutputAfterUsbHandoff() else rebuildOutput(force = true)
+        }
     }
 
     private fun stretching(): Boolean = isStretched(
@@ -3990,27 +4072,22 @@ class PlaybackService : MediaLibraryService() {
     )
 
     /**
-     * The player's output set up afresh at the same place, for a change in
-     * whether the song is stretched: a seek keeps the output as it is, so the
-     * player is stopped and prepared again. Only when float could be in use.
+     * The player's output set up afresh at the same place: a seek keeps the sink as
+     * it is, so the player is stopped and prepared again. Used for a change in
+     * whether the song is stretched (only when float could be in use), and forced
+     * for a route or bit-perfect change that must open a new sink now.
      */
-    private fun rebuildOutput() {
+    private fun rebuildOutput(force: Boolean = false) {
         val player = mediaSession?.player as? ExoPlayer ?: return
         val pb = AppSettings.playback.value
-        if (!pb.floatOutput && !pb.bitPerfectUsb && pb.bitPerfectOutput == com.opentune.data.settings.BitPerfectOutput.OFF) return
+        if (!force && !pb.floatOutput && !pb.bitPerfectUsb && pb.bitPerfectOutput == com.opentune.data.settings.BitPerfectOutput.OFF) return
         if (player.currentMediaItem == null) return
         if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
+        Log.i(TAG, "Rebuilding output at ${player.currentPosition} ms (force=$force, state=${player.playbackState})")
         val at = player.currentPosition
         player.stop()
         player.prepare()
         player.seekTo(at)
-    }
-
-    /** The song's output closed and opened again at the same place, so it opens on the current route. */
-    private fun reopenOutput(player: ExoPlayer) {
-        if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
-        if (player.currentMediaItem == null) return
-        player.seekTo(player.currentPosition)
     }
 
 
@@ -4037,18 +4114,27 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { recheckExternal(player) }
     }
 
+    /** The USB output to prefer, when the setting asks for one and it is attached. */
+    private fun preferredUsbDevice(): AudioDeviceInfo? = if (AppSettings.playback.value.preferUsbDac) {
+        audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+    } else {
+        null
+    }
+
     /** Route to a USB DAC when one is plugged in and the setting asks for it. */
     private fun applyPreferredDevice() {
-        applyBitPerfect()
-        val player = mediaSession?.player as? ExoPlayer ?: return
-        val usb = if (AppSettings.playback.value.preferUsbDac) {
-            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-            }
-        } else {
-            null
+        // Keep the Android bit-perfect and headphone-jack status current on device changes
+        // without re-running the direct driver's setWanted or restarting playback.
+        val mode = AppSettings.playback.value.bitPerfectMode
+        if (mode == com.opentune.data.settings.BitPerfectOutput.USB_ANDROID ||
+            mode == com.opentune.data.settings.BitPerfectOutput.HEADPHONE_JACK) {
+            BitPerfectUsb.setJack(mode == com.opentune.data.settings.BitPerfectOutput.HEADPHONE_JACK)
+            BitPerfectUsb.refreshDevices()
         }
-        player.setPreferredAudioDevice(usb)
+        val player = mediaSession?.player as? ExoPlayer ?: return
+        player.setPreferredAudioDevice(preferredUsbDevice())
     }
 
     // ---- Autoplay ----------------------------------------------------------------
@@ -4646,6 +4732,8 @@ class PlaybackService : MediaLibraryService() {
         const val ADDON_RETRIES = 2
         /** Paused this long, the player is stopped until Play (see [releaseWhenIdle]). */
         const val IDLE_RELEASE_MS = 10 * 60_000L
+        /** Time Android's audio stack needs to see a USB DAC again after the direct driver releases it. */
+        const val USB_HANDOFF_SETTLE_MS = 500L
         /** Songs ahead looked up at once; the nearest go first. */
         const val PREFETCH_AT_ONCE = 2
         /** How long the queue has to rest on a song before the ones after it are looked up. */

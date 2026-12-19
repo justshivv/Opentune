@@ -38,6 +38,11 @@
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 
+// Older NDK headers predate this ioctl (Linux 5.9); the number is stable.
+#ifndef USBDEVFS_GET_SPEED
+#define USBDEVFS_GET_SPEED _IO('U', 31)
+#endif
+
 namespace {
 
 constexpr int kUrbs = 8;          // transfers kept queued on the endpoint
@@ -280,6 +285,14 @@ struct Stream {
 }  // namespace
 
 extern "C" {
+
+/** The USB speed the kernel sees for this device: 2 full, 3 high, 5 super; 0 when it won't say. */
+JNIEXPORT jint JNICALL
+Java_com_opentune_playback_nativeout_NativeAudio_usbSpeed(JNIEnv*, jclass, jint fd) {
+    if (fd < 0) return 0;
+    int speed = ioctl(fd, USBDEVFS_GET_SPEED);
+    return speed > 0 ? speed : 0;
+}
 
 JNIEXPORT jlong JNICALL
 Java_com_opentune_playback_nativeout_NativeAudio_usbOpen(JNIEnv*, jclass, jint fd, jint endpoint, jint feedbackEndpoint, jint maxPacket,
