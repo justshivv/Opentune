@@ -7,6 +7,7 @@ import com.opentune.data.library.sameArtist
 import com.opentune.data.model.SearchFilter
 import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
+import com.opentune.i18n.Tr
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +47,7 @@ object PlaylistImport {
         val saved: Int = 0,
         val duplicates: Int = 0,
         val missed: List<String> = emptyList(),
+        val failed: List<String> = emptyList(),
         val playlistId: String? = null,
         val finished: Boolean = false,
         val error: String? = null,
@@ -70,7 +72,14 @@ object PlaylistImport {
      * names the one being worked on.
      */
     fun startAll(playlists: List<Pair<String, suspend () -> List<Spotify.Track>>>) {
-        if (running || playlists.isEmpty()) return
+        startAll(playlists) { track -> retrying { match(track) } }
+    }
+
+    internal fun startAll(
+        playlists: List<Pair<String, suspend () -> List<Spotify.Track>>>,
+        search: suspend (Spotify.Track) -> Song?,
+    ): Job? {
+        if (running || playlists.isEmpty()) return null
         val title = if (playlists.size == 1) playlists.first().first else com.opentune.i18n.Tr.f("{0} playlists", playlists.size)
         _progress.value = Progress(title, total = 0)
         job = scope.launch {
@@ -80,29 +89,39 @@ object PlaylistImport {
                 val gate = Semaphore(PARALLEL)
                 var lastId: String? = null
                 // Playlists left out, and why: an empty one used to be saved and called done.
-                val notMade = ArrayList<String>()
-                var searchError: String? = null
+                val errors = ArrayList<String>()
                 lists.forEachIndexed { i, (name, list) ->
                     if (lists.size > 1) _progress.update { it?.copy(name = com.opentune.i18n.Tr.f("{0} ({1} of {2})", name, i + 1, lists.size)) }
-                    val found = list.map { t ->
+                    val results = list.map { t ->
                         async {
-                            val song = gate.withPermit {
-                                runCatching { retrying { match(t) } }.onFailure { e ->
-                                    if (e is CancellationException) throw e
-                                    if (searchError == null) searchError = e.message
-                                }.getOrNull()
+                            val result = gate.withPermit {
+                                try {
+                                    Result.success(search(t))
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Result.failure(e)
+                                }
                             }
+                            val label = "${t.artists.firstOrNull().orEmpty()} – ${t.title}"
                             _progress.update { p ->
                                 p?.copy(
                                     done = p.done + 1,
-                                    missed = if (song == null) p.missed + "${t.artists.firstOrNull().orEmpty()} – ${t.title}" else p.missed,
+                                    missed = if (result.isSuccess && result.getOrNull() == null) p.missed + label else p.missed,
+                                    failed = if (result.isFailure) p.failed + label else p.failed,
                                 )
                             }
-                            song
+                            result
                         }
-                    }.awaitAll().filterNotNull()
+                    }.awaitAll()
+                    val found = results.mapNotNull { it.getOrNull() }
                     if (found.isEmpty()) {
-                        notMade += name
+                        val failure = results.firstNotNullOfOrNull { it.exceptionOrNull() }
+                        errors += when {
+                            list.isEmpty() -> Tr.f("Spotify gave no songs for {0}. If it's a private playlist, make it public or connect your Spotify account, then try again.", name)
+                            failure != null -> Tr.f("Couldn't search YouTube Music for the songs of {0}: {1}. Nothing was saved for it; try again in a while.", name, failure.message ?: Tr.t("Search failed"))
+                            else -> Tr.f("None of the songs of {0} were found on YouTube Music, so it wasn't saved.", name)
+                        }
                         Log.w(TAG, "$name: none of ${list.size} songs found on YouTube Music; not saved")
                         return@forEachIndexed
                     }
@@ -111,12 +130,7 @@ object PlaylistImport {
                     _progress.update { it?.afterSave(found.size, added) }
                     lastId = id
                 }
-                val error = when {
-                    notMade.isEmpty() -> null
-                    lists.sumOf { it.second.size } == 0 -> com.opentune.i18n.Tr.f("Spotify gave no songs for {0}. If it's a private playlist, make it public or connect your Spotify account, then try again.", notMade.joinToString(", "))
-                    searchError != null -> com.opentune.i18n.Tr.f("Couldn't search YouTube Music for the songs of {0}: {1}. Nothing was saved for it; try again in a while.", notMade.joinToString(", "), searchError)
-                    else -> com.opentune.i18n.Tr.f("None of the songs of {0} were found on YouTube Music, so it wasn't saved.", notMade.joinToString(", "))
-                }
+                val error = errors.takeIf { it.isNotEmpty() }?.joinToString("\n")
                 // With several, "Open" goes to Library's list rather than the last one.
                 _progress.update { it?.copy(name = title, playlistId = lastId.takeIf { lists.size == 1 && error == null }, finished = true, error = error) }
             } catch (e: CancellationException) {
@@ -127,6 +141,7 @@ object PlaylistImport {
                 _progress.update { it?.copy(finished = true, error = e.message ?: "Import failed") }
             }
         }
+        return job
     }
 
     /** Saves songs that are already YouTube Music songs, with nothing to look up. */

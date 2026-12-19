@@ -376,7 +376,6 @@ private fun FullPlaylistNote(onOpenExportify: () -> Unit) {
 
 @Composable
 private fun ProgressCard(p: PlaylistImport.Progress, actions: SongActions, onOpenPlaylist: (String) -> Unit) {
-    var showMissed by remember { mutableStateOf(false) }
     val playlists by com.opentune.data.library.LibraryStore.playlists.collectAsState()
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -384,8 +383,9 @@ private fun ProgressCard(p: PlaylistImport.Progress, actions: SongActions, onOpe
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            p.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             when {
-                p.error != null -> Text(p.error!!, color = MaterialTheme.colorScheme.error)
+                p.error != null && p.saved == 0 -> Unit
                 p.total == 0 && !p.finished -> {
                     Text("Getting started…")
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -395,6 +395,7 @@ private fun ProgressCard(p: PlaylistImport.Progress, actions: SongActions, onOpe
                     LinearProgressIndicator(progress = { p.done.toFloat() / p.total }, modifier = Modifier.fillMaxWidth())
                 }
                 p.duplicates > 0 -> Text("${tr("Imported")}: ${p.saved}/${p.total} · ${tr("Duplicates")}: ${p.duplicates}")
+                p.failed.isNotEmpty() || p.error != null -> Text("${tr("Imported")}: ${p.saved}/${p.total}")
                 p.saved == p.total -> Text(com.opentune.i18n.Tr.f("Saved all {0} songs as a playlist in Library.", p.total))
                 else -> Text(com.opentune.i18n.Tr.f("Found {0} of {1} songs. Saved as a playlist in Library.", p.saved, p.total))
             }
@@ -407,13 +408,23 @@ private fun ProgressCard(p: PlaylistImport.Progress, actions: SongActions, onOpe
                     }) { Text(com.opentune.ui.theme.tr("Play")) }
                     TextButton(onClick = { onOpenPlaylist(id) }) { Text("Open") }
                 }
-                if (p.missed.isNotEmpty()) TextButton(onClick = { showMissed = !showMissed }) { Text(if (showMissed) "Hide missed" else com.opentune.i18n.Tr.f("{0} not found", p.missed.size)) }
                 if (p.finished) TextButton(onClick = PlaylistImport::dismiss) { Text(com.opentune.ui.theme.tr("Close")) }
             }
-            if (showMissed) {
-                p.missed.take(200).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
+            ImportDetails(tr("Songs not found"), p.missed)
+            ImportDetails(tr("Search failed"), p.failed)
         }
+    }
+}
+
+@Composable
+private fun ImportDetails(label: String, songs: List<String>) {
+    if (songs.isEmpty()) return
+    var expanded by remember { mutableStateOf(false) }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "${tr("Hide")} · $label: ${songs.size}" else "$label: ${songs.size}")
+    }
+    if (expanded) {
+        songs.take(200).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
