@@ -142,4 +142,20 @@ class PodcastRestoreTest {
         Podcasts.savePosition(ep.videoId, 599_000, 600_000, playing = true)
         assertEquals(changes + 1 to playing, counts())
     }
+
+    // A stop long after a pause says the same place again; a pause while still loading says
+    // nothing. Neither is a newer change, nor unmarks a finished episode.
+    @Test fun samePlaceOrNothingHeardChangesNothing() = runBlocking {
+        fresh()
+        val ep = PodcastEpisode("paused", "One", "Show")
+        Podcasts.starting(ep)
+        Podcasts.savePosition(ep.videoId, 600_000, 600_000)
+        val row = Podcasts.progress.value.getValue(ep.videoId)
+        assertTrue(row.finished)
+        val changes = Podcasts.changes.value
+        Podcasts.savePosition(ep.videoId, 600_000, 600_000)
+        Podcasts.savePosition(ep.videoId, 0, 0)
+        assertEquals(row, Podcasts.progress.value.getValue(ep.videoId))
+        assertEquals(changes, Podcasts.changes.value)
+    }
 }
