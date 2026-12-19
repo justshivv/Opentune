@@ -73,11 +73,20 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
     val done by rememberUpdatedState(onDone)
     val report by rememberUpdatedState(onDive)
     LaunchedEffect(Unit) {
+        // The mark stands still until the splash has gone and two frames of the
+        // app behind it have drawn, capped so it can never wait on a lost signal.
+        var waited = 0L
+        while (!com.opentune.data.OpeningGate.splashGone && waited < 1_500L) {
+            delay(16); waited += 16
+        }
+        withFrameNanos { it }
+        withFrameNanos { it }
         runPhase(settle, SETTLE_MS, CubicBezierEasing(0.2f, 0f, 0f, 1f))
         delay(HOLD_MS)
         // Through the mark the camera gathers speed.
         runPhase(dive, DIVE_MS, CubicBezierEasing(0.6f, 0f, 0.85f, 0.35f)) { report(it) }
         report(1f)
+        com.opentune.data.OpeningGate.open()
         done()
     }
     Canvas(

@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity(), PipHost {
         super.onCreate(savedInstanceState)
         splash.setOnExitAnimationListener { provider ->
             // A short fade over the same mark in the same place: only the seam goes.
-            provider.view.animate().alpha(0f).setDuration(90).withEndAction { provider.remove() }.start()
+            provider.view.animate().alpha(0f).setDuration(90).withEndAction { provider.remove(); com.opentune.data.OpeningGate.onSplashGone() }.start()
         }
         com.opentune.data.innertube.Innertube.regionOverride = com.opentune.data.UserCountry.quick(this)
             ?: android.content.res.Resources.getSystem().configuration.locales[0].country.takeIf { it.length == 2 }
@@ -164,6 +164,10 @@ class MainActivity : ComponentActivity(), PipHost {
         watchPictureInPicture()
         // Opened afresh, not turned or restored: counts toward the tips that wait for a later launch.
         if (savedInstanceState == null) com.opentune.data.tips.Tips.opened()
+        // The opening holds heavy work behind the mark; a link or a restore skips it.
+        val openingPlays = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN &&
+                AppSettings.ui.value.openingAnimation && !AppSettings.ui.value.reduceAnimation
+        if (openingPlays) com.opentune.data.OpeningGate.begin() else com.opentune.data.OpeningGate.skip()
         if (savedInstanceState == null) receive(intent)
         // An older Android or a phone short of memory: Lite mode, once, before the first frame.
         if (!AppSettings.ui.value.liteChecked) {
