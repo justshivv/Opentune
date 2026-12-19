@@ -12,13 +12,19 @@
       </trusted-artifacts>
    </configuration>
    <components>
-      <!-- Checked against Maven Central's own checksums (repo1.maven.org) on 2026-12-14. -->
+      <!-- Checked against Maven Central's own checksums (repo1.maven.org) on 2026-12-14; sources and javadoc jars added 2026-12-18 because Android Studio downloads them for the classpath. -->
       <component group="org.bouncycastle" name="bcprov-jdk18on" version="1.87">
          <artifact name="bcprov-jdk18on-1.87.jar">
             <sha256 value="12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa" origin="Maven Central"/>
          </artifact>
          <artifact name="bcprov-jdk18on-1.87.pom">
             <sha256 value="5f47acac9808ce09227323c51fb0d2301b1a985bfb8fb8eefdfd3c0dd9825a0c" origin="Maven Central"/>
+         </artifact>
+         <artifact name="bcprov-jdk18on-1.87-sources.jar">
+            <sha256 value="80f01e81d834fef90f50d1c63d5f5cb9b0fc9d5a71b6e8b105e47c88349a15db" origin="Maven Central"/>
+         </artifact>
+         <artifact name="bcprov-jdk18on-1.87-javadoc.jar">
+            <sha256 value="01050bf10cf69d1e2dbbd85b6edd8d063b7d30d8d3370361e61c75fe2296d9a0" origin="Maven Central"/>
          </artifact>
       </component>
    </components>
