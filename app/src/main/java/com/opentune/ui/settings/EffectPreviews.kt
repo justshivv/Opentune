@@ -58,6 +58,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opentune.data.settings.ReverbLevel
@@ -416,6 +417,12 @@ internal fun RoomPreview(
     interactive: Boolean = true,
     selectedSource: Boolean = true,
     onSelect: (source: Boolean) -> Unit = {},
+    // Extra room above the Reset pill, for a stage whose top runs
+    // under the status bar: the page passes the bar's inset scaled
+    // by how far the stage has stuck, so the pill settles below
+    // the bar instead of behind it. Zero wherever the picture
+    // keeps its own top inset, as the gallery card does.
+    resetTopInset: Dp = 0.dp,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
@@ -624,7 +631,7 @@ internal fun RoomPreview(
         }
         AnimatedVisibility(
             visible = away && interactive,
-            modifier = Modifier.align(Alignment.TopEnd),
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = resetTopInset),
             enter = if (reducedMotion) fadeIn(tween(0)) else fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
             exit = if (reducedMotion) fadeOut(tween(0)) else fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f),
         ) {

@@ -6,10 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -364,6 +367,13 @@ internal fun RoomStage(session: RoomPageSession, collapse: Float) {
     val outerSide = if (poster) 8f else 16f
     val innerSide = ((restSide - (restSide - outerSide) * fill) * (1f - breakout)).dp
     val innerTop = ((24f - 12f * fill) * (1f - breakout)).dp
+    // The Reset pill floats at the picture's top corner, and that
+    // corner melts to the screen's top as the card sticks — under
+    // the status bar. So the pill takes the status bar's inset in
+    // step with the same collapse: none at rest, the whole of it
+    // fully stuck, where its own 10dp ring is the only gap left
+    // below the bar. One continuous value, so it never jumps.
+    val resetTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() * collapse
     Box(Modifier.trackEffectVisible { session.stageVisible = it }.fillMaxWidth()) {
         // The outer card's shell, unchanged in margin, corner
         // and surface; it only leaves upward behind the inner
@@ -395,6 +405,7 @@ internal fun RoomStage(session: RoomPageSession, collapse: Float) {
                 // Music/You segmented below chooses it there.
                 selectedSource = session.placingMusic,
                 onSelect = { session.placingMusic = it },
+                resetTopInset = resetTopInset,
             )
         }
     }
