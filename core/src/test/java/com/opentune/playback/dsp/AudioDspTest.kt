@@ -3,6 +3,7 @@ package com.opentune.playback.dsp
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import com.opentune.data.settings.EqualizerSettings
+import com.opentune.data.settings.RoomPreset
 import com.opentune.data.settings.RoomSettings
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -209,6 +210,48 @@ class DspAudioProcessorTest {
             assert(frame[0].isFinite() && frame[1].isFinite())
         }
         assert(tail > 0.005f) { "early echoes still audible 100-500 ms after the burst" }
+    }
+
+    @Test
+    fun roomPresetsRingMeasurablyDifferently() {
+        // Half a second of sound, then silence: what is left between
+        // 0.55 s and 1.55 s is the room's own tail, and each preset's
+        // must be plainly more than the smaller room's — a preset the
+        // ear cannot tell from its neighbour is not a preset.
+        fun tailRms(preset: RoomPreset): Double {
+            val room = RoomSim(48_000)
+            val params = RoomParams(
+                azimuth = 0f, front = 0.6f, distance = 1f,
+                size = preset.size, wet = preset.wet, damping = preset.damping,
+                decay = preset.decay, tail = preset.tail,
+            )
+            val frame = FloatArray(2)
+            var seed = 0x2545F491
+            var low = 0f
+            var energy = 0.0
+            var counted = 0
+            repeat(48_000 * 2) { i ->
+                seed = seed * 1_103_515_245 + 12_345
+                val noise = ((seed ushr 16) and 0x7FFF) / 16_384f - 1f
+                low += 0.25f * (noise - low)
+                frame[0] = if (i < 24_000) low * 1.1f else 0f
+                frame[1] = frame[0]
+                room.process(frame, params)
+                if (i in 26_400 until 74_400) {
+                    energy += (frame[0] * frame[0] + frame[1] * frame[1]).toDouble()
+                    counted++
+                }
+            }
+            return kotlin.math.sqrt(energy / (2.0 * counted))
+        }
+        val studio = tailRms(RoomPreset.STUDIO)
+        val living = tailRms(RoomPreset.LIVING_ROOM)
+        val club = tailRms(RoomPreset.CLUB)
+        val hall = tailRms(RoomPreset.HALL)
+        assertTrue("living room rings past studio: $living vs $studio", living > studio * 1.8)
+        assertTrue("club rings past living room: $club vs $living", club > living * 1.5)
+        assertTrue("hall rings past club: $hall vs $club", hall > club * 1.3)
+        assertTrue("hall rings far past studio: $hall vs $studio", hall > studio * 8)
     }
 
     @Test

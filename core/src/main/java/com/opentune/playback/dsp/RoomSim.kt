@@ -3,22 +3,27 @@ package com.opentune.playback.dsp
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Where the music stands in the 3D room, as one immutable snapshot.
  * [azimuth] -1 hard left..1 hard right, [front] 1 at the front wall..-1
  * behind the listener, [distance] in room units (about 1 at the default
  * placing), and the room itself: [size] scales the echoes' arrival,
- * [wet] their level, [damping] how much treble they lose.
+ * [wet] their level, [damping] how much treble they lose, [decay]
+ * how many seconds the late tail rings, [tail] how much of it is heard.
  */
 data class RoomParams(
     val azimuth: Float = 0f,
     val front: Float = 0.6f,
     val distance: Float = 1f,
     val size: Float = 1f,
-    val wet: Float = 0.55f,
-    val damping: Float = 0.45f,
+    val wet: Float = 0.5f,
+    val damping: Float = 0.5f,
+    val decay: Float = 1.1f,
+    val tail: Float = 0.42f,
 )
 
 /**
@@ -33,7 +38,12 @@ data class RoomParams(
  * - distance: quieter and a little darker the further away it stands,
  *   a touch louder and brighter close up;
  * - the room: eight early echoes off the walls, alternating ears,
- *   arriving later in a bigger room and losing treble as they come.
+ *   arriving later in a bigger room and losing treble as they come;
+ * - the tail: six feedback lines of unlike lengths, mixed into each
+ *   other so the sound keeps circulating and darkening for as long
+ *   as the room rings — half a second in a studio, seconds in a
+ *   hall. Early echoes alone fuse with the note and only colour it;
+ *   the tail is what the ear hears as the room itself.
  *
  * Every parameter glides to its new value over about 30 ms, so dragging
  * the source around the room moves the sound smoothly instead of in
@@ -53,6 +63,13 @@ internal class RoomSim(private val sampleRate: Int) {
     private val behind = FloatArray(2)
     private val air = FloatArray(2)
     private val echoTone = FloatArray(2)
+    private val tailLines = Array(TAIL_LINES) { FloatArray((sampleRate * 0.13f).toInt() + 8) }
+    private val tailTone = FloatArray(TAIL_LINES)
+    private val tailDelay = FloatArray(TAIL_LINES)
+    private val tailFeedback = FloatArray(TAIL_LINES)
+    private var tailAt = 0
+    private var tailInput = 0f
+    private var sinceTailShape = TAIL_SHAPE_EVERY
 
     // Where the sound is heard from now, gliding toward the placed spot.
     private var azimuth = 0f
@@ -60,7 +77,9 @@ internal class RoomSim(private val sampleRate: Int) {
     private var distance = 1f
     private var wet = 0f
     private var size = 1f
-    private var damping = 0.45f
+    private var damping = 0.5f
+    private var decay = 1.1f
+    private var tail = 0f
     private var placed = false
 
     /** Moves [frame] (stereo, in place) into the room at [params]. */
@@ -70,6 +89,8 @@ internal class RoomSim(private val sampleRate: Int) {
             // not glide in from wherever the last song left it.
             azimuth = params.azimuth; front = params.front; distance = params.distance
             wet = params.wet; size = params.size; damping = params.damping
+            decay = params.decay; tail = params.tail
+            shapeTail()
             placed = true
         }
         val glide = GLIDE
@@ -79,6 +100,14 @@ internal class RoomSim(private val sampleRate: Int) {
         wet += (params.wet - wet) * glide
         size += (params.size - size) * glide
         damping += (params.damping - damping) * glide
+        decay += (params.decay - decay) * glide
+        tail += (params.tail - tail) * glide
+        // The tail's shape follows the gliding room, reshaped at block
+        // pace: six powers every few hundred samples, never per sample.
+        if (++sinceTailShape >= TAIL_SHAPE_EVERY) {
+            sinceTailShape = 0
+            shapeTail()
+        }
 
         // Mostly one voice standing in the room, a little stereo kept.
         val mono = (frame[0] + frame[1]) * 0.5f
@@ -144,8 +173,60 @@ internal class RoomSim(private val sampleRate: Int) {
         echoTone[0] += tone * (echoL - echoTone[0])
         echoTone[1] += tone * (echoR - echoTone[1])
 
-        frame[0] = outL + echoTone[0]
-        frame[1] = outR + echoTone[1]
+        // The late tail, fed a little after the note — later in a
+        // bigger room — so the direct sound stays clear of it.
+        val preDelay = ((10f + 22f * size) * sampleRate / 1000f).toInt()
+            .coerceIn(1, ROOM_SLOTS - 1)
+        val feed = room[(roomAt - preDelay + ROOM_SLOTS) % ROOM_SLOTS] * tailInput
+        val toneAlpha = 1f - damping.coerceIn(0f, 1f) * 0.55f
+        var sum = 0f
+        for (i in 0 until TAIL_LINES) {
+            val raw = readTail(i)
+            tailTone[i] += toneAlpha * (raw - tailTone[i])
+            sum += tailTone[i] * tailFeedback[i]
+        }
+        var tailL = 0f
+        var tailR = 0f
+        for (i in 0 until TAIL_LINES) {
+            val out = tailTone[i] * tailFeedback[i]
+            // Each line hears itself and a share of all the others
+            // taken away, so energy circulates instead of piling up
+            // on one ringing note.
+            tailLines[i][tailAt] = feed + out - sum / 3f
+            if (i % 2 == 0) tailL += if (i == 2) -out else out
+            else tailR += if (i == 3) -out else out
+        }
+        tailAt = (tailAt + 1) % tailLines[0].size
+
+        frame[0] = outL + echoTone[0] + tailL * TAIL_OUT
+        frame[1] = outR + echoTone[1] + tailR * TAIL_OUT
+    }
+
+    /** Sizes the tail lines and their feedback for the room as it stands now. */
+    private fun shapeTail() {
+        val scale = 0.65f + 0.35f * size
+        var meanSquare = 0f
+        for (i in 0 until TAIL_LINES) {
+            val seconds = TAIL_MS[i] * scale / 1000f
+            tailDelay[i] = seconds * sampleRate
+            tailFeedback[i] = 10f.pow(-3f * seconds / decay.coerceAtLeast(0.1f))
+            meanSquare += tailFeedback[i] * tailFeedback[i] / TAIL_LINES
+        }
+        // A longer-ringing room piles up more of itself, so what is
+        // fed in is evened out by how long it will circulate: presets
+        // differ in how long they ring and how much tail they carry,
+        // not in a level jump nobody asked for.
+        tailInput = tail * sqrt((1f - meanSquare).coerceAtLeast(0.05f))
+    }
+
+    /** One tail line [tailDelay] samples back, read between samples so a reshaping room never clicks. */
+    private fun readTail(line: Int): Float {
+        val ring = tailLines[line]
+        val whole = tailDelay[line].toInt().coerceIn(0, ring.size - 2)
+        val frac = tailDelay[line] - whole
+        val a = ring[(tailAt - whole + ring.size) % ring.size]
+        val b = ring[(tailAt - whole - 1 + ring.size) % ring.size]
+        return a + (b - a) * frac
     }
 
     /** The ear's ring [lag] samples back, read between samples so a moving lag never clicks. */
@@ -161,6 +242,8 @@ internal class RoomSim(private val sampleRate: Int) {
         ear.forEach { it.fill(0f) }
         room.fill(0f)
         shadow.fill(0f); behind.fill(0f); air.fill(0f); echoTone.fill(0f)
+        tailLines.forEach { it.fill(0f) }
+        tailTone.fill(0f)
         placed = false
     }
 
@@ -171,5 +254,11 @@ internal class RoomSim(private val sampleRate: Int) {
         const val GLIDE = 0.0007f
         val TAP_MS = floatArrayOf(6.1f, 9.7f, 14.3f, 19.9f, 27.7f, 36.1f, 47.3f, 61.9f)
         val TAP_GAINS = floatArrayOf(0.16f, 0.14f, 0.11f, 0.095f, 0.07f, 0.055f, 0.04f, 0.03f)
+        const val TAIL_LINES = 6
+        /** Unlike lengths, so no two lines share a pattern and the tail never rings on one note. */
+        val TAIL_MS = floatArrayOf(31.7f, 41.3f, 47.9f, 59.3f, 67.1f, 79.7f)
+        /** Three lines a side, evened to one voice's worth of level. */
+        const val TAIL_OUT = 0.577f
+        const val TAIL_SHAPE_EVERY = 256
     }
 }

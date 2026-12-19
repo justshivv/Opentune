@@ -434,16 +434,27 @@ enum class EqPreset(val label: String, val bands: List<Float>, val summary: Stri
 }
 
 /**
- * The room the 3D room effect places the music in: how far its walls are
- * and how much of their sound comes back. [size] scales the early echoes'
- * arrival times, [wet] their level, [damping] how much treble they lose.
+ * The room the 3D room effect places the music in. Each preset is its
+ * own room, not a louder copy of the next: [size] scales the early
+ * echoes' arrival times, [wet] their level, [damping] how much treble
+ * the walls take, [decay] how many seconds the room's late tail rings
+ * before it is gone, and [tail] how much of that tail is heard. A
+ * studio is close and dry and stops with the note; a hall answers
+ * late, bright enough to hear, and keeps ringing after it.
  */
 @Serializable
-enum class RoomPreset(val label: String, val size: Float, val wet: Float, val damping: Float) {
-    STUDIO("Studio", 0.55f, 0.35f, 0.55f),
-    LIVING_ROOM("Living room", 1f, 0.55f, 0.45f),
-    HALL("Hall", 1.9f, 0.8f, 0.35f),
-    CLUB("Club", 1.35f, 0.7f, 0.25f),
+enum class RoomPreset(
+    val label: String,
+    val size: Float,
+    val wet: Float,
+    val damping: Float,
+    val decay: Float,
+    val tail: Float,
+) {
+    STUDIO("Studio", 0.55f, 0.3f, 0.65f, 0.5f, 0.25f),
+    LIVING_ROOM("Living room", 1f, 0.5f, 0.5f, 1.1f, 0.42f),
+    HALL("Hall", 1.9f, 0.8f, 0.4f, 3.4f, 0.75f),
+    CLUB("Club", 1.35f, 0.65f, 0.25f, 1.9f, 0.6f),
 }
 
 /**

@@ -628,6 +628,7 @@ class PlaybackService : MediaLibraryService() {
                             com.opentune.playback.dsp.RoomParams(
                                 azimuth = room.azimuth, front = room.front, distance = room.distance,
                                 size = room.preset.size, wet = room.preset.wet, damping = room.preset.damping,
+                                decay = room.preset.decay, tail = room.preset.tail,
                             )
                         },
                     )
