@@ -23,7 +23,7 @@ class StreamLoudnessTest {
         StreamLoudness.stop()
         StreamLoudness.awaitIdle()
         // No play known until the sink is configured for one.
-        StreamLoudness.streamOffset(0L)
+        StreamLoudness.resetSink()
     }
 
     @Test fun aSongHeardWholeKeepsLoudnessAndPeak() {
@@ -387,38 +387,44 @@ class StreamLoudnessTest {
 
     // Media3 labels a configuration with the stream it's reading: one partway through a song,
     // after the next is read, would name the rest of the song as the next one.
-    @Test fun onlyTheConfigurationAtANewStreamNamesItsPlay() {
-        StreamLoudness.play("addon:configured", "a", 40_000)
-        play("a", first, tone(-20.0, 20))
+    @Test fun aConfigurationPartwayThroughAStreamDoesntNameTheRestOfIt() {
+        StreamLoudness.play("addon:configured", "a", 40_500)
+        play("a", first, tone(-20.0, 40))
         assertTrue(StreamLoudness.hearing("a"))
-        // Its output format changes in its last stretch, with the next song already read.
+        // Its output format changes in its last second, with the next song already read.
         StreamLoudness.streamPeriod("b")
         assertFalse(StreamLoudness.hearing("b"))
-        val rest = tone(-20.0, 20)
-        StreamLoudness.feed(rest, C.ENCODING_PCM_16BIT, 2, 44_100, first + 20_000_000L)
+        StreamLoudness.feed(tone(-1.0, 1), C.ENCODING_PCM_16BIT, 2, 44_100, first + 40_000_000L)
         StreamLoudness.play("addon:configured-next", "b", 40_000)
+        // The song kept what it had (its last second missed, within the gap allowed); the next
+        // song got none of it.
         assertEquals(-20.0, figure("addon:configured")!!.second!!, 0.2)
         assertNull(figure("addon:configured-next"))
     }
 
-    @Test fun theSongBeforeIsStillHeardWhileTheNextIsTakenAhead() {
-        StreamLoudness.play("addon:heard", "a", 40_000)
-        play("a", first, tone(-20.0, 2))
-        play("b", first + 40_000_000L, tone(-20.0, 1))
-        assertTrue(StreamLoudness.hearing("a"))
+    // Media3 may configure for the next stream just before saying it has begun: none of the next
+    // song's audio before then counts as the song before, and the next song is still named.
+    @Test fun aConfigurationJustBeforeItsStreamNamesTheNextPlay() {
+        StreamLoudness.play("addon:early-a", "a", 40_000)
+        play("a", first, tone(-20.0, 40))
+        StreamLoudness.streamPeriod("b")
+        // The next song's first buffer, still under the song before's offset.
+        StreamLoudness.feed(tone(-1.0, 1), C.ENCODING_PCM_16BIT, 2, 44_100, first + 40_000_000L)
+        StreamLoudness.streamOffset(first + 40_000_000L)
         assertTrue(StreamLoudness.hearing("b"))
-        assertFalse(StreamLoudness.hearing("c"))
+        StreamLoudness.play("addon:early-b", "b", 40_000)
+        StreamLoudness.feed(tone(-20.0, 40), C.ENCODING_PCM_16BIT, 2, 44_100, first + 40_000_000L)
+        StreamLoudness.play(null, "b", 0)
+        assertEquals(-20.0, figure("addon:early-a")!!.second!!, 0.2)
+        assertEquals(-20.0, figure("addon:early-b")!!.second!!, 0.2)
     }
 
-    // FFmpeg at a gapless change: no configuration for the new stream, then one later in it,
-    // labelled with the song Media3 is reading next, mustn't name the rest of it.
-    @Test fun aConfigurationLaterInAnUnnamedStreamDoesntNameIt() {
-        StreamLoudness.play("addon:unnamed", "a", 40_000)
-        play("a", first, tone(-20.0, 1))
-        StreamLoudness.streamOffset(first + 40_000_000L)
-        StreamLoudness.feed(tone(-1.0, 1), C.ENCODING_PCM_16BIT, 2, 44_100, first + 40_000_000L)
-        StreamLoudness.streamPeriod("c")
-        assertFalse(StreamLoudness.hearing("c"))
+    @Test fun passedThroughPartwayIsNoOnesAndNotHeard() {
+        StreamLoudness.play("addon:passthrough", "a", 40_000)
+        play("a", first, tone(-20.0, 5))
+        assertTrue(StreamLoudness.hearing("a"))
+        StreamLoudness.streamPeriod(null)
+        assertFalse(StreamLoudness.hearing("a"))
     }
 
     // Media3 hadn't yet said which play is under way: the one being measured goes on.

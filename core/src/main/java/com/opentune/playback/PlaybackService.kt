@@ -2279,11 +2279,12 @@ class PlaybackService : MediaLibraryService() {
             // goes to the one listed later, as likely the later as not).
             var time = events.getEventTime(events.get(0))
             for (i in 1 until events.size()) events.getEventTime(events.get(i)).let { if (it.realtimeMs >= time.realtimeMs) time = it }
-            if (time.currentMediaPeriodId == playingPeriod && time.currentWindowIndex == playingPeriodIndex) return
+            val song = time.currentTimeline.takeUnless { it.isEmpty || time.currentWindowIndex !in 0 until it.windowCount }
+                ?.getWindow(time.currentWindowIndex, androidx.media3.common.Timeline.Window())?.mediaItem?.mediaId
+            if (time.currentMediaPeriodId == playingPeriod && time.currentWindowIndex == playingPeriodIndex && song == playingPeriodSong) return
             playingPeriod = time.currentMediaPeriodId
             playingPeriodIndex = time.currentWindowIndex
-            playingPeriodSong = time.currentTimeline.takeUnless { it.isEmpty || time.currentWindowIndex !in 0 until it.windowCount }
-                ?.getWindow(time.currentWindowIndex, androidx.media3.common.Timeline.Window())?.mediaItem?.mediaId
+            playingPeriodSong = song
             // Applied again, which names the play: what Signal Path says depends on it too.
             applyLoudness()
         }

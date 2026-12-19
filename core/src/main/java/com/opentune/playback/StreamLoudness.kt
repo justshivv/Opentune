@@ -134,6 +134,8 @@ object StreamLoudness {
     @Volatile private var periodBefore: Any? = null
     /** A new stream began and the configuration that names its play hasn't come yet. */
     private var periodDue = false
+    /** A configuration for another play came partway through a stream: the next stream's, it may be. */
+    private var periodAhead: Any? = null
     /** Audio copied over since the last new play or flush while nothing was [wanted]. */
     private var leadInUs = 0L
 
@@ -217,25 +219,39 @@ object StreamLoudness {
     fun streamOffset(offsetUs: Long) {
         this.offsetUs = offsetUs
         leadInUs = 0L
-        // Whose it is comes with the sink's configuration for it, next. A renderer that doesn't
-        // configure again for a new stream (FFmpeg's, in a gapless run) leaves it unknown, and
-        // its audio unmeasured, rather than counted as the song before.
         period?.let { periodBefore = it }
-        period = null
-        periodDue = true
+        val early = periodAhead
+        periodAhead = null
+        // Whose it is comes with the sink's configuration for it: next, or (see [streamPeriod])
+        // already. A renderer that doesn't configure again for a new stream (FFmpeg's, in a
+        // gapless run) leaves it unknown, and its audio unmeasured, rather than counted as the
+        // song before.
+        setPeriod(early)
+        periodDue = early == null
+    }
+
+    private fun setPeriod(period: Any?) {
+        this.period = period
+        _heard.value = period
     }
 
     /** The audio the sink takes from now on is of the play [period] (from the sink's configuration). Playback thread. */
     fun streamPeriod(period: Any?) {
-        // Only the configuration that follows a new stream names its play. Media3 labels a
-        // configuration with the stream it's reading, which by a song's last moments may be the
-        // next one: one partway through a stream (its output format changed) would name the
-        // rest of it as the next song.
-        if (!periodDue) return
-        periodDue = false
-        if (period != this.period) leadInUs = 0L
-        this.period = period
-        _heard.value = period
+        if (periodDue) {
+            // The configuration that follows a new stream names its play.
+            periodDue = false
+            setPeriod(period)
+            return
+        }
+        if (period == this.period) return
+        // Partway through a stream, for another play. Media3 labels a configuration with the
+        // stream it's reading, which by a song's last moments may be the next one; and it may
+        // configure for the next stream just before saying the next stream has begun. Either
+        // way the rest of this stream is no one's (left out, not counted as another song), and
+        // the play named is the next stream's, if it's still the one when that begins. Audio
+        // this sink stops reading (passed through to a receiver) is no one's at once.
+        periodAhead = period
+        setPeriod(null)
     }
 
     /** Whether the main player's sink takes the audio of the play [period]: now, or until a moment ago. */
@@ -248,7 +264,20 @@ object StreamLoudness {
     /** The sink was flushed: a seek, a skip, a crossfade handing over. Playback thread. */
     fun flushed() {
         leadInUs = 0L
+        // Nothing of the play before is still to be heard.
+        periodBefore = null
         worker.execute(::flush)
+    }
+
+    /** For tests: the sink as if new, with no stream begun. */
+    internal fun resetSink() {
+        offsetUs = 0L
+        leadInUs = 0L
+        period = null
+        periodBefore = null
+        periodAhead = null
+        periodDue = false
+        _heard.value = null
     }
 
     /**
@@ -260,7 +289,11 @@ object StreamLoudness {
     fun feed(buffer: ByteBuffer, encoding: Int, channels: Int, sampleRate: Int, presentationTimeUs: Long) {
         // A new stream's audio before any configuration named its play: none will (FFmpeg's renderer,
         // in a gapless run), and one later in the stream would be labelled with the next song's.
-        val play = period ?: run { periodDue = false; return }
+        val play = period ?: run {
+            if (periodDue) periodBefore = null
+            periodDue = false
+            return
+        }
         if (channels <= 0 || sampleRate <= 0 || presentationTimeUs == androidx.media3.common.C.TIME_UNSET) return
         if (!wanted && (!ahead || leadInUs >= LEAD_IN_US)) return
         val width = when (encoding) {
