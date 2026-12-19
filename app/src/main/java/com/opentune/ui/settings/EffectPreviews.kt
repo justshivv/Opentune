@@ -360,6 +360,8 @@ internal fun ClarityPreview(
         tween(if (reduced) 0 else 450),
         label = "clarityOn",
     )
+    val curvePath = remember { Path() }
+    val fillPath = remember { Path() }
     Canvas(modifier) {
         val t = time.value
         val left = size.width * 0.07f
@@ -375,7 +377,7 @@ internal fun ClarityPreview(
             return midY - (bass + mud + presence + air + rumble) * lift
         }
         drawCurveStage(left, right, midY, faint)
-        drawFilledCurve(left, right, midY, primary, 0.35f + 0.60f * shown) { curveY(it) }
+        drawFilledCurve(left, right, midY, primary, 0.35f + 0.60f * shown, curvePath, fillPath) { curveY(it) }
         if (shown > 0.01f) {
             val f = (t * 0.16f) % 1f
             val at = Offset(left + (right - left) * f, curveY(f))
@@ -515,9 +517,11 @@ private fun DrawScope.drawCurveStage(left: Float, right: Float, midY: Float, fai
         faint.copy(alpha = 0.45f),
         Offset(left, midY), Offset(right, midY),
         strokeWidth = 1.4f,
-        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 7f)),
+        pathEffect = CURVE_DASH,
     )
 }
+
+private val CURVE_DASH = PathEffect.dashPathEffect(floatArrayOf(6f, 7f))
 
 /** A curve filled against its flat line, gradient fading down. */
 private fun DrawScope.drawFilledCurve(
@@ -526,10 +530,13 @@ private fun DrawScope.drawFilledCurve(
     midY: Float,
     color: Color,
     strength: Float,
+    curve: Path,
+    fill: Path,
     curveY: (Float) -> Float,
 ) {
-    val curve = Path()
-    val fill = Path().apply { moveTo(left, midY) }
+    curve.reset()
+    fill.reset()
+    fill.moveTo(left, midY)
     val steps = 56
     for (i in 0..steps) {
         val f = i / steps.toFloat()
@@ -800,8 +807,16 @@ internal fun OrbitPreview(
         }
         var shownMs = Double.NaN
         var lastFrame = -1L
+        var lastWrite = -1L
         while (true) {
             withFrameNanos { frame ->
+                // The point reads smooth at 60 writes a second;
+                // faster displays would only repaint the same
+                // step twice, so they are skipped, not drawn.
+                if (lastWrite >= 0L && frame - lastWrite < 16_000_000L) {
+                    return@withFrameNanos
+                }
+                lastWrite = frame
                 val heardMs = PlaybackRequests.soundingPosition?.invoke()
                     ?: PlaybackRequests.heardPosition?.invoke()
                 if (heardMs == null) {
@@ -998,6 +1013,8 @@ internal fun BassPreview(
         if (reduced) tween(0) else spring(dampingRatio = 0.9f, stiffness = 110f),
         label = "bassBoost",
     )
+    val curvePath = remember { Path() }
+    val fillPath = remember { Path() }
     Canvas(modifier) {
         val t = time.value
         val left = size.width * 0.07f
@@ -1006,7 +1023,7 @@ internal fun BassPreview(
         val lift = size.height * 0.44f * shown
         fun curveY(f: Float): Float = midY - lift * (1f - smoothStep(0.08f, 0.42f, f))
         drawCurveStage(left, right, midY, faint)
-        drawFilledCurve(left, right, midY, primary, 0.35f + 0.60f * shown.coerceAtMost(1f)) {
+        drawFilledCurve(left, right, midY, primary, 0.35f + 0.60f * shown.coerceAtMost(1f), curvePath, fillPath) {
             curveY(it)
         }
         if (shown > 0.01f) {
