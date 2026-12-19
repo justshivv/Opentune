@@ -3890,6 +3890,8 @@
   "Your daylist · it changes through the day": "قائمة يومك · تتغير على مدار اليوم",
   "Your devices": "أجهزتك",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "كان مفتاح أجهزتك محفوظًا دون تشفير في حسابك على YouTube، لذلك تم تغييره. اسمح لأجهزتك الأخرى بالدخول مجددًا عندما تطرق الباب.",
+  "Your download": "تنزيلك",
+  "Your download, peak {0} dBTP": "تنزيلك، الذروة {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "يذهب بريدك الإلكتروني وكلمة مرورك مباشرةً إلى Discord ولا يتم الاحتفاظ بهما. يُحفظ تسجيل الدخول فقط على هذا الهاتف، مشفّرًا.",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "يصل التصدير عادةً في ملفات منظّمة (غالبًا CSV داخل أرشيفات zip) وقد يكون كبيرًا، لذا تأكد من وجود مساحة تخزين فارغة كافية.",
   "Your first hour of {0}": "ساعتك الأولى مع {0}",

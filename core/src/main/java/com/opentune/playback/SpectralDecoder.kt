@@ -16,7 +16,26 @@ import kotlinx.coroutines.withContext
 object SpectralDecoder {
 
     /** One whole-file loudness measurement at a time, app-wide: downloads, the phone's music and exports alike. */
-    val measuring = kotlinx.coroutines.sync.Mutex()
+    private val measuring = kotlinx.coroutines.sync.Mutex()
+    internal val urgentWaiting = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
+     * Runs [block] in its turn to measure. An [urgent] one (the song playing, or the next) waits
+     * for the measurement under way at most. The others (background, exports) step aside while
+     * an urgent one waits, and don't queue on the lock behind each other but try it every so
+     * often, so a playlist's exports can't line up ahead of the song playing.
+     */
+    suspend fun <T> measuringTurn(urgent: Boolean, block: suspend () -> T): T {
+        if (urgent) {
+            urgentWaiting.incrementAndGet()
+            try { measuring.lock() } finally { urgentWaiting.decrementAndGet() }
+        } else {
+            while (urgentWaiting.get() > 0 || !measuring.tryLock()) kotlinx.coroutines.delay(TURN_POLL_MS)
+        }
+        try { return block() } finally { measuring.unlock() }
+    }
+
+    private const val TURN_POLL_MS = 500L
 
     private class Pcm(val samples: FloatArray, val channels: Int, val sampleRate: Int)
 

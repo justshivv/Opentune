@@ -164,10 +164,13 @@ fun SignalPathDialog(format: AudioFormatInfo?, onDismiss: () -> Unit, song: com.
                     "Measured by" to when (l.origin) {
                         com.opentune.playback.LoudnessOrigin.YOUTUBE -> "YouTube"
                         com.opentune.playback.LoudnessOrigin.STREAM -> l.truePeakDb?.let { com.opentune.i18n.Tr.f("An earlier play, peak {0} dBTP", "%.1f".format(Locale.ROOT, it)) } ?: "An earlier play (part of it)"
+                        // A stream levelled by the downloaded copy of the same recording.
+                        com.opentune.playback.LoudnessOrigin.DOWNLOAD -> l.truePeakDb?.let { com.opentune.i18n.Tr.f("Your download, peak {0} dBTP", "%.1f".format(Locale.ROOT, it)) } ?: "Your download"
                         else -> l.truePeakDb?.let { com.opentune.i18n.Tr.f("This file, peak {0} dBTP", "%.1f".format(Locale.ROOT, it)) } ?: "This file"
                     }
                 },
-                loudness?.route?.takeIf { pb.loudnessNormalization }?.let { r ->
+                // Where it's heard matters only while a gain is on, or held on the phone speaker.
+                loudness?.takeIf { pb.loudnessNormalization && it.state in listOf(com.opentune.data.LoudnessState.APPLIED, com.opentune.data.LoudnessState.SPEAKER_HOLD) }?.route?.let { r ->
                     "Heard on" to when (r) {
                         com.opentune.playback.MediaRoute.Kind.PHONE_SPEAKER -> "Phone speaker"
                         com.opentune.playback.MediaRoute.Kind.CAR -> "Car (car mode)"
@@ -569,7 +572,9 @@ private fun loudnessLine(report: com.opentune.data.LoudnessReport?, enabled: Boo
     if (!enabled) return "Off"
     val gain = report?.gainDb
     return when (report?.state) {
-        null, com.opentune.data.LoudnessState.OFF -> "Off"
+        // On, but nothing applied yet for this song.
+        null -> "Waiting for a measurement"
+        com.opentune.data.LoudnessState.OFF -> "Off"
         com.opentune.data.LoudnessState.BYPASSED -> "Bypassed for bit-perfect output"
         com.opentune.data.LoudnessState.WAITING -> "Waiting for a measurement"
         com.opentune.data.LoudnessState.UNAVAILABLE -> "No measurement for this source"

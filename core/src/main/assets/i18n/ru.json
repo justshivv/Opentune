@@ -3890,6 +3890,8 @@
   "Your daylist · it changes through the day": "Ваш дейлист · меняется в течение дня",
   "Your devices": "Ваши устройства",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "Ключ ваших устройств хранился в вашем аккаунте YouTube в открытом виде, поэтому он изменён. Впустите свои другие устройства снова, когда они постучатся.",
+  "Your download": "Ваша загрузка",
+  "Your download, peak {0} dBTP": "Ваша загрузка, пик {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "Ваши email и пароль передаются напрямую в Discord и не сохраняются. На этом телефоне хранится только вход, в зашифрованном виде.",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "Экспорт обычно приходит в виде структурированных файлов (часто CSV в zip-архивах) и может быть большим, поэтому убедитесь, что свободного места достаточно.",
   "Your first hour of {0}": "Ваш первый час с {0}",

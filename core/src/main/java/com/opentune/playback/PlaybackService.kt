@@ -2258,8 +2258,18 @@ class PlaybackService : MediaLibraryService() {
     private var enhancerMb: Int? = null
     /** Applying loudness again a moment after an output came or went (see [recheckLoudnessRoute]). */
     private var loudnessRouteCheck: Job? = null
-    /** Recordings whose files didn't measure this session: not tried again, and not shown as waiting. */
-    private val loudnessGaveUp = HashSet<Pair<String, PlayingRendition>>()
+    /**
+     * Recordings whose files didn't measure, and when: not tried again for a while, and not shown
+     * as waiting meanwhile. A file that won't decode is known as such and fails at once when
+     * tried again; one that failed in passing (changed while it was read) is measured then.
+     */
+    private val loudnessGaveUp = HashMap<Pair<String, PlayingRendition>, Long>()
+
+    private fun gaveUpOn(key: Pair<String, PlayingRendition>): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        loudnessGaveUp.values.removeAll { now - it >= LOUDNESS_GIVE_UP_MS }
+        return key in loudnessGaveUp
+    }
     /**
      * The song a crossfade's second player carried in, and the gain it gave it: the main player
      * takes the song over from there at the hand-over, and eases to its own figure if one
@@ -2322,16 +2332,20 @@ class PlaybackService : MediaLibraryService() {
     private fun measureLoudness(item: MediaItem, then: () -> Unit): Job? {
         val id = item.mediaId
         val playing = playingRendition(item)
-        if (id to playing in loudnessGaveUp) return null
+        if (gaveUpOn(id to playing)) return null
         fun settle(scope: CoroutineScope, measured: Boolean) {
             if (measured) then()
-            else if (scope.isActive) { loudnessGaveUp += id to playing; then() }
+            else if (scope.isActive) { loudnessGaveUp[id to playing] = SystemClock.elapsedRealtime(); then() }
         }
         return when (playing) {
             is PlayingRendition.Downloaded -> Downloads.downloadedLoudness(id)
                 ?.takeIf { it.path == playing.path && it.measuredDb == null }
                 ?.let { scope.launch { settle(this, Downloads.measureLoudness(id)) } }
-            is PlayingRendition.Local -> if (com.opentune.data.local.LocalLoudness.figureFor(playing.uri.toUri()) != null) null
+            // A stream of a downloaded file goes by that file's figure: it's measured now if it has none.
+            is PlayingRendition.External -> Downloads.downloadedLoudness(id)
+                ?.takeIf { it.measuredDb == null && !it.fromYouTube && sameRecording(playing, it) }
+                ?.let { scope.launch { settle(this, Downloads.measureLoudness(id)) } }
+            is PlayingRendition.Local -> if (com.opentune.data.local.LocalLoudness.checked(playing.uri.toUri())) null
                 else scope.launch {
                     settle(this, com.opentune.data.local.LocalLoudness.prepare(applicationContext, playing.uri.toUri()))
                 }
@@ -2379,7 +2393,7 @@ class PlaybackService : MediaLibraryService() {
         // A file with no whole measurement is measured now, playing at the figure it has meanwhile.
         // This runs on every stream swap and track event, so a measurement already under way for
         // this same recording is left to finish; one for another recording is stopped.
-        val wanted = if (normalizing && item != null && id != null && playing != null && (pick == null || pick.truePeakDb == null) && id to playing !in loudnessGaveUp) id to playing else null
+        val wanted = if (normalizing && item != null && id != null && playing != null && (pick == null || pick.truePeakDb == null || (playing is PlayingRendition.Local && !com.opentune.data.local.LocalLoudness.checked(playing.uri.toUri()))) && !gaveUpOn(id to playing)) id to playing else null
         if (wanted != loudnessMeasuring || loudnessMeasure?.isActive != true) {
             loudnessMeasure?.cancel()
             loudnessMeasure = if (wanted != null && item != null) measureLoudness(item, whenStill()) else null
@@ -2438,10 +2452,18 @@ class PlaybackService : MediaLibraryService() {
                     gainMb / 100f, pick.origin, pick.truePeakDb, route,
                 ))
             } else {
-                loudnessRamp?.cancel()
-                enhancer.setTargetGain(0)
-                enhancer.enabled = false
-                enhancerMb = null
+                // A figure gone mid-song (its download replaced, levelling turned off) eases out:
+                // the effect stays on at 0 dB for the rest of the song, rather than jump.
+                // Never into bit-perfect output, which the effect must stay off.
+                val easeOut = !BitPerfectUsb.active && enhancer.enabled && id == loudnessSongId && (enhancerMb ?: 0) != 0 &&
+                    player.currentPosition > LOUDNESS_EASE_AFTER_MS
+                if (easeOut) setLoudnessGain(enhancer, 0, ease = true)
+                else {
+                    loudnessRamp?.cancel()
+                    enhancer.setTargetGain(0)
+                    enhancer.enabled = false
+                    enhancerMb = null
+                }
                 // This song is at 0 dB now: a figure for it later eases in from there.
                 loudnessSongId = id
                 NerdStats.onLoudnessGain(null)
@@ -2496,7 +2518,12 @@ class PlaybackService : MediaLibraryService() {
 
     /** Measures the next song's file ahead of it, when it has none, so it starts at its own level. */
     private fun prepareNextLoudness(player: Player) {
-        if (!AppSettings.playback.value.loudnessNormalization || BitPerfectUsb.active) return
+        if (!AppSettings.playback.value.loudnessNormalization || BitPerfectUsb.active) {
+            // Levelling off: no file is measured for it.
+            loudnessAhead?.cancel()
+            loudnessAheadId = null
+            return
+        }
         val next = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }?.let(player::getMediaItemAt) ?: return
         if (loudnessAhead?.isActive == true) {
             if (loudnessAheadId == next.mediaId) return
@@ -4601,6 +4628,8 @@ class PlaybackService : MediaLibraryService() {
         val LOUDNESS_ROUTE_CHECKS_MS = listOf(500L, 1_500L)
         /** How long after a crossfade the song it carried in may still take over its level. */
         const val LOUDNESS_HAND_OVER_MS = 3_000L
+        /** How long a file that didn't measure is left before it's tried again. */
+        const val LOUDNESS_GIVE_UP_MS = 60_000L
         /** Easing a change of level in: a decibel a step, a step every 60 ms. */
         const val LOUDNESS_EASE_STEP_MB = 100
         const val LOUDNESS_EASE_STEP_MS = 60L

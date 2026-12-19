@@ -3824,6 +3824,8 @@
   "Your daylist · it changes through the day": "daylist ของคุณ · เปลี่ยนไปตลอดทั้งวัน",
   "Your devices": "อุปกรณ์ของคุณ",
   "Your devices' key was in your YouTube account in the clear, so it was changed. Let your other devices in again when they knock.": "คีย์ของอุปกรณ์ของคุณอยู่ในบัญชี YouTube โดยไม่ได้เข้ารหัส จึงมีการเปลี่ยนคีย์ใหม่ ให้อุปกรณ์อื่นของคุณเข้ามาอีกครั้งเมื่อมีการเคาะ",
+  "Your download": "ไฟล์ที่คุณดาวน์โหลด",
+  "Your download, peak {0} dBTP": "ไฟล์ที่คุณดาวน์โหลด พีค {0} dBTP",
   "Your email and password go straight to Discord and aren't kept. Only the sign-in is kept on this phone, encrypted.": "อีเมลและรหัสผ่านของคุณจะส่งตรงไปยัง Discord และไม่ถูกเก็บไว้ มีเพียงการลงชื่อเข้าใช้ที่ถูกเก็บไว้ในโทรศัพท์เครื่องนี้แบบเข้ารหัส",
   "Your export typically arrives in structured files (often CSVs inside zip archives) and can be large, so make sure you have enough free storage space.": "ข้อมูลส่งออกมักมาเป็นไฟล์ที่มีโครงสร้าง (มักเป็น CSV ในไฟล์ zip) และอาจมีขนาดใหญ่ จึงควรตรวจสอบว่ามีพื้นที่ว่างเพียงพอ",
   "Your first hour of {0}": "ชั่วโมงแรกของคุณใน {0}",

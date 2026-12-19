@@ -28,7 +28,6 @@ import com.opentune.data.settings.AppSettings
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -287,8 +286,6 @@ object Downloads {
     fun artFor(videoId: String): File? =
         _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE }?.artPath?.let(::File)?.takeIf { it.exists() }
 
-    fun loudnessFor(videoId: String): Double? = _entries.value[videoId]?.loudnessDb
-
     /** What [videoId]'s finished download knows of its own loudness, for playback to match it to what plays. */
     internal fun downloadedLoudness(videoId: String): com.opentune.playback.DownloadedLoudness? =
         _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE }?.let {
@@ -310,8 +307,11 @@ object Downloads {
     internal fun replayGainDb(entry: DownloadEntry): Double? =
         entry.currentMeasurement()?.let { com.opentune.playback.LoudnessCheck.REFERENCE_LUFS - it.lufs } ?: entry.loudnessDb?.unaryMinus()
 
-    /** Files that wouldn't decode for measuring this session, by path and size: not tried again until they change. */
-    private val unmeasurable = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /**
+     * Files that wouldn't decode for measuring, by path and size, and when: not tried again for
+     * a while (a decoder short of resources fails in passing too), or until the file changes.
+     */
+    private val unmeasurable = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /**
      * Measures [videoId]'s finished file if it has no current measurement, one file at a time,
@@ -320,19 +320,19 @@ object Downloads {
      * figure once it's done: one kept now, or one already there, perhaps measured by another
      * caller (the song after, the background) while this one waited for the lock.
      */
-    suspend fun measureLoudness(videoId: String): Boolean = com.opentune.playback.SpectralDecoder.measuring.withLock {
-        val found = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE } ?: return false
-        if (found.currentMeasurement() != null) return true
+    suspend fun measureLoudness(videoId: String, urgent: Boolean = true): Boolean = com.opentune.playback.SpectralDecoder.measuringTurn(urgent) turn@{
+        val found = _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE } ?: return@turn false
+        if (found.currentMeasurement() != null) return@turn true
         val entry = found
-        val path = entry.path ?: return false
-        val file = File(path).takeIf { it.isFile && it.length() == entry.bytes } ?: return false
+        val path = entry.path ?: return@turn false
+        val file = File(path).takeIf { it.isFile && it.length() == entry.bytes } ?: return@turn false
         val attempt = "$path:${entry.bytes}"
-        if (attempt in unmeasurable) return false
+        if (unmeasurable[attempt]?.let { android.os.SystemClock.elapsedRealtime() - it < UNMEASURABLE_RETRY_MS } == true) return@turn false
         val result = com.opentune.playback.SpectralDecoder.measure(file)
         if (result == null) {
             // Cancelled isn't unmeasurable: a skipped song's file is measured another time.
-            if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive != false) unmeasurable += attempt
-            return false
+            if (kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.isActive != false) unmeasurable[attempt] = android.os.SystemClock.elapsedRealtime()
+            return@turn false
         }
         var kept = false
         _entries.update { entries ->
@@ -357,8 +357,8 @@ object Downloads {
 
     /**
      * Measures [videoId]'s file in the background, when [backgroundMeasuring] allows. Waiting
-     * files queue here, not on the measuring lock, so the song playing waits for one file at
-     * most, never for a whole playlist's worth. The song playing and the one after it don't
+     * files queue here and step aside for the song playing (see SpectralDecoder.measuringTurn),
+     * so it waits for one file at most, never for a whole playlist's worth. The song playing and the one after it don't
      * wait for this: playback measures them itself.
      */
     fun measureSoon(videoId: String) {
@@ -371,7 +371,7 @@ object Downloads {
                     val next = synchronized(waiting) {
                         waiting.firstOrNull()?.also(waiting::remove) ?: run { draining = null; null }
                     } ?: break
-                    measureLoudness(next)
+                    measureLoudness(next, urgent = false)
                     kotlinx.coroutines.delay(BACKGROUND_GAP_MS)
                 }
             }
@@ -409,7 +409,7 @@ object Downloads {
             .sortedByDescending { it.addedAt }.map { it.song.videoId }
         for (id in ids) {
             while (!backgroundMeasuring()) kotlinx.coroutines.delay(BACKGROUND_WAIT_MS)
-            measureLoudness(id)
+            measureLoudness(id, urgent = false)
             kotlinx.coroutines.delay(BACKGROUND_GAP_MS)
         }
     }
@@ -806,6 +806,8 @@ object Downloads {
             if (entry.exportUri != null) continue
             val file = entry.path?.let(::File)?.takeIf { it.exists() } ?: continue
             if (!DownloadExport.compatible(file)) { skipped++; continue }
+            // Tagged with the figure the file has now; one not measured yet isn't decoded here
+            // (a whole library's worth would hold the export up for a long time).
             val uri = DownloadExport.publish(context, entry.song, file, entry.artPath?.let(::File), LyricsRepository.offlineText(entry.song.videoId), replayGainDb(entry)) ?: continue
             put(entry.song.videoId) { (it ?: entry).copy(exportUri = uri.toString()) }
             copied++
@@ -929,6 +931,8 @@ object Downloads {
     private fun workName(videoId: String) = "download:$videoId"
     private const val TAG = "downloads"
     private const val BACKGROUND_WAIT_MS = 60_000L
+    /** How long a file that wouldn't decode is left before it's tried again. */
+    private const val UNMEASURABLE_RETRY_MS = 10 * 60_000L
     private const val BACKGROUND_GAP_MS = 2_000L
 }
 
@@ -1081,7 +1085,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // under way. Any other is measured in the background (see Downloads.measureSoon).
             val youtube = addon == null && !fromSaavn
             val measuredNow = if (exporting && DownloadExport.compatible(target))
-                com.opentune.playback.SpectralDecoder.measuring.withLock { com.opentune.playback.SpectralDecoder.measure(target) }
+                com.opentune.playback.SpectralDecoder.measuringTurn(urgent = false) { com.opentune.playback.SpectralDecoder.measure(target) }
             else null
             // Stopped while measuring: not done, so the job runs again rather than leaving a half-finished entry.
             kotlinx.coroutines.yield()

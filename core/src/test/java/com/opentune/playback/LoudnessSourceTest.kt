@@ -40,13 +40,13 @@ class LoudnessSourceTest {
 
     @Test fun externalStreamUsesTheMeasurementOfTheSameRendition() {
         val playing = PlayingRendition.External("key-1", "Lossless", "flac")
-        assertEquals(LoudnessPick(-2.5, LoudnessOrigin.FILE), pickLoudness(playing, 7.0, flacFile))
+        assertEquals(LoudnessPick(-2.5, LoudnessOrigin.DOWNLOAD), pickLoudness(playing, 7.0, flacFile))
         assertNull(pickLoudness(playing.copy(key = "key-2"), 7.0, flacFile))
     }
 
     @Test fun externalStreamMatchesAnOlderDownloadByProviderAndCodec() {
         val older = flacFile.copy(renditionKey = null)
-        assertEquals(LoudnessPick(-2.5, LoudnessOrigin.FILE), pickLoudness(PlayingRendition.External("k", "Lossless", "FLAC"), 7.0, older))
+        assertEquals(LoudnessPick(-2.5, LoudnessOrigin.DOWNLOAD), pickLoudness(PlayingRendition.External("k", "Lossless", "FLAC"), 7.0, older))
         assertNull(pickLoudness(PlayingRendition.External("k", "Other add-on", "flac"), 7.0, older))
         assertNull(pickLoudness(PlayingRendition.External("k", "Lossless", "alac"), 7.0, older))
         assertNull(pickLoudness(PlayingRendition.External("k", null, null), 7.0, older))
@@ -72,7 +72,7 @@ class LoudnessSourceTest {
 
     @Test fun aStreamOfTheMeasuredFileTakesItsPeakToo() {
         val measured = flacFile.copy(measuredDb = -3.0, truePeakDb = -4.5)
-        assertEquals(LoudnessPick(-3.0, LoudnessOrigin.FILE, -4.5),
+        assertEquals(LoudnessPick(-3.0, LoudnessOrigin.DOWNLOAD, -4.5),
             pickLoudness(PlayingRendition.External("key-1", "Lossless", "flac"), 7.0, measured))
     }
 
