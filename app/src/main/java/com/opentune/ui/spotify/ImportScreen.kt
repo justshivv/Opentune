@@ -61,6 +61,7 @@ import com.opentune.data.spotify.YouTubePlaylists
 import com.opentune.ui.browse.SongActions
 import com.opentune.ui.components.Artwork
 import com.opentune.ui.components.PageHeader
+import com.opentune.ui.theme.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -393,8 +394,9 @@ private fun ProgressCard(p: PlaylistImport.Progress, actions: SongActions, onOpe
                     Text(com.opentune.i18n.Tr.f("Finding songs on YouTube Music: {0} of {1}", p.done, p.total))
                     LinearProgressIndicator(progress = { p.done.toFloat() / p.total }, modifier = Modifier.fillMaxWidth())
                 }
-                p.matched == p.total -> Text(com.opentune.i18n.Tr.f("Saved all {0} songs as a playlist in Library.", p.total))
-                else -> Text(com.opentune.i18n.Tr.f("Found {0} of {1} songs. Saved as a playlist in Library.", p.matched, p.total))
+                p.duplicates > 0 -> Text("${tr("Imported")}: ${p.saved}/${p.total} · ${tr("Duplicates")}: ${p.duplicates}")
+                p.saved == p.total -> Text(com.opentune.i18n.Tr.f("Saved all {0} songs as a playlist in Library.", p.total))
+                else -> Text(com.opentune.i18n.Tr.f("Found {0} of {1} songs. Saved as a playlist in Library.", p.saved, p.total))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!p.finished) TextButton(onClick = PlaylistImport::cancel) { Text(com.opentune.ui.theme.tr("Cancel")) }

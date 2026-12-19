@@ -43,12 +43,16 @@ object PlaylistImport {
         val name: String,
         val total: Int,
         val done: Int = 0,
-        val matched: Int = 0,
+        val saved: Int = 0,
+        val duplicates: Int = 0,
         val missed: List<String> = emptyList(),
         val playlistId: String? = null,
         val finished: Boolean = false,
         val error: String? = null,
-    )
+    ) {
+        internal fun afterSave(found: Int, added: Int) =
+            copy(saved = saved + added, duplicates = duplicates + (found - added))
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
@@ -91,7 +95,6 @@ object PlaylistImport {
                             _progress.update { p ->
                                 p?.copy(
                                     done = p.done + 1,
-                                    matched = p.matched + if (song != null) 1 else 0,
                                     missed = if (song == null) p.missed + "${t.artists.firstOrNull().orEmpty()} – ${t.title}" else p.missed,
                                 )
                             }
@@ -104,7 +107,8 @@ object PlaylistImport {
                         return@forEachIndexed
                     }
                     val id = LibraryStore.createPlaylist(name)
-                    LibraryStore.addAllToPlaylist(id, found)
+                    val added = LibraryStore.addAllToPlaylist(id, found)
+                    _progress.update { it?.afterSave(found.size, added) }
                     lastId = id
                 }
                 val error = when {
@@ -129,8 +133,9 @@ object PlaylistImport {
     fun saveSongs(name: String, songs: List<Song>) {
         if (running) return
         val id = LibraryStore.createPlaylist(name)
-        LibraryStore.addAllToPlaylist(id, songs)
-        _progress.value = Progress(name, total = songs.size, done = songs.size, matched = songs.size, playlistId = id, finished = true)
+        val added = LibraryStore.addAllToPlaylist(id, songs)
+        _progress.value = Progress(name, total = songs.size, done = songs.size, playlistId = id, finished = true)
+            .afterSave(songs.size, added)
     }
 
     fun cancel() = job?.cancel()
