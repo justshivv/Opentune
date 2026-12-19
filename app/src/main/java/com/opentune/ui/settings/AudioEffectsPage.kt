@@ -41,7 +41,6 @@ import com.opentune.ui.theme.AppShapes
 import com.opentune.ui.theme.Icon
 import com.opentune.ui.theme.Text
 import com.opentune.ui.theme.tr
-import kotlin.math.abs
 
 /**
  * Audio Lab's Audio effects page: every effect as a card whose picture
@@ -71,12 +70,9 @@ internal fun AudioEffectsContent() {
         // The 3D room: the hero card, its picture the control.
         var roomVisible by remember { mutableStateOf(true) }
         val roomTime = rememberEffectClock(pb.room.enabled && roomVisible && !reduced)
-        // Dragging publishes at most every small step; the DSP glides the
-        // rest, and the final spot always lands on release.
-        var lastSent by remember { mutableStateOf(0f to 0f) }
-        fun moveRoom(source: Boolean, x: Float, y: Float, force: Boolean = false) {
-            if (!force && abs(x - lastSent.first) + abs(y - lastSent.second) < 0.012f) return
-            lastSent = x to y
+        // Every finger step publishes; the picture itself is drawn
+        // from local state, so tracking never waits on settings.
+        fun moveRoom(source: Boolean, x: Float, y: Float) {
             AppSettings.updatePlayback { settings ->
                 val room = settings.room
                 settings.copy(
@@ -87,19 +83,20 @@ internal fun AudioEffectsContent() {
         }
         EffectCard(
             title = "3D room",
-            summary = "The music stands in a room, heard from where you sit. Drag either point — made for headphones",
+            summary = "The music stands in a room, heard from where you sit. Drag either point, drag the room to turn it — made for headphones",
             icon = ImageVector.vectorResource(AppIcons.SurroundSound),
             beta = true,
             checked = pb.room.enabled,
             onChecked = { v -> AppSettings.updatePlayback { it.copy(room = it.room.copy(enabled = v)) } },
-            previewHeight = 190.dp,
+            previewHeight = 230.dp,
             onVisible = { roomVisible = it },
             preview = {
                 RoomPreview(
                     room = pb.room,
                     time = roomTime,
                     onMove = { source, x, y -> moveRoom(source, x, y) },
-                    modifier = Modifier.fillMaxWidth().height(190.dp),
+                    modifier = Modifier.fillMaxWidth().height(230.dp),
+                    reducedMotion = reduced,
                 )
             },
             below = {
