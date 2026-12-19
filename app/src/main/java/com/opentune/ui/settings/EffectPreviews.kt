@@ -2,6 +2,7 @@ package com.opentune.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -63,9 +65,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opentune.data.settings.EightD
 import com.opentune.data.settings.ReverbLevel
-import com.opentune.data.settings.Space3DSpeed
 import com.opentune.data.settings.RoomSettings
-import com.opentune.data.settings.SoundSettings
+import com.opentune.data.settings.Space3DSpeed
 import com.opentune.ui.theme.AppIcons
 import com.opentune.ui.theme.Icon
 import com.opentune.ui.theme.Text
@@ -138,63 +139,126 @@ private fun DrawScope.ring(at: Offset, radius: Float, color: Color, width: Float
     drawCircle(color, radius, at, style = Stroke(width))
 
 /**
- * Remix as it is set: the waveform travelling at the chosen speed, its
- * reverb tail behind it, the bass standing taller, and — for 8D and 3D —
- * the sound circling the listener at its real period.
+ * A point of sound with its halo: the one mark every picture uses
+ * for the thing that moves, so the eye learns it once. Sizes are
+ * the caller's, in pixels already scaled to the stage.
+ */
+private fun DrawScope.glowDot(at: Offset, radius: Float, color: Color, strength: Float = 1f) {
+    dot(at, radius * 2.4f, color.copy(alpha = 0.16f * strength))
+    dot(at, radius * 1.55f, color.copy(alpha = 0.28f * strength))
+    dot(at, radius, color.copy(alpha = (0.95f * strength).coerceAtMost(1f)))
+    dot(
+        Offset(at.x - radius * 0.32f, at.y - radius * 0.32f),
+        radius * 0.34f,
+        Color.White.copy(alpha = 0.75f * strength),
+    )
+}
+
+/**
+ * Speed and pitch as the two things they are: a record turning at
+ * the chosen speed on the left, and the wave it sings on the
+ * right, its cycles packed tighter the higher the pitch. The
+ * record's label marker and light sweep go round once per turn,
+ * faster as the speed rises; the wave travels at the same rate,
+ * so a turntable link reads as one motion. At 1x both rest in
+ * their plain shape — nothing here promises a change that is
+ * not set. Value changes ease instead of jumping.
  */
 @Composable
-internal fun RemixPreview(sound: SoundSettings, time: State<Float>, modifier: Modifier = Modifier) {
+internal fun SpeedPitchPreview(
+    speed: Float,
+    pitch: Float,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+    reduced: Boolean = false,
+) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
     val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val shownSpeed by animateFloatAsState(
+        speed,
+        if (reduced) tween(0) else spring(dampingRatio = 0.9f, stiffness = 90f),
+        label = "previewSpeed",
+    )
+    val shownPitch by animateFloatAsState(
+        pitch,
+        if (reduced) tween(0) else spring(dampingRatio = 0.9f, stiffness = 90f),
+        label = "previewPitch",
+    )
     Canvas(modifier) {
         val t = time.value
-        val midY = size.height * 0.54f
-        val bars = 30
-        val step = size.width / bars
-        val period = when {
-            sound.space.periodSeconds > 0f -> sound.space.periodSeconds
-            sound.eightD.periodSeconds > 0f -> sound.eightD.periodSeconds
-            else -> 0f
+        val discR = size.height * 0.37f
+        val centre = Offset(discR + 20.dp.toPx(), size.height / 2f)
+        val turning = shownSpeed != 1f || shownPitch != 1f
+        // The record: dark body, fine grooves, a label, and the
+        // light that sweeps it as it turns.
+        dot(centre, discR, faint.copy(alpha = 0.16f))
+        ring(centre, discR, faint.copy(alpha = 0.35f), 1.2f)
+        for (g in 1..5) {
+            ring(centre, discR * (0.44f + g * 0.105f), faint.copy(alpha = 0.16f), 1f)
         }
-        // The waveform, its phase travelling at the remix's own speed.
-        for (i in 0 until bars) {
-            val x = step * (i + 0.5f)
-            val envelope = 0.35f + 0.65f * abs(sin(i * 0.55f + 1.2f))
-            val bass = if (i < 7) sound.bassBoost / 1000f * 0.55f else 0f
-            val wave = abs(sin(t * 2.4f * sound.speed - i * 0.42f))
-            val h = size.height * 0.34f * envelope * (0.35f + 0.65f * wave) * (1f + bass)
-            if (sound.reverb != ReverbLevel.OFF) {
-                // The room answering behind the note, fainter and later.
-                drawLine(
-                    tertiary.copy(alpha = 0.35f),
-                    Offset(x + step * 0.9f, midY - h * 0.55f),
-                    Offset(x + step * 0.9f, midY + h * 0.55f),
-                    strokeWidth = step * 0.42f, cap = StrokeCap.Round,
-                )
-            }
+        rotate(t * 150f * shownSpeed, centre) {
+            drawArc(
+                Brush.sweepGradient(
+                    listOf(Color.Transparent, primary.copy(alpha = 0.20f), Color.Transparent),
+                    centre,
+                ),
+                startAngle = 0f,
+                sweepAngle = 75f,
+                useCenter = true,
+                topLeft = Offset(centre.x - discR, centre.y - discR),
+                size = Size(discR * 2f, discR * 2f),
+            )
+            dot(centre, discR * 0.30f, primary.copy(alpha = if (turning) 0.92f else 0.55f))
+            dot(
+                Offset(centre.x, centre.y - discR * 0.17f),
+                discR * 0.065f,
+                Color.White.copy(alpha = 0.9f),
+            )
+        }
+        dot(centre, discR * 0.055f, faint)
+        // The wave: cycles follow the pitch, travel follows the
+        // speed, the ends settle to silence like a held note.
+        val left = centre.x + discR + 24.dp.toPx()
+        val right = size.width - 18.dp.toPx()
+        if (right > left + 24.dp.toPx()) {
+            val midY = size.height / 2f
+            val amp = size.height * 0.27f
+            val cycles = 2.6f * shownPitch
+            val phase = t * 2.6f * shownSpeed
             drawLine(
-                primary.copy(alpha = if (sound.isDefault) 0.45f else 0.9f),
-                Offset(x, midY - h), Offset(x, midY + h),
-                strokeWidth = step * 0.46f, cap = StrokeCap.Round,
+                faint.copy(alpha = 0.30f),
+                Offset(left, midY),
+                Offset(right, midY),
+                strokeWidth = 1.2f,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 7f)),
             )
-        }
-        if (period > 0f) {
-            // The sound going round the listener, once per real period.
-            val centre = Offset(size.width / 2f, midY)
-            val rx = size.width * 0.40f
-            val ry = size.height * 0.36f
-            drawOval(
-                faint.copy(alpha = 0.35f),
-                topLeft = Offset(centre.x - rx, centre.y - ry),
-                size = Size(rx * 2f, ry * 2f),
-                style = Stroke(1.2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 7f))),
+            val wave = Path()
+            val fill = Path().apply { moveTo(left, midY) }
+            val steps = 72
+            for (i in 0..steps) {
+                val f = i / steps.toFloat()
+                val x = left + (right - left) * f
+                val envelope = sin(f * PI.toFloat())
+                val y = midY + sin(f * cycles * 2f * PI.toFloat() - phase) * amp * envelope
+                if (i == 0) wave.moveTo(x, y) else wave.lineTo(x, y)
+                fill.lineTo(x, y)
+            }
+            fill.lineTo(right, midY)
+            fill.close()
+            drawPath(
+                fill,
+                Brush.verticalGradient(
+                    listOf(tertiary.copy(alpha = 0.20f), Color.Transparent),
+                    midY - amp,
+                    midY + amp,
+                ),
             )
-            val angle = (t / period) * 2f * PI.toFloat()
-            val at = Offset(centre.x + sin(angle) * rx, centre.y - cos(angle) * ry)
-            dot(centre, 4.5f, faint.copy(alpha = 0.8f))
-            dot(at, 11f, tertiary.copy(alpha = 0.25f))
-            dot(at, 6f, tertiary)
+            drawPath(
+                wave,
+                tertiary.copy(alpha = if (turning) 0.95f else 0.60f),
+                style = Stroke(2.4f, cap = StrokeCap.Round),
+            )
         }
     }
 }

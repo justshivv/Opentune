@@ -215,13 +215,12 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             expanded = true,
             onVisible = { speedVisible = it },
             preview = {
-                RemixPreview(
-                    sound.copy(
-                        reverb = ReverbLevel.OFF, bassBoost = 0,
-                        eightD = EightD.OFF, space = Space3DSpeed.OFF,
-                    ),
+                SpeedPitchPreview(
+                    sound.speed,
+                    sound.pitch,
                     speedTime,
                     Modifier.fillMaxWidth().height(132.dp),
+                    reduced = reduced,
                 )
             },
             options = {
