@@ -461,9 +461,12 @@ enum class RoomPreset(
 /**
  * The 3D room: the music plays from [sourceX]/[sourceY] and is heard at
  * [listenerX]/[listenerY], in room coordinates from -1 (left, or the back
- * wall) to 1 (right, or the front). Dragging either point in Audio Lab
- * moves the sound with it; the gap between them is what the ears are
- * given — direction, distance and the room's own echoes.
+ * wall) to 1 (right, or the front wall). The listener's back is to the
+ * viewer in the room picture: they face the front wall, away from us,
+ * so their left is the picture's left and the front is the deep end of
+ * the room. Dragging either point in Audio Lab moves the sound with
+ * it; the gap between them is what the ears are given — direction,
+ * distance and the room's own echoes.
  */
 /** What the room's walls are made of: how much treble each echo keeps. */
 @Serializable
@@ -478,9 +481,9 @@ data class RoomSettings(
     val enabled: Boolean = false,
     val preset: RoomPreset = RoomPreset.LIVING_ROOM,
     val sourceX: Float = 0f,
-    val sourceY: Float = 0.55f,
+    val sourceY: Float = 0.45f,
     val listenerX: Float = 0f,
-    val listenerY: Float = -0.45f,
+    val listenerY: Float = -0.2f,
     /** Wall material over the preset's own damping; Wood leaves it as designed. */
     val walls: RoomWalls = RoomWalls.WOOD,
     /** Room size over the preset's: 0.6 a closer room, 1.6 a larger one. */
@@ -497,14 +500,19 @@ data class RoomSettings(
 
     /**
      * Where the source sits from the listener: -1 at their left ear,
-     * 1 at their right. The listener faces the front wall (toward the
-     * viewer in the room picture), so their left hand points at
-     * growing x — a source placed at larger x than the listener
-     * stands by their left ear and must be heard on the left.
+     * 1 at their right. The listener faces the front wall with their
+     * back to the viewer, so their left hand points at smaller x —
+     * the same side the picture and the Left to right slider call
+     * left. A source placed at smaller x than the listener stands by
+     * their left ear and must be heard on the left.
      */
-    val azimuth: Float get() = (listenerX - sourceX).coerceIn(-1.6f, 1.6f) / 1.6f
+    val azimuth: Float get() = (sourceX - listenerX).coerceIn(-1.6f, 1.6f) / 1.6f
 
-    /** How far in front of the listener the source is: 1 front wall, -1 behind. */
+    /**
+     * How far in front of the listener the source is: 1 at the front
+     * wall (deeper in the picture, beyond the listener), -1 behind
+     * them (toward the viewer).
+     */
     val front: Float get() = ((sourceY - listenerY) / 1.6f).coerceIn(-1f, 1f)
 
     /** Source-to-listener distance in room units, 0..~2.8. */

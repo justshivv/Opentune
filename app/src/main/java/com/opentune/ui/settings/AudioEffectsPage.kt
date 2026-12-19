@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,8 +25,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.RemixPreset
@@ -339,6 +342,13 @@ internal fun RoomContent() {
                 )
                 val x = if (placingMusic) room.sourceX else room.listenerX
                 val y = if (placingMusic) room.sourceY else room.listenerY
+                // The placing sliders are a map of the room above,
+                // not magnitudes: the listener's back is to us, so
+                // slider-left is the picture's left and the
+                // listener's left at once, and front is the deep
+                // end. Their direction is physical — it must not
+                // mirror with the layout direction, or the thumb
+                // would walk the point the wrong way in RTL.
                 RoomSlider(
                     "Left to right",
                     when {
@@ -346,7 +356,7 @@ internal fun RoomContent() {
                         x > 0.05f -> "${(x * 2).oneDecimal()} m right"
                         else -> "Middle"
                     },
-                    x, -1f..1f,
+                    x, -1f..1f, physical = true,
                 ) { v -> move(placingMusic, v, y) }
                 RoomSlider(
                     "Back to front",
@@ -355,7 +365,7 @@ internal fun RoomContent() {
                         y > 0.05f -> "${(y * 2).oneDecimal()} m to the front"
                         else -> "Middle"
                     },
-                    y, -1f..1f,
+                    y, -1f..1f, physical = true,
                 ) { v -> move(placingMusic, x, v) }
                 Text(
                     tr("The music stands ${room.distance.oneDecimal()} m from you"),
@@ -412,8 +422,8 @@ internal fun RoomContent() {
                 Modifier.fillMaxWidth().clickable {
                     update {
                         it.copy(
-                            sourceX = 0f, sourceY = 0.55f,
-                            listenerX = 0f, listenerY = -0.45f,
+                            sourceX = 0f, sourceY = 0.45f,
+                            listenerX = 0f, listenerY = -0.2f,
                             walls = RoomWalls.WOOD, sizeScale = 1f, amount = 1f,
                         )
                     }
@@ -450,13 +460,19 @@ internal fun RoomContent() {
     }
 }
 
-/** One labelled slider with its value read out beside the label. */
+/**
+ * One labelled slider with its value read out beside the label.
+ * A [physical] slider maps a place in the room picture, so its
+ * thumb keeps the picture's own left and right in every layout
+ * direction; a plain one is a magnitude and follows the layout.
+ */
 @Composable
 private fun RoomSlider(
     label: String,
     value: String,
     at: Float,
     range: ClosedFloatingPointRange<Float>,
+    physical: Boolean = false,
     onChange: (Float) -> Unit,
 ) {
     Row(
@@ -475,7 +491,13 @@ private fun RoomSlider(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    Slider(value = at, onValueChange = onChange, valueRange = range)
+    if (physical) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Slider(value = at, onValueChange = onChange, valueRange = range)
+        }
+    } else {
+        Slider(value = at, onValueChange = onChange, valueRange = range)
+    }
 }
 
 private fun Float.oneDecimal(): String =

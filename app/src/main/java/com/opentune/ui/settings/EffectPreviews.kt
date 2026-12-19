@@ -339,7 +339,7 @@ private class RoomCamera(
     // stand bigger in the frame, because the focal does not refit.
     private val focal: Float = run {
         val radius = sqrt(HALF_X * HALF_X + HALF_Y * HALF_Y + HALF_Z * HALF_Z)
-        min(width, height) / 2f * 1.05f *
+        min(width, height) / 2f * 1.08f *
                 sqrt(CAMERA_DISTANCE * CAMERA_DISTANCE - radius * radius) / radius
     }
 
@@ -392,10 +392,12 @@ private class RoomCamera(
     }
 
     companion object {
-        // The room's half sizes; a little wider than deep, ceiling lower.
-        const val HALF_X = 1.05f
-        const val HALF_Y = 0.62f
-        const val HALF_Z = 0.92f
+        // The room's half sizes at the home framing: deeper than
+        // wide, ceiling lower, longest half side one — the start
+        // picture Mahdi asked to match بالملي.
+        const val HALF_X = 0.77f
+        const val HALF_Y = 0.49f
+        const val HALF_Z = 1f
         const val CAMERA_DISTANCE = 3.4f
     }
 }
@@ -533,13 +535,17 @@ internal fun RoomPreview(
                             }
                         } else {
                             val delta = change.positionChange()
-                            // The room turns with the finger: drag left
-                            // and its left side comes toward you.
-                            var turned = yaw - delta.x * 0.35f
+                            // The room turns with the finger, as if
+                            // grabbed: drag left and the room follows
+                            // left, drag down and it tips down with
+                            // you. The camera stands behind the
+                            // listener, so yaw and pitch run against
+                            // the finger's own axes to do it.
+                            var turned = yaw + delta.x * 0.35f
                             if (turned > 180f) turned -= 360f
                             if (turned < -180f) turned += 360f
                             yaw = turned
-                            pitch = (pitch + delta.y * 0.3f).coerceIn(8f, 72f)
+                            pitch = (pitch - delta.y * 0.3f).coerceIn(8f, 72f)
                         }
                         change.consume()
                     }
@@ -661,11 +667,11 @@ internal fun StagePill(
 
 private const val HOME_YAW = -28f
 private const val HOME_PITCH = 24f
-private val HOME_SOURCE = Offset(0f, 0.55f)
-private val HOME_LISTENER = Offset(0f, -0.45f)
+private val HOME_SOURCE = Offset(0f, 0.45f)
+private val HOME_LISTENER = Offset(0f, -0.2f)
 
 private const val SOURCE_HEIGHT = 0.42f
-private const val LISTENER_HEIGHT = 0.20f
+private const val LISTENER_HEIGHT = 0.39f
 
 private val RoomEdges = arrayOf(
     intArrayOf(0, 1), intArrayOf(1, 3), intArrayOf(3, 2), intArrayOf(2, 0),
