@@ -2149,8 +2149,11 @@ class PlaybackService : MediaLibraryService() {
         if (com.opentune.data.audiobooks.Audiobooks.isChapter(id)) {
             val meta = player.currentMediaItem?.mediaMetadata
             com.opentune.data.audiobooks.Audiobooks.save(id, player.currentPosition, meta?.albumTitle?.toString().orEmpty(), meta?.artist?.toString().orEmpty())
-        } else if (Podcasts.isEpisode(id)) Podcasts.savePosition(id, player.currentPosition, duration, playing = player.isPlaying)
-        else com.opentune.data.library.ResumePoints.save(id, player.currentPosition, duration)
+        } else if (Podcasts.isEpisode(id)) {
+            // A stall to buffer isn't a stop: the episode plays on once it's loaded.
+            val playing = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+            Podcasts.savePosition(id, player.currentPosition, duration, playing = playing)
+        } else com.opentune.data.library.ResumePoints.save(id, player.currentPosition, duration)
     }
 
     /** A track counts as played after 30 seconds, or half its length if shorter. */

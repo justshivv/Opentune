@@ -211,7 +211,8 @@ object Podcasts {
             finished = finished,
             markedUnplayed = false,
         )
-        updateProgress(updated, playing)
+        // Finished, or first listened to: news for the other devices at once, playing or not.
+        updateProgress(updated, playing && finished == p.finished && p.hasProgress)
     }
 
     @Synchronized

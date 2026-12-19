@@ -32,7 +32,7 @@ internal class PodcastSync(
     private val interval: Long = 5_000L,
     private val pace: Long = 250L,
     /** How often a position saved as an episode plays is shared: each would resend a whole part. */
-    private val playingInterval: Long = 5 * 60_000L,
+    private val playingInterval: Long = 60_000L,
     private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000L },
     /** Positions saved as an episode plays (see [Podcasts.playingChanges]). */
     private val playing: StateFlow<Long> = Podcasts.playingChanges,

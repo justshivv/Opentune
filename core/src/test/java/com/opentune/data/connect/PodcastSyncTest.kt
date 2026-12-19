@@ -305,7 +305,7 @@ class PodcastSyncTest {
         val revision = MutableStateFlow(0L)
         val playing = MutableStateFlow(0L)
         var local = followed
-        val sync = PodcastSync(mail, "phone", pool, revision, { local }, {}, interval = 1, pace = 0, playing = playing, playingInterval = 300)
+        val sync = PodcastSync(mail, "phone", pool, revision, { local }, {}, interval = 1, pace = 0, playing = playing, playingInterval = 2_000)
         sync.start(this)
         try {
             withTimeout(5000) {

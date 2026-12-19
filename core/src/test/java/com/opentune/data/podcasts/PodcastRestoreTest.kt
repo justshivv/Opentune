@@ -116,4 +116,21 @@ class PodcastRestoreTest {
         assertTrue(Podcasts.isSubscribed(show.browseId))
         assertEquals(75_000L, Podcasts.resumeAt(ep.videoId))
     }
+
+    // As an episode plays, a moved position waits to be shared; its first and its finish don't.
+    @Test fun aPlayingEpisodesFirstPositionAndFinishAreSharedAtOnce() = runBlocking {
+        fresh()
+        val ep = PodcastEpisode("playing", "One", "Show")
+        Podcasts.starting(ep)
+        fun counts() = Podcasts.changes.value to Podcasts.playingChanges.value
+        var (changes, playing) = counts()
+        Podcasts.savePosition(ep.videoId, 60_000, 600_000, playing = true)
+        assertEquals(changes + 1 to playing, counts())
+        changes = counts().first
+        Podcasts.savePosition(ep.videoId, 120_000, 600_000, playing = true)
+        assertEquals(changes to playing + 1, counts())
+        playing = counts().second
+        Podcasts.savePosition(ep.videoId, 599_000, 600_000, playing = true)
+        assertEquals(changes + 1 to playing, counts())
+    }
 }
