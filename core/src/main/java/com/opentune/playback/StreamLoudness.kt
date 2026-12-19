@@ -137,8 +137,8 @@ object StreamLoudness {
     /** By period: the play being measured ([bound]) and audio copied ahead for plays not yet named. */
     private val segments = LinkedHashMap<Any, Segment>()
     private var bound: Segment? = null
-    /** Plays finished: what's left of their audio in the sink (a skip's, before the flush) isn't heard. */
-    private val closed = HashSet<Any>()
+    /** Plays just finished: what's left of their audio in the sink (a skip's, before the flush) isn't heard. */
+    private val closed = LinkedHashSet<Any>()
 
     fun init(context: Context) {
         val f = File(context.filesDir, "stream_loudness.json")
@@ -191,7 +191,7 @@ object StreamLoudness {
             return
         }
         playingKey = key; playingPeriod = period; playingDurationMs = durationMs
-        wanted = key != null && period != null
+        wanted = key != null
         worker.execute { name(key, period, durationMs) }
     }
 
@@ -213,6 +213,10 @@ object StreamLoudness {
     fun streamOffset(offsetUs: Long) {
         this.offsetUs = offsetUs
         leadInUs = 0L
+        // Whose it is comes with the sink's configuration for it, next. A renderer that doesn't
+        // configure again for a new stream (FFmpeg's, in a gapless run) leaves it unknown, and
+        // its audio unmeasured, rather than counted as the song before.
+        period = null
     }
 
     /** The audio the sink takes from now on is of the play [period] (from the sink's configuration). Playback thread. */
@@ -267,6 +271,9 @@ object StreamLoudness {
 
     /** On the metering thread: the main thread named the play under way (see [play]). */
     private fun name(key: String?, period: Any?, durationMs: Long) {
+        // Not known for the moment (the main thread waits for Media3 to say which play is under
+        // way): a play being measured goes on as it was.
+        if (period == null) return
         val old = bound
         if (old != null && old.period == period && old.key == key) {
             old.durationMs = durationMs
@@ -277,9 +284,13 @@ object StreamLoudness {
             segments.remove(old.period)
             bound = null
             // Moved on: the rest of that play's audio, still in the sink until a flush, isn't heard.
-            if (old.period != period) closed += old.period
+            if (old.period != period) {
+                closed += old.period
+                // Only the last few can still have audio on its way.
+                while (closed.size > MAX_CLOSED) closed.remove(closed.first())
+            }
         }
-        if (key == null || period == null) return
+        if (key == null) return
         closed -= period
         // Its audio may have come already (a gapless run's next song, taken ahead, or its start
         // copied before its stream was named); a play measured afresh under a new key starts anew.
@@ -392,6 +403,7 @@ object StreamLoudness {
      */
     private const val LEAD_IN_US = 3_000_000L
     private const val MAX_UNCLAIMED = 2
+    private const val MAX_CLOSED = 4
     /**
      * 2: K-weighted and gated as [LoudnessMeter] does, on the decoded stream, with mono as dual
      * mono and the true peak checked at the samples too. 1 read mono 3 dB quiet and could miss a peak.

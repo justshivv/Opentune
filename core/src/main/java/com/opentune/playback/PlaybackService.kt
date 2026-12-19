@@ -2265,7 +2265,8 @@ class PlaybackService : MediaLibraryService() {
     private val periodWatch = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
         override fun onEvents(player: Player, events: androidx.media3.exoplayer.analytics.AnalyticsListener.Events) {
             if (events.size() == 0) return
-            val time = events.getEventTime(events.get(events.size() - 1))
+            // The latest of the batch: they're listed by kind, not in the order they came.
+            val time = (0 until events.size()).map { events.getEventTime(events.get(it)) }.maxBy { it.realtimeMs }
             if (time.currentMediaPeriodId == playingPeriod && time.currentWindowIndex == playingPeriodIndex) return
             playingPeriod = time.currentMediaPeriodId
             playingPeriodIndex = time.currentWindowIndex

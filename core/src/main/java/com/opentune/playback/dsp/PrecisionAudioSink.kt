@@ -267,7 +267,8 @@ class PrecisionAudioSink(
     /**
      * The audio from here on is of a new stream (the next song in a gapless run, or one sought
      * to), whose place in its song is its stamp less [outputStreamOffsetUs]. Called in step with
-     * the audio: after the last buffer of the one before, and before [configure] for the new one.
+     * the audio: after the last buffer of the one before. The platform decoders' renderer then
+     * configures the sink for the new stream's period; FFmpeg's may not (see StreamLoudness.streamOffset).
      */
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
         if (meterLevels) com.opentune.playback.StreamLoudness.streamOffset(outputStreamOffsetUs)

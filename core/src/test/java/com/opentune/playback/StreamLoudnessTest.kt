@@ -371,6 +371,30 @@ class StreamLoudnessTest {
         assertEquals(-20.0, figure("addon:recovered")!!.second!!, 0.2)
     }
 
+    // FFmpeg's renderer doesn't configure the sink again at a gapless change: the next song's
+    // audio, its period unknown, isn't counted as the song before, nor kept for the next.
+    @Test fun aNewStreamWhosePlayIsntSaidIsntMeasured() {
+        StreamLoudness.play("addon:ffmpeg-a", "a", 40_000)
+        play("a", first, tone(-20.0, 40))
+        StreamLoudness.streamOffset(first + 40_000_000L)
+        StreamLoudness.feed(tone(-1.0, 35), C.ENCODING_PCM_16BIT, 2, 44_100, first + 40_000_000L)
+        StreamLoudness.play("addon:ffmpeg-b", "b", 40_000)
+        StreamLoudness.play(null, "b", 0)
+        assertEquals(-20.0, figure("addon:ffmpeg-a")!!.second!!, 0.2)
+        assertNull(figure("addon:ffmpeg-b"))
+    }
+
+    // Media3 hadn't yet said which play is under way: the one being measured goes on.
+    @Test fun aMomentWithThePlayUnknownEndsNothing() {
+        StreamLoudness.play("addon:unknown-moment", "p", 40_000)
+        play("p", first, tone(-20.0, 20))
+        StreamLoudness.play("addon:unknown-moment", null, 40_000)
+        play("p", first, tone(-20.0, 20), fromUs = 20_000_000L)
+        StreamLoudness.play("addon:unknown-moment", "p", 40_000)
+        StreamLoudness.play(null, "p", 0)
+        assertEquals(-20.0, figure("addon:unknown-moment")!!.second!!, 0.2)
+    }
+
     @Test fun theNextSongInAnotherFormatEndsNothingEarly() {
         StreamLoudness.play("addon:gapless", "a", 40_000)
         play("a", first, tone(-20.0, 40))
