@@ -1817,7 +1817,11 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             // A new play, even of the same song again (repeat one): measured afresh (see StreamLoudness.play).
-            streamPlay++
+            // Not the same item updated where it stands (its artist credit corrected): that's still the
+            // same play, with no flush, and counting it anew dropped the rest of its audio.
+            val playItem = mediaItem?.let { it.mediaId to it.localConfiguration?.uri }
+            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED || playItem != streamPlayItem) streamPlay++
+            streamPlayItem = playItem
             nowPlayingId = mediaItem?.mediaId
             if (mediaItem?.mediaId != videoModeSongId) videoModeSongId = null
             // A video picked to play as a video (a Home video card): onto its picture as it starts.
@@ -2257,6 +2261,8 @@ class PlaybackService : MediaLibraryService() {
     private var loudnessRetry: Job? = null
     /** Counts the player's moves from song to song, for [StreamLoudness] to tell one play from the next. */
     private var streamPlay = 0L
+    /** The song and address [streamPlay] last counted. */
+    private var streamPlayItem: Pair<String, android.net.Uri?>? = null
     /**
      * Each stream's lasting identity, as first found: [ExternalStreams] lets its renditions go
      * (after two hours, or when one fails), and a song still playing keeps its identity.
@@ -2375,12 +2381,31 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
+     * Names the song playing to [StreamLoudness]: its stream, when it has no figure of its own or
+     * only one from part of a play, is measured as it plays. Returns that stream's key (null when
+     * there's none to measure) and the song's length.
+     */
+    private fun nameStreamPlay(player: ExoPlayer): Pair<String?, Long> {
+        val item = player.currentMediaItem
+        val normalizing = AppSettings.playback.value.loudnessNormalization && !BitPerfectUsb.active
+        val external = item?.let(::playingRendition) as? PlayingRendition.External
+        val key = external?.takeIf { normalizing }?.let { streamKeyFor(item, it) }
+            ?.takeIf { loudnessPickFor(item).let { pick -> pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null) } }
+        val durationMs = player.duration.takeIf { it > 0 } ?: item?.mediaMetadata?.durationMs ?: 0L
+        StreamLoudness.play(key, streamPlay, durationMs, levelling = normalizing)
+        return key to durationMs
+    }
+
+    /**
      * Sets the loudness gain on the song playing. A change of level within a song already
      * under way (a figure that arrived late, a swap between its stream and its download, a
      * new route) is eased in rather than jumped to.
      */
     private fun applyLoudness() {
         val player = mediaSession?.player as? ExoPlayer ?: return
+        // Named even with no audio session yet: the audio of a song moved to then still comes,
+        // and was measured as the song before.
+        val (streamKey, streamDurationMs) = nameStreamPlay(player)
         val session = player.audioSessionId
         if (session == C.AUDIO_SESSION_ID_UNSET) return
         openEffectSession(session)
@@ -2421,12 +2446,6 @@ class PlaybackService : MediaLibraryService() {
             loudnessMeasuring = wanted.takeIf { loudnessMeasure != null }
         }
         prepareNextLoudness(player)
-        // A stream with no figure of its own, or only one from part of a play, is measured as it plays.
-        val streamKey = (playing as? PlayingRendition.External)?.takeIf { normalizing }
-            ?.let { external -> streamKeyFor(item, external) }
-            ?.takeIf { pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null) }
-        val streamDurationMs = player.duration.takeIf { it > 0 } ?: item?.mediaMetadata?.durationMs ?: 0L
-        StreamLoudness.play(streamKey, streamPlay, streamDurationMs, levelling = normalizing)
         // On the phone's own speaker, levelling only takes the loud masters
         // down, and a small speaker needs every dB; there it waits for headphones.
         val route = MediaRoute.now(this).kind

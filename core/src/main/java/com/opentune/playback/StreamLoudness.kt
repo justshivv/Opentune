@@ -238,6 +238,7 @@ object StreamLoudness {
         if (channels <= 0 || sampleRate <= 0 || presentationTimeUs == androidx.media3.common.C.TIME_UNSET) return
         if (!wanted && (!ahead || leadInUs >= LEAD_IN_US)) return
         val width = when (encoding) {
+            androidx.media3.common.C.ENCODING_PCM_8BIT -> 1
             androidx.media3.common.C.ENCODING_PCM_16BIT -> 2
             androidx.media3.common.C.ENCODING_PCM_24BIT -> 3
             androidx.media3.common.C.ENCODING_PCM_32BIT, androidx.media3.common.C.ENCODING_PCM_FLOAT -> 4
@@ -250,6 +251,7 @@ object StreamLoudness {
         val samples = FloatArray(count)
         val at = view.position()
         when (encoding) {
+            androidx.media3.common.C.ENCODING_PCM_8BIT -> for (i in 0 until count) samples[i] = ((view.get(at + i).toInt() and 0xff) - 128) / 128f
             androidx.media3.common.C.ENCODING_PCM_16BIT -> for (i in 0 until count) samples[i] = view.getShort(at + i * 2) / 32768f
             androidx.media3.common.C.ENCODING_PCM_24BIT -> for (i in 0 until count) {
                 val p = at + i * 3

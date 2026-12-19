@@ -105,12 +105,13 @@ class StreamLoudnessTest {
     private fun tone(db: Double, seconds: Int, encoding: Int = C.ENCODING_PCM_16BIT, rate: Int = 44_100): ByteBuffer {
         val amp = Math.pow(10.0, db / 20)
         val frames = rate * seconds
-        val width = when (encoding) { C.ENCODING_PCM_16BIT -> 2; C.ENCODING_PCM_24BIT -> 3; else -> 4 }
+        val width = when (encoding) { C.ENCODING_PCM_8BIT -> 1; C.ENCODING_PCM_16BIT -> 2; C.ENCODING_PCM_24BIT -> 3; else -> 4 }
         val buf = ByteBuffer.allocate(frames * 2 * width).order(ByteOrder.LITTLE_ENDIAN)
         for (i in 0 until frames) {
             val v = amp * sin(2 * PI * 997 * i / rate)
             repeat(2) {
                 when (encoding) {
+                    C.ENCODING_PCM_8BIT -> buf.put((Math.round(v * 127).toInt() + 128).toByte())
                     C.ENCODING_PCM_16BIT -> buf.putShort((v * 32767).toInt().toShort())
                     C.ENCODING_PCM_24BIT -> { val x = (v * 8388607).toInt(); buf.put(x.toByte()); buf.put((x shr 8).toByte()); buf.put((x shr 16).toByte()) }
                     else -> buf.putFloat(v.toFloat())
@@ -127,7 +128,7 @@ class StreamLoudnessTest {
      */
     private fun play(offset: Long, audio: ByteBuffer, fromUs: Long = 0L, encoding: Int = C.ENCODING_PCM_16BIT, rate: Int = 44_100) {
         StreamLoudness.streamOffset(offset)
-        val frameBytes = 2 * when (encoding) { C.ENCODING_PCM_16BIT -> 2; C.ENCODING_PCM_24BIT -> 3; else -> 4 }
+        val frameBytes = 2 * when (encoding) { C.ENCODING_PCM_8BIT -> 1; C.ENCODING_PCM_16BIT -> 2; C.ENCODING_PCM_24BIT -> 3; else -> 4 }
         var frames = 0L
         while (audio.hasRemaining()) {
             val piece = audio.slice().apply { limit(minOf(remaining(), frameBytes * 4096)) }
@@ -143,14 +144,16 @@ class StreamLoudnessTest {
     }
 
     @Test fun aWholePlayIsMeasuredAndFoundAgainInEveryEncoding() {
-        for ((n, encoding) in listOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT, C.ENCODING_PCM_FLOAT).withIndex()) {
+        for ((n, encoding) in listOf(C.ENCODING_PCM_8BIT, C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT, C.ENCODING_PCM_FLOAT).withIndex()) {
+            // 8 bits round a -20 dBFS tone's crest by a few tenths of a dB.
+            val within = if (encoding == C.ENCODING_PCM_8BIT) 0.5 else 0.2
             val key = "addon:test-$n"
             StreamLoudness.play(key, 10L + n, 40_000)
             play(first + n, tone(-20.0, 40, encoding), encoding = encoding)
             StreamLoudness.play(null, 10L + n, 0)
             val (db, peak) = figure(key)!!
             assertEquals("encoding $encoding", -20.0 + 14.0, db, 0.15)
-            assertEquals(-20.0, peak!!, 0.2)
+            assertEquals(-20.0, peak!!, within)
         }
     }
 
