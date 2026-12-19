@@ -368,10 +368,14 @@ private class RoomCamera(
     fun pixels(at: Seen, worldSize: Float): Float = focal * worldSize / at.depth
 
     /**
-     * Where a finger meets the floor, back in room x/z. The exact
-     * inverse of [project] at floor level, under the current camera.
+     * Where a finger meets the horizontal plane at [height] (0 at
+     * the floor, 1 at the ceiling), back in room x/z. The exact
+     * inverse of [project] at that height, under the current
+     * camera — the same plane the point is drawn on, so the
+     * point's centre tracks the finger one to one on screen at
+     * any angle: drag right and it moves right, exactly as far.
      */
-    fun onFloor(at: Offset): Offset? {
+    fun onPlane(at: Offset, height: Float): Offset? {
         val a = (at.x - center.x) / focal
         val b = -(at.y - center.y) / focal
         // The eye and the finger's ray, turned back from the
@@ -386,7 +390,7 @@ private class RoomCamera(
         val camY = CAMERA_DISTANCE * pitchSin
         val camZ = -CAMERA_DISTANCE * pitchCos * yawCos
         if (abs(dirY) < 1e-4f) return null
-        val t = (-halfY - camY) / dirY
+        val t = ((height - 0.5f) * 2f * halfY - camY) / dirY
         if (t <= 0f) return null
         return Offset((camX + dirX * t) / halfX, (camZ + dirZ * t) / halfZ)
     }
@@ -485,6 +489,10 @@ internal fun RoomPreview(
                     // the empty room keeps the selection where it is.
                     if (hit != null) currentOnSelect(hit)
                     var dragging = false
+                    // The point's centre against the fingertip, in
+                    // screen pixels: kept for the whole drag, so the
+                    // centre never jumps to the finger and never
+                    // outruns it either.
                     var grab = Offset.Zero
                     var lastPublish = 0L
                     var pending: Offset? = null
@@ -497,12 +505,9 @@ internal fun RoomPreview(
                             dragging = true
                             if (hit != null) {
                                 draggingSource = hit
-                                // Keep the point where the finger took it:
-                                // the offset between point and fingertip
-                                // rides along for the whole drag.
-                                val floor = camera.onFloor(down.position)
-                                val at = if (hit) sourceAt else listenerAt
-                                grab = if (floor != null) at - floor else Offset.Zero
+                                // Keep the point where the finger took
+                                // it: centre minus fingertip, on screen.
+                                grab = (if (hit) srcSeen else lisSeen).point - down.position
                             }
                         }
                         if (!dragging) continue
@@ -515,11 +520,21 @@ internal fun RoomPreview(
                             // room the finger is measured against.
                             val live = lastCamera[0] ?: camera
                             val samples = change.historical.map { it.position } + change.position
+                            val height = if (hit) SOURCE_HEIGHT else LISTENER_HEIGHT
                             for (sample in samples) {
-                                val floor = live.onFloor(sample) ?: continue
+                                // Back through the projection at the
+                                // point's own height — not the floor
+                                // beneath it. The floor inverse made
+                                // the point outrun the finger by the
+                                // height parallax and slide along the
+                                // walls against it; at its own plane
+                                // the centre follows the finger exactly,
+                                // same direction, same distance, at
+                                // every orbit angle.
+                                val plane = live.onPlane(sample + grab, height) ?: continue
                                 val at = Offset(
-                                    (floor.x + grab.x).coerceIn(-1f, 1f),
-                                    (floor.y + grab.y).coerceIn(-1f, 1f),
+                                    plane.x.coerceIn(-1f, 1f),
+                                    plane.y.coerceIn(-1f, 1f),
                                 )
                                 if (hit) sourceAt = at else listenerAt = at
                                 pending = at
