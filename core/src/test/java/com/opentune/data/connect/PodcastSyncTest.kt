@@ -101,20 +101,6 @@ class PodcastSyncTest {
         assertFalse(saved in PodcastBackup.retainedProgress(ahead + saved))
     }
 
-    @Test fun ownDatesFromAClockThatRanFastAreBroughtBack() {
-        val now = 10_000_000_000L
-        val far = now + 2 * 24 * 60 * 60_000L
-        val ahead = PodcastBackup().subscription(show, true, far).copy(progress = listOf(played.copy(updatedAt = far)))
-        val fixed = ahead.datedBy(now)
-        assertEquals(now, fixed.followedAt[show.browseId])
-        assertEquals(now, fixed.progress.single().updatedAt)
-        assertEquals(followed, followed.datedBy(now))
-        // Set right while the app runs: the next change is dated now, not after the date ahead.
-        assertEquals(now, PodcastBackup.after(far, now))
-        assertEquals(now, ahead.subscription(show, false, now).removedAt.values.single())
-        assertEquals(far + 1, PodcastBackup.after(far, far))
-    }
-
     // A part past the end of the list (it shrank, maybe before a restart) may hold a removed
     // private feed: it's replaced with an empty one, even dated so far ahead it wouldn't check out.
     @Test fun partsPastTheEndAreEmptiedEvenAfterARestart() = runBlocking {

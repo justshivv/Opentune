@@ -27,7 +27,7 @@ internal class PodcastSync(
     private val myId: String,
     private val transport: RoomTransport,
     private val changes: StateFlow<Long> = Podcasts.changes,
-    private val snapshot: () -> PodcastBackup = Podcasts::shared,
+    private val snapshot: () -> PodcastBackup = Podcasts::snapshot,
     private val merge: (PodcastBackup) -> Unit = Podcasts::mergeShared,
     private val interval: Long = 5_000L,
     private val pace: Long = 250L,
@@ -56,7 +56,7 @@ internal class PodcastSync(
                 // now (dated ahead) may hold a private feed address.
                 val part = mail.open(event, checked = false) ?: return@collect
                 currentCoroutineContext().ensureActive()
-                if (part.device != myId) incoming.trySend(part.data.checked())
+                if (part.device != myId) incoming.trySend(part.data.checkedShared())
                 else {
                     // Not past a moment from now: relays refuse events dated ahead, and one kept
                     // while the clock ran fast mustn't date every later part ahead too.

@@ -22,7 +22,7 @@ data class PodcastBackup internal constructor(
     internal fun subscription(show: PodcastShow, on: Boolean, now: Long): PodcastBackup {
         val id = show.browseId
         val key = digest(id)
-        val at = maxOf(after(followedAt[id] ?: 0, now), after(removedAt[key] ?: 0, now))
+        val at = maxOf(now, (followedAt[id] ?: 0) + 1, (removedAt[key] ?: 0) + 1)
         val rest = shows.filterNot { it.browseId == id }
         return copy(
             shows = if (on) listOf(show.copy(description = null)) + rest else rest,
@@ -57,12 +57,10 @@ data class PodcastBackup internal constructor(
 
     /**
      * This data with what doesn't check out left out: a show or row (see [decode]), and a date
-     * for a show not here. A date more than a day past [now] comes from a clock that ran fast and
-     * would win every later merge, and sync couldn't pass it on: its row or date is left out, and
-     * a show followed then with it (kept without its date, it would lose its removal later too).
+     * for a show not here. A date later than [latest] is left out with its row, and a show
+     * followed then with its date (kept without it, it would lose its removal later too).
      */
-    internal fun checked(now: Long = System.currentTimeMillis()): PodcastBackup {
-        val latest = now + DAY_MS
+    internal fun checked(latest: Long = Long.MAX_VALUE): PodcastBackup {
         val kept = shows.filter { show ->
             runCatching { checkShow(show.browseId) }.isSuccess && followedAt[show.browseId]?.let { it in 0..latest } != false
         }
@@ -77,29 +75,15 @@ data class PodcastBackup internal constructor(
     }
 
     /**
-     * This device's own data with any date more than a day past [now] brought back to [now]: written
-     * while its clock ran fast, each later change would follow on from it, and every other device
-     * would leave those changes out (see [checked]) until its clock caught up.
+     * Another device's data, [checked] against this device's clock plus a day: a date further
+     * ahead comes from a clock running fast, and would win every later merge here. What's left
+     * out comes again with that device's next part once the clocks agree. Dates are never moved:
+     * which of two clocks is wrong can't be told from here.
      */
-    internal fun datedBy(now: Long): PodcastBackup {
-        val latest = now + DAY_MS
-        fun Long.capped() = if (this > latest) now else this
-        return copy(
-            progress = progress.map { if (it.updatedAt > latest) it.copy(updatedAt = now) else it },
-            followedAt = followedAt.mapValues { it.value.capped() },
-            removedAt = removedAt.mapValues { it.value.capped() },
-        )
-    }
+    internal fun checkedShared(): PodcastBackup = checked(System.currentTimeMillis() + DAY_MS)
 
     companion object {
         private const val DAY_MS = 24 * 60 * 60_000L
-
-        /**
-         * The date for a change at [now] to something last changed at [old]: later than that,
-         * unless it came from a clock more than a day ahead (set right since), which every other
-         * device would hold this change to as well and leave it out (see [checked]).
-         */
-        internal fun after(old: Long, now: Long) = if (old > now + DAY_MS) now else maxOf(now, old + 1)
 
         private fun digest(id: String) = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(id.toByteArray()))
@@ -141,10 +125,9 @@ data class PodcastBackup internal constructor(
          */
         fun decode(value: JsonElement): PodcastBackup {
             val data = runCatching { json.decodeFromJsonElement(serializer(), value) }.getOrElse { error("Invalid podcast data") }
-            // A backup made while a clock ran fast is still the person's own: its dates are
-            // brought back, not its shows and rows left out.
-            val now = System.currentTimeMillis()
-            return data.datedBy(now).checked(now)
+            // A backup's dates are taken as they are: made while a clock ran fast, it's still the
+            // person's own, and its shows and rows aren't left out.
+            return data.checked()
         }
 
         private fun checkRow(row: Podcasts.Progress, latest: Long) {

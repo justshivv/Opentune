@@ -62,10 +62,7 @@ class PodcastBackupTest {
     @Test fun aBackupMadeWhileTheClockRanFastKeepsItsShowsAndRows() {
         val far = System.currentTimeMillis() + 2 * 24 * 60 * 60_000L
         val ahead = PodcastBackup().subscription(show, true, far).copy(progress = listOf(row.copy(updatedAt = far)))
-        val imported = PodcastBackup.decode(Json.encodeToJsonElement(PodcastBackup.serializer(), ahead))
-        assertEquals(listOf(show), imported.shows)
-        assertEquals(1, imported.progress.size)
-        assertTrue(imported.progress.single().updatedAt < far && imported.followedAt.getValue(show.browseId) < far)
+        assertEquals(ahead, PodcastBackup.decode(Json.encodeToJsonElement(PodcastBackup.serializer(), ahead)))
     }
 
     // One odd row used to make the app refuse its own backup, settings and all.

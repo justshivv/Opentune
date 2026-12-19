@@ -81,28 +81,6 @@ object Podcasts {
         generation++
         if (f.isFile) runCatching { json.decodeFromString(PodcastBackup.serializer(), f.readText()) }
             .onSuccess { applyBackup(it) }
-        settleDates()
-    }
-
-    /**
-     * Brings this device's dates more than a day ahead back to now, and saves them so (see
-     * [PodcastBackup.datedBy]): at start, and before each share, for a clock set right while
-     * the app runs. Once saved, they stay put: a later start doesn't date them again.
-     */
-    @Synchronized
-    internal fun settleDates() {
-        val now = snapshot()
-        val fixed = now.datedBy(System.currentTimeMillis())
-        if (fixed == now) return
-        applyBackup(fixed)
-        save()
-    }
-
-    /** What's shared with this person's other devices: [snapshot], its dates settled first. */
-    @Synchronized
-    internal fun shared(): PodcastBackup {
-        settleDates()
-        return snapshot()
     }
 
     /** Lets go of the file and forgets everything, so a test's podcasts don't reach the next test. */
@@ -225,7 +203,7 @@ object Podcasts {
         val updated = p.copy(
             positionMs = positionMs.coerceAtLeast(0),
             durationMs = durationMs.coerceAtLeast(p.durationMs),
-            updatedAt = PodcastBackup.after(p.updatedAt, System.currentTimeMillis()),
+            updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1),
             finished = finished,
             markedUnplayed = false,
         )
@@ -239,7 +217,7 @@ object Podcasts {
             finished = played,
             markedUnplayed = !played,
             positionMs = if (played) p.positionMs else 0,
-            updatedAt = PodcastBackup.after(p.updatedAt, System.currentTimeMillis()),
+            updatedAt = maxOf(System.currentTimeMillis(), p.updatedAt + 1),
         ))
     }
 

@@ -38,7 +38,7 @@ internal class PodcastMail(secret: ByteArray) {
         return NostrEvent.signed(signing, KIND, listOf(listOf("d", d)), content, created)
     }
 
-    /** The part [event] holds, or null. With [checked], what doesn't check out is left out (see [PodcastBackup.checked]). */
+    /** The part [event] holds, or null. With [checked], what doesn't check out is left out (see [PodcastBackup.checkedShared]). */
     fun open(event: NostrEvent, checked: Boolean = true): PodcastPart? {
         if (event.kind != KIND || event.pubkey != author || event.content.length > 64_000) return null
         val d = event.tags.firstOrNull { it.firstOrNull() == "d" }?.getOrNull(1) ?: return null
@@ -48,7 +48,7 @@ internal class PodcastMail(secret: ByteArray) {
             require(part.device.length in 1..64 && part.index >= 0 && tag(part.device, part.index) == d)
             require(part.data.topics.isEmpty())
             // A row or date that doesn't check out is left out, not the whole part with it.
-            if (checked) part.copy(data = part.data.checked()) else part
+            if (checked) part.copy(data = part.data.checkedShared()) else part
         }.getOrNull()
     }
 
