@@ -85,7 +85,7 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize|stateAlwaysHidden"
-            android:theme="@style/Theme.OpenTune"
+            android:theme="@style/Theme.OpenTune.Starting"
             android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout">
             <!-- Turning, folding, unfolding and resizing the window are handled by the

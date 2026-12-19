@@ -9,6 +9,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
@@ -141,7 +142,13 @@ class MainActivity : ComponentActivity(), PipHost {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Before anything else: the splash hands over to the opening mark under it.
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        splash.setOnExitAnimationListener { provider ->
+            // A short fade over the same mark in the same place: only the seam goes.
+            provider.view.animate().alpha(0f).setDuration(90).withEndAction { provider.remove() }.start()
+        }
         com.opentune.data.innertube.Innertube.regionOverride = com.opentune.data.UserCountry.quick(this)
             ?: android.content.res.Resources.getSystem().configuration.locales[0].country.takeIf { it.length == 2 }
         java.util.Locale.setDefault(resources.configuration.locales[0])
@@ -181,37 +188,37 @@ class MainActivity : ComponentActivity(), PipHost {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     // In the small window only the picture shows; the app is kept just as it was underneath.
                     HeldInPictureInPicture(inPip, inWindow = { isInPictureInPictureMode }) {
-                    androidx.compose.foundation.layout.Box {
-                        // More than two releases behind, the app is only its update screen until it's updated.
-                        val required by com.opentune.data.UpdateLock.required.collectAsState()
-                        val behind by com.opentune.data.UpdateLock.behind.collectAsState()
-                        LaunchedEffect(required) { if (required != null && vm.isPlaying.value) vm.togglePlayPause() }
-                        if (required != null) com.opentune.ui.settings.UpdateRequiredScreen(required!!, behind) else {
-                            // A fresh install's welcome comes first; Home, built after it, starts from the picks.
-                            androidx.compose.animation.AnimatedContent(
-                                ui.welcome == WelcomeState.DUE,
-                                transitionSpec = {
-                                    if (ui.reduceAnimation) {
-                                        androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) togetherWith
-                                                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
-                                    } else {
-                                        (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(320, delayMillis = 80)) +
-                                                androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(420), initialScale = 0.96f)) togetherWith
-                                                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200))
+                        androidx.compose.foundation.layout.Box {
+                            // More than two releases behind, the app is only its update screen until it's updated.
+                            val required by com.opentune.data.UpdateLock.required.collectAsState()
+                            val behind by com.opentune.data.UpdateLock.behind.collectAsState()
+                            LaunchedEffect(required) { if (required != null && vm.isPlaying.value) vm.togglePlayPause() }
+                            if (required != null) com.opentune.ui.settings.UpdateRequiredScreen(required!!, behind) else {
+                                // A fresh install's welcome comes first; Home, built after it, starts from the picks.
+                                androidx.compose.animation.AnimatedContent(
+                                    ui.welcome == WelcomeState.DUE,
+                                    transitionSpec = {
+                                        if (ui.reduceAnimation) {
+                                            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) togetherWith
+                                                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                                        } else {
+                                            (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(320, delayMillis = 80)) +
+                                                    androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(420), initialScale = 0.96f)) togetherWith
+                                                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200))
+                                        }
+                                    },
+                                    label = "welcome",
+                                ) { welcome ->
+                                    val page: @androidx.compose.runtime.Composable () -> Unit = {
+                                        if (welcome) WelcomeScreen(onDone = {}) else AppRoot(vm)
                                     }
-                                },
-                                label = "welcome",
-                            ) { welcome ->
-                                val page: @androidx.compose.runtime.Composable () -> Unit = {
-                                    if (welcome) WelcomeScreen(onDone = {}) else AppRoot(vm)
+                                    page()
                                 }
-                                page()
                             }
+                            com.opentune.ui.account.ConfirmPairing()
+                            com.opentune.ui.account.ConfirmWatch()
+                            com.opentune.ui.connect.ConnectKnocks()
                         }
-                        com.opentune.ui.account.ConfirmPairing()
-                        com.opentune.ui.account.ConfirmWatch()
-                        com.opentune.ui.connect.ConnectKnocks()
-                    }
                     }
                     if (inPip) {
                         val videoMode by vm.videoMode.collectAsState()

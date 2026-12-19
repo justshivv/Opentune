@@ -1,3 +1,19 @@
 <resources>
-    <style name="Theme.OpenTune" parent="android:Theme.Material.NoActionBar" />
+    <!-- The framework has no DayNight Material theme; values-night swaps the parent. -->
+    <style name="Theme.OpenTune" parent="android:Theme.Material.NoActionBar">
+        <!-- The opening field, so no frame before Compose is ever a white flash. -->
+        <item name="android:windowBackground">@color/opening_field</item>
+    </style>
+    <!-- One opening field on every Android: the mark on black, then the app theme. -->
+    <style name="Theme.OpenTune.Starting" parent="Theme.SplashScreen.IconBackground">
+        <item name="windowSplashScreenBackground">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <!-- With an icon background the system draws the 108-unit mark 240dp across
+             inside a 160dp circle, exactly where the opening animation starts it;
+             without one it draws 288dp and the mark jumps smaller at the handover.
+             The disc is the field itself, so nothing shows but the mark. -->
+        <item name="windowSplashScreenIconBackgroundColor">@color/opening_field</item>
+        <item name="windowSplashScreenAnimationDuration">0</item>
+        <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
+    </style>
 </resources>
