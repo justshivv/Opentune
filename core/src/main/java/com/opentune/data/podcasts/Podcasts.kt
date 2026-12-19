@@ -78,6 +78,7 @@ object Podcasts {
     fun init(context: Context) {
         val f = File(context.filesDir, "podcasts.json")
         file = f
+        generation++
         if (f.isFile) runCatching { json.decodeFromString(PodcastBackup.serializer(), f.readText()) }
             .onSuccess { applyBackup(it) }
     }
@@ -86,7 +87,20 @@ object Podcasts {
     @Synchronized
     internal fun reset() {
         file = null
+        generation++
         applyBackup(PodcastBackup())
+    }
+
+    /**
+     * Each [init] and [reset] starts a new generation: a save queued under an earlier one writes
+     * nothing, even to a file at the same path.
+     */
+    @Volatile private var generation = 0
+
+    /** Returns once no save is waiting or writing: for tests to start from a settled file. */
+    internal suspend fun settled() {
+        while (saveWaiting.get()) kotlinx.coroutines.delay(5)
+        writes.withLock { }
     }
 
     @Synchronized
@@ -347,21 +361,23 @@ object Podcasts {
 
     private fun save() {
         val f = file ?: return
+        val g = generation
         // A queue of a thousand episodes registers each one: one write covers them all.
         if (!saveWaiting.compareAndSet(false, true)) return
         scope.launch {
-            runCatching { write(f) }.onFailure { Log.w(TAG, "Could not save podcasts") }
+            runCatching { write(f, g) }.onFailure { Log.w(TAG, "Could not save podcasts") }
         }
     }
 
     /**
-     * Writes what's there now to [f], unless Podcasts has let go of it meanwhile (see [reset]).
-     * The waiting flag clears only once this write has its turn, so changes made while it
-     * waited ride on it rather than queue writes of their own.
+     * Writes what's there now to [f], unless Podcasts has let go of it, or started again, since
+     * the save was asked for (generation [g], see [reset]). The waiting flag clears only once this
+     * write has its turn, so changes made while it waited ride on it rather than queue writes of
+     * their own.
      */
-    private suspend fun write(f: File) = writes.withLock {
+    private suspend fun write(f: File, g: Int) = writes.withLock {
         saveWaiting.set(false)
-        if (file == f) writeFile(f, snapshot())
+        if (generation == g && file == f) writeFile(f, snapshot())
     }
 
     private fun writeFile(f: File, data: PodcastBackup) {

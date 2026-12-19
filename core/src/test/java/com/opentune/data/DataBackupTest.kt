@@ -29,12 +29,14 @@ class DataBackupTest {
     private val show = PodcastShow(PodcastFeeds.showId("https://example.org/feed"), "Feed show")
 
     @Before fun setup() {
+        runBlocking { Podcasts.settled() }
         AppSettings.init(context)
         File(context.filesDir, "podcasts.json").delete()
         Podcasts.init(context)
     }
 
     @After fun clear() {
+        runBlocking { Podcasts.settled() }
         Podcasts.reset()
         // The empty folder a failed-write test leaves; a save may be renaming the file of that name meanwhile.
         File(context.filesDir, "podcasts.json.tmp").takeIf { it.isDirectory }?.delete()
@@ -63,7 +65,7 @@ class DataBackupTest {
     @Test fun aFailedPodcastWriteStopsTheImportBeforeAnythingChanges() = runBlocking {
         Podcasts.setSubscribed(PodcastShow("MPSPkept", "Kept"), true)
         // The subscription's own save goes first; then a folder in the temporary file's place makes the write fail.
-        Podcasts.restore(com.opentune.data.podcasts.PodcastBackup())
+        Podcasts.settled()
         assertTrue(File(context.filesDir, "podcasts.json.tmp").mkdirs())
         val incoming = buildJsonObject { put("shows", Json.parseToJsonElement("""[{"browseId":"${show.browseId}","title":"Feed show"}]""")) }
         runCatching { DataBackup.import(exportTurningWifiOnlyOff(incoming)) }.onSuccess { fail("import reported success") }

@@ -23,6 +23,7 @@ class PodcastRestoreTest {
 
     // Podcasts is shared by every test in the run (CarLibraryTest uses it too): it's let go of here.
     @After fun clear() {
+        runBlocking { Podcasts.settled() }
         Podcasts.reset()
         File(context.filesDir, "podcasts.json").delete()
         // The empty folder a failed-write test leaves; a save may be renaming the file of that name meanwhile.
@@ -30,6 +31,7 @@ class PodcastRestoreTest {
     }
 
     private fun fresh() {
+        runBlocking { Podcasts.settled() }
         File(context.filesDir, "podcasts.json").delete()
         Podcasts.reset()
         Podcasts.init(context)
@@ -38,8 +40,8 @@ class PodcastRestoreTest {
     @Test fun aFailedWriteLeavesEverythingAsItWas() = runBlocking {
         fresh()
         Podcasts.setSubscribed(PodcastShow("MPSPkept", "Kept"), true)
-        // The subscription's own save goes first (a restore waits for it); then the write is made to fail.
-        Podcasts.restore(PodcastBackup())
+        // The subscription's own save goes first; then the write is made to fail.
+        Podcasts.settled()
         assertTrue(File(context.filesDir, "podcasts.json.tmp").mkdirs())
         val incoming = PodcastShow(PodcastFeeds.showId("https://example.org/feed"), "Incoming")
         val failed = runCatching { Podcasts.restore(PodcastBackup(listOf(incoming))) }.isFailure
@@ -61,7 +63,7 @@ class PodcastRestoreTest {
             assertTrue(Podcasts.isSubscribed(added.browseId))
         }
         // Once the saves settle, the file holds both too.
-        Podcasts.restore(PodcastBackup())
+        Podcasts.settled()
         val onDisk = PodcastBackup.decode(Json.parseToJsonElement(File(context.filesDir, "podcasts.json").readText()))
         assertEquals(40, onDisk.shows.size)
     }
