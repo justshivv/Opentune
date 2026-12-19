@@ -112,13 +112,17 @@ internal val EffectStageInset = 12.dp
  * step repaints pictures and recomposes nothing.
  *
  * The one motion system every effect picture shares. A single
- * clock loop serves the whole page instead of one loop per card
- * waking on every display frame: it steps at about 30 frames a
- * second, and slows itself to 20, then 15, while the display is
- * missing frames, so a weak phone spends its frame budget on
- * scrolling and sound rather than on pictures. It runs only
- * while at least one picture is active — on screen, its effect
- * on — and stops dead under Reduce animation.
+ * clock loop serves the whole page instead of one loop per card.
+ * It steps on every display frame — 60, 90 or 120 a second,
+ * whatever the screen gives — so the pictures move as smoothly
+ * as the scroll beside them. Only while the display is really
+ * missing frames does it step down, to about 30 a second and
+ * then 20, and it climbs back as soon as frames recover, so a
+ * weak phone spends its frame budget on scrolling and sound
+ * rather than on pictures. It runs only while at least one
+ * picture is active — on screen, its effect on, the page not
+ * covered — and stops dead under Reduce animation, sleeping
+ * with no wake-ups at all while nothing subscribes.
  *
  * Each picture keeps its own place in time: while it is off
  * screen or its effect is off, its time stands still and the
@@ -131,6 +135,13 @@ internal class PreviewMotion {
     internal val time = mutableFloatStateOf(0f)
     internal var subscribers by mutableIntStateOf(0)
         private set
+
+    // Development counters: frames seen, steps written and the
+    // step the clock last settled on, so smoothness is measured
+    // in numbers instead of argued from feel.
+    internal var framesSeen = 0L
+    internal var stepsWritten = 0L
+    internal var stepMs = 0L
 
     internal fun retain() {
         subscribers++
@@ -153,24 +164,31 @@ internal fun rememberPreviewMotion(reduced: Boolean): PreviewMotion {
         var frameMs = 16f
         while (true) {
             withFrameMillis { frame ->
+                motion.framesSeen++
                 if (last < 0L) {
                     last = frame
                     shown = frame
                 }
-                // How long frames are really taking, smoothed: a
-                // display missing its rate steps the pictures
-                // down instead of competing with the scroll.
+                // How long frames are really taking, smoothed:
+                // quick to notice a display missing its rate,
+                // quicker to forgive it, so the step down below
+                // is a shelter while frames struggle and never
+                // a ceiling the pictures live under.
                 val delta = (frame - last).coerceIn(1L, 250L).toFloat()
-                frameMs += (delta - frameMs) * 0.05f
+                frameMs += (delta - frameMs) * if (delta > frameMs) 0.08f else 0.16f
                 last = frame
                 val step =
                     when {
-                        frameMs > 40f -> 66L
-                        frameMs > 24f -> 50L
-                        else -> 33L
+                        frameMs > 40f -> 50L
+                        frameMs > 24f -> 33L
+                        else -> 0L
                     }
+                motion.stepMs = step
                 if (frame - shown >= step) {
-                    motion.time.floatValue += (frame - shown) / 1000f
+                    // A hitch never becomes a jump: one step
+                    // carries at most 50ms of picture time.
+                    motion.time.floatValue += (frame - shown).coerceAtMost(50L) / 1000f
+                    motion.stepsWritten++
                     shown = frame
                 }
             }
