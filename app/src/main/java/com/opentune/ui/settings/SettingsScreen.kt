@@ -154,16 +154,18 @@ private class Placed(val entry: Entry, val category: SettingsCategory, val group
  * shown twice. A future section with its own screen joins with one line
  * in each map.
  */
-private val PAGE_CONTENT: Map<String, @Composable () -> Unit> = mapOf(
+private val PAGE_CONTENT: Map<String, @Composable (openPage: (String) -> Unit) -> Unit> = mapOf(
     "audio-equalizer" to { EqualizerContent() },
-    "audio-effects" to { AudioEffectsContent() },
+    "audio-effects" to { openPage -> AudioEffectsContent(onOpenRoom = { openPage("audio-room") }) },
+    "audio-room" to { RoomContent() },
 )
 
 private val PAGE_OWNED: Map<String, Set<String>> = mapOf(
     "audio-equalizer" to setOf("Equalizer"),
     // The effects page is its cards; every claimed row lives on one, so
     // none renders again under them. Search still finds each by name.
-    "audio-effects" to setOf("3D room", "Remix", "Clarity", "Spatial audio", "System spatial audio"),
+    "audio-effects" to setOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
+    "audio-room" to setOf("3D room"),
 )
 
 /**
@@ -243,12 +245,15 @@ fun SettingsScreen(
                 // depth, so returning from a nested page is a back move,
                 // never forward; the Amazon instructions to Songs not
                 // found step is the one same-depth forward move.
-                val depth = { key: String ->
-                    when {
-                        key == "settings-root" -> 0
-                        key in NESTED_PAGES || key == "amazonimport" -> 2
-                        else -> 1
-                    }
+                fun depth(key: String): Int = when {
+                    key == "settings-root" -> 0
+                    key == "amazonimport" -> 2
+                    // A page inside a page inside a page (the 3D room
+                    // inside Audio effects inside Audio Lab) is one
+                    // step deeper than its parent, so back from it
+                    // moves as back, never forward.
+                    key in NESTED_PAGES -> depth(NESTED_PAGES.getValue(key)) + 1
+                    else -> 1
                 }
                 val forward = depth(targetState) >= depth(initialState)
                 when {
@@ -292,7 +297,7 @@ fun SettingsScreen(
                         if (page != null) {
                             item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = { openKey = NESTED_PAGES[openKey] }) }
                             PAGE_CONTENT[page.key]?.let { content ->
-                                item(key = "content:${page.key}") { content() }
+                                item(key = "content:${page.key}") { content { openKey = it } }
                             }
                             // A page of section pages (Audio Lab): one row per section, each
                             // opening its own page. The sections' settings are claimed on
@@ -518,6 +523,7 @@ private fun sectionPageSummary(child: SettingsCategory): String {
         }
         "audio-effects" -> {
             val active = buildList {
+                if (pb.room.enabled) add("3D room · ${pb.room.preset.label}")
                 val preset = RemixPreset.matching(sound)
                 if (preset == null) add("Custom remix")
                 else if (preset != RemixPreset.NORMAL) add(preset.label)

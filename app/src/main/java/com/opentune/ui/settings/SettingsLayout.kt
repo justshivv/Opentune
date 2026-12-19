@@ -31,7 +31,7 @@ internal val FOLDED_TAIL = mapOf(
     "Spotify & Discord" to 3,
 )
 
-internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates", "Discord card", "Equalizer", "Audio effects", "Audio quality", "Transition", "Output")
+internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates", "Discord card", "Equalizer", "Audio effects", "3D room", "Audio quality", "Transition", "Output")
 
 /** Subsections whose settings sit side by side in one row instead of stacked: the two developers. */
 internal val SIDE_BY_SIDE_GROUPS = setOf("Developers")
@@ -98,7 +98,15 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "audio-effects", "Audio effects", "Remix, clarity and spatial sound", AppIcons.AutoAwesome,
         listOf(
-            "Audio effects" to listOf("3D room", "Remix", "Clarity", "Spatial audio", "System spatial audio"),
+            "Audio effects" to listOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
+        ),
+    ),
+    // The 3D room's own page, opened from its gallery card in Audio
+    // effects. Its one claimed row is the switch the page itself owns.
+    SettingsCategory(
+        "audio-room", "3D room", "The music stands in a room, placed by hand", AppIcons.SurroundSound,
+        listOf(
+            "3D room" to listOf("3D room"),
         ),
     ),
     // Audio Lab section page, opened from Audio Lab's Audio quality row.
@@ -237,7 +245,7 @@ internal val SETTINGS_CATEGORIES = listOf(
  * the page that opens it. Back from a nested page returns to its parent, and
  * search names a nested setting by its parent page and its group.
  */
-internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account", "audio-equalizer" to "audio", "audio-effects" to "audio", "audio-quality" to "audio", "audio-transition" to "audio", "audio-output" to "audio")
+internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account", "audio-equalizer" to "audio", "audio-effects" to "audio", "audio-quality" to "audio", "audio-transition" to "audio", "audio-output" to "audio", "audio-room" to "audio-effects")
 
 /**
  * A page whose sections are pages of their own: parent page to its section
