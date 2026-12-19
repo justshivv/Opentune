@@ -75,6 +75,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.SingletonImageLoader
 import com.opentune.BuildConfig
+import com.opentune.data.DataBackup
 import com.opentune.data.LogExport
 import com.opentune.data.UpdateCheck
 import com.opentune.data.Updater
@@ -132,8 +133,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
@@ -824,35 +823,40 @@ private fun settingsSections(
         playlistCacheBytes = if (lib.cachePlaylists) withContext(Dispatchers.IO) { com.opentune.data.library.LibraryCache.playlistBytes() } else 0L
     }
 
+    // Podcasts go in the export only when the person says so: a private feed's link can hold its key.
+    // Saveable: the file picker's answer can come back to a recreated screen.
+    var askPodcastExport by rememberSaveable { mutableStateOf(false) }
+    var exportPodcasts by rememberSaveable { mutableStateOf(false) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
+        val withPodcasts = exportPodcasts
         scope.launch {
             message = runCatching {
                 withContext(Dispatchers.IO) {
-                    val doc = buildJsonObject {
-                        put("app", "NepTune")
-                        put("version", 1)
-                        put("settings", AppSettings.exportJson())
-                        put("history", History.exportJson())
-                        put("library", LibraryStore.exportJson())
-                    }
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(doc.toString().toByteArray()) }
+                    val doc = DataBackup.export(includePodcasts = withPodcasts)
+                    checkNotNull(context.contentResolver.openOutputStream(uri)).use { it.write(doc.toString().toByteArray()) }
                 }
-                "Exported settings, history, likes and playlists."
+                if (withPodcasts) "Exported settings, history, likes, playlists and podcasts."
+                else "Exported settings, history, likes and playlists."
             }.getOrElse { com.opentune.i18n.Tr.f("Export failed: {0}", it.message) }
         }
+    }
+    fun export(withPodcasts: Boolean) {
+        askPodcastExport = false
+        exportPodcasts = withPodcasts
+        exporter.launchSafely(context, "opentune-backup.json")
     }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             message = runCatching {
                 val doc = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { AppSettings.json.parseToJsonElement(it.readBytes().decodeToString()) }
-                } as? JsonObject ?: error("not a NepTune export")
-                doc["settings"]?.let(AppSettings::importJson)
-                doc["history"]?.let(History::importJson)
-                doc["library"]?.let(LibraryStore::importJson)
-                "Imported settings, history, likes and playlists."
+                    context.contentResolver.openInputStream(uri)?.use {
+                        AppSettings.json.parseToJsonElement(it.readBytes().decodeToString())
+                    } as? JsonObject ?: error("not a NepTune export")
+                }
+                if (DataBackup.import(doc)) "Imported data and merged podcast subscriptions and progress."
+                else "Imported settings, history, likes and playlists."
             }.getOrElse { com.opentune.i18n.Tr.f("Import failed: {0}", it.message) }
         }
     }
@@ -1172,6 +1176,20 @@ private fun settingsSections(
                 }
             },
             onDismiss = { folderDialog = false },
+        )
+    }
+    if (askPodcastExport) {
+        FloatingDialog(
+            onDismissRequest = { askPodcastExport = false },
+            title = { Text("Include podcasts?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Your podcast subscriptions and progress go in the file too. A private or paid feed's link can hold its access key, and anyone with the file could use it.")
+                    Text("Left out, episodes from podcast feeds in your history, likes and playlists are left out of the file as well.")
+                }
+            },
+            confirmButton = { SheetButton("Include podcasts", onClick = { export(withPodcasts = true) }) },
+            dismissButton = { SheetButton("Leave them out", onClick = { export(withPodcasts = false) }) },
         )
     }
     message?.let { m ->
@@ -2510,11 +2528,16 @@ private fun settingsSections(
                 Entry("Wrapped", "wrapped story year review stats recap top artists") {
                     NavRow("Wrapped", onOpenWrapped, summary = "Your listening as an animated story", icon = ImageVector.vectorResource(AppIcons.AutoAwesome))
                 },
-                Entry("Export data", "backup json") {
-                    NavRow("Export data", { exporter.launchSafely(context, "opentune-backup.json") }, summary = "Settings, history, likes and playlists, as one JSON file", icon = ImageVector.vectorResource(AppIcons.Upload))
+                Entry("Export data", "backup json podcasts rss") {
+                    NavRow("Export data", {
+                        // Looking through the history and library for feeds is too much for the main thread.
+                        scope.launch {
+                            if (withContext(Dispatchers.Default) { DataBackup.hasPodcasts() }) askPodcastExport = true else export(withPodcasts = false)
+                        }
+                    }, summary = "Settings, history, likes and playlists, and podcasts if you choose, as one JSON file", icon = ImageVector.vectorResource(AppIcons.Upload))
                 },
-                Entry("Import data", "restore json") {
-                    NavRow("Import data", { importer.launchSafely(context, arrayOf("application/json")) }, summary = "Replaces the settings, history, likes and playlists on this device", icon = ImageVector.vectorResource(AppIcons.Download))
+                Entry("Import data", "restore json podcasts rss") {
+                    NavRow("Import data", { importer.launchSafely(context, arrayOf("application/json")) }, summary = "Replaces the settings, history, likes and playlists on this device, and adds any podcasts in the file", icon = ImageVector.vectorResource(AppIcons.Download))
                 },
                 Entry("Clear listening history", "delete history") {
                     NavRow("Clear listening history", { History.clear(); com.opentune.data.history.ListenedCollections.clear(); message = "Listening history cleared." }, summary = "Removes Recents and Replay data", icon = ImageVector.vectorResource(AppIcons.DeleteSweep))
