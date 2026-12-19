@@ -340,6 +340,13 @@ internal fun RoomStage(session: RoomPageSession, collapse: Float) {
                 else it.room.copy(listenerX = x, listenerY = y),
             )
         }
+    fun lift(source: Boolean, height: Float) =
+        AppSettings.updatePlayback {
+            it.copy(
+                room = if (source) it.room.copy(sourceHeight = height)
+                else it.room.copy(listenerHeight = height),
+            )
+        }
     val density = LocalDensity.current
     val cardShape = AppShapes.extraLarge
     val pictureShape = AppShapes.large
@@ -398,6 +405,7 @@ internal fun RoomStage(session: RoomPageSession, collapse: Float) {
                 room = room,
                 time = roomTime,
                 onMove = { source, x, y -> move(source, x, y) },
+                onHeight = { source, height -> lift(source, height) },
                 modifier = Modifier.fillMaxWidth().height(stageHeight),
                 reducedMotion = reduced,
                 // One selection, shared both ways: tapping a
@@ -435,7 +443,7 @@ internal fun RoomHint() {
             ),
     ) {
         Text(
-            tr("Tap a point to select it, drag it to move it, drag the room to turn it, double-tap to face it again"),
+            tr("Tap a point to select it, drag it to move it, two fingers to lift it, drag the room to turn it, double-tap to face it again"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 14.dp),
@@ -480,6 +488,7 @@ internal fun RoomControls(session: RoomPageSession) {
                 )
                 val x = if (placingMusic) room.sourceX else room.listenerX
                 val y = if (placingMusic) room.sourceY else room.listenerY
+                val height = if (placingMusic) room.sourceHeight else room.listenerHeight
                 // The placing sliders are a map of the room above,
                 // not magnitudes: the listener's back is to us, so
                 // slider-left is the picture's left and the
@@ -505,6 +514,16 @@ internal fun RoomControls(session: RoomPageSession) {
                     },
                     y, -1f..1f, physical = true,
                 ) { v -> move(placingMusic, x, v) }
+                RoomSlider(
+                    "Height",
+                    "${(height * room.ceilingMetres).oneDecimal()} m up",
+                    height, 0f..1f,
+                ) { v ->
+                    update {
+                        if (placingMusic) it.copy(sourceHeight = v)
+                        else it.copy(listenerHeight = v)
+                    }
+                }
                 Text(
                     tr("The music stands ${room.distance.oneDecimal()} m from you"),
                     style = MaterialTheme.typography.bodySmall,
@@ -562,6 +581,7 @@ internal fun RoomControls(session: RoomPageSession) {
                         it.copy(
                             sourceX = 0f, sourceY = 0.45f,
                             listenerX = 0f, listenerY = -0.2f,
+                            sourceHeight = 0.42f, listenerHeight = 0.39f,
                             walls = RoomWalls.WOOD, sizeScale = 1f, amount = 1f,
                         )
                     }
@@ -581,7 +601,7 @@ internal fun RoomControls(session: RoomPageSession) {
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        tr("Placing, walls, size and room sound back as designed; the room itself stays chosen"),
+                        tr("Placing and height, walls, size and room sound back as designed; the room itself stays chosen"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp),

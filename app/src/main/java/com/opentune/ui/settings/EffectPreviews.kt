@@ -304,9 +304,12 @@ internal fun SpatialPreview(on: Boolean, time: State<Float>, modifier: Modifier 
  * the ring, the floor guides and the Placing controls below all
  * follow the same selection — and dragging it moves it on the floor
  * under the finger exactly — the grab offset is kept, so the point
- * never jumps to the fingertip — and dragging the empty room turns
- * the camera around it. Double-tapping the empty room returns the
- * camera home. The picture is the control, not an illustration.
+ * never jumps to the fingertip — at whatever height it stands, and
+ * two fingers lift or lower the held or selected point between
+ * floor and ceiling, its stem growing and shrinking with it.
+ * Dragging the empty room turns the camera around it.
+ * Double-tapping the empty room returns the camera home. The
+ * picture is the control, not an illustration.
  *
  * One projection serves drawing, hit testing and the finger's way
  * back onto the floor, so what is seen is exactly what is grabbed,
@@ -412,6 +415,7 @@ internal fun RoomPreview(
     room: RoomSettings,
     time: State<Float>,
     onMove: (source: Boolean, x: Float, y: Float) -> Unit,
+    onHeight: (source: Boolean, height: Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     reducedMotion: Boolean = false,
     interactive: Boolean = true,
@@ -436,14 +440,23 @@ internal fun RoomPreview(
     // Drawn positions: the finger's own, updated the moment it moves.
     var sourceAt by remember { mutableStateOf(Offset(room.sourceX, room.sourceY)) }
     var listenerAt by remember { mutableStateOf(Offset(room.listenerX, room.listenerY)) }
-    LaunchedEffect(room.sourceX, room.sourceY, room.listenerX, room.listenerY) {
+    var sourceHeightAt by remember { mutableFloatStateOf(room.sourceHeight) }
+    var listenerHeightAt by remember { mutableFloatStateOf(room.listenerHeight) }
+    LaunchedEffect(
+        room.sourceX, room.sourceY, room.listenerX, room.listenerY,
+        room.sourceHeight, room.listenerHeight,
+    ) {
         if (draggingSource == null) {
             sourceAt = Offset(room.sourceX, room.sourceY)
             listenerAt = Offset(room.listenerX, room.listenerY)
+            sourceHeightAt = room.sourceHeight
+            listenerHeightAt = room.listenerHeight
         }
     }
     val currentOnMove by rememberUpdatedState(onMove)
+    val currentOnHeight by rememberUpdatedState(onHeight)
     val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentSelected by rememberUpdatedState(selectedSource)
     // The points' names, measured once — the draw phase only places
     // them, it never measures or allocates text per frame.
     val measurer = rememberTextMeasurer()
@@ -471,7 +484,9 @@ internal fun RoomPreview(
     val away = abs(sourceAt.x - HOME_SOURCE.x) > 0.001f ||
             abs(sourceAt.y - HOME_SOURCE.y) > 0.001f ||
             abs(listenerAt.x - HOME_LISTENER.x) > 0.001f ||
-            abs(listenerAt.y - HOME_LISTENER.y) > 0.001f
+            abs(listenerAt.y - HOME_LISTENER.y) > 0.001f ||
+            abs(sourceHeightAt - HOME_SOURCE_HEIGHT) > 0.001f ||
+            abs(listenerHeightAt - HOME_LISTENER_HEIGHT) > 0.001f
 
     Box(modifier) {
         Canvas(
@@ -481,8 +496,8 @@ internal fun RoomPreview(
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val camera = lastCamera[0] ?: return@awaitEachGesture
                     val reach = 28.dp.toPx()
-                    val srcSeen = camera.project(sourceAt.x, SOURCE_HEIGHT, sourceAt.y)
-                    val lisSeen = camera.project(listenerAt.x, LISTENER_HEIGHT, listenerAt.y)
+                    val srcSeen = camera.project(sourceAt.x, sourceHeightAt, sourceAt.y)
+                    val lisSeen = camera.project(listenerAt.x, listenerHeightAt, listenerAt.y)
                     val srcDistance = (down.position - srcSeen.point).getDistance()
                     val lisDistance = (down.position - lisSeen.point).getDistance()
                     val hit: Boolean? = when {
@@ -503,9 +518,66 @@ internal fun RoomPreview(
                     var grab = Offset.Zero
                     var lastPublish = 0L
                     var pending: Offset? = null
+                    // Two fingers lift: the held point, or the selected
+                    // one when the fingers land on empty room. Once a
+                    // lift ends, the finger left behind is spent until
+                    // every finger leaves, so it never jumps into a
+                    // drag or a turn the listener did not ask for.
+                    var lifting: Boolean? = null
+                    var liftStartY = 0f
+                    var liftStartHeight = 0f
+                    var pendingHeight: Float? = null
+                    var spent = false
                     while (true) {
                         val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.pressed } ?: break
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        if (spent) {
+                            pressed.forEach { it.consume() }
+                            continue
+                        }
+                        if (pressed.size >= 2) {
+                            if (lifting == null) {
+                                // Settle any drag in flight before the
+                                // lift takes the point over.
+                                if (hit != null && pending != null) {
+                                    currentOnMove(hit, pending!!.x, pending!!.y)
+                                    pending = null
+                                }
+                                lifting = hit ?: currentSelected
+                                dragging = true
+                                draggingSource = lifting
+                                currentOnSelect(lifting!!)
+                                liftStartY = (pressed[0].position.y + pressed[1].position.y) / 2f
+                                liftStartHeight = if (lifting!!) sourceHeightAt else listenerHeightAt
+                            }
+                            val centroidY = (pressed[0].position.y + pressed[1].position.y) / 2f
+                            // A full picture's travel is the full
+                            // floor-to-ceiling range, at any stage size.
+                            val height = (liftStartHeight + (liftStartY - centroidY) / size.height)
+                                .coerceIn(0f, 1f)
+                            if (lifting!!) sourceHeightAt = height else listenerHeightAt = height
+                            pendingHeight = height
+                            val now = pressed[0].uptimeMillis
+                            if (now - lastPublish >= 33L) {
+                                lastPublish = now
+                                currentOnHeight(lifting!!, height)
+                                pendingHeight = null
+                            }
+                            pressed.forEach { it.consume() }
+                            continue
+                        }
+                        if (lifting != null) {
+                            if (pendingHeight != null) {
+                                currentOnHeight(lifting!!, pendingHeight!!)
+                                pendingHeight = null
+                            }
+                            lifting = null
+                            spent = true
+                            pressed.forEach { it.consume() }
+                            continue
+                        }
+                        val change = pressed.first()
                         if (!dragging &&
                             (change.position - down.position).getDistance() > viewConfiguration.touchSlop
                         ) {
@@ -527,7 +599,7 @@ internal fun RoomPreview(
                             // room the finger is measured against.
                             val live = lastCamera[0] ?: camera
                             val samples = change.historical.map { it.position } + change.position
-                            val height = if (hit) SOURCE_HEIGHT else LISTENER_HEIGHT
+                            val height = if (hit) sourceHeightAt else listenerHeightAt
                             for (sample in samples) {
                                 // Back through the projection at the
                                 // point's own height — not the floor
@@ -576,6 +648,9 @@ internal fun RoomPreview(
                     if (hit != null && pending != null) {
                         currentOnMove(hit, pending!!.x, pending!!.y)
                     }
+                    if (lifting != null && pendingHeight != null) {
+                        currentOnHeight(lifting!!, pendingHeight!!)
+                    }
                     draggingSource = null
                     if (!dragging && hit == null) {
                         if (down.uptimeMillis - lastTap < 320L) {
@@ -607,24 +682,24 @@ internal fun RoomPreview(
             drawFacingWedge(camera, listenerAt, line, dim)
 
             // Far point first, so the nearer one covers it as the room turns.
-            val srcSeen = camera.project(sourceAt.x, SOURCE_HEIGHT, sourceAt.y)
-            val lisSeen = camera.project(listenerAt.x, LISTENER_HEIGHT, listenerAt.y)
+            val srcSeen = camera.project(sourceAt.x, sourceHeightAt, sourceAt.y)
+            val lisSeen = camera.project(listenerAt.x, listenerHeightAt, listenerAt.y)
             if (srcSeen.depth >= lisSeen.depth) {
                 drawRoomSource(
-                    camera, sourceAt, tertiary, line, if (interactive) musicLabel else null,
+                    camera, sourceAt, sourceHeightAt, tertiary, line, if (interactive) musicLabel else null,
                     t, on, dim, interactive && selectedSource, draggingSource == true, !interactive,
                 )
                 drawRoomListener(
-                    camera, listenerAt, line, faint, if (interactive) youLabel else null,
+                    camera, listenerAt, listenerHeightAt, line, faint, if (interactive) youLabel else null,
                     dim, interactive && !selectedSource, draggingSource == false, !interactive, stage,
                 )
             } else {
                 drawRoomListener(
-                    camera, listenerAt, line, faint, if (interactive) youLabel else null,
+                    camera, listenerAt, listenerHeightAt, line, faint, if (interactive) youLabel else null,
                     dim, interactive && !selectedSource, draggingSource == false, !interactive, stage,
                 )
                 drawRoomSource(
-                    camera, sourceAt, tertiary, line, if (interactive) musicLabel else null,
+                    camera, sourceAt, sourceHeightAt, tertiary, line, if (interactive) musicLabel else null,
                     t, on, dim, interactive && selectedSource, draggingSource == true, !interactive,
                 )
             }
@@ -641,8 +716,12 @@ internal fun RoomPreview(
                     // the listener turned it to look from.
                     sourceAt = HOME_SOURCE
                     listenerAt = HOME_LISTENER
+                    sourceHeightAt = HOME_SOURCE_HEIGHT
+                    listenerHeightAt = HOME_LISTENER_HEIGHT
                     currentOnMove(true, HOME_SOURCE.x, HOME_SOURCE.y)
                     currentOnMove(false, HOME_LISTENER.x, HOME_LISTENER.y)
+                    currentOnHeight(true, HOME_SOURCE_HEIGHT)
+                    currentOnHeight(false, HOME_LISTENER_HEIGHT)
                 },
             ) {
                 Icon(ImageVector.vectorResource(AppIcons.RestartAlt), null, Modifier.size(15.dp))
@@ -694,8 +773,8 @@ private const val HOME_PITCH = 24f
 private val HOME_SOURCE = Offset(0f, 0.45f)
 private val HOME_LISTENER = Offset(0f, -0.2f)
 
-private const val SOURCE_HEIGHT = 0.42f
-private const val LISTENER_HEIGHT = 0.39f
+private const val HOME_SOURCE_HEIGHT = 0.42f
+private const val HOME_LISTENER_HEIGHT = 0.39f
 
 private val RoomEdges = arrayOf(
     intArrayOf(0, 1), intArrayOf(1, 3), intArrayOf(3, 2), intArrayOf(2, 0),
@@ -797,6 +876,7 @@ private fun DrawScope.drawRoomStem(camera: RoomCamera, at: Offset, height: Float
 private fun DrawScope.drawRoomSource(
     camera: RoomCamera,
     at: Offset,
+    height: Float,
     color: Color,
     line: Color,
     label: TextLayoutResult?,
@@ -807,8 +887,8 @@ private fun DrawScope.drawRoomSource(
     held: Boolean,
     compact: Boolean,
 ) {
-    drawRoomStem(camera, at, SOURCE_HEIGHT, color, dim)
-    val seen = camera.project(at.x, SOURCE_HEIGHT, at.y)
+    drawRoomStem(camera, at, height, color, dim)
+    val seen = camera.project(at.x, height, at.y)
     val r = (if (compact) 4.5f else 6f).dp.toPx() * seen.scale * camera.roomScale
     val pulse = if (on) 0.5f + 0.5f * sin(t * 2.2f) else 0f
     val glow = r * (2.35f + 0.35f * pulse)
@@ -893,6 +973,7 @@ private fun DrawScope.drawPointLabel(
 private fun DrawScope.drawRoomListener(
     camera: RoomCamera,
     at: Offset,
+    height: Float,
     line: Color,
     faint: Color,
     label: TextLayoutResult?,
@@ -902,12 +983,12 @@ private fun DrawScope.drawRoomListener(
     compact: Boolean,
     stage: Color,
 ) {
-    drawRoomStem(camera, at, LISTENER_HEIGHT, line, dim)
+    drawRoomStem(camera, at, height, line, dim)
     // The head is a thing in the room, so it grows with the room
     // the way the walls do, keeping its proportion of it.
     val headSize = 0.11f * camera.roomScale
     val cx = at.x * camera.halfX
-    val cy = (LISTENER_HEIGHT - 0.5f) * 2f * camera.halfY
+    val cy = (height - 0.5f) * 2f * camera.halfY
     val cz = at.y * camera.halfZ
     val center = camera.projectWorld(cx, cy, cz)
     val radius = max(camera.pixels(center, headSize), (if (compact) 7f else 9f).dp.toPx() * camera.roomScale)
