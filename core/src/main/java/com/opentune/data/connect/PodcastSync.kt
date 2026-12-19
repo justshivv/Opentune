@@ -33,23 +33,27 @@ internal class PodcastSync(
     private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private val jobs = mutableListOf<Job>()
-    private var lastCreated = 0L
     /**
-     * This device's parts the relays hold (seen replayed), by index. One past the parts there are
-     * now (the list shrank, here or before a restart) is replaced with an empty part: it may hold
-     * a removed show's private feed address.
+     * This device's parts as the relays replayed them, by index, not yet compared with what was
+     * sent. One that differs (a relay that connected after it was sent, a part from before a
+     * restart) is sent again; one past the parts there are now (the list shrank) is replaced
+     * with an empty part, as it may hold a removed show's private feed address.
      */
-    private val stored = MutableStateFlow<Set<Int>>(emptySet())
+    private val replayed = MutableStateFlow<Map<Int, PodcastBackup>>(emptyMap())
 
     fun start(scope: CoroutineScope) {
         // Listen before the pool starts so an immediate replay cannot be missed.
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
             transport.events.collect { event ->
-                val part = mail.open(event) ?: return@collect
+                // This device's own parts as they were sent: even one that wouldn't check out
+                // now (dated ahead) may hold a private feed address.
+                val part = mail.open(event, checked = false) ?: return@collect
                 currentCoroutineContext().ensureActive()
-                if (part.device != myId) merge(part.data)
-                else if (part.data == PodcastBackup()) stored.update { it - part.index }
-                else stored.update { it + part.index }
+                if (part.device != myId) merge(part.data.checked())
+                else {
+                    lastCreated.accumulateAndGet(event.createdAt) { a, b -> maxOf(a, b) }
+                    replayed.update { it + (part.index to part.data) }
+                }
             }
         }
         jobs += scope.launch {
@@ -60,6 +64,15 @@ internal class PodcastSync(
     }
 
     fun stop() = jobs.forEach { it.cancel() }
+
+    private companion object {
+        /**
+         * The newest created_at this app sent or saw of its own parts: a replacement must be later,
+         * as relays keep the newest, and on a tie the lower id. Shared by each session's sync, as a
+         * new one can start within the same second; a replay raises it after a clock went back.
+         */
+        val lastCreated = java.util.concurrent.atomic.AtomicLong(0L)
+    }
 
     private suspend fun share() {
         val sent = mutableMapOf<Int, PodcastBackup>()
@@ -76,12 +89,13 @@ internal class PodcastSync(
             }
             val revision = changes.value
             val current = PodcastMail.parts(myId, snapshot())
-            val known = stored.value
-            val stale = (known + sent.keys).filter { it >= current.size }.sorted()
+            val seen = replayed.value
+            for ((index, data) in seen) if (sent[index] != data) sent.remove(index)
+            val stale = (seen.filterValues { it != PodcastBackup() }.keys + sent.keys).filter { it >= current.size }.sorted()
             val parts = current + stale.map { PodcastPart(myId, it, PodcastBackup()) }
             var failed = false
             // Use the same timestamp for different tags. Only replacements need a later second.
-            val created = maxOf(System.currentTimeMillis() / 1000, lastCreated + 1)
+            val created = maxOf(System.currentTimeMillis() / 1000, lastCreated.get() + 1)
             for (part in parts) {
                 if (sent[part.index] == part.data) continue
                 val event = mail.event(part, created)
@@ -90,16 +104,18 @@ internal class PodcastSync(
                     failed = true
                     break
                 }
-                lastCreated = created
+                lastCreated.accumulateAndGet(created) { a, b -> maxOf(a, b) }
                 sent[part.index] = part.data
                 delay(pace)
             }
             // Throttle continuous playback without waiting for it to stop. Retry a refused
             // part even if the library doesn't change. Refresh stored events daily.
             delay(interval)
-            if (!failed) withTimeoutOrNull(refreshAt - elapsedMs()) {
-                // A change here, or a part of ours replayed that may now be past the end.
-                kotlinx.coroutines.flow.merge(changes.filter { it != revision }, stored.filter { it != known }).first()
+            if (failed) continue
+            replayed.update { it - seen.keys }
+            withTimeoutOrNull(refreshAt - elapsedMs()) {
+                // A change here, or a part of ours replayed since.
+                kotlinx.coroutines.flow.merge(changes.filter { it != revision }, replayed.filter { it.isNotEmpty() }).first()
             }
         }
     }

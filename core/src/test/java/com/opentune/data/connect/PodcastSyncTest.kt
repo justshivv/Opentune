@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -100,8 +101,18 @@ class PodcastSyncTest {
         assertFalse(saved in PodcastBackup.retainedProgress(ahead + saved))
     }
 
+    @Test fun ownDatesFromAClockThatRanFastAreBroughtBack() {
+        val now = 10_000_000_000L
+        val far = now + 2 * 24 * 60 * 60_000L
+        val ahead = PodcastBackup().subscription(show, true, far).copy(progress = listOf(played.copy(updatedAt = far)))
+        val fixed = ahead.datedBy(now)
+        assertEquals(now, fixed.followedAt[show.browseId])
+        assertEquals(now, fixed.progress.single().updatedAt)
+        assertEquals(followed, followed.datedBy(now))
+    }
+
     // A part past the end of the list (it shrank, maybe before a restart) may hold a removed
-    // private feed: it's replaced with an empty one.
+    // private feed: it's replaced with an empty one, even dated so far ahead it wouldn't check out.
     @Test fun partsPastTheEndAreEmptiedEvenAfterARestart() = runBlocking {
         val sent = Channel<PodcastPart>(Channel.UNLIMITED)
         val pool = object : RoomTransport {
@@ -112,7 +123,8 @@ class PodcastSyncTest {
             override fun publish(event: NostrEvent) = sent.trySend(checkNotNull(mail.open(event))).isSuccess
         }
         // Stored before the restart: a second part, with the show since removed.
-        pool.events.emit(mail.event(PodcastPart("phone", 1, followed), 50))
+        val far = System.currentTimeMillis() + 2 * 24 * 60 * 60_000L
+        pool.events.emit(mail.event(PodcastPart("phone", 1, PodcastBackup().subscription(show, true, far)), 50))
         val sync = PodcastSync(mail, "phone", pool, MutableStateFlow(0L), { PodcastBackup(progress = listOf(played)) }, {}, interval = 1, pace = 0)
         sync.start(this)
         try {
@@ -225,6 +237,33 @@ class PodcastSyncTest {
         } finally {
             a.sync.stop()
             b.sync.stop()
+        }
+    }
+
+    // A relay that connects after a part was sent replays an older copy: it's sent again.
+    @Test fun anOlderCopyReplayedLaterIsSentAgain() = runBlocking {
+        val sent = Channel<PodcastPart>(Channel.UNLIMITED)
+        val pool = object : RoomTransport {
+            override val connected = MutableStateFlow(1)
+            override val events = MutableSharedFlow<NostrEvent>()
+            override fun start() {}
+            override fun close() {}
+            override fun publish(event: NostrEvent) = sent.trySend(checkNotNull(mail.open(event))).isSuccess
+        }
+        val sync = PodcastSync(mail, "phone", pool, MutableStateFlow(0L), { followed }, {}, interval = 1, pace = 0)
+        sync.start(this)
+        try {
+            withTimeout(5000) {
+                assertEquals(followed, sent.receive().data)
+                pool.events.emit(mail.event(PodcastPart("phone", 0, PodcastBackup()), 10))
+                assertEquals(followed, sent.receive().data)
+                // The copy sent, echoed back, changes nothing.
+                pool.events.emit(mail.event(PodcastPart("phone", 0, followed), 11))
+                delay(50)
+                assertTrue(sent.tryReceive().isFailure)
+            }
+        } finally {
+            sync.stop()
         }
     }
 

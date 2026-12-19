@@ -80,7 +80,7 @@ object Podcasts {
         file = f
         generation++
         if (f.isFile) runCatching { json.decodeFromString(PodcastBackup.serializer(), f.readText()) }
-            .onSuccess { applyBackup(it) }
+            .onSuccess { applyBackup(it.datedBy(System.currentTimeMillis())) }
     }
 
     /** Lets go of the file and forgets everything, so a test's podcasts don't reach the next test. */

@@ -76,6 +76,21 @@ data class PodcastBackup internal constructor(
         )
     }
 
+    /**
+     * This device's own data with any date more than a day past [now] brought back to [now]: written
+     * while its clock ran fast, each later change would follow on from it, and every other device
+     * would leave those changes out (see [checked]) until its clock caught up.
+     */
+    internal fun datedBy(now: Long): PodcastBackup {
+        val latest = now + DAY_MS
+        fun Long.capped() = if (this > latest) now else this
+        return copy(
+            progress = progress.map { if (it.updatedAt > latest) it.copy(updatedAt = now) else it },
+            followedAt = followedAt.mapValues { it.value.capped() },
+            removedAt = removedAt.mapValues { it.value.capped() },
+        )
+    }
+
     companion object {
         private const val DAY_MS = 24 * 60 * 60_000L
 
