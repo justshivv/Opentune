@@ -173,7 +173,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
                         room = pb.room,
                         time = roomTime,
                         onMove = { _, _, _ -> },
-                        modifier = Modifier.fillMaxWidth().height(132.dp),
+                        modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
                         reducedMotion = reduced,
                         interactive = false,
                     )
@@ -224,7 +224,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
                     sound.speed,
                     sound.pitch,
                     speedTime,
-                    Modifier.fillMaxWidth().height(132.dp),
+                    Modifier.fillMaxWidth().height(EffectStageHeight),
                     reduced = reduced,
                 )
             },
@@ -290,7 +290,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             },
             onVisible = { reverbVisible = it },
             preview = {
-                ReverbPreview(sound.reverb, sound.reverbAmount, reverbTime, Modifier.fillMaxWidth().height(132.dp), reduced = reduced)
+                ReverbPreview(sound.reverb, sound.reverbAmount, reverbTime, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = reduced)
             },
             options = {
                 FlowRow(
@@ -380,7 +380,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             preview = {
                 OrbitPreview(
                     sound.eightD, sound.space,
-                    Modifier.fillMaxWidth().height(132.dp),
+                    Modifier.fillMaxWidth().height(EffectStageHeight),
                     reduced = reduced,
                     visible = orbitVisible,
                     showSpace = shownMode == "3D",
@@ -446,7 +446,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             },
             onVisible = { bassVisible = it },
             preview = {
-                BassPreview(sound.bassBoost, bassTime, Modifier.fillMaxWidth().height(132.dp), reduced = reduced)
+                BassPreview(sound.bassBoost, bassTime, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = reduced)
             },
             options = {
                 EffectSlider(
@@ -474,7 +474,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             onChecked = { v -> AppSettings.updatePlayback { it.copy(clarity = v) } },
             onVisible = { clarityVisible = it },
             preview = {
-                ClarityPreview(pb.clarity, clarityTime, Modifier.fillMaxWidth().height(132.dp), reduced = reduced)
+                ClarityPreview(pb.clarity, clarityTime, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = reduced)
             },
         )
 
@@ -492,7 +492,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             onChecked = { v -> AppSettings.updatePlayback { it.copy(spatialAudio = v) } },
             onVisible = { spatialVisible = it },
             preview = {
-                SpatialPreview(pb.spatialAudio, spatialTime, Modifier.fillMaxWidth().height(132.dp), reduced = reduced)
+                SpatialPreview(pb.spatialAudio, spatialTime, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = reduced)
             },
             footer = {
                 RowDivider()
@@ -543,7 +543,7 @@ private fun EffectCard(
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                .padding(EffectStageInset)
                 .clip(AppShapes.large)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier),

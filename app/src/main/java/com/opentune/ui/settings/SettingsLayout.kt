@@ -45,7 +45,6 @@ internal val MAIN_PAGE_ONLY = emptySet<String>()
 internal val GROUP_NOTES = mapOf(
     "YouTube Music" to "A Google account can have Personal and Brand profiles. Each has its own library, likes and history.",
     "Connected services" to "Each one is optional. Spotify brings over your playlists; songs still play through NepTune's own sources.",
-    "Transition" to "Automix blends on the beat where it suits the two songs; Crossfade is the plain timed blend. Only one of them runs at a time.",
     "Output" to "Bit-perfect sends the file to a USB DAC untouched, past Android's mixer. Everything else plays through Android's output as usual.",
 )
 
@@ -131,6 +130,7 @@ internal val SETTINGS_CATEGORIES = listOf(
             "Transition" to listOf(
                 "Automix", "Automix performance", "Automix length", "Tempo match", "Always mix",
                 "Crossfade", "Keep albums gapless",
+                "Fade on pause and skip", "Fade length", "Skip silence",
             ),
         ),
     ),
@@ -144,7 +144,6 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "playback", "Playback", "Loading ahead, autoplay, headphones and music videos", AppIcons.PlayCircle,
         listOf(
-            "Between songs" to listOf("Fade on pause and skip", "Fade length", "Skip silence"),
             "Loading ahead" to listOf("Data saver", "Preload upcoming songs", "Preload more songs", "Songs to preload", "Preload whole lossless songs", "Boost preloading on Wi-Fi"),
             "Autoplay and suggestions" to listOf("Autoplay", "Recommendations", "Smart shuffle", "Songs, not music videos", "Don't repeat songs in current session"),
             "Headphones and background" to listOf("Resume when headphones connect", "Resume after other apps", "Pause at zero volume", "Background playback", "Stop music on close from recents"),

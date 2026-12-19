@@ -161,6 +161,7 @@ private class Placed(val entry: Entry, val category: SettingsCategory, val group
 private val PAGE_CONTENT: Map<String, @Composable (openPage: (String) -> Unit) -> Unit> = mapOf(
     "audio-equalizer" to { EqualizerContent() },
     "audio-effects" to { openPage -> AudioEffectsContent(onOpenRoom = { openPage("audio-room") }) },
+    "audio-transition" to { TransitionContent() },
 )
 
 private val PAGE_OWNED: Map<String, Set<String>> = mapOf(
@@ -169,6 +170,13 @@ private val PAGE_OWNED: Map<String, Set<String>> = mapOf(
     // none renders again under them. Search still finds each by name.
     "audio-effects" to setOf("Remix", "Clarity", "Spatial audio", "System spatial audio"),
     "audio-room" to setOf("3D room"),
+    // The transition page is its cards; every claimed row lives
+    // on one, so none renders again under them.
+    "audio-transition" to setOf(
+        "Automix", "Automix performance", "Automix length", "Tempo match", "Always mix",
+        "Crossfade", "Keep albums gapless",
+        "Fade on pause and skip", "Fade length", "Skip silence",
+    ),
 )
 
 /**
