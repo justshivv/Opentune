@@ -292,6 +292,39 @@ class PodcastSyncTest {
         }
     }
 
+    // Positions saved as an episode plays (every 15 s) are shared now and then, not each time.
+    @Test fun positionsSavedWhilePlayingAreSharedNowAndThen() = runBlocking {
+        val sent = Channel<PodcastPart>(Channel.UNLIMITED)
+        val pool = object : RoomTransport {
+            override val connected = MutableStateFlow(1)
+            override val events = MutableSharedFlow<NostrEvent>()
+            override fun start() {}
+            override fun close() {}
+            override fun publish(event: NostrEvent) = sent.trySend(checkNotNull(mail.open(event))).isSuccess
+        }
+        val revision = MutableStateFlow(0L)
+        val playing = MutableStateFlow(0L)
+        var local = followed
+        val sync = PodcastSync(mail, "phone", pool, revision, { local }, {}, interval = 1, pace = 0, playing = playing, playingInterval = 300)
+        sync.start(this)
+        try {
+            withTimeout(5000) {
+                assertEquals(followed, sent.receive().data)
+                local = followed.copy(progress = listOf(played))
+                playing.value++
+                delay(100)
+                assertTrue(sent.tryReceive().isFailure)
+                assertEquals(listOf(played), sent.receive().data.progress)
+                // Stopped: shared at once.
+                local = followed.copy(progress = listOf(played.copy(updatedAt = 300)))
+                revision.value++
+                assertEquals(local.progress, withTimeout(200) { sent.receive() }.data.progress)
+            }
+        } finally {
+            sync.stop()
+        }
+    }
+
     @Test fun offlineChangesRetryAndIncomingEventsStopWithSession() = runBlocking {
         val sent = Channel<NostrEvent>(Channel.UNLIMITED)
         val received = Channel<PodcastBackup>(Channel.UNLIMITED)

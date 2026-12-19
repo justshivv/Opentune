@@ -31,7 +31,11 @@ internal class PodcastSync(
     private val merge: (PodcastBackup) -> Unit = Podcasts::mergeShared,
     private val interval: Long = 5_000L,
     private val pace: Long = 250L,
+    /** How often a position saved as an episode plays is shared: each would resend a whole part. */
+    private val playingInterval: Long = 5 * 60_000L,
     private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    /** Positions saved as an episode plays (see [Podcasts.playingChanges]). */
+    private val playing: StateFlow<Long> = Podcasts.playingChanges,
 ) {
     private val jobs = mutableListOf<Job>()
     /**
@@ -122,6 +126,8 @@ internal class PodcastSync(
             val seen = replayed.value
             for ((index, data) in seen) if (index in sent && sent[index] != data) sent.remove(index)
             val revision = changes.value
+            val tick = playing.value
+            val passAt = elapsedMs()
             val current = PodcastMail.parts(myId, snapshot())
             val known = published.value
             val parts = current + known.filter { it >= current.size }.sorted().map { PodcastPart(myId, it, PodcastBackup()) }
@@ -148,13 +154,17 @@ internal class PodcastSync(
             if (failed) continue
             // Replays looked at this pass; one that came in since stays, to be looked at next.
             replayed.update { m -> m.filterNot { (index, data) -> seen[index] === data } }
+            // As this pass left it: what it sent itself isn't news.
+            val sentOut = published.value
             withTimeoutOrNull(refreshAt - elapsedMs()) {
                 // A change here, a part of ours replayed since, or another relay connected.
                 kotlinx.coroutines.flow.merge(
                     changes.filter { it != revision },
-                    published.filter { it != known }.map { },
+                    published.filter { it != sentOut }.map { },
                     replayed.filter { it.isNotEmpty() }.map { },
                     joined.filter { it != relays }.map { },
+                    // A position saved as an episode plays: shared with the next pass at the latest.
+                    playing.filter { it != tick }.map { delay(passAt + playingInterval - elapsedMs()) },
                 ).first()
             }
         }

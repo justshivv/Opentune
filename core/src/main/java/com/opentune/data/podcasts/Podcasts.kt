@@ -113,6 +113,9 @@ object Podcasts {
     private var removedAt: Map<String, Long> = emptyMap()
     private val revision = MutableStateFlow(0L)
     internal val changes = revision.asStateFlow()
+    /** Positions saved while an episode plays: shared now and then, not with each save (see PodcastSync). */
+    private val playingRevision = MutableStateFlow(0L)
+    internal val playingChanges = playingRevision.asStateFlow()
 
     fun exportJson(): JsonElement = json.encodeToJsonElement(PodcastBackup.serializer(), snapshot().copy(removedAt = emptyMap()))
 
@@ -196,8 +199,9 @@ object Podcasts {
         return p.positionMs
     }
 
+    /** [playing]: saved as the episode plays on, not as it stops (see [playingChanges]). */
     @Synchronized
-    fun savePosition(videoId: String, positionMs: Long, durationMs: Long) {
+    fun savePosition(videoId: String, positionMs: Long, durationMs: Long, playing: Boolean = false) {
         val p = _progress.value[videoId] ?: return
         val finished = durationMs > 0 && positionMs >= durationMs - RESUME_MIN_MS
         val updated = p.copy(
@@ -207,7 +211,7 @@ object Podcasts {
             finished = finished,
             markedUnplayed = false,
         )
-        updateProgress(updated)
+        updateProgress(updated, playing)
     }
 
     @Synchronized
@@ -221,11 +225,11 @@ object Podcasts {
         ))
     }
 
-    private fun updateProgress(row: Progress) {
+    private fun updateProgress(row: Progress, playing: Boolean = false) {
         // The same caps as a merge (see PodcastBackup.retainedProgress): history and a queue's episodes apart.
         val rows = _progress.value + (row.episode.videoId to row)
         _progress.value = PodcastBackup.retainedProgress(rows.values, keep = row.episode.videoId).associateBy { it.episode.videoId }
-        save()
+        save(playing = playing)
     }
 
     /** Episodes started and not finished, most recent first. */
@@ -395,9 +399,9 @@ object Podcasts {
     /** A save is waiting to start: later changes ride on it, as it writes what's there when it starts. */
     private val saveWaiting = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    private fun save(notifySync: Boolean = true) {
+    private fun save(notifySync: Boolean = true, playing: Boolean = false) {
         // Before any early return: a change riding on a waiting save is still shared.
-        if (notifySync) revision.value++
+        if (notifySync) (if (playing) playingRevision else revision).value++
         val f = file ?: return
         val g = generation
         // A queue of a thousand episodes registers each one: one write covers them all.

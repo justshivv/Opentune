@@ -2149,7 +2149,7 @@ class PlaybackService : MediaLibraryService() {
         if (com.opentune.data.audiobooks.Audiobooks.isChapter(id)) {
             val meta = player.currentMediaItem?.mediaMetadata
             com.opentune.data.audiobooks.Audiobooks.save(id, player.currentPosition, meta?.albumTitle?.toString().orEmpty(), meta?.artist?.toString().orEmpty())
-        } else if (Podcasts.isEpisode(id)) Podcasts.savePosition(id, player.currentPosition, duration)
+        } else if (Podcasts.isEpisode(id)) Podcasts.savePosition(id, player.currentPosition, duration, playing = player.isPlaying)
         else com.opentune.data.library.ResumePoints.save(id, player.currentPosition, duration)
     }
 
