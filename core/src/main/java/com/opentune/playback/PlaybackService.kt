@@ -1758,6 +1758,8 @@ class PlaybackService : MediaLibraryService() {
             // Another app took the sound for good (a Reel, a Short): remembered, to play on when it's done.
             // Any other change (a pause or play by hand, the song's end) forgets it.
             pausedForOthersAt = if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) SystemClock.elapsedRealtime() else 0L
+            // Paused in a stall to buffer: not playing already, so no change of that says it stopped.
+            if (!playWhenReady) mediaSession?.player?.takeIf { it.playbackState == Player.STATE_BUFFERING }?.let(::saveEpisodePosition)
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
@@ -1880,6 +1882,8 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            // Stopped by an error or by hand, maybe in a stall (not playing already): a stop to share.
+            if (playbackState == Player.STATE_IDLE) mediaSession?.player?.let(::saveEpisodePosition)
             watchStall(playbackState)
             watchVideoStall(playbackState)
             if (playbackState == Player.STATE_READY) {

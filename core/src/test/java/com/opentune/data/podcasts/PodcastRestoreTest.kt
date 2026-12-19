@@ -126,6 +126,15 @@ class PodcastRestoreTest {
         var (changes, playing) = counts()
         Podcasts.savePosition(ep.videoId, 60_000, 600_000, playing = true)
         assertEquals(changes + 1 to playing, counts())
+        // A plain move waits; crossing the point it would resume from (back, then on) doesn't.
+        changes = counts().first
+        Podcasts.savePosition(ep.videoId, 90_000, 600_000, playing = true)
+        assertEquals(changes to playing + 1, counts())
+        playing = counts().second
+        Podcasts.savePosition(ep.videoId, 20_000, 600_000, playing = true)
+        assertEquals(changes + 1 to playing, counts())
+        Podcasts.savePosition(ep.videoId, 40_000, 600_000, playing = true)
+        assertEquals(changes + 2 to playing, counts())
         changes = counts().first
         Podcasts.savePosition(ep.videoId, 120_000, 600_000, playing = true)
         assertEquals(changes to playing + 1, counts())

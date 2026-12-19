@@ -211,8 +211,11 @@ object Podcasts {
             finished = finished,
             markedUnplayed = false,
         )
-        // Finished, or first listened to: news for the other devices at once, playing or not.
-        updateProgress(updated, playing && finished == p.finished && p.hasProgress)
+        // Finished, first listened to (again, after being marked unplayed), or far enough in to
+        // resume: news for the other devices at once, playing or not.
+        val news = finished != p.finished || !p.hasProgress || p.markedUnplayed ||
+            (p.positionMs < RESUME_MIN_MS) != (updated.positionMs < RESUME_MIN_MS)
+        updateProgress(updated, playing && !news)
     }
 
     @Synchronized
