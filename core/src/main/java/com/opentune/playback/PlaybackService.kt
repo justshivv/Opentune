@@ -1404,8 +1404,8 @@ class PlaybackService : MediaLibraryService() {
         PlayingHereNotice.cancel(this)
         releaseConnect()
         ExternalStreams.playing(null, null)
-        // A stream being measured keeps what was heard of it.
-        StreamLoudness.play(null, 0L)
+        // A stream being measured keeps what was heard of it, written now.
+        StreamLoudness.stop()
         // As the queue is saved while it plays, with shuffle, repeat and the songs queued by hand:
         // saved bare here, the last save before the app closed lost them all.
         (mediaSession?.player as? ExoPlayer)?.takeIf { it.mediaItemCount > 0 }?.let { p -> QueueStore.save(savedQueue(p)) }
@@ -1809,6 +1809,8 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Played round again (repeat one): the play just heard is finished, and the next measured afresh.
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) StreamLoudness.play(null, 0L)
             nowPlayingId = mediaItem?.mediaId
             if (mediaItem?.mediaId != videoModeSongId) videoModeSongId = null
             // A video picked to play as a video (a Home video card): onto its picture as it starts.
@@ -1887,6 +1889,8 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            // The queue played out: the last stream's play is finished.
+            if (playbackState == Player.STATE_ENDED) StreamLoudness.play(null, 0L)
             watchStall(playbackState)
             watchVideoStall(playbackState)
             if (playbackState == Player.STATE_READY) {
@@ -2319,7 +2323,7 @@ class PlaybackService : MediaLibraryService() {
     /** The lasting identity of the stream [item] plays as [playing], for its measured figure. */
     private fun streamKeyFor(item: MediaItem, playing: PlayingRendition.External): String? {
         val r = com.opentune.data.lossless.ExternalStreams.get(item.mediaId, playing.key) ?: return null
-        return StreamLoudness.identity(item.mediaId, r.provider, r.addonId, r.trackId, r.key)
+        return StreamLoudness.identity(item.mediaId, r.provider, r.addonId, r.trackId, r.key, r.url)
     }
 
     /**
@@ -2404,7 +2408,8 @@ class PlaybackService : MediaLibraryService() {
         val streamKey = (playing as? PlayingRendition.External)?.takeIf { normalizing }
             ?.let { external -> streamKeyFor(item, external) }
             ?.takeIf { pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null) }
-        StreamLoudness.play(streamKey, player.duration.takeIf { it > 0 } ?: item?.mediaMetadata?.durationMs ?: 0L)
+        val streamDurationMs = player.duration.takeIf { it > 0 } ?: item?.mediaMetadata?.durationMs ?: 0L
+        StreamLoudness.play(streamKey, streamDurationMs)
         // On the phone's own speaker, levelling only takes the loud masters
         // down, and a small speaker needs every dB; there it waits for headphones.
         val route = MediaRoute.now(this).kind
@@ -2472,7 +2477,8 @@ class PlaybackService : MediaLibraryService() {
                         !pb.loudnessNormalization -> LoudnessState.OFF
                         BitPerfectUsb.active -> LoudnessState.BYPASSED
                         loudnessRetry?.isActive == true || loudnessMeasure?.isActive == true || pendingSelection -> LoudnessState.WAITING
-                        streamKey != null -> LoudnessState.MEASURING_PLAY
+                        // Only a song long enough to leave a figure says it'll be levelled next time.
+                        streamKey != null && StreamLoudness.canKeep(streamDurationMs) -> LoudnessState.MEASURING_PLAY
                         else -> LoudnessState.UNAVAILABLE
                     },
                     route = route,

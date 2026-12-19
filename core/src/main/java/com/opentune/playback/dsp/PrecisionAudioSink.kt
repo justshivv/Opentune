@@ -280,6 +280,7 @@ class PrecisionAudioSink(
         awaitingAnchor = true
         skippedUs = 0L
         if (meterLevels) com.opentune.playback.AudioLevels.flush()
+        if (meterLevels) com.opentune.playback.StreamLoudness.flushed()
         if (precise) dsp.flush()
         super.flush()
     }
@@ -291,6 +292,7 @@ class PrecisionAudioSink(
         awaitingAnchor = true
         skippedUs = 0L
         if (meterLevels) com.opentune.playback.AudioLevels.flush()
+        if (meterLevels) com.opentune.playback.StreamLoudness.flushed()
         dsp.reset()
         super.reset()
     }
