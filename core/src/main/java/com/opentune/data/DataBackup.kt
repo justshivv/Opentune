@@ -3,12 +3,16 @@ package com.opentune.data
 import com.opentune.data.history.History
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.podcasts.PodcastBackup
+import com.opentune.data.podcasts.PodcastFeeds
 import com.opentune.data.podcasts.Podcasts
 import com.opentune.data.settings.AppSettings
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -27,10 +31,29 @@ object DataBackup {
         put("app", "NepTune")
         put("version", 1)
         put("settings", AppSettings.exportJson())
-        put("history", History.exportJson())
-        put("library", LibraryStore.exportJson())
+        // Left out, podcasts leave no feed link behind in the other sections either: an episode
+        // played is in the history under an id that holds its audio address, and may be liked
+        // or in a playlist.
+        put("history", History.exportJson().let { if (includePodcasts) it else withoutFeeds(it) })
+        put("library", LibraryStore.exportJson().let { if (includePodcasts) it else withoutFeeds(it) })
         if (includePodcasts) put("podcasts", Podcasts.exportJson())
     }
+
+    /**
+     * [section] with every entry that is, or directly names, an RSS feed show or episode left
+     * out of its lists, and every key that is one left out of its maps.
+     */
+    internal fun withoutFeeds(section: JsonElement): JsonElement = when (section) {
+        is JsonArray -> JsonArray(section.filterNot(::namesFeed).map(::withoutFeeds))
+        is JsonObject -> JsonObject(section.filterKeys { !isFeed(it) }.mapValues { (_, v) -> withoutFeeds(v) })
+        else -> section
+    }
+
+    private fun namesFeed(e: JsonElement): Boolean = isFeedString(e) || (e is JsonObject && e.values.any(::isFeedString))
+
+    private fun isFeedString(e: JsonElement) = e is JsonPrimitive && e.isString && isFeed(e.content)
+
+    private fun isFeed(id: String) = PodcastFeeds.isFeedEpisode(id) || PodcastFeeds.isFeedShow(id)
 
     /**
      * Imports [doc]; true when it held podcasts, which are merged in. Every section is read and

@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -87,6 +88,23 @@ class DataBackupTest {
     @Test fun aNullPodcastSectionIsNoPodcasts() = runBlocking {
         assertFalse(DataBackup.import(exportTurningWifiOnlyOff(JsonNull)))
         assertFalse(AppSettings.library.value.downloadWifiOnly)
+    }
+
+    // "Leave them out" used to leave a played episode's id, which holds its audio address, in the history.
+    @Test fun leftOutPodcastsLeaveNoFeedLinkInTheOtherSections() {
+        val episode = PodcastFeeds.episodeId("https://feeds.example.com/private/ep1.mp3?key=secret")
+        val section = Json.parseToJsonElement("""{
+            "liked": [{"videoId":"$episode","title":"Ep","artist":"Show"}, {"videoId":"song1","title":"Song","artist":"Artist"}],
+            "playlists": [{"id":"p1","name":"Mix","songs":[{"videoId":"$episode","title":"Ep","artist":"Show"}]}],
+            "disliked": ["$episode", "song2"],
+            "savedLists": [{"browseId":"${show.browseId}","title":"Feed show"}],
+            "artistLines": {"$episode":"Show", "song1":"Artist"}
+        }""")
+        val text = DataBackup.withoutFeeds(section).toString()
+        assertFalse(text, text.contains("pod:") || text.contains("rss:"))
+        assertTrue(text.contains("song1") && text.contains("song2") && text.contains("\"Mix\""))
+        val history = Json.parseToJsonElement("""[{"videoId":"$episode","title":"Ep","artist":"Show","playedAt":1}]""")
+        assertEquals("[]", DataBackup.withoutFeeds(history).toString())
     }
 
     @Test fun podcastsGoInTheExportOnlyWhenAskedFor() {
