@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -329,12 +330,12 @@ private fun smoothStep(from: Float, to: Float, x: Float): Float {
 }
 
 /**
- * Spatial audio from above: the head, nose up, ears at the
- * sides. Off, each channel sits inside its own ear — two dots
- * in the head. On, the sound moves out to two speakers in
- * front, each heard by both ears, the far one fainter and
- * later, with dots running along the paths. The field opens
- * and closes by easing, never by snapping.
+ * Spatial audio from above: one small head low in an empty
+ * stage, nose up, ear dots on the circle. Off, each channel
+ * sits inside the head at its own ear. On, the channels step
+ * out past the ears and bleed round the head into the far ear
+ * along dashed arcs — the field opening, drawn at the scale
+ * it is heard.
  */
 @Composable
 internal fun SpatialPreview(
@@ -345,79 +346,80 @@ internal fun SpatialPreview(
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
-    val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val ink = MaterialTheme.colorScheme.onSurface
     val shown by animateFloatAsState(
         if (on) 1f else 0f,
-        tween(if (reduced) 0 else 450),
+        tween(if (reduced) 0 else 400),
         label = "spatialOn",
     )
     Canvas(modifier) {
         val t = time.value
         val head = Offset(size.width / 2f, size.height * 0.66f)
-        val headR = 17.dp.toPx()
-        val earL = Offset(head.x - headR, head.y)
-        val earR = Offset(head.x + headR, head.y)
-        // The speakers the field opens to, thirty degrees out.
-        val ring = min(size.width * 0.34f, size.height * 0.58f)
-        val speakerL = Offset(head.x - ring * 0.5f, head.y - ring * 0.87f)
-        val speakerR = Offset(head.x + ring * 0.5f, head.y - ring * 0.87f)
+        val r = 17.dp.toPx()
+        val earL = Offset(head.x - r, head.y)
+        val earR = Offset(head.x + r, head.y)
+
+        // Head, nose up, ears.
+        ring(head, r, ink.copy(alpha = 0.9f), 1.6.dp.toPx())
+        val nose = Path().apply {
+            moveTo(head.x - 4.dp.toPx(), head.y - r + 1.dp.toPx())
+            lineTo(head.x, head.y - r - 6.dp.toPx())
+            lineTo(head.x + 4.dp.toPx(), head.y - r + 1.dp.toPx())
+        }
+        drawPath(nose, ink.copy(alpha = 0.9f), style = Stroke(1.6.dp.toPx()))
+        dot(earL, 3.dp.toPx(), ink)
+        dot(earR, 3.dp.toPx(), ink)
+
+        // Stereo as headphones play it: each side only in its
+        // own ear, inside the head.
         val inside = 1f - shown
         if (inside > 0.01f) {
-            // Each channel alone in its ear, inside the head.
-            glowDot(Offset(head.x - headR * 0.45f, head.y), 5.dp.toPx(), primary, 0.75f * inside)
-            glowDot(Offset(head.x + headR * 0.45f, head.y), 5.dp.toPx(), tertiary, 0.75f * inside)
+            dot(
+                Offset(head.x - r * 0.45f, head.y),
+                5.dp.toPx(),
+                primary.copy(alpha = 0.7f * inside),
+            )
+            dot(
+                Offset(head.x + r * 0.45f, head.y),
+                5.dp.toPx(),
+                tertiary.copy(alpha = 0.7f * inside),
+            )
         }
-        if (shown > 0.01f) {
-            // Each speaker reaches both ears: near strong, far
-            // faint — the crossfeed the widening adds.
-            flowLine(speakerL, earL, primary, t, 1f, shown)
-            flowLine(speakerL, earR, primary, t - 0.08f, 0.55f, shown * 0.45f)
-            flowLine(speakerR, earR, tertiary, t, 1f, shown)
-            flowLine(speakerR, earL, tertiary, t - 0.08f, 0.55f, shown * 0.45f)
-            for ((speaker, color) in listOf(speakerL to primary, speakerR to tertiary)) {
-                drawRoundRect(
-                    color.copy(alpha = 0.92f * shown),
-                    Offset(speaker.x - 6.dp.toPx(), speaker.y - 8.dp.toPx()),
-                    Size(12.dp.toPx(), 16.dp.toPx()),
-                    CornerRadius(3.dp.toPx()),
-                )
-                dot(speaker, 2.6.dp.toPx(), Color.White.copy(alpha = 0.85f * shown))
-            }
-        }
-        // The head itself, over the paths: outline, nose, ears.
-        ring(head, headR, faint.copy(alpha = 0.9f), 1.6.dp.toPx())
-        val nose = Path().apply {
-            moveTo(head.x - 4.dp.toPx(), head.y - headR + 1.dp.toPx())
-            lineTo(head.x, head.y - headR - 6.dp.toPx())
-            lineTo(head.x + 4.dp.toPx(), head.y - headR + 1.dp.toPx())
-        }
-        drawPath(nose, faint.copy(alpha = 0.9f), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round))
-        dot(earL, 3.dp.toPx(), faint)
-        dot(earR, 3.dp.toPx(), faint)
-    }
-}
 
-/** A path with dots running along it, from one point to another. */
-private fun DrawScope.flowLine(
-    from: Offset,
-    to: Offset,
-    color: Color,
-    t: Float,
-    weight: Float,
-    strength: Float,
-) {
-    drawLine(
-        color.copy(alpha = 0.28f * strength),
-        from, to,
-        strokeWidth = 1.2.dp.toPx() * weight,
-    )
-    for (k in 0 until 3) {
-        val f = (t * 0.85f + k / 3f) % 1f
-        dot(
-            Offset(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f),
-            2.2.dp.toPx() * weight,
-            color.copy(alpha = 0.85f * strength),
-        )
+        // On: each side bleeds round the head into the other
+        // ear, and the channels stand outside the ears.
+        if (shown > 0.01f) {
+            val lift = r * 2.4f
+            listOf(earL to earR to primary, earR to earL to tertiary).forEach { (pair, color) ->
+                val (from, to) = pair
+                val path = Path().apply {
+                    moveTo(from.x, from.y - 4.dp.toPx())
+                    cubicTo(from.x, from.y - lift, to.x, to.y - lift, to.x, to.y - 4.dp.toPx())
+                }
+                drawPath(
+                    path,
+                    color.copy(alpha = 0.55f * shown),
+                    style = Stroke(
+                        1.8.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(5.dp.toPx(), 5.dp.toPx()),
+                            if (reduced) 0f else -t * 40.dp.toPx(),
+                        ),
+                    ),
+                )
+            }
+            dot(
+                Offset(earL.x - 10.dp.toPx(), earL.y),
+                5.dp.toPx(),
+                primary.copy(alpha = 0.8f * shown),
+            )
+            dot(
+                Offset(earR.x + 10.dp.toPx(), earR.y),
+                5.dp.toPx(),
+                tertiary.copy(alpha = 0.8f * shown),
+            )
+        }
     }
 }
 
@@ -481,14 +483,14 @@ private fun DrawScope.drawFilledCurve(
 }
 
 /**
- * Reverb as the room answering: a speaker at the left sends a
- * wave across, the far wall throws it back, and it folds between
- * the walls losing strength each crossing — exactly the tail the
- * engine rings. The wall stands where the level's size puts it,
- * echoes carry the level's wetness times the amount, damping
- * softens their edge, and the wall flashes as each wave lands.
- * Off, the wave passes straight through the wall and nothing
- * answers: the dry sound, honestly.
+ * Reverb as waves bouncing off a wall: a small speaker at
+ * the left, a calm pulse every 1.3 seconds, the wall standing
+ * where the room size puts it and flashing as each wave
+ * lands, echoes folding between the walls and dying. Off,
+ * the wave passes straight through the wall and nothing
+ * answers. The level's size, wetness and damping and the
+ * amount slider drive the picture, so what is drawn is what
+ * is heard.
  */
 @Composable
 internal fun ReverbPreview(
@@ -498,118 +500,129 @@ internal fun ReverbPreview(
     modifier: Modifier = Modifier,
     reduced: Boolean = false,
 ) {
-    val primary = MaterialTheme.colorScheme.primary
-    val tertiary = MaterialTheme.colorScheme.tertiary
-    val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val ink = MaterialTheme.colorScheme.onSurface
     val on by animateFloatAsState(
         if (level != ReverbLevel.OFF) 1f else 0f,
         tween(if (reduced) 0 else 400),
         label = "reverbOn",
     )
+    // Level size runs 0.55..2 across the levels; room position
+    // runs 0..1, so the wall travel is mapped between the two.
+    val roomTarget = ((level.size - 0.55f) / 1.45f).coerceIn(0f, 1f)
     val room by animateFloatAsState(
-        level.size,
-        if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 120f),
+        roomTarget,
+        if (reduced) tween(0) else spring(dampingRatio = 0.8f, stiffness = 120f),
         label = "reverbRoom",
     )
     Canvas(modifier) {
         val t = time.value
-        val midY = size.height / 2f
-        val speakerX = size.width * 0.15f
-        val backX = size.width * 0.05f
-        // The far wall: a small room answers close, a hall far.
-        val wallX = size.width * (0.46f + 0.23f * room)
-        val speed = size.width * 0.40f
-        val span = wallX - backX
-        val first = wallX - speakerX
-        val reflectivity = (0.30f + 0.42f * level.size) * (1f - 0.45f * level.damping)
-        val echoStrength = on * (level.wet * amount).coerceIn(0f, 1.25f)
+        val w = size.width
+        val h = size.height
+        val cy = h / 2f
+        val speakerX = w * 0.15f
+        val backX = w * 0.05f
+        val wallX = w * (0.52f + 0.4f * room)
+        val speed = w * 0.42f
+
+        val reflectivity = (0.35f + 0.55f * roomTarget) * (1f - 0.55f * level.damping)
+        val echoAlpha = on * (0.35f + 0.65f * level.wet) *
+                (0.4f + 0.6f * amount.coerceIn(0f, 1f))
         var flash = 0f
-        // A calm pulse every 1.3 seconds, each wave living as long
-        // as the level's decay lets it be heard.
-        val waves = 10
-        for (i in 0 until waves) {
-            val age = (t + i * 1.3f) % (waves * 1.3f)
-            val travelled = age * speed
-            if (travelled <= first || on < 0.01f) {
-                val x = speakerX + travelled
-                if (x > size.width + 20f) continue
-                val strength = exp(-travelled / (size.width * 1.7f))
+        val span = wallX - backX
+        // A calm pulse every 1.3s at strength 0.75, kept for
+        // 8s — a steady ring of waves, derived from the clock
+        // so it survives the clock stopping and restarting
+        // with the card.
+        for (i in 0 until 7) {
+            val age = (t % 1.3f) + i * 1.3f
+            if (age > 8f) continue
+            val d = age * speed
+            val first = wallX - speakerX
+            if (d <= first || on < 0.01f) {
+                // The direct sound; with the reverb off it
+                // passes straight through the wall.
+                val x = speakerX + d
+                if (x > w + 20f) continue
+                val a = 0.75f * exp(-d / (w * 1.6f))
                 drawWaveFront(
-                    x, midY, size.height, travelled,
-                    strength * (if (travelled > first) 1f - on else 1f),
-                    rightward = true, softness = 0f, color = primary,
+                    x, cy, h, d,
+                    a * (if (d > first) 1f - on else 1f),
+                    rightward = true, softness = 0f, color = ink,
                 )
                 continue
             }
-            val past = travelled - first
+            // After the first hit it folds back and forth
+            // between the walls, losing energy each time.
+            val past = d - first
             val bounces = 1 + (past / span).toInt()
             val inLeg = past % span
             val rightward = bounces % 2 == 0
             val x = if (rightward) backX + inLeg else wallX - inLeg
-            val strength = reflectivity.pow(bounces) *
-                    exp(-travelled / (size.width * (1.4f + level.decay))) * echoStrength
-            if (strength < 0.02f) continue
-            if (!rightward && inLeg < span * 0.10f) {
-                flash = max(flash, strength * (1f - inLeg / (span * 0.10f)))
+            val a = 0.75f * reflectivity.pow(bounces) *
+                    exp(-d / (w * 2.2f)) * echoAlpha
+            if (a < 0.02f) continue
+            if (inLeg < span * 0.08f && !rightward) {
+                flash = max(flash, a * (1f - inLeg / (span * 0.08f)))
             }
-            drawWaveFront(
-                x, midY, size.height, travelled, strength,
-                rightward = rightward, softness = level.damping, color = tertiary,
-            )
+            drawWaveFront(x, cy, h, d, a, rightward, softness = level.damping, color = ink)
         }
-        // The far wall, lit for a moment by each wave that lands.
-        val wallH = size.height * 0.64f
+
+        // The wall, lit for a moment by each wave that
+        // reaches it.
+        val wallH = h * 0.62f
         drawRoundRect(
-            faint.copy(alpha = (0.22f + 0.45f * on + 0.55f * flash).coerceAtMost(1f)),
-            Offset(wallX, midY - wallH / 2f),
+            ink.copy(alpha = (0.18f + 0.55f * on + 0.6f * flash).coerceAtMost(1f)),
+            Offset(wallX, cy - wallH / 2f),
             Size(5.dp.toPx(), wallH),
             CornerRadius(3.dp.toPx()),
         )
-        // The speaker the note leaves from.
+        // The small speaker the note leaves from, plain outline.
         val s = 9.dp.toPx()
         val body = Path().apply {
-            moveTo(speakerX - s * 1.1f, midY - s * 0.45f)
-            lineTo(speakerX - s * 0.4f, midY - s * 0.45f)
-            lineTo(speakerX + s * 0.5f, midY - s * 1.1f)
-            lineTo(speakerX + s * 0.5f, midY + s * 1.1f)
-            lineTo(speakerX - s * 0.4f, midY + s * 0.45f)
-            lineTo(speakerX - s * 1.1f, midY + s * 0.45f)
+            moveTo(speakerX - s * 1.1f, cy - s * 0.45f)
+            lineTo(speakerX - s * 0.4f, cy - s * 0.45f)
+            lineTo(speakerX + s * 0.5f, cy - s * 1.1f)
+            lineTo(speakerX + s * 0.5f, cy + s * 1.1f)
+            lineTo(speakerX - s * 0.4f, cy + s * 0.45f)
+            lineTo(speakerX - s * 1.1f, cy + s * 0.45f)
             close()
         }
-        drawPath(body, primary.copy(alpha = 0.92f), style = Stroke(1.6.dp.toPx()))
-        glowDot(Offset(speakerX - s * 1.55f, midY), 3.2f, primary, 0.8f)
+        drawPath(body, ink.copy(alpha = 0.92f), style = Stroke(1.6.dp.toPx()))
     }
 }
 
-/** One wave front: a curved arc opening the way it travels. */
+/**
+ * One wave front, an arc opening the way it travels, growing
+ * as it goes and softening with damping.
+ */
 private fun DrawScope.drawWaveFront(
     x: Float,
-    midY: Float,
+    cy: Float,
     height: Float,
     travelled: Float,
-    strength: Float,
+    alpha: Float,
     rightward: Boolean,
     softness: Float,
     color: Color,
 ) {
-    if (strength <= 0.01f) return
-    val reach = min(height * 0.42f, 14.dp.toPx() + travelled * 0.16f)
+    if (alpha <= 0.005f) return
+    val reach = min(height * 0.42f, 14.dp.toPx() + travelled * 0.18f)
     val bulge = reach * 0.42f * if (rightward) 1f else -1f
     val path = Path().apply {
-        moveTo(x - bulge * 0.2f, midY - reach)
-        quadraticTo(x + bulge, midY, x - bulge * 0.2f, midY + reach)
+        moveTo(x - bulge * 0.2f, cy - reach)
+        quadraticTo(x + bulge, cy, x - bulge * 0.2f, cy + reach)
     }
     if (softness > 0.15f) {
         drawPath(
             path,
-            color.copy(alpha = (strength * 0.22f * softness).coerceAtMost(1f)),
+            color.copy(alpha = alpha * 0.25f * softness),
             style = Stroke(7.dp.toPx() * softness, cap = StrokeCap.Round),
         )
     }
     drawPath(
         path,
-        color.copy(alpha = strength.coerceAtMost(1f)),
-        style = Stroke((2.4f - softness * 1.2f).dp.toPx(), cap = StrokeCap.Round),
+        color.copy(alpha = alpha.coerceAtMost(1f)),
+        style = Stroke((2.2f - softness).dp.toPx(), cap = StrokeCap.Round),
     )
 }
 
@@ -816,7 +829,7 @@ private class RoomCamera(
     private val pitchSin = sin(pitch)
     private val center = Offset(width / 2f, height / 2f)
 
-    // Fitted to the reference room's bounding sphere, so turning
+    // Fitted to the base room's bounding sphere, so turning
     // never pulses the size — but a bigger preset's room really does
     // stand bigger in the frame, because the focal does not refit.
     private val focal: Float = run {
