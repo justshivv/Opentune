@@ -306,10 +306,15 @@ internal fun RoomContent() {
                     onMove = { source, x, y -> move(source, x, y) },
                     modifier = Modifier.fillMaxWidth().height(330.dp),
                     reducedMotion = reduced,
+                    // One selection, shared both ways: tapping a
+                    // point on the stage chooses it here, and the
+                    // Music/You segmented below chooses it there.
+                    selectedSource = placingMusic,
+                    onSelect = { placingMusic = it },
                 )
             }
             Text(
-                tr("Drag a point to move it, drag the room to turn it, double-tap to face it again"),
+                tr("Tap a point to select it, drag it to move it, drag the room to turn it, double-tap to face it again"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
