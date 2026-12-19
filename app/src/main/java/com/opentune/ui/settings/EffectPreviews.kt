@@ -37,6 +37,7 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -73,6 +74,7 @@ import com.opentune.ui.theme.Text
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -364,11 +366,14 @@ internal fun SpatialPreview(on: Boolean, time: State<Float>, modifier: Modifier 
 }
 
 /**
- * Reverb as its tail: a note struck at the left, and the space
- * answering behind it — echoes standing as far as the level's own
- * tail reaches, fading the way its decay says, as strong as the
- * amount asks. A small room answers close and dry; a hall answers
- * long. Off, the note stands alone.
+ * Reverb as the room answering: a speaker at the left sends a
+ * wave across, the far wall throws it back, and it folds between
+ * the walls losing strength each crossing — exactly the tail the
+ * engine rings. The wall stands where the level's size puts it,
+ * echoes carry the level's wetness times the amount, damping
+ * softens their edge, and the wall flashes as each wave lands.
+ * Off, the wave passes straight through the wall and nothing
+ * answers: the dry sound, honestly.
  */
 @Composable
 internal fun ReverbPreview(
@@ -376,59 +381,131 @@ internal fun ReverbPreview(
     amount: Float,
     time: State<Float>,
     modifier: Modifier = Modifier,
+    reduced: Boolean = false,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
     val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val on by animateFloatAsState(
+        if (level != ReverbLevel.OFF) 1f else 0f,
+        tween(if (reduced) 0 else 400),
+        label = "reverbOn",
+    )
+    val room by animateFloatAsState(
+        level.size,
+        if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 120f),
+        label = "reverbRoom",
+    )
     Canvas(modifier) {
         val t = time.value
-        val midY = size.height * 0.54f
-        val noteX = size.width * 0.16f
-        val noteH = size.height * 0.36f
-        // The floor the tail decays along.
-        drawLine(
-            faint.copy(alpha = 0.35f),
-            Offset(size.width * 0.07f, midY), Offset(size.width * 0.93f, midY),
-            strokeWidth = 1.2f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 7f)),
-        )
-        val on = level != ReverbLevel.OFF
-        if (on) {
-            // Echoes out to the level's tail, each weaker by its
-            // decay; the amount is how much of them is heard.
-            val reach = size.width * (0.18f + 0.62f * level.tail)
-            val echoes = 9
-            for (i in 1..echoes) {
-                val f = i / echoes.toFloat()
-                val decayed = kotlin.math.exp(-f * 2.2f / level.decay.coerceAtLeast(0.2f))
-                val strength = (level.wet * amount).coerceIn(0f, 1.2f)
-                // A pulse of sound travelling out through the tail.
-                val travelling = 0.55f + 0.45f * sin(t * 2.6f - f * 5.2f)
-                val h = noteH * decayed * strength * travelling
-                val x = noteX + reach * f
-                drawLine(
-                    tertiary.copy(alpha = (0.75f * decayed * strength).coerceIn(0f, 0.85f)),
-                    Offset(x, midY - h), Offset(x, midY + h),
-                    strokeWidth = size.width * 0.012f, cap = StrokeCap.Round,
+        val midY = size.height / 2f
+        val speakerX = size.width * 0.15f
+        val backX = size.width * 0.05f
+        // The far wall: a small room answers close, a hall far.
+        val wallX = size.width * (0.46f + 0.23f * room)
+        val speed = size.width * 0.40f
+        val span = wallX - backX
+        val first = wallX - speakerX
+        val reflectivity = (0.30f + 0.42f * level.size) * (1f - 0.45f * level.damping)
+        val echoStrength = on * (level.wet * amount).coerceIn(0f, 1.25f)
+        var flash = 0f
+        // A calm pulse every 1.3 seconds, each wave living as long
+        // as the level's decay lets it be heard.
+        val waves = 10
+        for (i in 0 until waves) {
+            val age = (t + i * 1.3f) % (waves * 1.3f)
+            val travelled = age * speed
+            if (travelled <= first || on < 0.01f) {
+                val x = speakerX + travelled
+                if (x > size.width + 20f) continue
+                val strength = exp(-travelled / (size.width * 1.7f))
+                drawWaveFront(
+                    x, midY, size.height, travelled,
+                    strength * (if (travelled > first) 1f - on else 1f),
+                    rightward = true, softness = 0f, color = primary,
                 )
+                continue
             }
+            val past = travelled - first
+            val bounces = 1 + (past / span).toInt()
+            val inLeg = past % span
+            val rightward = bounces % 2 == 0
+            val x = if (rightward) backX + inLeg else wallX - inLeg
+            val strength = reflectivity.pow(bounces) *
+                    exp(-travelled / (size.width * (1.4f + level.decay))) * echoStrength
+            if (strength < 0.02f) continue
+            if (!rightward && inLeg < span * 0.10f) {
+                flash = max(flash, strength * (1f - inLeg / (span * 0.10f)))
+            }
+            drawWaveFront(
+                x, midY, size.height, travelled, strength,
+                rightward = rightward, softness = level.damping, color = tertiary,
+            )
         }
-        // The note itself, dry and first.
-        drawLine(
-            primary.copy(alpha = if (on) 0.95f else 0.45f),
-            Offset(noteX, midY - noteH), Offset(noteX, midY + noteH),
-            strokeWidth = size.width * 0.016f, cap = StrokeCap.Round,
+        // The far wall, lit for a moment by each wave that lands.
+        val wallH = size.height * 0.64f
+        drawRoundRect(
+            faint.copy(alpha = (0.22f + 0.45f * on + 0.55f * flash).coerceAtMost(1f)),
+            Offset(wallX, midY - wallH / 2f),
+            Size(5.dp.toPx(), wallH),
+            CornerRadius(3.dp.toPx()),
         )
+        // The speaker the note leaves from.
+        val s = 9.dp.toPx()
+        val body = Path().apply {
+            moveTo(speakerX - s * 1.1f, midY - s * 0.45f)
+            lineTo(speakerX - s * 0.4f, midY - s * 0.45f)
+            lineTo(speakerX + s * 0.5f, midY - s * 1.1f)
+            lineTo(speakerX + s * 0.5f, midY + s * 1.1f)
+            lineTo(speakerX - s * 0.4f, midY + s * 0.45f)
+            lineTo(speakerX - s * 1.1f, midY + s * 0.45f)
+            close()
+        }
+        drawPath(body, primary.copy(alpha = 0.92f), style = Stroke(1.6.dp.toPx()))
+        glowDot(Offset(speakerX - s * 1.55f, midY), 3.2f, primary, 0.8f)
     }
 }
 
+/** One wave front: a curved arc opening the way it travels. */
+private fun DrawScope.drawWaveFront(
+    x: Float,
+    midY: Float,
+    height: Float,
+    travelled: Float,
+    strength: Float,
+    rightward: Boolean,
+    softness: Float,
+    color: Color,
+) {
+    if (strength <= 0.01f) return
+    val reach = min(height * 0.42f, 14.dp.toPx() + travelled * 0.16f)
+    val bulge = reach * 0.42f * if (rightward) 1f else -1f
+    val path = Path().apply {
+        moveTo(x - bulge * 0.2f, midY - reach)
+        quadraticTo(x + bulge, midY, x - bulge * 0.2f, midY + reach)
+    }
+    if (softness > 0.15f) {
+        drawPath(
+            path,
+            color.copy(alpha = (strength * 0.22f * softness).coerceAtMost(1f)),
+            style = Stroke(7.dp.toPx() * softness, cap = StrokeCap.Round),
+        )
+    }
+    drawPath(
+        path,
+        color.copy(alpha = strength.coerceAtMost(1f)),
+        style = Stroke((2.4f - softness * 1.2f).dp.toPx(), cap = StrokeCap.Round),
+    )
+}
+
 /**
- * Orbit from the listener's own seat: the head in the middle and
- * the sound going round it once per the real period chosen. 8D
- * circles flat, level with the ears; 3D tips over the top and
- * under, so its path stands tall and the point swells as it
- * passes in front and shrinks behind. Off, the path stands still
- * at the last mode's shape, the point waiting at the front.
+ * Orbit as a radar over the listener: rings and cross hairs, the
+ * headset in the middle, and the sound going round it once per
+ * the real period chosen, leaving a short wake. 8D circles flat
+ * at ear level; 3D tips over and under, so the path stands tall
+ * and the point swells passing in front, shrinks behind. The
+ * shape eases between the two instead of snapping. Off, the
+ * point waits at the front, dim.
  */
 @Composable
 internal fun OrbitPreview(
@@ -436,56 +513,101 @@ internal fun OrbitPreview(
     space: Space3DSpeed,
     time: State<Float>,
     modifier: Modifier = Modifier,
+    reduced: Boolean = false,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     val tertiary = MaterialTheme.colorScheme.tertiary
     val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val period = when {
+        space.periodSeconds > 0f -> space.periodSeconds
+        eightD.periodSeconds > 0f -> eightD.periodSeconds
+        else -> 0f
+    }
+    val on by animateFloatAsState(
+        if (period > 0f) 1f else 0f,
+        tween(if (reduced) 0 else 400),
+        label = "orbitOn",
+    )
+    val tall by animateFloatAsState(
+        if (space != Space3DSpeed.OFF) 1f else 0f,
+        tween(if (reduced) 0 else 500),
+        label = "orbitTall",
+    )
     Canvas(modifier) {
         val t = time.value
-        val centre = Offset(size.width / 2f, size.height * 0.54f)
-        val headR = size.height * 0.17f
-        val threeD = space != Space3DSpeed.OFF
-        val period = when {
-            space.periodSeconds > 0f -> space.periodSeconds
-            eightD.periodSeconds > 0f -> eightD.periodSeconds
-            else -> 0f
+        val centre = Offset(size.width / 2f, size.height / 2f)
+        val radius = min(size.width * 0.36f, size.height * 0.44f)
+        val rx = radius
+        val ry = radius * (0.42f + 0.58f * tall)
+        // The radar: three rings and the cross through the head.
+        for (ringIndex in 1..3) {
+            drawOval(
+                faint.copy(alpha = 0.20f),
+                topLeft = Offset(centre.x - rx * ringIndex / 3f, centre.y - ry * ringIndex / 3f),
+                size = Size(rx * 2f * ringIndex / 3f, ry * 2f * ringIndex / 3f),
+                style = Stroke(1.dp.toPx()),
+            )
         }
-        val rx = size.width * 0.38f
-        // Flat for 8D, tall for 3D: the tip over and under.
-        val ry = size.height * if (threeD) 0.40f else 0.16f
-        val on = period > 0f
-        drawOval(
-            faint.copy(alpha = if (on) 0.40f else 0.25f),
-            topLeft = Offset(centre.x - rx, centre.y - ry),
-            size = Size(rx * 2f, ry * 2f),
-            style = Stroke(1.2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 7f))),
+        drawLine(
+            faint.copy(alpha = 0.20f),
+            Offset(centre.x - rx, centre.y), Offset(centre.x + rx, centre.y),
+            strokeWidth = 1.dp.toPx(),
         )
-        val angle = if (on) (t / period) * 2f * PI.toFloat() else 0f
-        // Front is the bottom of the picture, nearest the listener:
-        // the point starts there and travels to their left first,
-        // swelling in front and shrinking behind.
+        drawLine(
+            faint.copy(alpha = 0.20f),
+            Offset(centre.x, centre.y - ry), Offset(centre.x, centre.y + ry),
+            strokeWidth = 1.dp.toPx(),
+        )
+        val angle = if (period > 0f) (t / period) * 2f * PI.toFloat() else 0f
+        // Front is the bottom of the picture, nearest the
+        // listener: the point starts there, travels to their
+        // left first, swelling in front and shrinking behind.
+        fun pointAt(a: Float): Offset =
+            Offset(centre.x - sin(a) * rx, centre.y + cos(a) * ry)
+        val at = pointAt(angle)
         val front = cos(angle)
-        val at = Offset(centre.x - sin(angle) * rx, centre.y + front * ry)
-        val pointR = 4.5f + 2.5f * (0.5f + 0.5f * front)
-        // The listener from above, ears at the sides, facing the
-        // bottom of the picture where the sound starts.
-        ring(centre, headR, faint.copy(alpha = 0.85f), 2f)
-        dot(Offset(centre.x - headR, centre.y), 4f, faint)
-        dot(Offset(centre.x + headR, centre.y), 4f, faint)
-        dot(Offset(centre.x, centre.y + headR * 0.55f), 3f, faint.copy(alpha = 0.7f))
-        dot(at, pointR * 1.9f, tertiary.copy(alpha = if (on) 0.25f else 0.10f))
-        dot(at, pointR, tertiary.copy(alpha = if (on) 0.95f else 0.45f))
-        if (on) {
-            // A short wake behind the point, along its own path.
-            for (k in 1..3) {
-                val wakeAngle = angle - k * 0.16f
-                val wake = Offset(
-                    centre.x - sin(wakeAngle) * rx,
-                    centre.y + cos(wakeAngle) * ry,
+        val pointR = (4.2f + 2.4f * (0.5f + 0.5f * front)) * (0.75f + 0.25f * on)
+        // The wake: where the point just was, fading behind it.
+        if (on > 0.01f) {
+            for (k in 1..5) {
+                val wake = pointAt(angle - k * 0.13f)
+                dot(
+                    wake,
+                    pointR * (1f - k * 0.15f),
+                    primary.copy(alpha = (0.34f - k * 0.06f) * on),
                 )
-                dot(wake, pointR * (1f - k * 0.22f), primary.copy(alpha = 0.30f - k * 0.08f))
             }
+            drawLine(
+                tertiary.copy(alpha = 0.30f * on),
+                centre, at,
+                strokeWidth = 1.dp.toPx(),
+            )
         }
+        // The headset in the middle: band over the top, cups at
+        // the ears.
+        val headR = radius * 0.24f
+        drawArc(
+            faint.copy(alpha = 0.9f),
+            startAngle = 200f,
+            sweepAngle = 140f,
+            useCenter = false,
+            topLeft = Offset(centre.x - headR, centre.y - headR),
+            size = Size(headR * 2f, headR * 2f),
+            style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+        )
+        drawRoundRect(
+            faint.copy(alpha = 0.9f),
+            Offset(centre.x - headR - 2.5.dp.toPx(), centre.y - 2.dp.toPx()),
+            Size(5.dp.toPx(), 13.dp.toPx()),
+            CornerRadius(2.5.dp.toPx()),
+        )
+        drawRoundRect(
+            faint.copy(alpha = 0.9f),
+            Offset(centre.x + headR - 2.5.dp.toPx(), centre.y - 2.dp.toPx()),
+            Size(5.dp.toPx(), 13.dp.toPx()),
+            CornerRadius(2.5.dp.toPx()),
+        )
+        glowDot(at, pointR, tertiary, 0.45f + 0.55f * on)
     }
 }
 

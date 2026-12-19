@@ -285,7 +285,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             },
             onVisible = { reverbVisible = it },
             preview = {
-                ReverbPreview(sound.reverb, sound.reverbAmount, reverbTime, Modifier.fillMaxWidth().height(132.dp))
+                ReverbPreview(sound.reverb, sound.reverbAmount, reverbTime, Modifier.fillMaxWidth().height(132.dp), reduced = reduced)
             },
             options = {
                 FlowRow(
@@ -374,7 +374,7 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
             },
             onVisible = { orbitVisible = it },
             preview = {
-                OrbitPreview(sound.eightD, sound.space, orbitTime, Modifier.fillMaxWidth().height(132.dp))
+                OrbitPreview(sound.eightD, sound.space, orbitTime, Modifier.fillMaxWidth().height(132.dp), reduced = reduced)
             },
             options = {
                 PillSegmented(
