@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -216,7 +217,15 @@ internal fun OpeningHomeShell(
     // Proof, counted not logged: one composition on the configuration's
     // shape, at most one more when the saved Home lands (see OpeningTrace).
     SideEffect { com.opentune.data.OpeningTrace.noteShell(sections.size) }
-    CompositionLocalProvider(LocalShellWave provides waveState) {
+    // The shell stands on the background without the app's Surface under
+    // it, so it provides the content colour that Surface would: the real
+    // sections' titles name no colour and inherit it, and the shell's
+    // copies of those titles must inherit the same ink, not the default
+    // black that vanishes on a dark field.
+    CompositionLocalProvider(
+        LocalShellWave provides waveState,
+        LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+    ) {
         Box(
             modifier
                 .fillMaxSize()
@@ -269,16 +278,22 @@ internal fun OpeningHomeShell(
 @Composable
 internal fun HomeShellSections(sections: List<HomeShellSection>, config: HomeShellConfig) {
     val block = MaterialTheme.colorScheme.surfaceContainerHighest
-    Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
-        sections.forEach { section ->
-            when (section) {
-                is ShellStreaks -> StreaksBlock(block, section)
-                is ShellSpeedDial -> SpeedDialBlock(block, section)
-                is ShellDaylist -> DaylistBlock(block, section)
-                is ShellQuickPicks -> QuickPicksBlock(block, section, config.poster)
-                is ShellCards -> CardsBlock(block, section, config.poster)
-                is ShellVideos -> VideosBlock(block, section, config.poster)
-                is ShellMixes -> MixesBlock(block, section, config.materialLook)
+    // Same ink as the shell above, wherever these bones stand: titles
+    // that name no colour inherit the background's content colour.
+    CompositionLocalProvider(
+        LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+    ) {
+        Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+            sections.forEach { section ->
+                when (section) {
+                    is ShellStreaks -> StreaksBlock(block, section)
+                    is ShellSpeedDial -> SpeedDialBlock(block, section)
+                    is ShellDaylist -> DaylistBlock(block, section)
+                    is ShellQuickPicks -> QuickPicksBlock(block, section, config.poster)
+                    is ShellCards -> CardsBlock(block, section, config.poster)
+                    is ShellVideos -> VideosBlock(block, section, config.poster)
+                    is ShellMixes -> MixesBlock(block, section, config.materialLook)
+                }
             }
         }
     }
