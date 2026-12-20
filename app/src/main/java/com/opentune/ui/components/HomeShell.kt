@@ -1079,7 +1079,11 @@ private fun ShellDock(
                         ShellBlock(
                             if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                            Modifier.size((if (roomy) 22.dp else 20.dp) * if (selected) 1.06f else 1f),
+                            Modifier.size(
+                                (if (roomy) 22.dp else 20.dp) *
+                                        (if (selected) 1.06f else 1f) *
+                                        (if (hideLabels) 1.04f else 1f)
+                            ),
                             CircleShape,
                             wave = false,
                         )
@@ -1104,9 +1108,12 @@ private fun ShellDock(
             Modifier.size(64.dp).clip(CircleShape).background(block).shellWaveMask(),
             contentAlignment = Alignment.Center,
         ) {
+            // Search's glyph stands the same size as the tabs' in the
+            // real dock, so its circle is a tab's circle, hidden names
+            // and all.
             ShellBlock(
                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                Modifier.size(20.dp),
+                Modifier.size((if (roomy) 22.dp else 20.dp) * (if (hideLabels) 1.04f else 1f)),
                 CircleShape,
                 wave = false,
             )
