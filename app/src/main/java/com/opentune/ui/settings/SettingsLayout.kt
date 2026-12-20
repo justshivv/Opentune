@@ -102,6 +102,12 @@ internal val SETTINGS_CATEGORIES = listOf(
             "Audio effects" to listOf(
                 "Remix", "Clarity", "Spatial audio", "System spatial audio",
                 "Loudness normalization", "Volume level", "Normalize on the phone speaker",
+                "Crossfeed", "Stem room", "Studio rack",
+                "Gate", "Compressor", "Transient", "Saturation", "Filter",
+                "Chorus", "Delay", "Stereo", "Mono",
+                "Mixer", "Mid/side lanes",
+                "ReplayGain & preamp", "Prevent clipping",
+                "Effects performance", "CPU watchdog",
             ),
         ),
         beta = true,
