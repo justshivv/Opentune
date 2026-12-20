@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opentune.data.account.AccountStore
 import com.opentune.data.account.SavedAccount
+import com.opentune.data.model.ROW_ART_PX
+import com.opentune.data.model.artworkAt
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import com.opentune.ui.theme.AppIcons
@@ -85,7 +87,7 @@ fun AccountButton(
         if (swipe.enabled) swipe.Photos()
         else {
             val photo = account?.thumbnailUrl
-            if (photo != null) Artwork(photo, Modifier.size(photoSize), CircleShape)
+            if (photo != null) Artwork(photo.artworkAt(ROW_ART_PX), Modifier.size(photoSize), CircleShape)
             else Icon(ImageVector.vectorResource(AppIcons.Settings), "Settings", Modifier.size(if (plain) 24.dp else 26.dp))
         }
     }
@@ -240,7 +242,7 @@ private fun rememberAccountSwipe(photoSize: Dp): AccountSwipe {
 private fun AccountFace(account: SavedAccount?, size: Dp, modifier: Modifier = Modifier) {
     val photo = account?.thumbnailUrl
     if (photo != null) {
-        Artwork(photo, modifier.size(size), CircleShape)
+        Artwork(photo.artworkAt(ROW_ART_PX), modifier.size(size), CircleShape)
         return
     }
     Box(

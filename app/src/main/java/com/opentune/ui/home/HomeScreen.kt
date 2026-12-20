@@ -71,11 +71,14 @@ import androidx.compose.ui.unit.sp
 import com.opentune.data.MusicRepository
 import com.opentune.data.ContentFilter
 import com.opentune.data.history.History
+import com.opentune.data.model.CARD_ART_PX
 import com.opentune.data.model.HomeShelf
 import com.opentune.data.model.ROW_ART_PX
 import com.opentune.data.model.ShelfItem
 import com.opentune.data.model.Song
+import com.opentune.data.model.TILE_ART_PX
 import com.opentune.data.model.UiState
+import com.opentune.data.model.WASH_ART_PX
 import com.opentune.data.model.artworkAt
 import com.opentune.data.settings.AppSettings
 import com.opentune.ui.browse.SongActions
@@ -278,7 +281,8 @@ fun HomeScreen(
     }
 
     // One or two of the big cards below move their cover while the page sits still.
-    val covers = rememberMovingCovers(LocalLayoutDirection.current == LayoutDirection.Rtl, covered)
+    // Moving covers hold still while the opening plays, as they do under the player.
+    val covers = rememberMovingCovers(LocalLayoutDirection.current == LayoutDirection.Rtl, covered || openingHold)
     val listState = rememberLazyListState()
     // The recogniser goes in the tab pill, before the account (whose button brings its own menu and update dot).
     val tabPill = com.opentune.ui.components.rememberTabPill {
@@ -838,12 +842,12 @@ internal fun DaylistHero(mix: com.opentune.data.history.DailyMixes.Mix, onPlay: 
                 val four = if (covers.isEmpty()) listOf<String?>(null) else List(4) { covers[it % covers.size] }
                 four.chunked(2).forEach { row ->
                     Row(Modifier.weight(1f).fillMaxWidth()) {
-                        row.forEach { url -> Artwork(url, Modifier.weight(1f).fillMaxHeight(), androidx.compose.ui.graphics.RectangleShape) }
+                        row.forEach { url -> Artwork(url.artworkAt(WASH_ART_PX), Modifier.weight(1f).fillMaxHeight(), androidx.compose.ui.graphics.RectangleShape) }
                     }
                 }
             }
         } else {
-            Artwork(covers.firstOrNull().artworkAt(24), Modifier.matchParentSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f },
+            Artwork(covers.firstOrNull().artworkAt(WASH_ART_PX), Modifier.matchParentSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f },
                 androidx.compose.ui.graphics.RectangleShape)
         }
         // Darker on the side the words are, so white reads on any covers.
@@ -878,9 +882,9 @@ internal fun DaylistHero(mix: com.opentune.data.history.DailyMixes.Mix, onPlay: 
             Spacer(Modifier.width(14.dp))
             Box(Modifier.size(112.dp).clip(AppShapes.medium)) {
                 if (covers.size >= 4) {
-                    Column { for (row in 0..1) Row { for (col in 0..1) Artwork(covers[row * 2 + col], Modifier.size(56.dp), androidx.compose.ui.graphics.RectangleShape) } }
+                    Column { for (row in 0..1) Row { for (col in 0..1) Artwork(covers[row * 2 + col].artworkAt(TILE_ART_PX), Modifier.size(56.dp), androidx.compose.ui.graphics.RectangleShape) } }
                 } else {
-                    Artwork(covers.firstOrNull(), Modifier.size(112.dp), androidx.compose.ui.graphics.RectangleShape)
+                    Artwork(covers.firstOrNull().artworkAt(TILE_ART_PX), Modifier.size(112.dp), androidx.compose.ui.graphics.RectangleShape)
                 }
             }
         }
@@ -977,11 +981,11 @@ private fun MixCard(mix: com.opentune.data.history.DailyMixes.Mix, onClick: () -
             if (covers.size >= 4) {
                 Column {
                     for (row in 0..1) Row {
-                        for (col in 0..1) Artwork(covers[row * 2 + col], Modifier.size(art / 2), androidx.compose.ui.graphics.RectangleShape)
+                        for (col in 0..1) Artwork(covers[row * 2 + col].artworkAt(TILE_ART_PX), Modifier.size(art / 2), androidx.compose.ui.graphics.RectangleShape)
                     }
                 }
             } else {
-                Artwork(covers.firstOrNull(), Modifier.size(art), androidx.compose.ui.graphics.RectangleShape)
+                Artwork(covers.firstOrNull().artworkAt(CARD_ART_PX), Modifier.size(art), androidx.compose.ui.graphics.RectangleShape)
             }
             // A band of colour at the foot with the mix's name.
             val accent = card?.first ?: MaterialTheme.colorScheme.primary
