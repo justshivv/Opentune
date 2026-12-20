@@ -25,6 +25,7 @@ import com.opentune.data.model.PLAYER_ART_PX
 import com.opentune.data.model.Song
 import com.opentune.data.model.artworkAt
 import com.opentune.data.settings.AppSettings
+import com.opentune.ui.theme.AppIcons
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -536,7 +537,7 @@ object Downloads {
         }
         return OneTimeWorkRequestBuilder<DownloadWorker>()
             .setInputData(if (upgrading) workDataOf(DownloadWorker.KEY_ID to song.videoId, DownloadWorker.KEY_UPGRADE to true)
-                else workDataOf(DownloadWorker.KEY_ID to song.videoId))
+            else workDataOf(DownloadWorker.KEY_ID to song.videoId))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(network)
                 .setRequiresBatteryNotLow(smart).setRequiresStorageNotLow(true).build())
             // Started straight away rather than whenever Android next runs background work,
@@ -671,10 +672,10 @@ object Downloads {
         // window alive and let the rest go back to the queue, so an update doesn't resume the storm.
         val scheduled = loaded.values.filter { e ->
             (e.state == DownloadState.QUEUED || e.state == DownloadState.DOWNLOADING) &&
-                e.workId != null && e.workId in live
+                    e.workId != null && e.workId in live
         }
         val excess = scheduled.filter { !it.smartDownload }.sortedBy { it.addedAt }.drop(MAX_ACTIVE) +
-            scheduled.filter { it.smartDownload }.sortedBy { it.addedAt }.drop(MAX_ACTIVE)
+                scheduled.filter { it.smartDownload }.sortedBy { it.addedAt }.drop(MAX_ACTIVE)
         excess.forEach { e ->
             e.workId?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }?.let(wm::cancelWorkById)
         }
@@ -790,7 +791,7 @@ object Downloads {
             }
         }
         val hadJob = ((entry.state == DownloadState.QUEUED || entry.state == DownloadState.DOWNLOADING) &&
-            entry.workId != null) || entry.upgrade != null
+                entry.workId != null) || entry.upgrade != null
         if (refill && hadJob) pumpQueue(context.applicationContext)
     }
 
@@ -1096,7 +1097,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     measured = measuredNow?.let { m -> MeasuredLoudness(m.integratedLufs, m.truePeakDb, target.length(), MeasuredLoudness.METHOD) },
                     // YouTube's figure for its own stream; any other file goes by its own.
                     loudnessDb = if (youtube) StreamResolver.loudnessDbFor(id)
-                        else measuredNow?.let { m -> m.integratedLufs - com.opentune.playback.LoudnessCheck.REFERENCE_LUFS },
+                    else measuredNow?.let { m -> m.integratedLufs - com.opentune.playback.LoudnessCheck.REFERENCE_LUFS },
                     source = addon?.provider ?: if (fromSaavn) "JioSaavn · 320 kbps" else null, bits = addon?.bits, sampleRate = addon?.sampleRate,
                     codec = addon?.codec,
                     renditionKey = addon?.takeIf { a -> a.addonId.isNotEmpty() && a.trackId.isNotEmpty() }?.let { a ->
@@ -1206,7 +1207,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             nm.createNotificationChannel(NotificationChannel(CHANNEL, com.opentune.i18n.Tr.t("Downloads"), NotificationManager.IMPORTANCE_LOW))
         }
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(AppIcons.Download)
             .setContentTitle(com.opentune.i18n.Tr.t("Downloading"))
             .setContentText(title)
             .setOngoing(true)
