@@ -379,7 +379,12 @@ class MainActivity : ComponentActivity(), PipHost {
                                     }
                                 },
                             ) {
-                                OpeningShellHost(shell)
+                                // The wave runs only once the reveal has landed
+                                // and the shell is the page on screen: covered
+                                // by the reveal it would spend frames the
+                                // dive needs, and at the lift the shell (and
+                                // its wave) leaves composition whole.
+                                OpeningShellHost(shell, wave = overlayDone)
                             }
                         }
                         if (!overlayDone) {
@@ -498,7 +503,7 @@ class MainActivity : ComponentActivity(), PipHost {
  * Home lands, the shell keeps the configuration's shape throughout.
  */
 @androidx.compose.runtime.Composable
-private fun OpeningShellHost(shell: ShellShape) {
+private fun OpeningShellHost(shell: ShellShape, wave: Boolean) {
     val seed by com.opentune.data.MusicRepository.homeSeedSnapshot.collectAsState()
     val sections = remember(seed, shell) {
         shellSectionsFor(seed, shell.config, shell.firstName)
@@ -509,6 +514,9 @@ private fun OpeningShellHost(shell: ShellShape) {
         config = shell.config,
         sections = sections,
         dockTabs = shell.dockTabs,
+        // Reduced animation never reaches here (the opening itself is
+        // skipped then); Lite mode is honoured inside the shell.
+        wave = wave && !AppSettings.ui.value.reduceAnimation,
     )
 }
 
