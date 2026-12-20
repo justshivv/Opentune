@@ -102,6 +102,9 @@ class PrecisionAudioSink(
 
     override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
         val format = audioSinkConfig.format
+        // Consume any offered stream-info depth for this configure even when this output is
+        // not a float carrier, so it cannot leak into a later track from another renderer.
+        val streamBits = if (meterLevels) com.opentune.playback.BitPerfectUsb.takeFloatSourceBits() else 32
         // A buffer still being written is never left behind here: handleBuffer doesn't let the
         // decoder's buffer go (so no new format can come) until all of it is written.
         pending = null
@@ -116,7 +119,9 @@ class PrecisionAudioSink(
         if (meterLevels) {
             // Read as the output opens, so an exclusive USB DAC is set to a format that holds it whole.
             com.opentune.playback.BitPerfectUsb.sourceEncoding = inputEncoding
-            if (inputEncoding != C.ENCODING_PCM_FLOAT) {
+            if (inputEncoding == C.ENCODING_PCM_FLOAT) {
+                com.opentune.playback.BitPerfectUsb.sourceBits = streamBits
+            } else {
                 val bits = com.opentune.playback.BitPerfectUsb.bitsOf(inputEncoding)
                 if (bits > 0) com.opentune.playback.BitPerfectUsb.sourceBits = bits.coerceIn(16, 32)
             }
