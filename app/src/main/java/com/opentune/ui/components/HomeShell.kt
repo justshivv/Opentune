@@ -1216,12 +1216,15 @@ private fun ShellBlock(
  * each element's draw pass, so a frame recomposes nothing, and
  * an element the band is not crossing draws nothing at all — the
  * frame's work is the few elements under the band, each painting
- * one gradient rectangle the size of itself. The phase advances
- * by each frame's real delta, capped, so the band moves smoothly
- * at the display rate and a busy main thread (the app mounting
- * under the shell) makes it pause briefly instead of
- * teleporting. It starts already entering the shell, because the
- * shell may lift within one crossing. The shader is built once
+ * one gradient rectangle the size of itself. The phase is read
+ * off the frame's own timestamp against the wave's start, never
+ * accumulated frame by frame, so the band keeps wall-clock time:
+ * a busy main thread (the app mounting under the shell) can drop
+ * frames, but the frames that do present show the band where it
+ * should be, at full speed, instead of a capped delta slowing it
+ * to a crawl exactly while the mount is heaviest. It starts
+ * already entering the shell, because the shell may lift
+ * within one crossing. The shader is built once
  * and slid by its own matrix, so a frame allocates nothing. Off
  * in Lite mode and reduced animation at the caller, and gone
  * with the shell itself when the real page lifts it.
@@ -1246,17 +1249,20 @@ private fun rememberShellWave(running: Boolean): ShellWave? {
     val wave = remember(crest, alpha) { ShellWave(crest, alpha) }
     LaunchedEffect(wave, running) {
         if (!running) return@LaunchedEffect
-        var last = -1L
+        // Anchored to the first frame, offset by wherever the phase
+        // already stands, so a restart continues instead of jumping
+        // back to the start. Every later frame derives its phase
+        // from its own timestamp: dropped frames cost smoothness,
+        // never speed.
+        var start = -1L
         while (true) {
             withFrameNanos { frame ->
-                if (last >= 0L) {
-                    // Capped delta: smooth at the display rate, and a
-                    // blocked frame pauses the band instead of making
-                    // it jump by the whole blockage.
-                    val delta = (frame - last).coerceIn(0L, WAVE_MAX_FRAME_NANOS)
-                    wave.phase = (wave.phase + delta.toFloat() / WAVE_PERIOD_NANOS) % 1f
+                if (start < 0L) {
+                    start = frame -
+                            ((wave.phase - WAVE_START_PHASE) * WAVE_PERIOD_NANOS).toLong()
                 }
-                last = frame
+                wave.phase =
+                    (WAVE_START_PHASE + (frame - start).toFloat() / WAVE_PERIOD_NANOS) % 1f
             }
         }
     }
@@ -1340,9 +1346,6 @@ private class ShellWavePaint(crest: Color, alpha: Float) {
 
 /** One full crossing of the wave. */
 private const val WAVE_PERIOD_NANOS = 1_150_000_000f
-
-/** A frame longer than this pauses the band instead of jumping it. */
-private const val WAVE_MAX_FRAME_NANOS = 50_000_000L
 
 /** The band starts already entering, so it is seen within a short shell life. */
 private const val WAVE_START_PHASE = 0.1f
