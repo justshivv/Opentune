@@ -440,7 +440,7 @@ class DspAudioProcessorTest {
     }
 
     @Test
-    fun boostsAreSoftLimitedInsteadOfClipping() {
+    fun boostsAreLimitedInsteadOfClipping() {
         val p = configured(DspParams(EqualizerSettings(enabled = true, preampDb = 12f)))
         val out = run(p, pcm16Stereo(2_000) { sin(2 * PI * 440 * it / 48_000).toFloat() * 0.9f })
         var peak = 0
@@ -471,8 +471,14 @@ class DspAudioProcessorTest {
 
     @Test
     fun eqBoostsGetMatchingHeadroom() {
+        // A single +6 dB band: the limiter absorbs 3 dB of it on peaks,
+        // so headroom pays only the other 3 instead of the whole boost.
         val p = DspParams(EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) 6f else 0f }))
-        assertEquals(dbToGain(-6f), p.preampGain, 1e-4f)
+        assertEquals(dbToGain(-3f), p.preampGain, 1e-4f)
+        // A boost inside the limiter's room pays no headroom at all.
+        val small = DspParams(EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) 2f else 0f }))
+        assertEquals(1f, small.preampGain, 1e-4f)
+        // Cuts never pay.
         assertEquals(1f, DspParams(EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) -3f else 0f })).preampGain, 1e-4f)
     }
 

@@ -15,11 +15,10 @@ import java.nio.ByteBuffer
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.log2
 import kotlin.math.pow
-import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
-import kotlin.math.tanh
 
 /** One second-order IIR section, transposed direct form II, double precision state. */
 class Biquad(
@@ -149,8 +148,8 @@ data class DspParams(
 
     /**
      * Whether anything in the chain can push a sample past full scale. Only
-     * then does the soft limiter run; otherwise peaks are left exactly as
-     * mastered.
+     * then does the lookahead limiter run; otherwise peaks are left exactly
+     * as mastered, with no delay and no gain riding.
      */
     val canBoost: Boolean
         get() = spatial || clarity || bassBoost > 0 || eightDPeriod > 0f || spacePeriod > 0f || room != null || headphone?.filters?.any { it.gainDb > 0 } == true || (eqActive && (
@@ -201,29 +200,55 @@ data class DspParams(
     }
 
     /**
-     * The input gain: the user's preamp, less automatic headroom equal to the
-     * largest boost in the chain, so boosting a band can't push peaks into
-     * the limiter.
+     * The input gain: the user's preamp, less automatic headroom for the
+     * boosts in the chain. Headroom used to equal the largest single
+     * boost, which made every boosted preset quieter by that much even
+     * though peaks rarely sit in the boosted band at full scale. Now
+     * the boosts are stacked the way bands actually add — power-summed,
+     * so neighbouring boosts count for more than one alone but never
+     * for their arithmetic sum, and weighted down with frequency,
+     * where music carries less energy — and the lookahead limiter
+     * absorbs the first [LIMITER_ROOM_DB] of it, which it does
+     * transparently on peaks. Only boost beyond that room is paid for
+     * in preamp. Cuts pay nothing, as before.
      */
     val preampGain: Float
         get() {
-            val boosts = buildList {
-                if (eqActive) {
-                    addAll(equalizer.bands)
-                    add(equalizer.bassDb)
-                    add(equalizer.trebleDb)
+            var stackedSquares = 0f
+            if (eqActive) {
+                equalizer.bands.forEachIndexed { i, gain ->
+                    if (gain > 0f) {
+                        val weighted = gain * bandWeight(EQ_BANDS_HZ.getOrNull(i) ?: 1_000f)
+                        stackedSquares += weighted * weighted
+                    }
                 }
-                add((bassBoost / 1000.0 * MAX_BASS_BOOST_DB).toFloat())
-                // Clarity's biggest lift, less what the soft limiter can absorb
-                // without being heard, so it doesn't just make everything quieter.
-                if (clarity) add(CLARITY_HEADROOM_DB)
+                if (equalizer.bassDb > 0f) stackedSquares += equalizer.bassDb * equalizer.bassDb
+                if (equalizer.trebleDb > 0f) {
+                    val weighted = equalizer.trebleDb * TREBLE_WEIGHT
+                    stackedSquares += weighted * weighted
+                }
             }
-            val headroom = boosts.maxOrNull()?.coerceAtLeast(0f) ?: 0f
+            val bassBoostDb = (bassBoost / 1000.0 * MAX_BASS_BOOST_DB).toFloat()
+            if (bassBoostDb > 0f) stackedSquares += bassBoostDb * bassBoostDb
+            val stacked = sqrt(stackedSquares)
+            // Clarity's headroom is its own tuned figure, already net of
+            // what limiting absorbs, so its loudness stands as measured.
+            val headroom = maxOf(
+                (stacked - LIMITER_ROOM_DB).coerceAtLeast(0f),
+                if (clarity) CLARITY_HEADROOM_DB else 0f,
+            )
             // AutoEq's preamp already makes room for its own boosts.
             val user = (if (eqActive) equalizer.preampDb else 0f) + (headphone?.preampDb?.coerceAtMost(0f) ?: 0f)
             if (outputGainDb <= BitPerfectUsb.SILENT_DB) return 0f
             return dbToGain(user - headroom + outputGainDb.coerceAtMost(0f))
         }
+
+    /** How much a boost at [freqHz] counts toward stacked headroom. */
+    private fun bandWeight(freqHz: Float): Float = when {
+        freqHz <= 500f -> 1f
+        freqHz >= 16_000f -> TREBLE_WEIGHT
+        else -> 1f - (1f - TREBLE_WEIGHT) * (log2(freqHz / 500f) / 5f)
+    }
     val balance: Float get() = if (equalizer.enabled) equalizer.balance.coerceIn(-1f, 1f) else 0f
 
     companion object {
@@ -231,6 +256,10 @@ data class DspParams(
         const val BAND_Q = 1.4142
         const val CLARITY_HEADROOM_DB = 1.0f
         const val MAX_BASS_BOOST_DB = 12.0
+        /** Boost the lookahead limiter absorbs on peaks before headroom pays. */
+        const val LIMITER_ROOM_DB = 3f
+        /** A treble boost's weight in stacked headroom; music is darker up there. */
+        const val TREBLE_WEIGHT = 0.7f
     }
 }
 
@@ -239,7 +268,7 @@ fun dbToGain(db: Float): Float = 10f.pow(db / 20f)
 /**
  * The app's audio chain, inserted ahead of ExoPlayer's own speed/pitch
  * processing: preamp, equalizer bands, tone shelves, bass boost, stereo
- * widening and balance, then a soft limiter only when one of those can
+ * widening and balance, then a lookahead limiter only when one of those can
  * boost. With everything off it copies samples through untouched, so the
  * default path is bit-identical to the decoder's output. Loudness
  * normalization isn't here: it's one fixed gain per track from YouTube's own
@@ -319,6 +348,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private var sampleRate = 0
     private var isFloat = false
     private var cascade: CrossfadeCascade? = null
+    private var limiter: LookaheadLimiter? = null
     // Gains glide to their targets a frame at a time (see [GainGlide]);
     // rebuilt with the format, snapped on first apply and on flush.
     private var preampGlide: GainGlide? = null
@@ -349,6 +379,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         frame = FloatArray(channels)
         ns = FloatArray(channels)
         cascade = if (sampleRate > 0 && channels > 0) CrossfadeCascade(channels, sampleRate) else null
+        limiter = if (sampleRate > 0 && channels > 0) LookaheadLimiter(channels, sampleRate) else null
         preampGlide = GainGlide(1f, sampleRate)
         leftGlide = GainGlide(1f, sampleRate)
         rightGlide = GainGlide(1f, sampleRate)
@@ -385,6 +416,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         val right = if (balance < 0) 1 + balance else 1f
         val widen = if (p.spatial) 1f else 0f
         if (snap) {
+            limiter?.snap(p.canBoost)
             preampGlide?.snap(p.preampGain)
             leftGlide?.snap(left)
             rightGlide?.snap(right)
@@ -427,7 +459,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         swap?.rest = restGain
 
         val swapIdle = swap == null || swap.idle
-        if ((p.isNeutral && swapIdle && !smoothing) || channels == 0) {
+        if ((p.isNeutral && swapIdle && !smoothing && limiter?.idle != false) || channels == 0) {
             if (gain >= 0.999f || channels == 0) {
                 out.put(inputBuffer)
             } else if (isFloat) {
@@ -530,7 +562,16 @@ class DspAudioProcessor : BaseAudioProcessor() {
         lastBufferFrames = frames
         val period = orbitPeriod(p)
         if (period > 0f) {
-            OrbitTurn.publish(startUs, orbitPhase, orbitTiltPhase, period, songRate)
+            // The limiter delays the sound by its lookahead, so the
+            // phase this buffer starts at is heard that much later in
+            // the song: anchor it where it will be heard, and the
+            // picture stands where the sound stands.
+            val heardUs = if (p.canBoost) {
+                (startUs - (limiter?.delayUs ?: 0L)).coerceAtLeast(0L)
+            } else {
+                startUs
+            }
+            OrbitTurn.publish(heardUs, orbitPhase, orbitTiltPhase, period, songRate)
         }
     }
 
@@ -574,7 +615,10 @@ class DspAudioProcessor : BaseAudioProcessor() {
             frame[0] *= leftGain
             frame[1] *= rightGain
         }
-        if (limit) for (c in 0 until channels) frame[c] = softLimit(frame[c])
+        // Only a chain that can boost is limited; anything else leaves
+        // exactly as it arrived. The limiter is still called while it
+        // leaves, so its crossfade finishes instead of cutting.
+        limiter?.process(frame, limit)
     }
 
     // 8D audio: the ears' short delay lines. Where the sound is on
@@ -690,6 +734,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         silentFromUs = C.TIME_UNSET
         heardSilentMs = 0L
         cascade?.reset()
+        limiter?.snap(applied?.canBoost ?: params.canBoost)
         // A seek lands with the gains standing where they belong, not
         // gliding in from wherever the last song left them.
         applied?.let { p ->
@@ -706,6 +751,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
 
     override fun onReset() {
         cascade = null
+        limiter = null
         applied = null
     }
 
@@ -725,15 +771,10 @@ class DspAudioProcessor : BaseAudioProcessor() {
         const val SPATIAL_WIDTH = 1.6f
         /** The behind-the-head dullness, as a time constant: 0.25 a sample at 48 kHz. */
         private const val BEHIND_TAU_MS = 0.0724f
-        private const val KNEE = 0.85f
         /** Never quite full scale, so the output can't clip after conversion. */
-        const val CEILING = 0.98f
+        const val CEILING = com.opentune.playback.dsp.CEILING
 
         /** Transparent below the knee, then rounds peaks toward [CEILING] instead of clipping them. */
-        fun softLimit(x: Float): Float {
-            val a = abs(x)
-            if (a <= KNEE) return x
-            return sign(x) * (KNEE + (CEILING - KNEE) * tanh(((a - KNEE) / (CEILING - KNEE)).toDouble()).toFloat())
-        }
+        fun softLimit(x: Float): Float = softLimitSample(x)
     }
 }
