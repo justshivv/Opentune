@@ -86,10 +86,12 @@ internal fun discordCardBackground(): Color =
  * stuck, and the card wears the whole melt itself — there is
  * no container around it to stick or shrink in its place:
  * its side margins melt 16dp to the screen's edges, its top
- * and bottom margins melt 12dp to nothing, and its corners
- * melt 16dp to square, so fully stuck it is a band edge to
- * edge reaching the top of the screen, its background
- * running behind the transparent status bar.
+ * and bottom margins melt 12dp to nothing, and its top
+ * corners melt 16dp to square while its bottom corners
+ * keep their full 16dp radius, so fully stuck it is a band
+ * edge to edge reaching the top of the screen, its
+ * background running behind the transparent status bar,
+ * still rounded where it meets the page below.
  * Inside, nothing folds away or is cut: the heading, cover,
  * words, progress bar and buttons all stay and adapt to the
  * smaller height, each size read off that one value — no
@@ -147,7 +149,14 @@ internal fun DiscordCardExample(collapse: Float) {
         ),
     ) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape((16f - 16f * collapse).dp))
+            Modifier.fillMaxWidth().clip(
+                RoundedCornerShape(
+                    topStart = (16f - 16f * collapse).dp,
+                    topEnd = (16f - 16f * collapse).dp,
+                    bottomEnd = 16.dp,
+                    bottomStart = 16.dp,
+                ),
+            )
                 .background(cardBg)
                 .padding(
                     start = 16.dp, end = 16.dp,
