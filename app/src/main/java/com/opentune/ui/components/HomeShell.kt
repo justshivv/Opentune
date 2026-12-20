@@ -1011,7 +1011,8 @@ private fun MixCardBlock(block: Color, materialLook: Boolean) {
  * from the sides, 64 tall, the dock taking what Search's circle and
  * the 10 between them leave. Each tab's slot is the dock's width less
  * its 6 of inset a side, divided by the tabs; the open tab's lens
- * fills its slot inside that inset, its icon and name in the accent.
+ * fills its slot inside that inset, its icon and name in the dock's
+ * own ink: the open tab full-strength, the rest and Search muted alike.
  */
 @Composable
 private fun ShellDock(
@@ -1077,7 +1078,7 @@ private fun ShellDock(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         ShellBlock(
-                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                            if (selected) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                             Modifier.size(
                                 (if (roomy) 22.dp else 20.dp) *
@@ -1093,7 +1094,7 @@ private fun ShellDock(
                                 style = if (roomy) MaterialTheme.typography.labelMedium
                                 else MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (selected) MaterialTheme.colorScheme.primary
+                                color = if (selected) MaterialTheme.colorScheme.onSurface
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 modifier = Modifier.padding(top = 2.dp),
@@ -1112,7 +1113,7 @@ private fun ShellDock(
             // real dock, so its circle is a tab's circle, hidden names
             // and all.
             ShellBlock(
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                 Modifier.size((if (roomy) 22.dp else 20.dp) * (if (hideLabels) 1.04f else 1f)),
                 CircleShape,
                 wave = false,
