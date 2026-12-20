@@ -194,7 +194,19 @@ fun HomeScreen(
     val podcastsOn = ui.podcasts
     val feed = remember(first, more, podcastsOn) {
         val all = arrangeHomeShelves(withoutPodcasts(first + more, !podcastsOn))
-        all.copy(quickPicks = arrangeHomeShelves(withoutPodcasts(first, !podcastsOn)).quickPicks ?: all.quickPicks)
+        // The personal picks join through the later shelves now, not the
+        // first page: when they are here they are the quick picks, wherever
+        // they arrived. Otherwise the first page's own shelf stands, as
+        // before, so a later page's song row never takes its place.
+        val personal = all.quickPicks?.takeIf { shelf ->
+            shelf.title.startsWith(com.opentune.data.reco.HomeSeed.TITLE_PREFIX, ignoreCase = true) ||
+                    shelf.title.startsWith("Because you played", ignoreCase = true)
+        }
+        all.copy(
+            quickPicks = personal
+                ?: arrangeHomeShelves(withoutPodcasts(first, !podcastsOn)).quickPicks
+                ?: all.quickPicks,
+        )
     }
     // YouTube Music's own Speed dial when it sends one (signed in), else the songs
     // played most on this phone, with what's hidden or filtered left out.

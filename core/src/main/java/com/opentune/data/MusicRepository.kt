@@ -27,6 +27,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
@@ -37,8 +38,11 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 
 /** An album or playlist page, ready to show. */
 /** YouTube Music answered a library request as though nobody were signed in on this phone. */
@@ -193,7 +197,7 @@ object MusicRepository {
     /** The [homeLocale] [homeMore] was made for. */
     @Volatile private var homeMoreLocale: String? = null
 
-    suspend fun home(): List<HomeShelf> = io { coroutineScope {
+    suspend fun home(): List<HomeShelf> = io {
         val locale = homeLocale()
         if (homeMoreLocale != null && homeMoreLocale != locale) {
             // Another country's shelves don't stay up while this one's load.
@@ -207,25 +211,38 @@ object MusicRepository {
             extrasCache.clear()
             seedCache = null
         }
-        // Resolve personal picks alongside the feed so the page publishes one set of picks,
-        // rather than briefly restoring the old radio shelf before replacing it later.
+        // Personal picks are made alongside the feed but never hold it back:
+        // the browse shelves return as soon as they land, and the picks join
+        // through [homeMore] (their RADIO slot in [followHome]) when ready,
+        // still bounded by the same 5s cap. A refresh's picks made ahead are
+        // the same ones, so the shelf the pull showed is the shelf that stays.
         val ahead = nextPicks.also { nextPicks = null }
-        val personal = async {
+        val personal = scope.async {
             ahead?.let { kotlinx.coroutines.withTimeoutOrNull(5_000) { it.await() } }?.takeIf { it.isNotEmpty() }
-                ?.also { extrasCache[HomeSource.RADIO] = Fetched(it, System.currentTimeMillis()) }
+                ?.also {
+                    // Kept only for the locale they were asked in: a move to
+                    // another country meanwhile must not file them under it.
+                    if (homeLocale() == locale) extrasCache[HomeSource.RADIO] = Fetched(it, System.currentTimeMillis(), locale = locale)
+                }
                 ?: kotlinx.coroutines.withTimeoutOrNull(5_000) {
                     try { extraShelves(HomeSource.RADIO) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
                 }.orEmpty()
         }
-        val response = Innertube.browse("FEmusic_home")
-        val first = personal.await() + InnertubeParser.parseHome(response).filter { it.items.isNotEmpty() }
+        val response = try {
+            Innertube.browse("FEmusic_home")
+        } catch (e: Exception) {
+            // No first page, no follow-up to join: the picks don't run on alone.
+            personal.cancel()
+            throw e
+        }
+        val first = InnertubeParser.parseHome(response).filter { it.items.isNotEmpty() }
 
         // In the exported log, so a Home that looks wrong can be compared with what YouTube sent.
         DebugLog.d("Home", "first page: " + first.joinToString { "${it.title} (${it.items.size}${if (it.personal) ", for the account" else ""})" })
         homeMoreJob?.cancel()
-        homeMoreJob = scope.launch { followHome(first, InnertubeParser.sectionListContinuation(response), locale) }
+        homeMoreJob = scope.launch { followHome(first, InnertubeParser.sectionListContinuation(response), locale, personal) }
         first
-    } }
+    }
 
     /**
      * Fills in the rest of Home while its first page is on screen.
@@ -242,17 +259,48 @@ object MusicRepository {
      * The shelves from the last load stay up until the first new batch
      * arrives, so a refresh doesn't empty the bottom of the page.
      */
-    private suspend fun followHome(first: List<HomeShelf>, token: String?, locale: String) = coroutineScope {
+    private suspend fun followHome(
+        first: List<HomeShelf>,
+        token: String?,
+        locale: String,
+        personal: kotlinx.coroutines.Deferred<List<HomeShelf>>,
+    ) = coroutineScope {
         val lock = Any()
         val pages = mutableListOf<HomeShelf>()
         val extras = arrayOfNulls<List<HomeShelf>>(HomeSource.entries.size)
-        fun publish() = synchronized(lock) {
+        // Publishes are batched: the first lands at once, the rest at most
+        // one per [HOME_PUBLISH_BATCH_MS], so ten sources finishing together
+        // recompose Home once, not ten times in steps. A pending batch is a
+        // child of this scope, so the last one always lands before the save
+        // below reads what Home holds.
+        var lastPublishAt = 0L
+        var publishPending: Job? = null
+        fun publishLocked() {
+            lastPublishAt = System.currentTimeMillis()
             val seen = first.mapTo(HashSet()) { it.dedupeKey() }
             // Rows of videos are kept apart, so two never sit one under the other.
             _homeMore.value = HomeVideos.spacedApart(
                 (pages + extras.filterNotNull().flatten()).filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) },
                 after = first.lastOrNull(),
             )
+        }
+        fun publish() {
+            synchronized(lock) {
+                val wait = HOME_PUBLISH_BATCH_MS - (System.currentTimeMillis() - lastPublishAt)
+                if (lastPublishAt == 0L || wait <= 0) {
+                    publishPending?.cancel()
+                    publishPending = null
+                    publishLocked()
+                } else if (publishPending == null) {
+                    publishPending = launch {
+                        delay(wait)
+                        synchronized(lock) {
+                            publishPending = null
+                            publishLocked()
+                        }
+                    }
+                }
+            }
         }
         launch {
             var next = token
@@ -272,9 +320,19 @@ object MusicRepository {
                 count++
             }
         }
+        // Extra sources fetch a few at a time, in their shown order, instead
+        // of ten requests at once on a weak connection. The picks are already
+        // running (see [home]), so waiting for them holds no fetch slot; if
+        // they came back empty, the RADIO source is asked again as before.
+        val fetchGate = Semaphore(HOME_EXTRAS_PARALLEL)
         HomeSource.entries.forEach { source ->
             launch {
-                extras[source.ordinal] = extraShelves(source)
+                val shelves = if (source == HomeSource.RADIO) {
+                    personal.await().ifEmpty { fetchGate.withPermit { extraShelves(source) } }
+                } else {
+                    fetchGate.withPermit { extraShelves(source) }
+                }
+                synchronized(lock) { extras[source.ordinal] = shelves }
                 publish()
             }
         }
@@ -568,6 +626,10 @@ object MusicRepository {
     }
 
     private const val MAX_HOME_PAGES = 8
+    /** Extra Home sources fetched at once; the rest wait their turn in shown order. */
+    private const val HOME_EXTRAS_PARALLEL = 4
+    /** The shortest gap between two [homeMore] publishes after the first. */
+    private const val HOME_PUBLISH_BATCH_MS = 150L
     private const val MIXES_TTL_MS = 30 * 60_000L
     private const val EXTRAS_FRESH_MS = 30 * 60 * 1000L
 
@@ -740,16 +802,57 @@ object MusicRepository {
         val owner = com.opentune.data.library.LibraryCache.owner()
         // A change made here while the pages are read means what's read is already out of date.
         val edits = com.opentune.data.library.LibraryCache.editMark(browseId)
-        val mixId = browseId.removePrefix("VL").takeIf { it.startsWith("RD") }
-        val response = try {
-            Innertube.browse(browseId)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // A mix whose page is refused still plays: its songs come as the player's queue.
-            mixId?.let { id -> mixCollection(browseId, id)?.let { return@io it } }
-            throw e
+        loadCollection(browseId, onPage).also { com.opentune.data.library.LibraryCache.save(it, owner, since = edits) }
+    }
+
+    private val bareRadioId = Regex("^RD[A-Za-z0-9_-]{11}$")
+
+    /**
+     * The id of an endless YouTube Music mix (a Supermix, a "My Mix" or a radio),
+     * or null for a finite playlist. Curated playlists such as `RDCLAK5uy_…` and
+     * unknown `RD` kinds have a normal finite shelf with continuations.
+     */
+    private fun endlessMixId(browseId: String): String? {
+        val id = browseId.removePrefix("VL")
+        if (id.startsWith("RDCLAK5uy_")) return null
+        val endless = id.startsWith("RDTMAK5uy_") ||
+                id.startsWith("RDAMVM") ||
+                id.startsWith("RDAMPL") ||
+                id.startsWith("RDEM") ||
+                bareRadioId.matches(id)
+        return id.takeIf { endless }
+    }
+
+    /**
+     * Reads an album, playlist or mix with the network calls injectable for tests. An
+     * endless mix (`RDTMAK5uy_…`, a radio) is a queue on YouTube Music: its playlist page
+     * never runs out, every continuation carrying new songs and a fresh token (issue #256),
+     * so read the player's queue for it instead. If that has no songs, fall back to the
+     * page's first shelf only, never its continuation.
+     */
+    internal suspend fun loadCollection(
+        browseId: String,
+        onPage: ((Collection) -> Unit)? = null,
+        browse: suspend (String) -> JsonObject = { Innertube.browse(it) },
+        browseContinuation: suspend (String) -> JsonObject = { Innertube.browseContinuation(it) },
+        mixQueue: suspend (String) -> JsonObject = { Innertube.mixQueue(it) },
+    ): Collection {
+        val mixId = endlessMixId(browseId)
+        if (mixId != null) {
+            val mix = try {
+                mixCollection(browseId, mixId, mixQueue)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DebugLog.w("MusicRepository", "Mix queue for $mixId failed; trying the playlist page", e)
+                null
+            }
+            if (mix != null) {
+                onPage?.invoke(mix)
+                return mix
+            }
         }
+        val response = browse(browseId)
         val header = InnertubeParser.parseBrowseHeader(response)
         val page = InnertubeParser.parsePlaylistShelf(response)
         // A song on two pages of the playlist, as on one, shows once.
@@ -771,23 +874,27 @@ object MusicRepository {
             privacy = if (owned == true) InnertubeParser.parsePlaylistPrivacy(response) else null,
         )
         onPage?.invoke(snapshot())
-        var token = page?.continuation
+        var token = if (mixId == null) page?.continuation else null
         val seen = HashSet<String>()
         while (token != null && seen.add(token) && seen.size <= 100) {
             val next = kotlinx.coroutines.withTimeoutOrNull(12_000) {
-                InnertubeParser.parsePlaylistContinuation(Innertube.browseContinuation(token!!))
+                InnertubeParser.parsePlaylistContinuation(browseContinuation(token!!))
             } ?: throw java.io.IOException("Playlist page timed out")
             val known = songs.mapTo(HashSet()) { it.videoId }
             songs += next.songs.filter { known.add(it.videoId) }
             onPage?.invoke(snapshot())
             token = next.continuation
         }
-        snapshot().also { com.opentune.data.library.LibraryCache.save(it, owner, since = edits) }
+        return snapshot()
     }
 
     /** A mix read as the player's queue for it, or null when that has no songs either. */
-    private suspend fun mixCollection(browseId: String, playlistId: String): Collection? {
-        val response = Innertube.mixQueue(playlistId)
+    private suspend fun mixCollection(
+        browseId: String,
+        playlistId: String,
+        mixQueue: suspend (String) -> JsonObject = { Innertube.mixQueue(it) },
+    ): Collection? {
+        val response = mixQueue(playlistId)
         val songs = ContentFilter.songs(InnertubeParser.parseWatchQueue(response, songsOnly = com.opentune.data.settings.AppSettings.playback.value.songsOnly))
         if (songs.isEmpty()) return null
         val title = InnertubeParser.mixTitle(response)
