@@ -1,5 +1,9 @@
 <resources>
+    <!-- Android 12+: this folder wins over values/ for the post-splash theme, so it
+         carries the same opening field as its window background; without it the
+         window behind the splash is the Material default, not the field. -->
     <style name="Theme.OpenTune" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/opening_field</item>
         <item name="android:windowSplashScreenBackground">@color/opening_field</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@color/opening_field</item>
         <item name="android:windowSplashScreenAnimationDuration">0</item>

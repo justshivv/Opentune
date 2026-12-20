@@ -180,6 +180,7 @@
 
         <!-- MainActivity stays enabled for links, notifications and TV; only launcher aliases change. -->
         <activity-alias android:name=".icon.Classic" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Classic"
             android:enabled="true" android:exported="true"
             android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
@@ -188,6 +189,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Midnight" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Midnight"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher_midnight" android:roundIcon="@mipmap/ic_launcher_midnight" android:label="@string/app_name">
             <intent-filter>
@@ -196,6 +198,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Pearl" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Pearl"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher_pearl" android:roundIcon="@mipmap/ic_launcher_pearl" android:label="@string/app_name">
             <intent-filter>
@@ -204,6 +207,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Rose" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Rose"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher_rose" android:roundIcon="@mipmap/ic_launcher_rose" android:label="@string/app_name">
             <intent-filter>
@@ -212,6 +216,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Ocean" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Ocean"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher_ocean" android:roundIcon="@mipmap/ic_launcher_ocean" android:label="@string/app_name">
             <intent-filter>
@@ -220,6 +225,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Aurora" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Aurora"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher_aurora" android:roundIcon="@mipmap/ic_launcher_aurora" android:label="@string/app_name">
             <intent-filter>
@@ -228,6 +234,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Gold" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Gold"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher_gold" android:roundIcon="@mipmap/ic_launcher_gold" android:label="@string/app_name">
             <intent-filter>
@@ -236,6 +243,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Neon" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Neon"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher_neon" android:roundIcon="@mipmap/ic_launcher_neon" android:label="@string/app_name">
             <intent-filter>
@@ -248,6 +256,7 @@
              launcher icon after the update; the app moves it to Classic when it next starts
              (retireAppIcons in AppIconDialog.kt). -->
         <activity-alias android:name=".icon.Kitty" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Classic"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
@@ -256,6 +265,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Sleepy" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Classic"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
@@ -264,6 +274,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Chef" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Classic"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
@@ -272,6 +283,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Bunny" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Classic"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
@@ -280,6 +292,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Skull" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Classic"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
@@ -288,6 +301,7 @@
             </intent-filter>
         </activity-alias>
         <activity-alias android:name=".icon.Ember" android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.OpenTune.Starting.Classic"
             android:enabled="false" android:exported="true"
             android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:label="@string/app_name">
             <intent-filter>
