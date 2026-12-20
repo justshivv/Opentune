@@ -108,6 +108,8 @@ class NativeOutputProvider(delegate: AudioOutputProvider) : ForwardingAudioOutpu
          * its DSP chain synchronously instead of waiting for a status flow update.
          */
         @Volatile var onBitPerfectDsp: ((Boolean) -> Unit)? = null
+        /** Called on the playback thread when the direct USB output couldn't reopen after a pause (e.g. unplugged). */
+        @Volatile var onUsbDirectReopenFailed: (() -> Unit)? = null
         private val CARRIERS = setOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT)
 
         internal fun encodingFor(bytes: Int) = when (bytes) {
@@ -224,25 +226,40 @@ internal abstract class NativeOutput(
 /** A song on the USB DAC, through OpenTune's own driver. */
 @OptIn(UnstableApi::class)
 internal class UsbDirectOutput(
-    private val session: UsbDirect.Session,
+    private var session: UsbDirect.Session,
     config: AudioOutputProvider.OutputConfig,
     channels: Int,
 ) : NativeOutput(config, channels, NativeOutputProvider.encodingFor(session.setting.subslotBytes)) {
-    private val handle: Long
+    private var handle: Long = 0L
+    /** Frames earlier native streams played before a pause handed the DAC back. */
+    private var framesBefore = 0L
+    /** PCM still in the ring when the DAC was handed back to Android; written first on resume. */
+    private var leftover: ByteBuffer? = null
+    private var leftoverBytes = 0
 
     init {
-        val s = session.setting
-        handle = NativeAudio.usbOpen(
-            session.fd, s.endpoint, s.feedbackEndpoint, s.maxPacket, s.feedbackPacket,
-            session.highSpeed, UsbAudioDescriptors.packetsPerMs(s, session.highSpeed), s.frameBytes, session.rate, RING_MS,
-        )
-        if (handle == 0L) {
+        val opened = openNative(session)
+        if (opened == 0L) {
             // Let go of the DAC and leave the reason for the Audio Pipeline instead of
             // silently falling back while UsbDirect still says Streaming.
             val why = com.opentune.i18n.Tr.t("The DAC wouldn't stream")
             UsbDirect.streamFailed(session, why)
             error(why)
         }
+        handle = opened
+        reportActive()
+    }
+
+    private fun openNative(s: UsbDirect.Session): Long {
+        val setting = s.setting
+        return NativeAudio.usbOpen(
+            s.fd, setting.endpoint, setting.feedbackEndpoint, setting.maxPacket, setting.feedbackPacket,
+            s.highSpeed, UsbAudioDescriptors.packetsPerMs(setting, s.highSpeed), setting.frameBytes, s.rate, RING_MS,
+        )
+    }
+
+    private fun reportActive() {
+        val s = session.setting
         BitPerfectUsb.reportNative(BitPerfectUsb.Status.Active(session.deviceName, session.rate, s.bits, "${s.bits}-bit, direct driver"))
     }
 
@@ -259,20 +276,105 @@ internal class UsbDirectOutput(
         return UsbDirect.canReuseDirectSession(carrierBits, session.setting.bits, BitPerfectUsb.sourceBits)
     }
 
-    override fun framesPlayed(): Long = NativeAudio.usbState(handle)[0]
-    override fun take(buffer: ByteBuffer, offset: Int, frames: Int): Int {
-        val state = NativeAudio.usbState(handle)
-        if (state[3] == 0L) return -1
-        return NativeAudio.usbWrite(handle, buffer, offset, frames)
+    override fun framesPlayed(): Long {
+        val h = handle
+        return framesBefore + if (h != 0L) NativeAudio.usbState(h)[0] else 0L
     }
-    override fun start() = NativeAudio.usbPlay(handle, true)
-    override fun hold() = NativeAudio.usbPlay(handle, false)
-    override fun drop() = NativeAudio.usbFlush(handle)
+
+    override fun take(buffer: ByteBuffer, offset: Int, frames: Int): Int {
+        val h = handle
+        // Reopening failed: drop audio until the service rebuilds onto Android's fallback.
+        if (h == 0L) return frames
+        val state = NativeAudio.usbState(h)
+        if (state[3] == 0L) return -1
+        return NativeAudio.usbWrite(h, buffer, offset, frames)
+    }
+
+    override fun start() {
+        val h = handle
+        if (h != 0L) {
+            NativeAudio.usbPlay(h, true)
+            return
+        }
+        // Paused: the DAC was handed back to Android. Claim it again and put the frames
+        // that were still queued in the old ring back first, so nothing is lost or repeated.
+        val reopened = UsbDirect.open(session.rate, session.channels, session.requestedBits, session.sourceBits)
+        if (reopened == null ||
+            reopened.setting.bits != session.setting.bits ||
+            reopened.setting.subslotBytes != session.setting.subslotBytes
+        ) {
+            if (reopened != null) UsbDirect.park(reopened)
+            onReopenFailed()
+            return
+        }
+        val opened = openNative(reopened)
+        if (opened == 0L) {
+            UsbDirect.streamFailed(reopened, com.opentune.i18n.Tr.t("The DAC wouldn't stream"))
+            onReopenFailed()
+            return
+        }
+        session = reopened
+        handle = opened
+        val queued = leftover
+        if (queued != null && leftoverBytes > 0) {
+            val frames = leftoverBytes / frameBytes
+            var sent = 0
+            while (sent < frames) {
+                val n = NativeAudio.usbWrite(opened, queued, sent * frameBytes, frames - sent)
+                if (n <= 0) break
+                sent += n
+            }
+            if (sent < frames) Log.w("NativeOutput", "Restored $sent of $frames queued USB frames after pause")
+        }
+        leftover = null
+        leftoverBytes = 0
+        reportActive()
+        NativeAudio.usbPlay(opened, true)
+    }
+
+    /**
+     * Paused (including for an incoming call): hand the DAC back to Android so the
+     * ringtone can play, keeping the queued PCM for [start] to resume seamlessly.
+     */
+    override fun hold() {
+        val h = handle
+        if (h == 0L) return
+        val played = NativeAudio.usbState(h)[0]
+        val ringBytes = (session.rate.toLong() * frameBytes * RING_MS / 1000).coerceAtLeast(1).toInt()
+        val into = leftover?.takeIf { it.capacity() >= ringBytes }
+            ?: ByteBuffer.allocateDirect(ringBytes).order(ByteOrder.LITTLE_ENDIAN).also { leftover = it }
+        val drained = NativeAudio.usbCloseAndDrain(h, into, into.capacity())
+        framesBefore += played
+        handle = 0L
+        leftoverBytes = if (drained > 0) drained else 0
+        UsbDirect.park(session)
+    }
+
+    override fun drop() {
+        leftover = null
+        leftoverBytes = 0
+        val h = handle
+        if (h != 0L) NativeAudio.usbFlush(h)
+    }
+
     override fun close() {
-        NativeAudio.usbClose(handle)
+        leftover = null
+        leftoverBytes = 0
+        val h = handle
+        if (h != 0L) {
+            framesBefore += NativeAudio.usbState(h)[0]
+            NativeAudio.usbClose(h)
+            handle = 0L
+        }
         UsbDirect.idle(session)
     }
+
     override fun getBufferSizeInFrames(): Long = session.rate.toLong() * RING_MS / 1000
+
+    private fun onReopenFailed() {
+        Log.w("NativeOutput", "Couldn't reclaim the USB DAC at ${session.rate} Hz after a pause")
+        NativeOutputProvider.onUsbDirectReopenFailed?.invoke()
+    }
 
     private companion object { const val RING_MS = 300 }
 }

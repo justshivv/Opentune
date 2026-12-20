@@ -169,7 +169,17 @@ object UsbDirect {
     }
 
     /** What a stream for one song needs: the open connection and the setting chosen. */
-    class Session internal constructor(val id: Long, val fd: Int, val setting: UsbAudioDescriptors.StreamSetting, val highSpeed: Boolean, val rate: Int, val deviceName: String)
+    class Session internal constructor(
+        val id: Long,
+        val fd: Int,
+        val setting: UsbAudioDescriptors.StreamSetting,
+        val highSpeed: Boolean,
+        val rate: Int,
+        val deviceName: String,
+        internal val channels: Int,
+        internal val requestedBits: Int,
+        internal val sourceBits: Int,
+    )
 
     /**
      * Gets the DAC ready for a track at [rate] Hz with [bits]-bit samples on
@@ -247,13 +257,26 @@ object UsbDirect {
             val id = ++nextSessionId
             currentSessionId = id
             _status.value = Status.Streaming(name(d), rate, setting.bits)
-            return Session(id, conn.fileDescriptor, setting, hs, rate, name(d))
+            return Session(id, conn.fileDescriptor, setting, hs, rate, name(d), channels, bits, sourceBits)
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't open the DAC", e)
             _status.value = Status.Failed(name(d), e.message ?: com.opentune.i18n.Tr.t("The DAC couldn't be opened"))
             close()
             return null
         }
+    }
+
+    /**
+     * Playback paused: let go of the DAC so Android can route other audio (an
+     * incoming call's ringtone) through it. The next [open] claims it again
+     * when the direct output resumes.
+     */
+    @Synchronized
+    fun park(session: Session) {
+        if (session.id != currentSessionId) return
+        _status.value = Status.Ready(session.deviceName)
+        close()
+        if (wanted) refreshNow() else _status.value = Status.Off
     }
 
     /** Back to idle between songs: the DAC keeps its setting, the stream stops. */
