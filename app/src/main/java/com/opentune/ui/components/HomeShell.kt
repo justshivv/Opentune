@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -589,8 +590,8 @@ private fun DaylistBlock(block: Color, section: ShellDaylist) {
                     // The name is two lines of titleLarge more often than
                     // one; the card's height follows the words either way.
                     Column(Modifier.padding(top = 4.dp)) {
-                        LineBlock(block, null, MaterialTheme.typography.titleLarge, fraction = 0.92f, wave = false)
-                        LineBlock(block, null, MaterialTheme.typography.titleLarge, fraction = 0.64f, wave = false)
+                        LineBlock(block, null, MaterialTheme.typography.titleLarge, fraction = 0.92f, wave = false, joinBelow = true)
+                        LineBlock(block, null, MaterialTheme.typography.titleLarge, fraction = 0.64f, wave = false, joinAbove = true)
                     }
                 }
                 if (section.songs != null) {
@@ -999,8 +1000,8 @@ private fun MixCardBlock(block: Color, materialLook: Boolean) {
             )
         }
         Column(Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp, bottom = 6.dp)) {
-            LineBlock(block, null, MaterialTheme.typography.bodySmall, fraction = 0.88f)
-            LineBlock(block, null, MaterialTheme.typography.bodySmall, fraction = 0.6f)
+            LineBlock(block, null, MaterialTheme.typography.bodySmall, fraction = 0.88f, joinBelow = true)
+            LineBlock(block, null, MaterialTheme.typography.bodySmall, fraction = 0.6f, joinAbove = true)
         }
     }
 }
@@ -1130,8 +1131,25 @@ private fun LineBlock(
     width: Dp? = null,
     modifier: Modifier = Modifier,
     wave: Boolean = true,
+    joinAbove: Boolean = false,
+    joinBelow: Boolean = false,
 ) {
-    val shape = MaterialTheme.shapes.extraSmall
+    // Lines that touch are one piece, not two capsules stacked: the
+    // corners on the seam go square so the pair's silhouette is a
+    // single stepped block, rounded only where it meets the card.
+    // The upper line keeps its exposed bottom-end corner, where the
+    // narrower line below steps in.
+    val corner = (MaterialTheme.shapes.extraSmall as? RoundedCornerShape)?.topStart
+    val shape = if (corner == null || (!joinAbove && !joinBelow)) {
+        MaterialTheme.shapes.extraSmall
+    } else {
+        RoundedCornerShape(
+            topStart = if (joinAbove) ZeroCornerSize else corner,
+            topEnd = if (joinAbove) ZeroCornerSize else corner,
+            bottomEnd = corner,
+            bottomStart = if (joinBelow) ZeroCornerSize else corner,
+        )
+    }
     if (text != null) {
         Box(modifier.fillMaxWidth(), contentAlignment = if (centred) Alignment.Center else Alignment.CenterStart) {
             Text(
