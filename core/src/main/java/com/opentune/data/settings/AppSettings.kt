@@ -582,6 +582,111 @@ data class RoomSettings(
         }
 }
 
+/** How the two ears are fed for headphones; the room stands it down while it stands. */
+@Serializable
+enum class CrossfeedChoice(val label: String) {
+    OFF("Off"),
+    CROSSFEED("Crossfeed"),
+    VIRTUAL_SPEAKERS("Virtual speakers"),
+}
+
+/** Which ReplayGain tag levels a song, when the song carries one. */
+@Serializable
+enum class ReplayGainChoice(val label: String) {
+    OFF("Off"),
+    TRACK("Track"),
+    ALBUM("Album"),
+}
+
+/** How much machine the effects engines may spend; Auto reads the device. */
+@Serializable
+enum class EffectsQuality(val label: String) {
+    AUTO("Auto"),
+    LOW("Low"),
+    MEDIUM("Medium"),
+    HIGH("High"),
+}
+
+/**
+ * The effects engines' settings, as one snapshot: headphone feeding,
+ * the stem room, the studio rack, the mixer sends and loudness.
+ * Every engine is off by default, so a saved state from before these
+ * existed reads back exactly as it sounded — the whole state is one
+ * JSON document and missing keys take these defaults.
+ */
+@Serializable
+data class EngineSettings(
+    val crossfeed: CrossfeedChoice = CrossfeedChoice.OFF,
+    /** How much of the feeding is heard, 0..1. */
+    val crossfeedAmount: Float = 1f,
+    /** Where the sound crossing to the far ear starts to dull, in Hz. */
+    val crossfeedCutoffHz: Float = 700f,
+    /** How much of the other channel crosses, in dB. */
+    val crossfeedFeedDb: Float = -6f,
+    /** Where each virtual speaker stands from straight ahead, in degrees. */
+    val speakerAngleDeg: Float = 30f,
+    /** Sort the song into stems and stand each one in a room. */
+    val stemRoom: Boolean = false,
+    /** How much of the stem room's answer is heard, 0..1. */
+    val stemWet: Float = 0.5f,
+    /** Room size over the reference room: 1 is as designed. */
+    val stemSize: Float = 1f,
+    /** How much the stem room's walls swallow, 0 bare to 1 dead. */
+    val stemAbsorption: Float = 0.35f,
+    /** Where the voice stem stands, degrees from straight ahead. */
+    val stemVoiceAzimuth: Float = 0f,
+    /** How wide the left and right stems stand, in degrees each side. */
+    val stemSidesAzimuth: Float = 55f,
+    /** The studio rack: gate, compressor, saturation and friends, in order. */
+    val studioRack: Boolean = false,
+    val gate: Boolean = false,
+    /** Level under which the gate closes, in dB. */
+    val gateThresholdDb: Float = -40f,
+    val compressor: Boolean = false,
+    /** How hard the compressor works, 0 gentle to 1 firm. */
+    val compressorAmount: Float = 0.5f,
+    val transient: Boolean = false,
+    /** Positive sharpens attacks, negative softens them, -1..1. */
+    val transientAttack: Float = 0f,
+    val saturation: Boolean = false,
+    /** Drive into the saturation curve; 1 is clean. */
+    val saturationDrive: Float = 2f,
+    val filter: Boolean = false,
+    /** The rack filter's cutoff, in Hz. */
+    val filterCutoffHz: Float = 8000f,
+    val chorus: Boolean = false,
+    /** How much chorus is mixed in, 0..1. */
+    val chorusMix: Float = 0.5f,
+    val delay: Boolean = false,
+    /** How much delay is mixed in, 0..1. */
+    val delayMix: Float = 0.3f,
+    /** Time between delay repeats, in milliseconds. */
+    val delayTimeMs: Float = 375f,
+    val stereo: Boolean = false,
+    /** Stereo width: 0 mono, 1 unchanged, 2 double. */
+    val stereoWidth: Float = 1f,
+    /** Fold everything to mono. */
+    val mono: Boolean = false,
+    /** Route the rack and the room as sends beside the dry sound. */
+    val mixer: Boolean = false,
+    /** The dry sound's level in the mixer. */
+    val mixerDry: Float = 1f,
+    /** How much sound is sent through the rack. */
+    val mixerRackSend: Float = 0.5f,
+    /** How much sound is sent through the room. */
+    val mixerRoomSend: Float = 0.5f,
+    /** The rack hears mid and side instead of left and right. */
+    val mixerMidSide: Boolean = false,
+    val replayGain: ReplayGainChoice = ReplayGainChoice.OFF,
+    /** A free level trim on top of ReplayGain, in dB. */
+    val loudnessPreampDb: Float = 0f,
+    /** ReplayGain never pushes a tagged peak past full scale. */
+    val preventClipping: Boolean = true,
+    val quality: EffectsQuality = EffectsQuality.AUTO,
+    /** Pause the engines rather than stutter when the device cannot keep up. */
+    val watchdog: Boolean = true,
+)
+
 @Serializable
 data class PlaybackSettings(
     /** The sleep timer fades the music out over its last minutes instead of stopping it dead. */
@@ -623,6 +728,8 @@ data class PlaybackSettings(
     val clarity: Boolean = false,
     /** The 3D room the music plays in, placed by hand in Audio Lab. */
     val room: RoomSettings = RoomSettings(),
+    /** The effects engines: crossfeed, stem room, studio rack, mixer, loudness. */
+    val engines: EngineSettings = EngineSettings(),
     /**
      * When the queue runs out, recommended songs keep coming. On, and saved under a new name so
      * it comes on once for everyone who had turned it off.
