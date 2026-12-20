@@ -1,11 +1,14 @@
 package com.opentune.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,18 +33,29 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -52,6 +66,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.opentune.data.settings.AppSettings
+import com.opentune.data.settings.CrossfeedChoice
+import com.opentune.data.settings.EffectsQuality
+import com.opentune.data.settings.EngineSettings
+import com.opentune.data.settings.ReplayGainChoice
 import com.opentune.data.settings.EightD
 import com.opentune.data.settings.RemixPreset
 import com.opentune.data.settings.ReverbLevel
@@ -62,6 +80,8 @@ import com.opentune.data.settings.VolumeLevel
 import com.opentune.data.LoudnessState
 import com.opentune.data.NerdStats
 import com.opentune.playback.LoudnessOrigin
+import com.opentune.playback.dsp.ImpulseMeasure
+import com.opentune.playback.dsp.RoomParams
 import com.opentune.ui.components.AppSwitch
 import com.opentune.ui.components.BetaTag
 import com.opentune.ui.components.GroupCard
@@ -75,7 +95,11 @@ import com.opentune.ui.theme.AppShapes
 import com.opentune.ui.theme.Icon
 import com.opentune.ui.theme.Text
 import com.opentune.ui.theme.tr
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Audio Lab's Audio effects page: a gallery of effect cards, each
@@ -98,6 +122,13 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
     // way the sheet did, and the speed card reads the same state.
     var linked by rememberSaveable { mutableStateOf(sound.speed == sound.pitch) }
     val preset = RemixPreset.matching(sound)
+    // The engines' one handle: every card below reads this
+    // snapshot and writes back through the same copy, so a knob
+    // never reaches past its own field.
+    val eng = pb.engines
+    fun updateEngines(change: (EngineSettings) -> EngineSettings) {
+        AppSettings.updatePlayback { it.copy(engines = change(it.engines)) }
+    }
 
     Column {
         // Presets: a whole sound in one tap, standing above the
@@ -267,6 +298,31 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
         val reverbTime = motion.rememberTime(
             sound.reverb != ReverbLevel.OFF && reverbVisible && !reduced,
         )
+        // The chosen space's decay, measured from the engine's
+        // own impulse answer off the composition path, once per
+        // level: the figure under the card is the ring as
+        // measured, and a level that never falls far enough to
+        // measure honestly simply shows no line.
+        val reverbDecay by produceState<Float?>(null, sound.reverb) {
+            value = null
+            val level = sound.reverb
+            if (level != ReverbLevel.OFF) {
+                value = withContext(Dispatchers.Default) {
+                    ImpulseMeasure.measureRoom(
+                        RoomParams(
+                            size = level.size,
+                            wet = level.wet,
+                            damping = level.damping,
+                            decay = level.decay,
+                            tail = level.tail,
+                            placed = false,
+                        ),
+                        48_000,
+                        (level.decay * 1.4f + 1f).coerceAtMost(8f),
+                    ).wholeSeconds
+                }
+            }
+        }
         var lastReverb by rememberSaveable {
             mutableStateOf(
                 if (sound.reverb != ReverbLevel.OFF) sound.reverb.name else ReverbLevel.MEDIUM_ROOM.name,
@@ -309,12 +365,18 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
                     0f..1.5f,
                 ) { v -> AppSettings.updateSound { it.copy(reverbAmount = v) } }
             },
-            footer = if (pb.room.enabled) {
-                {
+            footer = {
+                reverbDecay?.let { decay ->
+                    EffectNote(
+                        com.opentune.i18n.Tr.f(
+                            "Measured decay of this space: {0} s",
+                            "%.1f".format(decay),
+                        ),
+                    )
+                }
+                if (pb.room.enabled) {
                     EffectNote("The 3D room is on, and its tail is the reverb — this card shapes the space for when the room is off.")
                 }
-            } else {
-                null
             },
         )
 
@@ -579,9 +641,1114 @@ internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
                 }
             },
         )
+
+        // Crossfeed: plain stereo fed the way speakers feed ears —
+        // each side crosses to the far ear delayed and dulled, or
+        // both channels stand at speaker angles. The room, the
+        // stem room and orbit already place sound around the
+        // head, so while any of them stands this card stands
+        // down rather than doubling the ear cues, and its footer
+        // says so.
+        var crossfeedVisible by remember { mutableStateOf(true) }
+        val crossfeedOn = eng.crossfeed != CrossfeedChoice.OFF
+        var lastCrossfeed by rememberSaveable {
+            mutableStateOf(
+                if (crossfeedOn) eng.crossfeed.name else CrossfeedChoice.CROSSFEED.name,
+            )
+        }
+        val crossfeedTime = motion.rememberTime(crossfeedOn && crossfeedVisible && !reduced)
+        EffectCard(
+            title = "Crossfeed",
+            summary = "Each ear hears a little of the other side, like speakers in a room — made for headphones",
+            icon = ImageVector.vectorResource(AppIcons.Headphones),
+            beta = true,
+            checked = crossfeedOn,
+            onChecked = { on ->
+                updateEngines {
+                    it.copy(
+                        crossfeed = if (on) {
+                            CrossfeedChoice.valueOf(lastCrossfeed)
+                        } else {
+                            CrossfeedChoice.OFF
+                        },
+                    )
+                }
+            },
+            onVisible = { crossfeedVisible = it },
+            preview = {
+                CrossfeedPreview(
+                    virtual = eng.crossfeed == CrossfeedChoice.VIRTUAL_SPEAKERS,
+                    amount = eng.crossfeedAmount,
+                    angleDeg = eng.speakerAngleDeg,
+                    on = crossfeedOn,
+                    time = crossfeedTime,
+                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                    reduced = reduced,
+                )
+            },
+            options = {
+                PillSegmented(
+                    listOf(CrossfeedChoice.CROSSFEED, CrossfeedChoice.VIRTUAL_SPEAKERS),
+                    if (crossfeedOn) eng.crossfeed else CrossfeedChoice.valueOf(lastCrossfeed),
+                    { it.label },
+                    { mode ->
+                        lastCrossfeed = mode.name
+                        updateEngines { it.copy(crossfeed = mode) }
+                    },
+                )
+                EffectSlider("Amount", percent(eng.crossfeedAmount), eng.crossfeedAmount, 0f..1f) { v ->
+                    updateEngines { it.copy(crossfeedAmount = v) }
+                }
+                EffectSlider("Cutoff", hzLabel(eng.crossfeedCutoffHz), eng.crossfeedCutoffHz, 200f..2000f) { v ->
+                    updateEngines { it.copy(crossfeedCutoffHz = v) }
+                }
+                EffectSlider("Feed", signedDb(eng.crossfeedFeedDb), eng.crossfeedFeedDb, -18f..0f) { v ->
+                    updateEngines { it.copy(crossfeedFeedDb = v) }
+                }
+                if (eng.crossfeed == CrossfeedChoice.VIRTUAL_SPEAKERS) {
+                    EffectSlider(
+                        "Speaker angle",
+                        "${eng.speakerAngleDeg.roundToInt()}°",
+                        eng.speakerAngleDeg,
+                        10f..60f,
+                    ) { v -> updateEngines { it.copy(speakerAngleDeg = v) } }
+                }
+            },
+            footer = if (pb.room.enabled || eng.stemRoom || orbitOn) {
+                {
+                    EffectNote("Crossfeed stands down while the 3D room, stem room or orbit is on — the ear cues would double.")
+                }
+            } else {
+                null
+            },
+        )
+
+        // Stem room: the song sorted by place — sub, voice,
+        // centre and sides — each part standing in a room whose
+        // walls answer. The footer keeps the promise honest:
+        // sorting by where a sound sits, not separating it, and
+        // a parametric head, not measured ears.
+        var stemVisible by remember { mutableStateOf(true) }
+        val stemTime = motion.rememberTime(eng.stemRoom && stemVisible && !reduced)
+        EffectCard(
+            title = "Stem room",
+            summary = "The song's parts stand in a room: voice, sides and bass each in their place — made for headphones",
+            icon = ImageVector.vectorResource(AppIcons.SpeakerGroup),
+            beta = true,
+            checked = eng.stemRoom,
+            onChecked = { v -> updateEngines { it.copy(stemRoom = v) } },
+            onVisible = { stemVisible = it },
+            preview = {
+                StemRoomPreview(
+                    wet = eng.stemWet,
+                    size = eng.stemSize,
+                    voiceAzimuth = eng.stemVoiceAzimuth,
+                    sidesAzimuth = eng.stemSidesAzimuth,
+                    on = eng.stemRoom,
+                    time = stemTime,
+                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                    reduced = reduced,
+                )
+            },
+            options = {
+                EffectSlider("Wet", percent(eng.stemWet), eng.stemWet, 0f..1f) { v ->
+                    updateEngines { it.copy(stemWet = v) }
+                }
+                EffectSlider("Size", percent(eng.stemSize), eng.stemSize, 0.4f..2f) { v ->
+                    updateEngines { it.copy(stemSize = v) }
+                }
+                EffectSlider("Absorption", percent(eng.stemAbsorption), eng.stemAbsorption, 0f..1f) { v ->
+                    updateEngines { it.copy(stemAbsorption = v) }
+                }
+                EffectSlider(
+                    "Voice position",
+                    "${eng.stemVoiceAzimuth.roundToInt()}°",
+                    eng.stemVoiceAzimuth,
+                    -60f..60f,
+                ) { v -> updateEngines { it.copy(stemVoiceAzimuth = v) } }
+                EffectSlider(
+                    "Sides width",
+                    "${eng.stemSidesAzimuth.roundToInt()}°",
+                    eng.stemSidesAzimuth,
+                    0f..90f,
+                ) { v -> updateEngines { it.copy(stemSidesAzimuth = v) } }
+            },
+            footer = {
+                EffectNote("Parts are sorted by where they sit in the mix, not separated — a centred guitar rides with the voice. The ears are a parametric head, not measured ears, so placing is a strong hint, not a promise.")
+            },
+        )
+
+        // Studio rack: one fixed-order chain of studio units.
+        // Each unit is its own switch in the footer, standing
+        // whether the rack is on or not; the options hold the
+        // main knob of every unit that is on, so the card never
+        // shows a slider for a unit that is silent.
+        var rackVisible by remember { mutableStateOf(true) }
+        val rackTime = motion.rememberTime(eng.studioRack && rackVisible && !reduced)
+        EffectCard(
+            title = "Studio rack",
+            summary = "Studio units in one chain: gate, compressor, saturation, filter, chorus, delay and more",
+            icon = ImageVector.vectorResource(AppIcons.Tune),
+            beta = true,
+            checked = eng.studioRack,
+            onChecked = { v -> updateEngines { it.copy(studioRack = v) } },
+            onVisible = { rackVisible = it },
+            preview = {
+                StudioRackPreview(
+                    gate = eng.gate,
+                    compressor = eng.compressor,
+                    transient = eng.transient,
+                    saturation = eng.saturation,
+                    filter = eng.filter,
+                    chorus = eng.chorus,
+                    delay = eng.delay,
+                    stereo = eng.stereo,
+                    mono = eng.mono,
+                    on = eng.studioRack,
+                    time = rackTime,
+                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                    reduced = reduced,
+                )
+            },
+            options = {
+                val anyUnit = eng.gate || eng.compressor || eng.transient || eng.saturation ||
+                        eng.filter || eng.chorus || eng.delay || eng.stereo
+                if (!anyUnit) {
+                    Text(
+                        tr("Turn a unit on below and its main knob stands here."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (eng.gate) {
+                    EffectSlider(
+                        "Gate threshold",
+                        signedDb(eng.gateThresholdDb),
+                        eng.gateThresholdDb,
+                        -60f..0f,
+                    ) { v -> updateEngines { it.copy(gateThresholdDb = v) } }
+                }
+                if (eng.compressor) {
+                    EffectSlider(
+                        "Compressor amount",
+                        percent(eng.compressorAmount),
+                        eng.compressorAmount,
+                        0f..1f,
+                    ) { v -> updateEngines { it.copy(compressorAmount = v) } }
+                }
+                if (eng.transient) {
+                    EffectSlider(
+                        "Transient attack",
+                        percent(eng.transientAttack),
+                        eng.transientAttack,
+                        -1f..1f,
+                    ) { v -> updateEngines { it.copy(transientAttack = v) } }
+                }
+                if (eng.saturation) {
+                    EffectSlider(
+                        "Saturation drive",
+                        "%.1f×".format(eng.saturationDrive),
+                        eng.saturationDrive,
+                        1f..10f,
+                    ) { v -> updateEngines { it.copy(saturationDrive = v) } }
+                }
+                if (eng.filter) {
+                    EffectSlider(
+                        "Filter cutoff",
+                        hzLabel(eng.filterCutoffHz),
+                        eng.filterCutoffHz,
+                        200f..16000f,
+                    ) { v -> updateEngines { it.copy(filterCutoffHz = v) } }
+                }
+                if (eng.chorus) {
+                    EffectSlider("Chorus mix", percent(eng.chorusMix), eng.chorusMix, 0f..1f) { v ->
+                        updateEngines { it.copy(chorusMix = v) }
+                    }
+                }
+                if (eng.delay) {
+                    EffectSlider("Delay mix", percent(eng.delayMix), eng.delayMix, 0f..1f) { v ->
+                        updateEngines { it.copy(delayMix = v) }
+                    }
+                    EffectSlider(
+                        "Delay time",
+                        "${eng.delayTimeMs.roundToInt()} ms",
+                        eng.delayTimeMs,
+                        20f..1000f,
+                    ) { v -> updateEngines { it.copy(delayTimeMs = v) } }
+                }
+                if (eng.stereo) {
+                    EffectSlider("Stereo width", percent(eng.stereoWidth), eng.stereoWidth, 0f..2f) { v ->
+                        updateEngines { it.copy(stereoWidth = v) }
+                    }
+                }
+            },
+            footer = {
+                RowDivider()
+                ToggleRow(
+                    "Gate", eng.gate,
+                    { v -> updateEngines { it.copy(gate = v) } },
+                    summary = "Silence under the threshold stays silent",
+                    icon = ImageVector.vectorResource(AppIcons.BlurOff),
+                )
+                RowDivider()
+                ToggleRow(
+                    "Compressor", eng.compressor,
+                    { v -> updateEngines { it.copy(compressor = v) } },
+                    summary = "Loud parts held, quiet parts lifted",
+                    icon = ImageVector.vectorResource(AppIcons.GraphicEq),
+                )
+                RowDivider()
+                ToggleRow(
+                    "Transient", eng.transient,
+                    { v -> updateEngines { it.copy(transient = v) } },
+                    summary = "The attack of each note, sharpened or softened",
+                    icon = ImageVector.vectorResource(AppIcons.Flare),
+                )
+                RowDivider()
+                ToggleRow(
+                    "Saturation", eng.saturation,
+                    { v -> updateEngines { it.copy(saturation = v) } },
+                    summary = "Warm drive that thickens as it rises",
+                    icon = ImageVector.vectorResource(AppIcons.Gradient),
+                )
+                RowDivider()
+                ToggleRow(
+                    "Filter", eng.filter,
+                    { v -> updateEngines { it.copy(filter = v) } },
+                    summary = "Everything above the cutoff rolls away",
+                    icon = ImageVector.vectorResource(AppIcons.FilterAlt),
+                )
+                RowDivider()
+                ToggleRow(
+                    "Chorus", eng.chorus,
+                    { v -> updateEngines { it.copy(chorus = v) } },
+                    summary = "A slow-moving copy thickens the sound",
+                    icon = ImageVector.vectorResource(AppIcons.Waves),
+                )
+                RowDivider()
+                ToggleRow(
+                    "Delay", eng.delay,
+                    { v -> updateEngines { it.copy(delay = v) } },
+                    summary = "Echoes that answer each note",
+                    icon = ImageVector.vectorResource(AppIcons.Timer),
+                )
+                RowDivider()
+                ToggleRow(
+                    "Stereo", eng.stereo,
+                    { v -> updateEngines { it.copy(stereo = v) } },
+                    summary = "How wide the two sides stand apart",
+                    icon = ImageVector.vectorResource(AppIcons.SwapHoriz),
+                )
+                RowDivider()
+                ToggleRow(
+                    "Mono", eng.mono,
+                    { v -> updateEngines { it.copy(mono = v) } },
+                    summary = "Both sides folded into one",
+                    icon = ImageVector.vectorResource(AppIcons.Lens),
+                )
+            },
+        )
+
+        // Mixer: the dry sound, the rack and the room as
+        // parallel lanes instead of one chain, each lane's
+        // level its own slider. A send whose effect is off
+        // stays silent, and the footer says so before anyone
+        // wonders where the lane went.
+        var mixerVisible by remember { mutableStateOf(true) }
+        val mixerTime = motion.rememberTime(eng.mixer && mixerVisible && !reduced)
+        EffectCard(
+            title = "Mixer",
+            summary = "Dry sound, studio rack and room as parallel lanes you blend",
+            icon = ImageVector.vectorResource(AppIcons.Equalizer),
+            beta = true,
+            checked = eng.mixer,
+            onChecked = { v -> updateEngines { it.copy(mixer = v) } },
+            onVisible = { mixerVisible = it },
+            preview = {
+                MixerPreview(
+                    dry = eng.mixerDry,
+                    rackSend = eng.mixerRackSend,
+                    roomSend = eng.mixerRoomSend,
+                    midSide = eng.mixerMidSide,
+                    on = eng.mixer,
+                    time = mixerTime,
+                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                    reduced = reduced,
+                )
+            },
+            options = {
+                EffectSlider("Dry", percent(eng.mixerDry), eng.mixerDry, 0f..1.5f) { v ->
+                    updateEngines { it.copy(mixerDry = v) }
+                }
+                EffectSlider("Rack send", percent(eng.mixerRackSend), eng.mixerRackSend, 0f..1.5f) { v ->
+                    updateEngines { it.copy(mixerRackSend = v) }
+                }
+                EffectSlider("Room send", percent(eng.mixerRoomSend), eng.mixerRoomSend, 0f..1.5f) { v ->
+                    updateEngines { it.copy(mixerRoomSend = v) }
+                }
+            },
+            footer = {
+                RowDivider()
+                ToggleRow(
+                    "Mid/side lanes", eng.mixerMidSide,
+                    { v -> updateEngines { it.copy(mixerMidSide = v) } },
+                    summary = "Lanes carry the centre and the sides apart",
+                    icon = ImageVector.vectorResource(AppIcons.VerticalSplit),
+                )
+                EffectNote("With the mixer on, the studio rack and the room become parallel sends instead of standing in the chain. A send whose effect is off stays silent.")
+            },
+        )
+
+        // ReplayGain & preamp: songs that carry their own
+        // loudness tag are evened by it, by track or by album,
+        // with a free preamp over everything. No switch — Off
+        // in the segmented choice is off — so the card stands
+        // open, and its footer says plainly what an untagged
+        // song does.
+        var replayVisible by remember { mutableStateOf(true) }
+        val replayTime = motion.rememberTime(
+            eng.replayGain != ReplayGainChoice.OFF && replayVisible && !reduced,
+        )
+        EffectCard(
+            title = "ReplayGain & preamp",
+            summary = "Songs carry their own loudness tag; playback evens them by it",
+            icon = ImageVector.vectorResource(AppIcons.BarChart),
+            beta = true,
+            value = eng.replayGain.label,
+            expanded = true,
+            onVisible = { replayVisible = it },
+            preview = {
+                ReplayGainPreview(
+                    on = eng.replayGain != ReplayGainChoice.OFF,
+                    preampDb = eng.loudnessPreampDb,
+                    time = replayTime,
+                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                    reduced = reduced,
+                )
+            },
+            options = {
+                PillSegmented(
+                    ReplayGainChoice.entries, eng.replayGain,
+                    { it.label },
+                    { v -> updateEngines { it.copy(replayGain = v) } },
+                )
+                EffectSlider(
+                    "Preamp",
+                    signedDb(eng.loudnessPreampDb),
+                    eng.loudnessPreampDb,
+                    -15f..15f,
+                ) { v -> updateEngines { it.copy(loudnessPreampDb = v) } }
+            },
+            footer = {
+                RowDivider()
+                ToggleRow(
+                    "Prevent clipping", eng.preventClipping,
+                    { v -> updateEngines { it.copy(preventClipping = v) } },
+                    summary = "Positive gain stops at the song's tagged peak",
+                    icon = ImageVector.vectorResource(AppIcons.VolumeUp),
+                )
+                EffectNote("A song with no loudness tag plays at its own level, with the preamp over it.")
+            },
+        )
+
+        // Effects performance: how much of the phone the
+        // effects may spend. Quality is a choice, not a
+        // switch, so the card stands open; the watchdog in
+        // the footer is the promise behind it — on a weak
+        // phone the quality steps down, the music never
+        // stutters.
+        var performanceVisible by remember { mutableStateOf(true) }
+        val performanceTime = motion.rememberTime(
+            eng.quality == EffectsQuality.AUTO && performanceVisible && !reduced,
+        )
+        EffectCard(
+            title = "Effects performance",
+            summary = "How much of the phone the effects may spend",
+            icon = ImageVector.vectorResource(AppIcons.Memory),
+            beta = true,
+            value = eng.quality.label,
+            expanded = true,
+            onVisible = { performanceVisible = it },
+            preview = {
+                PerformancePreview(
+                    quality = eng.quality,
+                    watchdog = eng.watchdog,
+                    time = performanceTime,
+                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                    reduced = reduced,
+                )
+            },
+            options = {
+                PillSegmented(
+                    EffectsQuality.entries, eng.quality,
+                    { it.label },
+                    { v -> updateEngines { it.copy(quality = v) } },
+                )
+            },
+            footer = {
+                RowDivider()
+                ToggleRow(
+                    "CPU watchdog", eng.watchdog,
+                    { v -> updateEngines { it.copy(watchdog = v) } },
+                    summary = "If effects overrun the phone, sound goes dry for a moment instead of stuttering",
+                    icon = ImageVector.vectorResource(AppIcons.Watch),
+                )
+                EffectNote("On a weak phone the effects step their quality down to fit. The music itself never stutters for a picture or a room.")
+            },
+        )
         Spacer(Modifier.height(16.dp))
     }
 }
+
+/**
+ * The engine cards' pictures, in the one picture system every
+ * card already stands in: a 132dp stage, one large subject read
+ * at a glance, the real values drawn, the off state drawn rather
+ * than empty, and every change eased — the switch on a 400ms
+ * tween, values on springs — so nothing ever jumps. Glow, core
+ * and highlight mark the moving point, dashed lines are the
+ * guide, and dots run along the paths the sound takes.
+ *
+ * Performance is the same contract as the rest of the gallery:
+ * the shared clock is read only inside the draw phase, each
+ * caller gates it on on + visible + not reduced, paths are
+ * remembered and reset rather than allocated, and every picture
+ * is a bounded handful of shapes. A stopped clock repaints
+ * nothing.
+ */
+
+private fun DrawScope.engineGlowDot(at: Offset, radius: Float, color: Color, strength: Float = 1f) {
+    drawCircle(color.copy(alpha = 0.16f * strength), radius * 2.4f, at)
+    drawCircle(color.copy(alpha = 0.28f * strength), radius * 1.55f, at)
+    drawCircle(color.copy(alpha = (0.95f * strength).coerceAtMost(1f)), radius, at)
+    drawCircle(
+        Color.White.copy(alpha = 0.75f * strength),
+        radius * 0.34f,
+        Offset(at.x - radius * 0.32f, at.y - radius * 0.32f),
+    )
+}
+
+private fun DrawScope.engineFlowDot(from: Offset, to: Offset, phase: Float, color: Color, strength: Float) {
+    val f = phase - phase.toInt()
+    engineGlowDot(
+        Offset(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f),
+        2.6.dp.toPx(),
+        color,
+        strength * (1f - f * 0.5f),
+    )
+}
+
+/**
+ * Crossfeed as the head it is heard in, at the spatial picture's
+ * own numbers: head centre at 0.66 of the stage, radius 17dp,
+ * nose up, ears at the rim. Off, each side sits inside its own
+ * ear. On, the channels step outside the ears and bleed round
+ * the head into the far ear along dashed arcs whose flow runs
+ * at 40dp a second, the bleed as strong as the Amount slider.
+ * Virtual speakers crossfades in over 500ms: two speaker boxes
+ * on a ring of min(0.36w, 0.55h) at the chosen angle, eased on
+ * the angle spring, flow lines to both ears — the far ear's
+ * line carrying the Amount.
+ */
+@Composable
+private fun CrossfeedPreview(
+    virtual: Boolean,
+    amount: Float,
+    angleDeg: Float,
+    on: Boolean,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+    reduced: Boolean = false,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val ink = MaterialTheme.colorScheme.onSurface
+    val shown by animateFloatAsState(
+        if (on) 1f else 0f,
+        tween(if (reduced) 0 else 400),
+        label = "crossfeedOn",
+    )
+    val mode by animateFloatAsState(
+        if (virtual) 1f else 0f,
+        tween(if (reduced) 0 else 500),
+        label = "crossfeedMode",
+    )
+    val shownAmount by animateFloatAsState(
+        amount,
+        if (reduced) tween(0) else spring(dampingRatio = 0.9f, stiffness = 110f),
+        label = "crossfeedAmount",
+    )
+    val shownAngle by animateFloatAsState(
+        angleDeg,
+        if (reduced) tween(0) else spring(dampingRatio = 0.8f, stiffness = 140f),
+        label = "speakerAngle",
+    )
+    val nosePath = remember { Path() }
+    val arcPath = remember { Path() }
+    Canvas(modifier) {
+        val t = time.value
+        val head = Offset(size.width / 2f, size.height * 0.66f)
+        val r = 17.dp.toPx()
+        val earL = Offset(head.x - r, head.y)
+        val earR = Offset(head.x + r, head.y)
+        drawCircle(ink.copy(alpha = 0.9f), r, head, style = Stroke(1.6.dp.toPx()))
+        val nose = nosePath.apply {
+            reset()
+            moveTo(head.x - 4.dp.toPx(), head.y - r + 1.dp.toPx())
+            lineTo(head.x, head.y - r - 6.dp.toPx())
+            lineTo(head.x + 4.dp.toPx(), head.y - r + 1.dp.toPx())
+        }
+        drawPath(nose, ink.copy(alpha = 0.9f), style = Stroke(1.6.dp.toPx()))
+        drawCircle(ink, 3.dp.toPx(), earL)
+        drawCircle(ink, 3.dp.toPx(), earR)
+
+        val inside = 1f - shown
+        if (inside > 0.01f) {
+            drawCircle(primary.copy(alpha = 0.7f * inside), 5.dp.toPx(), Offset(head.x - r * 0.45f, head.y))
+            drawCircle(tertiary.copy(alpha = 0.7f * inside), 5.dp.toPx(), Offset(head.x + r * 0.45f, head.y))
+        }
+        if (shown <= 0.01f) return@Canvas
+
+        // Crossfeed mode: dashed arcs round the head.
+        val cross = shown * (1f - mode)
+        if (cross > 0.01f) {
+            val lift = r * 2.4f
+            fun leak(from: Offset, to: Offset, color: Color) {
+                val path = arcPath.apply {
+                    reset()
+                    moveTo(from.x, from.y - 4.dp.toPx())
+                    cubicTo(from.x, from.y - lift, to.x, to.y - lift, to.x, to.y - 4.dp.toPx())
+                }
+                drawPath(
+                    path,
+                    color.copy(alpha = 0.55f * cross * (0.3f + 0.7f * shownAmount)),
+                    style = Stroke(
+                        1.8.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(5.dp.toPx(), 5.dp.toPx()),
+                            if (reduced) 0f else -t * 40.dp.toPx(),
+                        ),
+                    ),
+                )
+            }
+            leak(earL, earR, primary)
+            leak(earR, earL, tertiary)
+            drawCircle(primary.copy(alpha = 0.8f * cross), 5.dp.toPx(), Offset(earL.x - 10.dp.toPx(), earL.y))
+            drawCircle(tertiary.copy(alpha = 0.8f * cross), 5.dp.toPx(), Offset(earR.x + 10.dp.toPx(), earR.y))
+        }
+
+        // Virtual speakers: boxes on the ring at the chosen angle.
+        val speakers = shown * mode
+        if (speakers > 0.01f) {
+            val rad = Math.toRadians(shownAngle.toDouble()).toFloat()
+            val ring = minOf(size.width * 0.36f, size.height * 0.55f)
+            val spkL = Offset(head.x - sin(rad) * ring, head.y - cos(rad) * ring)
+            val spkR = Offset(head.x + sin(rad) * ring, head.y - cos(rad) * ring)
+            drawCircle(
+                ink.copy(alpha = 0.18f * speakers),
+                ring,
+                head,
+                style = Stroke(
+                    1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 5.dp.toPx())),
+                ),
+            )
+            fun feed(spk: Offset, near: Offset, far: Offset, color: Color) {
+                drawLine(
+                    color.copy(alpha = 0.75f * speakers),
+                    spk,
+                    near,
+                    1.8.dp.toPx(),
+                    StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(
+                        floatArrayOf(5.dp.toPx(), 5.dp.toPx()),
+                        if (reduced) 0f else -t * 40.dp.toPx(),
+                    ),
+                )
+                drawLine(
+                    color.copy(alpha = (0.15f + 0.5f * shownAmount) * speakers),
+                    spk,
+                    far,
+                    1.2.dp.toPx(),
+                    StrokeCap.Round,
+                )
+                if (!reduced) engineFlowDot(spk, near, t * 0.5f, color, speakers)
+                val half = 7.dp.toPx()
+                drawRoundRect(
+                    color.copy(alpha = 0.9f * speakers),
+                    Offset(spk.x - half, spk.y - half),
+                    Size(half * 2f, half * 2f),
+                    CornerRadius(3.dp.toPx()),
+                    style = Stroke(1.6.dp.toPx()),
+                )
+                engineGlowDot(spk, 3.dp.toPx(), color, speakers)
+            }
+            feed(spkL, earL, earR, primary)
+            feed(spkR, earR, earL, tertiary)
+        }
+    }
+}
+
+/**
+ * The stem room as the room it is: walls standing where Size
+ * puts them on the room spring, the listener below, and the
+ * parts as glowing points at their real azimuths — voice,
+ * sides, bass at the centre. On, bounded echo rings leave the
+ * voice and die against the walls as strong as Wet; off, the
+ * parts sit plain inside the outline and nothing answers.
+ */
+@Composable
+private fun StemRoomPreview(
+    wet: Float,
+    size: Float,
+    voiceAzimuth: Float,
+    sidesAzimuth: Float,
+    on: Boolean,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+    reduced: Boolean = false,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val shown by animateFloatAsState(
+        if (on) 1f else 0f,
+        tween(if (reduced) 0 else 400),
+        label = "stemOn",
+    )
+    val shownSize by animateFloatAsState(
+        size,
+        if (reduced) tween(0) else spring(dampingRatio = 0.8f, stiffness = 120f),
+        label = "stemSize",
+    )
+    val shownWet by animateFloatAsState(
+        wet,
+        if (reduced) tween(0) else spring(dampingRatio = 0.9f, stiffness = 110f),
+        label = "stemWet",
+    )
+    val shownVoice by animateFloatAsState(
+        voiceAzimuth,
+        if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 120f),
+        label = "stemVoice",
+    )
+    val shownSides by animateFloatAsState(
+        sidesAzimuth,
+        if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 120f),
+        label = "stemSides",
+    )
+    Canvas(modifier) {
+        val t = time.value
+        val cx = this.size.width / 2f
+        val cy = this.size.height * 0.52f
+        val roomW = this.size.width * (0.42f + 0.16f * (shownSize - 0.4f) / 1.6f)
+        val roomH = this.size.height * 0.82f
+        drawRoundRect(
+            faint.copy(alpha = 0.45f),
+            Offset(cx - roomW / 2f, cy - roomH / 2f),
+            Size(roomW, roomH),
+            CornerRadius(14.dp.toPx()),
+            style = Stroke(1.6.dp.toPx()),
+        )
+        val listener = Offset(cx, cy + roomH * 0.34f)
+        fun place(azimuthDeg: Float, depth: Float): Offset {
+            val rad = Math.toRadians(azimuthDeg.toDouble()).toFloat()
+            return Offset(cx + sin(rad) * roomW * 0.42f, cy - cos(rad) * roomH * depth)
+        }
+        val voice = place(shownVoice, 0.30f)
+        // Echo rings: three fronts at most, derived from the
+        // clock, so a stopped clock strands nothing.
+        if (shown > 0.01f && !reduced) {
+            for (i in 0 until 3) {
+                val f = (t * 0.45f + i / 3f) % 1f
+                drawCircle(
+                    primary.copy(alpha = (1f - f) * 0.35f * shown * (0.3f + shownWet)),
+                    roomH * (0.10f + 0.36f * f),
+                    voice,
+                    style = Stroke(1.4.dp.toPx()),
+                )
+            }
+        }
+        fun part(at: Offset, radius: Float, color: Color) {
+            drawLine(
+                color.copy(alpha = 0.25f * (0.35f + 0.65f * shown)),
+                listener,
+                at,
+                1.dp.toPx(),
+                StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx())),
+            )
+            engineGlowDot(at, radius, color, 0.35f + 0.65f * shown)
+        }
+        part(place(-shownSides, 0.22f), 4.dp.toPx(), tertiary)
+        part(place(shownSides, 0.22f), 4.dp.toPx(), tertiary)
+        part(Offset(cx, cy + roomH * 0.04f), 4.5f.dp.toPx(), faint)
+        part(voice, 5.dp.toPx(), primary)
+        engineGlowDot(listener, 4.dp.toPx(), faint, 0.9f)
+    }
+}
+
+/**
+ * The studio rack as its chain: nine unit boxes the wave
+ * travels through, lit units standing in colour with their
+ * lamp on, silent units faint. Each unit eases in on its own
+ * 400ms tween as it is switched, the wave is filled against
+ * its flat line like every curve picture, and a flow dot runs
+ * the chain while the rack is on.
+ */
+@Composable
+private fun StudioRackPreview(
+    gate: Boolean,
+    compressor: Boolean,
+    transient: Boolean,
+    saturation: Boolean,
+    filter: Boolean,
+    chorus: Boolean,
+    delay: Boolean,
+    stereo: Boolean,
+    mono: Boolean,
+    on: Boolean,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+    reduced: Boolean = false,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val shown by animateFloatAsState(
+        if (on) 1f else 0f,
+        tween(if (reduced) 0 else 400),
+        label = "rackOn",
+    )
+    val unitSpec = tween<Float>(if (reduced) 0 else 400)
+    val u0 by animateFloatAsState(if (gate) 1f else 0f, unitSpec, label = "gate")
+    val u1 by animateFloatAsState(if (compressor) 1f else 0f, unitSpec, label = "compressor")
+    val u2 by animateFloatAsState(if (transient) 1f else 0f, unitSpec, label = "transient")
+    val u3 by animateFloatAsState(if (saturation) 1f else 0f, unitSpec, label = "saturation")
+    val u4 by animateFloatAsState(if (filter) 1f else 0f, unitSpec, label = "filter")
+    val u5 by animateFloatAsState(if (chorus) 1f else 0f, unitSpec, label = "chorus")
+    val u6 by animateFloatAsState(if (delay) 1f else 0f, unitSpec, label = "delay")
+    val u7 by animateFloatAsState(if (stereo) 1f else 0f, unitSpec, label = "stereo")
+    val u8 by animateFloatAsState(if (mono) 1f else 0f, unitSpec, label = "mono")
+    val wavePath = remember { Path() }
+    val fillPath = remember { Path() }
+    Canvas(modifier) {
+        val t = time.value
+        val units = floatArrayOf(u0, u1, u2, u3, u4, u5, u6, u7, u8)
+        val left = size.width * 0.07f
+        val right = size.width * 0.93f
+        val step = (right - left) / units.size
+        val top = size.height * 0.22f
+        val bottom = size.height * 0.78f
+        val midY = size.height / 2f
+        for (i in units.indices) {
+            val x = left + step * i + step * 0.16f
+            val w = step * 0.68f
+            val litUnit = units[i] * (0.35f + 0.65f * shown)
+            drawRoundRect(
+                faint.copy(alpha = 0.14f),
+                Offset(x, top),
+                Size(w, bottom - top),
+                CornerRadius(6.dp.toPx()),
+            )
+            if (litUnit > 0.01f) {
+                drawRoundRect(
+                    primary.copy(alpha = 0.30f * litUnit),
+                    Offset(x, top),
+                    Size(w, bottom - top),
+                    CornerRadius(6.dp.toPx()),
+                )
+                drawRoundRect(
+                    primary.copy(alpha = 0.85f * litUnit),
+                    Offset(x, top),
+                    Size(w, bottom - top),
+                    CornerRadius(6.dp.toPx()),
+                    style = Stroke(1.4.dp.toPx()),
+                )
+            }
+            engineGlowDot(
+                Offset(x + w / 2f, top + 9.dp.toPx()),
+                2.6.dp.toPx(),
+                if (units[i] > 0.5f) primary else faint,
+                0.35f + 0.65f * litUnit,
+            )
+        }
+        val wave = wavePath.apply { reset() }
+        val fill = fillPath.apply {
+            reset()
+            moveTo(left, midY)
+        }
+        for (i in 0..56) {
+            val f = i / 56f
+            val x = left + (right - left) * f
+            val y = midY + sin(f * 12f + if (reduced) 0f else t * 2.4f) *
+                    size.height * 0.13f * (0.35f + 0.65f * shown)
+            if (i == 0) wave.moveTo(x, y) else wave.lineTo(x, y)
+            fill.lineTo(x, y)
+        }
+        fill.lineTo(right, midY)
+        fill.close()
+        drawPath(
+            fill,
+            Brush.verticalGradient(
+                listOf(primary.copy(alpha = 0.18f * (0.35f + 0.65f * shown)), Color.Transparent),
+                size.height * 0.12f,
+                midY,
+            ),
+        )
+        drawPath(
+            wave,
+            primary.copy(alpha = 0.35f + 0.55f * shown),
+            style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round),
+        )
+        if (shown > 0.01f && !reduced) {
+            engineFlowDot(Offset(left, midY), Offset(right, midY), t * 0.35f, primary, shown)
+        }
+    }
+}
+
+/**
+ * The mixer as its three lanes: dry, rack send, room send,
+ * each lane filled to its real level on a spring, its knob a
+ * glowing point, flow dots running the lanes while it is on.
+ * Mid/side stands as the dashed centre line the lanes split
+ * around. Off, the lanes stand faint at their levels.
+ */
+@Composable
+private fun MixerPreview(
+    dry: Float,
+    rackSend: Float,
+    roomSend: Float,
+    midSide: Boolean,
+    on: Boolean,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+    reduced: Boolean = false,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val shown by animateFloatAsState(
+        if (on) 1f else 0f,
+        tween(if (reduced) 0 else 400),
+        label = "mixerOn",
+    )
+    val laneSpec = if (reduced) tween<Float>(0) else spring(dampingRatio = 0.9f, stiffness = 110f)
+    val shownDry by animateFloatAsState(dry, laneSpec, label = "dry")
+    val shownRack by animateFloatAsState(rackSend, laneSpec, label = "rackSend")
+    val shownRoom by animateFloatAsState(roomSend, laneSpec, label = "roomSend")
+    val shownMidSide by animateFloatAsState(
+        if (midSide) 1f else 0f,
+        tween(if (reduced) 0 else 400),
+        label = "midSide",
+    )
+    Canvas(modifier) {
+        val t = time.value
+        val left = size.width * 0.10f
+        val right = size.width * 0.90f
+        val levels = floatArrayOf(shownDry, shownRack, shownRoom)
+        for (i in levels.indices) {
+            val y = size.height * (0.28f + 0.22f * i)
+            val color = if (i == 1) tertiary else primary
+            drawLine(
+                faint.copy(alpha = 0.25f),
+                Offset(left, y),
+                Offset(right, y),
+                5.dp.toPx(),
+                StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 6.dp.toPx())),
+            )
+            val fill = (levels[i] / 1.5f).coerceIn(0f, 1f)
+            val endX = left + (right - left) * fill
+            drawLine(
+                color.copy(alpha = (0.30f + 0.60f * fill) * (0.35f + 0.65f * shown)),
+                Offset(left, y),
+                Offset(endX, y),
+                5.dp.toPx(),
+                StrokeCap.Round,
+            )
+            engineGlowDot(Offset(endX, y), 5.dp.toPx(), color, 0.35f + 0.65f * shown)
+            if (shown > 0.01f && !reduced && fill > 0.05f) {
+                engineFlowDot(Offset(left, y), Offset(endX, y), t * 0.4f + i / 3f, color, shown)
+            }
+        }
+        if (shownMidSide > 0.01f) {
+            drawLine(
+                faint.copy(alpha = 0.55f * shownMidSide),
+                Offset(size.width / 2f, size.height * 0.16f),
+                Offset(size.width / 2f, size.height * 0.84f),
+                1.2.dp.toPx(),
+                StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 5.dp.toPx())),
+            )
+        }
+    }
+}
+
+private val REPLAY_HEIGHTS = floatArrayOf(0.30f, 0.72f, 0.45f, 0.88f, 0.55f, 0.36f, 0.66f, 0.50f)
+
+/**
+ * ReplayGain as the songs it evens: bars at their own uneven
+ * heights in faint outline, and on, each bar eased over
+ * 400ms toward the dashed target line the preamp sets, on
+ * the preamp spring. Off, the bars stand uneven — the
+ * picture explains the difference while it is off.
+ */
+@Composable
+private fun ReplayGainPreview(
+    on: Boolean,
+    preampDb: Float,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+    reduced: Boolean = false,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val shown by animateFloatAsState(
+        if (on) 1f else 0f,
+        tween(if (reduced) 0 else 400),
+        label = "replayOn",
+    )
+    val shownPreamp by animateFloatAsState(
+        preampDb,
+        if (reduced) tween(0) else spring(dampingRatio = 0.9f, stiffness = 110f),
+        label = "preamp",
+    )
+    Canvas(modifier) {
+        val t = time.value
+        val left = size.width * 0.09f
+        val right = size.width * 0.91f
+        val midY = size.height / 2f
+        val step = (right - left) / REPLAY_HEIGHTS.size
+        val target = 0.55f + shownPreamp / 15f * 0.18f
+        for (i in REPLAY_HEIGHTS.indices) {
+            val own = REPLAY_HEIGHTS[i]
+            val drift = if (shown > 0.01f && !reduced) sin(t * 1.6f + i) * 0.015f * shown else 0f
+            val level = own + (own + (target - own) * 0.82f + drift - own) * shown
+            val x = left + step * i + step * 0.22f
+            val w = step * 0.56f
+            drawRoundRect(
+                faint.copy(alpha = 0.16f),
+                Offset(x, midY - size.height * 0.36f * own),
+                Size(w, size.height * 0.72f * own),
+                CornerRadius(4.dp.toPx()),
+            )
+            val h = size.height * 0.36f * level
+            drawRoundRect(
+                primary.copy(alpha = 0.35f + 0.50f * shown),
+                Offset(x, midY - h),
+                Size(w, h * 2f),
+                CornerRadius(4.dp.toPx()),
+            )
+        }
+        val targetY = midY - size.height * 0.36f * target
+        drawLine(
+            primary.copy(alpha = 0.25f + 0.45f * shown),
+            Offset(left - 6.dp.toPx(), targetY),
+            Offset(right + 6.dp.toPx(), targetY),
+            1.4.dp.toPx(),
+            StrokeCap.Round,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())),
+        )
+    }
+}
+
+/**
+ * Effects performance as the budget it is: four steps, the
+ * chosen quality filled to its step on a spring. Auto
+ * breathes between the middle steps — the phone chooses,
+ * and the picture says it is choosing — and its clock runs
+ * only for Auto, so a fixed quality repaints nothing. The
+ * watchdog stands as a ringed point that pulses while it
+ * guards.
+ */
+@Composable
+private fun PerformancePreview(
+    quality: EffectsQuality,
+    watchdog: Boolean,
+    time: State<Float>,
+    modifier: Modifier = Modifier,
+    reduced: Boolean = false,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val faint = MaterialTheme.colorScheme.onSurfaceVariant
+    val target = when (quality) {
+        EffectsQuality.LOW -> 1f
+        EffectsQuality.MEDIUM -> 2f
+        EffectsQuality.HIGH -> 3f
+        EffectsQuality.AUTO -> 2f
+    }
+    val shownLevel by animateFloatAsState(
+        target,
+        if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 120f),
+        label = "quality",
+    )
+    val shownWatchdog by animateFloatAsState(
+        if (watchdog) 1f else 0f,
+        tween(if (reduced) 0 else 400),
+        label = "watchdog",
+    )
+    Canvas(modifier) {
+        val t = time.value
+        val left = size.width * 0.14f
+        val right = size.width * 0.86f
+        val bottom = size.height * 0.80f
+        val step = (right - left) / 4f
+        val level = if (quality == EffectsQuality.AUTO && !reduced) {
+            shownLevel + sin(t * 1.8f) * 0.45f
+        } else {
+            shownLevel
+        }
+        for (i in 0 until 4) {
+            val h = size.height * (0.20f + 0.15f * i)
+            val x = left + step * i + step * 0.18f
+            val w = step * 0.64f
+            val filled = (level - i).coerceIn(0f, 1f)
+            drawRoundRect(
+                faint.copy(alpha = 0.16f),
+                Offset(x, bottom - h),
+                Size(w, h),
+                CornerRadius(6.dp.toPx()),
+            )
+            if (filled > 0f) {
+                drawRoundRect(
+                    primary.copy(alpha = 0.45f + 0.45f * filled),
+                    Offset(x, bottom - h * filled),
+                    Size(w, h * filled),
+                    CornerRadius(6.dp.toPx()),
+                )
+                drawRoundRect(
+                    primary.copy(alpha = 0.85f * filled),
+                    Offset(x, bottom - h * filled),
+                    Size(w, h * filled),
+                    CornerRadius(6.dp.toPx()),
+                    style = Stroke(1.4.dp.toPx()),
+                )
+            }
+        }
+        if (shownWatchdog > 0.01f) {
+            val at = Offset(right + 14.dp.toPx(), bottom - size.height * 0.55f)
+            val pulse = if (reduced) 0f else (sin(t * 2.2f) * 0.5f + 0.5f) * 3.dp.toPx()
+            drawCircle(
+                primary.copy(alpha = 0.35f * shownWatchdog),
+                8.dp.toPx() + pulse,
+                at,
+                style = Stroke(1.4.dp.toPx()),
+            )
+            engineGlowDot(at, 4.dp.toPx(), primary, shownWatchdog)
+        }
+    }
+}
+
+/** A knob's share read as a plain percent, over 100 when it can boost. */
+private fun percent(v: Float): String = "${(v * 100).roundToInt()}%"
+
+/** A decibel value with its sign, one decimal. */
+private fun signedDb(v: Float): String =
+    "${if (v >= 0f) "+" else ""}${"%.1f".format(v)} dB"
+
+/** A frequency in Hz, stepping to kHz where Hz stops reading well. */
+private fun hzLabel(v: Float): String =
+    if (v >= 1000f) "%.1f kHz".format(v / 1000f) else "${v.roundToInt()} Hz"
 
 /**
  * One effect card in the app's own dress, the one template every
