@@ -35,7 +35,7 @@ import com.opentune.ui.PlayerViewModel
 import com.opentune.ui.components.Opening
 import com.opentune.ui.components.HomeShellConfig
 import com.opentune.ui.components.OpeningHomeShell
-import com.opentune.ui.components.homeShellSections
+import com.opentune.ui.home.shellSectionsFor
 import com.opentune.ui.components.OpeningReveal
 import com.opentune.ui.theme.OpenTuneTheme
 import com.opentune.ui.theme.rememberArtworkSeed
@@ -379,15 +379,7 @@ class MainActivity : ComponentActivity(), PipHost {
                                     }
                                 },
                             ) {
-                                OpeningHomeShell(
-                                    greeting = shell.greeting,
-                                    firstName = shell.firstName,
-                                    config = shell.config,
-                                    sections = remember(shell) {
-                                        homeShellSections(shell.config, shell.firstName)
-                                    },
-                                    dockTabs = shell.dockTabs,
-                                )
+                                OpeningShellHost(shell)
                             }
                         }
                         if (!overlayDone) {
@@ -495,6 +487,29 @@ class MainActivity : ComponentActivity(), PipHost {
             window.attributes = window.attributes.apply { preferredDisplayModeId = id }
         }
     }
+}
+
+/**
+ * The shell, collecting the saved Home's snapshot and nothing else. The
+ * decode publishes once, off the main thread, while the dive is over
+ * the shell; that one publish recomposes this host alone — the reveal
+ * beside it is not recomposed, and nothing animates — and the shell's
+ * sections take the saved shelves' titles and counts. Where no saved
+ * Home lands, the shell keeps the configuration's shape throughout.
+ */
+@androidx.compose.runtime.Composable
+private fun OpeningShellHost(shell: ShellShape) {
+    val seed by com.opentune.data.MusicRepository.homeSeedSnapshot.collectAsState()
+    val sections = remember(seed, shell) {
+        shellSectionsFor(seed, shell.config, shell.firstName)
+    }
+    OpeningHomeShell(
+        greeting = shell.greeting,
+        firstName = shell.firstName,
+        config = shell.config,
+        sections = sections,
+        dockTabs = shell.dockTabs,
+    )
 }
 
 /** What the opening shell is made of, read once before its first frame. */

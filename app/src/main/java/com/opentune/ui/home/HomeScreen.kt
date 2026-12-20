@@ -87,6 +87,14 @@ import com.opentune.ui.components.ErrorState
 import com.opentune.ui.components.GlassIconButton
 import com.opentune.ui.components.ItemCard
 import com.opentune.ui.components.HomeShellConfig
+import com.opentune.ui.components.HomeShellSection
+import com.opentune.ui.components.ShellCard
+import com.opentune.ui.components.ShellCards
+import com.opentune.ui.components.ShellDaylist
+import com.opentune.ui.components.ShellQuickPicks
+import com.opentune.ui.components.ShellSpeedDial
+import com.opentune.ui.components.ShellStreaks
+import com.opentune.ui.components.ShellVideos
 import com.opentune.ui.components.HomeShellSections
 import com.opentune.ui.components.SectionHeader
 import com.opentune.ui.components.homeShellSections
@@ -419,6 +427,8 @@ fun HomeScreen(
                     ),
                     firstName = account?.name?.substringBefore(' ')?.trim()
                         ?.takeIf { it.isNotBlank() },
+                    seed = (state as? UiState.Success<List<HomeShelf>>)?.data
+                        ?.let { it + more },
                 )
             }
             if (sectionStage >= 1 && ui.homeStreaks) item(key = "streaks", contentType = "streaks") { val badges = badgesHolder.value; if (badges.isNotEmpty()) StreakPills(badges) }
@@ -523,8 +533,94 @@ fun HomeScreen(
  * placeholders are not used here; they collect settings and redraw.
  */
 @Composable
-private fun OpeningBones(config: HomeShellConfig, firstName: String?) {
-    HomeShellSections(homeShellSections(config, firstName), config)
+private fun OpeningBones(
+    config: HomeShellConfig,
+    firstName: String?,
+    seed: List<HomeShelf>?,
+) {
+    HomeShellSections(shellSectionsFor(seed, config, firstName), config)
+}
+
+/**
+ * The shell's sections from the saved Home, arranged as Home arranges
+ * it: Speed dial and Quick picks at the top, the card shelves under
+ * them in the feed's own order. Titles and counts are the saved
+ * shelves' own, capped to what a screen can show — four cards to a
+ * shelf, two video cards, four shelves — so the shell never composes
+ * more than the page it stands for. What the saved Home cannot know
+ * keeps its configuration guess: the streaks, the daylist, and a Speed
+ * dial the feed did not carry, which the phone's own history may still
+ * fill. The personal rows below the top are left out entirely; their
+ * presence and order are the account's, and a guessed row in the wrong
+ * place moves more than a missing one. With no saved Home this is the
+ * configuration's shape alone.
+ */
+internal fun shellSectionsFor(
+    seed: List<HomeShelf>?,
+    config: HomeShellConfig,
+    firstName: String?,
+): List<HomeShellSection> {
+    if (seed.isNullOrEmpty()) return homeShellSections(config, firstName)
+    val feed = arrangeHomeShelves(withoutPodcasts(seed, !config.podcasts))
+    return buildList {
+        if (config.streaks) add(ShellStreaks(pills = 2))
+        if (config.speedDial) {
+            val dial = feed.speedDial
+            if (dial == null) {
+                add(ShellSpeedDial(config.speedDialTitle, firstName, tiles = 9, pages = 3))
+            } else {
+                val shown = dial.items.take(com.opentune.data.history.SpeedDial.ON_HOME)
+                add(
+                    ShellSpeedDial(
+                        title = config.speedDialTitle,
+                        strapline = dial.subtitle.takeIf { it.isNotBlank() } ?: firstName,
+                        tiles = shown.size.coerceAtMost(9),
+                        pages = (shown.size + 8) / 9,
+                        artistTiles = shown.take(9).indices
+                            .filter { shown[it].type() == com.opentune.data.model.BrowseType.ARTIST }
+                            .toSet(),
+                    ),
+                )
+            }
+        }
+        if (config.mixes && config.daylist) add(ShellDaylist(title = null, songs = null))
+        if (config.quickPicks) {
+            val picks = feed.quickPicks
+            val rows: List<Pair<String?, String?>> =
+                picks?.items?.take(4)?.map { it.title to it.subtitle }
+                    ?: List(4) { null to null }
+            add(ShellQuickPicks(config.quickPicksTitle, rows))
+        }
+        if (config.recommendations) {
+            val shelves = if (config.liteMode) feed.cards.take(LITE_SHELVES) else feed.cards
+            shelves.take(4).forEach { shelf ->
+                if (shelf.videos) {
+                    add(
+                        ShellVideos(
+                            title = shelf.title,
+                            subtitle = shelf.subtitle,
+                            cards = shelf.items.take(2).map { it.title to it.subtitle },
+                        ),
+                    )
+                } else {
+                    add(
+                        ShellCards(
+                            title = shelf.title,
+                            subtitle = shelf.subtitle,
+                            cards = shelf.items.take(4).map { item ->
+                                ShellCard(
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    artist = item.type() ==
+                                            com.opentune.data.model.BrowseType.ARTIST,
+                                )
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /**

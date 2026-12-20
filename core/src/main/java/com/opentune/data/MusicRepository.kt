@@ -128,6 +128,21 @@ object MusicRepository {
      * arrive here, page by page, while the first is already on screen.
      */
     val homeMore: StateFlow<List<HomeShelf>> = _homeMore.asStateFlow()
+
+    private val _homeSeedSnapshot = MutableStateFlow<List<HomeShelf>?>(null)
+
+    /**
+     * The saved Home as [init] decoded it, published once for the opening
+     * shell: the shell is composed before the decode lands, and this is
+     * how its sections take the saved shelves' own titles and counts
+     * while the dive is still over them. Null until the decode lands,
+     * and forever when there is no saved Home, it will not read, it was
+     * made for another country or language, or a fresh first page beat
+     * it — in each case the shell keeps the shape the configuration
+     * alone gave it. One publish, ever: the decode runs once, and the
+     * shelves are the decoded list itself, not a copy.
+     */
+    val homeSeedSnapshot: StateFlow<List<HomeShelf>?> = _homeSeedSnapshot.asStateFlow()
     private val _seeds = MutableStateFlow<List<HomeSeed.Artist>>(emptyList())
 
     /**
@@ -191,6 +206,14 @@ object MusicRepository {
             val locale = saved.locale ?: homeLocale()
             var cacheable = false
             synchronized(seedLock) {
+                // The shell's copy of the seed, under the same guard as
+                // every other seed decision: only a seed this locale
+                // would show, and only before a fresh page supersedes it.
+                if (!freshFirstLanded && locale == homeLocale()) {
+                    val seen = HashSet<String>()
+                    _homeSeedSnapshot.value = (saved.first + saved.more)
+                        .filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) }
+                }
                 savedHomeLocale = locale
                 homeSavedAt = savedAt
                 if (!freshFirstLanded && locale != homeLocale()) {
