@@ -37,6 +37,7 @@ object OpeningTrace {
     const val LANDING = "landing"
     const val GATE_OPEN = "gate-open"
     const val SECTIONS_COMPOSED = "sections-composed"
+    const val SEED_SNAPSHOT = "seed-snapshot"
 
     private val marks = LinkedHashMap<String, Long>()
 
@@ -65,6 +66,37 @@ object OpeningTrace {
             }
         }
         if (first) DebugLog.i(TAG, "$name +${atMs}ms")
+    }
+
+    private var shellCompositions = 0
+    private var shellSections = 0
+    private var seedShelves = -1
+    private var seedItems = 0
+
+    /**
+     * Counts a shell composition and keeps its section count. The shell
+     * composes once on the configuration's shape and, where a saved
+     * Home lands during the dive, once more on the seed's: the summary
+     * must read one or two, never a stream. No log line per call.
+     */
+    fun noteShell(sections: Int) {
+        synchronized(marks) {
+            shellCompositions++
+            shellSections = sections
+        }
+    }
+
+    /**
+     * The saved Home reaching the shell: when, and how much of it, in
+     * counts only. A summary without this mark is a shell that stood on
+     * the configuration alone, which is a fact worth seeing plainly.
+     */
+    fun noteSeedSnapshot(shelves: Int, items: Int) {
+        synchronized(marks) {
+            seedShelves = shelves
+            seedItems = items
+        }
+        mark(SEED_SNAPSHOT)
     }
 
     private var reveals = 0
@@ -102,7 +134,9 @@ object OpeningTrace {
     fun summary(): String = synchronized(marks) {
         val line = marks.entries.joinToString(" ") { (name, atMs) -> "$name=+${atMs}ms" }
         val sources = publishSources.entries.joinToString(",") { (k, v) -> "$k=$v" }
-        "$line reveals=$reveals publishes-during-dive=$publishesInDive($sources)"
+        "$line reveals=$reveals publishes-during-dive=$publishesInDive($sources) " +
+                "shell-compositions=$shellCompositions shell-sections=$shellSections " +
+                "seed-shelves=$seedShelves seed-items=$seedItems"
     }
 
     fun logSummary() {

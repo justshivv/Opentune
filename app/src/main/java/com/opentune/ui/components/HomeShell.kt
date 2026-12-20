@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -189,6 +190,9 @@ internal fun OpeningHomeShell(
     modifier: Modifier = Modifier,
 ) {
     val block = MaterialTheme.colorScheme.surfaceContainerHighest
+    // Proof, counted not logged: one composition on the configuration's
+    // shape, at most one more when the saved Home lands (see OpeningTrace).
+    SideEffect { com.opentune.data.OpeningTrace.noteShell(sections.size) }
     Box(
         modifier
             .fillMaxSize()

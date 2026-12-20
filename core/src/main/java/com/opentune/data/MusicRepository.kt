@@ -211,8 +211,13 @@ object MusicRepository {
                 // would show, and only before a fresh page supersedes it.
                 if (!freshFirstLanded && locale == homeLocale()) {
                     val seen = HashSet<String>()
-                    _homeSeedSnapshot.value = (saved.first + saved.more)
+                    val snapshot = (saved.first + saved.more)
                         .filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) }
+                    _homeSeedSnapshot.value = snapshot
+                    OpeningTrace.noteSeedSnapshot(
+                        snapshot.size,
+                        snapshot.sumOf { it.items.size },
+                    )
                 }
                 savedHomeLocale = locale
                 homeSavedAt = savedAt
