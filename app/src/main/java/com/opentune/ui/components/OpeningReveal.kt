@@ -71,6 +71,7 @@ val OPENING_FIELD = Color.Black
 @Composable
 internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: com.opentune.ui.settings.AppIcon? = null, holdForReady: Boolean = false) {
     val context = LocalContext.current
+    LaunchedEffect(Unit) { com.opentune.data.OpeningTrace.noteReveal() }
     val density = LocalDensity.current
     val mark = remember { markPath() }
     val disc = remember { Path().apply { addOval(Rect(Offset(MARK_VIEWPORT / 2f, MARK_VIEWPORT / 2f), DISC_RADIUS)) } }

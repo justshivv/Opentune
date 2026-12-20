@@ -30,6 +30,7 @@ object OpeningTrace {
     const val DIVE_START = "dive-start"
     const val LANDING = "landing"
     const val GATE_OPEN = "gate-open"
+    const val SECTIONS_COMPOSED = "sections-composed"
 
     private val marks = LinkedHashMap<String, Long>()
 
@@ -56,11 +57,49 @@ object OpeningTrace {
         if (first) DebugLog.i(TAG, "$name +${atMs}ms")
     }
 
+    private var reveals = 0
+    private var publishesInDive = 0
+    private val publishSources = LinkedHashMap<String, Int>()
+
+    /** Counts a reveal composing; the summary must read exactly one. */
+    fun noteReveal() {
+        val n = synchronized(marks) { ++reveals }
+        DebugLog.i(TAG, "reveal #$n +${SystemClock.elapsedRealtime() - processStartMs}ms")
+    }
+
+    /**
+     * Counts a publish that lands inside the dive window. No per-publish
+     * log line: the proof must never become load of its own. Sources are
+     * capped so a stray caller cannot grow the map without bound.
+     */
+    fun notePublish(source: String) {
+        synchronized(marks) {
+            if (DIVE_START !in marks || LANDING in marks) return
+            publishesInDive++
+            if (source in publishSources || publishSources.size < MAX_SOURCES) {
+                publishSources[source] = (publishSources[source] ?: 0) + 1
+            }
+        }
+    }
+
+    /** First real Home sections composed; first call wins, like [mark]. */
+    fun markSectionsComposed() {
+        mark(SECTIONS_COMPOSED)
+        logSummary()
+    }
+
     /** The whole timeline so far, one line, for a single summary log. */
     fun summary(): String = synchronized(marks) {
-        marks.entries.joinToString(" ") { (name, atMs) -> "$name=+${atMs}ms" }
+        val line = marks.entries.joinToString(" ") { (name, atMs) -> "$name=+${atMs}ms" }
+        val sources = publishSources.entries.joinToString(",") { (k, v) -> "$k=$v" }
+        "$line reveals=$reveals publishes-during-dive=$publishesInDive($sources)"
+    }
+
+    fun logSummary() {
+        DebugLog.i(TAG, summary())
     }
 
     private const val TAG = "Opening"
-    private const val MAX_MARKS = 16
+    private const val MAX_MARKS = 20
+    private const val MAX_SOURCES = 12
 }

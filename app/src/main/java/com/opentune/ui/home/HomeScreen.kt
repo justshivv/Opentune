@@ -151,6 +151,7 @@ fun HomeScreen(
     LaunchedEffect(openingHold) {
         if (!openingHold && sectionStage == 0) {
             sectionStage = 1
+            com.opentune.data.OpeningTrace.markSectionsComposed()
             androidx.compose.runtime.withFrameNanos { }
             sectionStage = 2
         }

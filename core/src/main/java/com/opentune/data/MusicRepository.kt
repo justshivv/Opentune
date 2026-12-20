@@ -313,6 +313,7 @@ object MusicRepository {
                             ) {
                                 frozenHomeMore = null
                                 lastPublishAt = System.currentTimeMillis()
+                                OpeningTrace.notePublish("homeMore")
                                 _homeMore.value = frozen.second
                             }
                         }
@@ -322,6 +323,7 @@ object MusicRepository {
             }
             if (frozenHomeMore?.first == generation) frozenHomeMore = null
             lastPublishAt = System.currentTimeMillis()
+            OpeningTrace.notePublish("homeMore")
             _homeMore.value = composed
         }
         fun publish() {

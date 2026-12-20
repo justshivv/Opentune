@@ -291,7 +291,7 @@ class MainActivity : ComponentActivity(), PipHost {
                     repeat(2) { withFrameNanos { } }
                     com.opentune.data.OpeningGate.markAppReady()
                 }
-                LaunchedEffect(overlayDone) { if (overlayDone) watchPictureInPicture() }
+                LaunchedEffect(overlayDone) { if (overlayDone) { com.opentune.data.OpeningTrace.logSummary(); watchPictureInPicture() } }
                 val theme by AppSettings.theme.collectAsState()
                 OpenTuneTheme(theme) {
                     val background = MaterialTheme.colorScheme.background
