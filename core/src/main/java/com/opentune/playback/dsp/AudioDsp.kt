@@ -44,6 +44,15 @@ class Biquad(
         z2 = 0.0
     }
 
+    /**
+     * Takes over [other]'s state, so a redesigned stage starts from the
+     * sound as it stands instead of from silence (see [CrossfadeCascade]).
+     */
+    fun adoptStateFrom(other: Biquad) {
+        z1 = other.z1
+        z2 = other.z2
+    }
+
     /** |H(f)| in dB, for tests and for drawing the curve. */
     fun magnitudeDb(freq: Double, sampleRate: Double): Double {
         val w = 2 * PI * freq / sampleRate
@@ -309,7 +318,13 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private var channels = 0
     private var sampleRate = 0
     private var isFloat = false
-    private var filters: Array<Array<Biquad>> = emptyArray()
+    private var cascade: CrossfadeCascade? = null
+    // Gains glide to their targets a frame at a time (see [GainGlide]);
+    // rebuilt with the format, snapped on first apply and on flush.
+    private var preampGlide: GainGlide? = null
+    private var leftGlide: GainGlide? = null
+    private var rightGlide: GainGlide? = null
+    private var spatialGlide: GainGlide? = null
     private var frame = FloatArray(0)
     private var space: Space3D? = null
     private var roomSim: RoomSim? = null
@@ -333,6 +348,16 @@ class DspAudioProcessor : BaseAudioProcessor() {
         isFloat = enc == C.ENCODING_PCM_FLOAT
         frame = FloatArray(channels)
         ns = FloatArray(channels)
+        cascade = if (sampleRate > 0 && channels > 0) CrossfadeCascade(channels, sampleRate) else null
+        preampGlide = GainGlide(1f, sampleRate)
+        leftGlide = GainGlide(1f, sampleRate)
+        rightGlide = GainGlide(1f, sampleRate)
+        spatialGlide = GainGlide(0f, sampleRate)
+        // The 8D ears' delay ring, sized by time: 0.8 ms of slots at any
+        // rate, so the full 0.6 ms lag fits at 192 kHz as it does at 48.
+        earDelay = Array(2) { FloatArray(maxOf(16, sampleRate * 8 / 10_000 + 4)) }
+        earAt = 0
+        behindAlpha = glideAlpha(BEHIND_TAU_MS, sampleRate)
         bass = if (sampleRate > 0 && channels > 0) BassSwap(sampleRate, channels) else null
         space = if (sampleRate > 0) Space3D(sampleRate) else null
         roomSim = if (sampleRate > 0) RoomSim(sampleRate) else null
@@ -343,16 +368,41 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private fun rebuild(p: DspParams) {
         // Only the equalizer, bass boost and clarity build filters. The
         // rest — widening, the orbit, the room being dragged around —
-        // changes per buffer while a finger moves, and rebuilding (and
-        // resetting) the filters for it would click and waste the audio
-        // thread, so those swaps keep the filters they have.
+        // changes per buffer while a finger moves, and rebuilding the
+        // filters for it would waste the audio thread, so those swaps
+        // keep the filters they have. A rebuild that does happen
+        // crossfades to the new design with its state adopted, and the
+        // gains glide to theirs, so dragging a band never clicks. The
+        // first apply snaps: there is no sound to click against yet,
+        // and a balance set hard right is hard right from sample one.
         val before = applied
-        if (before == null || before.equalizer != p.equalizer || before.bassBoost != p.bassBoost || before.clarity != p.clarity) {
-            val stages = p.stages(sampleRate)
-            filters = Array(channels) { Array(stages.size) { i -> stages[i]() } }
+        val snap = before == null
+        if (snap || before.equalizer != p.equalizer || before.bassBoost != p.bassBoost || before.clarity != p.clarity) {
+            cascade?.retarget(p.stages(sampleRate), snap)
+        }
+        val balance = p.balance
+        val left = if (balance > 0) 1 - balance else 1f
+        val right = if (balance < 0) 1 + balance else 1f
+        val widen = if (p.spatial) 1f else 0f
+        if (snap) {
+            preampGlide?.snap(p.preampGain)
+            leftGlide?.snap(left)
+            rightGlide?.snap(right)
+            spatialGlide?.snap(widen)
+        } else {
+            preampGlide?.aim(p.preampGain)
+            leftGlide?.aim(left)
+            rightGlide?.aim(right)
+            spatialGlide?.aim(widen)
         }
         applied = p
     }
+
+    /** A fade or a glide is still travelling: the chain must keep running. */
+    private val smoothing: Boolean
+        get() = cascade?.fading == true ||
+                preampGlide?.settled == false || leftGlide?.settled == false ||
+                rightGlide?.settled == false || spatialGlide?.settled == false
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         // Media3 asks for output before any input arrives, and hands over its
@@ -377,7 +427,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         swap?.rest = restGain
 
         val swapIdle = swap == null || swap.idle
-        if ((p.isNeutral && swapIdle) || channels == 0) {
+        if ((p.isNeutral && swapIdle && !smoothing) || channels == 0) {
             if (gain >= 0.999f || channels == 0) {
                 out.put(inputBuffer)
             } else if (isFloat) {
@@ -397,10 +447,6 @@ class DspAudioProcessor : BaseAudioProcessor() {
         }
         val bytesPerFrame = channels * if (isFloat) 4 else 2
         val frames = size / bytesPerFrame
-        val pre = p.preampGain
-        val balance = p.balance
-        val leftGain = if (balance > 0) 1 - balance else 1f
-        val rightGain = if (balance < 0) 1 + balance else 1f
         val limit = p.canBoost
         publishOrbitAnchor(p, frames)
         repeat(frames) {
@@ -408,7 +454,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
                 frame[c] = if (isFloat) inputBuffer.getFloat() else inputBuffer.getShort() / 32768f
             }
             if (!swapIdle) swap.process(frame)
-            processFrame(p, pre, leftGain, rightGain, limit)
+            processFrame(p, limit)
             val d = nextTriangularDither()
             for (c in 0 until channels) {
                 val s = frame[c] * gain
@@ -488,16 +534,21 @@ class DspAudioProcessor : BaseAudioProcessor() {
         }
     }
 
-    private fun processFrame(p: DspParams, pre: Float, leftGain: Float, rightGain: Float, limit: Boolean) {
-        for (c in 0 until channels) {
-            var x = (frame[c] * pre).toDouble()
-            for (f in filters[c]) x = f.process(x)
-            frame[c] = x.toFloat()
-        }
+    private fun processFrame(p: DspParams, limit: Boolean) {
+        // Every glide steps every frame, stereo or not, so none is left
+        // travelling forever on a mono stream.
+        val pre = preampGlide?.next() ?: p.preampGain
+        val widen = spatialGlide?.next() ?: if (p.spatial) 1f else 0f
+        val leftGain = leftGlide?.next() ?: 1f
+        val rightGain = rightGlide?.next() ?: 1f
+        if (pre != 1f) for (c in 0 until channels) frame[c] *= pre
+        cascade?.process(frame)
         if (channels == 2) {
-            if (p.spatial) {
+            // Widening glides in and out; at amount 0 the side stands
+            // exactly as it arrived, at 1 it is the full width as before.
+            if (widen > 0f) {
                 val mid = (frame[0] + frame[1]) * 0.5f
-                val side = (frame[0] - frame[1]) * 0.5f * SPATIAL_WIDTH
+                val side = (frame[0] - frame[1]) * 0.5f * (1f + (SPATIAL_WIDTH - 1f) * widen)
                 frame[0] = mid + side
                 frame[1] = mid - side
             }
@@ -528,9 +579,10 @@ class DspAudioProcessor : BaseAudioProcessor() {
 
     // 8D audio: the ears' short delay lines. Where the sound is on
     // its circle is [orbitPhase], the integrator both modes share.
-    private val earDelay = Array(2) { FloatArray(DELAY_SLOTS) }
+    private var earDelay = Array(2) { FloatArray(64) }
     private var earAt = 0
     private val behindLow = FloatArray(2)
+    private var behindAlpha = 0.25f
 
     /**
      * Moves the sound around the head: equal-power panning from side to
@@ -548,18 +600,19 @@ class DspAudioProcessor : BaseAudioProcessor() {
         earDelay[0][earAt] = l
         earDelay[1][earAt] = r
         // Up to about 0.6 ms on the far side.
-        val lag = (kotlin.math.abs(side) * 0.0006f * sampleRate).toInt().coerceIn(0, DELAY_SLOTS - 1)
-        val lagged = (earAt - lag + DELAY_SLOTS) % DELAY_SLOTS
+        val slots = earDelay[0].size
+        val lag = (kotlin.math.abs(side) * 0.0006f * sampleRate).toInt().coerceIn(0, slots - 1)
+        val lagged = (earAt - lag + slots) % slots
         val leftIn = if (side > 0) earDelay[0][lagged] else l
         val rightIn = if (side < 0) earDelay[1][lagged] else r
-        earAt = (earAt + 1) % DELAY_SLOTS
+        earAt = (earAt + 1) % slots
         val angle = (side + 1f) * (Math.PI.toFloat() / 4f)
         var outL = leftIn * kotlin.math.cos(angle) * 1.25f
         var outR = rightIn * kotlin.math.sin(angle) * 1.25f
         // Behind: a gentle low-pass, deeper the further back.
         val dull = ((-front).coerceAtLeast(0f)) * 0.55f
         if (dull > 0f) {
-            val a = 0.25f
+            val a = behindAlpha
             behindLow[0] += a * (outL - behindLow[0])
             behindLow[1] += a * (outR - behindLow[1])
             outL = outL * (1f - dull) + behindLow[0] * dull
@@ -636,14 +689,23 @@ class DspAudioProcessor : BaseAudioProcessor() {
         silentFrames = 0
         silentFromUs = C.TIME_UNSET
         heardSilentMs = 0L
-        filters.forEach { ch -> ch.forEach { it.reset() } }
+        cascade?.reset()
+        // A seek lands with the gains standing where they belong, not
+        // gliding in from wherever the last song left them.
+        applied?.let { p ->
+            preampGlide?.snap(p.preampGain)
+            val balance = p.balance
+            leftGlide?.snap(if (balance > 0) 1 - balance else 1f)
+            rightGlide?.snap(if (balance < 0) 1 + balance else 1f)
+            spatialGlide?.snap(if (p.spatial) 1f else 0f)
+        }
         bass?.reset()
         space?.reset()
         roomSim?.reset()
     }
 
     override fun onReset() {
-        filters = emptyArray()
+        cascade = null
         applied = null
     }
 
@@ -661,7 +723,8 @@ class DspAudioProcessor : BaseAudioProcessor() {
         /** A volume the sleep timer turns down as it winds down; 1 the rest of the time. */
         @Volatile var masterGain = 1f
         const val SPATIAL_WIDTH = 1.6f
-        private const val DELAY_SLOTS = 64
+        /** The behind-the-head dullness, as a time constant: 0.25 a sample at 48 kHz. */
+        private const val BEHIND_TAU_MS = 0.0724f
         private const val KNEE = 0.85f
         /** Never quite full scale, so the output can't clip after conversion. */
         const val CEILING = 0.98f
