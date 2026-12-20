@@ -66,13 +66,18 @@ object SpotifyConnection {
     }
 
     /**
-     * A validated connection returned: a failed read may be retried, under
-     * the automatic rules — the failure backoff still applies, so coming
-     * back online cannot loop a failing sync; Sync now always can.
+     * The connection came back after a failed read: retry it silently. The
+     * failure backoff does not hold this — the connection returning is what
+     * it was waiting for — only a short floor since the failed attempt, so
+     * a flapping connection cannot loop it. Entering a page never does this.
      */
     fun retryFailedSync() {
         val status = com.opentune.data.spotify.SpotifySync.status.value
-        if (status.retryable && !status.running && !status.checking && connected.value) syncIfDue()
+        if (!status.retryable || status.running || status.checking || !connected.value) return
+        val cookie = cookie() ?: return
+        com.opentune.data.spotify.SpotifySync.sync(
+            cookie, com.opentune.data.spotify.SpotifySync.Trigger.RECONNECT, onSignedOut = ::lost,
+        )
     }
 
     /** Spotify no longer accepts the sign-in: show it as disconnected and say why. */

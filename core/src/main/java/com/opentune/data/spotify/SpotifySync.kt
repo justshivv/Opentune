@@ -44,18 +44,25 @@ object SpotifySync {
     private const val EVERY_MS = 6 * 60 * 60_000L
     /** After a failed look, automatic looks wait this long before trying again. */
     private const val FAILURE_BACKOFF_MS = 30 * 60_000L
+    /** A reconnect retry waits at least this long after the failed attempt, so a flapping connection cannot loop it. */
+    private const val RECONNECT_GAP_MS = 60_000L
 
     /**
      * Who asked for a sync, which owns when it may run and what it may show.
      * [MANUAL] is the listener asking (Sync now, the account row, a playlist
      * refresh, signing in): it always runs and shows as running from the
-     * first moment. [AUTOMATIC] is the app looking on its own (opening the
-     * app, opening Library's Spotify face, coming back online after a
-     * failure): it runs only when due, stays silent while it only asks what
-     * changed, and shows as running only once changed playlists or mixes
-     * are actually being read.
+     * first moment, and its failure is shown. [AUTOMATIC] is the app looking
+     * on its own (opening the app, opening Library's Spotify face): it runs
+     * only when due and stays silent while it only asks what changed.
+     * [RECONNECT] is the connection coming back after a failed read: silent
+     * like [AUTOMATIC], but the failure backoff does not hold it, because
+     * the connection returning is exactly what the backoff was waiting for.
+     * A silent look that fails leaves no error of its own behind: the
+     * listener never asked, so a passing connection drop must not sit on
+     * the account page as if Spotify were broken. Sync now still shows
+     * the real failure when asked.
      */
-    enum class Trigger { MANUAL, AUTOMATIC }
+    enum class Trigger { MANUAL, AUTOMATIC, RECONNECT }
 
     data class Status(
         val running: Boolean = false,
@@ -146,7 +153,7 @@ object SpotifySync {
     @Synchronized
     fun sync(cookie: String, trigger: Trigger, force: Boolean = false, withMixes: Boolean = true, onSignedOut: (String?) -> Unit = {}) {
         if (job?.isActive == true) {
-            if (trigger == Trigger.MANUAL && activeTrigger == Trigger.AUTOMATIC) {
+            if (trigger == Trigger.MANUAL && activeTrigger != Trigger.MANUAL) {
                 activeTrigger = Trigger.MANUAL
                 if (withMixes) mixesOwed = true
                 _status.update { it.copy(running = true) }
@@ -157,6 +164,7 @@ object SpotifySync {
         mixesOwed = false
         job = scope.launch {
             val self = coroutineContext[Job]
+            var shownError: String? = null
             try {
                 // The saved state first: the due check reads the kept
                 // lastSynced/lastAttempt, never the empty state a cold start
@@ -167,10 +175,16 @@ object SpotifySync {
                 if (activeTrigger == Trigger.AUTOMATIC &&
                     !spotifySyncDue(started, status.lastSynced, status.lastAttempt, EVERY_MS, FAILURE_BACKOFF_MS)
                 ) return@launch
+                if (activeTrigger == Trigger.RECONNECT &&
+                    !spotifyReconnectDue(started, status.lastAttempt, RECONNECT_GAP_MS)
+                ) return@launch
+                // The error already on show (from a sync the listener asked
+                // for): a silent look failing must not replace or invent one.
+                shownError = status.error
                 _status.update {
                     it.copy(
                         running = activeTrigger == Trigger.MANUAL, current = null, index = 0, count = 0,
-                        error = null, retryable = false, checking = true, changed = 0, lastAttempt = started,
+                        error = if (activeTrigger == Trigger.MANUAL) null else it.error, retryable = false, checking = true, changed = 0, lastAttempt = started,
                     )
                 }
                 // The attempt is kept before reading, so a failure (or the
@@ -182,7 +196,7 @@ object SpotifySync {
                     connected = { SpotifyWebPlayer.account() == cookie },
                     // A silent check retrying stays silent; only a sync the
                     // listener can see says the connection was interrupted.
-                    onRetry = { e -> if (_status.value.running) _status.update { it.copy(current = null, error = spotifySyncError(e), retryable = true) } },
+                    onRetry = { e -> if (_status.value.running && activeTrigger == Trigger.MANUAL) _status.update { it.copy(current = null, error = spotifySyncError(e), retryable = true) } },
                 ) { run(cookie, force, withMixes) }
                 val done = System.currentTimeMillis()
                 _status.update { it.copy(running = false, current = null, lastSynced = done, error = null, retryable = false, checking = false) }
@@ -196,7 +210,14 @@ object SpotifySync {
                 onSignedOut(e.message)
             } catch (e: Exception) {
                 Log.w(TAG, "sync failed", e)
-                _status.update { it.copy(running = false, current = null, error = spotifySyncError(e), retryable = spotifyConnectionFailure(e), checking = false) }
+                val silent = activeTrigger != Trigger.MANUAL
+                _status.update {
+                    it.copy(
+                        running = false, current = null,
+                        error = if (silent) shownError else spotifySyncError(e),
+                        retryable = spotifyConnectionFailure(e), checking = false,
+                    )
+                }
                 save(_status.value.lastSynced)
             } finally {
                 synchronized(this@SpotifySync) { if (job === self) activeTrigger = null }
@@ -350,3 +371,11 @@ object SpotifySync {
  */
 internal fun spotifySyncDue(now: Long, lastSynced: Long, lastAttempt: Long, everyMs: Long, backoffMs: Long): Boolean =
     now - lastSynced >= everyMs && now - lastAttempt >= backoffMs
+
+/**
+ * Whether a reconnect retry may run: the connection coming back is what the
+ * failure backoff was waiting for, so only a short floor since the failed
+ * attempt holds it, enough that a flapping connection cannot loop retries.
+ */
+internal fun spotifyReconnectDue(now: Long, lastAttempt: Long, gapMs: Long): Boolean =
+    now - lastAttempt >= gapMs

@@ -26,6 +26,16 @@ class SpotifySyncTriggerTest {
         assertTrue(spotifySyncDue(now, syncedLongAgo, lastAttempt = now - backoff, every, backoff))
     }
 
+    @Test fun reconnectRetryWaitsOnlyTheShortFloor() {
+        val gap = 60_000L
+        assertFalse(spotifyReconnectDue(now, lastAttempt = now - gap + 1, gap))
+        assertTrue(spotifyReconnectDue(now, lastAttempt = now - gap, gap))
+        // Inside the automatic backoff, a reconnect retry is still due:
+        // the connection returning is what the backoff was waiting for.
+        assertTrue(spotifyReconnectDue(now, lastAttempt = now - 5 * 60_000L, gap))
+        assertFalse(spotifySyncDue(now, lastSynced = now - 2 * every, lastAttempt = now - 5 * 60_000L, every, backoff))
+    }
+
     @Test fun clockBehindTheKeptTimesIsNotDue() {
         assertFalse(spotifySyncDue(now, lastSynced = now + every, lastAttempt = now + every, every, backoff))
     }
