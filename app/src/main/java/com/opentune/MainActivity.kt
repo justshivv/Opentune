@@ -2,6 +2,11 @@ package com.opentune
 
 import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -10,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
@@ -18,6 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -29,6 +36,8 @@ import com.opentune.ui.AppRoot
 import com.opentune.ui.welcome.WelcomeScreen
 import com.opentune.ui.Links
 import com.opentune.ui.PlayerViewModel
+import com.opentune.ui.components.Opening
+import com.opentune.ui.components.OpeningReveal
 import com.opentune.ui.theme.OpenTuneTheme
 import com.opentune.ui.theme.rememberArtworkSeed
 import com.opentune.ui.player.HeldInPictureInPicture
@@ -161,13 +170,18 @@ class MainActivity : ComponentActivity(), PipHost {
         )
         PictureInPicture.setAllowed(PictureInPicture.isAllowed(this))
         PictureInPicture.setActive(isInPictureInPictureMode)
-        watchPictureInPicture()
         // Opened afresh, not turned or restored: counts toward the tips that wait for a later launch.
         if (savedInstanceState == null) com.opentune.data.tips.Tips.opened()
-        // The opening holds heavy work behind the mark; a link or a restore skips it.
+        // The opening holds heavy work behind the mark; a link, a restore or a due
+        // welcome skips it: the welcome comes first, with no mark over it.
         val openingPlays = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN &&
-                AppSettings.ui.value.openingAnimation && !AppSettings.ui.value.reduceAnimation
+                AppSettings.ui.value.openingAnimation && !AppSettings.ui.value.reduceAnimation &&
+                AppSettings.ui.value.welcome != WelcomeState.DUE
         if (openingPlays) com.opentune.data.OpeningGate.begin() else com.opentune.data.OpeningGate.skip()
+        // Watching the small window reads the player view model; when the opening
+        // plays that waits until the app has composed under the mark (below), so
+        // the first frame is the mark alone.
+        if (!openingPlays) watchPictureInPicture()
         if (savedInstanceState == null) receive(intent)
         // An older Android or a phone short of memory: Lite mode, once, before the first frame.
         if (!AppSettings.ui.value.liteChecked) {
@@ -178,60 +192,104 @@ class MainActivity : ComponentActivity(), PipHost {
             AppSettings.updateUi { (if (slow) com.opentune.data.settings.liteModeApplied(it, true) else it).copy(liteChecked = true) }
         }
         setContent {
-            val vm: PlayerViewModel = viewModel()
-            val theme by AppSettings.theme.collectAsState()
-            val ui by AppSettings.ui.collectAsState()
-            // Battery saver holds the screen at 60 Hz while OpenTune is open; otherwise as chosen.
-            val saver = ui.performanceProfile == com.opentune.data.settings.PerformanceProfile.BATTERY_SAVER
-            LaunchedEffect(ui.highRefreshRate, ui.refreshRateHz, saver) {
-                if (saver) preferRefreshRate(true, 60) else preferRefreshRate(ui.highRefreshRate, ui.refreshRateHz)
-            }
-            val song by vm.currentSong.collectAsState()
-            val inPip by PictureInPicture.active.collectAsState()
-            OpenTuneTheme(theme, artworkSeed = rememberArtworkSeed(song?.thumbnailUrl)) {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    // In the small window only the picture shows; the app is kept just as it was underneath.
-                    HeldInPictureInPicture(inPip, inWindow = { isInPictureInPictureMode }) {
-                        androidx.compose.foundation.layout.Box {
-                            // More than two releases behind, the app is only its update screen until it's updated.
-                            val required by com.opentune.data.UpdateLock.required.collectAsState()
-                            val behind by com.opentune.data.UpdateLock.behind.collectAsState()
-                            LaunchedEffect(required) { if (required != null && vm.isPlaying.value) vm.togglePlayPause() }
-                            if (required != null) com.opentune.ui.settings.UpdateRequiredScreen(required!!, behind) else {
-                                // A fresh install's welcome comes first; Home, built after it, starts from the picks.
-                                androidx.compose.animation.AnimatedContent(
-                                    ui.welcome == WelcomeState.DUE,
-                                    transitionSpec = {
-                                        if (ui.reduceAnimation) {
-                                            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) togetherWith
-                                                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
-                                        } else {
-                                            (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(320, delayMillis = 80)) +
-                                                    androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(420), initialScale = 0.96f)) togetherWith
-                                                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200))
+            // The whole app, composed at once below or under the opening mark. Defining
+            // it here composes nothing: the player view model and the refresh-rate
+            // effect are only created when this is called.
+            val appContent: @androidx.compose.runtime.Composable () -> Unit = {
+                val vm: PlayerViewModel = viewModel()
+                val theme by AppSettings.theme.collectAsState()
+                val ui by AppSettings.ui.collectAsState()
+                // Battery saver holds the screen at 60 Hz while OpenTune is open; otherwise as chosen.
+                val saver = ui.performanceProfile == com.opentune.data.settings.PerformanceProfile.BATTERY_SAVER
+                LaunchedEffect(ui.highRefreshRate, ui.refreshRateHz, saver) {
+                    if (saver) preferRefreshRate(true, 60) else preferRefreshRate(ui.highRefreshRate, ui.refreshRateHz)
+                }
+                val song by vm.currentSong.collectAsState()
+                val inPip by PictureInPicture.active.collectAsState()
+                OpenTuneTheme(theme, artworkSeed = rememberArtworkSeed(song?.thumbnailUrl)) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        // In the small window only the picture shows; the app is kept just as it was underneath.
+                        HeldInPictureInPicture(inPip, inWindow = { isInPictureInPictureMode }) {
+                            androidx.compose.foundation.layout.Box {
+                                // More than two releases behind, the app is only its update screen until it's updated.
+                                val required by com.opentune.data.UpdateLock.required.collectAsState()
+                                val behind by com.opentune.data.UpdateLock.behind.collectAsState()
+                                LaunchedEffect(required) { if (required != null && vm.isPlaying.value) vm.togglePlayPause() }
+                                if (required != null) com.opentune.ui.settings.UpdateRequiredScreen(required!!, behind) else {
+                                    // A fresh install's welcome comes first; Home, built after it, starts from the picks.
+                                    androidx.compose.animation.AnimatedContent(
+                                        ui.welcome == WelcomeState.DUE,
+                                        transitionSpec = {
+                                            if (ui.reduceAnimation) {
+                                                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) togetherWith
+                                                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                                            } else {
+                                                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(320, delayMillis = 80)) +
+                                                        androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(420), initialScale = 0.96f)) togetherWith
+                                                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200))
+                                            }
+                                        },
+                                        label = "welcome",
+                                    ) { welcome ->
+                                        val page: @androidx.compose.runtime.Composable () -> Unit = {
+                                            if (welcome) WelcomeScreen(onDone = {}) else AppRoot(vm)
                                         }
-                                    },
-                                    label = "welcome",
-                                ) { welcome ->
-                                    val page: @androidx.compose.runtime.Composable () -> Unit = {
-                                        if (welcome) WelcomeScreen(onDone = {}) else AppRoot(vm)
+                                        page()
                                     }
-                                    page()
                                 }
+                                com.opentune.ui.account.ConfirmPairing()
+                                com.opentune.ui.account.ConfirmWatch()
+                                com.opentune.ui.connect.ConnectKnocks()
                             }
-                            com.opentune.ui.account.ConfirmPairing()
-                            com.opentune.ui.account.ConfirmWatch()
-                            com.opentune.ui.connect.ConnectKnocks()
+                        }
+                        if (inPip) {
+                            val videoMode by vm.videoMode.collectAsState()
+                            val videoSize by vm.player.videoSize.collectAsState()
+                            val output = PictureInPicture.output
+                            PictureInPictureContent(
+                                song?.thumbnailUrl,
+                                videoMode = videoMode,
+                                picture = if (output != null) ({ com.opentune.ui.player.VideoSurface(output, videoSize, Modifier.matchParentSize()) }) else null,
+                            )
                         }
                     }
-                    if (inPip) {
-                        val videoMode by vm.videoMode.collectAsState()
-                        val videoSize by vm.player.videoSize.collectAsState()
-                        val output = PictureInPicture.output
-                        PictureInPictureContent(
-                            song?.thumbnailUrl,
-                            videoMode = videoMode,
-                            picture = if (output != null) ({ com.opentune.ui.player.VideoSurface(output, videoSize, Modifier.matchParentSize()) }) else null,
+                }
+            }
+            if (!openingPlays) {
+                appContent()
+            } else {
+                // First frame is the mark alone, so the splash hands over at once;
+                // the app composes under it two frames later, while the mark holds.
+                var appReady by remember { mutableStateOf(false) }
+                var overlayDone by remember { mutableStateOf(false) }
+                var dive by remember { mutableFloatStateOf(0f) }
+                LaunchedEffect(Unit) {
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    // AppRoot must not play its own opening under this one.
+                    Opening.played = true
+                    appReady = true
+                }
+                LaunchedEffect(appReady) { if (appReady) watchPictureInPicture() }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (appReady) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                                val scale = 1.14f - 0.14f * (1f - (1f - dive) * (1f - dive))
+                                scaleX = scale
+                                scaleY = scale
+                            },
+                        ) { appContent() }
+                    }
+                    if (!overlayDone) {
+                        OpeningReveal(
+                            onDive = { dive = it },
+                            onDone = {
+                                Opening.played = true
+                                appReady = true
+                                dive = 1f
+                                overlayDone = true
+                            },
                         )
                     }
                 }

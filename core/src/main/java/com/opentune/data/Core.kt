@@ -64,9 +64,6 @@ object Core {
         java.io.File(app.filesDir, "waveforms").takeIf { it.exists() }?.let { dir -> Thread { dir.deleteRecursively() }.start() }
         com.opentune.data.library.ResumePoints.init(app)
         com.opentune.data.spotify.SpotifyWebPlayer.init(app)
-        // Not on a watch: nothing there reads the kept covers, and at every start it went through the
-        // whole library's (a hash and a file each) and fetched the missing ones at full size.
-        if (form != "watch") com.opentune.data.library.LibraryArtwork.init(app)
         LibraryStore.init(app)
         Downloads.init(app)
         com.opentune.data.lyrics.LyricsDisk.init(app)
@@ -74,14 +71,17 @@ object Core {
         com.opentune.data.library.LibraryCache.init(app)
         // After library and account: it sends playlist changes still waiting, when signed in.
         com.opentune.data.library.PlaylistSync.init(app)
-        // On a watch a little after it opens: the whole liked list, page by page, took the CPU from its first screens.
-        com.opentune.data.library.LikedSync.init(startAfterMs = if (form == "watch") 20_000 else 0)
         // After the account and the followed artists: it keeps them in step with YouTube Music's subscriptions.
         InnerTubeXResolver.init(app)
         // Behind the opening gate: nothing Home's first frame reads is in here
         // (see the table with this change). The fallback runs it anyway when no
         // opening plays in this process (a service or widget start), capped.
         val deferred = {
+            // Not on a watch: nothing there reads the kept covers, and at every start it went through the
+            // whole library's (a hash and a file each) and fetched the missing ones at full size.
+            if (form != "watch") com.opentune.data.library.LibraryArtwork.init(app)
+            // On a watch a little after it opens: the whole liked list, page by page, took the CPU from its first screens.
+            com.opentune.data.library.LikedSync.init(startAfterMs = if (form == "watch") 20_000 else 0)
             com.opentune.data.lyrics.LyricsTranslator.init(app)
             if (usesAudioAddons(form)) com.opentune.data.addons.AddonRefreshWorker.schedule(app)
             com.opentune.data.history.ListenedCollections.init(app)
@@ -114,13 +114,11 @@ object Core {
             if (phone) com.opentune.data.releases.ArtistSync.init(app)
         }
         OpeningGate.afterOpening(deferred)
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-            { OpeningGate.open() }, OPENING_FALLBACK_MS,
-        )
+        // Safety for a background start with no opening to release the gate;
+        // when an opening plays, begin() re-arms this tied to the animation,
+        // so deferred work never lands in the middle of it.
+        OpeningGate.armFallback(8_000)
     }
-
-    /** The longest deferred startup work ever waits for an opening. */
-    private const val OPENING_FALLBACK_MS = 4_000L
 
     /**
      * Whether this form reads the audio add-on catalog: every form that can stream lossless.
