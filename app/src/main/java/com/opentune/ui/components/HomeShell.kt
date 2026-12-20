@@ -28,17 +28,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -69,11 +78,14 @@ import com.opentune.ui.theme.tr
  * is measured, never shown) and by a plain fraction of the line when it
  * does not. The sections and their order come from the settings and the
  * configuration as they stand when the opening starts, passed in by the
- * caller: this file reads no state, collects no flow and animates
- * nothing, so holding it costs the opening no frames. The shimmering
- * placeholder used inside Home is not used here; it collects settings
- * and redraws every frame, which is exactly the competition the
- * opening's first frames cannot afford.
+ * caller: this file reads no state and collects no flow. Its one
+ * motion is a single loading wave over the whole shell (see
+ * [shellWave]): one shared phase, read only while drawing, so it
+ * recomposes nothing and every block brightens in the same pass
+ * instead of each placeholder running a wave of its own. The caller
+ * turns it on only while the shell is actually on screen after the
+ * opening has landed, so it never competes with the reveal, and it
+ * stays off in Lite mode and under reduced animation.
  */
 
 /** The switches and titles Home's top is made of, as they stand at the opening. */
@@ -188,6 +200,7 @@ internal fun OpeningHomeShell(
     dockTabs: List<String>,
     selectedTab: Int = 0,
     modifier: Modifier = Modifier,
+    wave: Boolean = false,
 ) {
     val block = MaterialTheme.colorScheme.surfaceContainerHighest
     // Proof, counted not logged: one composition on the configuration's
@@ -197,6 +210,7 @@ internal fun OpeningHomeShell(
         modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .shellWave(wave && !config.liteMode)
             .clipToBounds()
             // Nothing here is content: keep it out of accessibility.
             .clearAndSetSemantics {},
@@ -1106,3 +1120,109 @@ private fun ShellBlock(
 ) {
     Box(modifier.clip(shape).background(color))
 }
+
+/**
+ * The shell's one loading wave: a single soft band of light travelling
+ * diagonally across the whole shell, so the page reads as loading
+ * without any block animating on its own.
+ *
+ * Draw-only by construction. One phase value is shared by the whole
+ * shell and read inside the draw pass, so a frame of the wave redraws
+ * one gradient rectangle and recomposes nothing — no section, block or
+ * text is touched. The phase advances on the frame clock but is
+ * quantised to about 30 steps a second, which is all a slow band
+ * needs and halves the redraws on a 60 Hz phone (more on faster
+ * screens); the shader is built once and slid by its own matrix, so
+ * a frame allocates nothing. [enabled] is the caller's word that the
+ * shell is on screen and still loading: off while the reveal covers
+ * it, off in Lite mode, and gone with the shell itself when the real
+ * page lifts it — the loop leaves composition with the shell, and a
+ * backgrounded app simply stops receiving frames.
+ */
+@Composable
+private fun Modifier.shellWave(enabled: Boolean): Modifier {
+    if (!enabled) return this
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var start = -1L
+        var step = -1L
+        while (true) {
+            withFrameNanos { frame ->
+                if (start < 0L) start = frame
+                // Quantised: the phase only changes about 30 times a
+                // second, so most display frames redraw nothing.
+                val now = (frame - start) / WAVE_STEP_NANOS
+                if (now != step) {
+                    step = now
+                    phase = (step % WAVE_STEPS) / WAVE_STEPS.toFloat()
+                }
+            }
+        }
+    }
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val crest = if (dark) Color.White else Color.Black
+    // The band's paint and shader, built once and slid across the
+    // shell by the shader's own matrix: a frame allocates nothing.
+    val wave = remember(crest) { ShellWavePaint(crest) }
+    return drawWithContent {
+        drawContent()
+        // The band travels the shell's diagonal: it starts clear of
+        // the top start corner and leaves past the bottom end, its
+        // width a fixed share of the diagonal so it reads the same on
+        // every screen. Reading [phase] here, in the draw pass, is
+        // what keeps the wave out of composition entirely.
+        val diagonal = size.width + size.height
+        val band = diagonal * WAVE_BAND_SHARE
+        // The shader runs corner to corner, so its offset travels
+        // half the diagonal plus its own reach: clear of the first
+        // corner at phase 0, clear of the last at phase 1.
+        val reach = band * 0.7071f
+        val offset = -reach + (diagonal / 2f + reach) * phase
+        wave.draw(this, offset, band)
+    }
+}
+
+/** The wave's paint: one gradient shader, repositioned per frame, never rebuilt. */
+private class ShellWavePaint(crest: Color) {
+    private val paint = android.graphics.Paint().apply { isDither = true }
+    private val matrix = android.graphics.Matrix()
+    private val clear = android.graphics.Color.TRANSPARENT
+    private val peak = android.graphics.Color.argb(
+        (WAVE_ALPHA * 255).toInt(),
+        (crest.red * 255).toInt(),
+        (crest.green * 255).toInt(),
+        (crest.blue * 255).toInt(),
+    )
+    private var shader: android.graphics.LinearGradient? = null
+    private var shaderBand = 0f
+
+    fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, offset: Float, band: Float) {
+        if (shader == null || shaderBand != band) {
+            shaderBand = band
+            // Along the diagonal, so the band's edges run across it.
+            val reach = band * 0.7071f
+            shader = android.graphics.LinearGradient(
+                0f, 0f, reach, reach,
+                intArrayOf(clear, peak, clear),
+                floatArrayOf(0f, 0.5f, 1f),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+            paint.shader = shader
+        }
+        matrix.setTranslate(offset, offset)
+        shader?.setLocalMatrix(matrix)
+        scope.drawContext.canvas.nativeCanvas.drawRect(
+            0f, 0f, scope.size.width, scope.size.height, paint,
+        )
+    }
+}
+
+/** One full crossing of the wave, in quantised steps of about 33 ms: roughly 1.4 seconds. */
+private const val WAVE_STEPS = 42L
+private const val WAVE_STEP_NANOS = 33_333_333L
+
+/** The band's width as a share of the shell's diagonal. */
+private const val WAVE_BAND_SHARE = 0.38f
+
+/** The crest's strength: visible on the blocks, never washing the real words. */
+private const val WAVE_ALPHA = 0.07f
