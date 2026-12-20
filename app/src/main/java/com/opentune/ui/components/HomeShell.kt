@@ -40,7 +40,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -210,7 +209,6 @@ internal fun OpeningHomeShell(
         modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .shellWave(wave && !config.liteMode)
             .clipToBounds()
             // Nothing here is content: keep it out of accessibility.
             .clearAndSetSemantics {},
@@ -249,6 +247,11 @@ internal fun OpeningHomeShell(
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(bottom = 12.dp),
         )
+        // The wave is its own last layer, so a frame of it redraws
+        // only the band, never the shell under it.
+        if (wave && !config.liteMode) {
+            Box(Modifier.fillMaxSize().shellWave())
+        }
     }
 }
 
@@ -1126,69 +1129,69 @@ private fun ShellBlock(
  * diagonally across the whole shell, so the page reads as loading
  * without any block animating on its own.
  *
- * Draw-only by construction. One phase value is shared by the whole
- * shell and read inside the draw pass, so a frame of the wave redraws
- * one gradient rectangle and recomposes nothing — no section, block or
- * text is touched. The phase advances on the frame clock but is
- * quantised to about 30 steps a second, which is all a slow band
- * needs and halves the redraws on a 60 Hz phone (more on faster
- * screens); the shader is built once and slid by its own matrix, so
- * a frame allocates nothing. [enabled] is the caller's word that the
- * shell is on screen and still loading: off while the reveal covers
- * it, off in Lite mode, and gone with the shell itself when the real
- * page lifts it — the loop leaves composition with the shell, and a
- * backgrounded app simply stops receiving frames.
+ * Draw-only by construction, and its own layer: the caller puts it in
+ * an empty box over the shell, so a frame redraws only the band and
+ * recomposes nothing. The phase advances by each frame's real delta,
+ * capped, so the band moves smoothly at the display rate and a busy
+ * main thread (the app mounting under the shell) makes it pause
+ * briefly instead of teleporting. It starts already entering the
+ * shell, because the shell may lift within one crossing. The shader
+ * is built once and slid by its own matrix, so a frame allocates
+ * nothing. Off in Lite mode and reduced animation at the caller, and
+ * gone with the shell itself when the real page lifts it.
  */
 @Composable
-private fun Modifier.shellWave(enabled: Boolean): Modifier {
-    if (!enabled) return this
-    var phase by remember { mutableFloatStateOf(0f) }
+private fun Modifier.shellWave(): Modifier {
+    var phase by remember { mutableFloatStateOf(WAVE_START_PHASE) }
     LaunchedEffect(Unit) {
-        var start = -1L
-        var step = -1L
+        var last = -1L
         while (true) {
             withFrameNanos { frame ->
-                if (start < 0L) start = frame
-                // Quantised: the phase only changes about 30 times a
-                // second, so most display frames redraw nothing.
-                val now = (frame - start) / WAVE_STEP_NANOS
-                if (now != step) {
-                    step = now
-                    phase = (step % WAVE_STEPS) / WAVE_STEPS.toFloat()
+                if (last >= 0L) {
+                    // Capped delta: smooth at the display rate, and a
+                    // blocked frame pauses the band instead of making
+                    // it jump by the whole blockage.
+                    val delta = (frame - last).coerceIn(0L, WAVE_MAX_FRAME_NANOS)
+                    phase = (phase + delta.toFloat() / WAVE_PERIOD_NANOS) % 1f
                 }
+                last = frame
             }
         }
     }
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val crest = if (dark) Color.White else Color.Black
+    val alpha = if (dark) WAVE_ALPHA_DARK else WAVE_ALPHA_LIGHT
     // The band's paint and shader, built once and slid across the
     // shell by the shader's own matrix: a frame allocates nothing.
-    val wave = remember(crest) { ShellWavePaint(crest) }
-    return drawWithContent {
-        drawContent()
-        // The band travels the shell's diagonal: it starts clear of
-        // the top start corner and leaves past the bottom end, its
-        // width a fixed share of the diagonal so it reads the same on
-        // every screen. Reading [phase] here, in the draw pass, is
-        // what keeps the wave out of composition entirely.
+    val wave = remember(crest, alpha) { ShellWavePaint(crest, alpha) }
+    return drawBehind {
+        // The crest travels the shell's diagonal (x + y), entering
+        // just before the first corner and leaving just past the
+        // last. Reading [phase] here, in the draw pass of this empty
+        // layer, is what keeps the wave out of composition and out
+        // of the shell's own redraw entirely.
         val diagonal = size.width + size.height
         val band = diagonal * WAVE_BAND_SHARE
-        // The shader runs corner to corner, so its offset travels
-        // half the diagonal plus its own reach: clear of the first
-        // corner at phase 0, clear of the last at phase 1.
         val reach = band * 0.7071f
-        val offset = -reach + (diagonal / 2f + reach) * phase
+        val crestAt = diagonal * (-0.1f + 1.2f * phase)
+        val offset = (crestAt - reach) / 2f
         wave.draw(this, offset, band)
     }
 }
 
 /** The wave's paint: one gradient shader, repositioned per frame, never rebuilt. */
-private class ShellWavePaint(crest: Color) {
+private class ShellWavePaint(crest: Color, alpha: Float) {
     private val paint = android.graphics.Paint().apply { isDither = true }
     private val matrix = android.graphics.Matrix()
     private val clear = android.graphics.Color.TRANSPARENT
     private val peak = android.graphics.Color.argb(
-        (WAVE_ALPHA * 255).toInt(),
+        (alpha * 255).toInt(),
+        (crest.red * 255).toInt(),
+        (crest.green * 255).toInt(),
+        (crest.blue * 255).toInt(),
+    )
+    private val shoulder = android.graphics.Color.argb(
+        (alpha * 0.45f * 255).toInt(),
         (crest.red * 255).toInt(),
         (crest.green * 255).toInt(),
         (crest.blue * 255).toInt(),
@@ -1199,12 +1202,13 @@ private class ShellWavePaint(crest: Color) {
     fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, offset: Float, band: Float) {
         if (shader == null || shaderBand != band) {
             shaderBand = band
-            // Along the diagonal, so the band's edges run across it.
+            // Along the diagonal, so the band's edges run across it,
+            // with a held crest instead of a single bright line.
             val reach = band * 0.7071f
             shader = android.graphics.LinearGradient(
                 0f, 0f, reach, reach,
-                intArrayOf(clear, peak, clear),
-                floatArrayOf(0f, 0.5f, 1f),
+                intArrayOf(clear, shoulder, peak, shoulder, clear),
+                floatArrayOf(0f, 0.32f, 0.5f, 0.68f, 1f),
                 android.graphics.Shader.TileMode.CLAMP,
             )
             paint.shader = shader
@@ -1217,12 +1221,18 @@ private class ShellWavePaint(crest: Color) {
     }
 }
 
-/** One full crossing of the wave, in quantised steps of about 33 ms: roughly 1.4 seconds. */
-private const val WAVE_STEPS = 42L
-private const val WAVE_STEP_NANOS = 33_333_333L
+/** One full crossing of the wave. */
+private const val WAVE_PERIOD_NANOS = 1_150_000_000f
+
+/** A frame longer than this pauses the band instead of jumping it. */
+private const val WAVE_MAX_FRAME_NANOS = 50_000_000L
+
+/** The band starts already entering, so it is seen within a short shell life. */
+private const val WAVE_START_PHASE = 0.1f
 
 /** The band's width as a share of the shell's diagonal. */
-private const val WAVE_BAND_SHARE = 0.38f
+private const val WAVE_BAND_SHARE = 0.3f
 
-/** The crest's strength: visible on the blocks, never washing the real words. */
-private const val WAVE_ALPHA = 0.07f
+/** The crest's strength per theme: clearly seen, never washing the real words. */
+private const val WAVE_ALPHA_LIGHT = 0.13f
+private const val WAVE_ALPHA_DARK = 0.18f
