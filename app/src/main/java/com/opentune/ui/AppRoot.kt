@@ -1138,6 +1138,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                             motion = chromeUi.dockMotion,
                             lens = chromeUi.dockLens,
                             reduceMotion = chromeUi.reduceAnimation,
+                            hideLabels = chromeUi.hideDockLabels,
                         )
                     }
                 } else {
