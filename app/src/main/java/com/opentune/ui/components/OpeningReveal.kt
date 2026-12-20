@@ -105,10 +105,13 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
         // composition is exactly that — sees the elapsed time whole and
         // ends the hold at once instead of stretching it.
         if (holdForReady) awaitReady()
+        com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.SETTLE_START)
         runPhase(settle, SETTLE_MS, CubicBezierEasing(0.2f, 0f, 0f, 1f))
         // Through the mark the camera gathers speed.
+        com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.DIVE_START)
         runPhase(dive, DIVE_MS, CubicBezierEasing(0.6f, 0f, 0.85f, 0.35f)) { report(it) }
         report(1f)
+        com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.LANDING)
         com.opentune.data.OpeningGate.open()
         done()
     }
@@ -228,6 +231,7 @@ private suspend fun awaitReady() {
         val frameNanos = withFrameNanos { it }
         if (startNanos < 0L) startNanos = frameNanos
         if (frameNanos - startNanos >= READY_CAP_MS * 1_000_000L) {
+            com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.READY_CAP)
             return
         }
     }

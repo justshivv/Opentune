@@ -275,6 +275,7 @@ class MainActivity : ComponentActivity(), PipHost {
                 var mountApp by remember { mutableStateOf(false) }
                 var overlayDone by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
+                    com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.FIRST_FRAME)
                     // The shell presents first; only then does the app
                     // take the main thread, under the motionless mark.
                     repeat(2) { withFrameNanos { } }
@@ -284,6 +285,7 @@ class MainActivity : ComponentActivity(), PipHost {
                     if (!mountApp) return@LaunchedEffect
                     // This effect runs after the composition that mounted
                     // the app, so the mark means mounted, not requested.
+                    com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.APP_MOUNTED)
                     // Composed is not presented: two frames of the app
                     // itself before the mark is allowed to move.
                     repeat(2) { withFrameNanos { } }

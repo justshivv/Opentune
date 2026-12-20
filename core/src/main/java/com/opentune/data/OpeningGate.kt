@@ -34,6 +34,7 @@ object OpeningGate {
     fun markAppReady() {
         if (_appReady.value) return
         _appReady.value = true
+        OpeningTrace.mark(OpeningTrace.APP_READY)
     }
 
     private val _splashGone = MutableStateFlow(false)
@@ -61,11 +62,13 @@ object OpeningGate {
             if (opened) return
             _holding.value = true
         }
+        OpeningTrace.mark(OpeningTrace.BEGIN)
         armFallback(BEGIN_FALLBACK_MS)
     }
 
     /** No opening this launch (deep link, recreate, reduced motion): nothing waits. */
     fun skip() {
+        OpeningTrace.mark(OpeningTrace.SKIPPED)
         markAppReady()
         open()
     }
@@ -73,6 +76,7 @@ object OpeningGate {
     fun onSplashGone() {
         splashGone = true
         _splashGone.value = true
+        OpeningTrace.mark(OpeningTrace.SPLASH_GONE)
     }
 
     /**
@@ -115,6 +119,7 @@ object OpeningGate {
         // directly, not via markAppReady: the trace must not claim a
         // readiness that never arrived.
         _appReady.value = true
+        OpeningTrace.mark(OpeningTrace.GATE_OPEN)
         if (run.isEmpty()) return
         val main = handler ?: Handler(Looper.getMainLooper())
         postWaiting(main, run, 0)
