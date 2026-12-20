@@ -108,30 +108,149 @@ class CostBudgetTest {
     }
 
     @Test
-    fun watchdogTripsAfterConsecutiveOverrunsAndRecovers() {
+    fun watchdogTripsShedsAndProbationReadmits() {
         var now = 0L
         val watchdog =
             CpuWatchdog(
                 sampleRate = 48_000,
                 maxBlockFraction = 0.5f,
                 overrunLimit = 3,
-                cooldownBlocks = 5,
+                cooldownMs = 100,
+                probationMs = 100,
                 clockNanos = { now },
             )
         // 480 frames at 48 kHz = 10 ms; budget is 5 ms.
         repeat(2) { assertEquals(WatchdogState.RUNNING, watchdog.reportBlock(480, 9_000_000)) }
         assertEquals(WatchdogState.PAUSED, watchdog.reportBlock(480, 9_000_000))
         assertTrue(watchdog.shouldBypass)
+        assertEquals(1, watchdog.shedLevel)
+        assertEquals(1, watchdog.effectiveShedLevel)
         assertEquals(1, watchdog.tripCount)
-        repeat(4) { assertEquals(WatchdogState.PAUSED, watchdog.reportBlock(480, 0)) }
+        // 90 ms of paused audio is not the 100 ms cooldown yet.
+        repeat(9) { assertEquals(WatchdogState.PAUSED, watchdog.reportBlock(480, 0)) }
         assertEquals(WatchdogState.PROBATION, watchdog.reportBlock(480, 0))
         assertTrue(watchdog.shouldDegrade)
-        repeat(50) { watchdog.reportBlock(480, 1_000_000) }
-        assertEquals(WatchdogState.RUNNING, watchdog.state)
+        // Probation runs one stage re-admitted: the whole chain.
+        assertEquals(0, watchdog.effectiveShedLevel)
+        repeat(9) { assertEquals(WatchdogState.PROBATION, watchdog.reportBlock(480, 1_000_000)) }
+        assertEquals(WatchdogState.RUNNING, watchdog.reportBlock(480, 1_000_000))
+        assertEquals(0, watchdog.shedLevel)
         now = 1_000_000
         val start = watchdog.startBlock()
         now = 2_000_000
         assertEquals(WatchdogState.RUNNING, watchdog.endBlock(480, start))
+    }
+
+    @Test
+    fun cooldownIsAudioTimeNotBufferCount() {
+        fun tripped(): CpuWatchdog {
+            val watchdog =
+                CpuWatchdog(
+                    sampleRate = 48_000,
+                    overrunLimit = 1,
+                    cooldownMs = 100,
+                    probationMs = 100,
+                )
+            watchdog.reportBlock(480, 9_000_000)
+            assertEquals(WatchdogState.PAUSED, watchdog.state)
+            return watchdog
+        }
+        // The same 4,800 frames of paused audio, chunked two ways,
+        // ends the same 100 ms cooldown either way.
+        val fine = tripped()
+        repeat(47) { assertEquals(WatchdogState.PAUSED, fine.reportBlock(100, 0)) }
+        assertEquals(WatchdogState.PROBATION, fine.reportBlock(100, 0))
+        val coarse = tripped()
+        assertEquals(WatchdogState.PROBATION, coarse.reportBlock(4_800, 0))
+    }
+
+    @Test
+    fun pausedOverrunEscalatesTheShedInsteadOfReadmitting() {
+        val watchdog =
+            CpuWatchdog(
+                sampleRate = 48_000,
+                overrunLimit = 2,
+                cooldownMs = 100,
+                probationMs = 100,
+            )
+        repeat(2) { watchdog.reportBlock(480, 9_000_000) }
+        assertEquals(1, watchdog.effectiveShedLevel)
+        // The shed chain still overruns: the source is what still
+        // stands, so the next stage sheds at once. Probation is
+        // never entered, and nothing toggles back on.
+        for (stage in 2..CpuWatchdog.MAX_SHED_LEVEL) {
+            repeat(2) {
+                assertEquals(WatchdogState.PAUSED, watchdog.reportBlock(480, 9_000_000))
+            }
+            assertEquals(stage, watchdog.shedLevel)
+            assertEquals(stage, watchdog.effectiveShedLevel)
+        }
+        // At the floor there is nothing left to shed: it latches
+        // rather than cycling, however long clean audio runs.
+        repeat(2) { watchdog.reportBlock(480, 9_000_000) }
+        assertTrue(watchdog.latched)
+        repeat(100) { assertEquals(WatchdogState.PAUSED, watchdog.reportBlock(480, 0)) }
+        // New parameters are a new chain to prove: one probation
+        // after a fresh cooldown, one stage re-admitted.
+        watchdog.retryAfterParamsChange()
+        assertFalse(watchdog.latched)
+        repeat(9) { assertEquals(WatchdogState.PAUSED, watchdog.reportBlock(480, 0)) }
+        assertEquals(WatchdogState.PROBATION, watchdog.reportBlock(480, 0))
+        assertEquals(CpuWatchdog.MAX_SHED_LEVEL - 1, watchdog.effectiveShedLevel)
+    }
+
+    @Test
+    fun probationReadmitsOneStageAtATime() {
+        val watchdog =
+            CpuWatchdog(
+                sampleRate = 48_000,
+                overrunLimit = 1,
+                cooldownMs = 10,
+                probationMs = 10,
+            )
+        // Trip, then escalate twice while paused: shed to stage 3.
+        watchdog.reportBlock(480, 9_000_000)
+        watchdog.reportBlock(480, 9_000_000)
+        watchdog.reportBlock(480, 9_000_000)
+        assertEquals(3, watchdog.shedLevel)
+        // Cooldown, then each stage must prove itself for the full
+        // probation before the next one returns.
+        assertEquals(WatchdogState.PROBATION, watchdog.reportBlock(480, 0))
+        assertEquals(2, watchdog.effectiveShedLevel)
+        assertEquals(WatchdogState.PROBATION, watchdog.reportBlock(480, 1_000_000))
+        assertEquals(1, watchdog.effectiveShedLevel)
+        assertEquals(WatchdogState.PROBATION, watchdog.reportBlock(480, 1_000_000))
+        assertEquals(0, watchdog.effectiveShedLevel)
+        assertEquals(WatchdogState.RUNNING, watchdog.reportBlock(480, 1_000_000))
+        assertEquals(0, watchdog.shedLevel)
+    }
+
+    @Test
+    fun repeatedProbationFailureLatches() {
+        val watchdog =
+            CpuWatchdog(
+                sampleRate = 48_000,
+                overrunLimit = 2,
+                cooldownMs = 10,
+                probationMs = 10,
+            )
+        repeat(2) { watchdog.reportBlock(480, 9_000_000) }
+        repeat(CpuWatchdog.MAX_FAILED_PROBATIONS) {
+            // Cooldown ends (it doubles after each failure, so wait
+            // it out in full), probation re-admits, the chain
+            // overruns again and returns to the shed stage.
+            assertEquals(WatchdogState.PROBATION, watchdog.reportBlock(4_800, 0))
+            repeat(2) { watchdog.reportBlock(480, 9_000_000) }
+            assertEquals(WatchdogState.PAUSED, watchdog.state)
+            assertEquals(1, watchdog.shedLevel)
+        }
+        // Enough failures: it stays shed instead of toggling the
+        // engines on a cycle the device has already answered.
+        assertTrue(watchdog.latched)
+        repeat(100) { assertEquals(WatchdogState.PAUSED, watchdog.reportBlock(480, 0)) }
+        watchdog.reset()
+        assertEquals(WatchdogState.RUNNING, watchdog.state)
+        assertFalse(watchdog.latched)
     }
 
     @Test

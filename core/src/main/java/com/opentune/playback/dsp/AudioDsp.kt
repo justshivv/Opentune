@@ -417,14 +417,6 @@ internal data class EnginePlan(
     val degraded: List<String>,
 )
 
-/** One step down the tiers, for a watchdog probation. */
-private fun DeviceTier.steppedDown(): DeviceTier = when (this) {
-    DeviceTier.FLAGSHIP -> DeviceTier.HIGH
-    DeviceTier.HIGH -> DeviceTier.MID
-    DeviceTier.MID -> DeviceTier.LOW
-    DeviceTier.LOW -> DeviceTier.LOW
-}
-
 /**
  * One candidate standing of the whole chain, before it is fitted.
  * The plan walks these down a degradation ladder, counting the work
@@ -517,17 +509,18 @@ private fun stemCostMac(tier: StemTier): Int = when (tier) {
  * crossfeed. The walk stops as soon as the counted total fits, so
  * a tier keeps every feature it can afford and loses the dearest
  * first. On the low tier the rack's time units never run, whatever
- * the sums say. [shedLevel] is the watchdog's verdict: at 1 and
- * above the newer engines stand down before the fitting starts.
- * [probation] fits against one tier lower until the chain proves
- * it can keep time again.
+ * the sums say. [shedLevel] is the watchdog's verdict, applied
+ * before the fitting starts: 1 stands the newer engines down, 2
+ * the room, orbit and widening too, 3 sheds the equalizer to its
+ * bands and shelves, 4 stands the equalizer down as well. A
+ * probation re-admits one stage at a time, so each stage is a
+ * whole plan the chain must prove before the next returns.
  */
 internal fun planEngines(
     p: DspParams,
     shedLevel: Int = 0,
-    probation: Boolean = false,
 ): EnginePlan {
-    val tier = if (probation) p.tier.steppedDown() else p.tier
+    val tier = p.tier
     val budget = tier.shareMacPerSample
     val degraded = mutableListOf<String>()
     // The low tier never runs the rack's time units, whatever the sums say.
@@ -565,6 +558,21 @@ internal fun planEngines(
             loudnessDb = 0f,
         )
         degraded += "engines shed"
+    }
+    if (shedLevel >= 2) {
+        // The overrun lived in the older chain: the room and its
+        // tail, the orbit and the widening stand down too. The
+        // equalizer, the oldest voice in the chain, stands longest.
+        config = config.copy(room = null, orbit = false, spatialWiden = false)
+        degraded += "room and orbit shed"
+    }
+    if (shedLevel >= 3 && config.eqLevel == EqLevel.FULL) {
+        config = config.copy(eqLevel = EqLevel.SIMPLE)
+        degraded += "equalizer curve shed"
+    }
+    if (shedLevel >= 4) {
+        config = config.copy(eqLevel = EqLevel.OFF)
+        degraded += "equalizer shed"
     }
     val stemTiersDown = StemTier.entries
         .filter { it.ordinal < p.stemTier.ordinal }
@@ -741,7 +749,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
     /** The cost plan in force, and the params and watchdog state it was made for. */
     private var plan: EnginePlan? = null
     private var planFor: DspParams? = null
-    private var planState: WatchdogState? = null
+    private var planKeyShedLevel: Int? = null
     private var appliedEqLevel: EqLevel? = null
     private var appliedWiden: Boolean? = null
 
@@ -765,6 +773,11 @@ class DspAudioProcessor : BaseAudioProcessor() {
 
     @Volatile
     var planDegraded: List<String> = emptyList()
+        private set
+
+    /** The watchdog shed stage the plan in force was made at; 0 is whole. */
+    @Volatile
+    var planShedLevel: Int = 0
         private set
     private var mixerSwapper: MixerGraphSwapper? = null
     private var mixerGraphKey: MixerGraphKey? = null
@@ -827,7 +840,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         watchdog = if (engineRate) CpuWatchdog(sampleRate) else null
         plan = null
         planFor = null
-        planState = null
+        planKeyShedLevel = null
         appliedEqLevel = null
         appliedWiden = null
         mixerSwapper = null
@@ -900,17 +913,25 @@ class DspAudioProcessor : BaseAudioProcessor() {
      * steady state allocates nothing here.
      */
     private fun ensurePlan(p: DspParams): EnginePlan {
-        val state = if (p.watchdog) watchdog?.state ?: WatchdogState.RUNNING else WatchdogState.RUNNING
-        plan?.let { if (planFor === p && planState == state) return it }
+        if (!p.watchdog && watchdog?.state != WatchdogState.RUNNING) {
+            // Switched off by the listener: the chain stands whole
+            // again, and a later switch-on starts from proof, not
+            // from a stale shed.
+            watchdog?.reset()
+        }
+        if (planFor != null && planFor !== p) {
+            // A different chain stands to be proven: a latched
+            // watchdog may try one probation against it.
+            watchdog?.retryAfterParamsChange()
+        }
+        val shed = if (p.watchdog) watchdog?.effectiveShedLevel ?: 0 else 0
+        plan?.let { if (planFor === p && planKeyShedLevel == shed) return it }
         val first = plan == null
-        val made = planEngines(
-            p,
-            shedLevel = if (state == WatchdogState.PAUSED) 1 else 0,
-            probation = state == WatchdogState.PROBATION,
-        )
+        val made = planEngines(p, shedLevel = shed)
         plan = made
         planFor = p
-        planState = state
+        planKeyShedLevel = shed
+        planShedLevel = shed
         planWithinBudget = made.withinBudget
         planTotalMacPerSample = made.totalMacPerSample
         planBudgetMacPerSample = made.budgetMacPerSample
@@ -1465,13 +1486,14 @@ class DspAudioProcessor : BaseAudioProcessor() {
         watchdog = null
         plan = null
         planFor = null
-        planState = null
+        planKeyShedLevel = null
         appliedEqLevel = null
         appliedWiden = null
         planWithinBudget = true
         planTotalMacPerSample = 0
         planBudgetMacPerSample = 0
         planDegraded = emptyList()
+        planShedLevel = 0
         mixerSwapper = null
         mixerGraphKey = null
         stemLatencyFrames = 0

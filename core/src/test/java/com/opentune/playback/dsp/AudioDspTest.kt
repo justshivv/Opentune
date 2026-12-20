@@ -1011,27 +1011,66 @@ class EnginesWiringTest {
     }
 
     @Test
-    fun probationFitsAgainstOneTierLower() {
+    fun shedStagesStandTheChainDownInOrder() {
+        // Every stage of the watchdog's shed, as a plan: newer
+        // engines first, then room, orbit and widening, then the
+        // equalizer's curve, then the equalizer itself. Probation
+        // re-admits these stages one at a time, in reverse.
         val params = DspParams(
+            equalizer = EqualizerSettings(
+                enabled = true,
+                bands = List(15) { 2f },
+                headphone = HeadphoneEq(
+                    name = "test",
+                    source = "test",
+                    preampDb = 0f,
+                    filters = listOf(ParametricFilter(FilterType.PEAK, 1_000f, 1f, 1f)),
+                ),
+            ),
+            spatial = true,
+            eightDPeriod = 4f,
+            room = RoomParams(),
+            crossfeed = CrossfeedParams(mode = CrossfeedMode.CROSSFEED),
             stemRoom = StemRoomParams(),
             stemTier = StemTier.HIGH,
-            studioRack = StudioRackParams(
-                saturation = SaturationParams(enabled = true),
-                delay = DelayParams(enabled = true),
-            ),
-            tier = DeviceTier.MID,
+            studioRack = StudioRackParams(saturation = SaturationParams(enabled = true)),
+            mixer = MixerParams(),
+            loudnessDb = 6f,
+            tier = DeviceTier.FLAGSHIP,
         )
-        val running = planEngines(params)
-        val probation = planEngines(params, probation = true)
-        // Counted honestly, the stem room's transforms dominate:
-        // running sheds the rack and drops the stem tier to low;
-        // probation, fitted a tier lower, stands the stem room down.
-        assertEquals(StemTier.LOW, running.stemTier)
-        assertTrue(running.stemRoom != null)
-        assertTrue(running.withinBudget)
-        assertEquals(null, probation.stemRoom)
-        assertTrue(probation.withinBudget)
-        assertTrue(probation.budgetMacPerSample < running.budgetMacPerSample)
+        val whole = planEngines(params, shedLevel = 0)
+        assertTrue(whole.stemRoom != null)
+        assertTrue(whole.room != null)
+        assertEquals(EqLevel.FULL, whole.eqLevel)
+
+        val first = planEngines(params, shedLevel = 1)
+        assertEquals(null, first.stemRoom)
+        assertEquals(null, first.rack)
+        assertEquals(null, first.mixer)
+        assertEquals(CrossfeedMode.OFF, first.crossfeed.mode)
+        assertEquals(0f, first.loudnessDb)
+        assertTrue(first.room != null)
+        assertTrue(first.orbit)
+        assertTrue(first.spatialWiden)
+        assertEquals(EqLevel.FULL, first.eqLevel)
+
+        val second = planEngines(params, shedLevel = 2)
+        assertEquals(null, second.room)
+        assertFalse(second.orbit)
+        assertFalse(second.spatialWiden)
+        assertEquals(EqLevel.FULL, second.eqLevel)
+
+        val third = planEngines(params, shedLevel = 3)
+        assertEquals(EqLevel.SIMPLE, third.eqLevel)
+
+        val fourth = planEngines(params, shedLevel = 4)
+        assertEquals(EqLevel.OFF, fourth.eqLevel)
+        assertTrue(fourth.withinBudget)
+        // Each stage counts strictly less work than the one before.
+        assertTrue(first.totalMacPerSample < whole.totalMacPerSample)
+        assertTrue(second.totalMacPerSample < first.totalMacPerSample)
+        assertTrue(third.totalMacPerSample < second.totalMacPerSample)
+        assertTrue(fourth.totalMacPerSample < third.totalMacPerSample)
     }
 
     @Test

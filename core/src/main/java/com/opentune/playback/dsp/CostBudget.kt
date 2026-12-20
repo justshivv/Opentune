@@ -304,23 +304,45 @@ enum class WatchdogState {
     /** Blocks are finishing inside their time budget. */
     RUNNING,
 
-    /** Too many consecutive overruns: the chain is paused, not stuttering. */
+    /** Too many consecutive overruns: part of the chain is shed, not stuttering. */
     PAUSED,
 
-    /** Cooldown over; running again at a degraded plan until proven. */
+    /** Cooldown over; one shed stage is re-admitted until it proves itself. */
     PROBATION,
 }
 
 /**
- * CPU watchdog for a processing chain. The integration layer times each
- * block (startBlock/endBlock) against the block's real-time budget: a block
- * may use at most [maxBlockFraction] of its own duration. After
- * [overrunLimit] consecutive overruns the watchdog trips to
- * [WatchdogState.PAUSED] — the caller bypasses the chain (dry audio,
- * never stutter) — and after [cooldownBlocks] paused blocks it allows a
- * [WatchdogState.PROBATION] retry, which the caller runs at a degraded
- * budget plan. A clean probation returns to RUNNING; another overrun
- * streak pauses again with a doubled cooldown (capped).
+ * CPU watchdog for a processing chain. The integration layer times
+ * each block against the block's real-time budget: a block may use
+ * at most [maxBlockFraction] of its own duration. After
+ * [overrunLimit] consecutive overruns the watchdog trips and sheds
+ * the chain in stages, dearest and newest first:
+ *
+ * 1. the newer engines — stem room, rack, mixer, crossfeed,
+ *    loudness — stand down; the older chain plays on;
+ * 2. the room and its tail, the orbit and spatial widening stand
+ *    down; the equalizer stands;
+ * 3. the equalizer sheds to the listener's own bands and shelves;
+ * 4. the equalizer stands down too. Only the base chain remains.
+ *
+ * A pause is measured, not blind: while paused, blocks are still
+ * timed, and if the shed chain still overruns — the overrun came
+ * from the older chain — the watchdog sheds the next stage at
+ * once instead of re-admitting anything. There is no cycle of
+ * engines toggling on and off against an overrun they never caused.
+ *
+ * Cooldown and probation are counted in audio time, from the
+ * frames reported, never in buffers: a cycle lasts the same
+ * however the stream is chunked. After [cooldownMs] paused, one
+ * stage is re-admitted on probation; it must run clean for
+ * [probationMs] before the next stage follows, one at a time, so
+ * recovery is gradual and each stage is proven before the next is
+ * heard. A probation that overruns returns to the shed stage it
+ * came from with a doubled cooldown; after
+ * [MAX_FAILED_PROBATIONS] failed probations, or an overrun at the
+ * floor stage where nothing is left to shed, the watchdog latches
+ * at its stage until the parameters change or it is reset — a
+ * chain the device cannot run stays shed instead of toggling.
  *
  * The clock is injected so the logic is testable without real time.
  */
@@ -328,33 +350,57 @@ class CpuWatchdog(
     private val sampleRate: Int,
     private val maxBlockFraction: Float = 0.5f,
     private val overrunLimit: Int = 4,
-    private val cooldownBlocks: Int = 200,
+    private val cooldownMs: Long = 2_000,
+    private val probationMs: Long = 3_000,
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
     init {
         require(sampleRate in 8_000..384_000) { "unsupported sample rate $sampleRate" }
         require(maxBlockFraction > 0f && maxBlockFraction <= 1f) { "fraction out of range" }
         require(overrunLimit in 1..64) { "overrun limit out of range" }
-        require(cooldownBlocks in 1..100_000) { "cooldown out of range" }
+        require(cooldownMs in 1..60_000) { "cooldown out of range" }
+        require(probationMs in 1..60_000) { "probation out of range" }
     }
 
     var state: WatchdogState = WatchdogState.RUNNING
         private set
 
-    /** Total trips since construction, for diagnostics. */
+    /**
+     * The stage the chain is shed to while paused, 0 while running
+     * whole. On probation the chain runs one stage below this.
+     */
+    var shedLevel: Int = 0
+        private set
+
+    /** The shed stage the chain should run at right now. */
+    val effectiveShedLevel: Int
+        get() = when (state) {
+            WatchdogState.RUNNING -> 0
+            WatchdogState.PAUSED -> shedLevel
+            WatchdogState.PROBATION -> (shedLevel - 1).coerceAtLeast(0)
+        }
+
+    /** True when no further probation will be tried until a reset. */
+    var latched: Boolean = false
+        private set
+
+    /** Total trips and escalations since construction, for diagnostics. */
     var tripCount: Int = 0
         private set
 
     private var consecutiveOverruns = 0
-    private var consecutiveClean = 0
-    private var pausedBlocks = 0
-    private var currentCooldown = cooldownBlocks
+    private var pausedFrames = 0L
+    private var cleanFrames = 0L
+    private var failedProbations = 0
+    private var currentCooldownMs = cooldownMs
 
-    /** True while the caller should bypass the chain entirely. */
+    /** True while the caller should run a shed plan. */
     val shouldBypass: Boolean get() = state == WatchdogState.PAUSED
 
-    /** True while the caller should run a degraded plan. */
+    /** True while the caller should run one stage re-admitted. */
     val shouldDegrade: Boolean get() = state == WatchdogState.PROBATION
+
+    private fun framesFor(ms: Long): Long = ms * sampleRate / 1_000
 
     /**
      * Reports one finished block. [elapsedNanos] is the measured cost of
@@ -365,35 +411,106 @@ class CpuWatchdog(
         elapsedNanos: Long,
     ): WatchdogState {
         require(frames > 0) { "frames must be positive" }
-        if (state == WatchdogState.PAUSED) {
-            if (++pausedBlocks >= currentCooldown) {
-                state = WatchdogState.PROBATION
-                pausedBlocks = 0
-                consecutiveOverruns = 0
-                consecutiveClean = 0
-            }
-            return state
-        }
         val budgetNanos = (frames.toDouble() / sampleRate * 1e9 * maxBlockFraction).toLong()
-        if (elapsedNanos > budgetNanos) {
-            consecutiveClean = 0
-            if (++consecutiveOverruns >= overrunLimit) {
-                state = WatchdogState.PAUSED
-                tripCount++
-                pausedBlocks = 0
-                currentCooldown = min(currentCooldown * 2, MAX_COOLDOWN_BLOCKS)
+        val overran = elapsedNanos > budgetNanos
+        when (state) {
+            WatchdogState.RUNNING -> {
+                if (overran) {
+                    if (++consecutiveOverruns >= overrunLimit) {
+                        trip(toStage = 1)
+                    }
+                } else {
+                    consecutiveOverruns = 0
+                }
             }
-        } else {
-            consecutiveOverruns = 0
-            if (state == WatchdogState.PROBATION &&
-                ++consecutiveClean >= PROBATION_CLEAN_BLOCKS
-            ) {
-                state = WatchdogState.RUNNING
-                currentCooldown = cooldownBlocks
-                consecutiveClean = 0
+
+            WatchdogState.PAUSED -> {
+                pausedFrames += frames
+                if (overran) {
+                    if (++consecutiveOverruns >= overrunLimit) {
+                        // The shed chain still cannot keep time: the
+                        // overrun lives in what still stands. Shed
+                        // the next stage now, re-admit nothing.
+                        if (shedLevel < MAX_SHED_LEVEL) {
+                            trip(toStage = shedLevel + 1)
+                        } else {
+                            latched = true
+                            consecutiveOverruns = 0
+                        }
+                        return state
+                    }
+                } else {
+                    consecutiveOverruns = 0
+                }
+                if (!latched && pausedFrames >= framesFor(currentCooldownMs)) {
+                    state = WatchdogState.PROBATION
+                    pausedFrames = 0
+                    cleanFrames = 0
+                    consecutiveOverruns = 0
+                }
+            }
+
+            WatchdogState.PROBATION -> {
+                if (overran) {
+                    cleanFrames = 0
+                    if (++consecutiveOverruns >= overrunLimit) {
+                        // The re-admitted stage cannot keep time:
+                        // back to the shed stage it came from, with
+                        // a longer wait before the next attempt.
+                        state = WatchdogState.PAUSED
+                        pausedFrames = 0
+                        consecutiveOverruns = 0
+                        currentCooldownMs = min(currentCooldownMs * 2, MAX_COOLDOWN_MS)
+                        if (++failedProbations >= MAX_FAILED_PROBATIONS) {
+                            latched = true
+                        }
+                    }
+                } else {
+                    consecutiveOverruns = 0
+                    cleanFrames += frames
+                    if (cleanFrames >= framesFor(probationMs)) {
+                        // This stage is proven. Re-admit the next
+                        // one, or stand whole again.
+                        cleanFrames = 0
+                        failedProbations = 0
+                        shedLevel = (shedLevel - 1).coerceAtLeast(0)
+                        if (shedLevel == 0) {
+                            state = WatchdogState.RUNNING
+                            currentCooldownMs = cooldownMs
+                        }
+                    }
+                }
             }
         }
         return state
+    }
+
+    private fun trip(toStage: Int) {
+        state = WatchdogState.PAUSED
+        shedLevel = toStage.coerceIn(1, MAX_SHED_LEVEL)
+        tripCount++
+        pausedFrames = 0
+        cleanFrames = 0
+        consecutiveOverruns = 0
+        if (toStage > 1) {
+            currentCooldownMs = min(currentCooldownMs * 2, MAX_COOLDOWN_MS)
+        }
+    }
+
+    /**
+     * The parameters changed: a different chain stands to be proven.
+     * A latched watchdog unlatches and will try one probation after
+     * a fresh cooldown, at the stage it latched; anything else is
+     * left as it stands.
+     */
+    fun retryAfterParamsChange() {
+        if (!latched) return
+        latched = false
+        failedProbations = 0
+        currentCooldownMs = cooldownMs
+        pausedFrames = 0
+        consecutiveOverruns = 0
+        if (state == WatchdogState.RUNNING) shedLevel = 0
     }
 
     /** Starts timing a block; pair with [endBlock]. Allocation-free. */
@@ -407,14 +524,19 @@ class CpuWatchdog(
 
     fun reset() {
         state = WatchdogState.RUNNING
+        shedLevel = 0
+        latched = false
         consecutiveOverruns = 0
-        consecutiveClean = 0
-        pausedBlocks = 0
-        currentCooldown = cooldownBlocks
+        pausedFrames = 0
+        cleanFrames = 0
+        failedProbations = 0
+        currentCooldownMs = cooldownMs
     }
 
-    private companion object {
-        const val PROBATION_CLEAN_BLOCKS = 50
-        const val MAX_COOLDOWN_BLOCKS = 20_000
+    companion object {
+        /** The floor stage: everything sheddable is shed. */
+        const val MAX_SHED_LEVEL = 4
+        const val MAX_FAILED_PROBATIONS = 3
+        const val MAX_COOLDOWN_MS = 30_000L
     }
 }
