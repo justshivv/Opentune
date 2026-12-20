@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import com.opentune.data.account.AccountStore
@@ -130,6 +131,26 @@ fun HomeScreen(
     val openingHold by com.opentune.data.OpeningGate.holding.collectAsState()
     var state by remember { mutableStateOf(liveState) }
     LaunchedEffect(liveState, openingHold) { if (!openingHold) state = liveState }
+    // While the opening holds, the list below is the top and static bones only:
+    // no real section composes until the gate opens, so the mark's frames never
+    // compete with section composition, cover decodes or row layout. Everything
+    // above keeps loading underneath exactly as before; only composition waits.
+    // The stage is read once from the gate at first composition, so a Home
+    // composed after the opening (a tab return, a deep link, a recreate) shows
+    // its sections at once and the cascade never replays. At gate-open the top
+    // sections compose first and the ordered rows one frame later: a capped,
+    // once-only cascade instead of the whole page in the landing frame. The
+    // list itself still composes only what is visible.
+    var sectionStage by remember {
+        androidx.compose.runtime.mutableIntStateOf(if (com.opentune.data.OpeningGate.holding.value) 0 else 2)
+    }
+    LaunchedEffect(openingHold) {
+        if (!openingHold && sectionStage == 0) {
+            sectionStage = 1
+            androidx.compose.runtime.withFrameNanos { }
+            sectionStage = 2
+        }
+    }
     val refreshing by loader.refreshing.collectAsState()
     // New picks shown as soon as they're made, while the rest of the page reloads. They stay
     // until the next refresh: YouTube Music's own Quick picks, the same every time, showed
@@ -461,28 +482,29 @@ fun HomeScreen(
                     }
                 }
             }
-            if (ui.homeStreaks && badges.isNotEmpty()) item(key = "streaks") { StreakPills(badges) }
+            if (sectionStage == 0) item(key = "opening-bones") { OpeningBones() }
+            if (sectionStage >= 1 && ui.homeStreaks && badges.isNotEmpty()) item(key = "streaks") { StreakPills(badges) }
             // One card at a time above the music, so it starts on the first screen: the festival
             // corner first, then the dashboard's banners (Discord's last), once the corner is known empty.
-            item(key = "festival") { FestivalCard(festival) }
-            val banner = if (festival.showing || !festival.loaded) null
+            if (sectionStage >= 1) item(key = "festival") { FestivalCard(festival) }
+            val banner = if (sectionStage < 1 || festival.showing || !festival.loaded) null
             else homeBanner(runtime.banners.filter { platform in it.platforms && it.id !in closedBanners }, runtime.discord)
             if (banner != null) item(key = "remote-banner:${banner.id}") { RemoteBannerCard(banner) }
             // Home's top stays put: Speed dial, the daylist, Quick picks. Under it, the rows made
             // for you and YouTube Music's shelves in an order of their own (see HomeLayout).
-            if ("speed-dial" in on && ui.speedDial && speedDial.size >= SPEED_DIAL_MIN) item(key = "speed-dial") {
+            if (sectionStage >= 1 && "speed-dial" in on && ui.speedDial && speedDial.size >= SPEED_DIAL_MIN) item(key = "speed-dial") {
                 SpeedDialSection(speedDial,
                     strapline = feed.speedDial?.subtitle?.takeIf { it.isNotBlank() } ?: account?.name?.substringBefore(' ').orEmpty(),
                     avatarUrl = account?.thumbnailUrl, onItemClick = onItemClick, onOpenAll = onOpenSpeedDial,
                     title = runtime.title("speed-dial", "Speed dial"))
             }
-            if ("mixes" in on && ui.homeDaylist && daylist != null) item(key = "daylist") {
+            if (sectionStage >= 1 && "mixes" in on && ui.homeDaylist && daylist != null) item(key = "daylist") {
                 DaylistHero(daylist) {
                     com.opentune.data.reco.HomeEngagement.record("daylist")
                     actions.playAll(daylist.songs, 0, false, daylist.title)
                 }
             }
-            if ("quick-picks" in on) item(key = "quick-picks") {
+            if (sectionStage >= 1 && "quick-picks" in on) item(key = "quick-picks") {
                 val historyAction: @Composable () -> Unit = {
                     IconButton(onClick = { historyOpen = true }, modifier = Modifier.size(48.dp)) {
                         Icon(ImageVector.vectorResource(AppIcons.History), "Recently played", Modifier.size(22.dp))
@@ -497,7 +519,7 @@ fun HomeScreen(
                 else if (picks != null) QuickPicks(picks.copy(title = title, subtitle = ""), onItemClick, historyAction, rule = false)
                 else SectionHeader(title, action = historyAction, rule = false)
             }
-            order.forEach { id ->
+            if (sectionStage >= 2) order.forEach { id ->
                 when {
                     id == "mixes" -> item(key = "mixes") {
                         val seededOnly = mixes.all { it.id.startsWith("seed:") }
@@ -537,12 +559,58 @@ fun HomeScreen(
                     }
                 }
             }
-            if ("recommendations" in on) when (val st = state) {
+            if (sectionStage >= 2 && "recommendations" in on) when (val st = state) {
                 is UiState.Loading -> items(3) { ShelfPlaceholder() }
                 is UiState.Error -> item(key = "error") {
                     ErrorState(st.message, onRetry = { loader.reload() }, modifier = Modifier.padding(top = 24.dp))
                 }
                 else -> Unit
+            }
+        }
+    }
+}
+
+/**
+ * Home's shape while the opening holds: a quick-picks block and one shelf
+ * block in the geometry the real sections land in. Deliberately inert, like
+ * the shell before Home: it reads no state, collects nothing and animates
+ * nothing, so holding it costs the opening no frames. The shimmering
+ * placeholders are not used here; they collect settings and redraw.
+ */
+@Composable
+private fun OpeningBones() {
+    val block = MaterialTheme.colorScheme.surfaceContainerHighest
+    Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+        // A section title over three song rows, at the rows' own height.
+        Column(Modifier.padding(top = 12.dp)) {
+            Box(Modifier.padding(start = 20.dp).width(150.dp).height(22.dp).clip(MaterialTheme.shapes.small).background(block))
+            Spacer(Modifier.height(8.dp))
+            repeat(3) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(48.dp).clip(MaterialTheme.shapes.small).background(block))
+                    Column(Modifier.padding(start = 14.dp)) {
+                        Box(Modifier.width(180.dp).height(14.dp).clip(MaterialTheme.shapes.small).background(block))
+                        Box(Modifier.padding(top = 6.dp).width(110.dp).height(12.dp).clip(MaterialTheme.shapes.small).background(block))
+                    }
+                }
+            }
+        }
+        // A shelf title over its cards, at the shelf placeholder's own sizes.
+        Column(Modifier.padding(vertical = 12.dp)) {
+            Box(Modifier.padding(start = 16.dp).width(160.dp).height(22.dp).clip(MaterialTheme.shapes.small).background(block))
+            Row(
+                Modifier.padding(start = 16.dp, top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                repeat(3) {
+                    Column {
+                        Box(Modifier.size(144.dp).clip(MaterialTheme.shapes.medium).background(block))
+                        Box(Modifier.padding(top = 8.dp).width(110.dp).height(14.dp).clip(MaterialTheme.shapes.small).background(block))
+                    }
+                }
             }
         }
     }
