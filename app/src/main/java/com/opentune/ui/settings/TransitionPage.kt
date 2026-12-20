@@ -82,8 +82,9 @@ private enum class BlendMode { OFF, CROSSFADE, AUTOMIX }
  * silence — everything between songs in one home.
  *
  * Pictures share the one preview clock: they move only while
- * their card is picked and on screen, and stand still under
- * Reduce animation.
+ * their card is picked and on screen, stand as still first
+ * frames until the page has landed, and hold still under
+ * Reduce animation and Lite mode.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,7 +92,11 @@ internal fun TransitionContent() {
     val pb by AppSettings.playback.collectAsState()
     val ui by AppSettings.ui.collectAsState()
     val reduced = ui.reduceAnimation
-    val motion = rememberPreviewMotion(reduced)
+    // The pictures stand still until the page has landed, and
+    // under Lite mode as under Reduce animation; the page's own
+    // folds keep the reduced-motion rule alone.
+    val still = reduced || ui.liteMode || !LocalPreviewLive.current
+    val motion = rememberPreviewMotion(still)
     var performanceOpen by remember { mutableStateOf(false) }
 
     val mode = when {
@@ -131,19 +136,20 @@ internal fun TransitionContent() {
             )
         }
         Spacer(Modifier.height(12.dp))
-        BlendModeGrid(mode, reduced) { cardMode, opened ->
+        BlendModeGrid(mode, still) { cardMode, opened ->
             val selected = cardMode == mode
             when (cardMode) {
                 BlendMode.CROSSFADE -> BlendCard(
                     title = "Crossfade",
                     selected = selected,
                     opened = opened,
-                    reduced = reduced,
+                    reduced = still,
                     onSelect = { select(BlendMode.CROSSFADE) },
                     picture = {
                         TransitionPreview(
                             motion = motion,
                             automix = false,
+                            reduced = still,
                             overlap = 0.08f + 0.42f * (pb.crossfadeSeconds.coerceIn(1, 12) - 1) / 11f,
                             active = selected,
                         )
@@ -172,13 +178,14 @@ internal fun TransitionContent() {
                     title = "Automix",
                     selected = selected,
                     opened = opened,
-                    reduced = reduced,
+                    reduced = still,
                     beta = true,
                     onSelect = { select(BlendMode.AUTOMIX) },
                     picture = {
                         TransitionPreview(
                             motion = motion,
                             automix = true,
+                            reduced = still,
                             overlap = 0.42f,
                             active = selected,
                         )
@@ -273,6 +280,7 @@ internal fun TransitionContent() {
                 FadeCurvePreview(
                     motion = motion,
                     enabled = pb.transportFade,
+                    reduced = still,
                     fraction = (pb.transportFadeMs.coerceIn(TRANSPORT_FADE_MIN_MS, TRANSPORT_FADE_MAX_MS) -
                             TRANSPORT_FADE_MIN_MS).toFloat() / (TRANSPORT_FADE_MAX_MS - TRANSPORT_FADE_MIN_MS),
                 )
