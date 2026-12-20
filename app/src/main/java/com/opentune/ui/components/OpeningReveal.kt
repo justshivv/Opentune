@@ -78,6 +78,13 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
         val chosen = icon ?: runCatching { com.opentune.ui.settings.AppIcon.selected(context) }.getOrDefault(com.opentune.ui.settings.AppIcon.Classic)
         runCatching { openingLook(context, chosen, with(density) { 240.dp.roundToPx() }) }.getOrNull()
     }
+    // Draw objects built once, not per frame: the glint's brushes at
+    // fixed steps across the mark (the band moves further per frame
+    // than one step, so the steps never show), and the icon's full size.
+    val glintBrushes = remember { glintBrushes() }
+    val fullSize = remember { IntSize(MARK_VIEWPORT.toInt(), MARK_VIEWPORT.toInt()) }
+    val baseScale = remember(density) { with(density) { 240.dp.toPx() } / MARK_VIEWPORT }
+    val rimPx = remember(density) { with(density) { RIM.toPx() } }
     val settle = remember { Animatable(0f) }
     val dive = remember { Animatable(0f) }
     val done by rememberUpdatedState(onDone)
@@ -115,7 +122,7 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
         val st = settle.value
         // The system splash draws the 108-unit icon 240dp across; the mark stays exactly
         // that size through the settle and only grows once the dive takes it.
-        val s = 240.dp.toPx() / MARK_VIEWPORT * exp(ln(ZOOM) * d * d)
+        val s = baseScale * exp(ln(ZOOM) * d * d)
         val window = smooth(0.04f, 0.28f, d)
         val fade = 1f - smooth(0.8f, 1f, d)
         // A wave icon's coloured disc gives way to the black field as the mark opens, so a light
@@ -126,21 +133,22 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
 
         drawRect(OPENING_FIELD, alpha = fade)
         // An edge that stays the same width on screen however big the icon gets.
-        val rim = Stroke(width = RIM.toPx() / s, join = StrokeJoin.Round)
+        val rimStroke = Stroke(width = rimPx / s, join = StrokeJoin.Round)
         translate(center.x - MARK_VIEWPORT / 2f * s, center.y - MARK_VIEWPORT / 2f * s) {
             scale(s, s, pivot = Offset.Zero) {
                 // The icon's background, round as the splash shows it.
                 look?.background?.let { bg ->
-                    clipPath(disc) { drawImage(bg, dstSize = IntSize(MARK_VIEWPORT.toInt(), MARK_VIEWPORT.toInt()), alpha = discFade, filterQuality = FilterQuality.Medium) }
+                    clipPath(disc) { drawImage(bg, dstSize = fullSize, alpha = discFade, filterQuality = FilterQuality.Medium) }
                 }
                 // The mark, in the icon's own colours (white on the classic black).
                 val fg = look?.foreground
-                if (fg != null) drawImage(fg, dstSize = IntSize(MARK_VIEWPORT.toInt(), MARK_VIEWPORT.toInt()), alpha = 1f - window, filterQuality = FilterQuality.Medium)
+                if (fg != null) drawImage(fg, dstSize = fullSize, alpha = 1f - window, filterQuality = FilterQuality.Medium)
                 else drawPath(mark, Color.White, alpha = 1f - window)
-                // A band of light that runs across the icon once as it settles.
+                // A band of light that runs across the icon once as it settles,
+                // from the cached brushes: no allocation in the draw.
                 if (st in 0.05f..0.98f && d == 0f) {
-                    val x = -30f + 170f * st
-                    drawPath(mark, Brush.linearGradient(listOf(Color(0x00DADADA), Color(0xE6DADADA), Color(0x00DADADA)), start = Offset(x - 18f, 30f), end = Offset(x + 18f, 78f)), blendMode = BlendMode.SrcAtop)
+                    val step = (st * (glintBrushes.size - 1)).toInt().coerceIn(0, glintBrushes.size - 1)
+                    drawPath(mark, glintBrushes[step], blendMode = BlendMode.SrcAtop)
                 }
                 // Then the mark becomes a window onto the app.
                 if (window > 0f) drawPath(mark, Color.Black, alpha = window, blendMode = BlendMode.DstOut)
@@ -148,7 +156,7 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
                 // dark as the field around it. The rim arrives with the window and leaves with
                 // the fade: before the window opens the mark is the splash's mark, unoutlined.
                 val rimAlpha = window.coerceAtMost(fade)
-                if (rimAlpha > 0f) drawPath(mark, rimColor, alpha = rimAlpha, style = rim)
+                if (rimAlpha > 0f) drawPath(mark, rimColor, alpha = rimAlpha, style = rimStroke)
             }
         }
     }
@@ -225,6 +233,15 @@ private suspend fun awaitReady() {
     }
 }
 
+/** The glint's band at fixed steps across the mark, built once. */
+private fun glintBrushes(): List<Brush> {
+    val colours = listOf(Color(0x00DADADA), Color(0xE6DADADA), Color(0x00DADADA))
+    return List(GLINT_STEPS) { step ->
+        val x = -30f + 170f * (step.toFloat() / (GLINT_STEPS - 1))
+        Brush.linearGradient(colours, start = Offset(x - 18f, 30f), end = Offset(x + 18f, 78f))
+    }
+}
+
 private fun smooth(from: Float, to: Float, x: Float): Float {
     val t = ((x - from) / (to - from)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
@@ -237,6 +254,8 @@ private const val SETTLE_MS = 300
 private const val DIVE_MS = 900
 /** Longest the mark stands motionless waiting for the app beneath it. */
 private const val READY_CAP_MS = 2_500L
+/** Cached glint positions; one step is well under a frame's travel. */
+private const val GLINT_STEPS = 64
 /** How many times its size the mark grows to by the end of the dive, enough for its band to fill the screen. */
 private const val ZOOM = 90f
 /** The splash's round mask: 160dp of the 240dp icon, in [MARK_VIEWPORT] units. */
