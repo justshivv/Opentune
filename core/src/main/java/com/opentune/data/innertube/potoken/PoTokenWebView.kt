@@ -18,18 +18,17 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Headers.Companion.toHeaders
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import com.opentune.data.TrackLog
 import java.time.Instant
-import java.time.temporal.ChronoUnit
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.Continuation
@@ -40,7 +39,7 @@ class PoTokenWebView private constructor(
     context: Context,
     // to be used exactly once only during initialization!
     private val continuation: Continuation<PoTokenWebView>,
-) {
+) : PoTokenMinter {
     private val webView = WebView(context)
     private val scope = MainScope()
 
@@ -49,15 +48,21 @@ class PoTokenWebView private constructor(
     // on a plain Continuation throws IllegalStateException.
     private val initResumed = AtomicBoolean(false)
 
+    /** Set before this instance closes itself because it broke; unset when its owner closes it. */
     @Volatile
-    private var closed = false
+    private var broke = false
+
+    // Atomic: close() is reached from Main, Default (PoTokenGenerator) and the JavaBridge thread.
+    private val closedFlag = AtomicBoolean(false)
+    private val closed: Boolean get() = closedFlag.get()
 
     /**
-     * Set when the renderer died or a generate timed out. The render-gone callback isn't
-     * delivered reliably enough on its own; callers check this to recreate immediately.
+     * Set when the renderer died, a generate went unanswered for [GENERATE_TIMEOUT_MS] (whether
+     * or not its caller was still waiting), or the instance was closed. The render-gone callback
+     * isn't delivered reliably enough on its own; callers check this to recreate immediately.
      */
     @Volatile
-    var isDead: Boolean = false
+    override var isDead: Boolean = false
         private set
     private val poTokenContinuations =
         Collections.synchronizedMap(ArrayMap<String, Continuation<String>>())
@@ -98,19 +103,21 @@ class PoTokenWebView private constructor(
                         // the session in PoTokenGenerator (same rationale as onRenderProcessGone).
                         TrackLog.e(TAG, "Uncaught JavaScript error after initialization")
                         isDead = true
+                        broke = true
                         val exception = PoTokenException(fmt)
-                        close()
+                        // Fail the waiting calls with this error before close() fails them generically.
                         popAllPoTokenContinuations().forEach { (_, cont) ->
                             runCatching { cont.resumeWithException(exception) }
                         }
+                        close()
                     } else {
                         val exception = BadWebViewException(fmt)
                         TrackLog.e(TAG, "This WebView implementation is unavailable")
 
-                        onInitializationErrorCloseAndCancel(exception)
                         popAllPoTokenContinuations().forEach { (_, cont) ->
                             runCatching { cont.resumeWithException(exception) }
                         }
+                        onInitializationErrorCloseAndCancel(exception)
                     }
                 }
                 return super.onConsoleMessage(m)
@@ -124,13 +131,14 @@ class PoTokenWebView private constructor(
                 val didCrash = runCatching { detail.didCrash() }.getOrNull()
                 TrackLog.e(TAG, "PoToken WebView render process gone (didCrash=$didCrash)")
                 isDead = true
+                broke = true
                 // Transient (OOM kill under memory pressure), NOT a BadWebViewException — that
                 // would permanently disable poTokens for the session in PoTokenGenerator.
                 val exception = PoTokenException("WebView render process gone (didCrash=$didCrash)")
-                onInitializationErrorCloseAndCancel(exception)
                 popAllPoTokenContinuations().forEach { (_, cont) ->
                     runCatching { cont.resumeWithException(exception) }
                 }
+                onInitializationErrorCloseAndCancel(exception)
                 // Consume the event so the framework doesn't kill the app process.
                 return true
             }
@@ -214,8 +222,10 @@ class PoTokenWebView private constructor(
                 val (integrityToken, expirationTimeInSeconds) = parseIntegrityTokenData(responseBody)
                 TrackLog.d(TAG, "Parsed integrity token; expires in $expirationTimeInSeconds sec")
 
-                // leave 10 minutes of margin just to be sure
-                expirationInstant = Instant.now().plusSeconds(expirationTimeInSeconds).minus(10, ChronoUnit.MINUTES)
+                // Margin scaled to the token's life (see integrityTokenMarginSeconds): a token Google
+                // issues for less than the full margin would otherwise count as expired at birth.
+                expirationInstant = Instant.now().plusSeconds(expirationTimeInSeconds)
+                    .minusSeconds(integrityTokenMarginSeconds(expirationTimeInSeconds))
 
                 // Store integrityToken and create the minter callback ONCE
                 // NOTE: createPoTokenMinter is now async, so we use .then()
@@ -257,28 +267,55 @@ class PoTokenWebView private constructor(
     //endregion
 
     //region Obtaining poTokens
-    suspend fun generatePoToken(identifier: String): String {
-        if (isDead || closed) {
-            // Fail fast (no fixed timeout wait): PoTokenGenerator's retry path recreates the
-            // WebView from scratch.
-            throw PoTokenException("PoToken WebView is dead/closed — instance must be recreated")
-        }
+    override suspend fun generatePoToken(identifier: String): String {
+        // Fail fast (no fixed timeout wait): PoTokenGenerator's retry path recreates the WebView.
+        // Closed by its owner: the same "taken away" error a mint already waiting would get.
+        if (closed) throw closedError()
+        if (isDead) throw PoTokenException("PoToken WebView is dead — instance must be recreated")
         // Continuations are keyed by a per-call unique key, not the raw identifier: concurrent
         // calls for the same videoId (player + prefetch/download) would otherwise silently
         // overwrite each other's continuation and orphan one caller into the timeout.
         val requestKey = "$identifier#${requestCounter.incrementAndGet()}"
-        return try {
-            withTimeout(GENERATE_TIMEOUT_MS) {
+        val startedAt = System.nanoTime()
+        // withTimeoutOrNull, not withTimeout + catch: a caller's own (shorter) timeout must pass
+        // through as the cancellation it is, not be taken for this one and kill a live renderer.
+        val token = try {
+            withTimeoutOrNull(GENERATE_TIMEOUT_MS) {
                 generatePoTokenInternal(identifier, requestKey)
             }
-        } catch (e: TimeoutCancellationException) {
+        } catch (e: CancellationException) {
+            // The caller left, but the renderer still owes an answer: if none comes within this
+            // request's own limit, the renderer is hung, whatever cut the caller short.
+            val leftMs = GENERATE_TIMEOUT_MS - (System.nanoTime() - startedAt) / 1_000_000
+            watchForAnswer(requestKey, leftMs)
+            throw e
+        }
+        if (token == null) {
             // A renderer that never answers is wedged/dead (safety net for providers where
             // onRenderProcessGone doesn't fire) — drop the pending continuation and fail fast;
             // PoTokenGenerator's retry recreates the WebView from scratch.
-            isDead = true
             popPoTokenContinuation(requestKey)
             TrackLog.e(TAG, "PO-token generation timed out after ${GENERATE_TIMEOUT_MS}ms")
+            // Closed, as watchForAnswer does: marks it dead and fails the other calls minting with
+            // it, so they retry at once instead of each waiting out its own limit.
+            broke = true
+            close()
             throw PoTokenException("poToken generation timed out after ${GENERATE_TIMEOUT_MS}ms")
+        }
+        return token
+    }
+
+    /** Closes this instance (marking it dead) if [requestKey] is still unanswered after [afterMs]. */
+    private fun watchForAnswer(requestKey: String, afterMs: Long) {
+        scope.launch {
+            delay(afterMs.coerceAtLeast(0))
+            // Still waiting (an answer pops it): the renderer is hung. Closing it also fails the
+            // other calls still minting with it, so they retry on a new WebView at once.
+            if (popPoTokenContinuation(requestKey) != null) {
+                TrackLog.e(TAG, "PO-token request unanswered after ${GENERATE_TIMEOUT_MS}ms; renderer taken for hung")
+                broke = true
+                close()
+            }
         }
     }
 
@@ -287,6 +324,12 @@ class PoTokenWebView private constructor(
             suspendCancellableCoroutine { cont ->
                 TrackLog.d(TAG, "PO-token generation requested")
                 addPoTokenEmitter(requestKey, cont)
+                // close() may have run (on another thread) since generatePoToken's check, after its
+                // sweep of waiting calls: this one would then never be answered.
+                if (closed) {
+                    popPoTokenContinuation(requestKey)?.resumeWithException(closedError())
+                    return@suspendCancellableCoroutine
+                }
                 // The IIFE keeps requestKey/u8Identifier lexically captured per call: bare globals
                 // here would let a concurrent call reassign them before this call's promise
                 // resolves, delivering this token to the other call's continuation.
@@ -344,7 +387,7 @@ class PoTokenWebView private constructor(
         popPoTokenContinuation(requestKey)?.resume(poToken)
     }
 
-    val isExpired: Boolean
+    override val isExpired: Boolean
         get() = Instant.now().isAfter(expirationInstant)
     //endregion
 
@@ -357,11 +400,12 @@ class PoTokenWebView private constructor(
         return poTokenContinuations.remove(identifier)
     }
 
-    private fun popAllPoTokenContinuations(): Map<String, Continuation<String>> {
-        val result = poTokenContinuations.toMap()
-        poTokenContinuations.clear()
-        return result
-    }
+    private fun popAllPoTokenContinuations(): Map<String, Continuation<String>> =
+        // One atomic copy-and-clear: callers run on Main, Default and the JavaBridge thread, and a
+        // synchronizedMap's iteration (toMap) is only safe under its own lock.
+        synchronized(poTokenContinuations) {
+            poTokenContinuations.toMap().also { poTokenContinuations.clear() }
+        }
     //endregion
 
     //region Utils
@@ -399,6 +443,7 @@ class PoTokenWebView private constructor(
     }
 
     private fun onInitializationErrorCloseAndCancel(error: Throwable) {
+        broke = true
         close()
         if (initResumed.compareAndSet(false, true)) {
             // The continuation may have been cancelled by the init timeout.
@@ -406,11 +451,23 @@ class PoTokenWebView private constructor(
         }
     }
 
-    fun close() {
-        if (closed) return
-        closed = true
+    /**
+     * The error for a call that finds this instance closed: "closed by its owner" only when it
+     * didn't break first (renderer gone, hung, script error), as a broken one is a real failure.
+     */
+    private fun closedError(): PoTokenException =
+        if (broke) PoTokenException("PoToken WebView broke and was closed") else PoTokenWebViewClosedException()
+
+    override fun close() {
+        if (!closedFlag.compareAndSet(false, true)) return
+        // A closed instance can't mint: PoTokenGenerator recreates on isDead, not on a failed mint.
+        isDead = true
 
         scope.cancel()
+        // Calls still minting with this instance would otherwise wait out their callers' timeouts;
+        // failed now, they take PoTokenGenerator's retry path at once.
+        val error = closedError()
+        popAllPoTokenContinuations().forEach { (_, cont) -> runCatching { cont.resumeWithException(error) } }
 
         // WebView methods must run on the thread that created the WebView (main), but some
         // callers arrive on the JavaBridge thread (onJsInitializationError) — post the teardown
@@ -457,25 +514,29 @@ class PoTokenWebView private constructor(
 
         suspend fun getNewPoTokenGenerator(context: Context): PoTokenWebView {
             var created: PoTokenWebView? = null
-            try {
-                return withTimeout(INIT_TIMEOUT_MS) {
+            // withTimeoutOrNull, not withTimeout + catch: a caller's own (shorter) timeout must
+            // pass through as a cancellation, not be logged and rethrown as this one.
+            val ready = try {
+                withTimeoutOrNull(INIT_TIMEOUT_MS) {
                     withContext(Dispatchers.Main) {
-                        suspendCancellableCoroutine { cont ->
+                        suspendCancellableCoroutine<PoTokenWebView> { cont ->
                             val potWv = PoTokenWebView(context, cont)
                             created = potWv
                             potWv.loadHtmlAndObtainBotguard()
                         }
                     }
                 }
-            } catch (e: TimeoutCancellationException) {
-                TrackLog.e(TAG, "PoTokenWebView init timed out after ${INIT_TIMEOUT_MS}ms")
-                closeQuietly(created)
-                throw PoTokenException("PoTokenWebView init timed out after ${INIT_TIMEOUT_MS}ms")
             } catch (e: CancellationException) {
                 // Caller cancelled — don't leak the half-initialized WebView.
                 closeQuietly(created)
                 throw e
             }
+            if (ready == null) {
+                TrackLog.e(TAG, "PoTokenWebView init timed out after ${INIT_TIMEOUT_MS}ms")
+                closeQuietly(created)
+                throw PoTokenException("PoTokenWebView init timed out after ${INIT_TIMEOUT_MS}ms")
+            }
+            return ready
         }
 
         private suspend fun closeQuietly(potWv: PoTokenWebView?) {
