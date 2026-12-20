@@ -139,6 +139,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     // The system splash on every Android, handing over to the opening mark.
     implementation("androidx.core:core-splashscreen:1.0.1")
+    // Installs the baseline profile below on first opens after an update.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // Services, library, settings and the player service, shared with the watch app.

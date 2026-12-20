@@ -1,13 +1,14 @@
-# Compile the app's own code ahead of time, so the first launches and the first
-# scrolls don't wait on the JIT to warm up. The libraries below ship no
-# profile of their own; Compose, Media3 and the rest bring theirs.
-HSPLcom/opentune/**->**(**)**
-Lcom/opentune/**;
-HSPLdev/chrisbanes/haze/**->**(**)**
-Ldev/chrisbanes/haze/**;
-HSPLcom/kyant/**->**(**)**
-Lcom/kyant/**;
-HSPLcoil3/**->**(**)**
-Lcoil3/**;
-HSPLcom/materialkolor/**->**(**)**
-Lcom/materialkolor/**;
+# The opening path, compiled ahead of first use: the first opens after an
+# install or update stop paying full class loading and JIT for these.
+HSPLcom/opentune/OpenTuneApp;-><init>()V
+HSPLcom/opentune/OpenTuneApp;->onCreate()V
+HSPLcom/opentune/MainActivity;-><init>()V
+HSPLcom/opentune/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/opentune/data/Core;->init(Landroid/app/Application;ZLjava/lang/String;)V
+HSPLcom/opentune/data/OpeningGate;->begin()V
+HSPLcom/opentune/data/OpeningGate;->open()V
+HSPLcom/opentune/data/OpeningGate;->markAppReady()V
+HSPLcom/opentune/ui/AppRootKt;
+HSPLcom/opentune/ui/home/HomeScreenKt;
+HSPLcom/opentune/ui/components/HomeShellKt;
+HSPLcom/opentune/ui/components/OpeningRevealKt;
