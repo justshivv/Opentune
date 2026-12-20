@@ -766,6 +766,39 @@ class EnginesWiringTest {
     }
 
     @Test
+    fun mixerRoomSendReturnsWetOnlyBesideTheDrySound() {
+        // Dry at unity with the room send at its default half: the
+        // return is echoes and tail only, so the whole stands near
+        // the dry level instead of at one and a half times it.
+        fun rmsOf(params: DspParams): Double {
+            val out = run(params, frames = 48_000)
+            var sum = 0.0
+            var count = 0
+            while (out.remaining() >= 2) {
+                val v = out.getShort() / 32768.0
+                sum += v * v
+                count++
+            }
+            return kotlin.math.sqrt(sum / count)
+        }
+        val dryOnly = rmsOf(
+            DspParams(
+                mixer = MixerParams(dry = 1f, rackSend = 0f, roomSend = 0f),
+                tier = DeviceTier.FLAGSHIP,
+            ),
+        )
+        val withRoomSend = rmsOf(
+            DspParams(
+                room = RoomParams(),
+                mixer = MixerParams(dry = 1f, rackSend = 0f, roomSend = 0.5f),
+                tier = DeviceTier.FLAGSHIP,
+            ),
+        )
+        assertTrue("dry $dryOnly with send $withRoomSend", withRoomSend > dryOnly * 0.9)
+        assertTrue("dry $dryOnly with send $withRoomSend", withRoomSend < dryOnly * 1.3)
+    }
+
+    @Test
     fun mixerOverBudgetFallsBackToTheSeriesRack() {
         // Every rack unit on, plus the room, cannot fit the low tier:
         // the plan drops the mixer sends and the rack still sounds in

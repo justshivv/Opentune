@@ -139,8 +139,18 @@ internal class RoomSim(private val sampleRate: Int) {
     private var tail = 0f
     private var started = false
 
-    /** Moves [frame] (stereo, in place) into the room at [params]. */
-    fun process(frame: FloatArray, params: RoomParams) {
+    /**
+     * Moves [frame] (stereo, in place) into the room at [params].
+     * With [wetOnly] the direct sound is left out and only the
+     * room's answer — early echoes and late tail — is written: the
+     * shape a mixer send return needs, where the dry sound already
+     * stands beside it. The engine's state is fed exactly as in
+     * series either way, so the tail rings on unchanged when the
+     * routing switches; only the direct term is omitted, never
+     * subtracted back out of a placed direct sound that was panned,
+     * delayed and shaded on its way through.
+     */
+    fun process(frame: FloatArray, params: RoomParams, wetOnly: Boolean = false) {
         if (!started) {
             // First sample after switching on: start at the placed spot,
             // not glide in from wherever the last song left it.
@@ -278,8 +288,10 @@ internal class RoomSim(private val sampleRate: Int) {
         val feed = (room[0][tailAtRing] + room[1][tailAtRing]) * 0.5f
         tailEngine.process(feed)
 
-        frame[0] = outL + tailEngine.diffuse(0, echoTone[0]) + tailEngine.wetLeft
-        frame[1] = outR + tailEngine.diffuse(1, echoTone[1]) + tailEngine.wetRight
+        val wetL = tailEngine.diffuse(0, echoTone[0]) + tailEngine.wetLeft
+        val wetR = tailEngine.diffuse(1, echoTone[1]) + tailEngine.wetRight
+        frame[0] = if (wetOnly) wetL else outL + wetL
+        frame[1] = if (wetOnly) wetR else outR + wetR
     }
 
     /** Shapes the tail for the room as it stands now. */

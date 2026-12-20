@@ -795,7 +795,9 @@ class DspAudioProcessor : BaseAudioProcessor() {
     /**
      * The mixer as a graph: the dry bus fed by the chain, the rack and
      * the room as pre-fader sends beside it, each returning to the
-     * master at its send level. Declared costs are the plan's own, and
+     * master at its send level. The room returns wet only — its
+     * echoes and tail, never a second copy of the dry sound the dry
+     * bus already carries. Declared costs are the plan's own, and
      * the builder refuses a graph over the tier's budget — that refusal
      * is the honest fallback to series, never a crash in the sink.
      */
@@ -832,7 +834,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
                                 repeat(frames) {
                                     mixerFrame[0] = buffer[at]
                                     mixerFrame[1] = buffer[at + 1]
-                                    sim.process(mixerFrame, room)
+                                    sim.process(mixerFrame, room, wetOnly = true)
                                     buffer[at] = mixerFrame[0]
                                     buffer[at + 1] = mixerFrame[1]
                                     at += 2
