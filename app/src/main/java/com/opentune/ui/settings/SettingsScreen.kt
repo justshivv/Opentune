@@ -616,6 +616,14 @@ private fun sectionPageSummary(child: SettingsCategory): String {
             else -> "Off"
         }
         "audio-effects" -> {
+            // Every effect that is shaping the sound is named, the
+            // engines and loudness included, so this row never says
+            // "All off" over a running effect. Settings that only
+            // guard or budget the effects — Prevent clipping, the
+            // watchdog, Effects performance — make no sound of their
+            // own and stay unnamed. The list is capped so the row
+            // keeps its two lines however much is on at once.
+            val eng = pb.engines
             val active = buildList {
                 if (pb.room.enabled) add("3D room · ${pb.room.preset.label}")
                 val preset = RemixPreset.matching(sound)
@@ -624,8 +632,22 @@ private fun sectionPageSummary(child: SettingsCategory): String {
                 if (pb.clarity) add("Clarity")
                 if (pb.spatialAudio) add("Spatial audio")
                 if (pb.systemSpatialAudio) add("System spatial audio")
+                if (pb.loudnessNormalization) add("Loudness normalization")
+                if (eng.crossfeed != CrossfeedChoice.OFF) add(eng.crossfeed.label)
+                if (eng.stemRoom) add("Stem room")
+                val anyUnit = eng.gate || eng.compressor || eng.transient || eng.saturation ||
+                        eng.filter || eng.chorus || eng.delay || eng.stereo || eng.mono
+                if (eng.studioRack && anyUnit) add("Studio rack")
+                if (eng.mixer) add("Mixer")
+                if (eng.replayGain != ReplayGainChoice.OFF) add("ReplayGain")
+                if (eng.loudnessPreampDb != 0f) add("Preamp")
             }
-            if (active.isEmpty()) "All off" else active.joinToString(", ")
+            when {
+                active.isEmpty() -> com.opentune.i18n.Tr.t("All off")
+                active.size <= 4 -> active.joinToString(", ") { com.opentune.i18n.Tr.t(it) }
+                else -> active.take(4).joinToString(", ") { com.opentune.i18n.Tr.t(it) } +
+                        ", " + com.opentune.i18n.Tr.f("+{0} more", active.size - 4)
+            }
         }
         "audio-quality" -> {
             val addon = when (pb.addonQuality) {

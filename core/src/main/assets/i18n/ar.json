@@ -4646,5 +4646,10 @@
   "On a weak phone the effects step their quality down to fit. The music itself never stutters for a picture or a room.": "على هاتف ضعيف تخفض التأثيرات جودتها لتناسب. الموسيقى نفسها لا تتقطع أبدًا من أجل صورة أو غرفة.",
   "Measured decay of this space: {0} s": "الاضمحلال المقاس لهذا الفضاء: {0} ثانية",
   "Amount": "المقدار",
-  "Size": "الحجم"
+  "Size": "الحجم",
+  "Hide dock labels": "إخفاء أسماء الشريط السفلي",
+  "Icons only in the bottom bar": "الأيقونات فقط في الشريط السفلي",
+  "All off": "الكل متوقف",
+  "+{0} more": "+{0} أخرى",
+  "Only while Loudness normalization is on": "فقط أثناء تفعيل تسوية شدة الصوت"
 }
