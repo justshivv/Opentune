@@ -110,6 +110,8 @@ internal data class HomeShellConfig(
     val speedDialTitle: String,
     val quickPicksTitle: String,
     val mixesTitle: String,
+    /** The dock's tabs wear icons alone, as the setting stands. */
+    val hideDockLabels: Boolean = false,
 )
 
 /** One section of the shell, in the order Home shows it. Null words are words not known yet. */
@@ -253,6 +255,7 @@ internal fun OpeningHomeShell(
                 block,
                 dockTabs,
                 selectedTab,
+                config.hideDockLabels,
                 Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.navigationBars)
@@ -999,6 +1002,7 @@ private fun ShellDock(
     block: Color,
     tabs: List<String>,
     selectedTab: Int,
+    hideLabels: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val roomy = tabs.size <= 3
@@ -1063,16 +1067,18 @@ private fun ShellDock(
                             CircleShape,
                             wave = false,
                         )
-                        Text(
-                            tr(label),
-                            style = if (roomy) MaterialTheme.typography.labelMedium
-                            else MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
+                        if (!hideLabels) {
+                            Text(
+                                tr(label),
+                                style = if (roomy) MaterialTheme.typography.labelMedium
+                                else MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
                     }
                 }
             }

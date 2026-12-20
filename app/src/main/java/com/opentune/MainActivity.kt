@@ -318,6 +318,7 @@ class MainActivity : ComponentActivity(), PipHost {
                         speedDialTitle = runtime.title("speed-dial", "Speed dial"),
                         quickPicksTitle = runtime.title("quick-picks", "Quick picks"),
                         mixesTitle = runtime.title("mixes", "Made for you today"),
+                        hideDockLabels = ui.hideDockLabels,
                     )
                     val dockTabs = buildList {
                         add("Home")
