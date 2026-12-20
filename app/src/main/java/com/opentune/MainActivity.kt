@@ -3,10 +3,8 @@ package com.opentune
 import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -17,14 +15,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -258,39 +253,39 @@ class MainActivity : ComponentActivity(), PipHost {
             if (!openingPlays) {
                 appContent()
             } else {
-                // First frame is the mark alone, so the splash hands over at once;
-                // the app composes under it two frames later, while the mark holds.
-                var appReady by remember { mutableStateOf(false) }
+                // One opening, nothing competing with it: the first frame is
+                // the mark over the app theme's own background, and the full
+                // app composes only when the dive lands. Composing it under
+                // the mark put its whole first composition, the player view
+                // model and every Home collector on the same main thread as
+                // the splash exit, the reveal's waits and the animation, so
+                // each froze the others and a 1,200ms opening took twenty
+                // seconds. The background under the dive is the theme's, so
+                // landing is the app arriving on its own field, and the
+                // system bars follow the field actually on screen: white
+                // icons on the black opening, then the theme background's
+                // own contrast once the app is there.
                 var overlayDone by remember { mutableStateOf(false) }
-                var dive by remember { mutableFloatStateOf(0f) }
-                LaunchedEffect(Unit) {
-                    withFrameNanos { }
-                    withFrameNanos { }
-                    // AppRoot must not play its own opening under this one.
-                    Opening.played = true
-                    appReady = true
-                }
-                LaunchedEffect(appReady) { if (appReady) watchPictureInPicture() }
-                Box(modifier = Modifier.fillMaxSize()) {
-                    if (appReady) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().graphicsLayer {
-                                val scale = 1.14f - 0.14f * (1f - (1f - dive) * (1f - dive))
-                                scaleX = scale
-                                scaleY = scale
-                            },
-                        ) { appContent() }
-                    }
-                    if (!overlayDone) {
-                        OpeningReveal(
-                            onDive = { dive = it },
-                            onDone = {
-                                Opening.played = true
-                                appReady = true
-                                dive = 1f
-                                overlayDone = true
-                            },
-                        )
+                LaunchedEffect(overlayDone) { if (overlayDone) watchPictureInPicture() }
+                val theme by AppSettings.theme.collectAsState()
+                OpenTuneTheme(theme) {
+                    val background = MaterialTheme.colorScheme.background
+                    com.opentune.ui.theme.SystemBars(
+                        if (overlayDone) background else androidx.compose.ui.graphics.Color.Black,
+                    )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (overlayDone) {
+                            appContent()
+                        } else {
+                            Surface(modifier = Modifier.fillMaxSize(), color = background) {}
+                            OpeningReveal(
+                                onDive = {},
+                                onDone = {
+                                    Opening.played = true
+                                    overlayDone = true
+                                },
+                            )
+                        }
                     }
                 }
             }

@@ -36,8 +36,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.exp
 import kotlin.math.ln
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** Plays once per launch of the app, not each time the screen is rebuilt. */
 object Opening {
@@ -76,14 +74,12 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
     val done by rememberUpdatedState(onDone)
     val report by rememberUpdatedState(onDive)
     LaunchedEffect(Unit) {
-        // The mark stands still until the splash has gone and two frames of the
-        // app behind it have drawn. The cap is real time, so a busy main thread
-        // can never stretch the wait past it waiting on a lost signal.
-        withTimeoutOrNull(1_500L) {
-            com.opentune.data.OpeningGate.splashGoneFlow.first { it }
-        }
-        withFrameNanos { it }
-        withFrameNanos { it }
+        // No wait for a splash-gone signal: that signal, its timeout and the
+        // animation all run on the main thread, so any heavy work queued
+        // there stretches the "capped" wait without bound and the mark stands
+        // as a second splash. The splash fades over this same mark at the
+        // same size while the settle already runs, so the handover is one
+        // picture and the whole opening is its 1,200ms from the first frame.
         runPhase(settle, SETTLE_MS, CubicBezierEasing(0.2f, 0f, 0f, 1f))
         // Through the mark the camera gathers speed.
         runPhase(dive, DIVE_MS, CubicBezierEasing(0.6f, 0f, 0.85f, 0.35f)) { report(it) }

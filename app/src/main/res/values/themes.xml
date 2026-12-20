@@ -3,75 +3,69 @@
     <style name="Theme.OpenTune" parent="android:Theme.Material.Light.NoActionBar">
         <!-- The opening field, so no frame before Compose is ever a white flash. -->
         <item name="android:windowBackground">@color/opening_field</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
     <!-- One opening field on every Android: the chosen icon's own disc and mark on
-         black, then the app theme. With an icon background the system draws the
-         108-unit mark 240dp across inside a 160dp circle, exactly where the
-         opening animation starts it; without one it draws 288dp and the mark
-         jumps smaller at the handover. The icon background colour is the field
-         itself, so the only disc that shows is the icon's own. Each launcher
-         alias carries its icon's starting theme (see the manifest), so the
-         splash mark is the icon the person picked, never a fixed one. -->
-    <style name="Theme.OpenTune.Starting" parent="Theme.SplashScreen.IconBackground">
+         black, then the app theme. The splash icon is a dedicated drawable per
+         icon, never the adaptive launcher icon: a 288dp canvas with the artwork
+         inset to exactly 240dp and the disc clipped to 160dp, the size the
+         opening animation starts from, so the mark cannot jump at the handover.
+         No icon background colour is set; the geometry is in the drawable
+         itself. Each launcher alias carries its icon's starting theme (see the
+         manifest), so the splash mark is the icon the person picked, never a
+         fixed one. -->
+    <style name="Theme.OpenTune.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/opening_field</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_classic</item>
         <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
     </style>
-    <style name="Theme.OpenTune.Starting.Classic" parent="Theme.SplashScreen.IconBackground">
+    <style name="Theme.OpenTune.Starting.Classic" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/opening_field</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_classic</item>
         <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
     </style>
-    <style name="Theme.OpenTune.Starting.Midnight" parent="Theme.SplashScreen.IconBackground">
+    <style name="Theme.OpenTune.Starting.Midnight" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/opening_field</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_midnight</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_midnight</item>
         <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
     </style>
-    <style name="Theme.OpenTune.Starting.Pearl" parent="Theme.SplashScreen.IconBackground">
+    <style name="Theme.OpenTune.Starting.Pearl" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/opening_field</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_pearl</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_pearl</item>
         <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
     </style>
-    <style name="Theme.OpenTune.Starting.Rose" parent="Theme.SplashScreen.IconBackground">
+    <style name="Theme.OpenTune.Starting.Rose" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/opening_field</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_rose</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_rose</item>
         <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
     </style>
-    <style name="Theme.OpenTune.Starting.Ocean" parent="Theme.SplashScreen.IconBackground">
+    <style name="Theme.OpenTune.Starting.Ocean" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/opening_field</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_ocean</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_ocean</item>
         <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
     </style>
-    <style name="Theme.OpenTune.Starting.Aurora" parent="Theme.SplashScreen.IconBackground">
+    <style name="Theme.OpenTune.Starting.Aurora" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/opening_field</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_aurora</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_aurora</item>
         <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
     </style>
-    <style name="Theme.OpenTune.Starting.Gold" parent="Theme.SplashScreen.IconBackground">
+    <style name="Theme.OpenTune.Starting.Gold" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/opening_field</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_gold</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_gold</item>
         <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
     </style>
-    <style name="Theme.OpenTune.Starting.Neon" parent="Theme.SplashScreen.IconBackground">
+    <style name="Theme.OpenTune.Starting.Neon" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/opening_field</item>
-        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_neon</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/opening_field</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_neon</item>
         <item name="windowSplashScreenAnimationDuration">0</item>
         <item name="postSplashScreenTheme">@style/Theme.OpenTune</item>
     </style>
