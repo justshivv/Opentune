@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -108,997 +109,1150 @@ import kotlin.math.sin
  * effect below them is its own card with its controls inside it,
  * folded away while it is off. Only the 3D room opens its own
  * page — its placing and shaping do not fit a card.
+ *
+ * Each card is its own item in the page's list, so opening the
+ * page composes only the cards the screen can show; the rest
+ * arrive as they are scrolled to, exactly as they stood. Every
+ * picture stands as a still first frame until the page has
+ * landed — transition settled, whole frames presented — and
+ * holds still under Reduce animation and Lite mode alike, so
+ * the entrance never competes with a clock or a spring and the
+ * settled page is the page it always was.
  */
+
+/**
+ * What the gallery keeps between visits, held above the page
+ * switch: the one picture clock, the turntable link (a way of
+ * moving the sliders, not part of the sound, so a preset tap
+ * can set it the way the sheet did), and each reverb level's
+ * measured decay, bounded by the levels themselves.
+ */
+internal class AudioEffectsSession {
+    val motion = PreviewMotion()
+    var linked by mutableStateOf<Boolean?>(null)
+    val reverbDecay = mutableMapOf<ReverbLevel, Float?>()
+}
+
+/** The gallery as items of the settings list, one card each. */
+internal fun LazyListScope.audioEffectsItems(
+    session: AudioEffectsSession,
+    onOpenRoom: () -> Unit,
+) {
+    item(key = "effect:presets") { PresetsCard(session) }
+    item(key = "effect:room") { RoomCard(session, onOpenRoom) }
+    item(key = "effect:speed") { SpeedPitchCard(session) }
+    item(key = "effect:reverb") { ReverbCard(session) }
+    item(key = "effect:orbit") { OrbitCard(session) }
+    item(key = "effect:bass") { BassCard(session) }
+    item(key = "effect:clarity") { ClarityCard(session) }
+    item(key = "effect:spatial") { SpatialCard(session) }
+    item(key = "effect:loudness") { LoudnessCard(session) }
+    item(key = "effect:crossfeed") { CrossfeedCard(session) }
+    item(key = "effect:stem") { StemRoomCard(session) }
+    item(key = "effect:rack") { StudioRackCard(session) }
+    item(key = "effect:mixer") { MixerCard(session) }
+    item(key = "effect:replay") { ReplayGainCard(session) }
+    item(key = "effect:performance") { PerformanceCard(session) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun AudioEffectsContent(onOpenRoom: () -> Unit = {}) {
+private fun PresetsCard(session: AudioEffectsSession) {
+    val sound by AppSettings.sound.collectAsState()
+    val preset = RemixPreset.matching(sound)
+    // Presets: a whole sound in one tap, standing above the
+    // cards it sets. Tapping the chosen one again lets it go
+    // back to Normal; a sound no preset matches is Custom,
+    // said plainly beside the title.
+    GroupCard(Modifier.padding(top = 12.dp)) {
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    tr("Presets"),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (preset == null) {
+                    Text(
+                        tr("Custom"),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            FlowRow(
+                Modifier.padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RemixPreset.entries.forEach { p ->
+                    FilterChip(
+                        selected = preset == p,
+                        onClick = {
+                            // Re-tapping the chosen preset
+                            // clears it to Normal sound.
+                            val next = if (preset == p && p != RemixPreset.NORMAL) {
+                                RemixPreset.NORMAL
+                            } else {
+                                p
+                            }
+                            AppSettings.updateSound { next.sound }
+                            session.linked = next.sound.speed == next.sound.pitch
+                        },
+                        label = { Text(tr(p.label)) },
+                    )
+                }
+            }
+            Text(
+                tr("A preset sets speed, pitch, reverb, bass and orbit together. It never touches the 3D room."),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun RoomCard(session: AudioEffectsSession, onOpenRoom: () -> Unit) {
+    val pb by AppSettings.playback.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    // The 3D room: a gallery card — picture, switch, and the way
+    // into its own page, where the placing and shaping live.
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = true,
+        still = still,
+        title = "3D room",
+        summary = if (pb.room.enabled) "${pb.room.preset.label} room, placed by hand — made for headphones"
+        else "The music stands in a room, heard from where you sit — made for headphones",
+        icon = ImageVector.vectorResource(AppIcons.SurroundSound),
+        beta = true,
+        checked = pb.room.enabled,
+        onChecked = { v -> AppSettings.updatePlayback { it.copy(room = it.room.copy(enabled = v)) } },
+        onOpen = onOpenRoom,
+        preview = { frame ->
+            Box(
+                Modifier.fillMaxWidth()
+                    .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onOpenRoom() },
+            ) {
+                RoomPreview(
+                    room = pb.room,
+                    time = frame.time,
+                    onMove = { _, _, _ -> },
+                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                    reducedMotion = frame.still,
+                    interactive = false,
+                )
+                // The way in lives on the picture itself, the same
+                // StagePill as the room's Reset — bottom
+                // end corner, so it follows the reading direction.
+                // The touch area is the full padded pill, well
+                // past 48dp tall, and it consumes its own tap so
+                // the stage and the switch keep theirs.
+                StagePill(
+                    onClick = onOpenRoom,
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                ) {
+                    Text(
+                        tr("Open room"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        ImageVector.vectorResource(AppIcons.ChevronRight),
+                        null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SpeedPitchCard(session: AudioEffectsSession) {
+    val sound by AppSettings.sound.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    val linked = session.linked ?: (sound.speed == sound.pitch)
+    // Speed & pitch: no switch — 1x is off — so the card stands
+    // open, its waveform travelling at the chosen speed. The
+    // picture is the remix waveform with the other effects
+    // taken out, so it shows this card's truth alone.
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = sound.speed != 1f || sound.pitch != 1f,
+        still = still,
+        title = "Speed & pitch",
+        summary = "Slower and deeper, or faster and brighter",
+        icon = ImageVector.vectorResource(AppIcons.Speed),
+        value = "%.2f×".format(sound.speed),
+        expanded = true,
+        preview = { frame ->
+            SpeedPitchPreview(
+                sound.speed,
+                sound.pitch,
+                frame.time,
+                Modifier.fillMaxWidth().height(EffectStageHeight),
+                reduced = frame.still,
+            )
+        },
+        options = {
+            EffectSlider("Speed", "%.2f×".format(sound.speed), sound.speed, 0.5f..2f) { v ->
+                val snapped = snapToNormal(v)
+                AppSettings.updateSound {
+                    if (linked) it.copy(speed = snapped, pitch = snapped) else it.copy(speed = snapped)
+                }
+            }
+            EffectSlider("Pitch", semitones(sound.pitch), sound.pitch, 0.5f..2f) { v ->
+                val snapped = snapToNormal(v)
+                AppSettings.updateSound {
+                    if (linked) it.copy(speed = snapped, pitch = snapped) else it.copy(pitch = snapped)
+                }
+            }
+        },
+        footer = {
+            RowDivider()
+            ToggleRow(
+                "Link pitch to speed",
+                linked,
+                { on ->
+                    session.linked = on
+                    if (on) AppSettings.updateSound { it.copy(pitch = it.speed) }
+                },
+                summary = "Like a turntable: slower sounds deeper",
+            )
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ReverbCard(session: AudioEffectsSession) {
     val pb by AppSettings.playback.collectAsState()
     val sound by AppSettings.sound.collectAsState()
     val ui by AppSettings.ui.collectAsState()
-    val reduced = ui.reduceAnimation
-    val motion = rememberPreviewMotion(reduced)
-    // The turntable link is a way of moving the sliders, not part
-    // of the sound: it lives here so a preset tap can set it the
-    // way the sheet did, and the speed card reads the same state.
-    var linked by rememberSaveable { mutableStateOf(sound.speed == sound.pitch) }
-    val preset = RemixPreset.matching(sound)
-    // The engines' one handle: every card below reads this
-    // snapshot and writes back through the same copy, so a knob
-    // never reaches past its own field.
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    // Reverb: the space the music plays in, on the room's own
+    // tail engine. The switch remembers the last level chosen;
+    // the amount is how much of that level is heard.
+    // The chosen space's decay, measured from the engine's
+    // own impulse answer off the composition path, once per
+    // level: the figure under the card is the ring as
+    // measured, and a level that never falls far enough to
+    // measure honestly simply shows no line.
+    // Measured once per level and kept in the session, and
+    // never during the page's entrance: the figure waits for
+    // the page to land instead of spending its first frames.
+    val live = LocalPreviewLive.current
+    val reverbDecay by produceState<Float?>(session.reverbDecay[sound.reverb], sound.reverb, live) {
+        val level = sound.reverb
+        value = session.reverbDecay[level]
+        if (live && level != ReverbLevel.OFF && value == null) {
+            value = withContext(Dispatchers.Default) {
+                ImpulseMeasure.measureRoom(
+                    RoomParams(
+                        size = level.size,
+                        wet = level.wet,
+                        damping = level.damping,
+                        decay = level.decay,
+                        tail = level.tail,
+                        placed = false,
+                    ),
+                    48_000,
+                    (level.decay * 1.4f + 1f).coerceAtMost(8f),
+                ).wholeSeconds
+            }
+            session.reverbDecay[level] = value
+        }
+    }
+    var lastReverb by rememberSaveable {
+        mutableStateOf(
+            if (sound.reverb != ReverbLevel.OFF) sound.reverb.name else ReverbLevel.MEDIUM_ROOM.name,
+        )
+    }
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = sound.reverb != ReverbLevel.OFF,
+        still = still,
+        title = "Reverb",
+        summary = "The space the music plays in, from a small room to a hall",
+        icon = ImageVector.vectorResource(AppIcons.Waves),
+        checked = sound.reverb != ReverbLevel.OFF,
+        onChecked = { on ->
+            AppSettings.updateSound {
+                it.copy(reverb = if (on) ReverbLevel.valueOf(lastReverb) else ReverbLevel.OFF)
+            }
+        },
+        preview = { frame ->
+            ReverbPreview(sound.reverb, sound.reverbAmount, frame.time, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = frame.still)
+        },
+        options = {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ReverbLevel.entries.filter { it != ReverbLevel.OFF }.forEach { level ->
+                    FilterChip(
+                        selected = sound.reverb == level,
+                        onClick = {
+                            lastReverb = level.name
+                            AppSettings.updateSound { it.copy(reverb = level) }
+                        },
+                        label = { Text(tr(level.label)) },
+                    )
+                }
+            }
+            EffectSlider(
+                "Amount",
+                "${(sound.reverbAmount * 100).roundToInt()}%",
+                sound.reverbAmount,
+                0f..1.5f,
+            ) { v -> AppSettings.updateSound { it.copy(reverbAmount = v) } }
+        },
+        footer = {
+            reverbDecay?.let { decay ->
+                EffectNote(
+                    com.opentune.i18n.Tr.f(
+                        "Measured decay of this space: {0} s",
+                        "%.1f".format(decay),
+                    ),
+                )
+            }
+            if (pb.room.enabled) {
+                EffectNote("The 3D room is on, and its tail is the reverb — this card shapes the space for when the room is off.")
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun OrbitCard(session: AudioEffectsSession) {
+    val pb by AppSettings.playback.collectAsState()
+    val sound by AppSettings.sound.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    // Orbit: 8D circles flat around the head, 3D goes all the
+    // way round, overhead and below. It and the room move the
+    // sound around the same head, so they never play together:
+    // turning one on turns the other off, in the settings
+    // themselves, and the footer says so before it happens.
+    val orbitOn = sound.eightD != EightD.OFF || sound.space != Space3DSpeed.OFF
+    var orbitMode by rememberSaveable {
+        mutableStateOf(if (sound.space != Space3DSpeed.OFF) "3D" else "8D")
+    }
+    var lastOrbitTier by rememberSaveable {
+        mutableStateOf(
+            when {
+                sound.eightD != EightD.OFF -> sound.eightD.name
+                sound.space != Space3DSpeed.OFF -> sound.space.name
+                else -> EightD.MEDIUM.name
+            },
+        )
+    }
+    val shownMode = when {
+        sound.space != Space3DSpeed.OFF -> "3D"
+        sound.eightD != EightD.OFF -> "8D"
+        else -> orbitMode
+    }
+    val shownTier = when {
+        sound.eightD != EightD.OFF -> sound.eightD.name
+        sound.space != Space3DSpeed.OFF -> sound.space.name
+        else -> lastOrbitTier
+    }
+    fun applyOrbit(mode: String, tier: String) {
+        orbitMode = mode
+        lastOrbitTier = tier
+        AppSettings.updateSound {
+            if (mode == "3D") {
+                it.copy(space = Space3DSpeed.valueOf(tier), eightD = EightD.OFF)
+            } else {
+                it.copy(eightD = EightD.valueOf(tier), space = Space3DSpeed.OFF)
+            }
+        }
+    }
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = false,
+        still = still,
+        title = "8D / 3D orbit",
+        summary = "The sound circles around your head — made for headphones",
+        icon = ImageVector.vectorResource(AppIcons.Headphones),
+        checked = orbitOn,
+        onChecked = { on ->
+            if (on) {
+                applyOrbit(orbitMode, lastOrbitTier)
+            } else {
+                AppSettings.updateSound { it.copy(eightD = EightD.OFF, space = Space3DSpeed.OFF) }
+            }
+        },
+        preview = { frame ->
+            OrbitPreview(
+                sound.eightD, sound.space,
+                Modifier.fillMaxWidth().height(EffectStageHeight),
+                reduced = frame.still,
+                visible = frame.visible,
+                showSpace = shownMode == "3D",
+            )
+        },
+        options = {
+            PillSegmented(
+                listOf("8D", "3D"), shownMode,
+                { it },
+                { mode -> applyOrbit(mode, shownTier) },
+            )
+            Text(
+                tr(
+                    if (shownMode == "3D") {
+                        "The music goes all the way round you: in front, overhead, behind and below. Best on headphones."
+                    } else {
+                        "The sound circles slowly around your head. Best on headphones."
+                    },
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            PillSegmented(
+                listOf("SLOW", "MEDIUM", "FAST"), shownTier,
+                { tier ->
+                    if (shownMode == "3D") Space3DSpeed.valueOf(tier).label
+                    else EightD.valueOf(tier).label
+                },
+                { tier -> applyOrbit(shownMode, tier) },
+                Modifier.padding(top = 12.dp),
+            )
+        },
+        footer = when {
+            pb.room.enabled -> {
+                {
+                    EffectNote("The 3D room is on. Turning orbit on turns the room off — both move the sound around your head.")
+                }
+            }
+            orbitOn -> {
+                {
+                    EffectNote("Orbit is on, so the 3D room stays off — both move the sound around your head.")
+                }
+            }
+            else -> null
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun BassCard(session: AudioEffectsSession) {
+    val sound by AppSettings.sound.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    // Bass boost: the low shelf itself, lifted as far as the
+    // slider says. The switch remembers the last amount.
+    var lastBass by rememberSaveable {
+        mutableStateOf(if (sound.bassBoost > 0) sound.bassBoost else 800)
+    }
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = sound.bassBoost > 0,
+        still = still,
+        title = "Bass boost",
+        summary = "A firmer low end, lifted under everything else",
+        icon = ImageVector.vectorResource(AppIcons.Speaker),
+        checked = sound.bassBoost > 0,
+        onChecked = { on ->
+            AppSettings.updateSound { it.copy(bassBoost = if (on) lastBass.coerceAtLeast(1) else 0) }
+        },
+        preview = { frame ->
+            BassPreview(sound.bassBoost, frame.time, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = frame.still)
+        },
+        options = {
+            EffectSlider(
+                "Bass boost",
+                "${(sound.bassBoost / 10f).roundToInt()}%",
+                sound.bassBoost / 1000f,
+                0f..1f,
+            ) { v ->
+                val boost = (v * 1000).roundToInt()
+                if (boost > 0) lastBass = boost
+                AppSettings.updateSound { it.copy(bassBoost = boost) }
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ClarityCard(session: AudioEffectsSession) {
+    val pb by AppSettings.playback.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    // Clarity: its own curve over the flat line it replaces.
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = pb.clarity,
+        still = still,
+        title = "Clarity",
+        summary = "Firmer bass and clearer sound at the same loudness",
+        icon = ImageVector.vectorResource(AppIcons.AutoAwesome),
+        beta = true,
+        checked = pb.clarity,
+        onChecked = { v -> AppSettings.updatePlayback { it.copy(clarity = v) } },
+        preview = { frame ->
+            ClarityPreview(pb.clarity, frame.time, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = frame.still)
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SpatialCard(session: AudioEffectsSession) {
+    val pb by AppSettings.playback.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    // Spatial: the field opening out, and the phone's own spatial
+    // audio under the same roof, in the footer — it is its own
+    // switch, so it stands whether widening is on or not.
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = pb.spatialAudio,
+        still = still,
+        title = "Spatial audio",
+        summary = "Widens stereo tracks for a more open sound",
+        icon = ImageVector.vectorResource(AppIcons.SurroundSound),
+        beta = true,
+        checked = pb.spatialAudio,
+        onChecked = { v -> AppSettings.updatePlayback { it.copy(spatialAudio = v) } },
+        preview = { frame ->
+            SpatialPreview(pb.spatialAudio, frame.time, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = frame.still)
+        },
+        footer = {
+            RowDivider()
+            ToggleRow(
+                "System spatial audio",
+                pb.systemSpatialAudio,
+                { v -> AppSettings.updatePlayback { it.copy(systemSpatialAudio = v) } },
+                summary = "Lets the phone spatialize songs on outputs that support it; applies from the next song",
+                icon = ImageVector.vectorResource(AppIcons.SurroundSound),
+            )
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun LoudnessCard(session: AudioEffectsSession) {
+    val pb by AppSettings.playback.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    // Loudness: every song at one steady volume. The card is
+    // the one home of the three rows that stood in Audio
+    // quality; its foot says what levelling is doing to the
+    // song playing now, from the same report Signal Path
+    // reads, so the figure is the real gain or honestly
+    // absent.
+    val loudnessReport by NerdStats.loudness.collectAsState()
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = true,
+        still = still,
+        title = "Loudness normalization",
+        summary = "Keeps every song at one steady volume",
+        icon = ImageVector.vectorResource(AppIcons.VolumeUp),
+        checked = pb.loudnessNormalization,
+        onChecked = { v -> AppSettings.updatePlayback { it.copy(loudnessNormalization = v) } },
+        preview = { frame ->
+            LoudnessPreview(
+                pb.loudnessNormalization,
+                pb.volumeLevel.offsetDb,
+                if (loudnessReport?.state == LoudnessState.APPLIED) -(loudnessReport?.gainDb ?: 0f) else 0f,
+                frame.time,
+                Modifier.fillMaxWidth().height(EffectStageHeight),
+                reduced = frame.still,
+            )
+        },
+        options = {
+            Text(
+                tr("Volume level"),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                tr(pb.volumeLevel.summary),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+            )
+            PillSegmented(VolumeLevel.entries, pb.volumeLevel, { it.label }, { v -> AppSettings.updatePlayback { it.copy(volumeLevel = v) } })
+        },
+        footer = {
+            AnimatedVisibility(
+                visible = pb.loudnessNormalization,
+                enter = if (still) fadeIn(tween(0)) else expandVertically(tween(220)) + fadeIn(tween(220)),
+                exit = if (still) fadeOut(tween(0)) else shrinkVertically(tween(180)) + fadeOut(tween(180)),
+            ) {
+                Column {
+                    RowDivider()
+                    ToggleRow(
+                        "Normalize on the phone speaker",
+                        pb.normalizeOnSpeaker,
+                        { v -> AppSettings.updatePlayback { it.copy(normalizeOnSpeaker = v) } },
+                        summary = if (pb.normalizeOnSpeaker) "Songs are levelled on the speaker too, which turns loud ones down"
+                        else "Off: the speaker never turns a song down, only lifts quiet ones; headphones and Bluetooth are fully levelled",
+                        icon = ImageVector.vectorResource(AppIcons.Speaker),
+                    )
+                    EffectNote(
+                        when (loudnessReport?.state) {
+                            LoudnessState.APPLIED, LoudnessState.SPEAKER_HOLD -> {
+                                val gain = loudnessReport?.gainDb ?: 0f
+                                val origin = when (loudnessReport?.origin) {
+                                    LoudnessOrigin.YOUTUBE -> "YouTube's measurement"
+                                    LoudnessOrigin.FILE -> "measured from the file"
+                                    LoudnessOrigin.DOWNLOAD -> "measured from the download"
+                                    null -> "measured"
+                                }
+                                "This song: ${if (gain >= 0) "+" else ""}${"%.1f".format(gain)} dB, $origin"
+                            }
+                            LoudnessState.WAITING -> "This song: measuring its loudness"
+                            LoudnessState.UNAVAILABLE -> "This song: no loudness figure, playing at its own level"
+                            LoudnessState.BYPASSED -> "Bit-perfect output: levelling stands aside"
+                            LoudnessState.NO_EFFECT -> "This phone would not give its loudness effect; songs play at their own level"
+                            LoudnessState.OFF, null -> "Play a song to see its levelling here"
+                        },
+                    )
+                }
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CrossfeedCard(session: AudioEffectsSession) {
+    val pb by AppSettings.playback.collectAsState()
+    val sound by AppSettings.sound.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
     val eng = pb.engines
     fun updateEngines(change: (EngineSettings) -> EngineSettings) {
         AppSettings.updatePlayback { it.copy(engines = change(it.engines)) }
     }
-
-    Column {
-        // Presets: a whole sound in one tap, standing above the
-        // cards it sets. Tapping the chosen one again lets it go
-        // back to Normal; a sound no preset matches is Custom,
-        // said plainly beside the title.
-        GroupCard(Modifier.padding(top = 12.dp)) {
-            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        tr("Presets"),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (preset == null) {
-                        Text(
-                            tr("Custom"),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                FlowRow(
-                    Modifier.padding(top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    RemixPreset.entries.forEach { p ->
-                        FilterChip(
-                            selected = preset == p,
-                            onClick = {
-                                // Re-tapping the chosen preset
-                                // clears it to Normal sound.
-                                val next = if (preset == p && p != RemixPreset.NORMAL) {
-                                    RemixPreset.NORMAL
-                                } else {
-                                    p
-                                }
-                                AppSettings.updateSound { next.sound }
-                                linked = next.sound.speed == next.sound.pitch
-                            },
-                            label = { Text(tr(p.label)) },
-                        )
-                    }
-                }
-                Text(
-                    tr("A preset sets speed, pitch, reverb, bass and orbit together. It never touches the 3D room."),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-            }
-        }
-
-        // The 3D room: a gallery card — picture, switch, and the way
-        // into its own page, where the placing and shaping live.
-        var roomVisible by remember { mutableStateOf(true) }
-        val roomTime = motion.rememberTime(roomVisible)
-        EffectCard(
-            title = "3D room",
-            summary = if (pb.room.enabled) "${pb.room.preset.label} room, placed by hand — made for headphones"
-            else "The music stands in a room, heard from where you sit — made for headphones",
-            icon = ImageVector.vectorResource(AppIcons.SurroundSound),
-            beta = true,
-            checked = pb.room.enabled,
-            onChecked = { v -> AppSettings.updatePlayback { it.copy(room = it.room.copy(enabled = v)) } },
-            onOpen = onOpenRoom,
-            onVisible = { roomVisible = it },
-            preview = {
-                Box(
-                    Modifier.fillMaxWidth()
-                        .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onOpenRoom() },
-                ) {
-                    RoomPreview(
-                        room = pb.room,
-                        time = roomTime,
-                        onMove = { _, _, _ -> },
-                        modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
-                        reducedMotion = reduced,
-                        interactive = false,
-                    )
-                    // The way in lives on the picture itself, the same
-                    // StagePill as the room's Reset — bottom
-                    // end corner, so it follows the reading direction.
-                    // The touch area is the full padded pill, well
-                    // past 48dp tall, and it consumes its own tap so
-                    // the stage and the switch keep theirs.
-                    StagePill(
-                        onClick = onOpenRoom,
-                        modifier = Modifier.align(Alignment.BottomEnd),
-                    ) {
-                        Text(
-                            tr("Open room"),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(Modifier.width(2.dp))
-                        Icon(
-                            ImageVector.vectorResource(AppIcons.ChevronRight),
-                            null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            },
+    // Crossfeed: plain stereo fed the way speakers feed ears —
+    // each side crosses to the far ear delayed and dulled, or
+    // both channels stand at speaker angles. The room, the
+    // stem room and orbit already place sound around the
+    // head, so while any of them stands this card stands
+    // down rather than doubling the ear cues, and its footer
+    // says so.
+    val crossfeedOn = eng.crossfeed != CrossfeedChoice.OFF
+    val orbitOn = sound.eightD != EightD.OFF || sound.space != Space3DSpeed.OFF
+    var lastCrossfeed by rememberSaveable {
+        mutableStateOf(
+            if (crossfeedOn) eng.crossfeed.name else CrossfeedChoice.CROSSFEED.name,
         )
-
-        // Speed & pitch: no switch — 1x is off — so the card stands
-        // open, its waveform travelling at the chosen speed. The
-        // picture is the remix waveform with the other effects
-        // taken out, so it shows this card's truth alone.
-        var speedVisible by remember { mutableStateOf(true) }
-        val speedTime = motion.rememberTime(
-            (sound.speed != 1f || sound.pitch != 1f) && speedVisible && !reduced,
-        )
-        EffectCard(
-            title = "Speed & pitch",
-            summary = "Slower and deeper, or faster and brighter",
-            icon = ImageVector.vectorResource(AppIcons.Speed),
-            value = "%.2f×".format(sound.speed),
-            expanded = true,
-            onVisible = { speedVisible = it },
-            preview = {
-                SpeedPitchPreview(
-                    sound.speed,
-                    sound.pitch,
-                    speedTime,
-                    Modifier.fillMaxWidth().height(EffectStageHeight),
-                    reduced = reduced,
-                )
-            },
-            options = {
-                EffectSlider("Speed", "%.2f×".format(sound.speed), sound.speed, 0.5f..2f) { v ->
-                    val snapped = snapToNormal(v)
-                    AppSettings.updateSound {
-                        if (linked) it.copy(speed = snapped, pitch = snapped) else it.copy(speed = snapped)
-                    }
-                }
-                EffectSlider("Pitch", semitones(sound.pitch), sound.pitch, 0.5f..2f) { v ->
-                    val snapped = snapToNormal(v)
-                    AppSettings.updateSound {
-                        if (linked) it.copy(speed = snapped, pitch = snapped) else it.copy(pitch = snapped)
-                    }
-                }
-            },
-            footer = {
-                RowDivider()
-                ToggleRow(
-                    "Link pitch to speed",
-                    linked,
-                    { on ->
-                        linked = on
-                        if (on) AppSettings.updateSound { it.copy(pitch = it.speed) }
+    }
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = crossfeedOn,
+        still = still,
+        title = "Crossfeed",
+        summary = "Each ear hears a little of the other side, like speakers in a room — made for headphones",
+        icon = ImageVector.vectorResource(AppIcons.Headphones),
+        beta = true,
+        checked = crossfeedOn,
+        onChecked = { on ->
+            updateEngines {
+                it.copy(
+                    crossfeed = if (on) {
+                        CrossfeedChoice.valueOf(lastCrossfeed)
+                    } else {
+                        CrossfeedChoice.OFF
                     },
-                    summary = "Like a turntable: slower sounds deeper",
                 )
-            },
-        )
-
-        // Reverb: the space the music plays in, on the room's own
-        // tail engine. The switch remembers the last level chosen;
-        // the amount is how much of that level is heard.
-        var reverbVisible by remember { mutableStateOf(true) }
-        val reverbTime = motion.rememberTime(
-            sound.reverb != ReverbLevel.OFF && reverbVisible && !reduced,
-        )
-        // The chosen space's decay, measured from the engine's
-        // own impulse answer off the composition path, once per
-        // level: the figure under the card is the ring as
-        // measured, and a level that never falls far enough to
-        // measure honestly simply shows no line.
-        val reverbDecay by produceState<Float?>(null, sound.reverb) {
-            value = null
-            val level = sound.reverb
-            if (level != ReverbLevel.OFF) {
-                value = withContext(Dispatchers.Default) {
-                    ImpulseMeasure.measureRoom(
-                        RoomParams(
-                            size = level.size,
-                            wet = level.wet,
-                            damping = level.damping,
-                            decay = level.decay,
-                            tail = level.tail,
-                            placed = false,
-                        ),
-                        48_000,
-                        (level.decay * 1.4f + 1f).coerceAtMost(8f),
-                    ).wholeSeconds
-                }
             }
-        }
-        var lastReverb by rememberSaveable {
-            mutableStateOf(
-                if (sound.reverb != ReverbLevel.OFF) sound.reverb.name else ReverbLevel.MEDIUM_ROOM.name,
+        },
+        preview = { frame ->
+            CrossfeedPreview(
+                virtual = eng.crossfeed == CrossfeedChoice.VIRTUAL_SPEAKERS,
+                amount = eng.crossfeedAmount,
+                angleDeg = eng.speakerAngleDeg,
+                on = crossfeedOn,
+                time = frame.time,
+                modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                reduced = frame.still,
             )
-        }
-        EffectCard(
-            title = "Reverb",
-            summary = "The space the music plays in, from a small room to a hall",
-            icon = ImageVector.vectorResource(AppIcons.Waves),
-            checked = sound.reverb != ReverbLevel.OFF,
-            onChecked = { on ->
-                AppSettings.updateSound {
-                    it.copy(reverb = if (on) ReverbLevel.valueOf(lastReverb) else ReverbLevel.OFF)
-                }
-            },
-            onVisible = { reverbVisible = it },
-            preview = {
-                ReverbPreview(sound.reverb, sound.reverbAmount, reverbTime, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = reduced)
-            },
-            options = {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ReverbLevel.entries.filter { it != ReverbLevel.OFF }.forEach { level ->
-                        FilterChip(
-                            selected = sound.reverb == level,
-                            onClick = {
-                                lastReverb = level.name
-                                AppSettings.updateSound { it.copy(reverb = level) }
-                            },
-                            label = { Text(tr(level.label)) },
-                        )
-                    }
-                }
-                EffectSlider(
-                    "Amount",
-                    "${(sound.reverbAmount * 100).roundToInt()}%",
-                    sound.reverbAmount,
-                    0f..1.5f,
-                ) { v -> AppSettings.updateSound { it.copy(reverbAmount = v) } }
-            },
-            footer = {
-                reverbDecay?.let { decay ->
-                    EffectNote(
-                        com.opentune.i18n.Tr.f(
-                            "Measured decay of this space: {0} s",
-                            "%.1f".format(decay),
-                        ),
-                    )
-                }
-                if (pb.room.enabled) {
-                    EffectNote("The 3D room is on, and its tail is the reverb — this card shapes the space for when the room is off.")
-                }
-            },
-        )
-
-        // Orbit: 8D circles flat around the head, 3D goes all the
-        // way round, overhead and below. It and the room move the
-        // sound around the same head, so they never play together:
-        // turning one on turns the other off, in the settings
-        // themselves, and the footer says so before it happens.
-        var orbitVisible by remember { mutableStateOf(true) }
-        val orbitOn = sound.eightD != EightD.OFF || sound.space != Space3DSpeed.OFF
-        var orbitMode by rememberSaveable {
-            mutableStateOf(if (sound.space != Space3DSpeed.OFF) "3D" else "8D")
-        }
-        var lastOrbitTier by rememberSaveable {
-            mutableStateOf(
-                when {
-                    sound.eightD != EightD.OFF -> sound.eightD.name
-                    sound.space != Space3DSpeed.OFF -> sound.space.name
-                    else -> EightD.MEDIUM.name
+        },
+        options = {
+            PillSegmented(
+                listOf(CrossfeedChoice.CROSSFEED, CrossfeedChoice.VIRTUAL_SPEAKERS),
+                if (crossfeedOn) eng.crossfeed else CrossfeedChoice.valueOf(lastCrossfeed),
+                { it.label },
+                { mode ->
+                    lastCrossfeed = mode.name
+                    updateEngines { it.copy(crossfeed = mode) }
                 },
             )
-        }
-        val shownMode = when {
-            sound.space != Space3DSpeed.OFF -> "3D"
-            sound.eightD != EightD.OFF -> "8D"
-            else -> orbitMode
-        }
-        val shownTier = when {
-            sound.eightD != EightD.OFF -> sound.eightD.name
-            sound.space != Space3DSpeed.OFF -> sound.space.name
-            else -> lastOrbitTier
-        }
-        fun applyOrbit(mode: String, tier: String) {
-            orbitMode = mode
-            lastOrbitTier = tier
-            AppSettings.updateSound {
-                if (mode == "3D") {
-                    it.copy(space = Space3DSpeed.valueOf(tier), eightD = EightD.OFF)
-                } else {
-                    it.copy(eightD = EightD.valueOf(tier), space = Space3DSpeed.OFF)
-                }
+            EffectSlider("Amount", percent(eng.crossfeedAmount), eng.crossfeedAmount, 0f..1f) { v ->
+                updateEngines { it.copy(crossfeedAmount = v) }
             }
-        }
-        EffectCard(
-            title = "8D / 3D orbit",
-            summary = "The sound circles around your head — made for headphones",
-            icon = ImageVector.vectorResource(AppIcons.Headphones),
-            checked = orbitOn,
-            onChecked = { on ->
-                if (on) {
-                    applyOrbit(orbitMode, lastOrbitTier)
-                } else {
-                    AppSettings.updateSound { it.copy(eightD = EightD.OFF, space = Space3DSpeed.OFF) }
-                }
-            },
-            onVisible = { orbitVisible = it },
-            preview = {
-                OrbitPreview(
-                    sound.eightD, sound.space,
-                    Modifier.fillMaxWidth().height(EffectStageHeight),
-                    reduced = reduced,
-                    visible = orbitVisible,
-                    showSpace = shownMode == "3D",
-                )
-            },
-            options = {
-                PillSegmented(
-                    listOf("8D", "3D"), shownMode,
-                    { it },
-                    { mode -> applyOrbit(mode, shownTier) },
-                )
+            EffectSlider("Cutoff", hzLabel(eng.crossfeedCutoffHz), eng.crossfeedCutoffHz, 200f..2000f) { v ->
+                updateEngines { it.copy(crossfeedCutoffHz = v) }
+            }
+            EffectSlider("Feed", signedDb(eng.crossfeedFeedDb), eng.crossfeedFeedDb, -18f..0f) { v ->
+                updateEngines { it.copy(crossfeedFeedDb = v) }
+            }
+            if (eng.crossfeed == CrossfeedChoice.VIRTUAL_SPEAKERS) {
+                EffectSlider(
+                    "Speaker angle",
+                    "${eng.speakerAngleDeg.roundToInt()}°",
+                    eng.speakerAngleDeg,
+                    10f..60f,
+                ) { v -> updateEngines { it.copy(speakerAngleDeg = v) } }
+            }
+        },
+        footer = if (pb.room.enabled || eng.stemRoom || orbitOn) {
+            {
+                EffectNote("Crossfeed stands down while the 3D room, stem room or orbit is on — the ear cues would double.")
+            }
+        } else {
+            null
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun StemRoomCard(session: AudioEffectsSession) {
+    val pb by AppSettings.playback.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    val eng = pb.engines
+    fun updateEngines(change: (EngineSettings) -> EngineSettings) {
+        AppSettings.updatePlayback { it.copy(engines = change(it.engines)) }
+    }
+    // Stem room: the song sorted by place — sub, voice,
+    // centre and sides — each part standing in a room whose
+    // walls answer. The footer keeps the promise honest:
+    // sorting by where a sound sits, not separating it, and
+    // a parametric head, not measured ears.
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = eng.stemRoom,
+        still = still,
+        title = "Stem room",
+        summary = "The song's parts stand in a room: voice, sides and bass each in their place — made for headphones",
+        icon = ImageVector.vectorResource(AppIcons.SpeakerGroup),
+        beta = true,
+        checked = eng.stemRoom,
+        onChecked = { v -> updateEngines { it.copy(stemRoom = v) } },
+        preview = { frame ->
+            StemRoomPreview(
+                wet = eng.stemWet,
+                size = eng.stemSize,
+                voiceAzimuth = eng.stemVoiceAzimuth,
+                sidesAzimuth = eng.stemSidesAzimuth,
+                on = eng.stemRoom,
+                time = frame.time,
+                modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                reduced = frame.still,
+            )
+        },
+        options = {
+            EffectSlider("Wet", percent(eng.stemWet), eng.stemWet, 0f..1f) { v ->
+                updateEngines { it.copy(stemWet = v) }
+            }
+            EffectSlider("Size", percent(eng.stemSize), eng.stemSize, 0.4f..2f) { v ->
+                updateEngines { it.copy(stemSize = v) }
+            }
+            EffectSlider("Absorption", percent(eng.stemAbsorption), eng.stemAbsorption, 0f..1f) { v ->
+                updateEngines { it.copy(stemAbsorption = v) }
+            }
+            EffectSlider(
+                "Voice position",
+                "${eng.stemVoiceAzimuth.roundToInt()}°",
+                eng.stemVoiceAzimuth,
+                -60f..60f,
+            ) { v -> updateEngines { it.copy(stemVoiceAzimuth = v) } }
+            EffectSlider(
+                "Sides width",
+                "${eng.stemSidesAzimuth.roundToInt()}°",
+                eng.stemSidesAzimuth,
+                0f..90f,
+            ) { v -> updateEngines { it.copy(stemSidesAzimuth = v) } }
+        },
+        footer = {
+            EffectNote("Parts are sorted by where they sit in the mix, not separated — a centred guitar rides with the voice. The ears are a parametric head, not measured ears, so placing is a strong hint, not a promise.")
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun StudioRackCard(session: AudioEffectsSession) {
+    val pb by AppSettings.playback.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    val eng = pb.engines
+    fun updateEngines(change: (EngineSettings) -> EngineSettings) {
+        AppSettings.updatePlayback { it.copy(engines = change(it.engines)) }
+    }
+    // Studio rack: one fixed-order chain of studio units.
+    // Each unit is its own switch in the footer, standing
+    // whether the rack is on or not; the options hold the
+    // main knob of every unit that is on, so the card never
+    // shows a slider for a unit that is silent.
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = eng.studioRack,
+        still = still,
+        title = "Studio rack",
+        summary = "Studio units in one chain: gate, compressor, saturation, filter, chorus, delay and more",
+        icon = ImageVector.vectorResource(AppIcons.Tune),
+        beta = true,
+        checked = eng.studioRack,
+        onChecked = { v -> updateEngines { it.copy(studioRack = v) } },
+        preview = { frame ->
+            StudioRackPreview(
+                gate = eng.gate,
+                compressor = eng.compressor,
+                transient = eng.transient,
+                saturation = eng.saturation,
+                filter = eng.filter,
+                chorus = eng.chorus,
+                delay = eng.delay,
+                stereo = eng.stereo,
+                mono = eng.mono,
+                on = eng.studioRack,
+                time = frame.time,
+                modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                reduced = frame.still,
+            )
+        },
+        options = {
+            val anyUnit = eng.gate || eng.compressor || eng.transient || eng.saturation ||
+                    eng.filter || eng.chorus || eng.delay || eng.stereo
+            if (!anyUnit) {
                 Text(
-                    tr(
-                        if (shownMode == "3D") {
-                            "The music goes all the way round you: in front, overhead, behind and below. Best on headphones."
-                        } else {
-                            "The sound circles slowly around your head. Best on headphones."
-                        },
-                    ),
+                    tr("Turn a unit on below and its main knob stands here."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
                 )
-                PillSegmented(
-                    listOf("SLOW", "MEDIUM", "FAST"), shownTier,
-                    { tier ->
-                        if (shownMode == "3D") Space3DSpeed.valueOf(tier).label
-                        else EightD.valueOf(tier).label
-                    },
-                    { tier -> applyOrbit(shownMode, tier) },
-                    Modifier.padding(top = 12.dp),
-                )
-            },
-            footer = when {
-                pb.room.enabled -> {
-                    {
-                        EffectNote("The 3D room is on. Turning orbit on turns the room off — both move the sound around your head.")
-                    }
-                }
-                orbitOn -> {
-                    {
-                        EffectNote("Orbit is on, so the 3D room stays off — both move the sound around your head.")
-                    }
-                }
-                else -> null
-            },
-        )
-
-        // Bass boost: the low shelf itself, lifted as far as the
-        // slider says. The switch remembers the last amount.
-        var bassVisible by remember { mutableStateOf(true) }
-        val bassTime = motion.rememberTime(sound.bassBoost > 0 && bassVisible)
-        var lastBass by rememberSaveable {
-            mutableStateOf(if (sound.bassBoost > 0) sound.bassBoost else 800)
-        }
-        EffectCard(
-            title = "Bass boost",
-            summary = "A firmer low end, lifted under everything else",
-            icon = ImageVector.vectorResource(AppIcons.Speaker),
-            checked = sound.bassBoost > 0,
-            onChecked = { on ->
-                AppSettings.updateSound { it.copy(bassBoost = if (on) lastBass.coerceAtLeast(1) else 0) }
-            },
-            onVisible = { bassVisible = it },
-            preview = {
-                BassPreview(sound.bassBoost, bassTime, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = reduced)
-            },
-            options = {
+            }
+            if (eng.gate) {
                 EffectSlider(
-                    "Bass boost",
-                    "${(sound.bassBoost / 10f).roundToInt()}%",
-                    sound.bassBoost / 1000f,
+                    "Gate threshold",
+                    signedDb(eng.gateThresholdDb),
+                    eng.gateThresholdDb,
+                    -60f..0f,
+                ) { v -> updateEngines { it.copy(gateThresholdDb = v) } }
+            }
+            if (eng.compressor) {
+                EffectSlider(
+                    "Compressor amount",
+                    percent(eng.compressorAmount),
+                    eng.compressorAmount,
                     0f..1f,
-                ) { v ->
-                    val boost = (v * 1000).roundToInt()
-                    if (boost > 0) lastBass = boost
-                    AppSettings.updateSound { it.copy(bassBoost = boost) }
+                ) { v -> updateEngines { it.copy(compressorAmount = v) } }
+            }
+            if (eng.transient) {
+                EffectSlider(
+                    "Transient attack",
+                    percent(eng.transientAttack),
+                    eng.transientAttack,
+                    -1f..1f,
+                ) { v -> updateEngines { it.copy(transientAttack = v) } }
+            }
+            if (eng.saturation) {
+                EffectSlider(
+                    "Saturation drive",
+                    "%.1f×".format(eng.saturationDrive),
+                    eng.saturationDrive,
+                    1f..10f,
+                ) { v -> updateEngines { it.copy(saturationDrive = v) } }
+            }
+            if (eng.filter) {
+                EffectSlider(
+                    "Filter cutoff",
+                    hzLabel(eng.filterCutoffHz),
+                    eng.filterCutoffHz,
+                    200f..16000f,
+                ) { v -> updateEngines { it.copy(filterCutoffHz = v) } }
+            }
+            if (eng.chorus) {
+                EffectSlider("Chorus mix", percent(eng.chorusMix), eng.chorusMix, 0f..1f) { v ->
+                    updateEngines { it.copy(chorusMix = v) }
                 }
-            },
-        )
-
-        // Clarity: its own curve over the flat line it replaces.
-        var clarityVisible by remember { mutableStateOf(true) }
-        val clarityTime = motion.rememberTime(pb.clarity && clarityVisible)
-        EffectCard(
-            title = "Clarity",
-            summary = "Firmer bass and clearer sound at the same loudness",
-            icon = ImageVector.vectorResource(AppIcons.AutoAwesome),
-            beta = true,
-            checked = pb.clarity,
-            onChecked = { v -> AppSettings.updatePlayback { it.copy(clarity = v) } },
-            onVisible = { clarityVisible = it },
-            preview = {
-                ClarityPreview(pb.clarity, clarityTime, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = reduced)
-            },
-        )
-
-        // Spatial: the field opening out, and the phone's own spatial
-        // audio under the same roof, in the footer — it is its own
-        // switch, so it stands whether widening is on or not.
-        var spatialVisible by remember { mutableStateOf(true) }
-        val spatialTime = motion.rememberTime(pb.spatialAudio && spatialVisible)
-        EffectCard(
-            title = "Spatial audio",
-            summary = "Widens stereo tracks for a more open sound",
-            icon = ImageVector.vectorResource(AppIcons.SurroundSound),
-            beta = true,
-            checked = pb.spatialAudio,
-            onChecked = { v -> AppSettings.updatePlayback { it.copy(spatialAudio = v) } },
-            onVisible = { spatialVisible = it },
-            preview = {
-                SpatialPreview(pb.spatialAudio, spatialTime, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = reduced)
-            },
-            footer = {
-                RowDivider()
-                ToggleRow(
-                    "System spatial audio",
-                    pb.systemSpatialAudio,
-                    { v -> AppSettings.updatePlayback { it.copy(systemSpatialAudio = v) } },
-                    summary = "Lets the phone spatialize songs on outputs that support it; applies from the next song",
-                    icon = ImageVector.vectorResource(AppIcons.SurroundSound),
-                )
-            },
-        )
-
-        // Loudness: every song at one steady volume. The card is
-        // the one home of the three rows that stood in Audio
-        // quality; its foot says what levelling is doing to the
-        // song playing now, from the same report Signal Path
-        // reads, so the figure is the real gain or honestly
-        // absent.
-        var loudnessVisible by remember { mutableStateOf(true) }
-        val loudnessTime = motion.rememberTime(loudnessVisible)
-        val loudnessReport by NerdStats.loudness.collectAsState()
-        EffectCard(
-            title = "Loudness normalization",
-            summary = "Keeps every song at one steady volume",
-            icon = ImageVector.vectorResource(AppIcons.VolumeUp),
-            checked = pb.loudnessNormalization,
-            onChecked = { v -> AppSettings.updatePlayback { it.copy(loudnessNormalization = v) } },
-            onVisible = { loudnessVisible = it },
-            preview = {
-                LoudnessPreview(
-                    pb.loudnessNormalization,
-                    pb.volumeLevel.offsetDb,
-                    if (loudnessReport?.state == LoudnessState.APPLIED) -(loudnessReport?.gainDb ?: 0f) else 0f,
-                    loudnessTime,
-                    Modifier.fillMaxWidth().height(EffectStageHeight),
-                    reduced = reduced,
-                )
-            },
-            options = {
-                Text(
-                    tr("Volume level"),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    tr(pb.volumeLevel.summary),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
-                )
-                PillSegmented(VolumeLevel.entries, pb.volumeLevel, { it.label }, { v -> AppSettings.updatePlayback { it.copy(volumeLevel = v) } })
-            },
-            footer = {
-                AnimatedVisibility(
-                    visible = pb.loudnessNormalization,
-                    enter = if (reduced) fadeIn(tween(0)) else expandVertically(tween(220)) + fadeIn(tween(220)),
-                    exit = if (reduced) fadeOut(tween(0)) else shrinkVertically(tween(180)) + fadeOut(tween(180)),
-                ) {
-                    Column {
-                        RowDivider()
-                        ToggleRow(
-                            "Normalize on the phone speaker",
-                            pb.normalizeOnSpeaker,
-                            { v -> AppSettings.updatePlayback { it.copy(normalizeOnSpeaker = v) } },
-                            summary = if (pb.normalizeOnSpeaker) "Songs are levelled on the speaker too, which turns loud ones down"
-                            else "Off: the speaker never turns a song down, only lifts quiet ones; headphones and Bluetooth are fully levelled",
-                            icon = ImageVector.vectorResource(AppIcons.Speaker),
-                        )
-                        EffectNote(
-                            when (loudnessReport?.state) {
-                                LoudnessState.APPLIED, LoudnessState.SPEAKER_HOLD -> {
-                                    val gain = loudnessReport?.gainDb ?: 0f
-                                    val origin = when (loudnessReport?.origin) {
-                                        LoudnessOrigin.YOUTUBE -> "YouTube's measurement"
-                                        LoudnessOrigin.FILE -> "measured from the file"
-                                        LoudnessOrigin.DOWNLOAD -> "measured from the download"
-                                        null -> "measured"
-                                    }
-                                    "This song: ${if (gain >= 0) "+" else ""}${"%.1f".format(gain)} dB, $origin"
-                                }
-                                LoudnessState.WAITING -> "This song: measuring its loudness"
-                                LoudnessState.UNAVAILABLE -> "This song: no loudness figure, playing at its own level"
-                                LoudnessState.BYPASSED -> "Bit-perfect output: levelling stands aside"
-                                LoudnessState.NO_EFFECT -> "This phone would not give its loudness effect; songs play at their own level"
-                                LoudnessState.OFF, null -> "Play a song to see its levelling here"
-                            },
-                        )
-                    }
+            }
+            if (eng.delay) {
+                EffectSlider("Delay mix", percent(eng.delayMix), eng.delayMix, 0f..1f) { v ->
+                    updateEngines { it.copy(delayMix = v) }
                 }
-            },
-        )
-
-        // Crossfeed: plain stereo fed the way speakers feed ears —
-        // each side crosses to the far ear delayed and dulled, or
-        // both channels stand at speaker angles. The room, the
-        // stem room and orbit already place sound around the
-        // head, so while any of them stands this card stands
-        // down rather than doubling the ear cues, and its footer
-        // says so.
-        var crossfeedVisible by remember { mutableStateOf(true) }
-        val crossfeedOn = eng.crossfeed != CrossfeedChoice.OFF
-        var lastCrossfeed by rememberSaveable {
-            mutableStateOf(
-                if (crossfeedOn) eng.crossfeed.name else CrossfeedChoice.CROSSFEED.name,
+                EffectSlider(
+                    "Delay time",
+                    "${eng.delayTimeMs.roundToInt()} ms",
+                    eng.delayTimeMs,
+                    20f..1000f,
+                ) { v -> updateEngines { it.copy(delayTimeMs = v) } }
+            }
+            if (eng.stereo) {
+                EffectSlider("Stereo width", percent(eng.stereoWidth), eng.stereoWidth, 0f..2f) { v ->
+                    updateEngines { it.copy(stereoWidth = v) }
+                }
+            }
+        },
+        footer = {
+            RowDivider()
+            ToggleRow(
+                "Gate", eng.gate,
+                { v -> updateEngines { it.copy(gate = v) } },
+                summary = "Silence under the threshold stays silent",
+                icon = ImageVector.vectorResource(AppIcons.BlurOff),
             )
-        }
-        val crossfeedTime = motion.rememberTime(crossfeedOn && crossfeedVisible && !reduced)
-        EffectCard(
-            title = "Crossfeed",
-            summary = "Each ear hears a little of the other side, like speakers in a room — made for headphones",
-            icon = ImageVector.vectorResource(AppIcons.Headphones),
-            beta = true,
-            checked = crossfeedOn,
-            onChecked = { on ->
-                updateEngines {
-                    it.copy(
-                        crossfeed = if (on) {
-                            CrossfeedChoice.valueOf(lastCrossfeed)
-                        } else {
-                            CrossfeedChoice.OFF
-                        },
-                    )
-                }
-            },
-            onVisible = { crossfeedVisible = it },
-            preview = {
-                CrossfeedPreview(
-                    virtual = eng.crossfeed == CrossfeedChoice.VIRTUAL_SPEAKERS,
-                    amount = eng.crossfeedAmount,
-                    angleDeg = eng.speakerAngleDeg,
-                    on = crossfeedOn,
-                    time = crossfeedTime,
-                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
-                    reduced = reduced,
-                )
-            },
-            options = {
-                PillSegmented(
-                    listOf(CrossfeedChoice.CROSSFEED, CrossfeedChoice.VIRTUAL_SPEAKERS),
-                    if (crossfeedOn) eng.crossfeed else CrossfeedChoice.valueOf(lastCrossfeed),
-                    { it.label },
-                    { mode ->
-                        lastCrossfeed = mode.name
-                        updateEngines { it.copy(crossfeed = mode) }
-                    },
-                )
-                EffectSlider("Amount", percent(eng.crossfeedAmount), eng.crossfeedAmount, 0f..1f) { v ->
-                    updateEngines { it.copy(crossfeedAmount = v) }
-                }
-                EffectSlider("Cutoff", hzLabel(eng.crossfeedCutoffHz), eng.crossfeedCutoffHz, 200f..2000f) { v ->
-                    updateEngines { it.copy(crossfeedCutoffHz = v) }
-                }
-                EffectSlider("Feed", signedDb(eng.crossfeedFeedDb), eng.crossfeedFeedDb, -18f..0f) { v ->
-                    updateEngines { it.copy(crossfeedFeedDb = v) }
-                }
-                if (eng.crossfeed == CrossfeedChoice.VIRTUAL_SPEAKERS) {
-                    EffectSlider(
-                        "Speaker angle",
-                        "${eng.speakerAngleDeg.roundToInt()}°",
-                        eng.speakerAngleDeg,
-                        10f..60f,
-                    ) { v -> updateEngines { it.copy(speakerAngleDeg = v) } }
-                }
-            },
-            footer = if (pb.room.enabled || eng.stemRoom || orbitOn) {
-                {
-                    EffectNote("Crossfeed stands down while the 3D room, stem room or orbit is on — the ear cues would double.")
-                }
-            } else {
-                null
-            },
-        )
-
-        // Stem room: the song sorted by place — sub, voice,
-        // centre and sides — each part standing in a room whose
-        // walls answer. The footer keeps the promise honest:
-        // sorting by where a sound sits, not separating it, and
-        // a parametric head, not measured ears.
-        var stemVisible by remember { mutableStateOf(true) }
-        val stemTime = motion.rememberTime(eng.stemRoom && stemVisible && !reduced)
-        EffectCard(
-            title = "Stem room",
-            summary = "The song's parts stand in a room: voice, sides and bass each in their place — made for headphones",
-            icon = ImageVector.vectorResource(AppIcons.SpeakerGroup),
-            beta = true,
-            checked = eng.stemRoom,
-            onChecked = { v -> updateEngines { it.copy(stemRoom = v) } },
-            onVisible = { stemVisible = it },
-            preview = {
-                StemRoomPreview(
-                    wet = eng.stemWet,
-                    size = eng.stemSize,
-                    voiceAzimuth = eng.stemVoiceAzimuth,
-                    sidesAzimuth = eng.stemSidesAzimuth,
-                    on = eng.stemRoom,
-                    time = stemTime,
-                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
-                    reduced = reduced,
-                )
-            },
-            options = {
-                EffectSlider("Wet", percent(eng.stemWet), eng.stemWet, 0f..1f) { v ->
-                    updateEngines { it.copy(stemWet = v) }
-                }
-                EffectSlider("Size", percent(eng.stemSize), eng.stemSize, 0.4f..2f) { v ->
-                    updateEngines { it.copy(stemSize = v) }
-                }
-                EffectSlider("Absorption", percent(eng.stemAbsorption), eng.stemAbsorption, 0f..1f) { v ->
-                    updateEngines { it.copy(stemAbsorption = v) }
-                }
-                EffectSlider(
-                    "Voice position",
-                    "${eng.stemVoiceAzimuth.roundToInt()}°",
-                    eng.stemVoiceAzimuth,
-                    -60f..60f,
-                ) { v -> updateEngines { it.copy(stemVoiceAzimuth = v) } }
-                EffectSlider(
-                    "Sides width",
-                    "${eng.stemSidesAzimuth.roundToInt()}°",
-                    eng.stemSidesAzimuth,
-                    0f..90f,
-                ) { v -> updateEngines { it.copy(stemSidesAzimuth = v) } }
-            },
-            footer = {
-                EffectNote("Parts are sorted by where they sit in the mix, not separated — a centred guitar rides with the voice. The ears are a parametric head, not measured ears, so placing is a strong hint, not a promise.")
-            },
-        )
-
-        // Studio rack: one fixed-order chain of studio units.
-        // Each unit is its own switch in the footer, standing
-        // whether the rack is on or not; the options hold the
-        // main knob of every unit that is on, so the card never
-        // shows a slider for a unit that is silent.
-        var rackVisible by remember { mutableStateOf(true) }
-        val rackTime = motion.rememberTime(eng.studioRack && rackVisible && !reduced)
-        EffectCard(
-            title = "Studio rack",
-            summary = "Studio units in one chain: gate, compressor, saturation, filter, chorus, delay and more",
-            icon = ImageVector.vectorResource(AppIcons.Tune),
-            beta = true,
-            checked = eng.studioRack,
-            onChecked = { v -> updateEngines { it.copy(studioRack = v) } },
-            onVisible = { rackVisible = it },
-            preview = {
-                StudioRackPreview(
-                    gate = eng.gate,
-                    compressor = eng.compressor,
-                    transient = eng.transient,
-                    saturation = eng.saturation,
-                    filter = eng.filter,
-                    chorus = eng.chorus,
-                    delay = eng.delay,
-                    stereo = eng.stereo,
-                    mono = eng.mono,
-                    on = eng.studioRack,
-                    time = rackTime,
-                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
-                    reduced = reduced,
-                )
-            },
-            options = {
-                val anyUnit = eng.gate || eng.compressor || eng.transient || eng.saturation ||
-                        eng.filter || eng.chorus || eng.delay || eng.stereo
-                if (!anyUnit) {
-                    Text(
-                        tr("Turn a unit on below and its main knob stands here."),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (eng.gate) {
-                    EffectSlider(
-                        "Gate threshold",
-                        signedDb(eng.gateThresholdDb),
-                        eng.gateThresholdDb,
-                        -60f..0f,
-                    ) { v -> updateEngines { it.copy(gateThresholdDb = v) } }
-                }
-                if (eng.compressor) {
-                    EffectSlider(
-                        "Compressor amount",
-                        percent(eng.compressorAmount),
-                        eng.compressorAmount,
-                        0f..1f,
-                    ) { v -> updateEngines { it.copy(compressorAmount = v) } }
-                }
-                if (eng.transient) {
-                    EffectSlider(
-                        "Transient attack",
-                        percent(eng.transientAttack),
-                        eng.transientAttack,
-                        -1f..1f,
-                    ) { v -> updateEngines { it.copy(transientAttack = v) } }
-                }
-                if (eng.saturation) {
-                    EffectSlider(
-                        "Saturation drive",
-                        "%.1f×".format(eng.saturationDrive),
-                        eng.saturationDrive,
-                        1f..10f,
-                    ) { v -> updateEngines { it.copy(saturationDrive = v) } }
-                }
-                if (eng.filter) {
-                    EffectSlider(
-                        "Filter cutoff",
-                        hzLabel(eng.filterCutoffHz),
-                        eng.filterCutoffHz,
-                        200f..16000f,
-                    ) { v -> updateEngines { it.copy(filterCutoffHz = v) } }
-                }
-                if (eng.chorus) {
-                    EffectSlider("Chorus mix", percent(eng.chorusMix), eng.chorusMix, 0f..1f) { v ->
-                        updateEngines { it.copy(chorusMix = v) }
-                    }
-                }
-                if (eng.delay) {
-                    EffectSlider("Delay mix", percent(eng.delayMix), eng.delayMix, 0f..1f) { v ->
-                        updateEngines { it.copy(delayMix = v) }
-                    }
-                    EffectSlider(
-                        "Delay time",
-                        "${eng.delayTimeMs.roundToInt()} ms",
-                        eng.delayTimeMs,
-                        20f..1000f,
-                    ) { v -> updateEngines { it.copy(delayTimeMs = v) } }
-                }
-                if (eng.stereo) {
-                    EffectSlider("Stereo width", percent(eng.stereoWidth), eng.stereoWidth, 0f..2f) { v ->
-                        updateEngines { it.copy(stereoWidth = v) }
-                    }
-                }
-            },
-            footer = {
-                RowDivider()
-                ToggleRow(
-                    "Gate", eng.gate,
-                    { v -> updateEngines { it.copy(gate = v) } },
-                    summary = "Silence under the threshold stays silent",
-                    icon = ImageVector.vectorResource(AppIcons.BlurOff),
-                )
-                RowDivider()
-                ToggleRow(
-                    "Compressor", eng.compressor,
-                    { v -> updateEngines { it.copy(compressor = v) } },
-                    summary = "Loud parts held, quiet parts lifted",
-                    icon = ImageVector.vectorResource(AppIcons.GraphicEq),
-                )
-                RowDivider()
-                ToggleRow(
-                    "Transient", eng.transient,
-                    { v -> updateEngines { it.copy(transient = v) } },
-                    summary = "The attack of each note, sharpened or softened",
-                    icon = ImageVector.vectorResource(AppIcons.Flare),
-                )
-                RowDivider()
-                ToggleRow(
-                    "Saturation", eng.saturation,
-                    { v -> updateEngines { it.copy(saturation = v) } },
-                    summary = "Warm drive that thickens as it rises",
-                    icon = ImageVector.vectorResource(AppIcons.Gradient),
-                )
-                RowDivider()
-                ToggleRow(
-                    "Filter", eng.filter,
-                    { v -> updateEngines { it.copy(filter = v) } },
-                    summary = "Everything above the cutoff rolls away",
-                    icon = ImageVector.vectorResource(AppIcons.FilterAlt),
-                )
-                RowDivider()
-                ToggleRow(
-                    "Chorus", eng.chorus,
-                    { v -> updateEngines { it.copy(chorus = v) } },
-                    summary = "A slow-moving copy thickens the sound",
-                    icon = ImageVector.vectorResource(AppIcons.Waves),
-                )
-                RowDivider()
-                ToggleRow(
-                    "Delay", eng.delay,
-                    { v -> updateEngines { it.copy(delay = v) } },
-                    summary = "Echoes that answer each note",
-                    icon = ImageVector.vectorResource(AppIcons.Timer),
-                )
-                RowDivider()
-                ToggleRow(
-                    "Stereo", eng.stereo,
-                    { v -> updateEngines { it.copy(stereo = v) } },
-                    summary = "How wide the two sides stand apart",
-                    icon = ImageVector.vectorResource(AppIcons.SwapHoriz),
-                )
-                RowDivider()
-                ToggleRow(
-                    "Mono", eng.mono,
-                    { v -> updateEngines { it.copy(mono = v) } },
-                    summary = "Both sides folded into one",
-                    icon = ImageVector.vectorResource(AppIcons.Lens),
-                )
-            },
-        )
-
-        // Mixer: the dry sound, the rack and the room as
-        // parallel lanes instead of one chain, each lane's
-        // level its own slider. A send whose effect is off
-        // stays silent, and the footer says so before anyone
-        // wonders where the lane went.
-        var mixerVisible by remember { mutableStateOf(true) }
-        val mixerTime = motion.rememberTime(eng.mixer && mixerVisible && !reduced)
-        EffectCard(
-            title = "Mixer",
-            summary = "Dry sound, studio rack and room as parallel lanes you blend",
-            icon = ImageVector.vectorResource(AppIcons.Equalizer),
-            beta = true,
-            checked = eng.mixer,
-            onChecked = { v -> updateEngines { it.copy(mixer = v) } },
-            onVisible = { mixerVisible = it },
-            preview = {
-                MixerPreview(
-                    dry = eng.mixerDry,
-                    rackSend = eng.mixerRackSend,
-                    roomSend = eng.mixerRoomSend,
-                    midSide = eng.mixerMidSide,
-                    on = eng.mixer,
-                    time = mixerTime,
-                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
-                    reduced = reduced,
-                )
-            },
-            options = {
-                EffectSlider("Dry", percent(eng.mixerDry), eng.mixerDry, 0f..1.5f) { v ->
-                    updateEngines { it.copy(mixerDry = v) }
-                }
-                EffectSlider("Rack send", percent(eng.mixerRackSend), eng.mixerRackSend, 0f..1.5f) { v ->
-                    updateEngines { it.copy(mixerRackSend = v) }
-                }
-                EffectSlider("Room send", percent(eng.mixerRoomSend), eng.mixerRoomSend, 0f..1.5f) { v ->
-                    updateEngines { it.copy(mixerRoomSend = v) }
-                }
-            },
-            footer = {
-                RowDivider()
-                ToggleRow(
-                    "Mid/side lanes", eng.mixerMidSide,
-                    { v -> updateEngines { it.copy(mixerMidSide = v) } },
-                    summary = "Lanes carry the centre and the sides apart",
-                    icon = ImageVector.vectorResource(AppIcons.VerticalSplit),
-                )
-                EffectNote("With the mixer on, the studio rack and the room become parallel sends instead of standing in the chain. A send whose effect is off stays silent.")
-            },
-        )
-
-        // ReplayGain & preamp: songs that carry their own
-        // loudness tag are evened by it, by track or by album,
-        // with a free preamp over everything. No switch — Off
-        // in the segmented choice is off — so the card stands
-        // open, and its footer says plainly what an untagged
-        // song does.
-        var replayVisible by remember { mutableStateOf(true) }
-        val replayTime = motion.rememberTime(
-            eng.replayGain != ReplayGainChoice.OFF && replayVisible && !reduced,
-        )
-        EffectCard(
-            title = "ReplayGain & preamp",
-            summary = "Songs carry their own loudness tag; playback evens them by it",
-            icon = ImageVector.vectorResource(AppIcons.BarChart),
-            beta = true,
-            value = eng.replayGain.label,
-            expanded = true,
-            onVisible = { replayVisible = it },
-            preview = {
-                ReplayGainPreview(
-                    on = eng.replayGain != ReplayGainChoice.OFF,
-                    preampDb = eng.loudnessPreampDb,
-                    time = replayTime,
-                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
-                    reduced = reduced,
-                )
-            },
-            options = {
-                PillSegmented(
-                    ReplayGainChoice.entries, eng.replayGain,
-                    { it.label },
-                    { v -> updateEngines { it.copy(replayGain = v) } },
-                )
-                EffectSlider(
-                    "Preamp",
-                    signedDb(eng.loudnessPreampDb),
-                    eng.loudnessPreampDb,
-                    -15f..15f,
-                ) { v -> updateEngines { it.copy(loudnessPreampDb = v) } }
-            },
-            footer = {
-                RowDivider()
-                ToggleRow(
-                    "Prevent clipping", eng.preventClipping,
-                    { v -> updateEngines { it.copy(preventClipping = v) } },
-                    summary = "Positive gain stops at the song's tagged peak",
-                    icon = ImageVector.vectorResource(AppIcons.VolumeUp),
-                )
-                EffectNote("A song with no loudness tag plays at its own level, with the preamp over it.")
-            },
-        )
-
-        // Effects performance: how much of the phone the
-        // effects may spend. Quality is a choice, not a
-        // switch, so the card stands open; the watchdog in
-        // the footer is the promise behind it — on a weak
-        // phone the quality steps down, the music never
-        // stutters.
-        var performanceVisible by remember { mutableStateOf(true) }
-        val performanceTime = motion.rememberTime(
-            eng.quality == EffectsQuality.AUTO && performanceVisible && !reduced,
-        )
-        EffectCard(
-            title = "Effects performance",
-            summary = "How much of the phone the effects may spend",
-            icon = ImageVector.vectorResource(AppIcons.Memory),
-            beta = true,
-            value = eng.quality.label,
-            expanded = true,
-            onVisible = { performanceVisible = it },
-            preview = {
-                PerformancePreview(
-                    quality = eng.quality,
-                    watchdog = eng.watchdog,
-                    time = performanceTime,
-                    modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
-                    reduced = reduced,
-                )
-            },
-            options = {
-                PillSegmented(
-                    EffectsQuality.entries, eng.quality,
-                    { it.label },
-                    { v -> updateEngines { it.copy(quality = v) } },
-                )
-            },
-            footer = {
-                RowDivider()
-                ToggleRow(
-                    "CPU watchdog", eng.watchdog,
-                    { v -> updateEngines { it.copy(watchdog = v) } },
-                    summary = "If effects overrun the phone, sound goes dry for a moment instead of stuttering",
-                    icon = ImageVector.vectorResource(AppIcons.Watch),
-                )
-                EffectNote("On a weak phone the effects step their quality down to fit. The music itself never stutters for a picture or a room.")
-            },
-        )
-        Spacer(Modifier.height(16.dp))
-    }
+            RowDivider()
+            ToggleRow(
+                "Compressor", eng.compressor,
+                { v -> updateEngines { it.copy(compressor = v) } },
+                summary = "Loud parts held, quiet parts lifted",
+                icon = ImageVector.vectorResource(AppIcons.GraphicEq),
+            )
+            RowDivider()
+            ToggleRow(
+                "Transient", eng.transient,
+                { v -> updateEngines { it.copy(transient = v) } },
+                summary = "The attack of each note, sharpened or softened",
+                icon = ImageVector.vectorResource(AppIcons.Flare),
+            )
+            RowDivider()
+            ToggleRow(
+                "Saturation", eng.saturation,
+                { v -> updateEngines { it.copy(saturation = v) } },
+                summary = "Warm drive that thickens as it rises",
+                icon = ImageVector.vectorResource(AppIcons.Gradient),
+            )
+            RowDivider()
+            ToggleRow(
+                "Filter", eng.filter,
+                { v -> updateEngines { it.copy(filter = v) } },
+                summary = "Everything above the cutoff rolls away",
+                icon = ImageVector.vectorResource(AppIcons.FilterAlt),
+            )
+            RowDivider()
+            ToggleRow(
+                "Chorus", eng.chorus,
+                { v -> updateEngines { it.copy(chorus = v) } },
+                summary = "A slow-moving copy thickens the sound",
+                icon = ImageVector.vectorResource(AppIcons.Waves),
+            )
+            RowDivider()
+            ToggleRow(
+                "Delay", eng.delay,
+                { v -> updateEngines { it.copy(delay = v) } },
+                summary = "Echoes that answer each note",
+                icon = ImageVector.vectorResource(AppIcons.Timer),
+            )
+            RowDivider()
+            ToggleRow(
+                "Stereo", eng.stereo,
+                { v -> updateEngines { it.copy(stereo = v) } },
+                summary = "How wide the two sides stand apart",
+                icon = ImageVector.vectorResource(AppIcons.SwapHoriz),
+            )
+            RowDivider()
+            ToggleRow(
+                "Mono", eng.mono,
+                { v -> updateEngines { it.copy(mono = v) } },
+                summary = "Both sides folded into one",
+                icon = ImageVector.vectorResource(AppIcons.Lens),
+            )
+        },
+    )
 }
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun MixerCard(session: AudioEffectsSession) {
+    val pb by AppSettings.playback.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    val eng = pb.engines
+    fun updateEngines(change: (EngineSettings) -> EngineSettings) {
+        AppSettings.updatePlayback { it.copy(engines = change(it.engines)) }
+    }
+    // Mixer: the dry sound, the rack and the room as
+    // parallel lanes instead of one chain, each lane's
+    // level its own slider. A send whose effect is off
+    // stays silent, and the footer says so before anyone
+    // wonders where the lane went.
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = eng.mixer,
+        still = still,
+        title = "Mixer",
+        summary = "Dry sound, studio rack and room as parallel lanes you blend",
+        icon = ImageVector.vectorResource(AppIcons.Equalizer),
+        beta = true,
+        checked = eng.mixer,
+        onChecked = { v -> updateEngines { it.copy(mixer = v) } },
+        preview = { frame ->
+            MixerPreview(
+                dry = eng.mixerDry,
+                rackSend = eng.mixerRackSend,
+                roomSend = eng.mixerRoomSend,
+                midSide = eng.mixerMidSide,
+                on = eng.mixer,
+                time = frame.time,
+                modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                reduced = frame.still,
+            )
+        },
+        options = {
+            EffectSlider("Dry", percent(eng.mixerDry), eng.mixerDry, 0f..1.5f) { v ->
+                updateEngines { it.copy(mixerDry = v) }
+            }
+            EffectSlider("Rack send", percent(eng.mixerRackSend), eng.mixerRackSend, 0f..1.5f) { v ->
+                updateEngines { it.copy(mixerRackSend = v) }
+            }
+            EffectSlider("Room send", percent(eng.mixerRoomSend), eng.mixerRoomSend, 0f..1.5f) { v ->
+                updateEngines { it.copy(mixerRoomSend = v) }
+            }
+        },
+        footer = {
+            RowDivider()
+            ToggleRow(
+                "Mid/side lanes", eng.mixerMidSide,
+                { v -> updateEngines { it.copy(mixerMidSide = v) } },
+                summary = "Lanes carry the centre and the sides apart",
+                icon = ImageVector.vectorResource(AppIcons.VerticalSplit),
+            )
+            EffectNote("With the mixer on, the studio rack and the room become parallel sends instead of standing in the chain. A send whose effect is off stays silent.")
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ReplayGainCard(session: AudioEffectsSession) {
+    val pb by AppSettings.playback.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    val eng = pb.engines
+    fun updateEngines(change: (EngineSettings) -> EngineSettings) {
+        AppSettings.updatePlayback { it.copy(engines = change(it.engines)) }
+    }
+    // ReplayGain & preamp: songs that carry their own
+    // loudness tag are evened by it, by track or by album,
+    // with a free preamp over everything. No switch — Off
+    // in the segmented choice is off — so the card stands
+    // open, and its footer says plainly what an untagged
+    // song does.
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = eng.replayGain != ReplayGainChoice.OFF,
+        still = still,
+        title = "ReplayGain & preamp",
+        summary = "Songs carry their own loudness tag; playback evens them by it",
+        icon = ImageVector.vectorResource(AppIcons.BarChart),
+        beta = true,
+        value = eng.replayGain.label,
+        expanded = true,
+        preview = { frame ->
+            ReplayGainPreview(
+                on = eng.replayGain != ReplayGainChoice.OFF,
+                preampDb = eng.loudnessPreampDb,
+                time = frame.time,
+                modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                reduced = frame.still,
+            )
+        },
+        options = {
+            PillSegmented(
+                ReplayGainChoice.entries, eng.replayGain,
+                { it.label },
+                { v -> updateEngines { it.copy(replayGain = v) } },
+            )
+            EffectSlider(
+                "Preamp",
+                signedDb(eng.loudnessPreampDb),
+                eng.loudnessPreampDb,
+                -15f..15f,
+            ) { v -> updateEngines { it.copy(loudnessPreampDb = v) } }
+        },
+        footer = {
+            RowDivider()
+            ToggleRow(
+                "Prevent clipping", eng.preventClipping,
+                { v -> updateEngines { it.copy(preventClipping = v) } },
+                summary = "Positive gain stops at the song's tagged peak",
+                icon = ImageVector.vectorResource(AppIcons.VolumeUp),
+            )
+            EffectNote("A song with no loudness tag plays at its own level, with the preamp over it.")
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun PerformanceCard(session: AudioEffectsSession) {
+    val pb by AppSettings.playback.collectAsState()
+    val ui by AppSettings.ui.collectAsState()
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
+    val eng = pb.engines
+    fun updateEngines(change: (EngineSettings) -> EngineSettings) {
+        AppSettings.updatePlayback { it.copy(engines = change(it.engines)) }
+    }
+    // Effects performance: how much of the phone the
+    // effects may spend. Quality is a choice, not a
+    // switch, so the card stands open; the watchdog in
+    // the footer is the promise behind it — on a weak
+    // phone the quality steps down, the music never
+    // stutters.
+    EffectCard(
+        motion = session.motion,
+        activeWhenVisible = eng.quality == EffectsQuality.AUTO,
+        still = still,
+        title = "Effects performance",
+        summary = "How much of the phone the effects may spend",
+        icon = ImageVector.vectorResource(AppIcons.Memory),
+        beta = true,
+        value = eng.quality.label,
+        expanded = true,
+        preview = { frame ->
+            PerformancePreview(
+                quality = eng.quality,
+                watchdog = eng.watchdog,
+                time = frame.time,
+                modifier = Modifier.fillMaxWidth().height(EffectStageHeight),
+                reduced = frame.still,
+            )
+        },
+        options = {
+            PillSegmented(
+                EffectsQuality.entries, eng.quality,
+                { it.label },
+                { v -> updateEngines { it.copy(quality = v) } },
+            )
+        },
+        footer = {
+            RowDivider()
+            ToggleRow(
+                "CPU watchdog", eng.watchdog,
+                { v -> updateEngines { it.copy(watchdog = v) } },
+                summary = "If effects overrun the phone, sound goes dry for a moment instead of stuttering",
+                icon = ImageVector.vectorResource(AppIcons.Watch),
+            )
+            EffectNote("On a weak phone the effects step their quality down to fit. The music itself never stutters for a picture or a room.")
+        },
+    )
+    Spacer(Modifier.height(16.dp))
+}
+
 
 /**
  * The engine cards' pictures, in the one picture system every
@@ -1751,22 +1905,17 @@ private fun hzLabel(v: Float): String =
     if (v >= 1000f) "%.1f kHz".format(v / 1000f) else "${v.roundToInt()} Hz"
 
 /**
- * One effect card in the app's own dress, the one template every
- * effect stands in: its moving picture on a stage, then its name,
- * what it does, and its switch — or its value, for an effect
- * chosen or always open rather than switched. Its controls live
- * inside the card and fold away while it is off; a footer, when
- * the effect has one, stands under them either way.
- *
- * The card brings the options inset itself, so options hold bare
- * controls only — sliders, segmented choices, chips. A general
- * row (ToggleRow, SettingRow, EffectNote) brings its own inset
- * and stands in the footer, full width, never inside options:
- * nested, the two insets stack and the row sits twice as deep
- * as every other row in the app.
+ * One effect card: its picture on the stage, its name and switch
+ * under it, its options folded away while it is off, and its
+ * footer standing full width at its foot. The stage owns the
+ * card's visibility, so a card scrolling into view recomposes
+ * its picture alone — never the page, never its neighbours.
  */
 @Composable
 private fun EffectCard(
+    motion: PreviewMotion,
+    activeWhenVisible: Boolean,
+    still: Boolean,
     title: String,
     summary: String,
     icon: ImageVector,
@@ -1776,28 +1925,12 @@ private fun EffectCard(
     value: String? = null,
     onOpen: (() -> Unit)? = null,
     expanded: Boolean = checked == true,
-    onVisible: (Boolean) -> Unit,
-    preview: @Composable () -> Unit,
+    preview: @Composable (PreviewFrame) -> Unit,
     options: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
 ) {
-    val reduced = AppSettings.ui.collectAsState().value.reduceAnimation
-    GroupCard(Modifier.trackEffectVisible(onVisible).padding(top = 12.dp)) {
-        // The stage sits inside the card's own padding on every
-        // side, like every other row the card holds — GroupCard
-        // brings no vertical padding of its own, so the stage
-        // must bring its top inset itself or it sticks to the
-        // card's top edge.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(EffectStageInset)
-                .clip(AppShapes.large)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier),
-        ) {
-            preview()
-        }
+    GroupCard(Modifier.padding(top = 12.dp)) {
+        EffectStage(motion, activeWhenVisible, still, onOpen, preview)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -1852,8 +1985,8 @@ private fun EffectCard(
         if (options != null) {
             AnimatedVisibility(
                 visible = expanded,
-                enter = if (reduced) fadeIn(tween(0)) else expandVertically(tween(220)) + fadeIn(tween(220)),
-                exit = if (reduced) fadeOut(tween(0)) else shrinkVertically(tween(180)) + fadeOut(tween(180)),
+                enter = if (still) fadeIn(tween(0)) else expandVertically(tween(220)) + fadeIn(tween(220)),
+                exit = if (still) fadeOut(tween(0)) else shrinkVertically(tween(180)) + fadeOut(tween(180)),
             ) {
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
                     options()
@@ -1861,6 +1994,45 @@ private fun EffectCard(
             }
         }
         footer?.invoke()
+    }
+}
+
+/** What a picture is handed: its place in the shared time, whether its stage is seen, and whether it stands still. */
+private class PreviewFrame(
+    val time: State<Float>,
+    val visible: Boolean,
+    val still: Boolean,
+)
+
+/**
+ * The stage a picture stands on, inside the card's own padding
+ * on every side, like every other row the card holds — GroupCard
+ * brings no vertical padding of its own, so the stage must bring
+ * its top inset itself or it sticks to the card's top edge. It
+ * starts unseen: the picture subscribes to the clock only once
+ * the stage is truly in the window, and stands as a still first
+ * frame until the page has landed.
+ */
+@Composable
+private fun EffectStage(
+    motion: PreviewMotion,
+    activeWhenVisible: Boolean,
+    still: Boolean,
+    onOpen: (() -> Unit)?,
+    preview: @Composable (PreviewFrame) -> Unit,
+) {
+    var visible by remember { mutableStateOf(false) }
+    val time = motion.rememberTime(activeWhenVisible && visible)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(EffectStageInset)
+            .clip(AppShapes.large)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)
+            .trackEffectVisible { visible = it },
+    ) {
+        preview(PreviewFrame(time, visible, still))
     }
 }
 
@@ -1904,7 +2076,7 @@ private fun semitones(pitch: Float): String {
  */
 internal class RoomPageSession {
     var placingMusic by mutableStateOf(true)
-    var stageVisible by mutableStateOf(true)
+    var stageVisible by mutableStateOf(false)
 }
 
 /**
@@ -1941,9 +2113,9 @@ private fun Shape.topCornerDp(density: Density): Dp =
 internal fun RoomStage(session: RoomPageSession, collapse: Float) {
     val pb by AppSettings.playback.collectAsState()
     val ui by AppSettings.ui.collectAsState()
-    val reduced = ui.reduceAnimation
+    val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
     val room = pb.room
-    val motion = rememberPreviewMotion(reduced)
+    val motion = rememberPreviewMotion(still)
     val roomTime = motion.rememberTime(room.enabled && session.stageVisible)
     fun move(source: Boolean, x: Float, y: Float) =
         AppSettings.updatePlayback {
@@ -2019,7 +2191,7 @@ internal fun RoomStage(session: RoomPageSession, collapse: Float) {
                 onMove = { source, x, y -> move(source, x, y) },
                 onHeight = { source, height -> lift(source, height) },
                 modifier = Modifier.fillMaxWidth().height(stageHeight),
-                reducedMotion = reduced,
+                reducedMotion = still,
                 // One selection, shared both ways: tapping a
                 // point on the stage chooses it here, and the
                 // Music/You segmented below chooses it there.

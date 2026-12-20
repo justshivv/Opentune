@@ -161,7 +161,9 @@ private class Placed(val entry: Entry, val category: SettingsCategory, val group
  */
 private val PAGE_CONTENT: Map<String, @Composable (openPage: (String) -> Unit) -> Unit> = mapOf(
     "audio-equalizer" to { EqualizerContent() },
-    "audio-effects" to { openPage -> AudioEffectsContent(onOpenRoom = { openPage("audio-room") }) },
+    // Audio effects is not here: its cards are items of the page's
+    // own list, wired where the list is built, so opening it
+    // composes only the cards the screen can show.
     "audio-transition" to { TransitionContent() },
 )
 
@@ -256,6 +258,10 @@ fun SettingsScreen(
     // left, the main list included. Bounded by construction: the only keys
     // are the main list and the category keys in SETTINGS_CATEGORIES.
     val pageLists = remember { mutableMapOf<String, LazyListState>() }
+    // The gallery's session — its picture clock, turntable link and
+    // measured decays — held above the page switch, so leaving and
+    // returning finds the pictures where they stood.
+    val audioEffectsSession = remember { AudioEffectsSession() }
     // Which folded subsections have been opened with "See more".
     var unfolded by rememberSaveable { mutableStateOf(emptySet<String>()) }
     // Every internal page — categories, nested pages, and the Amazon screens
@@ -363,6 +369,14 @@ fun SettingsScreen(
                             }
                         }
                         val roomSession = remember { RoomPageSession() }
+                        // The gallery's clock is hosted above its list: cards
+                        // come and go as they scroll, the loop stands.
+                        if (page?.key == "audio-effects") {
+                            PreviewClockHost(
+                                audioEffectsSession.motion,
+                                motion.reduceAnimation || motion.liteMode,
+                            )
+                        }
                         LazyColumn(
                             state = listState,
                             contentPadding = contentPadding,
@@ -383,6 +397,8 @@ fun SettingsScreen(
                                     // scrolls away under it.
                                     item(key = "hint:audio-room") { RoomHint() }
                                     item(key = "content:audio-room") { RoomControls(roomSession) }
+                                } else if (page.key == "audio-effects") {
+                                    audioEffectsItems(audioEffectsSession) { openKey = "audio-room" }
                                 } else {
                                     PAGE_CONTENT[page.key]?.let { content ->
                                         item(key = "content:${page.key}") { content { openKey = it } }
