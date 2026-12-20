@@ -251,14 +251,14 @@ fun HomeScreen(
     }
     // One mix for each genre played most, from the artists' genres as they're learnt; the most
     // played artists are looked up first, a few at a time, and kept.
-    val artistGenres by com.opentune.data.metadata.ArtistGenres.genres.collectAsState()
+    val genreVersion by com.opentune.data.metadata.ArtistGenres.version.collectAsState()
     // Kept as made for twelve hours (see MixSnapshots): playing a song or coming back to Home
     // shows the same mixes in the same order. Made again once they're older, or when a genre
     // turns up that has no mix yet.
     val savedGenreMixes by com.opentune.data.history.MixSnapshots.mixes(com.opentune.data.history.MixSnapshots.GENRES).collectAsState()
-    LaunchedEffect(records.size / 10, artistGenres.size) {
+    LaunchedEffect(records.size / 10, genreVersion) {
         val built = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            com.opentune.data.history.GenreMixes.build(records, { artistGenres[com.opentune.data.metadata.ArtistGenres.key(it)] }, hidden = hidden)
+            com.opentune.data.history.GenreMixes.build(records, { com.opentune.data.metadata.ArtistGenres.genreOf(it) }, hidden = hidden)
         }
         val key = com.opentune.data.history.MixSnapshots.GENRES
         if (built.isNotEmpty() && com.opentune.data.history.MixSnapshots.due(key, built.map { it.id })) {
@@ -290,14 +290,14 @@ fun HomeScreen(
             daylistPart = com.opentune.data.history.Daylist.partAt(System.currentTimeMillis())
         }
     }
-    val daylist = rememberHomeDerived("daylist", records, artistGenres, hidden, daylistPart, initial = null) {
-        com.opentune.data.history.Daylist.build(records, { artistGenres[com.opentune.data.metadata.ArtistGenres.key(it)] }, hidden = hidden)
+    val daylist = rememberHomeDerived("daylist", records, genreVersion, hidden, daylistPart, initial = null) {
+        com.opentune.data.history.Daylist.build(records, { com.opentune.data.metadata.ArtistGenres.genreOf(it) }, hidden = hidden)
     }
     // Discover: songs not played yet from the radios of each genre's favourites, made once a day.
     // While history is short, the welcome's artists' top songs stand in as each genre's favourites.
     val discoverMixes by com.opentune.data.reco.GenreDiscover.mixes.collectAsState()
-    val discoverSeeds = rememberHomeDerived("discoverSeeds", records, artistGenres, hidden, seeds, initial = LinkedHashMap()) {
-        val genreOf = { a: String -> artistGenres[com.opentune.data.metadata.ArtistGenres.key(a)] }
+    val discoverSeeds = rememberHomeDerived("discoverSeeds", records, genreVersion, hidden, seeds, initial = LinkedHashMap()) {
+        val genreOf = { a: String -> com.opentune.data.metadata.ArtistGenres.genreOf(a) }
         val fromHistory = com.opentune.data.history.GenreMixes.favourites(records, genreOf, hidden)
         if (com.opentune.data.reco.HomeSeed.isShort(records.size)) {
             seeds.forEach { a ->
