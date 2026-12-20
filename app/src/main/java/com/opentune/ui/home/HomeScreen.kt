@@ -48,7 +48,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import com.opentune.data.account.AccountStore
@@ -87,7 +86,10 @@ import com.opentune.ui.components.Artwork
 import com.opentune.ui.components.ErrorState
 import com.opentune.ui.components.GlassIconButton
 import com.opentune.ui.components.ItemCard
+import com.opentune.ui.components.HomeShellConfig
+import com.opentune.ui.components.HomeShellSections
 import com.opentune.ui.components.SectionHeader
+import com.opentune.ui.components.homeShellSections
 import com.opentune.ui.components.Shelf
 import com.opentune.ui.components.ShelfPlaceholder
 import com.opentune.ui.components.SongListItem
@@ -398,7 +400,27 @@ fun HomeScreen(
                     }
                 }
             }
-            if (sectionStage == 0) item(key = "opening-bones", contentType = "opening-bones") { OpeningBones() }
+            if (sectionStage == 0) item(key = "opening-bones", contentType = "opening-bones") {
+                OpeningBones(
+                    HomeShellConfig(
+                        poster = ui.pageLayout == com.opentune.data.settings.PageLayout.POSTER,
+                        materialLook = ui.materialLook,
+                        streaks = ui.homeStreaks,
+                        speedDial = ui.speedDial && "speed-dial" in on,
+                        daylist = ui.homeDaylist,
+                        quickPicks = "quick-picks" in on,
+                        mixes = "mixes" in on,
+                        recommendations = "recommendations" in on,
+                        liteMode = ui.liteMode,
+                        podcasts = ui.podcasts,
+                        speedDialTitle = runtime.title("speed-dial", "Speed dial"),
+                        quickPicksTitle = runtime.title("quick-picks", "Quick picks"),
+                        mixesTitle = runtime.title("mixes", "Made for you today"),
+                    ),
+                    firstName = account?.name?.substringBefore(' ')?.trim()
+                        ?.takeIf { it.isNotBlank() },
+                )
+            }
             if (sectionStage >= 1 && ui.homeStreaks) item(key = "streaks", contentType = "streaks") { val badges = badgesHolder.value; if (badges.isNotEmpty()) StreakPills(badges) }
             // One card at a time above the music, so it starts on the first screen: the festival
             // corner first, then the dashboard's banners (Discord's last), once the corner is known empty.
@@ -493,49 +515,16 @@ fun HomeScreen(
 }
 
 /**
- * Home's shape while the opening holds: a quick-picks block and one shelf
- * block in the geometry the real sections land in. Deliberately inert, like
- * the shell before Home: it reads no state, collects nothing and animates
+ * Home's shape while the opening holds: the same sections, in the same
+ * geometry, as the shell over it and the page under it — the switched-on
+ * sections in Home's order at their real sizes. Deliberately inert, like
+ * the shell: it reads no state of its own, collects nothing and animates
  * nothing, so holding it costs the opening no frames. The shimmering
  * placeholders are not used here; they collect settings and redraw.
  */
 @Composable
-private fun OpeningBones() {
-    val block = MaterialTheme.colorScheme.surfaceContainerHighest
-    Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
-        // A section title over three song rows, at the rows' own height.
-        Column(Modifier.padding(top = 12.dp)) {
-            Box(Modifier.padding(start = 20.dp).width(150.dp).height(22.dp).clip(MaterialTheme.shapes.small).background(block))
-            Spacer(Modifier.height(8.dp))
-            repeat(3) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(48.dp).clip(MaterialTheme.shapes.small).background(block))
-                    Column(Modifier.padding(start = 14.dp)) {
-                        Box(Modifier.width(180.dp).height(14.dp).clip(MaterialTheme.shapes.small).background(block))
-                        Box(Modifier.padding(top = 6.dp).width(110.dp).height(12.dp).clip(MaterialTheme.shapes.small).background(block))
-                    }
-                }
-            }
-        }
-        // A shelf title over its cards, at the shelf placeholder's own sizes.
-        Column(Modifier.padding(vertical = 12.dp)) {
-            Box(Modifier.padding(start = 16.dp).width(160.dp).height(22.dp).clip(MaterialTheme.shapes.small).background(block))
-            Row(
-                Modifier.padding(start = 16.dp, top = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                repeat(3) {
-                    Column {
-                        Box(Modifier.size(144.dp).clip(MaterialTheme.shapes.medium).background(block))
-                        Box(Modifier.padding(top = 8.dp).width(110.dp).height(14.dp).clip(MaterialTheme.shapes.small).background(block))
-                    }
-                }
-            }
-        }
-    }
+private fun OpeningBones(config: HomeShellConfig, firstName: String?) {
+    HomeShellSections(homeShellSections(config, firstName), config)
 }
 
 /**

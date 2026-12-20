@@ -33,7 +33,9 @@ import com.opentune.ui.welcome.WelcomeScreen
 import com.opentune.ui.Links
 import com.opentune.ui.PlayerViewModel
 import com.opentune.ui.components.Opening
+import com.opentune.ui.components.HomeShellConfig
 import com.opentune.ui.components.OpeningHomeShell
+import com.opentune.ui.components.homeShellSections
 import com.opentune.ui.components.OpeningReveal
 import com.opentune.ui.theme.OpenTuneTheme
 import com.opentune.ui.theme.rememberArtworkSeed
@@ -280,6 +282,51 @@ class MainActivity : ComponentActivity(), PipHost {
                 // bars follow the field actually on screen: white
                 // icons on the black opening, then the theme
                 // background's own contrast once the shell is there.
+                // The shell's shape, read once from what is already known
+                // before the first frame: the settings and the
+                // configuration as they stand, the hour, and the
+                // account's first name where it is already on the phone.
+                // Nothing here collects or waits; a configuration that
+                // lands during the dive changes the real page, and the
+                // shell is replaced by it whole at the lift.
+                val shell = remember {
+                    val ui = AppSettings.ui.value
+                    val runtime = com.opentune.data.config.RemoteConfig.state.value
+                    val on = runtime.sections.filter { it.enabled }.map { it.id }.toSet()
+                    val hour = java.util.Calendar.getInstance()
+                        .get(java.util.Calendar.HOUR_OF_DAY)
+                    val greeting = when (hour) {
+                        in 5..11 -> "Good morning"
+                        in 12..16 -> "Good afternoon"
+                        in 17..21 -> "Good evening"
+                        else -> "Late night"
+                    }
+                    val firstName = AccountStore.account.value?.name
+                        ?.substringBefore(' ')?.trim()?.takeIf { it.isNotBlank() }
+                    val config = HomeShellConfig(
+                        poster = ui.pageLayout ==
+                                com.opentune.data.settings.PageLayout.POSTER,
+                        materialLook = ui.materialLook,
+                        streaks = ui.homeStreaks,
+                        speedDial = ui.speedDial && "speed-dial" in on,
+                        daylist = ui.homeDaylist,
+                        quickPicks = "quick-picks" in on,
+                        mixes = "mixes" in on,
+                        recommendations = "recommendations" in on,
+                        liteMode = ui.liteMode,
+                        podcasts = ui.podcasts,
+                        speedDialTitle = runtime.title("speed-dial", "Speed dial"),
+                        quickPicksTitle = runtime.title("quick-picks", "Quick picks"),
+                        mixesTitle = runtime.title("mixes", "Made for you today"),
+                    )
+                    val dockTabs = buildList {
+                        add("Home")
+                        if (ui.radioTab) add("Radio")
+                        if (ui.podcasts) add("Podcasts")
+                        add("Library")
+                    }
+                    ShellShape(greeting, firstName, config, dockTabs)
+                }
                 var mountStage by remember { mutableStateOf(0) }
                 var mountComplete by remember { mutableStateOf(false) }
                 var overlayDone by remember { mutableStateOf(false) }
@@ -331,7 +378,17 @@ class MainActivity : ComponentActivity(), PipHost {
                                         while (true) awaitPointerEvent().changes.forEach { it.consume() }
                                     }
                                 },
-                            ) { OpeningHomeShell() }
+                            ) {
+                                OpeningHomeShell(
+                                    greeting = shell.greeting,
+                                    firstName = shell.firstName,
+                                    config = shell.config,
+                                    sections = remember(shell) {
+                                        homeShellSections(shell.config, shell.firstName)
+                                    },
+                                    dockTabs = shell.dockTabs,
+                                )
+                            }
                         }
                         if (!overlayDone) {
                             OpeningReveal(
@@ -439,6 +496,14 @@ class MainActivity : ComponentActivity(), PipHost {
         }
     }
 }
+
+/** What the opening shell is made of, read once before its first frame. */
+private class ShellShape(
+    val greeting: String,
+    val firstName: String?,
+    val config: HomeShellConfig,
+    val dockTabs: List<String>,
+)
 
 /** Longest the mark stands motionless before the settle: a wall-clock hold from process start, so a slow first frame settles at once instead of adding to it. */
 private const val SETTLE_HOLD_MS = 400L

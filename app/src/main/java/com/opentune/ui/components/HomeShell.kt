@@ -1,12 +1,17 @@
 package com.opentune.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,48 +21,211 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
+import androidx.compose.ui.unit.sp
+import com.opentune.ui.theme.AppShapes
+import com.opentune.ui.theme.Text
+import com.opentune.ui.theme.tr
+
+/*
+ * Home's shape before Home exists, in the geometry the real screen lands
+ * in: every padding, size, spacing and text style below is the real
+ * section's own, so the opening's dive reveals a composed page and the
+ * lift to the real page moves nothing that was already known.
+ *
+ * What is known before the first frame is drawn as itself: the greeting
+ * and the account's first name in their real styles, the section titles
+ * the configuration names, the dock's labels. What is not known yet — a
+ * song's title, a card's name — is a block in the theme's own colours,
+ * sized by the words themselves when the saved Home has them (the text
+ * is measured, never shown) and by a plain fraction of the line when it
+ * does not. The sections and their order come from the settings and the
+ * configuration as they stand when the opening starts, passed in by the
+ * caller: this file reads no state, collects no flow and animates
+ * nothing, so holding it costs the opening no frames. The shimmering
+ * placeholder used inside Home is not used here; it collects settings
+ * and redraws every frame, which is exactly the competition the
+ * opening's first frames cannot afford.
+ */
+
+/** The switches and titles Home's top is made of, as they stand at the opening. */
+internal data class HomeShellConfig(
+    val poster: Boolean,
+    val materialLook: Boolean,
+    val streaks: Boolean,
+    val speedDial: Boolean,
+    val daylist: Boolean,
+    val quickPicks: Boolean,
+    val mixes: Boolean,
+    val recommendations: Boolean,
+    val liteMode: Boolean,
+    val podcasts: Boolean,
+    val speedDialTitle: String,
+    val quickPicksTitle: String,
+    val mixesTitle: String,
+)
+
+/** One section of the shell, in the order Home shows it. Null words are words not known yet. */
+internal sealed interface HomeShellSection
+
+/** The streak pills under the greeting; only how many there are is kept. */
+internal data class ShellStreaks(val pills: Int) : HomeShellSection
+
+/** Speed dial: [tiles] picks on the first page, [pages] pages of dots under them. */
+internal data class ShellSpeedDial(
+    val title: String,
+    val strapline: String?,
+    val tiles: Int,
+    val pages: Int,
+    /** Which of the first page's tiles are artists, drawn round inside their square. */
+    val artistTiles: Set<Int> = emptySet(),
+) : HomeShellSection
+
+/** The daylist card; its title and song count when they are known. */
+internal data class ShellDaylist(val title: String?, val songs: Int?) : HomeShellSection
+
+/** Quick picks: the rows of the first page, each row's title and subtitle when known. */
+internal data class ShellQuickPicks(
+    val title: String,
+    val rows: List<Pair<String?, String?>>,
+) : HomeShellSection
+
+/** One card of a shelf; an artist's cover and words are round and centred. */
+internal data class ShellCard(val title: String?, val subtitle: String?, val artist: Boolean = false)
+
+/** A shelf of cards under its header. */
+internal data class ShellCards(
+    val title: String?,
+    val subtitle: String?,
+    val cards: List<ShellCard>,
+    /** The header carries a round button at its end (the community shelf's dismiss). */
+    val action: Boolean = false,
+) : HomeShellSection
+
+/** A shelf of wide video cards under its header. */
+internal data class ShellVideos(
+    val title: String?,
+    val subtitle: String?,
+    val cards: List<Pair<String?, String?>>,
+) : HomeShellSection
+
+/** Today's mixes under their own header; only how many cards show is kept. */
+internal data class ShellMixes(val title: String, val line: String, val cards: Int) : HomeShellSection
 
 /**
- * Home's shape before Home exists: the greeting row, a quick-picks block,
- * two shelves and the dock, in the geometry the real screen lands in, so
- * the opening's dive reveals a composed page and never a blank field.
- *
- * Deliberately inert. It reads no state, collects no flow, starts no
- * effect and animates nothing — the shimmering placeholder used inside
- * Home collects settings and redraws every frame, which is exactly the
- * competition the opening's first frames cannot afford. These are static
- * boxes in the theme's own colours; they are drawn once under the opaque
- * opening field and replaced, still under it, by the real app.
+ * The sections the configuration alone can name, before any saved Home is
+ * read: the switched-on sections in Home's order, at their usual sizes.
+ * Speed dial is taken as full (three pages of nine, the first page
+ * shown), the streaks as two pills and the daylist as present — each is
+ * a guess about the account's own rows, which nothing before the first
+ * frame can know; the saved Home replaces the shelves it does know.
+ */
+internal fun homeShellSections(config: HomeShellConfig, firstName: String?): List<HomeShellSection> = buildList {
+    if (config.streaks) add(ShellStreaks(pills = 2))
+    if (config.speedDial) add(
+        ShellSpeedDial(
+            title = config.speedDialTitle,
+            strapline = firstName,
+            tiles = 9,
+            pages = 3,
+        ),
+    )
+    if (config.mixes && config.daylist) add(ShellDaylist(title = null, songs = null))
+    if (config.quickPicks) add(
+        ShellQuickPicks(config.quickPicksTitle, List(4) { null to null }),
+    )
+    if (config.recommendations) repeat(2) {
+        add(
+            ShellCards(
+                title = null,
+                subtitle = null,
+                cards = List(4) { ShellCard(title = null, subtitle = null) },
+            ),
+        )
+    }
+}
+
+/**
+ * The whole shell: the greeting header, the sections, the tab pill and
+ * the dock, each where the real one stands. [dockTabs] are the dock's
+ * labels in order, [selectedTab] the open one (Home, at the opening);
+ * Search stands beside the dock as its own circle, as it does in the app.
  */
 @Composable
-internal fun OpeningHomeShell(modifier: Modifier = Modifier) {
+internal fun OpeningHomeShell(
+    greeting: String,
+    firstName: String?,
+    config: HomeShellConfig,
+    sections: List<HomeShellSection>,
+    dockTabs: List<String>,
+    selectedTab: Int = 0,
+    modifier: Modifier = Modifier,
+) {
     val block = MaterialTheme.colorScheme.surfaceContainerHighest
     Box(
         modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .clipToBounds()
             // Nothing here is content: keep it out of accessibility.
             .clearAndSetSemantics {},
     ) {
-        Column(Modifier.fillMaxSize()) {
-            GreetingRow(block)
-            QuickPicksBlock(block)
-            ShelfBlock(block)
-            ShelfBlock(block)
+        // Home's list, measured at its full height and clipped to the
+        // screen: a column squeezed into the window would shrink the
+        // last sections instead of letting them run under the dock.
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(
+                        constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
+                    )
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeable.place(0, 0)
+                    }
+                },
+        ) {
+            ShellHeader(greeting, firstName, config.poster)
+            HomeShellSections(sections, config)
         }
-        DockBlock(
+        ShellTabPill(
             block,
+            Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(top = 8.dp, end = 16.dp),
+        )
+        ShellDock(
+            block,
+            dockTabs,
+            selectedTab,
             Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.navigationBars)
@@ -66,80 +234,424 @@ internal fun OpeningHomeShell(modifier: Modifier = Modifier) {
     }
 }
 
-/** Home's header: greeting over name, the round buttons beside the pair. */
+/** The sections alone, for the bones Home itself holds while the opening does. */
 @Composable
-private fun GreetingRow(block: Color) {
+internal fun HomeShellSections(sections: List<HomeShellSection>, config: HomeShellConfig) {
+    val block = MaterialTheme.colorScheme.surfaceContainerHighest
+    Column(Modifier.fillMaxWidth().clearAndSetSemantics {}) {
+        sections.forEach { section ->
+            when (section) {
+                is ShellStreaks -> StreaksBlock(block, section)
+                is ShellSpeedDial -> SpeedDialBlock(block, section)
+                is ShellDaylist -> DaylistBlock(block, section)
+                is ShellQuickPicks -> QuickPicksBlock(block, section, config.poster)
+                is ShellCards -> CardsBlock(block, section, config.poster)
+                is ShellVideos -> VideosBlock(block, section, config.poster)
+                is ShellMixes -> MixesBlock(block, section, config.materialLook)
+            }
+        }
+    }
+}
+
+/**
+ * Home's header: the greeting over the name, the tab pill's room kept
+ * beside the pair. The words are the real words in the real styles, so
+ * this row is not an approximation of the header; it is the header.
+ */
+@Composable
+private fun ShellHeader(greeting: String, firstName: String?, poster: Boolean) {
+    Column(
+        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars)
+            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                if (poster) {
+                    if (firstName != null) PosterCaps(
+                        tr(greeting),
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Start,
+                    )
+                    Text(
+                        firstName ?: tr(greeting),
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-0.5).sp,
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = if (firstName != null) 6.dp else 0.dp),
+                    )
+                } else if (firstName != null) {
+                    Text(
+                        tr(greeting),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        firstName,
+                        style = MaterialTheme.typography.displaySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                } else {
+                    Text(tr(greeting), style = MaterialTheme.typography.displaySmall, maxLines = 2)
+                }
+            }
+            // The pill's room in the header, as the real header keeps it:
+            // the recogniser's 48 and the account's 44, 2 of inset a side.
+            Spacer(Modifier.size(tabPillWidth(buttons = 1), 48.dp))
+        }
+    }
+}
+
+/**
+ * The glass pill at the top right, where the shell draws it over the
+ * pages: the recogniser's button and the account, in a 48-tall pill.
+ * The glass itself is not sampled here; the pill stands in the theme's
+ * container colour, as every block does.
+ */
+@Composable
+private fun ShellTabPill(block: Color, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .height(48.dp)
+            .clip(CircleShape)
+            .background(block)
+            .padding(horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            ShellBlock(
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                Modifier.size(24.dp),
+                CircleShape,
+            )
+        }
+        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            // The account's photo, or the cog where there is none: either
+            // way the mark the button carries is 36 round, or a 24 glyph.
+            ShellBlock(
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                Modifier.size(36.dp),
+                CircleShape,
+            )
+        }
+    }
+}
+
+/** The streak pills: a row of small capsules under the greeting. */
+@Composable
+private fun StreaksBlock(block: Color, section: ShellStreaks) {
+    // The widths the two usual pills take; a third runs off the edge,
+    // as the real row scrolls.
+    val widths = listOf(86.dp, 118.dp, 132.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        repeat(section.pills.coerceIn(1, 3)) { i ->
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ShellBlock(
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                    Modifier.size(18.dp),
+                    CircleShape,
+                )
+                Spacer(Modifier.width(6.dp))
+                LineBlock(
+                    block,
+                    text = null,
+                    style = MaterialTheme.typography.labelLarge,
+                    width = widths[i],
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Speed dial: the account's photo and name over the title, three tiles
+ * to a row, the pages' dots under them. The tiles are the page's width
+ * less the sides and gaps, divided by three, exactly as the real grid
+ * divides it.
+ */
+@Composable
+private fun SpeedDialBlock(block: Color, section: ShellSpeedDial) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ShellBlock(block, Modifier.size(48.dp), CircleShape)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                if (!section.strapline.isNullOrBlank()) {
+                    Text(
+                        tr(section.strapline).uppercase(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    tr(section.title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            ShellBlock(
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                Modifier.size(28.dp),
+                CircleShape,
+            )
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            val tile = (maxWidth - 16.dp * 2 - 8.dp * 2) / 3
+            val shown = section.tiles.coerceIn(1, 9)
+            Column(
+                Modifier.padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (row in 0 until (shown + 2) / 3) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (column in 0 until 3) {
+                            val index = row * 3 + column
+                            if (index < shown) {
+                                SpeedDialTileBlock(block, tile, index in section.artistTiles)
+                            } else {
+                                Spacer(Modifier.size(tile))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (section.pages > 1) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                repeat(section.pages) { i ->
+                    Box(
+                        Modifier.padding(horizontal = 3.dp).size(8.dp).clip(CircleShape)
+                            .background(
+                                MaterialTheme.colorScheme.onSurface.copy(
+                                    alpha = if (i == 0) 0.9f else 0.3f,
+                                ),
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** One speed-dial tile: the cover edge to edge, its name over the foot. */
+@Composable
+private fun SpeedDialTileBlock(block: Color, tile: Dp, artist: Boolean) {
+    Box(
+        Modifier.size(tile).clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        if (artist) {
+            // An artist's photo stands round inside the square, most of
+            // its width, a little down from the top.
+            ShellBlock(
+                block,
+                Modifier
+                    .fillMaxSize(0.86f)
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp)
+                    .aspectRatio(1f),
+                CircleShape,
+            )
+        } else {
+            Box(Modifier.fillMaxSize().background(block))
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.45f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.8f),
+                ),
+            ),
+        )
+        LineBlock(
+            Color.White.copy(alpha = 0.35f),
+            text = null,
+            style = MaterialTheme.typography.labelLarge,
+            fraction = 0.72f,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 10.dp, end = 6.dp, bottom = 8.dp),
+        )
+    }
+}
+
+/** The daylist card: its name and Play beside its covers, in one wide card. */
+@Composable
+private fun DaylistBlock(block: Color, section: ShellDaylist) {
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+            .clip(AppShapes.extraLarge)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "YOUR DAYLIST",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    letterSpacing = 1.sp,
+                )
+                if (section.title != null) {
+                    Text(
+                        section.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                } else {
+                    // The name is two lines of titleLarge more often than
+                    // one; the card's height follows the words either way.
+                    Column(Modifier.padding(top = 4.dp)) {
+                        LineBlock(block, null, MaterialTheme.typography.titleLarge, fraction = 0.92f)
+                        LineBlock(block, null, MaterialTheme.typography.titleLarge, fraction = 0.64f)
+                    }
+                }
+                if (section.songs != null) {
+                    Text(
+                        com.opentune.i18n.Tr.f(
+                            "{0} songs · changes through the day",
+                            section.songs,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                } else {
+                    LineBlock(
+                        block,
+                        null,
+                        MaterialTheme.typography.bodySmall,
+                        fraction = 0.78f,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                Row(
+                    Modifier.padding(top = 14.dp).clip(CircleShape).background(block)
+                        .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ShellBlock(
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                        Modifier.size(20.dp),
+                        CircleShape,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "Play",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            ShellBlock(block, Modifier.size(112.dp), AppShapes.medium)
+        }
+    }
+}
+
+/**
+ * Quick picks: the header, then four rows of 64 in a page that leaves
+ * the next column's covers peeking at the edge. Each row is the song
+ * row's own geometry: 52 of cover, the title and subtitle, the menu.
+ */
+@Composable
+private fun QuickPicksBlock(block: Color, section: ShellQuickPicks, poster: Boolean) {
+    Column {
+        ShellSectionHeader(
+            title = section.title,
+            subtitle = null,
+            poster = poster,
+            rule = false,
+            action = true,
+        )
+        Box(Modifier.fillMaxWidth().height(64.dp * 4).padding(end = 40.dp)) {
+            Column(Modifier.fillMaxWidth()) {
+                val rows = section.rows.take(4)
+                repeat(4) { i ->
+                    val row = rows.getOrNull(i)
+                    SongRowBlock(block, row?.first, row?.second, poster)
+                }
+            }
+        }
+    }
+}
+
+/** One song row at 64 tall, as quick picks lays it out. */
+@Composable
+private fun SongRowBlock(block: Color, title: String?, subtitle: String?, poster: Boolean) {
+    val hairline = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.09f)
     Row(
         Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            ShellBlock(block, Modifier.width(140.dp).height(20.dp))
-            ShellBlock(block, Modifier.padding(top = 6.dp).width(190.dp).height(36.dp))
-        }
-        ShellBlock(block, Modifier.size(48.dp), CircleShape)
-        ShellBlock(block, Modifier.size(48.dp), CircleShape)
-    }
-}
-
-/** A section title over three song rows, at the rows' own height. */
-@Composable
-private fun QuickPicksBlock(block: Color) {
-    Column(Modifier.padding(top = 12.dp)) {
-        ShellBlock(block, Modifier.padding(start = 20.dp).width(150.dp).height(22.dp))
-        Spacer(Modifier.height(8.dp))
-        repeat(3) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ShellBlock(block, Modifier.size(48.dp))
-                Column(Modifier.padding(start = 14.dp)) {
-                    ShellBlock(block, Modifier.width(180.dp).height(14.dp))
-                    ShellBlock(block, Modifier.padding(top = 6.dp).width(110.dp).height(12.dp))
-                }
-            }
-        }
-    }
-}
-
-/** A shelf title over its cards, at the shelf placeholder's own sizes. */
-@Composable
-private fun ShelfBlock(block: Color) {
-    Column(Modifier.padding(vertical = 12.dp)) {
-        ShellBlock(block, Modifier.padding(start = 16.dp).width(160.dp).height(22.dp))
-        Row(
-            Modifier.padding(start = 16.dp, top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            repeat(3) {
-                Column {
-                    ShellBlock(block, Modifier.size(144.dp), MaterialTheme.shapes.medium)
-                    ShellBlock(block, Modifier.padding(top = 8.dp).width(110.dp).height(14.dp))
-                }
-            }
-        }
-    }
-}
-
-/** The dock's pill at its own height, with a mark per tab. */
-@Composable
-private fun DockBlock(block: Color, modifier: Modifier = Modifier) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
             .height(64.dp)
-            .clip(RoundedCornerShape(32.dp))
-            .background(block),
+            .then(
+                if (poster) Modifier.drawBehind {
+                    val y = size.height - 0.5.dp.toPx()
+                    drawLine(
+                        hairline,
+                        Offset(82.dp.toPx(), y),
+                        Offset(size.width - 16.dp.toPx(), y),
+                        1.dp.toPx(),
+                    )
+                } else Modifier,
+            )
+            .padding(
+                start = 16.dp,
+                end = 4.dp,
+                top = if (poster) 10.dp else 6.dp,
+                bottom = if (poster) 10.dp else 6.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        repeat(5) {
+        // In the Poster layout the row's own padding leaves the cover
+        // 44 of the 64 to stand in, and the real cover is cut to it.
+        ShellBlock(
+            block,
+            Modifier.size(width = 52.dp, height = if (poster) 44.dp else 52.dp),
+            MaterialTheme.shapes.small,
+        )
+        Column(Modifier.weight(1f)) {
+            LineBlock(
+                block,
+                title,
+                if (poster) MaterialTheme.typography.titleMedium
+                else MaterialTheme.typography.bodyLarge,
+                fraction = 0.74f,
+            )
+            LineBlock(block, subtitle, MaterialTheme.typography.bodyMedium, fraction = 0.52f)
+        }
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             ShellBlock(
                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
                 Modifier.size(24.dp),
@@ -149,7 +661,444 @@ private fun DockBlock(block: Color, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * A section's header in the real header's geometry: the strapline over
+ * the title, or the Poster layout's hairline and spaced capitals. The
+ * title and strapline are the real words when they are known; an
+ * unknown title stands as a block where its line will be, and an
+ * unknown strapline is left out rather than guessed into the height.
+ */
 @Composable
-private fun ShellBlock(color: Color, modifier: Modifier = Modifier, shape: Shape = MaterialTheme.shapes.small) {
+private fun ShellSectionHeader(
+    title: String?,
+    subtitle: String?,
+    poster: Boolean,
+    rule: Boolean = true,
+    action: Boolean = false,
+) {
+    val block = MaterialTheme.colorScheme.surfaceContainerHighest
+    if (poster) {
+        Column(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 26.dp, bottom = 10.dp),
+        ) {
+            if (rule) HorizontalDivider(
+                Modifier.padding(end = 4.dp, bottom = 14.dp),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    if (title != null) {
+                        PosterCaps(
+                            tr(title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Start,
+                        )
+                    } else {
+                        LineBlock(block, null, MaterialTheme.typography.titleSmall, fraction = 0.46f)
+                    }
+                    if (!subtitle.isNullOrBlank()) Text(
+                        tr(subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                if (action) HeaderActionBlock()
+            }
+        }
+        return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    tr(subtitle).uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (title != null) {
+                Text(
+                    tr(title),
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                LineBlock(block, null, MaterialTheme.typography.titleLarge, fraction = 0.52f)
+            }
+        }
+        if (action) HeaderActionBlock()
+    }
+}
+
+/** A header's round button: 48 of room, its 22 glyph in the middle. */
+@Composable
+private fun HeaderActionBlock() {
+    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        ShellBlock(
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+            Modifier.size(22.dp),
+            CircleShape,
+        )
+    }
+}
+
+/** A shelf of cards: the header, then the row at its own insets. */
+@Composable
+private fun CardsBlock(block: Color, section: ShellCards, poster: Boolean) {
+    Column {
+        ShellSectionHeader(section.title, section.subtitle, poster, action = section.action)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            userScrollEnabled = false,
+        ) {
+            items(section.cards) { card -> ItemCardBlock(block, card, poster) }
+        }
+    }
+}
+
+/**
+ * One shelf card: 156 wide, its content inset 6, the square cover
+ * (round for an artist, resting on its shadow in the Poster layout),
+ * the title over the subtitle.
+ */
+@Composable
+private fun ItemCardBlock(block: Color, card: ShellCard, poster: Boolean) {
+    val frame = if (card.artist) CircleShape
+    else if (poster) AppShapes.medium
+    else MaterialTheme.shapes.medium
+    Column(Modifier.width(156.dp).padding(6.dp)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .then(
+                    if (poster) Modifier.shadow(
+                        10.dp,
+                        frame,
+                        ambientColor = Color.Black.copy(alpha = 0.3f),
+                        spotColor = Color.Black.copy(alpha = 0.3f),
+                    ) else Modifier,
+                )
+                .clip(frame)
+                .background(block),
+        )
+        Spacer(Modifier.height(if (poster) 10.dp else 8.dp))
+        LineBlock(
+            block,
+            card.title,
+            if (poster) MaterialTheme.typography.titleMedium
+            else MaterialTheme.typography.titleSmall,
+            fraction = 0.82f,
+            maxLines = 2,
+            centred = card.artist,
+        )
+        if (card.subtitle == null || card.subtitle.isNotBlank()) {
+            LineBlock(
+                block,
+                card.subtitle,
+                MaterialTheme.typography.bodySmall,
+                fraction = 0.58f,
+                centred = card.artist,
+            )
+        }
+    }
+}
+
+/** A shelf of music videos: wide 16:9 cards, their words over the top. */
+@Composable
+private fun VideosBlock(block: Color, section: ShellVideos, poster: Boolean) {
+    Column {
+        ShellSectionHeader(section.title, section.subtitle, poster)
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            userScrollEnabled = false,
+        ) {
+            items(section.cards) { (title, subtitle) ->
+                Box(
+                    Modifier.width(300.dp).aspectRatio(16f / 9f)
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(block),
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth().fillMaxHeight(0.72f).background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.7f),
+                                0.45f to Color.Black.copy(alpha = 0.32f),
+                                1f to Color.Transparent,
+                            ),
+                        ),
+                    )
+                    Column(
+                        Modifier.align(Alignment.TopStart)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .fillMaxWidth(0.86f),
+                    ) {
+                        LineBlock(
+                            Color.White.copy(alpha = 0.35f),
+                            title,
+                            MaterialTheme.typography.titleSmall,
+                            fraction = 0.8f,
+                            maxLines = 2,
+                        )
+                        if (subtitle == null || subtitle.isNotBlank()) {
+                            LineBlock(
+                                Color.White.copy(alpha = 0.28f),
+                                subtitle,
+                                MaterialTheme.typography.bodySmall,
+                                fraction = 0.5f,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Today's mixes: their own header over a row of four-cover cards. */
+@Composable
+private fun MixesBlock(block: Color, section: ShellMixes, materialLook: Boolean) {
+    Column(Modifier.padding(top = 18.dp)) {
+        Text(
+            tr(section.title),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        Text(
+            tr(section.line),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            userScrollEnabled = false,
+        ) {
+            items(section.cards) { MixCardBlock(block, materialLook) }
+        }
+    }
+}
+
+/** One mix card: its covers with the name over the foot, the artists under it. */
+@Composable
+private fun MixCardBlock(block: Color, materialLook: Boolean) {
+    val shape = if (materialLook) AppShapes.medium else AppShapes.large
+    val art = if (materialLook) 140.dp else 156.dp
+    Column(
+        Modifier.width(156.dp)
+            .clip(if (materialLook) AppShapes.large else AppShapes.small)
+            .then(
+                if (materialLook) Modifier.background(
+                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) else Modifier,
+            )
+            .then(if (materialLook) Modifier.padding(8.dp) else Modifier),
+    ) {
+        Box(Modifier.size(art).clip(shape).background(block)) {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0.45f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.78f),
+                    ),
+                ),
+            )
+            Box(
+                Modifier.align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = 12.dp)
+                    .size(width = 28.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+            )
+            LineBlock(
+                Color.White.copy(alpha = 0.35f),
+                null,
+                MaterialTheme.typography.titleMedium,
+                fraction = 0.7f,
+                modifier = Modifier.align(Alignment.BottomStart)
+                    .padding(start = 12.dp, end = 12.dp, bottom = 22.dp),
+            )
+        }
+        Column(Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp, bottom = 6.dp)) {
+            LineBlock(block, null, MaterialTheme.typography.bodySmall, fraction = 0.88f)
+            LineBlock(block, null, MaterialTheme.typography.bodySmall, fraction = 0.6f)
+        }
+    }
+}
+
+/**
+ * The dock and Search beside it, where the app's chrome stands: 12 in
+ * from the sides, 64 tall, the dock taking what Search's circle and
+ * the 10 between them leave. Each tab's slot is the dock's width less
+ * its 6 of inset a side, divided by the tabs; the open tab's lens
+ * fills its slot inside that inset, its icon and name in the accent.
+ */
+@Composable
+private fun ShellDock(
+    block: Color,
+    tabs: List<String>,
+    selectedTab: Int,
+    modifier: Modifier = Modifier,
+) {
+    val roomy = tabs.size <= 3
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 12.dp).height(64.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(percent = 50))
+                .background(block)
+                .border(
+                    1.dp,
+                    Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0f),
+                        ),
+                    ),
+                    RoundedCornerShape(percent = 50),
+                )
+                .padding(6.dp),
+        ) {
+            tabs.forEachIndexed { i, label ->
+                val selected = i == selectedTab
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    if (selected) {
+                        Box(
+                            Modifier.fillMaxSize().clip(RoundedCornerShape(percent = 50))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+                                        ),
+                                    ),
+                                )
+                                .border(
+                                    1.dp,
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f),
+                                        ),
+                                    ),
+                                    RoundedCornerShape(percent = 50),
+                                ),
+                        )
+                    }
+                    Column(
+                        Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        ShellBlock(
+                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                            Modifier.size((if (roomy) 22.dp else 20.dp) * if (selected) 1.06f else 1f),
+                            CircleShape,
+                        )
+                        Text(
+                            tr(label),
+                            style = if (roomy) MaterialTheme.typography.labelMedium
+                            else MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier.size(64.dp).clip(CircleShape).background(block),
+            contentAlignment = Alignment.Center,
+        ) {
+            ShellBlock(
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                Modifier.size(20.dp),
+                CircleShape,
+            )
+        }
+    }
+}
+
+/**
+ * A line of words as a block. When the words are known they are
+ * measured in their real style, unseen, so the block takes the line's
+ * exact width and height, wraps and all; when they are not, the block
+ * takes [fraction] of the room at the style's own line height.
+ */
+@Composable
+private fun LineBlock(
+    color: Color,
+    text: String?,
+    style: TextStyle,
+    fraction: Float = 0.7f,
+    maxLines: Int = 1,
+    centred: Boolean = false,
+    width: Dp? = null,
+    modifier: Modifier = Modifier,
+) {
+    val shape = MaterialTheme.shapes.extraSmall
+    if (text != null) {
+        Box(modifier.fillMaxWidth(), contentAlignment = if (centred) Alignment.Center else Alignment.CenterStart) {
+            Text(
+                text,
+                style = style,
+                color = Color.Transparent,
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (centred) TextAlign.Center else TextAlign.Start,
+                modifier = Modifier.clip(shape).background(color),
+            )
+        }
+        return
+    }
+    val density = LocalDensity.current
+    val lineHeight = with(density) {
+        val height = if (style.lineHeight.isSpecified) style.lineHeight
+        else style.fontSize * 1.25f
+        height.toDp()
+    }
+    Box(
+        if (width != null) modifier else modifier.fillMaxWidth(),
+        contentAlignment = if (centred) Alignment.Center else Alignment.CenterStart,
+    ) {
+        Box(
+            Modifier
+                .then(if (width != null) Modifier.width(width) else Modifier.fillMaxWidth(fraction))
+                .height(lineHeight)
+                .clip(shape)
+                .background(color),
+        )
+    }
+}
+
+@Composable
+private fun ShellBlock(
+    color: Color,
+    modifier: Modifier = Modifier,
+    shape: Shape = MaterialTheme.shapes.small,
+) {
     Box(modifier.clip(shape).background(color))
 }
