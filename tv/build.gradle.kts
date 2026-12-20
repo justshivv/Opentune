@@ -96,7 +96,6 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     // Cover colours: the quantizer that finds an image's main colours.
     implementation("com.materialkolor:material-kolor:4.0.0")
     implementation("androidx.activity:activity-compose:1.9.3")

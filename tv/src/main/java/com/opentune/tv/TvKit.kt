@@ -28,11 +28,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -60,7 +55,6 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -75,6 +69,7 @@ import coil3.request.crossfade
 import com.opentune.data.model.ShelfItem
 import com.opentune.data.model.Song
 import com.opentune.data.model.artworkAt
+import com.opentune.ui.theme.AppIcons
 import kotlinx.coroutines.CancellationException
 
 /*
@@ -310,7 +305,7 @@ fun artUrl(url: String?, px: Int): String? = url.artworkAt(px)
 @Composable
 fun Cover(url: String?, modifier: Modifier = Modifier, shape: Shape = TvShapes.Card, px: Int = TvArt.Row) {
     Box(modifier.clip(shape).background(TvColors.SurfaceHigh), contentAlignment = Alignment.Center) {
-        if (url == null) Icon(Icons.Rounded.MusicNote, null, tint = TvColors.TextFaint, modifier = Modifier.size(40.dp))
+        if (url == null) Icon(AppIcons.MusicNote, null, tint = TvColors.TextFaint, modifier = Modifier.size(40.dp))
         else {
             val context = LocalContext.current
             val request = remember(url, px) {
@@ -429,7 +424,7 @@ fun TvPillButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
+    icon: Int? = null,
     primary: Boolean = false,
     focusRequester: FocusRequester? = null,
     focusKey: String? = null,
@@ -461,7 +456,7 @@ fun TvPillButton(
  */
 @Composable
 fun TvIconButton(
-    icon: ImageVector,
+    icon: Int,
     description: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -504,7 +499,7 @@ fun TvRowButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    icon: ImageVector? = null,
+    icon: Int? = null,
     value: String? = null,
     focusKey: String? = null,
     entryFocus: Boolean = false,
@@ -570,7 +565,7 @@ fun TvSongRow(
         // cover and the words stay put as the row is focused or starts playing.
         Row(Modifier.padding(horizontal = TvSpace.M, vertical = TvSpace.S), verticalAlignment = Alignment.CenterVertically) {
             if (index != null) Box(Modifier.size(RowNumberWidth, TvSizes.RowCover), contentAlignment = Alignment.CenterStart) {
-                if (playing) Icon(Icons.Rounded.GraphicEq, "Now Playing", tint = TvColors.Accent, modifier = Modifier.size(TvSizes.Icon))
+                if (playing) Icon(AppIcons.GraphicEq, "Now Playing", tint = TvColors.Accent, modifier = Modifier.size(TvSizes.Icon))
                 else Text(index.toString(), style = TvType.Meta, color = TvColors.TextDim, maxLines = 1)
             }
             if (showCover) {
@@ -580,7 +575,7 @@ fun TvSongRow(
                     if (playing && index == null) Box(
                         Modifier.align(Alignment.BottomEnd).padding(3.dp).size(RowBadge).background(TvColors.Accent, TvShapes.Round),
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.GraphicEq, "Now Playing", tint = TvColors.OnAccent, modifier = Modifier.size(RowBadge - 6.dp)) }
+                    ) { Icon(AppIcons.GraphicEq, "Now Playing", tint = TvColors.OnAccent, modifier = Modifier.size(RowBadge - 6.dp)) }
                 }
                 Spacer(Modifier.width(TvSpace.L))
             } else if (index == null) Spacer(Modifier.width(TvSpace.S))
@@ -762,9 +757,9 @@ fun TvEmptyState(
     title: String,
     modifier: Modifier = Modifier,
     message: String? = null,
-    icon: ImageVector? = Icons.Rounded.MusicNote,
+    icon: Int? = AppIcons.MusicNote,
     actionLabel: String? = null,
-    actionIcon: ImageVector? = null,
+    actionIcon: Int? = null,
     onAction: (() -> Unit)? = null,
 ) {
     Row(modifier.fillMaxWidth().safeSides().padding(vertical = TvSpace.XL), verticalAlignment = Alignment.Top) {
@@ -795,8 +790,8 @@ fun TvErrorState(
     modifier: Modifier = Modifier,
     message: String = "Couldn't reach YouTube Music just now. Check the connection and try again.",
 ) = TvEmptyState(
-    title = "No connection", message = message, icon = Icons.Rounded.CloudOff,
-    actionLabel = "Try again", actionIcon = Icons.Rounded.Refresh, onAction = onRetry, modifier = modifier,
+    title = "No connection", message = message, icon = AppIcons.CloudOff,
+    actionLabel = "Try again", actionIcon = AppIcons.Refresh, onAction = onRetry, modifier = modifier,
 )
 
 /** The kinds of placeholder [TvLoadingState] draws, shaped like what is coming. */
