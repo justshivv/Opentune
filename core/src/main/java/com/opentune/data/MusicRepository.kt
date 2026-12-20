@@ -136,6 +136,10 @@ object MusicRepository {
      */
     val seeds: StateFlow<List<HomeSeed.Artist>> = _seeds.asStateFlow()
     private var homeMoreJob: Job? = null
+    /** Which [followHome] run owns [homeMore]; a frozen batch from an older run never lands. */
+    private val homeMoreGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+    /** The newest shelves composed while the opening held, waiting to land as one batch. */
+    @Volatile private var frozenHomeMore: Pair<Int, List<HomeShelf>>? = null
     private var libraryWarmJob: Job? = null
 
     /**
@@ -202,12 +206,17 @@ object MusicRepository {
         if (homeMoreLocale != null && homeMoreLocale != locale) {
             // Another country's shelves don't stay up while this one's load.
             homeMoreJob?.cancelAndJoin()
-            _homeMore.value = emptyList()
+            homeMoreGeneration.incrementAndGet()
+            // While the opening holds, the face on screen stays: the new
+            // country's batch replaces it whole at landing, and if the load
+            // fails the saved shelves stand rather than an empty page.
+            if (!OpeningGate.holding.value) _homeMore.value = emptyList()
         }
         homeMoreLocale = locale
         if (homeRefreshRequested.getAndSet(false)) {
             // Join before invalidating, so an older load cannot repopulate stale caches.
             homeMoreJob?.cancelAndJoin()
+            homeMoreGeneration.incrementAndGet()
             extrasCache.clear()
             seedCache = null
         }
@@ -265,6 +274,7 @@ object MusicRepository {
         locale: String,
         personal: kotlinx.coroutines.Deferred<List<HomeShelf>>,
     ) = coroutineScope {
+        val generation = homeMoreGeneration.incrementAndGet()
         val lock = Any()
         val pages = mutableListOf<HomeShelf>()
         val extras = arrayOfNulls<List<HomeShelf>>(HomeSource.entries.size)
@@ -275,17 +285,54 @@ object MusicRepository {
         // below reads what Home holds.
         var lastPublishAt = 0L
         var publishPending: Job? = null
+        var flushArmed = false
         fun publishLocked() {
-            lastPublishAt = System.currentTimeMillis()
+            // A superseded run publishes nothing, frozen or not.
+            if (generation != homeMoreGeneration.get()) return
             val seen = first.mapTo(HashSet()) { it.dedupeKey() }
             // Rows of videos are kept apart, so two never sit one under the other.
-            _homeMore.value = HomeVideos.spacedApart(
+            val composed = HomeVideos.spacedApart(
                 (pages + extras.filterNotNull().flatten()).filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) },
                 after = first.lastOrNull(),
             )
+            // While the opening holds the screen, nothing publishes into its
+            // frames: pages and sources keep landing here, off the main
+            // thread, and the whole accumulation lands as one batch when the
+            // gate opens. The accumulation is bounded by construction (the
+            // capped pages plus the fixed sources), and a source that fails
+            // simply never adds its shelves, as before.
+            if (OpeningGate.holding.value && generation == homeMoreGeneration.get()) {
+                frozenHomeMore = generation to composed
+                if (!flushArmed) {
+                    flushArmed = true
+                    OpeningGate.afterOpening {
+                        synchronized(lock) {
+                            val frozen = frozenHomeMore
+                            if (frozen != null && frozen.first == generation &&
+                                generation == homeMoreGeneration.get()
+                            ) {
+                                frozenHomeMore = null
+                                lastPublishAt = System.currentTimeMillis()
+                                _homeMore.value = frozen.second
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            if (frozenHomeMore?.first == generation) frozenHomeMore = null
+            lastPublishAt = System.currentTimeMillis()
+            _homeMore.value = composed
         }
         fun publish() {
             synchronized(lock) {
+                // Frozen: compose the accumulation now, publish none of it.
+                if (OpeningGate.holding.value) {
+                    publishPending?.cancel()
+                    publishPending = null
+                    publishLocked()
+                    return
+                }
                 val wait = HOME_PUBLISH_BATCH_MS - (System.currentTimeMillis() - lastPublishAt)
                 if (lastPublishAt == 0L || wait <= 0) {
                     publishPending?.cancel()
@@ -337,7 +384,10 @@ object MusicRepository {
             }
         }
     }.also {
-        saveHome(SavedHome(first, _homeMore.value, locale))
+        // Still frozen at the end: save what was composed, not the older
+        // face the opening is holding; it lands on screen at the gate.
+        val frozen = frozenHomeMore?.takeIf { it.first == homeMoreGeneration.get() }?.second
+        saveHome(SavedHome(first, frozen ?: _homeMore.value, locale))
     }
 
     /** Where Home's extra shelves come from, in the order they're shown. */
@@ -428,7 +478,16 @@ object MusicRepository {
                 }
             }
         }.awaitAll().filterNotNull()
-        _seeds.value = seeds
+        // The seeds publish with the same freeze as the shelves they feed:
+        // composed during the opening, shown from the landing batch on.
+        if (OpeningGate.holding.value) {
+            val generation = homeMoreGeneration.get()
+            OpeningGate.afterOpening {
+                if (generation == homeMoreGeneration.get()) _seeds.value = seeds
+            }
+        } else {
+            _seeds.value = seeds
+        }
         val shelves = listOfNotNull(HomeSeed.quickPicks(seeds, launchShuffle + homeRefreshes.get()))
         seedCache = ids to Fetched(shelves, now)
         shelves
