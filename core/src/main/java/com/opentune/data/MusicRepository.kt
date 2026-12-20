@@ -142,23 +142,82 @@ object MusicRepository {
     @Volatile private var frozenHomeMore: Pair<Int, List<HomeShelf>>? = null
     private var libraryWarmJob: Job? = null
 
+    // The saved-Home seed's generation state. The decode now runs off the
+    // main thread while Home's first load may already be running, so who
+    // shows the seed depends on who lands first, and exactly one of them
+    // does: before any load, the screen cache (the loader opens on it);
+    // during a load, [homeMore] (the loader already exists and would never
+    // see a cache put); after a fresh first page, nobody (the fresh page
+    // supersedes the seed, and publishing it then would put last session's
+    // shelves over this session's). [seedMore] is what stays of the seed
+    // once the fresh first page arrives: its later shelves, deduplicated
+    // against that page, until the follow-up publishes its own.
+    private val seedLock = Any()
+    private var homeLoadStarted = false
+    private var freshFirstLanded = false
+    private var seedShowing = false
+    private var seedMore: List<HomeShelf> = emptyList()
+
     /**
-     * Remembers where Home is kept, and returns the first page saved last
-     * time, so the app can open on it while the fresh one loads.
+     * Remembers where Home is kept, and reads the Home saved last time off
+     * the main thread, so the app can open on it while the fresh one loads
+     * without the decode standing in front of the first frame. [onSeed] is
+     * called exactly once, on the reading thread, with the saved first page
+     * (null when there is none or it will not read), the locale it was made
+     * for, when it was saved, and whether it may go to the screen cache:
+     * only when no Home load has started yet, because a loader that already
+     * exists reads the cache once at creation and the seed reaches it
+     * through [homeMore] instead. A seed made for another country or
+     * language is not shown at all, as before.
      */
-    fun init(context: Context): List<HomeShelf>? {
+    fun init(
+        context: Context,
+        onSeed: (first: List<HomeShelf>?, locale: String?, savedAt: Long, cacheable: Boolean) -> Unit = { _, _, _, _ -> },
+    ) {
         val f = File(context.filesDir, "home.json")
         homeFile = f
-        homeSavedAt = runCatching { f.lastModified() }.getOrDefault(0L)
-        val text = runCatching { f.readText() }.getOrNull() ?: return null
-        val saved = runCatching { json.decodeFromString(SavedHome.serializer(), text) }.getOrNull()
-        // Copies saved before Home had more pages were a bare list.
-            ?: runCatching { SavedHome(json.decodeFromString(ListSerializer(HomeShelf.serializer()), text)) }.getOrNull()
-            ?: return null
-        savedHomeLocale = saved.locale ?: homeLocale()
-        homeMoreLocale = savedHomeLocale
-        _homeMore.value = saved.more
-        return saved.first
+        scope.launch {
+            val savedAt = runCatching { f.lastModified() }.getOrDefault(0L)
+            val text = runCatching { f.readText() }.getOrNull()
+            val saved = text?.let {
+                runCatching { json.decodeFromString(SavedHome.serializer(), it) }.getOrNull()
+                // Copies saved before Home had more pages were a bare list.
+                    ?: runCatching { SavedHome(json.decodeFromString(ListSerializer(HomeShelf.serializer()), it)) }.getOrNull()
+            }
+            if (saved == null) {
+                onSeed(null, null, savedAt, false)
+                return@launch
+            }
+            val locale = saved.locale ?: homeLocale()
+            var cacheable = false
+            synchronized(seedLock) {
+                savedHomeLocale = locale
+                homeSavedAt = savedAt
+                if (!freshFirstLanded && locale != homeLocale()) {
+                    // Another country's seed never shows through homeMore,
+                    // but it still belongs in the screen cache under its own
+                    // locale: the country may only be known once the
+                    // activity sets it, and then the loader's key matches.
+                    cacheable = !homeLoadStarted
+                } else if (!freshFirstLanded) {
+                    homeMoreLocale = locale
+                    if (homeLoadStarted) {
+                        // The loader is already running on placeholders: the
+                        // whole saved page shows through homeMore, first
+                        // page and later shelves deduplicated as one list.
+                        val seen = HashSet<String>()
+                        _homeMore.value = (saved.first + saved.more)
+                            .filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) }
+                        seedMore = saved.more
+                        seedShowing = true
+                    } else {
+                        _homeMore.value = saved.more
+                        cacheable = true
+                    }
+                }
+            }
+            onSeed(saved.first, locale, savedAt, cacheable)
+        }
     }
 
     /** When the saved Home was fetched, so an open can tell a recent page from a stale one. */
@@ -202,6 +261,13 @@ object MusicRepository {
     @Volatile private var homeMoreLocale: String? = null
 
     suspend fun home(): List<HomeShelf> = io {
+        synchronized(seedLock) { homeLoadStarted = true }
+        // The account store reads on the startup lane now: wait for it
+        // (bounded) so this load is made with the signed-in cookie rather
+        // than as a guest and then again when the account lands. A store
+        // that never lands costs this wait once and Home loads as a guest,
+        // with the account watch reloading it if sign-in publishes later.
+        kotlinx.coroutines.withTimeoutOrNull(ACCOUNT_WAIT_MS) { Core.awaitAccountReady() }
         val locale = homeLocale()
         if (homeMoreLocale != null && homeMoreLocale != locale) {
             // Another country's shelves don't stay up while this one's load.
@@ -211,6 +277,12 @@ object MusicRepository {
             // country's batch replaces it whole at landing, and if the load
             // fails the saved shelves stand rather than an empty page.
             if (!OpeningGate.holding.value) _homeMore.value = emptyList()
+            // The seed was made for the old locale: none of it stays, not
+            // even the later shelves the fresh page would have kept.
+            synchronized(seedLock) {
+                seedShowing = false
+                seedMore = emptyList()
+            }
         }
         homeMoreLocale = locale
         if (homeRefreshRequested.getAndSet(false)) {
@@ -245,6 +317,19 @@ object MusicRepository {
             throw e
         }
         val first = InnertubeParser.parseHome(response).filter { it.items.isNotEmpty() }
+        // The fresh first page supersedes the saved seed: what stays of it
+        // is only its later shelves, deduplicated against this page, so no
+        // shelf shows twice in the frames before the follow-up publishes.
+        // A seed still decoding after this point is dropped on arrival.
+        synchronized(seedLock) {
+            freshFirstLanded = true
+            if (seedShowing) {
+                seedShowing = false
+                val seen = first.mapTo(HashSet()) { it.dedupeKey() }
+                _homeMore.value = seedMore.filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) }
+                seedMore = emptyList()
+            }
+        }
 
         // In the exported log, so a Home that looks wrong can be compared with what YouTube sent.
         DebugLog.d("Home", "first page: " + first.joinToString { "${it.title} (${it.items.size}${if (it.personal) ", for the account" else ""})" })
@@ -686,6 +771,8 @@ object MusicRepository {
         }
     }
 
+    /** How long Home's first load waits for the account store before loading as a guest. */
+    private const val ACCOUNT_WAIT_MS = 3_000L
     private const val MAX_HOME_PAGES = 8
     /** Extra Home sources fetched at once; the rest wait their turn in shown order. */
     private const val HOME_EXTRAS_PARALLEL = 4

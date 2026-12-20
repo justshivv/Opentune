@@ -39,29 +39,27 @@ object Core {
                 system.e(tag, message, throwable)
             }
         })
+        // Before the first frame, only what that frame itself reads, what a
+        // later start would lose for the whole session, and assignments too
+        // cheap to move: settings (theme, icon, opening), the update lock
+        // MainActivity's first composition collects (a locked build must
+        // never flash Home first), and two directory assignments whose
+        // absence is not a default but a loss (the saved queue would read
+        // as none for a service start; Spotify picks would mint an
+        // unpersisted device id and miss the kept session).
         AppSettings.init(app)
-        DataPolicy.init(app)
-        com.opentune.data.config.RemoteConfig.init(app)
-        com.opentune.data.addons.AddonStore.init(app)
-        com.opentune.data.addons.AddonOutput.init(app)
-        com.opentune.data.addons.AddonStore.onChanged = com.opentune.data.lossless.ExternalStreams::retryLookups
-        // Lossless comes from the audio add-ons on the TV as well as on the phone: both keep
-        // the catalog fresh, so the TV is not left with none. A watch has no add-ons.
-        History.init(app)
-        LoudnessStore.init(app)
-        com.opentune.data.local.LocalLoudness.init(app)
-        UpgradedTracks.init(app)
-        QueueStore.init(app)
-        com.opentune.data.connect.Connect.init(app, form)
-        Subsonic.init(app)
-        com.opentune.data.config.HomeDismissals.init(app)
         if (phone) com.opentune.data.UpdateLock.init(app)
-        com.opentune.data.library.ResumePoints.init(app)
+        QueueStore.init(app)
         com.opentune.data.spotify.SpotifyWebPlayer.init(app)
-        LibraryStore.init(app)
-        Downloads.init(app)
-        AccountStore.init(app, KeystoreSealer("opentune.account.session"))
-        com.opentune.data.library.LibraryCache.init(app)
+        // Everything that reads a store off disk runs on one background
+        // lane, started now so it races the splash and the opening instead
+        // of standing in front of the first frame. One lane, in dependency
+        // order, so a weak phone's storage is never thrashed by parallel
+        // decodes; each store publishes through its StateFlow, so screens
+        // composed meanwhile fill in as it lands. The reader table with
+        // this change proves each move: what reads it first, what it reads
+        // before init, and what brings it back.
+        startStoreLane(app, phone, form)
         // Behind the opening gate, one task each: the gate releases them one
         // per main-looper turn in registration order, so landing never pays
         // the whole backlog as one burst. Nothing Home's first composition
@@ -74,9 +72,10 @@ object Core {
         // elsewhere. The app sets that client synchronously in its own
         // onCreate, before the gate can open, so the order still holds.
         OpeningGate.afterOpening { com.opentune.data.telegram.Telegram.init(app) }
-        // After library and account (both above): it sends playlist changes
-        // still waiting, when signed in.
-        OpeningGate.afterOpening { com.opentune.data.library.PlaylistSync.init(app) }
+        // PlaylistSync and NewReleases are on the store lane instead of
+        // here: the first must not flush before library and account are
+        // read, and the welcome decision after the gate reads the followed
+        // artists NewReleases loads.
         OpeningGate.afterOpening { com.opentune.data.lyrics.LyricsDisk.init(app) }
         // Not on a watch: nothing there reads the kept covers, and at every start it went through the
         // whole library's (a hash and a file each) and fetched the missing ones at full size.
@@ -110,7 +109,6 @@ object Core {
         OpeningGate.afterOpening { com.opentune.data.lossless.SaavnMatches.init(app) }
         OpeningGate.afterOpening { com.opentune.playback.PreloadPlanner.init(app) }
         OpeningGate.afterOpening { com.opentune.data.download.DownloadedLists.init(app) }
-        if (phone) OpeningGate.afterOpening { com.opentune.data.releases.NewReleases.init(app) }
         if (phone) OpeningGate.afterOpening { com.opentune.data.UpdateCheck.init(app) }
         if (phone) OpeningGate.afterOpening { com.opentune.data.UpdateCheck.schedule(app) }
         if (phone) OpeningGate.afterOpening { com.opentune.data.Usage.init(app) }
@@ -126,6 +124,107 @@ object Core {
         OpeningGate.armFallback(8_000)
     }
 
+    // ---- The store lane ---------------------------------------------------
+    // One background thread reading every store the first frame does not
+    // need, in the order they depend on each other. Completion is a latch
+    // other startup work can wait on without blocking a frame: Home's
+    // first load waits (bounded) for the account, so it never fetches as a
+    // guest and then again signed in; the welcome decision and Connect's
+    // knock answering register with [afterStartup], so neither can judge
+    // or restart from stores that have not landed yet.
+
+    private val laneStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val accountReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private val startupDone = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private val startupWaiters = mutableListOf<() -> Unit>()
+
+    /** Runs [work] once every store on the lane has landed, or at once if they have. */
+    fun afterStartup(work: () -> Unit) {
+        val now = synchronized(startupWaiters) {
+            if (startupDone.isCompleted) true else {
+                startupWaiters += work
+                false
+            }
+        }
+        if (now) runCatching(work)
+    }
+
+    /**
+     * Waits until the account store has landed (its cookie is what Home's
+     * first load is made with). Returns at once when the lane never
+     * started, so a caller outside a full app start never waits on it.
+     */
+    internal suspend fun awaitAccountReady() {
+        if (laneStarted.get()) accountReady.await()
+    }
+
+    private fun startStoreLane(app: Application, phone: Boolean, form: String) {
+        if (!laneStarted.compareAndSet(false, true)) return
+        Thread({
+            // Cheap preference reads first, so the covers, banners and
+            // data policy Home collects are right before the heavy decodes.
+            step { Subsonic.init(app) }
+            step { com.opentune.data.config.HomeDismissals.init(app) }
+            step { DataPolicy.init(app) }
+            step { com.opentune.data.config.RemoteConfig.init(app) }
+            step { UpgradedTracks.init(app) }
+            // The account before Home's load can be made as a guest; the
+            // latch opens even if the read fails, so Home is never held
+            // hostage by it (its own account watch reloads on a late
+            // sign-in publish either way).
+            try {
+                AccountStore.init(app, KeystoreSealer("opentune.account.session"))
+            } catch (_: Throwable) {
+                // A store that will not read leaves its signed-out default;
+                // the lane and the latch carry on.
+            } finally {
+                accountReady.complete(Unit)
+            }
+            step { History.init(app) }
+            step { LibraryStore.init(app) }
+            // After the library: the download index takes its artist lines
+            // from it. After the account: the library cache keys its pages
+            // by the signed-in owner.
+            step { Downloads.init(app) }
+            step { com.opentune.data.library.LibraryCache.init(app) }
+            // Connect's group secret is sealed in the keystore; reading it
+            // here keeps that off the first frame. Attaching the player
+            // before this lands is safe only because the app answers
+            // knocks after startup (see OpenTuneApp), and that setter
+            // restarts the session with the group and player now present.
+            step { com.opentune.data.connect.Connect.init(app, form) }
+            // Lossless comes from the audio add-ons on the TV as well as on
+            // the phone: both keep the catalog fresh, so the TV is not left
+            // with none. A watch has no add-ons.
+            step {
+                com.opentune.data.addons.AddonStore.init(app)
+                com.opentune.data.addons.AddonOutput.init(app)
+                com.opentune.data.addons.AddonStore.onChanged = com.opentune.data.lossless.ExternalStreams::retryLookups
+                // A lossless lookup made before the catalog landed missed
+                // with no add-ons to ask and would never retry on its own:
+                // init does not fire onChanged, so ask again now.
+                com.opentune.data.lossless.ExternalStreams.retryLookups()
+            }
+            step { LoudnessStore.init(app) }
+            step { com.opentune.data.local.LocalLoudness.init(app) }
+            step { com.opentune.data.library.ResumePoints.init(app) }
+            // After library and account: it sends playlist changes still
+            // waiting, when signed in.
+            step { com.opentune.data.library.PlaylistSync.init(app) }
+            if (phone) step { com.opentune.data.releases.NewReleases.init(app) }
+            val waiters = synchronized(startupWaiters) {
+                startupDone.complete(Unit)
+                startupWaiters.toList().also { startupWaiters.clear() }
+            }
+            waiters.forEach { runCatching(it) }
+        }, "startup-stores").apply { isDaemon = true }.start()
+    }
+
+    /** One store on the lane: a failure leaves its default and never stops the rest. */
+    private fun step(work: () -> Unit) {
+        runCatching(work)
+    }
+
     /**
      * Whether this form reads the audio add-on catalog: every form that can stream lossless.
      * The watch has no add-ons, so it is the one left out.
@@ -138,6 +237,14 @@ object Core {
      * the screen or the player is closing, and the process may go any moment.
      */
     fun flush() {
+        // While the store lane is still reading, the flows hold their
+        // empty defaults: flushing then could write an empty index over
+        // the one being read. Nothing the person changed can be waiting
+        // yet either, so only settings go out.
+        if (!startupDone.isCompleted) {
+            com.opentune.data.settings.AppSettings.flush()
+            return
+        }
         LibraryStore.flush()
         History.flush()
         com.opentune.data.history.ListenedCollections.flush()
