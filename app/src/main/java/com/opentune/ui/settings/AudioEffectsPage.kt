@@ -2096,7 +2096,8 @@ private fun Shape.topCornerDp(density: Density): Dp =
  * rest and while scrolling, and the hint scrolls away with it.
  * Only the INNER room card sticks: as the controls scroll up it
  * breaks out of the outer card, widening to the screen's edges,
- * its corners melting to square and its height settling to a
+ * its top corners melting to square while its bottom corners
+ * keep their full radius, and its height settling to a
  * compact band whose background runs under the status bar (the
  * page paints that strip in the inner card's own colour). The
  * outer card stays whole throughout: its shell reaches the
@@ -2179,11 +2180,21 @@ internal fun RoomStage(session: RoomPageSession, collapse: Float) {
                     else MaterialTheme.colorScheme.surfaceContainer,
                 ),
         )
+        // Only the top corners melt, into the screen's top as
+        // the card sticks; the bottom corners keep the resting
+        // radius at every collapse value, so the stuck band
+        // still ends in the card's own rounded foot.
         Box(
             Modifier.fillMaxWidth()
                 .padding(top = innerTop, start = innerSide, end = innerSide)
-                .clip(RoundedCornerShape(pictureCorner * (1f - collapse)))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                .clip(
+                    RoundedCornerShape(
+                        topStart = pictureCorner * (1f - collapse),
+                        topEnd = pictureCorner * (1f - collapse),
+                        bottomStart = pictureCorner,
+                        bottomEnd = pictureCorner,
+                    ),
+                ).background(MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
             RoomPreview(
                 room = room,
