@@ -186,32 +186,6 @@ private val PAGE_OWNED: Map<String, Set<String>> = mapOf(
 )
 
 /**
- * The one sticky-preview dress: a live picture pinned to the top
- * of its page's list while the controls that shape it scroll
- * under it, on the page's own background so nothing shows
- * through. The Discord card preview wears it at rest; the 3D
- * room's stage wears it shrinking, [collapse] carrying the
- * scroll's progress so its padding tightens with its height.
- */
-@Composable
-private fun StickyPreview(collapse: Float = 0f, joined: Boolean = false, content: @Composable () -> Unit) {
-    // The Discord preview keeps its top inset under the status
-    // bar. A joined preview — the room's inner card, breaking
-    // out of its outer card as it sticks — carries no inset or
-    // background of its own: the inner card's own background
-    // reaches the top of the list and the page paints the strip
-    // behind the status bar in that same colour, so the stuck
-    // band runs edge to edge with no transparent gap, while its
-    // picture stays below the status bar.
-    val top = if (joined) 0.dp else (12f - 6f * collapse).dp
-    val bottom = if (joined) 0.dp else (12f - 6f * collapse).dp
-    val dress = if (joined) Modifier else Modifier.background(MaterialTheme.colorScheme.background)
-    Box(dress.padding(top = top, bottom = bottom)) {
-        content()
-    }
-}
-
-/**
  * Settings as a short list of categories, each opening its own page of
  * subsections (see [SETTINGS_CATEGORIES]). Searching from the main page looks
  * through every setting and shows where each one lives.
@@ -385,11 +359,12 @@ fun SettingsScreen(
                             if (page != null) {
                                 item { PageHeader(com.opentune.ui.theme.tr(page.title), onBack = { openKey = NESTED_PAGES[openKey] }) }
                                 if (page.key == "audio-room") {
-                                    // The stage sticks and shrinks over its
-                                    // controls, the Discord preview's system
-                                    // with the shrink the tall picture needs.
+                                    // The stage card itself sticks and
+                                    // melts over its controls — no dress
+                                    // around it; the Discord card's
+                                    // example melts the same way.
                                     stickyHeader(key = "preview:audio-room") {
-                                        StickyPreview(stageCollapse, joined = true) { RoomStage(roomSession, stageCollapse) }
+                                        RoomStage(roomSession, stageCollapse)
                                     }
                                     // The hint is the foot of the stage's
                                     // own card, joined directly under it;
@@ -445,10 +420,18 @@ fun SettingsScreen(
                                         }
                                     }
                                     if (group == "Discord card") {
+                                        // Only the example card itself
+                                        // sticks, melting to the screen's
+                                        // edges over its controls like the
+                                        // room's inner card; its label is a
+                                        // scrolling row above it, gone by
+                                        // the time the card sticks. The
+                                        // preview entry itself stays claimed
+                                        // for search, where it renders whole
+                                        // at rest.
+                                        item(key = "preview-label:$group") { GroupLabel("Live preview") }
                                         stickyHeader(key = "preview:$group") {
-                                            StickyPreview {
-                                                rows.firstOrNull()?.entry?.content()
-                                            }
+                                            DiscordCardExample(stageCollapse)
                                         }
                                     }
                                     item(key = "card:$group") {
@@ -595,19 +578,20 @@ fun SettingsScreen(
                                 }
                             }
                         }
-                        // The sticky preview stops below the top padding, so without this
-                        // strip the scrolling rows show through behind the status bar.
-                        // The room's stuck inner card runs under the status bar in its
-                        // own colour, fading in with the stick so at rest the strip
-                        // is the page's own background.
-                        if (page?.key == "discordcard" || page?.key == "audio-room") {
-                            val strip = if (page.key == "audio-room")
-                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = stageCollapse)
-                            else MaterialTheme.colorScheme.background
+                        // The room page's wipe behind the status bar,
+                        // exactly as it always was: its picture's own
+                        // background is the wipe there. The Discord card
+                        // page paints no strip of its own — like the
+                        // room, its example card itself sticks to the
+                        // top of the screen and its own background runs
+                        // behind the transparent status bar, covering
+                        // it to exactly the card's extent, while the
+                        // card's words take the bar's inset inside.
+                        if (page?.key == "audio-room") {
                             Box(
                                 Modifier.align(Alignment.TopCenter).fillMaxWidth()
                                     .height(contentPadding.calculateTopPadding())
-                                    .background(strip)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = stageCollapse))
                             )
                         }
                     }
