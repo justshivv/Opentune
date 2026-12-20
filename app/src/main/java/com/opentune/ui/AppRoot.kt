@@ -267,10 +267,9 @@ fun AppRoot(vm: PlayerViewModel) {
         com.opentune.ui.settings.AddSourceSheet(link, onClose = { addSourceLink = null })
     }
 
-    // The opening animation, once per launch: the app comes forward out of
-    // the mark as the screen dives into it.
-    var opening by remember { mutableStateOf(!com.opentune.ui.components.Opening.played && chromeUi.openingAnimation && !chromeUi.reduceAnimation) }
-    var dive by remember { androidx.compose.runtime.mutableFloatStateOf(if (opening) 0f else 1f) }
+    // One opening reveal owns the launch, over the whole app; the app
+    // stands at rest under it and never rescales itself.
+    LaunchedEffect(Unit) { com.opentune.ui.components.Opening.played = true }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
@@ -733,11 +732,6 @@ fun AppRoot(vm: PlayerViewModel) {
     ) {
         com.opentune.ui.components.ConnectionBanner(
             Modifier.fillMaxSize().graphicsLayer {
-                if (dive < 1f) {
-                    val s = 1.14f - 0.14f * (1f - (1f - dive) * (1f - dive))
-                    scaleX = s
-                    scaleY = s
-                }
                 val p = leave.value
                 if (p > 0f) {
                     // Shrinking toward the top centre, cropped down to a pill as it goes.
@@ -1188,7 +1182,6 @@ fun AppRoot(vm: PlayerViewModel) {
                         onTogether = { nav.navigate("together") },
                         onEqualizer = { nav.navigate("equalizer") },
                         onDevices = { nav.navigate("connect") },
-                        onAudioEffects = { nav.navigate("settings?page=audio-effects") },
                         docked = true,
                     )
                 }
@@ -1220,7 +1213,6 @@ fun AppRoot(vm: PlayerViewModel) {
                     onTogether = { fromPlayer { nav.navigate("together") } },
                     onEqualizer = { fromPlayer { nav.navigate("equalizer") } },
                     onDevices = { fromPlayer { nav.navigate("connect") } },
-                    onAudioEffects = { fromPlayer { nav.navigate("settings?page=audio-effects") } },
                 )
             }
             if (sheetMorph) {
@@ -1266,9 +1258,6 @@ fun AppRoot(vm: PlayerViewModel) {
             }
             TipHost(chromeUi.reduceAnimation)
         }
-    }
-    if (opening) {
-        com.opentune.ui.components.OpeningReveal(onDive = { dive = it }, onDone = { opening = false; dive = 1f })
     }
 }
 
