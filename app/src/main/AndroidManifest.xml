@@ -80,10 +80,15 @@
                 <data android:scheme="opentune" android:host="addon-approve" />
             </intent-filter>
         </activity>
+        <!-- One copy of the app, ever: a song shared in, a link tapped or the
+             launcher icon brings the open app forward and hands it the intent
+             (onNewIntent), instead of stacking a second copy over the first.
+             singleTop could not promise that: the share sheet launches into a
+             fresh task, where the open copy is never the top. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize|stateAlwaysHidden"
             android:theme="@style/Theme.OpenTune.Starting"
             android:supportsPictureInPicture="true"
