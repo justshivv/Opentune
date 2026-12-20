@@ -36,14 +36,17 @@ import androidx.compose.foundation.shape.CircleShape
 import com.opentune.ui.theme.AppIcons
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +63,6 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -113,14 +115,32 @@ class AccountMorphState {
     var present by mutableStateOf(false)
         internal set
 
-    /** The morph has landed: the card's rows take taps. */
-    var settled by mutableStateOf(false)
-        internal set
-
     val progress = Animatable(0f)
+
+    /**
+     * The morph has landed: the card's rows take taps. Derived from the
+     * progress itself, so it flips the moment the card arrives (and the
+     * moment it starts back) instead of waiting on the spring to declare
+     * itself finished, which a cancelled or retargeted animation may
+     * never do. The derivation only invalidates readers when the boolean
+     * flips, so the morph still never recomposes while it moves.
+     */
+    val settled: Boolean by derivedStateOf { open && progress.value >= 0.98f }
 
     fun show() { open = true }
     fun close() { open = false }
+
+    /**
+     * The container left the composition (a row led to Settings, say, and
+     * the pill faded away with the card still shrinking): the morph is
+     * over, whatever the progress had reached. Without this the dim,
+     * which the shell draws outside the pill, outlived the card and kept
+     * taking every tap on the page that replaced it.
+     */
+    internal fun reset() {
+        open = false
+        present = false
+    }
 }
 
 /** The morph of the pill this button sits in; null where there is no pill. */
@@ -131,15 +151,20 @@ val LocalAccountMorph = staticCompositionLocalOf<AccountMorphState?> { null }
 fun AccountMorphScrim(state: AccountMorphState, modifier: Modifier = Modifier) {
     if (!state.present) return
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
         modifier.fillMaxSize()
             .clearAndSetSemantics {}
-            .graphicsLayer { alpha = state.progress.value.coerceIn(0f, 1f) }
+            .graphicsLayer { alpha = morphFade(state.progress.value, 0f, 0.85f) }
             .background(Color.Black.copy(alpha = if (dark) 0.5f else 0.32f))
-            .clickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null,
-            ) { if (state.open) state.close() },
+            // The dim takes taps only while the card is open: its one job
+            // is closing it. The moment closing starts the page under it
+            // is the user's again, even while the dim is still fading —
+            // a clickable merely disabled would keep eating those taps.
+            .then(
+                if (state.open) Modifier.clickable(interactionSource = interaction, indication = null) { state.close() }
+                else Modifier,
+            ),
     )
 }
 
@@ -165,19 +190,28 @@ fun AccountMorphContainer(
 ) {
     val calm = AppSettings.ui.collectAsState().value.reduceAnimation || systemAnimationsRemoved()
     LaunchedEffect(state.open, calm) {
-        if (state.open) state.present = true
-        state.settled = false
-        if (calm) {
-            state.progress.snapTo(if (state.open) 1f else 0f)
-        } else if (state.open) {
-            state.progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = 340f))
-        } else {
-            state.progress.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+        val opening = state.open
+        if (opening && !state.present) {
+            // A fresh grow always starts from the pill itself, even if a
+            // previous shrink was cut short by the container leaving.
+            state.progress.snapTo(0f)
+            state.present = true
+            // Let the card compose for one frame while it is still exactly
+            // the pill (face, content and dim all at zero), so composition
+            // never steals the morph's first frames.
+            if (!calm) withFrameNanos { }
         }
-        state.settled = state.open
-        if (!state.open) state.present = false
+        if (calm) {
+            state.progress.snapTo(if (opening) 1f else 0f)
+        } else {
+            // One spring both ways: reversing mid-flight keeps its velocity,
+            // so opening and shrinking are the same motion read backwards.
+            state.progress.animateTo(if (opening) 1f else 0f, spring(dampingRatio = 1f, stiffness = 230f))
+        }
+        if (!opening) state.present = false
     }
     androidx.activity.compose.BackHandler(enabled = state.open) { state.close() }
+    DisposableEffect(state) { onDispose { state.reset() } }
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.5f
     val card = colors.surfaceContainerHigh.compositeOver(colors.background)
@@ -197,11 +231,11 @@ fun AccountMorphContainer(
             ?.toPx(androidx.compose.ui.geometry.Size(cardWidthPx.toFloat(), cardWidthPx.toFloat()), this)
             ?: 32.dp.toPx()
     }
-    var cardSize by remember { mutableStateOf(IntSize.Zero) }
     val cardFocus = remember { FocusRequester() }
+    val morphShape = remember { MorphShape() }
     LaunchedEffect(state.settled) { if (state.settled) runCatching { cardFocus.requestFocus() } }
-    // The container's own size is the pill's, always: the card, its dim and
-    // its tap guard are measured loose and placed over the page, so growing
+    // The container's own size is the pill's, always: the card and its dim
+    // are measured loose and placed over the page, so growing
     // the card never moves the pill or the header that keeps its room.
     Layout(
         modifier = modifier
@@ -216,54 +250,42 @@ fun AccountMorphContainer(
                     Modifier.layoutId("pill")
                         .focusProperties { canFocus = !state.present }
                         .then(if (state.present) Modifier.clearAndSetSemantics {} else Modifier)
-                        .graphicsLayer { alpha = 1f - (state.progress.value * 2.2f).coerceIn(0f, 1f) },
+                        .graphicsLayer { alpha = 1f - morphFade(state.progress.value, 0.04f, 0.42f) },
                 ) { pill() }
             }
             if (state.present && nav != null) {
                 Box(
                     Modifier.layoutId("card").testTag("account-card")
                         .semantics { dialog() }
-                        .onSizeChanged { cardSize = it }
                         .offset { IntOffset(if (rtl) 0 else pillSize.width - cardWidthPx, 0) }
                         .requiredWidth(cardWidth)
                         .heightIn(max = cardMaxHeight)
                         .graphicsLayer {
                             val p = state.progress.value.coerceIn(0f, 1f)
+                            morphShape.p = p
+                            morphShape.pillWidth = pillSize.width.toFloat()
+                            morphShape.pillHeight = pillSize.height.toFloat()
+                            morphShape.rtl = rtl
+                            morphShape.cardRadius = cardRadiusPx
                             clip = true
-                            shape = MorphShape(p, pillSize.width.toFloat(), pillSize.height.toFloat(), rtl, cardRadiusPx)
-                            shadowElevation = 24.dp.toPx() * p
-                        }
-                        .background(card),
+                            shape = morphShape
+                            shadowElevation = 24.dp.toPx() * morphFade(p, 0.15f, 1f)
+                        },
                 ) {
-                    Box(Modifier.graphicsLayer { alpha = ((state.progress.value - 0.2f) / 0.8f).coerceIn(0f, 1f) }) {
+                    // The solid face arrives over the pill's glass instead of
+                    // replacing it in one frame, and leaves the same way: at
+                    // rest the card is invisible and the pill stands alone, so
+                    // neither end of the morph can pop.
+                    Box(
+                        Modifier.matchParentSize()
+                            .graphicsLayer { alpha = morphFade(state.progress.value, 0f, 0.38f) }
+                            .background(card),
+                    )
+                    Box(Modifier.graphicsLayer { alpha = morphFade(state.progress.value, 0.22f, 0.72f) }) {
                         Box(Modifier.focusRequester(cardFocus).focusable()) {
-                            AccountMenuContent(nav, enabled = state.settled) { state.close() }
+                            AccountMenuContent(nav, enabled = state.settled, holdsTaps = state.open) { state.close() }
                         }
                     }
-                }
-                // While the container is still growing or shrinking, taps on it go
-                // nowhere: the rows wake only once it has landed.
-                if (!state.settled) {
-                    Box(
-                        Modifier.layoutId("guard")
-                            .clearAndSetSemantics {}
-                            .offset {
-                                val p = state.progress.value.coerceIn(0f, 1f)
-                                val w = (pillSize.width + (cardSize.width - pillSize.width) * p).toInt()
-                                IntOffset(if (rtl) 0 else pillSize.width - w, 0)
-                            }
-                            .layout { measurable, _ ->
-                                val p = state.progress.value.coerceIn(0f, 1f)
-                                val w = (pillSize.width + (cardSize.width - pillSize.width) * p).toInt().coerceAtLeast(0)
-                                val h = (pillSize.height + (cardSize.height - pillSize.height) * p).toInt().coerceAtLeast(0)
-                                val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
-                                layout(w, h) { placeable.place(0, 0) }
-                            }
-                            .clickable(
-                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                indication = null,
-                            ) {},
-                    )
                 }
             }
         },
@@ -278,14 +300,22 @@ fun AccountMorphContainer(
     }
 }
 
+/** A smoothstep between [from] and [to]: every fade in the morph reads the
+ *  one progress through this, so glass, face, content and dim crossfade on
+ *  the same clock as the geometry and reverse with it exactly. */
+private fun morphFade(p: Float, from: Float, to: Float): Float {
+    val t = ((p - from) / (to - from)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
 /** The grown card's clip at [p]: the pill's bounds easing to the card's, end-anchored. */
-private class MorphShape(
-    private val p: Float,
-    private val pillWidth: Float,
-    private val pillHeight: Float,
-    private val rtl: Boolean,
-    private val cardRadius: Float,
-) : Shape {
+private class MorphShape : Shape {
+    var p = 0f
+    var pillWidth = 0f
+    var pillHeight = 0f
+    var rtl = false
+    var cardRadius = 0f
+
     override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val w = pillWidth + (size.width - pillWidth) * p
         val h = pillHeight + (size.height - pillHeight) * p
@@ -297,15 +327,23 @@ private class MorphShape(
 
 /** The account card's inside, wherever the container stands. */
 @Composable
-fun AccountMenuContent(nav: AccountMenuNav, enabled: Boolean, onClose: () -> Unit) {
+fun AccountMenuContent(nav: AccountMenuNav, enabled: Boolean, holdsTaps: Boolean = true, onClose: () -> Unit) {
     val accounts by AccountStore.accounts.collectAsState()
     val signedIn by AccountStore.signedIn.collectAsState()
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Column(
         Modifier
-            .clickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null,
-            ) {}
+            // The card itself is the tap owner while it is open: taps on
+            // its face go nowhere instead of falling through to the page
+            // or the dim, and its rows answer once it has landed. While
+            // it shrinks back it holds nothing, so the page it is leaving
+            // (Settings, say) takes taps at once. No separate guard sits
+            // over the card: one left composed with its clickable merely
+            // disabled kept eating the landed rows' taps.
+            .then(
+                if (holdsTaps) Modifier.clickable(interactionSource = interaction, indication = null) {}
+                else Modifier,
+            )
             .verticalScroll(rememberScrollState())
             .padding(vertical = 16.dp),
     ) {
@@ -325,7 +363,10 @@ fun AccountMenuContent(nav: AccountMenuNav, enabled: Boolean, onClose: () -> Uni
         if (signedIn) accounts.forEach { acc ->
             Row(
                 Modifier.fillMaxWidth()
-                    .clickable(enabled = enabled) { if (!acc.active) AccountStore.switchTo(acc.id); onClose() }
+                    .then(
+                        if (enabled) Modifier.clickable { if (!acc.active) AccountStore.switchTo(acc.id); onClose() }
+                        else Modifier,
+                    )
                     .padding(horizontal = 24.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -431,7 +472,9 @@ fun AccountMenu(nav: AccountMenuNav, anchor: androidx.compose.ui.geometry.Rect? 
 @Composable
 private fun MenuLine(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 24.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth()
+            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 24.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(28.dp)) }

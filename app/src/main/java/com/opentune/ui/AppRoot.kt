@@ -706,7 +706,8 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
     // The tab pages' top-right pill (their own buttons and the account), held by the shell so it
     // stays put as the tabs change; each tab's root page says which buttons go in it.
     val tabPills = remember { com.opentune.ui.components.TabPillRegistry() }
-    val onTabRoot = dockTabs.any { it.route == route }
+    // Explore has no dock tab, but its header keeps the pill's room, so the pill stands there too.
+    val onTabRoot = dockTabs.any { it.route == route } || route == Tab.EXPLORE.route
 
     // Back on the first page while music plays: the app shrinks up into a pill at the
     // top, towards the notification's player, and goes to the background. Coming
@@ -1094,23 +1095,6 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
             // which draw their own inside the page (see GlassPage).
             if (mountStage >= MOUNT_CHROME && chromeRoute) com.opentune.ui.theme.SystemBarBackdrops(top = route != "liked" && route != "playlist/{id}" && route != "collection/{id}", bottom = true)
 
-            // The tab pill, top right of the page's box and over the pages, outside the recorded
-            // layer so its glass can sample them as they scroll under it. On a tab's root only:
-            // a page of its own (an album, Settings) has its own top bar, and the pill fades away.
-            if (mountStage >= MOUNT_CHROME && chromeVisible) CompositionLocalProvider(
-                LocalBackdrop provides backdrop.takeIf { sampled },
-                com.opentune.ui.components.LocalAccountMenu provides accountMenu,
-            ) {
-                com.opentune.ui.components.TabPillBar(
-                    tabPills,
-                    page = entry?.id,
-                    visible = onTabRoot,
-                    onOpenSettings = { pages.open("settings") },
-                    reduceMotion = chromeUi.reduceAnimation,
-                    modifier = Modifier.pageBleedPadding(pageBleed),
-                )
-            }
-
             // Floating chrome: the mini player above the nav pill and search button.
             // It sits outside the recorded layer, so its Liquid Glass can sample it.
             if (mountStage >= MOUNT_CHROME && chromeVisible) CompositionLocalProvider(LocalBackdrop provides backdrop.takeIf { sampled }) {
@@ -1173,6 +1157,26 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
                     PlayerStrip(vm, onExpand = { paneCollapsed = false })
                 }
             }
+
+            // The tab pill, top right of the page's box and over the pages, outside the recorded
+            // layer so its glass can sample them as they scroll under it. On a tab's root only:
+            // a page of its own (an album, Settings) has its own top bar, and the pill fades away.
+            // It stands after the floating chrome so the grown account card and its dim
+            // cover the dock and mini player too, as the card's dialog once did.
+            if (mountStage >= MOUNT_CHROME && chromeVisible) CompositionLocalProvider(
+                LocalBackdrop provides backdrop.takeIf { sampled },
+                com.opentune.ui.components.LocalAccountMenu provides accountMenu,
+            ) {
+                com.opentune.ui.components.TabPillBar(
+                    tabPills,
+                    page = entry?.id,
+                    visible = onTabRoot,
+                    onOpenSettings = { pages.open("settings") },
+                    reduceMotion = chromeUi.reduceAnimation,
+                    modifier = Modifier.pageBleedPadding(pageBleed),
+                )
+            }
+
 
             // Expanded windows: the player itself, docked on the end edge while a
             // song is loaded. It folds into the strip above, and back.

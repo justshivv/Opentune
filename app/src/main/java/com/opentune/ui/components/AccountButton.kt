@@ -33,8 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -68,17 +66,12 @@ fun AccountButton(
     plain: Boolean = false,
 ) {
     val account by AccountStore.account.collectAsState()
-    // In the app shell the button opens the account menu (switch, add, manage, Settings); elsewhere it opens Settings.
+    // In the pill the button grows the pill itself into the account card
+    // (switch, add, manage, Settings); elsewhere it opens Settings.
+    val morph = LocalAccountMorph.current
     val menu = LocalAccountMenu.current
-    val menuOpenState = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    var menuOpen by menuOpenState
-    // The menu opens from this button: the button's place on the window is kept as
-    // it is laid out, and the menu sets its card down on that very spot.
-    var anchor by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    val track = Modifier.onGloballyPositioned { anchor = it.boundsInWindow() }
-    if (menuOpen && menu != null) AccountMenu(menu, anchor = anchor, onDismiss = { menuOpen = false })
     @Suppress("NAME_SHADOWING")
-    val onClick: () -> Unit = if (menu != null) ({ menuOpen = true }) else onClick
+    val onClick: () -> Unit = if (morph != null && menu != null) ({ morph.show() }) else onClick
     // In the pill the photo keeps a ring of the pill's glass around it: at 40dp it ran into the
     // pill's rounded end, which cut its edge (and the update dot on its corner) off.
     val photoSize = if (plain) 36.dp else 44.dp
@@ -98,7 +91,7 @@ fun AccountButton(
             val said = com.opentune.i18n.Tr.t("Settings")
             val actions = swipe.accessibilityActions()
             Box(
-                Modifier.size(44.dp).clip(CircleShape).then(track).then(swipe.modifier)
+                Modifier.size(44.dp).clip(CircleShape).then(swipe.modifier)
                     .clickable(onClickLabel = "Settings", role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
                     .clearAndSetSemantics {
                         contentDescription = said
@@ -118,7 +111,7 @@ fun AccountButton(
         return
     }
     WithUpdateDot {
-        GlassIconButton(ImageVector.vectorResource(AppIcons.Settings), "Settings", onClick, track.then(swipe.modifier)) { face() }
+        GlassIconButton(ImageVector.vectorResource(AppIcons.Settings), "Settings", onClick, swipe.modifier) { face() }
     }
 }
 
