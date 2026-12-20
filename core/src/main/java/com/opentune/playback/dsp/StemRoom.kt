@@ -93,7 +93,8 @@ internal fun sabineRt60(
  * much the wall swallowed. The late tail is a small feedback network
  * whose ring is the room's Sabine time.
  *
- * Bounded by tier: the low tier places three voices with a shorter
+ * Bounded by tier: the low tier places the two voices its splitter
+ * sounds (sub and centre, the rest merged into them) with a shorter
  * tail, the rest five; every ring and state is fixed at construction
  * and the steady state allocates nothing. A non-finite sample is
  * heard as silence, and a tail line that ever goes non-finite is
@@ -110,7 +111,42 @@ internal class StemRoom(
     val latencyFrames: Int get() = splitter.latencyFrames
 
     /** Voices actually placed at this tier; merged stems ride their keeper. */
-    val voiceBudget: Int get() = if (tier == StemTier.LOW) 3 else splitter.stemCount
+    val voiceBudget: Int get() = if (tier == StemTier.LOW) 2 else splitter.stemCount
+
+    /**
+     * Stems that sound at this tier. On the low tier the splitter
+     * merges voice and sides into the centre, so those stems are
+     * silence by construction and are skipped whole — no placement,
+     * no wall reflections, no history written for a voice that
+     * cannot sound.
+     */
+    private val activeStem = BooleanArray(splitter.stemCount) { s ->
+        tier != StemTier.LOW || s == Stem.SUB.ordinal || s == Stem.CENTRE.ordinal
+    }
+
+    // Placement and wall geometry depend only on where the stems
+    // stand and the room's shape, not on the sample passing through.
+    // They are worked out when those move — trigonometry, roots and
+    // mirror paths once — and the per-frame work is ring reads and
+    // multiply-adds against the standing coefficients. The wet
+    // level still glides per frame and multiplies the wall gains.
+    private val glide = glideAlpha()
+    private var geometryPlacements: List<StemPlacement>? = null
+    private var geometryWidth = Float.NaN
+    private var geometryDepth = Float.NaN
+    private var geometryHeight = Float.NaN
+    private var geometryAbsorption = Float.NaN
+    private val placeSide = FloatArray(splitter.stemCount)
+    private val placeLag = FloatArray(splitter.stemCount)
+    private val placePanL = FloatArray(splitter.stemCount)
+    private val placePanR = FloatArray(splitter.stemCount)
+    private val placeShade = FloatArray(splitter.stemCount)
+    private val placeDull = FloatArray(splitter.stemCount)
+    private val placeLevel = FloatArray(splitter.stemCount)
+    private val wallDelay = Array(splitter.stemCount) { FloatArray(6) }
+    private val wallGainL = Array(splitter.stemCount) { FloatArray(6) }
+    private val wallGainR = Array(splitter.stemCount) { FloatArray(6) }
+    private var wallTone = 1f
 
     // Per stem, per ear: the direct sound's short ring for the far
     // ear's delay, its shadow and behind dullness, its height notch.
@@ -159,14 +195,16 @@ internal class StemRoom(
             wet = params.wet.coerceIn(0f, 1f)
             started = true
         }
-        wet += (params.wet.coerceIn(0f, 1f) - wet) * glideAlpha()
+        wet += (params.wet.coerceIn(0f, 1f) - wet) * glide
         shapeTail(params)
         shapeNotches(params)
+        refreshGeometry(params)
 
         var outL = 0f
         var outR = 0f
         var tailFeed = 0f
         for (s in 0 until splitter.stemCount) {
+            if (!activeStem[s]) continue
             val placement = params.placements.getOrNull(s) ?: StemPlacement()
             val gain = placement.gain.coerceIn(0f, 2f)
             // The stem as one voice: its own stereo is where it was
@@ -176,30 +214,21 @@ internal class StemRoom(
             tailFeed += voice
             if (gain <= 0f) continue
 
-            val azimuth = placement.azimuthDeg.coerceIn(-180f, 180f) * DEG
-            val elevation = placement.elevationDeg.coerceIn(-60f, 80f) * DEG
-            val horizontal = cos(elevation)
-            val side = sin(azimuth) * horizontal
-            val ahead = cos(azimuth) * horizontal
-            val distance = placement.distanceM.coerceIn(0.3f, 12f)
-            val level = 1f / (1f + 0.35f * (distance - 1f).coerceAtLeast(0f))
+            val side = placeSide[s]
+            val level = placeLevel[s]
 
             // Far ear later, by the trip around the head.
             earRing[s][0][earAt] = voice
             earRing[s][1][earAt] = voice
-            val lag =
-                HEAD_RADIUS_M / SPEED_OF_SOUND *
-                    (abs(azimuth) * horizontal + abs(side)) * sampleRate
-            var heardL = if (side > 0f) readEar(s, 0, lag) else voice
-            var heardR = if (side < 0f) readEar(s, 1, lag) else voice
+            var heardL = if (side > 0f) readEar(s, 0, placeLag[s]) else voice
+            var heardR = if (side < 0f) readEar(s, 1, placeLag[s]) else voice
 
             // Near ear louder, equal power across the head.
-            val angle = (side.coerceIn(-1f, 1f) + 1f) * (PI.toFloat() / 4f)
-            heardL *= cos(angle) * 1.22f
-            heardR *= sin(angle) * 1.22f
+            heardL *= placePanL[s]
+            heardR *= placePanR[s]
 
             // Far ear in the head's shadow.
-            val shade = abs(side) * 0.65f
+            val shade = placeShade[s]
             if (shade > 0.01f) {
                 if (side > 0f) {
                     shadow[s][0] += (1f - shade) * (heardL - shadow[s][0])
@@ -216,7 +245,7 @@ internal class StemRoom(
             }
 
             // Behind duller; height notched.
-            val dull = (-ahead).coerceAtLeast(0f) * 0.5f
+            val dull = placeDull[s]
             behind[s][0] += 0.3f * (heardL - behind[s][0])
             behind[s][1] += 0.3f * (heardR - behind[s][1])
             heardL = heardL * (1f - dull) + behind[s][0] * dull
@@ -228,7 +257,7 @@ internal class StemRoom(
             outR += heardR * level
 
             // The six walls answer.
-            wallEchoes(s, placement, params)
+            wallEchoes(s)
             outL += echoOut[0]
             outR += echoOut[1]
         }
@@ -256,71 +285,114 @@ internal class StemRoom(
         started = false
         shapedFor = Float.NaN
         notchKey = Float.NaN
+        geometryPlacements = null
     }
 
     /**
-     * Six first reflections for one stem. The listener stands at the
-     * room's centre, ears [EAR_HEIGHT_M] up; the stem stands where
-     * placed; each wall mirrors it, and the mirror's distance is the
-     * reflection's path. Level falls with path and with what the wall
-     * swallowed; the mirror's side decides the ears, dulled by the
-     * wall. Paths longer than the history holds are simply not
-     * heard — a room that large is a hall, and its first reflections
-     * arrive as tail.
+     * Works out the placement and wall coefficients when where the
+     * stems stand or the room's shape moves, and only then. The
+     * listener stands at the room's centre, ears [EAR_HEIGHT_M] up;
+     * each wall mirrors the stem, and the mirror's distance is the
+     * reflection's path. Level falls with path and with what the
+     * wall swallowed; the mirror's side decides the ears. Paths
+     * longer than the history holds are given no gain — a room that
+     * large is a hall, and its first reflections arrive as tail.
+     * Wall gains are stored without the wet level, which glides per
+     * frame and multiplies them as they are heard.
      */
-    private fun wallEchoes(
-        stem: Int,
-        placement: StemPlacement,
-        params: StemRoomParams,
-    ) {
+    private fun refreshGeometry(params: StemRoomParams) {
+        if (params.placements == geometryPlacements &&
+            params.widthM == geometryWidth && params.depthM == geometryDepth &&
+            params.heightM == geometryHeight && params.absorption == geometryAbsorption
+        ) {
+            return
+        }
+        geometryPlacements = params.placements
+        geometryWidth = params.widthM
+        geometryDepth = params.depthM
+        geometryHeight = params.heightM
+        geometryAbsorption = params.absorption
         val width = params.widthM.coerceIn(2f, 20f)
         val depth = params.depthM.coerceIn(2f, 20f)
         val height = params.heightM.coerceIn(2f, 10f)
         val absorption = params.absorption.coerceIn(0f, 1f)
-        val azimuth = placement.azimuthDeg.coerceIn(-180f, 180f) * DEG
-        val elevation = placement.elevationDeg.coerceIn(-60f, 80f) * DEG
-        val distance = placement.distanceM.coerceIn(0.3f, 12f)
-        // Stem position relative to the listener: x right, y up, z ahead.
-        val sx = sin(azimuth) * cos(elevation) * distance
-        val sy = EAR_HEIGHT_M + sin(elevation) * distance
-        val sz = cos(azimuth) * cos(elevation) * distance
-        var echoL = 0f
-        var echoR = 0f
-        val reflect = (1f - absorption) * wet
-        for (wall in 0 until 6) {
-            // The stem mirrored in this wall, listener at the centre.
-            val ix =
-                when (wall) {
+        wallTone = 1f - absorption * 0.7f
+        for (s in 0 until splitter.stemCount) {
+            if (!activeStem[s]) continue
+            val placement = params.placements.getOrNull(s) ?: StemPlacement()
+            val azimuth = placement.azimuthDeg.coerceIn(-180f, 180f) * DEG
+            val elevation = placement.elevationDeg.coerceIn(-60f, 80f) * DEG
+            val horizontal = cos(elevation)
+            val side = sin(azimuth) * horizontal
+            val ahead = cos(azimuth) * horizontal
+            val distance = placement.distanceM.coerceIn(0.3f, 12f)
+            placeSide[s] = side
+            placeLag[s] = HEAD_RADIUS_M / SPEED_OF_SOUND *
+                    (abs(azimuth) * horizontal + abs(side)) * sampleRate
+            val angle = (side.coerceIn(-1f, 1f) + 1f) * (PI.toFloat() / 4f)
+            placePanL[s] = cos(angle) * 1.22f
+            placePanR[s] = sin(angle) * 1.22f
+            placeShade[s] = abs(side) * 0.65f
+            placeDull[s] = (-ahead).coerceAtLeast(0f) * 0.5f
+            placeLevel[s] = 1f / (1f + 0.35f * (distance - 1f).coerceAtLeast(0f))
+            // Stem position relative to the listener: x right, y up, z ahead.
+            val sx = sin(azimuth) * cos(elevation) * distance
+            val sy = EAR_HEIGHT_M + sin(elevation) * distance
+            val sz = cos(azimuth) * cos(elevation) * distance
+            val reflect = 1f - absorption
+            for (wall in 0 until 6) {
+                // The stem mirrored in this wall, listener at the centre.
+                val ix = when (wall) {
                     0 -> -width - sx
                     1 -> width - sx
                     else -> sx
                 }
-            val iy =
-                when (wall) {
+                val iy = when (wall) {
                     2 -> -sy
                     3 -> 2f * height - sy
                     else -> sy
                 } - EAR_HEIGHT_M
-            val iz =
-                when (wall) {
+                val iz = when (wall) {
                     4 -> -depth - sz
                     5 -> depth - sz
                     else -> sz
                 }
-            val path = sqrt(ix * ix + iy * iy + iz * iz).coerceAtLeast(0.1f)
-            val delaySamples = path / SPEED_OF_SOUND * sampleRate
-            if (delaySamples >= echoRing[stem].size - 2) continue
-            val heard = readEcho(stem, delaySamples) * reflect / (1f + path)
-            val side = (ix / path).coerceIn(-1f, 1f)
-            val angle = (side + 1f) * (PI.toFloat() / 4f)
-            echoL += heard * cos(angle)
-            echoR += heard * sin(angle)
+                val path = sqrt(ix * ix + iy * iy + iz * iz).coerceAtLeast(0.1f)
+                val delaySamples = path / SPEED_OF_SOUND * sampleRate
+                wallDelay[s][wall] = delaySamples
+                if (delaySamples >= echoRing[s].size - 2) {
+                    wallGainL[s][wall] = 0f
+                    wallGainR[s][wall] = 0f
+                } else {
+                    val heard = reflect / (1f + path)
+                    val mirrorSide = (ix / path).coerceIn(-1f, 1f)
+                    val mirrorAngle = (mirrorSide + 1f) * (PI.toFloat() / 4f)
+                    wallGainL[s][wall] = heard * cos(mirrorAngle)
+                    wallGainR[s][wall] = heard * sin(mirrorAngle)
+                }
+            }
         }
-        // Walls swallow treble first: the answer is dulled by how
-        // much they took, one state a side.
-        val tone = 1f - absorption * 0.7f
-        echoTone[stem][0] += tone * (echoL - echoTone[stem][0])
-        echoTone[stem][1] += tone * (echoR - echoTone[stem][1])
+    }
+
+    /**
+     * Six first reflections for one stem, from the standing wall
+     * coefficients: each wall's history read at its path delay,
+     * scaled by its gain and the gliding wet level, dulled by how
+     * much the walls swallowed.
+     */
+    private fun wallEchoes(stem: Int) {
+        var echoL = 0f
+        var echoR = 0f
+        for (wall in 0 until 6) {
+            val gainL = wallGainL[stem][wall]
+            val gainR = wallGainR[stem][wall]
+            if (gainL == 0f && gainR == 0f) continue
+            val heard = readEcho(stem, wallDelay[stem][wall]) * wet
+            echoL += heard * gainL
+            echoR += heard * gainR
+        }
+        echoTone[stem][0] += wallTone * (echoL - echoTone[stem][0])
+        echoTone[stem][1] += wallTone * (echoR - echoTone[stem][1])
         echoOut[0] = echoTone[stem][0]
         echoOut[1] = echoTone[stem][1]
     }

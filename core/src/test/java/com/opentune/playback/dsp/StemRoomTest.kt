@@ -42,9 +42,9 @@ class StemRoomTest {
         val inputR = FloatArray(frames)
         for (i in 0 until frames) {
             inputL[i] = noise() * 0.4f +
-                (0.3 * sin(2 * PI * 440 * i / sampleRate)).toFloat()
+                    (0.3 * sin(2 * PI * 440 * i / sampleRate)).toFloat()
             inputR[i] = noise() * 0.4f +
-                (0.3 * sin(2 * PI * 554 * i / sampleRate)).toFloat()
+                    (0.3 * sin(2 * PI * 554 * i / sampleRate)).toFloat()
         }
         val splitter = StemSplitter(sampleRate)
         val out = FloatArray(splitter.stemCount * 2)
@@ -191,7 +191,7 @@ class StemRoomTest {
 
     @Test
     fun voiceBudgetFollowsTier() {
-        assertEquals(3, StemRoom(sampleRate, StemTier.LOW).voiceBudget)
+        assertEquals(2, StemRoom(sampleRate, StemTier.LOW).voiceBudget)
         assertEquals(5, StemRoom(sampleRate, StemTier.MEDIUM).voiceBudget)
         assertEquals(512, StemRoom(sampleRate, StemTier.LOW).latencyFrames)
         assertEquals(1_024, StemRoom(sampleRate, StemTier.MEDIUM).latencyFrames)

@@ -17,14 +17,31 @@ class CostBudgetTest {
     )
 
     @Test
+    fun tierBudgetIsTheWholeDeviceAndTheShareIsOneProcessor() {
+        // Three processors run the same parameters, so a plan fits
+        // into a third of the tier's total and the worst case of all
+        // three at once is the total itself.
+        assertEquals(600, DeviceTier.LOW.shareMacPerSample)
+        assertEquals(1_200, DeviceTier.MID.shareMacPerSample)
+        assertEquals(1_800, DeviceTier.HIGH.shareMacPerSample)
+        assertEquals(2_400, DeviceTier.FLAGSHIP.shareMacPerSample)
+        for (tier in DeviceTier.entries) {
+            assertEquals(
+                tier.budgetMacPerSample,
+                tier.shareMacPerSample * DeviceTier.PROCESSORS,
+            )
+        }
+    }
+
+    @Test
     fun everythingAtBestQualityWhenBudgetAllows() {
         val plan =
             CostBudgetAllocator.allocate(
-                listOf(engine("eq", 10, 20, 10), engine("room", 5, 60, 30, 0)),
+                listOf(engine("eq", 10, 200, 100), engine("room", 5, 600, 300, 0)),
                 DeviceTier.FLAGSHIP,
             )
         assertTrue(plan.withinBudget)
-        assertEquals(80, plan.totalMacPerSample)
+        assertEquals(800, plan.totalMacPerSample)
         assertFalse(plan.allocations.any { it.degraded })
     }
 
@@ -33,11 +50,11 @@ class CostBudgetTest {
         val plan =
             CostBudgetAllocator.allocate(
                 listOf(
-                    engine("eq", priority = 10, 20, 10),
-                    engine("room", priority = 5, 60, 30, 10),
-                    engine("preview", priority = 1, 40, 10, 0),
+                    engine("eq", priority = 10, 2_000, 1_000),
+                    engine("room", priority = 5, 6_000, 3_000, 1_000),
+                    engine("preview", priority = 1, 4_000, 1_000, 0),
                 ),
-                DeviceTier.MID, // budget 90; best total is 120
+                DeviceTier.MID, // budget 3_600; best total is 12_000
             )
         assertTrue(plan.withinBudget)
         assertTrue(plan.totalMacPerSample <= DeviceTier.MID.budgetMacPerSample)
@@ -50,11 +67,11 @@ class CostBudgetTest {
     fun impossibleFloorsAreReportedHonestly() {
         val plan =
             CostBudgetAllocator.allocate(
-                listOf(engine("eq", 10, 100, 80), engine("room", 5, 90, 70)),
-                DeviceTier.LOW, // budget 40; floors alone cost 150
+                listOf(engine("eq", 10, 10_000, 8_000), engine("room", 5, 9_000, 7_000)),
+                DeviceTier.LOW, // budget 1_800; floors alone cost 15_000
             )
         assertFalse(plan.withinBudget)
-        assertEquals(150, plan.totalMacPerSample)
+        assertEquals(15_000, plan.totalMacPerSample)
     }
 
     @Test

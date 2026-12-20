@@ -118,6 +118,17 @@ class Biquad(
     }
 }
 
+/**
+ * How much of the filter cascade stands: the whole stack, the
+ * listener's own bands and shelves alone, or nothing. The cost plan
+ * and the watchdog shed the cascade in that order, last of all.
+ */
+enum class EqLevel {
+    FULL,
+    SIMPLE,
+    OFF,
+}
+
 /** Everything the processor applies, as one immutable snapshot. */
 data class DspParams(
     val equalizer: EqualizerSettings = EqualizerSettings(),
@@ -185,14 +196,21 @@ data class DspParams(
                 equalizer.preampDb > 0 || equalizer.bassDb > 0 || equalizer.trebleDb > 0 || equalizer.bands.any { it > 0 }
                 ))
 
-    /** The filter stages to run, given the sample rate. */
-    fun stages(sampleRate: Int): List<() -> Biquad> {
+    /**
+     * The filter stages to run, given the sample rate and how much of
+     * the cascade the cost plan allows: [EqLevel.SIMPLE] keeps the
+     * listener's own bands and tone shelves and stands the headphone
+     * correction, bass boost and Clarity down; [EqLevel.OFF] runs no
+     * stage at all. The full cascade is the default.
+     */
+    fun stages(sampleRate: Int, eqLevel: EqLevel = EqLevel.FULL): List<() -> Biquad> {
+        if (eqLevel == EqLevel.OFF) return emptyList()
         val fs = sampleRate.toDouble()
         val nyquistSafe = fs * 0.45
         val out = mutableListOf<() -> Biquad>()
         // The headphone correction first: it flattens the headphones, and the
         // listener's own EQ then shapes a neutral sound.
-        headphone?.filters?.forEach { f ->
+        if (eqLevel == EqLevel.FULL) headphone?.filters?.forEach { f ->
             val freq = f.freqHz.toDouble()
             if (freq <= 0 || freq >= nyquistSafe) return@forEach
             val q = f.q.toDouble().coerceAtLeast(0.1)
@@ -212,8 +230,10 @@ data class DspParams(
             if (equalizer.bassDb != 0f) out += { Biquad.lowShelf(fs, 120.0, equalizer.bassDb.toDouble()) }
             if (equalizer.trebleDb != 0f && 8_000.0 < nyquistSafe) out += { Biquad.highShelf(fs, 8_000.0, equalizer.trebleDb.toDouble()) }
         }
-        if (bassBoost > 0) out += { Biquad.lowShelf(fs, 100.0, bassBoost / 1000.0 * MAX_BASS_BOOST_DB) }
-        if (clarity) {
+        if (eqLevel == EqLevel.FULL && bassBoost > 0) {
+            out += { Biquad.lowShelf(fs, 100.0, bassBoost / 1000.0 * MAX_BASS_BOOST_DB) }
+        }
+        if (eqLevel == EqLevel.FULL && clarity) {
             // Cut rumble below hearing, firm up the bass, clear low-mid mud,
             // lift the presence band and the air above 10 kHz. Tuned so that,
             // with its headroom, music plays as loud as with Clarity off
@@ -226,6 +246,28 @@ data class DspParams(
             if (10_500.0 < nyquistSafe) out += { Biquad.highShelf(fs, 10_500.0, 3.2) }
         }
         return out
+    }
+
+    /**
+     * How many cascade stages [eqLevel] runs, counted the way the
+     * cost plan counts them: every stage that could run at some
+     * sample rate, so the plan never under-counts a low-rate stream
+     * that skips the highest shelves.
+     */
+    internal fun stageCount(eqLevel: EqLevel): Int {
+        if (eqLevel == EqLevel.OFF) return 0
+        var count = 0
+        if (eqLevel == EqLevel.FULL) {
+            count += headphone?.filters?.size ?: 0
+            if (bassBoost > 0) count++
+            if (clarity) count += 5
+        }
+        if (eqActive) {
+            count += equalizer.bands.count { it != 0f }
+            if (equalizer.bassDb != 0f) count++
+            if (equalizer.trebleDb != 0f) count++
+        }
+        return count
     }
 
     /**
@@ -320,27 +362,33 @@ internal fun StudioRackParams.essentialsOnly(): StudioRackParams = StudioRackPar
     utility = utility,
 )
 
-/** Declared cost of the rack's switched-on units, MAC per sample frame. */
+/**
+ * Declared cost of the rack's switched-on units, MAC-equivalent per
+ * sample frame. The units that call a transcendental per frame —
+ * compressor, saturation, chorus, stereo balance — are counted for
+ * it, at roughly twenty MAC a call; the rest are their multiply-adds.
+ */
 internal fun rackCostMac(params: StudioRackParams): Int {
     var cost = 0
-    if (params.gate.enabled) cost += 4
-    if (params.compressor.enabled) cost += 8
-    if (params.transient.enabled) cost += 4
-    if (params.saturation.enabled) cost += 10
-    if (params.filter.enabled) cost += 8
-    if (params.chorus.enabled) cost += 10
-    if (params.delay.enabled) cost += 12
-    if (params.stereo.enabled) cost += 3
-    if (params.utility.enabled) cost += 3
+    if (params.gate.enabled) cost += 12
+    if (params.compressor.enabled) cost += 40
+    if (params.transient.enabled) cost += 12
+    if (params.saturation.enabled) cost += 80
+    if (params.filter.enabled) cost += 16
+    if (params.chorus.enabled) cost += 56
+    if (params.delay.enabled) cost += 16
+    if (params.stereo.enabled) cost += 44
+    if (params.utility.enabled) cost += 6
     return cost
 }
 
 /**
- * What the engines will actually do for one [DspParams] on one device:
- * the cost plan's verdict, already degraded to fit the tier. The room
- * and the equalizer are never degraded away — if even their floors
- * pass the budget, the optional engines are off and the plan says so
- * through [withinBudget] instead of pretending.
+ * What the chain will actually do for one [DspParams] on one device:
+ * every stage's standing after the cost plan fitted it into one
+ * processor's share of the tier budget, the total that fitting
+ * counted, and what was degraded to get there. [withinBudget] is
+ * false only when even the floor — the base chain alone — passes
+ * the share; it is surfaced on the processor, never silently over.
  */
 internal data class EnginePlan(
     val crossfeed: CrossfeedParams,
@@ -350,8 +398,23 @@ internal data class EnginePlan(
     /** Null runs the rack and the room in series, as before the mixer. */
     val mixer: MixerParams?,
     val loudnessDb: Float,
+    /** The room as it stands; null is shed or off. */
+    val room: RoomParams?,
+    /** Whether the orbit turns. */
+    val orbit: Boolean,
+    /** Whether spatial widening stands. */
+    val spatialWiden: Boolean,
+    /** How much of the filter cascade stands. */
+    val eqLevel: EqLevel,
+    /** The watchdog shed stage this plan was made at; 0 is running whole. */
+    val shedLevel: Int,
+    /** The counted cost of everything that will run, per sample frame. */
+    val totalMacPerSample: Int,
+    /** One processor's share of the tier budget, per sample frame. */
     val budgetMacPerSample: Int,
     val withinBudget: Boolean,
+    /** What the fitting stood down, in the order it stood it down. */
+    val degraded: List<String>,
 )
 
 /** One step down the tiers, for a watchdog probation. */
@@ -363,138 +426,213 @@ private fun DeviceTier.steppedDown(): DeviceTier = when (this) {
 }
 
 /**
- * Fits the engines of [p] into its tier's budget. Degradation order is
- * by priority, lowest first: mixer sends (room send, then the mixer
- * itself, falling back to the series rack), rack units (delay and
- * chorus first, then down to the essentials, then off), the stem
- * room's tier, crossfeed. On the low tier the rack is capped before
- * the fitting even starts. [paused] is the watchdog's verdict: the
- * engines stand down entirely and the existing chain plays dry.
- * [probation] fits against one tier lower until the chain proves it
- * can keep time again.
+ * One candidate standing of the whole chain, before it is fitted.
+ * The plan walks these down a degradation ladder, counting the work
+ * each candidate would actually run — including the series rack and
+ * room a dropped mixer falls back to, and the room or crossfeed a
+ * dropped stem room lets back in — so the counted total is the
+ * total that runs, at every step, with no interaction left
+ * unbudgeted between engines that stand down for each other.
  */
-internal fun planEngines(p: DspParams, paused: Boolean, probation: Boolean): EnginePlan {
-    if (paused) {
-        return EnginePlan(
-            crossfeed = CrossfeedParams(),
-            stemRoom = null,
-            stemTier = p.stemTier,
-            rack = null,
-            mixer = null,
-            loudnessDb = 0f,
-            budgetMacPerSample = p.tier.budgetMacPerSample,
-            withinBudget = true,
-        )
-    }
+private data class ChainConfig(
+    val crossfeed: CrossfeedParams,
+    val stemRoom: StemRoomParams?,
+    val stemTier: StemTier,
+    val rack: StudioRackParams?,
+    val mixer: MixerParams?,
+    val loudnessDb: Float,
+    val room: RoomParams?,
+    val orbit: Boolean,
+    val spatialWiden: Boolean,
+    val eqLevel: EqLevel,
+) {
+    /** The room runs in series: no stem room over it, no mixer owning it. */
+    val seriesRoom: Boolean get() = room != null && stemRoom == null && mixer == null
+
+    /** The room runs as a mixer send return. */
+    val mixerRoom: Boolean
+        get() = mixer != null && mixer.roomSend > 0f && room != null && stemRoom == null
+
+    /** Crossfeed runs only while nothing else places the sound. */
+    val crossfeedRuns: Boolean
+        get() = crossfeed.mode != CrossfeedMode.OFF && crossfeed.amount > 0f &&
+                stemRoom == null && !seriesRoom && !mixerRoom && !orbit
+
+    /** The rack runs in series, or as a send with its send up. */
+    val rackRuns: Boolean
+        get() = rack?.anyEnabled == true && (mixer == null || mixer.rackSend > 0f)
+}
+
+/**
+ * The counted cost of [config] under [p], MAC-equivalent per sample
+ * frame. The table, derived from the engines as built:
+ *
+ * - base chain 16 (glides, balance, dither and the block guard),
+ *   the limiter 12 while anything can boost, and 20 reserved for
+ *   the bass swap a mix can start at any moment;
+ * - a cascade stage 10 (a stereo double-precision biquad);
+ * - widening 6, the orbit 56 (its per-frame trigonometry and
+ *   shading), crossfeed 20, loudness 4;
+ * - the room 120: its sixteen-line tail is about a hundred, the
+ *   placed cues, eight echo taps and diffusers the rest;
+ * - the stem room by tier, dominated by the splitter's transforms:
+ *   the low tier runs six 512-point transforms a 128-frame hop
+ *   (about 540) with two voices placed, the full tiers twelve
+ *   1024-point transforms a 256-frame hop (about 1,200) with five;
+ * - the rack by its units (see [rackCostMac]), the mixer graph 24
+ *   for its buses, sends and compensation delays.
+ *
+ * A cascade redesign crossfades two cascades for 30 ms; that
+ * transient is the watchdog's to catch, not the steady plan's.
+ */
+private fun chainCostMac(p: DspParams, config: ChainConfig): Int {
+    var cost = BASE_CHAIN_MAC + BASS_SWAP_RESERVE_MAC
+    if (p.canBoost) cost += LIMITER_MAC
+    cost += p.stageCount(config.eqLevel) * EQ_STAGE_MAC
+    if (config.spatialWiden) cost += WIDEN_MAC
+    if (config.orbit) cost += ORBIT_MAC
+    if (config.crossfeedRuns) cost += CROSSFEED_MAC
+    if (config.stemRoom != null) cost += stemCostMac(config.stemTier)
+    if (config.seriesRoom || config.mixerRoom) cost += ROOM_COST_MAC
+    if (config.mixer != null) cost += MIXER_COST_MAC
+    if (config.rackRuns) cost += config.rack?.let(::rackCostMac) ?: 0
+    if (config.loudnessDb != 0f) cost += LOUDNESS_MAC
+    return cost
+}
+
+private fun stemCostMac(tier: StemTier): Int = when (tier) {
+    StemTier.LOW -> 700
+    StemTier.MEDIUM -> 1_520
+    StemTier.HIGH -> 1_540
+}
+
+/**
+ * Fits the chain of [p] into one processor's share of its tier's
+ * budget. The ladder stands work down in priority order — mixer
+ * sends, rack units, the stem room's tier, crossfeed, loudness,
+ * the orbit, widening, the room, and the cascade last — recounting
+ * the whole chain after every step, because standing one engine
+ * down can let another back in: a dropped mixer returns the rack
+ * and room to series, a dropped stem room returns the room and
+ * crossfeed. The walk stops as soon as the counted total fits, so
+ * a tier keeps every feature it can afford and loses the dearest
+ * first. On the low tier the rack's time units never run, whatever
+ * the sums say. [shedLevel] is the watchdog's verdict: at 1 and
+ * above the newer engines stand down before the fitting starts.
+ * [probation] fits against one tier lower until the chain proves
+ * it can keep time again.
+ */
+internal fun planEngines(
+    p: DspParams,
+    shedLevel: Int = 0,
+    probation: Boolean = false,
+): EnginePlan {
     val tier = if (probation) p.tier.steppedDown() else p.tier
+    val budget = tier.shareMacPerSample
+    val degraded = mutableListOf<String>()
     // The low tier never runs the rack's time units, whatever the sums say.
-    val rack = p.studioRack?.let { if (tier == DeviceTier.LOW) it.withoutDelayChorus() else it }
+    var rack = p.studioRack
+    if (tier == DeviceTier.LOW && rack != null &&
+        (rack.delay.enabled || rack.chorus.enabled)
+    ) {
+        rack = rack.withoutDelayChorus()
+        degraded += "rack time units"
+    }
     val mixerWanted = p.mixer != null && (p.mixer.dry != 1f ||
             (p.mixer.rackSend > 0f && rack?.anyEnabled == true) ||
             (p.mixer.roomSend > 0f && p.room != null && p.stemRoom == null))
-    val costs = mutableListOf<EngineCost>()
-    val eqStages = (if (p.equalizer.enabled) p.equalizer.bands.count { it != 0f } else 0) +
-            (p.equalizer.headphone?.filters?.size ?: 0) + if (p.clarity) 5 else 0
-    if (eqStages > 0) {
-        costs += EngineCost("eq", 100, listOf(QualityLevel("full", eqStages * 4)))
-    }
-    if (p.eightDPeriod > 0f || p.spacePeriod > 0f) {
-        costs += EngineCost("orbit", 80, listOf(QualityLevel("full", 14)))
-    }
-    if (p.room != null && !mixerWanted && p.stemRoom == null) {
-        costs += EngineCost("room", 90, listOf(QualityLevel("full", ROOM_COST_MAC)))
-    }
-    // Crossfeed stands down while a room or the orbit stands, so it
-    // declares no cost then: the budget is for work that will run.
-    val crossfeedStands = p.room == null && p.stemRoom == null &&
-            p.eightDPeriod <= 0f && p.spacePeriod <= 0f
-    if (crossfeedStands && p.crossfeed.mode != CrossfeedMode.OFF && p.crossfeed.amount > 0f) {
-        costs += EngineCost(
-            "crossfeed", 60,
-            listOf(QualityLevel("full", 20), QualityLevel("off", 0)),
-        )
-    }
-    val stemLevels = listOf(
-        StemTier.HIGH to 85, StemTier.MEDIUM to 55, StemTier.LOW to 30,
-    ).filter { it.first.ordinal <= p.stemTier.ordinal }
-    if (p.stemRoom != null) {
-        costs += EngineCost(
-            "stem", 50,
-            stemLevels.map { QualityLevel(it.first.name.lowercase(), it.second) } +
-                    QualityLevel("off", 0),
-        )
-    }
-    if (mixerWanted && p.mixer != null) {
-        val rackMac = if (p.mixer.rackSend > 0f && rack != null) rackCostMac(rack) else 0
-        val roomMac = if (p.mixer.roomSend > 0f && p.room != null && p.stemRoom == null) {
-            ROOM_COST_MAC
-        } else {
-            0
-        }
-        costs += EngineCost(
-            "mixer", 30,
-            listOf(
-                QualityLevel("dry+rack+room", MIXER_COST_MAC + rackMac + roomMac),
-                QualityLevel("dry+rack", MIXER_COST_MAC + rackMac),
-                QualityLevel("off", 0),
-            ),
-        )
-    } else if (rack?.anyEnabled == true) {
-        costs += EngineCost(
-            "rack", 40,
-            listOf(
-                QualityLevel("full", rackCostMac(rack)),
-                QualityLevel("no-delay-chorus", rackCostMac(rack.withoutDelayChorus())),
-                QualityLevel("essentials", rackCostMac(rack.essentialsOnly())),
-                QualityLevel("off", 0),
-            ),
-        )
-    }
-    if (p.loudnessDb != 0f) {
-        costs += EngineCost("loudness", 70, listOf(QualityLevel("full", 2)))
-    }
-    val plan = CostBudgetAllocator.allocate(costs, tier)
-    fun level(id: String): Int = plan.allocationFor(id)?.levelIndex ?: 0
-    val crossfeed = if (level("crossfeed") > 0) CrossfeedParams() else p.crossfeed
-    var stemRoom = p.stemRoom
-    var stemTier = p.stemTier
-    if (stemRoom != null) {
-        val index = level("stem")
-        if (index >= stemLevels.size) {
-            stemRoom = null
-        } else {
-            stemTier = stemLevels[index].first
-        }
-    }
-    var rackOut = rack
-    var mixerOut: MixerParams? = if (mixerWanted) p.mixer else null
-    if (mixerWanted) {
-        when (level("mixer")) {
-            1 -> mixerOut = mixerOut?.copy(roomSend = 0f)
-            2 -> mixerOut = null // sends dropped: the rack and room run in series
-        }
-    } else if (rackOut?.anyEnabled == true) {
-        rackOut = when (level("rack")) {
-            1 -> rackOut?.withoutDelayChorus()
-            2 -> rackOut?.essentialsOnly()
-            3 -> null
-            else -> rackOut
-        }
-    }
-    return EnginePlan(
-        crossfeed = crossfeed,
-        stemRoom = stemRoom,
-        stemTier = stemTier,
-        rack = rackOut,
-        mixer = mixerOut,
+    var config = ChainConfig(
+        crossfeed = p.crossfeed,
+        stemRoom = p.stemRoom,
+        stemTier = p.stemTier,
+        rack = rack,
+        mixer = if (mixerWanted) p.mixer else null,
         loudnessDb = p.loudnessDb,
-        budgetMacPerSample = tier.budgetMacPerSample,
-        withinBudget = plan.withinBudget,
+        room = p.room,
+        orbit = p.eightDPeriod > 0f || p.spacePeriod > 0f,
+        spatialWiden = p.spatial,
+        eqLevel = EqLevel.FULL,
+    )
+    if (shedLevel >= 1) {
+        // The watchdog's first shed: the newer engines stand down
+        // and the older chain plays on, so a pause is heard as the
+        // engines resting, not as the sound stopping.
+        config = config.copy(
+            crossfeed = CrossfeedParams(),
+            stemRoom = null,
+            rack = null,
+            mixer = null,
+            loudnessDb = 0f,
+        )
+        degraded += "engines shed"
+    }
+    val stemTiersDown = StemTier.entries
+        .filter { it.ordinal < p.stemTier.ordinal }
+        .sortedByDescending { it.ordinal }
+    val ladder: List<Pair<String, (ChainConfig) -> ChainConfig>> = buildList {
+        add("mixer room send" to { c: ChainConfig ->
+            c.copy(mixer = c.mixer?.copy(roomSend = 0f))
+        })
+        add("mixer" to { c: ChainConfig -> c.copy(mixer = null) })
+        add("rack time units" to { c: ChainConfig ->
+            c.copy(rack = c.rack?.withoutDelayChorus())
+        })
+        add("rack units" to { c: ChainConfig ->
+            c.copy(rack = c.rack?.essentialsOnly())
+        })
+        add("rack" to { c: ChainConfig -> c.copy(rack = null) })
+        for (down in stemTiersDown) {
+            add("stem tier" to { c: ChainConfig -> c.copy(stemTier = down) })
+        }
+        add("stem room" to { c: ChainConfig -> c.copy(stemRoom = null) })
+        add("crossfeed" to { c: ChainConfig -> c.copy(crossfeed = CrossfeedParams()) })
+        add("loudness" to { c: ChainConfig -> c.copy(loudnessDb = 0f) })
+        add("orbit" to { c: ChainConfig -> c.copy(orbit = false) })
+        add("spatial widen" to { c: ChainConfig -> c.copy(spatialWiden = false) })
+        add("room" to { c: ChainConfig -> c.copy(room = null) })
+        add("equalizer curve" to { c: ChainConfig ->
+            if (c.eqLevel == EqLevel.FULL) c.copy(eqLevel = EqLevel.SIMPLE) else c
+        })
+        add("equalizer" to { c: ChainConfig -> c.copy(eqLevel = EqLevel.OFF) })
+    }
+    for ((name, step) in ladder) {
+        if (chainCostMac(p, config) <= budget) break
+        val next = step(config)
+        if (next != config) {
+            config = next
+            if (name !in degraded) degraded += name
+        }
+    }
+    val total = chainCostMac(p, config)
+    return EnginePlan(
+        crossfeed = config.crossfeed,
+        stemRoom = config.stemRoom,
+        stemTier = config.stemTier,
+        rack = config.rack,
+        mixer = config.mixer,
+        loudnessDb = config.loudnessDb,
+        room = config.room,
+        orbit = config.orbit,
+        spatialWiden = config.spatialWiden,
+        eqLevel = config.eqLevel,
+        shedLevel = shedLevel,
+        totalMacPerSample = total,
+        budgetMacPerSample = budget,
+        withinBudget = total <= budget,
+        degraded = degraded,
     )
 }
 
-private const val ROOM_COST_MAC = 28
-private const val MIXER_COST_MAC = 10
+private const val BASE_CHAIN_MAC = 16
+private const val BASS_SWAP_RESERVE_MAC = 20
+private const val LIMITER_MAC = 12
+private const val EQ_STAGE_MAC = 10
+private const val WIDEN_MAC = 6
+private const val ORBIT_MAC = 56
+private const val CROSSFEED_MAC = 20
+private const val LOUDNESS_MAC = 4
+private const val ROOM_COST_MAC = 120
+private const val MIXER_COST_MAC = 24
 
 /**
  * The app's audio chain, inserted ahead of ExoPlayer's own speed/pitch
@@ -604,6 +742,30 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private var plan: EnginePlan? = null
     private var planFor: DspParams? = null
     private var planState: WatchdogState? = null
+    private var appliedEqLevel: EqLevel? = null
+    private var appliedWiden: Boolean? = null
+
+    /**
+     * The cost plan in force, stated plainly for whoever asks: the
+     * counted total, one processor's share it was fitted into,
+     * whether it fits, and what was stood down to fit it. A plan
+     * over its share is visible here, never silently over.
+     */
+    @Volatile
+    var planWithinBudget: Boolean = true
+        private set
+
+    @Volatile
+    var planTotalMacPerSample: Int = 0
+        private set
+
+    @Volatile
+    var planBudgetMacPerSample: Int = 0
+        private set
+
+    @Volatile
+    var planDegraded: List<String> = emptyList()
+        private set
     private var mixerSwapper: MixerGraphSwapper? = null
     private var mixerGraphKey: MixerGraphKey? = null
     /** Bounded block the rack, mixer and loudness run over; never grown per buffer. */
@@ -666,6 +828,8 @@ class DspAudioProcessor : BaseAudioProcessor() {
         plan = null
         planFor = null
         planState = null
+        appliedEqLevel = null
+        appliedWiden = null
         mixerSwapper = null
         mixerGraphKey = null
         block = FloatArray(BLOCK_FRAMES * 2)
@@ -673,7 +837,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         return inputAudioFormat
     }
 
-    private fun rebuild(p: DspParams) {
+    private fun rebuild(p: DspParams, made: EnginePlan) {
         // Only the equalizer, bass boost and clarity build filters. The
         // rest — widening, the orbit, the room being dragged around —
         // changes per buffer while a finger moves, and rebuilding the
@@ -685,13 +849,19 @@ class DspAudioProcessor : BaseAudioProcessor() {
         // and a balance set hard right is hard right from sample one.
         val before = applied
         val snap = before == null
-        if (snap || before.equalizer != p.equalizer || before.bassBoost != p.bassBoost || before.clarity != p.clarity) {
-            cascade?.retarget(p.stages(sampleRate), snap)
+        if (snap || before.equalizer != p.equalizer || before.bassBoost != p.bassBoost ||
+            before.clarity != p.clarity || appliedEqLevel != made.eqLevel
+        ) {
+            // The cascade the plan allows: a shed or re-admitted
+            // equalizer crossfades like a dragged band, never steps.
+            cascade?.retarget(p.stages(sampleRate, made.eqLevel), snap)
         }
+        appliedEqLevel = made.eqLevel
+        appliedWiden = made.spatialWiden
         val balance = p.balance
         val left = if (balance > 0) 1 - balance else 1f
         val right = if (balance < 0) 1 + balance else 1f
-        val widen = if (p.spatial) 1f else 0f
+        val widen = if (made.spatialWiden) 1f else 0f
         if (snap) {
             limiter?.snap(p.canBoost)
             preampGlide?.snap(p.preampGain)
@@ -729,18 +899,22 @@ class DspAudioProcessor : BaseAudioProcessor() {
      * Runs on the audio thread when a buffer arrives, like [rebuild];
      * steady state allocates nothing here.
      */
-    private fun ensurePlan(p: DspParams) {
+    private fun ensurePlan(p: DspParams): EnginePlan {
         val state = if (p.watchdog) watchdog?.state ?: WatchdogState.RUNNING else WatchdogState.RUNNING
-        if (plan != null && planFor === p && planState == state) return
+        plan?.let { if (planFor === p && planState == state) return it }
         val first = plan == null
         val made = planEngines(
             p,
-            paused = state == WatchdogState.PAUSED,
+            shedLevel = if (state == WatchdogState.PAUSED) 1 else 0,
             probation = state == WatchdogState.PROBATION,
         )
         plan = made
         planFor = p
         planState = state
+        planWithinBudget = made.withinBudget
+        planTotalMacPerSample = made.totalMacPerSample
+        planBudgetMacPerSample = made.budgetMacPerSample
+        planDegraded = made.degraded
         if (made.rack != rackConfigured) {
             made.rack?.let { studioRack?.configure(it) }
             if (first) studioRack?.snapBypasses()
@@ -764,23 +938,23 @@ class DspAudioProcessor : BaseAudioProcessor() {
         val mixer = made.mixer
         if (mixer == null) {
             mixerGraphKey = null
-            return
+            return made
         }
         val key = MixerGraphKey(
             mixer = mixer,
-            room = if (mixer.roomSend > 0f && made.stemRoom == null) p.room else null,
+            room = if (mixer.roomSend > 0f && made.stemRoom == null) made.room else null,
             rackPresent = made.rack?.anyEnabled == true && mixer.rackSend > 0f,
             budgetMacPerSample = made.budgetMacPerSample,
         )
-        if (key == mixerGraphKey) return
+        if (key == mixerGraphKey) return made
         mixerGraphKey = key
         val graph = buildMixerGraph(p, made, key)
         if (graph == null) {
-            // The graph would not build inside its budget: the rack and
-            // the room run in series instead. The sound never stops for
-            // a routing table.
+            // The graph would not build inside its budget: the rack
+            // runs in series instead and the room stays stood down,
+            // as counted. The sound never stops for a routing table.
             mixerSwapper = null
-            return
+            return made
         }
         val swapper = mixerSwapper
         if (swapper == null) {
@@ -790,6 +964,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
             // nothing on the audio thread waits for it.
             swapper.swap(graph)
         }
+        return made
     }
 
     /**
@@ -860,8 +1035,10 @@ class DspAudioProcessor : BaseAudioProcessor() {
         // throws. Nothing to process either way.
         if (!inputBuffer.hasRemaining()) return
         val p = params
-        if (p !== applied) rebuild(p)
-        ensurePlan(p)
+        val made = ensurePlan(p)
+        if (p !== applied || appliedEqLevel != made.eqLevel || appliedWiden != made.spatialWiden) {
+            rebuild(p, made)
+        }
         val size = inputBuffer.remaining()
         val out = replaceOutputBuffer(size)
         if (silenced) {
@@ -972,7 +1149,8 @@ class DspAudioProcessor : BaseAudioProcessor() {
      * otherwise the rack in series; then the loudness gain; then the
      * finite guard, so nothing a feedback network made can leave as a
      * non-finite sample. A mixer whose graph would not build falls
-     * back here to the series rack and the series room already ran.
+     * back here to the series rack alone, at its counted cost; the
+     * room stays stood down as the plan counted it.
      */
     private fun processBlock(chunk: Int) {
         val made = plan ?: return
@@ -987,13 +1165,19 @@ class DspAudioProcessor : BaseAudioProcessor() {
         FiniteGuard.sanitize(block, 0, chunk * 2)
     }
 
-    /** Whether the mixer graph, not the series path, owns the room right now. */
+    /**
+     * Whether the plan routes the room as a mixer send. Routing
+     * follows the plan, not whether the graph built: if building
+     * ever failed, the series room and crossfeed stay stood down
+     * exactly as counted, and only the rack falls back to series,
+     * at no more than its counted send cost.
+     */
     private fun roomInMixer(made: EnginePlan): Boolean =
-        made.mixer != null && made.mixer.roomSend > 0f && mixerSwapper != null
+        made.mixer != null && made.mixer.roomSend > 0f && made.room != null &&
+                made.stemRoom == null
 
-    /** Whether the mixer owns the room routing, send up or down. */
-    private fun mixerOwnsRoom(made: EnginePlan): Boolean =
-        made.mixer != null && mixerSwapper != null
+    /** Whether the plan gives the mixer the room routing, send up or down. */
+    private fun mixerOwnsRoom(made: EnginePlan): Boolean = made.mixer != null
 
     /**
      * One processed sample (−1..1) to a 16-bit value, dithered and noise-shaped.
@@ -1057,7 +1241,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         }
         lastBufferSongUs = startUs
         lastBufferFrames = frames
-        val period = orbitPeriod(p)
+        val period = if (plan?.orbit == true) orbitPeriod(p) else 0f
         if (period > 0f) {
             // The limiter delays the sound by its lookahead, so the
             // phase this buffer starts at is heard that much later in
@@ -1094,10 +1278,11 @@ class DspAudioProcessor : BaseAudioProcessor() {
                 frame[1] = mid - side
             }
             val around = space
+            val made = plan
             // 3D takes over from 8D, as before; either way the one
             // integrator advances first and the frame is placed at
             // the phase it lands on.
-            val period = orbitPeriod(p)
+            val period = if (made?.orbit == true) orbitPeriod(p) else 0f
             if (period > 0f) {
                 val step = 2.0 * Math.PI / (period * sampleRate)
                 orbitPhase += step
@@ -1108,13 +1293,12 @@ class DspAudioProcessor : BaseAudioProcessor() {
                     circle()
                 }
             }
-            val made = plan
             // Headphone feeding before the room, and standing down
             // while a room or the orbit already places the sound at
             // the ears: two sets of ear cues would double.
             if (made != null && made.crossfeed.mode != CrossfeedMode.OFF) {
                 val roomAudible = made.stemRoom != null ||
-                        (p.room != null && !mixerOwnsRoom(made)) || roomInMixer(made)
+                        (made.room != null && !mixerOwnsRoom(made)) || roomInMixer(made)
                 crossfeedEngine?.process(
                     frame, 2,
                     made.crossfeed.effective(roomAudible || period > 0f),
@@ -1127,7 +1311,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
             if (stem != null) {
                 stemEngine?.process(frame, stem)
             } else if (made == null || !mixerOwnsRoom(made)) {
-                val room = p.room
+                val room = if (made != null) made.room else p.room
                 if (room != null) roomSim?.process(frame, room)
             }
             frame[0] *= leftGain
@@ -1256,7 +1440,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
             val balance = p.balance
             leftGlide?.snap(if (balance > 0) 1 - balance else 1f)
             rightGlide?.snap(if (balance < 0) 1 + balance else 1f)
-            spatialGlide?.snap(if (p.spatial) 1f else 0f)
+            spatialGlide?.snap(if (plan?.spatialWiden ?: p.spatial) 1f else 0f)
         }
         bass?.reset()
         space?.reset()
@@ -1282,6 +1466,12 @@ class DspAudioProcessor : BaseAudioProcessor() {
         plan = null
         planFor = null
         planState = null
+        appliedEqLevel = null
+        appliedWiden = null
+        planWithinBudget = true
+        planTotalMacPerSample = 0
+        planBudgetMacPerSample = 0
+        planDegraded = emptyList()
         mixerSwapper = null
         mixerGraphKey = null
         stemLatencyFrames = 0

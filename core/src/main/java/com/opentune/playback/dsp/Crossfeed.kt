@@ -78,6 +78,18 @@ internal class Crossfeed(
     private var feed = 0f
     private var started = false
 
+    // Coefficients that depend only on a knob, worked out when the
+    // knob moves instead of on every frame: the glide step, the
+    // crossing's dullness, and the virtual speakers' geometry.
+    private val glide = glideAlpha()
+    private var crossAlphaFor = Float.NaN
+    private var crossAlpha = 0f
+    private var speakerAngleFor = Float.NaN
+    private var farDelay = 0f
+    private var farGain = 0f
+    private var even = 1f
+    private val shadowAlpha = onePoleAlpha(SHADOW_HZ)
+
     /**
      * Feeds one frame in place. [frame] holds [channels] samples;
      * stereo is fed in place, surround is folded into the first two
@@ -127,7 +139,6 @@ internal class Crossfeed(
             feed = targetFeed
             started = true
         }
-        val glide = glideAlpha()
         amount += (targetAmount - amount) * glide
         feed += (targetFeed - feed) * glide
         if (amount <= 0.0001f && targetAmount == 0f) {
@@ -169,6 +180,8 @@ internal class Crossfeed(
         shadowTone.fill(0f)
         at = 0
         started = false
+        crossAlphaFor = Float.NaN
+        speakerAngleFor = Float.NaN
     }
 
     /**
@@ -181,7 +194,12 @@ internal class Crossfeed(
         right: Float,
         params: CrossfeedParams,
     ) {
-        val alpha = onePoleAlpha(params.cutoffHz.coerceIn(100f, 4_000f))
+        val cutoff = params.cutoffHz.coerceIn(100f, 4_000f)
+        if (cutoff != crossAlphaFor) {
+            crossAlphaFor = cutoff
+            crossAlpha = onePoleAlpha(cutoff)
+        }
+        val alpha = crossAlpha
         val delay = CROSS_DELAY_MS * sampleRate / 1000f
         crossTone[0] += alpha * (read(1, delay) - crossTone[0])
         crossTone[1] += alpha * (read(0, delay) - crossTone[1])
@@ -200,21 +218,25 @@ internal class Crossfeed(
         right: Float,
         params: CrossfeedParams,
     ) {
-        val angleRad = params.speakerAngleDeg.coerceIn(10f, 60f) * PI.toFloat() / 180f
-        // Around a spherical head: the extra path is the radius times
-        // the angle plus its sine, at the speed of sound.
-        val farDelay = HEAD_RADIUS_M / SPEED_OF_SOUND * (angleRad + sin(angleRad)) * sampleRate
-        val alpha = onePoleAlpha(SHADOW_HZ)
-        shadowTone[0] += alpha * (read(1, farDelay) - shadowTone[0])
-        shadowTone[1] += alpha * (read(0, farDelay) - shadowTone[1])
-        val farGain = 1f - 0.4f * sin(angleRad)
+        val angleDeg = params.speakerAngleDeg.coerceIn(10f, 60f)
+        if (angleDeg != speakerAngleFor) {
+            speakerAngleFor = angleDeg
+            val angleRad = angleDeg * PI.toFloat() / 180f
+            // Around a spherical head: the extra path is the radius
+            // times the angle plus its sine, at the speed of sound.
+            farDelay = HEAD_RADIUS_M / SPEED_OF_SOUND * (angleRad + sin(angleRad)) * sampleRate
+            farGain = 1f - 0.4f * sin(angleRad)
+            even = 1f / (1f + farGain)
+        }
+        shadowTone[0] += shadowAlpha * (read(1, farDelay) - shadowTone[0])
+        shadowTone[1] += shadowAlpha * (read(0, farDelay) - shadowTone[1])
         // Evened so a centred voice keeps its level exactly at low
         // frequencies: it reaches each ear once direct and once
         // around the head, so the two paths together are divided by
-        // their combined gain. The shadow state is a one-pole average
-        // of past samples, so no ear can pass the loudest sample it
-        // was fed: this feeding cannot boost, and needs no limiter.
-        val even = 1f / (1f + farGain)
+        // their combined gain (worked out with the geometry above).
+        // The shadow state is a one-pole average of past samples, so
+        // no ear can pass the loudest sample it was fed: this
+        // feeding cannot boost, and needs no limiter.
         heard[0] = (left + shadowTone[0] * farGain) * even
         heard[1] = (right + shadowTone[1] * farGain) * even
     }

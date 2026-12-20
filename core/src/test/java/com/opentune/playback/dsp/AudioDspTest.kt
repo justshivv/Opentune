@@ -4,6 +4,9 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import com.opentune.data.settings.EightD
 import com.opentune.data.settings.EqualizerSettings
+import com.opentune.data.settings.FilterType
+import com.opentune.data.settings.HeadphoneEq
+import com.opentune.data.settings.ParametricFilter
 import com.opentune.data.settings.PlaybackSettings
 import com.opentune.data.settings.RemixPreset
 import com.opentune.data.settings.ReverbLevel
@@ -799,10 +802,11 @@ class EnginesWiringTest {
     }
 
     @Test
-    fun mixerOverBudgetFallsBackToTheSeriesRack() {
-        // Every rack unit on, plus the room, cannot fit the low tier:
-        // the plan drops the mixer sends and the rack still sounds in
-        // series instead of the chain going silent or crashing.
+    fun mixerAndRoomFitTheLowTierShare() {
+        // Every rack unit on, plus the room as a send, counted
+        // honestly: base 48 + mixer 24 + rack 210 (time units capped
+        // on this tier) + room 120 stands inside one processor's
+        // 600 share of the low tier, so the mixer keeps its sends.
         val rack = StudioRackParams(
             gate = GateParams(enabled = true),
             compressor = CompressorParams(enabled = true),
@@ -820,9 +824,11 @@ class EnginesWiringTest {
             mixer = MixerParams(dry = 1f, rackSend = 0.5f, roomSend = 0.5f),
             tier = DeviceTier.LOW,
         )
-        val plan = planEngines(params, paused = false, probation = false)
-        assertEquals(null, plan.mixer)
-        assertTrue(plan.rack?.anyEnabled == true)
+        val plan = planEngines(params)
+        assertTrue(plan.mixer != null)
+        assertEquals(600, plan.budgetMacPerSample)
+        assertEquals(402, plan.totalMacPerSample)
+        assertTrue(plan.withinBudget)
         // The low tier caps the rack's time units before anything else.
         assertFalse(plan.rack!!.delay.enabled)
         assertFalse(plan.rack!!.chorus.enabled)
@@ -830,20 +836,178 @@ class EnginesWiringTest {
     }
 
     @Test
-    fun watchdogPauseBypassesTheEnginesOnly() {
+    fun mixerFallbackSeriesWorkIsBudgeted() {
+        // A heavy headphone correction pushes the low tier past its
+        // share even with the room send dropped, so the mixer falls
+        // back to series — and the series rack and room it falls
+        // back to are counted, degraded further until the whole
+        // chain fits. Nothing re-enters unbudgeted.
+        val rack = StudioRackParams(
+            gate = GateParams(enabled = true),
+            compressor = CompressorParams(enabled = true),
+            transient = TransientParams(enabled = true),
+            saturation = SaturationParams(enabled = true),
+            filter = TptFilterParams(enabled = true),
+            chorus = ChorusParams(enabled = true),
+            delay = DelayParams(enabled = true),
+            stereo = StereoParams(enabled = true),
+            utility = UtilityParams(enabled = true),
+        )
         val params = DspParams(
+            equalizer = EqualizerSettings(
+                headphone = HeadphoneEq(
+                    name = "test",
+                    source = "test",
+                    preampDb = 0f,
+                    filters = List(40) {
+                        ParametricFilter(FilterType.PEAK, 1_000f, 1f, 1f)
+                    },
+                ),
+            ),
+            room = RoomParams(),
+            studioRack = rack,
+            mixer = MixerParams(dry = 1f, rackSend = 0.5f, roomSend = 0.5f),
+            tier = DeviceTier.LOW,
+        )
+        val plan = planEngines(params)
+        assertEquals(null, plan.mixer)
+        assertTrue("degraded ${plan.degraded}", "mixer" in plan.degraded)
+        // The room the mixer owned stands in series, counted.
+        assertTrue(plan.room != null)
+        assertTrue(plan.withinBudget)
+        assertTrue(plan.totalMacPerSample <= plan.budgetMacPerSample)
+        assertTrue(peak(run(params)) > 0)
+    }
+
+    @Test
+    fun lowTierKeepsEqualizerRoomAndRackEssentialsAudible() {
+        // The weak-device floor is still a listening chain: the
+        // full equalizer, the room and the rack's level-keeping
+        // units as sends all stand on the low tier.
+        val params = DspParams(
+            equalizer = EqualizerSettings(enabled = true, bands = List(15) { 2f }),
+            room = RoomParams(),
+            studioRack = StudioRackParams(
+                gate = GateParams(enabled = true),
+                compressor = CompressorParams(enabled = true),
+                stereo = StereoParams(enabled = true),
+                utility = UtilityParams(enabled = true),
+            ),
+            mixer = MixerParams(dry = 1f, rackSend = 0.5f, roomSend = 0.5f),
+            tier = DeviceTier.LOW,
+        )
+        val plan = planEngines(params)
+        assertTrue(plan.withinBudget)
+        assertEquals(EqLevel.FULL, plan.eqLevel)
+        assertTrue(plan.room != null)
+        assertTrue(plan.mixer != null)
+        assertTrue(plan.rack?.anyEnabled == true)
+    }
+
+    @Test
+    fun stemStandingDownLetsTheRoomBackInBudgeted() {
+        // The stem room suppresses the room while it stands. On the
+        // low tier it cannot afford to stand, and the room it lets
+        // back in is counted in the plan that stands it down.
+        val params = DspParams(
+            room = RoomParams(),
+            stemRoom = StemRoomParams(),
+            stemTier = StemTier.LOW,
+            tier = DeviceTier.LOW,
+        )
+        val plan = planEngines(params)
+        assertEquals(null, plan.stemRoom)
+        assertTrue(plan.room != null)
+        assertTrue("degraded ${plan.degraded}", "stem room" in plan.degraded)
+        assertEquals(168, plan.totalMacPerSample)
+        assertTrue(plan.withinBudget)
+    }
+
+    @Test
+    fun crossfeedIsBudgetedWhenTheStemRoomStandsDown() {
+        // Crossfeed stands down for the stem room; when the stem
+        // room itself stands down for cost, crossfeed runs — and
+        // its cost is in the total that let it back in.
+        val params = DspParams(
+            crossfeed = CrossfeedParams(mode = CrossfeedMode.VIRTUAL_SPEAKERS),
+            stemRoom = StemRoomParams(),
+            stemTier = StemTier.LOW,
+            tier = DeviceTier.LOW,
+        )
+        val plan = planEngines(params)
+        assertEquals(null, plan.stemRoom)
+        assertEquals(CrossfeedMode.VIRTUAL_SPEAKERS, plan.crossfeed.mode)
+        assertEquals(68, plan.totalMacPerSample)
+        assertTrue(plan.withinBudget)
+    }
+
+    @Test
+    fun equalizerShedsItsCurveBeforeItsBands() {
+        // A correction profile too heavy for the tier sheds to the
+        // listener's own bands rather than vanishing whole.
+        val params = DspParams(
+            equalizer = EqualizerSettings(
+                enabled = true,
+                bands = List(15) { 2f },
+                headphone = HeadphoneEq(
+                    name = "test",
+                    source = "test",
+                    preampDb = 0f,
+                    filters = List(100) {
+                        ParametricFilter(FilterType.PEAK, 1_000f, 1f, 1f)
+                    },
+                ),
+            ),
+            tier = DeviceTier.LOW,
+        )
+        val plan = planEngines(params)
+        assertEquals(EqLevel.SIMPLE, plan.eqLevel)
+        assertTrue(plan.withinBudget)
+    }
+
+    @Test
+    fun planStateIsSurfacedOnTheProcessor() {
+        val processor = DspAudioProcessor().apply {
+            params = DspParams(
+                room = RoomParams(),
+                stemRoom = StemRoomParams(),
+                stemTier = StemTier.LOW,
+                tier = DeviceTier.LOW,
+            )
+            configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        processor.queueInput(pcm16Stereo(4_800) { sin(it / 8.0).toFloat() * 0.5f })
+        assertTrue(processor.planWithinBudget)
+        assertEquals(600, processor.planBudgetMacPerSample)
+        assertTrue(processor.planTotalMacPerSample <= processor.planBudgetMacPerSample)
+        assertTrue("degraded ${processor.planDegraded}", "stem room" in processor.planDegraded)
+    }
+
+    @Test
+    fun watchdogShedStandsTheNewerEnginesDownFirst() {
+        val params = DspParams(
+            equalizer = EqualizerSettings(enabled = true, bands = List(15) { 2f }),
+            spatial = true,
+            eightDPeriod = 4f,
+            room = RoomParams(),
             crossfeed = CrossfeedParams(mode = CrossfeedMode.CROSSFEED),
             stemRoom = StemRoomParams(),
             studioRack = StudioRackParams(saturation = SaturationParams(enabled = true)),
             mixer = MixerParams(),
             loudnessDb = 6f,
         )
-        val plan = planEngines(params, paused = true, probation = false)
+        val plan = planEngines(params, shedLevel = 1)
         assertEquals(CrossfeedMode.OFF, plan.crossfeed.mode)
         assertEquals(null, plan.stemRoom)
         assertEquals(null, plan.rack)
         assertEquals(null, plan.mixer)
         assertEquals(0f, plan.loudnessDb)
+        // The older chain still stands at the first shed stage.
+        assertTrue(plan.room != null)
+        assertTrue(plan.orbit)
+        assertTrue(plan.spatialWiden)
+        assertEquals(EqLevel.FULL, plan.eqLevel)
     }
 
     @Test
@@ -857,12 +1021,16 @@ class EnginesWiringTest {
             ),
             tier = DeviceTier.MID,
         )
-        val running = planEngines(params, paused = false, probation = false)
-        val probation = planEngines(params, paused = false, probation = true)
-        // Running sheds rack units and keeps the stem room whole;
-        // probation, fitted a tier lower, drops the stem tier too.
-        assertEquals(StemTier.HIGH, running.stemTier)
-        assertEquals(StemTier.LOW, probation.stemTier)
+        val running = planEngines(params)
+        val probation = planEngines(params, probation = true)
+        // Counted honestly, the stem room's transforms dominate:
+        // running sheds the rack and drops the stem tier to low;
+        // probation, fitted a tier lower, stands the stem room down.
+        assertEquals(StemTier.LOW, running.stemTier)
+        assertTrue(running.stemRoom != null)
+        assertTrue(running.withinBudget)
+        assertEquals(null, probation.stemRoom)
+        assertTrue(probation.withinBudget)
         assertTrue(probation.budgetMacPerSample < running.budgetMacPerSample)
     }
 

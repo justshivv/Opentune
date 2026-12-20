@@ -17,7 +17,7 @@ enum class Stem {
 
 /** How much machine the stem room may spend. Chosen by device tier. */
 enum class StemTier {
-    /** Smaller window, three sounding voices, shorter tail. */
+    /** Smaller window, two sounding voices, shorter tail. */
     LOW,
 
     /** Full window, five voices. */
@@ -65,6 +65,15 @@ internal class StemSplitter(
     val latencyFrames: Int get() = fftSize
 
     private val fftSize = if (tier == StemTier.LOW) 512 else 1024
+
+    /**
+     * Stems that sound at this tier. On the low tier voice and sides
+     * merge into the centre, so they are silence by construction:
+     * no transform back, no overlap-add, no output work for them.
+     */
+    private fun activeStem(s: Int): Boolean =
+        tier != StemTier.LOW || s == Stem.SUB.ordinal || s == Stem.CENTRE.ordinal
+
     private val hop = fftSize / 4
     private val window = FloatArray(fftSize)
     private val inRing = Array(2) { FloatArray(fftSize) }
@@ -125,6 +134,11 @@ internal class StemSplitter(
         }
         val env = envelope[outAt]
         for (s in 0 until stemCount) {
+            if (!activeStem(s)) {
+                out[s * 2] = 0f
+                out[s * 2 + 1] = 0f
+                continue
+            }
             if (env > ENVELOPE_FLOOR) {
                 out[s * 2] = outRing[s][0][outAt] / env
                 out[s * 2 + 1] = outRing[s][1][outAt] / env
@@ -163,12 +177,11 @@ internal class StemSplitter(
         fft(specR, inverse = false)
         weighBins()
         for (s in 0 until stemCount) {
-            if (tier == StemTier.LOW && s != Stem.SUB.ordinal && s != Stem.CENTRE.ordinal) {
+            if (!activeStem(s)) {
                 // Merged into the centre on this tier: its mask is
                 // all zero, so its sound is silence and the transform
-                // back is work nobody hears. Skip it.
-                stemSpec[s][0].fill(0f)
-                stemSpec[s][1].fill(0f)
+                // back is work nobody hears. Skip it, and the
+                // overlap-add below skips it too.
                 continue
             }
             for (bin in 0 until fftSize) {
@@ -191,6 +204,7 @@ internal class StemSplitter(
             val w = window[i]
             envelope[at] += w * w
             for (s in 0 until stemCount) {
+                if (!activeStem(s)) continue
                 outRing[s][0][at] += stemSpec[s][0][i * 2] * w
                 outRing[s][1][at] += stemSpec[s][1][i * 2] * w
             }
@@ -240,7 +254,7 @@ internal class StemSplitter(
             val toRight = 0.5f + 0.5f * pan
             val voiceBand =
                 smoothStep(VOICE_LOW_HZ, VOICE_LOW_FULL_HZ, freq) *
-                    (1f - smoothStep(VOICE_HIGH_FULL_HZ, VOICE_HIGH_HZ, freq))
+                        (1f - smoothStep(VOICE_HIGH_FULL_HZ, VOICE_HIGH_HZ, freq))
             var voice = middle * voiceBand
             var centre = middle - voice
             var leftStem = leaning * (1f - toRight)

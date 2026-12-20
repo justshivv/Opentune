@@ -7,38 +7,56 @@ import kotlin.math.min
  * Cost budget + watchdog: the weak-device contract for every engine.
  *
  * The system in one paragraph: every engine declares what it costs
- * (MAC per sample frame) at each quality level it supports; a device tier
- * sets one total budget; the allocator fits engines into the budget by
- * degrading the lowest-priority degradable engines first, never by
- * silently dropping a feature or exceeding the number. Feedback networks
- * contain NaN per line so one poisoned state resets alone. A watchdog
- * measures real block time and pauses a runaway chain instead of letting
- * it stutter, then retries degraded after a cooldown.
+ * (MAC-equivalent per sample frame, with a transcendental call counted
+ * at roughly twenty) at each quality level it supports; a device tier
+ * sets one total budget for the whole device; the chain is fitted
+ * into its share of that budget by degrading the lowest-priority
+ * degradable engines first, never by silently dropping a feature or
+ * exceeding the number. Feedback networks contain NaN per line so one
+ * poisoned state resets alone. A watchdog measures real block time
+ * and sheds a runaway chain in stages instead of letting it stutter,
+ * then re-admits one stage at a time after a cooldown.
  *
- * Worst case is a number we choose, not one the user can construct past:
- * budgets are enforced at allocation time, structures are bounded, and
- * nothing here allocates in steady state.
- *
- * This is the core only. Declaring each existing engine's numbers, tier
- * detection from real device signals and wiring degradation into the
- * engines are the integration remainder (see the slice README).
+ * Worst case is a number we choose, not one the user can construct
+ * past: budgets are enforced at plan time against the work that will
+ * actually run, structures are bounded, and nothing here allocates
+ * in steady state.
  */
 
-/** Device capability tiers; each carries one total MAC/sample budget. */
+/**
+ * Device capability tiers; each carries one total MAC/sample budget
+ * for the whole device, in the honest units the engines now declare
+ * (a room is about 120, a stem room several hundred — see the chain's
+ * cost table). Three processors run the same parameters — the main
+ * player, the bridge that carries a song across a quality swap, and
+ * the crossfade tail — so one processor plans against its third of
+ * the total, [shareMacPerSample]. The worst case, all three at once,
+ * is then the tier's number and no more; the steady case of one
+ * processor simply leaves the other shares unspent.
+ */
 enum class DeviceTier(
     val budgetMacPerSample: Int,
 ) {
-    /** Old / low-RAM devices: the essentials, degraded gracefully. */
-    LOW(40),
+    /**
+     * Old / low-RAM devices: equalizer, room, crossfeed and the
+     * rack's essentials stay audible; the dearest work stands down.
+     */
+    LOW(1_800),
 
-    MID(90),
-    HIGH(180),
+    MID(3_600),
+    HIGH(5_400),
 
     /** Flagships: everything at full quality, still capped. */
-    FLAGSHIP(320),
+    FLAGSHIP(7_200),
     ;
 
+    /** One processor's share of the total: the number a plan fits into. */
+    val shareMacPerSample: Int get() = budgetMacPerSample / PROCESSORS
+
     companion object {
+        /** Main, bridge and crossfade tail: the processors one plan must cover. */
+        const val PROCESSORS = 3
+
         /**
          * Heuristic tier from device signals the integration layer reads
          * (core count, total RAM, the platform low-RAM flag). Deliberately

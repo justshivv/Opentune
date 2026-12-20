@@ -139,6 +139,29 @@ internal class RoomSim(private val sampleRate: Int) {
     private var tail = 0f
     private var started = false
 
+    // The placed cues and echo geometry depend only on the gliding
+    // parameters, which move over about 30 ms. Their trigonometry
+    // and pole shapes are worked out every [COEFF_EVERY] frames
+    // instead of on every frame; between refreshes the coefficients
+    // stand, and a refresh steps them by less than the glide moved
+    // in that span, far under a click.
+    private var sinceCoeff = COEFF_EVERY
+    private var coeffPlaced: Boolean? = null
+    private var coeffSide = 0f
+    private var coeffLag = 0f
+    private var coeffPanL = 1f
+    private var coeffPanR = 1f
+    private var coeffShade = 0f
+    private var coeffShadowAlpha = 0f
+    private var coeffDull = 0f
+    private var coeffOffLevel = 0f
+    private var coeffLevel = 1f
+    private var coeffAirMix = 0f
+    private var coeffEchoLevel = 0f
+    private var coeffTone = 0f
+    private var coeffPreDelay = 1
+    private val tapDelays = IntArray(TAP_MS.size)
+
     /**
      * Moves [frame] (stereo, in place) into the room at [params].
      * With [wetOnly] the direct sound is left out and only the
@@ -176,6 +199,11 @@ internal class RoomSim(private val sampleRate: Int) {
             sinceTailShape = 0
             shapeTail()
         }
+        if (++sinceCoeff >= COEFF_EVERY || coeffPlaced != params.placed) {
+            sinceCoeff = 0
+            coeffPlaced = params.placed
+            refreshCoefficients(params.placed)
+        }
 
         // The direct sound. Placed, it is mostly one voice standing in
         // the room, a little stereo kept, and the ear cues below move
@@ -189,31 +217,27 @@ internal class RoomSim(private val sampleRate: Int) {
             val l = mono * 0.85f + frame[0] * 0.15f
             val r = mono * 0.85f + frame[1] * 0.15f
 
-            // Height softens every horizontal cue by the cosine of the
-            // elevation angle: straight overhead or underfoot there is
-            // no left, right or behind left to hear, and level with the
-            // ears nothing changes. One root a sample, nothing allocated.
-            val horizontal = sqrt((1f - elevation * elevation).coerceAtLeast(0f))
-            val side = azimuth * horizontal
-            val ahead = front * horizontal
+            // Height softens every horizontal cue by the cosine of
+            // the elevation angle: straight overhead or underfoot
+            // there is no left, right or behind left to hear, and
+            // level with the ears nothing changes. The coefficients
+            // stand between refreshes (see refreshCoefficients).
+            val side = coeffSide
 
             // The far ear hears it later, by up to about 0.65 ms.
             ear[0][earAt] = l
             ear[1][earAt] = r
-            val lag = abs(side) * 0.00065f * sampleRate
-            outL = if (side > 0f) readEar(0, lag) else l
-            outR = if (side < 0f) readEar(1, lag) else r
+            outL = if (side > 0f) readEar(0, coeffLag) else l
+            outR = if (side < 0f) readEar(1, coeffLag) else r
             earAt = (earAt + 1) % earSlots
 
             // The near ear louder, equal power across the head.
-            val angle = (side.coerceIn(-1f, 1f) + 1f) * (PI.toFloat() / 4f)
-            outL *= cos(angle) * 1.22f
-            outR *= sin(angle) * 1.22f
+            outL *= coeffPanL
+            outR *= coeffPanR
 
             // The far ear in the head's shadow: duller the harder the side.
-            val shade = abs(side) * 0.65f
-            if (shade > 0.01f) {
-                val shadowAlpha = poleAlpha(shade)
+            if (coeffShade > 0.01f) {
+                val shadowAlpha = coeffShadowAlpha
                 if (side > 0f) {
                     shadow[0] += shadowAlpha * (outL - shadow[0]); outL = shadow[0]; shadow[1] = outR
                 } else {
@@ -224,7 +248,7 @@ internal class RoomSim(private val sampleRate: Int) {
             }
 
             // Behind the listener: duller, deeper the further back.
-            val dull = (-ahead).coerceAtLeast(0f) * 0.5f
+            val dull = coeffDull
             behind[0] += behindAlpha * (outL - behind[0])
             behind[1] += behindAlpha * (outR - behind[1])
             outL = outL * (1f - dull) + behind[0] * dull
@@ -233,17 +257,15 @@ internal class RoomSim(private val sampleRate: Int) {
             // Above or below the ears: duller either way, the further
             // off level the more — ears and shoulders shade the treble
             // of a sound that is not beside them. Level, it is untouched.
-            val offLevel = abs(elevation) * 0.45f
+            val offLevel = coeffOffLevel
             heightTone[0] += heightAlpha * (outL - heightTone[0])
             heightTone[1] += heightAlpha * (outR - heightTone[1])
             outL = outL * (1f - offLevel) + heightTone[0] * offLevel
             outR = outR * (1f - offLevel) + heightTone[1] * offLevel
 
             // Distance: further is quieter and darker, closer a touch nearer.
-            val far = (distance - 0.6f).coerceAtLeast(0f)
-            val near = (0.6f - distance).coerceAtLeast(0f)
-            val level = (1f / (1f + 0.38f * far)) * (1f + 0.25f * near)
-            val airMix = (far * 0.22f).coerceAtMost(0.45f)
+            val level = coeffLevel
+            val airMix = coeffAirMix
             air[0] += airAlpha * (outL - air[0])
             air[1] += airAlpha * (outR - air[1])
             outL = (outL * (1f - airMix) + air[0] * airMix) * level
@@ -259,20 +281,14 @@ internal class RoomSim(private val sampleRate: Int) {
         room[1][roomAt] = if (params.placed) mono else frame[1]
         var echoL = 0f
         var echoR = 0f
-        // Placed, further away more of what is heard is the room;
-        // unplaced there is no distance, and wet means wet.
-        val echoLevel = if (params.placed) {
-            wet * (0.55f + 0.45f * (distance / 2f).coerceAtMost(1f))
-        } else {
-            wet
-        }
         for (i in TAP_MS.indices) {
-            val delay = (TAP_MS[i] * size * sampleRate / 1000f).toInt().coerceIn(1, roomSlots - 1)
-            val v = room[i % 2][(roomAt - delay + roomSlots) % roomSlots] * TAP_GAINS[i] * echoLevel
+            val delay = tapDelays[i]
+            val v = room[i % 2][(roomAt - delay + roomSlots) % roomSlots] *
+                    TAP_GAINS[i] * coeffEchoLevel
             if (i % 2 == 0) echoL += v else echoR += v
         }
         roomAt = (roomAt + 1) % roomSlots
-        val tone = poleAlpha(damping.coerceIn(0f, 1f) * 0.75f)
+        val tone = coeffTone
         echoTone[0] += tone * (echoL - echoTone[0])
         echoTone[1] += tone * (echoR - echoTone[1])
 
@@ -282,9 +298,7 @@ internal class RoomSim(private val sampleRate: Int) {
         // placed is the one voice again, exactly as before. The early
         // echoes pass through the engine's allpass diffusers on their
         // way out, so the taps arrive smeared instead of discrete.
-        val preDelay = ((10f + 22f * size) * sampleRate / 1000f).toInt()
-            .coerceIn(1, roomSlots - 1)
-        val tailAtRing = (roomAt - preDelay + roomSlots) % roomSlots
+        val tailAtRing = (roomAt - coeffPreDelay + roomSlots) % roomSlots
         val feed = (room[0][tailAtRing] + room[1][tailAtRing]) * 0.5f
         tailEngine.process(feed)
 
@@ -292,6 +306,46 @@ internal class RoomSim(private val sampleRate: Int) {
         val wetR = tailEngine.diffuse(1, echoTone[1]) + tailEngine.wetRight
         frame[0] = if (wetOnly) wetL else outL + wetL
         frame[1] = if (wetOnly) wetR else outR + wetR
+    }
+
+    /**
+     * Works out the placed cues and echo geometry from the gliding
+     * parameters as they stand: side and ahead softened by height,
+     * the far ear's lag and shadow, equal-power pan, behind and
+     * height dullness, distance level and air, the echo level and
+     * tap delays, the echo tone and the tail's pre-delay.
+     */
+    private fun refreshCoefficients(placed: Boolean) {
+        val horizontal = sqrt((1f - elevation * elevation).coerceAtLeast(0f))
+        val side = azimuth * horizontal
+        val ahead = front * horizontal
+        coeffSide = side
+        coeffLag = abs(side) * 0.00065f * sampleRate
+        val angle = (side.coerceIn(-1f, 1f) + 1f) * (PI.toFloat() / 4f)
+        coeffPanL = cos(angle) * 1.22f
+        coeffPanR = sin(angle) * 1.22f
+        coeffShade = abs(side) * 0.65f
+        coeffShadowAlpha = poleAlpha(coeffShade)
+        coeffDull = (-ahead).coerceAtLeast(0f) * 0.5f
+        coeffOffLevel = abs(elevation) * 0.45f
+        val far = (distance - 0.6f).coerceAtLeast(0f)
+        val near = (0.6f - distance).coerceAtLeast(0f)
+        coeffLevel = (1f / (1f + 0.38f * far)) * (1f + 0.25f * near)
+        coeffAirMix = (far * 0.22f).coerceAtMost(0.45f)
+        // Placed, further away more of what is heard is the room;
+        // unplaced there is no distance, and wet means wet.
+        coeffEchoLevel = if (placed) {
+            wet * (0.55f + 0.45f * (distance / 2f).coerceAtMost(1f))
+        } else {
+            wet
+        }
+        for (i in TAP_MS.indices) {
+            tapDelays[i] = (TAP_MS[i] * size * sampleRate / 1000f).toInt()
+                .coerceIn(1, roomSlots - 1)
+        }
+        coeffTone = poleAlpha(damping.coerceIn(0f, 1f) * 0.75f)
+        coeffPreDelay = ((10f + 22f * size) * sampleRate / 1000f).toInt()
+            .coerceIn(1, roomSlots - 1)
     }
 
     /** Shapes the tail for the room as it stands now. */
@@ -314,11 +368,16 @@ internal class RoomSim(private val sampleRate: Int) {
         shadow.fill(0f); behind.fill(0f); heightTone.fill(0f); air.fill(0f); echoTone.fill(0f)
         tailEngine.reset()
         started = false
+        sinceCoeff = COEFF_EVERY
+        coeffPlaced = null
     }
 
     private companion object {
         val TAP_MS = floatArrayOf(6.1f, 9.7f, 14.3f, 19.9f, 27.7f, 36.1f, 47.3f, 61.9f)
         val TAP_GAINS = floatArrayOf(0.16f, 0.14f, 0.11f, 0.095f, 0.07f, 0.055f, 0.04f, 0.03f)
         const val TAIL_SHAPE_EVERY = 256
+
+        /** Frames between coefficient refreshes: under a millisecond at 48 kHz. */
+        const val COEFF_EVERY = 32
     }
 }
