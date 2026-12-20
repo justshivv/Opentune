@@ -154,20 +154,38 @@ internal class PreviewMotion {
 }
 
 /**
- * Whether something covers the page the pictures live on — a
- * page transition still moving over it, above all. The one
- * settings page switch provides it, so every picture on every
- * page (Audio effects, Transition, the room) holds still under
- * a cover through this single gate instead of drawing unseen.
+ * Whether the page the pictures live on has landed: its page
+ * transition finished and whole frames of the settled page
+ * presented. The one settings page switch provides it, so every
+ * picture on every page (Audio effects, Transition, the room)
+ * stands as a still first frame while its page is still moving
+ * in, and only starts to move once the page is truly there —
+ * the transition never competes with a clock, a spring or a
+ * repaint. Outside that switch a picture is live at once, as
+ * before.
  */
-internal val LocalPreviewCovered = compositionLocalOf { false }
+internal val LocalPreviewLive = compositionLocalOf { true }
 
 /** The page's shared picture clock; one per page that shows previews. */
 @Composable
-internal fun rememberPreviewMotion(reduced: Boolean): PreviewMotion {
+internal fun rememberPreviewMotion(still: Boolean): PreviewMotion {
     val motion = remember { PreviewMotion() }
-    val covered = LocalPreviewCovered.current
-    val running = motion.subscribers > 0 && !reduced && !covered
+    PreviewClockHost(motion, still)
+    return motion
+}
+
+/**
+ * Runs one page's picture clock while the page asks for it: a
+ * picture subscribed, the page landed, and nothing holding the
+ * pictures still — Reduce animation or Lite mode. Kept apart
+ * from the clock itself so a page whose cards come and go with
+ * its list can host the loop above the list, where scrolling a
+ * card away never stops the pictures that remain.
+ */
+@Composable
+internal fun PreviewClockHost(motion: PreviewMotion, still: Boolean) {
+    val live = LocalPreviewLive.current
+    val running = motion.subscribers > 0 && !still && live
     LaunchedEffect(running) {
         if (!running) return@LaunchedEffect
         var last = -1L
@@ -205,7 +223,6 @@ internal fun rememberPreviewMotion(reduced: Boolean): PreviewMotion {
             }
         }
     }
-    return motion
 }
 
 /**
@@ -426,6 +443,11 @@ internal fun LoudnessPreview(
         label = "loudnessOn",
     )
     val history = remember { LoudnessHistory() }
+    val density = LocalDensity.current
+    val dash =
+        remember(density) {
+            with(density) { PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())) }
+        }
     Canvas(modifier) {
         val t = time.value
         // One new bar every 1/24s of picture time; the clock
@@ -475,7 +497,6 @@ internal fun LoudnessPreview(
                 CornerRadius(barW * 0.3f),
             )
         }
-        val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
         val mid = (top + bottom) / 2f
         val half = (bottom - ceiling) / 2f
         drawLine(
@@ -1010,8 +1031,9 @@ internal fun OrbitPreview(
         remember(density) {
             Stroke(with(density) { 3.dp.toPx() }, cap = StrokeCap.Round)
         }
-    LaunchedEffect(period, reduced, visible) {
-        if (period <= 0f || reduced || !visible) {
+    val live = LocalPreviewLive.current
+    LaunchedEffect(period, reduced, visible, live) {
+        if (period <= 0f || reduced || !visible || !live) {
             readingLive = false
             return@LaunchedEffect
         }
@@ -1484,6 +1506,15 @@ internal fun RoomPreview(
     val lastCamera = remember { arrayOfNulls<RoomCamera>(1) }
     val wedgePath = remember { Path() }
     val bandPath = remember { Path() }
+    val density = LocalDensity.current
+    val guideDash =
+        remember(density) {
+            with(density) { PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())) }
+        }
+    val stemDash =
+        remember(density) {
+            with(density) { PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())) }
+        }
 
     // Reset belongs to the points, not the camera: turning the room
     // to look at it is not a change to undo, so only a moved point
@@ -1705,9 +1736,9 @@ internal fun RoomPreview(
             // gallery picture stays quiet: no ring, guides or names.
             if (interactive) {
                 if (draggingSource ?: selectedSource) {
-                    drawRoomGuides(camera, sourceAt, tertiary)
+                    drawRoomGuides(camera, sourceAt, tertiary, guideDash)
                 } else {
-                    drawRoomGuides(camera, listenerAt, primary)
+                    drawRoomGuides(camera, listenerAt, primary, guideDash)
                 }
             }
             drawFacingWedge(wedgePath, camera, listenerAt, line, dim)
@@ -1729,6 +1760,7 @@ internal fun RoomPreview(
                     interactive && selectedSource,
                     draggingSource == true,
                     !interactive,
+                    stemDash,
                 )
                 drawRoomListener(
                     bandPath,
@@ -1743,6 +1775,7 @@ internal fun RoomPreview(
                     draggingSource == false,
                     !interactive,
                     stage,
+                    stemDash,
                 )
             } else {
                 drawRoomListener(
@@ -1758,6 +1791,7 @@ internal fun RoomPreview(
                     draggingSource == false,
                     !interactive,
                     stage,
+                    stemDash,
                 )
                 drawRoomSource(
                     camera,
@@ -1772,6 +1806,7 @@ internal fun RoomPreview(
                     interactive && selectedSource,
                     draggingSource == true,
                     !interactive,
+                    stemDash,
                 )
             }
         }
@@ -1900,8 +1935,8 @@ private fun DrawScope.drawRoomGuides(
     camera: RoomCamera,
     at: Offset,
     color: Color,
+    dash: PathEffect,
 ) {
-    val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
     val guide = color.copy(alpha = 0.24f)
     drawLine(guide, camera.project(-1f, 0f, at.y).point, camera.project(1f, 0f, at.y).point, 1.dp.toPx(), pathEffect = dash)
     drawLine(guide, camera.project(at.x, 0f, -1f).point, camera.project(at.x, 0f, 1f).point, 1.dp.toPx(), pathEffect = dash)
@@ -1946,6 +1981,7 @@ private fun DrawScope.drawRoomStem(
     height: Float,
     color: Color,
     dim: Float,
+    dash: PathEffect,
 ) {
     val top = camera.project(at.x, height, at.y)
     val floor = camera.project(at.x, 0f, at.y)
@@ -1968,7 +2004,7 @@ private fun DrawScope.drawRoomStem(
         floor.point,
         top.point,
         1.dp.toPx(),
-        pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())),
+        pathEffect = dash,
     )
 }
 
@@ -1995,8 +2031,9 @@ private fun DrawScope.drawRoomSource(
     selected: Boolean,
     held: Boolean,
     compact: Boolean,
+    dash: PathEffect,
 ) {
-    drawRoomStem(camera, at, height, color, dim)
+    drawRoomStem(camera, at, height, color, dim, dash)
     val seen = camera.project(at.x, height, at.y)
     val r = (if (compact) 4.5f else 6f).dp.toPx() * seen.scale * camera.roomScale
     val pulse = if (on) 0.5f + 0.5f * sin(t * 2.2f) else 0f
@@ -2102,8 +2139,9 @@ private fun DrawScope.drawRoomListener(
     held: Boolean,
     compact: Boolean,
     stage: Color,
+    dash: PathEffect,
 ) {
-    drawRoomStem(camera, at, height, line, dim)
+    drawRoomStem(camera, at, height, line, dim, dash)
     // The head is a thing in the room, so it grows with the room
     // the way the walls do, keeping its proportion of it.
     val headSize = 0.11f * camera.roomScale
@@ -2211,11 +2249,16 @@ internal fun TransitionPreview(
     automix: Boolean,
     overlap: Float,
     active: Boolean,
+    reduced: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val time by motion.rememberTime(active && visible)
-    val span by animateFloatAsState(overlap, spring(dampingRatio = 0.85f, stiffness = 200f), label = "overlap")
-    val on by animateFloatAsState(if (active) 1f else 0f, tween(500), label = "active")
+    val time by motion.rememberTime(active && visible && !reduced)
+    val span by animateFloatAsState(
+        overlap,
+        if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 200f),
+        label = "overlap",
+    )
+    val on by animateFloatAsState(if (active) 1f else 0f, tween(if (reduced) 0 else 500), label = "active")
     val ink = MaterialTheme.colorScheme.onSurface
     val leaving = MaterialTheme.colorScheme.primary
     val arriving = MaterialTheme.colorScheme.tertiary
@@ -2368,17 +2411,18 @@ internal fun FadeCurvePreview(
     motion: PreviewMotion,
     enabled: Boolean,
     fraction: Float,
+    reduced: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val time by motion.rememberTime(enabled && visible)
+    val time by motion.rememberTime(enabled && visible && !reduced)
     val softness by animateFloatAsState(
         if (enabled) 1f else 0f,
-        spring(dampingRatio = 0.85f, stiffness = 260f),
+        if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 260f),
         label = "fadeSoftness",
     )
     val span by animateFloatAsState(
         0.12f + 0.5f * fraction.coerceIn(0f, 1f),
-        spring(dampingRatio = 0.85f, stiffness = 220f),
+        if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 220f),
         label = "fadeSpan",
     )
     val ink = MaterialTheme.colorScheme.onSurface
