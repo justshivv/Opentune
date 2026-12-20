@@ -120,6 +120,22 @@ private val CAPSULE_INSET = 4.dp
 /** At this many tabs or fewer (Explore moved into Search), the tabs' icons and names are a size up. */
 private const val ROOMY_TABS = 3
 
+/**
+ * The one icon size every destination in the chrome wears, Search included:
+ * a size up while the tabs are roomy, the standard size once they crowd.
+ * Nothing in the dock or beside it sizes its icon on its own, so the row
+ * can never drift apart when the tab count or the labels change.
+ */
+internal fun dockIconSize(roomy: Boolean): Dp = if (roomy) 29.dp else 25.dp
+
+/**
+ * Search's glyph fills less of its box than the tabs' do: on the shared
+ * 24 viewport the tab glyphs draw 20 across, the magnifier only 17.575,
+ * the rest being empty margin. Its box grows by the ratio, so the glyph
+ * the eye sees stands the same size as the tabs' beside it.
+ */
+private const val SEARCH_GLYPH = 20f / 17.575f
+
 /** Between the now-playing card and the dock, and between the dock and Search. */
 private val CARD_GAP = 8.dp
 private val SEARCH_GAP = 10.dp
@@ -437,6 +453,8 @@ private fun MinimizeChrome(
                     away = c.away,
                     awayDrop = c.drop
                 ),
+                roomy = c.tabs.size <= ROOMY_TABS,
+                hideLabels = c.hideLabels,
                 onClick = {
                     if (!c.searchSelected) haptics.tick()
                     c.onSearch()
@@ -544,6 +562,8 @@ private fun CapsuleChrome(
                                 awayDrop = c.drop,
                             )
                             .graphicsLayer { alpha = 1f - ramp(0f, 0.45f, progress()) },
+                        roomy = c.tabs.size <= ROOMY_TABS,
+                        hideLabels = c.hideLabels,
                         onClick = onSearch,
                         onLongPress = { c.onSearchLongPress() },
                     )
@@ -575,6 +595,8 @@ private fun CapsuleChrome(
                         away = c.away,
                         awayDrop = c.drop
                     ),
+                    roomy = c.tabs.size <= ROOMY_TABS,
+                    hideLabels = c.hideLabels,
                     onClick = onSearch,
                     onLongPress = { c.onSearchLongPress() },
                 )
@@ -674,6 +696,8 @@ private fun SinkChrome(
                         Spacer(Modifier.width(SEARCH_GAP))
                         SearchOrb(
                             c.searchSelected,
+                            roomy = c.tabs.size <= ROOMY_TABS,
+                            hideLabels = c.hideLabels,
                             onClick = {
                                 if (!c.searchSelected) haptics.tick()
                                 c.onSearch()
@@ -705,7 +729,8 @@ private fun SinkChrome(
                             scaleX = s
                             scaleY = s
                         },
-                    c.onExpand,
+                    roomy = c.tabs.size <= ROOMY_TABS,
+                    onClick = c.onExpand,
                 )
             }
         }
@@ -1165,7 +1190,7 @@ internal fun DockItem(
                 tint = fg,
                 // With fewer tabs each has more room, and uses it.
                 modifier = Modifier
-                    .size(if (roomy) 29.dp else 25.dp)
+                    .size(dockIconSize(roomy))
                     .graphicsLayer {
                         // Folding into a button, the icon drops to the middle as the name goes.
                         val c = maxOf(collapse(), 1f - labelProgress)
@@ -1198,15 +1223,39 @@ internal fun DockItem(
     }
 }
 
-/** Search on its own: a glass circle that fills with the accent while search is open. */
+/**
+ * Search on its own: a glass circle that fills with the accent while search
+ * is open. Its icon wears the dock's one size ([dockIconSize] for the same
+ * [roomy] tabs, grown by [SEARCH_GLYPH] for its emptier box), lifts the
+ * same 4% while the tabs' names are hidden, and swells on the same spring
+ * as a tab's while it's the open destination.
+ */
 @Composable
-internal fun SearchOrb(selected: Boolean, modifier: Modifier = Modifier, onLongPress: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun SearchOrb(
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null,
+    roomy: Boolean = false,
+    hideLabels: Boolean = false,
+    onClick: () -> Unit
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         if (pressed) 0.9f else 1f,
         spring(dampingRatio = 0.5f, stiffness = 600f),
         label = "orbScale"
+    )
+    val labelProgress by animateFloatAsState(
+        if (hideLabels) 0f else 1f,
+        tween(260, easing = FastOutSlowInEasing),
+        label = "orbLabels",
+    )
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val iconScale by animateFloatAsState(
+        if (selected) (if (expressive) 1.12f else 1.06f) else 1f,
+        if (expressive) spring(dampingRatio = 0.45f, stiffness = 420f) else spring(dampingRatio = 0.85f, stiffness = 320f),
+        label = "orbIconScale",
     )
     val fill by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
@@ -1247,7 +1296,18 @@ internal fun SearchOrb(selected: Boolean, modifier: Modifier = Modifier, onLongP
             .semantics { role = Role.Tab; this.selected = selected },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(ImageVector.vectorResource(AppIcons.Search), "Search", tint = fg, modifier = Modifier.size(26.dp))
+        Icon(
+            ImageVector.vectorResource(AppIcons.Search),
+            "Search",
+            tint = fg,
+            modifier = Modifier
+                .size(dockIconSize(roomy) * SEARCH_GLYPH)
+                .graphicsLayer {
+                    val s = iconScale * (1f + 0.04f * (1f - labelProgress))
+                    scaleX = s
+                    scaleY = s
+                },
+        )
     }
 }
 
@@ -1261,6 +1321,7 @@ private fun TabOrb(
     tab: ChromeTab,
     searchSelected: Boolean,
     modifier: Modifier,
+    roomy: Boolean = false,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -1269,6 +1330,14 @@ private fun TabOrb(
         if (pressed) 0.9f else 1f,
         spring(dampingRatio = 0.5f, stiffness = 600f),
         label = "tabOrbScale"
+    )
+    // The folded dock's icon, at the dock's one size: the 4% the fold
+    // gives it, and the open tab's swell while Search isn't the open one.
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val iconScale by animateFloatAsState(
+        (if (searchSelected) 1f else if (expressive) 1.12f else 1.06f) * 1.04f,
+        if (expressive) spring(dampingRatio = 0.45f, stiffness = 420f) else spring(dampingRatio = 0.85f, stiffness = 320f),
+        label = "tabOrbIconScale",
     )
     val ink = dockInk()
     Box(
@@ -1292,7 +1361,9 @@ private fun TabOrb(
             if (searchSelected) tab.icon else tab.selectedIcon,
             com.opentune.ui.theme.tr(tab.label),
             tint = if (searchSelected) ink.off else ink.on,
-            modifier = Modifier.size(26.dp),
+            modifier = Modifier
+                .size(dockIconSize(roomy))
+                .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
         )
     }
 }
