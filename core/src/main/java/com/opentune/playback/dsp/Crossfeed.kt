@@ -208,9 +208,13 @@ internal class Crossfeed(
         shadowTone[0] += alpha * (read(1, farDelay) - shadowTone[0])
         shadowTone[1] += alpha * (read(0, farDelay) - shadowTone[1])
         val farGain = 1f - 0.4f * sin(angleRad)
-        // Evened so a centred voice keeps about its level: it reaches
-        // each ear once direct and once around the head.
-        val even = 1f / (1f + farGain * 0.5f)
+        // Evened so a centred voice keeps its level exactly at low
+        // frequencies: it reaches each ear once direct and once
+        // around the head, so the two paths together are divided by
+        // their combined gain. The shadow state is a one-pole average
+        // of past samples, so no ear can pass the loudest sample it
+        // was fed: this feeding cannot boost, and needs no limiter.
+        val even = 1f / (1f + farGain)
         heard[0] = (left + shadowTone[0] * farGain) * even
         heard[1] = (right + shadowTone[1] * farGain) * even
     }

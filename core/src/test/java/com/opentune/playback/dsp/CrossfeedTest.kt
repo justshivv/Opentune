@@ -133,6 +133,38 @@ class CrossfeedTest {
     }
 
     @Test
+    fun virtualSpeakersKeepCentredLevelAndNeverBoost() {
+        // Centred low sound reaches each ear direct and around the
+        // head; the two paths are evened by their combined gain, so
+        // the level stands instead of rising. At the default angle
+        // the far gain is 0.8 and the centred gain is exactly one.
+        for (angle in listOf(10f, 30f, 60f)) {
+            val params =
+                CrossfeedParams(mode = CrossfeedMode.VIRTUAL_SPEAKERS, speakerAngleDeg = angle)
+            val out =
+                run(params, sampleRate) { i ->
+                    val v = (0.5 * sin(2 * PI * 100 * i / sampleRate)).toFloat()
+                    floatArrayOf(v, v)
+                }
+            val expected = 0.5 / sqrt(2.0)
+            assertEquals("angle $angle left", expected, rms(out[0], sampleRate / 2), expected * 0.05)
+            assertEquals("angle $angle right", expected, rms(out[1], sampleRate / 2), expected * 0.05)
+        }
+        // Loud centred material at full scale stays at full scale:
+        // no sample leaves louder than the loudest that entered.
+        val engine = Crossfeed(sampleRate)
+        val params = CrossfeedParams(mode = CrossfeedMode.VIRTUAL_SPEAKERS)
+        var peak = 0f
+        for (i in 0 until sampleRate) {
+            val v = sin(2 * PI * 100 * i / sampleRate).toFloat()
+            val frame = floatArrayOf(v, v)
+            assertTrue(engine.process(frame, 2, params))
+            peak = maxOf(peak, abs(frame[0]), abs(frame[1]))
+        }
+        assertTrue("peak $peak", peak <= 1.001f)
+    }
+
+    @Test
     fun surroundFoldsToBothEars() {
         val params = CrossfeedParams(mode = CrossfeedMode.CROSSFEED, feedDb = -12f)
         // Centre only: both ears, equally.

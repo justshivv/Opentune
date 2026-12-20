@@ -728,6 +728,20 @@ class EnginesWiringTest {
     }
 
     @Test
+    fun virtualSpeakersAloneCannotBoost() {
+        // The far-ear path is evened by the combined direct and
+        // around-the-head gain, so centred sound keeps its level and
+        // no sample can pass the loudest that entered. The limiter
+        // stays out, with its delay, for this feeding alone.
+        val params = DspParams(
+            crossfeed = CrossfeedParams(mode = CrossfeedMode.VIRTUAL_SPEAKERS, amount = 1f),
+        )
+        assertFalse(params.isNeutral)
+        assertFalse(params.canBoost)
+        assertTrue(peak(run(params)) > 0)
+    }
+
+    @Test
     fun rackMixerStemAndLoudnessCanBoost() {
         val rack = StudioRackParams(saturation = SaturationParams(enabled = true, drive = 4f))
         assertTrue(DspParams(studioRack = rack).canBoost)
