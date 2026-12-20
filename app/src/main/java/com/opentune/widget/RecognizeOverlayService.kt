@@ -10,9 +10,9 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import com.opentune.R
 import com.opentune.data.recognize.Recognizer
 import com.opentune.i18n.Tr
+import com.opentune.ui.theme.AppIcons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,7 +100,7 @@ class RecognizeOverlayService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_recognize)
+            .setSmallIcon(AppIcons.GraphicEq)
             .setContentTitle(Tr.t("Listening for a song…"))
             .setOngoing(true)
             .setSilent(true)

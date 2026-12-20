@@ -446,7 +446,7 @@
         <service
             android:name=".widget.RecognizeTileService"
             android:exported="true"
-            android:icon="@drawable/ic_recognize"
+            android:icon="@drawable/symbol_graphic_eq_rounded"
             android:label="@string/recognize_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

@@ -9,6 +9,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.widget.RemoteViews
 import com.opentune.R
+import com.opentune.ui.theme.AppIcons
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -138,10 +139,10 @@ internal object StyledWidgets {
         views.setTextViewText(R.id.widget_artist, if (empty) context.getString(R.string.widget_open) else state.artist)
         // The cassette's keys are its own picture, with nothing drawn over them.
         if (views.layoutId != R.layout.widget_cassette) {
-            views.setImageViewResource(R.id.widget_play, if (state.playing) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
+            views.setImageViewResource(R.id.widget_play, if (state.playing) AppIcons.Pause else AppIcons.PlayArrow)
         }
         views.setContentDescription(R.id.widget_play, context.getString(if (state.playing) R.string.widget_pause else R.string.widget_play))
-        views.setImageViewResource(R.id.widget_like, if (state.liked) R.drawable.ic_widget_heart_filled else R.drawable.ic_widget_heart)
+        views.setImageViewResource(R.id.widget_like, if (state.liked) AppIcons.Favorite else AppIcons.FavoriteBorder)
         views.setContentDescription(R.id.widget_like, context.getString(if (state.liked) R.string.widget_unlike else R.string.widget_like))
         views.setViewVisibility(R.id.widget_like, if (empty) View.INVISIBLE else View.VISIBLE)
         views.setOnClickPendingIntent(R.id.widget_root, NowPlayingWidget.openApp(context))
