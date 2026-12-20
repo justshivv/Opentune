@@ -1,28 +1,51 @@
 package com.opentune.data
 
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The opening's one gate: heavy startup work waits behind the mark instead of
- * competing with its first frames. Every wait is capped by the caller's own
- * fallback, and a deep link or a recreate skips the gate outright, so nothing
- * can ever wait on an opening that is not playing.
+ * competing with its first frames. The fallback that force-opens the gate is
+ * tied to the opening, not to process start: registration arms it long (a
+ * background start may never show an opening), and [begin] re-arms it from
+ * the moment the opening takes the screen, so time spent reaching the first
+ * frame no longer eats the animation's own budget. A deep link or a
+ * recreate skips the gate outright, so nothing can ever wait on an opening
+ * that is not playing.
  */
 object OpeningGate {
     /** True while the opening holds the screen; Home holds its swap until it clears. */
     private val _holding = MutableStateFlow(false)
     val holding: StateFlow<Boolean> = _holding
 
+    private val _splashGone = MutableStateFlow(false)
+
+    /** True once the system splash has fully left; the reveal waits on this. */
+    val splashGoneFlow: StateFlow<Boolean> = _splashGone
+
     @Volatile var splashGone = false
         private set
     @Volatile private var opened = false
     private val waiting = mutableListOf<() -> Unit>()
 
-    /** A fresh launch with the opening playing: the gate holds until [open]. */
+    // Created on first use and only touched under the waiting lock, except
+    // for posting and cancelling, which the Handler itself makes safe.
+    private var mainHandler: Handler? = null
+    private val fallback = Runnable { open() }
+
+    /**
+     * A fresh launch with the opening playing: the gate holds until [open],
+     * and the fallback is re-armed from here, replacing any earlier arm, so
+     * it can only fire well after the animation should have landed.
+     */
     fun begin() {
-        if (opened) return
-        _holding.value = true
+        synchronized(waiting) {
+            if (opened) return
+            _holding.value = true
+        }
+        armFallback(BEGIN_FALLBACK_MS)
     }
 
     /** No opening this launch (deep link, recreate, reduced motion): nothing waits. */
@@ -30,25 +53,61 @@ object OpeningGate {
 
     fun onSplashGone() {
         splashGone = true
+        _splashGone.value = true
     }
 
-    /** The opening landed (or was skipped): everything waiting runs, once. */
+    /**
+     * Arms (or re-arms) the force-open fallback [ms] from now, replacing any
+     * pending arm. Registration arms it long for starts that never show an
+     * opening; [begin] re-arms it short once the opening is playing. A gate
+     * that has already opened ignores it.
+     */
+    fun armFallback(ms: Long) {
+        synchronized(waiting) {
+            if (opened) return
+            val handler = mainHandler ?: Handler(Looper.getMainLooper()).also { mainHandler = it }
+            handler.removeCallbacks(fallback)
+            handler.postDelayed(fallback, ms)
+        }
+    }
+
+    /**
+     * The opening landed (or was skipped): the gate opens once, holding
+     * clears at once, and the waiting work runs as separate main-looper
+     * tasks in registration order — each posted only after the one before
+     * it ran, so frames and input already queued get their turn between
+     * items instead of the whole backlog landing as one burst on the
+     * landing frame.
+     */
     fun open() {
         val run: List<() -> Unit>
+        val handler: Handler?
         synchronized(waiting) {
             if (opened) return
             opened = true
             run = waiting.toList()
             waiting.clear()
+            handler = mainHandler
         }
+        handler?.removeCallbacks(fallback)
         _holding.value = false
-        run.forEach { runCatching(it) }
+        if (run.isEmpty()) return
+        val main = handler ?: Handler(Looper.getMainLooper())
+        postWaiting(main, run, 0)
+    }
+
+    private fun postWaiting(handler: Handler, run: List<() -> Unit>, index: Int) {
+        if (index >= run.size) return
+        handler.post {
+            runCatching(run[index])
+            postWaiting(handler, run, index + 1)
+        }
     }
 
     /**
-     * Runs [work] when the opening lands, or at once when it already has.
-     * The caller arms its own capped fallback (see Core) so a process that
-     * never shows the opening still runs the work.
+     * Runs [work] when the opening lands, or at once on the caller's thread
+     * when it already has. Work registered before the gate opens runs on
+     * the main thread, one item per looper task (see [open]).
      */
     fun afterOpening(work: () -> Unit) {
         val now = synchronized(waiting) {
@@ -59,4 +118,8 @@ object OpeningGate {
         }
         if (now) runCatching(work)
     }
+
+    /** From [begin] to force-open: the capped splash wait plus the whole
+     *  animation fit inside it with room for a slow first composition. */
+    private const val BEGIN_FALLBACK_MS = 5_000L
 }
