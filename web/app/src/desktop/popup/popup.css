@@ -1,11 +1,19 @@
 /* The tray mini player (PopupApp.tsx). The window is transparent; the card sits inside a 14px
    margin (web/desktop/src/main/trayPopupLayout.ts, POPUP_MARGIN) that holds its shadow. */
 
+@property --tp-top {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #4a3222;
+}
+
 :root {
   --tp-text: #f4ede6;
+  --tp-dim: rgb(244 237 230 / 0.62);
+  --tp-faint: rgb(244 237 230 / 0.4);
   --tp-bottom: #161210;
-  --tp-top: #4a3222;
   --tp-coral: #f07258;
+  --tp-ease: cubic-bezier(0.22, 1, 0.36, 1);
   color-scheme: dark;
 }
 
@@ -30,19 +38,572 @@ body {
   padding: 14px;
 }
 
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+button:focus-visible {
+  outline: 2px solid rgb(244 237 230 / 0.5);
+  outline-offset: 2px;
+}
+
 .tp-card {
   position: relative;
   height: 100%;
   border-radius: 22px;
   overflow: hidden;
-  background: linear-gradient(180deg, var(--tp-top) 0%, var(--tp-bottom) 100%);
+  background: linear-gradient(180deg, var(--tp-top) 0%, var(--tp-bottom) 72%);
   box-shadow: 0 8px 28px rgb(0 0 0 / 0.45), 0 0 0 1px rgb(255 255 255 / 0.06);
-  transition: --tp-top 0.6s;
+  transition: --tp-top 0.6s ease;
 }
 
+/* Opening: rises 10px and fades in; replayed on every show (the key on .tp-body). */
 .tp-body {
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 12px 18px;
+  padding: 10px 18px 14px;
+  animation: tp-open 0.26s var(--tp-ease) both;
+}
+@keyframes tp-open {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+}
+
+.tp-head {
+  display: flex;
+  align-items: center;
+  height: 26px;
+}
+.tp-head-side {
+  width: 26px;
+}
+.tp-from {
+  flex: 1;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--tp-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tp-from b {
+  font-weight: 600;
+  color: var(--tp-text);
+}
+
+.tp-icon {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  transition: background 0.15s, opacity 0.15s, transform 0.1s;
+}
+.tp-icon:not(:disabled):hover {
+  background: rgb(255 255 255 / 0.08);
+}
+.tp-icon:not(:disabled):active {
+  transform: scale(0.94);
+}
+.tp-pin {
+  width: 26px;
+  height: 26px;
+  color: var(--tp-faint);
+}
+.tp-pin[data-on='true'] {
+  color: var(--tp-text);
+  transform: rotate(-30deg);
+}
+
+.tp-song {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+.tp-art {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.08);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+}
+.tp-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tp-song-text {
+  flex: 1;
+  min-width: 0;
+}
+.tp-title {
+  font-size: 16px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tp-artist {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--tp-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tp-round {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--tp-dim);
+  transition: background 0.15s, color 0.15s;
+}
+.tp-round:not(:disabled):hover {
+  background: rgb(255 255 255 / 0.08);
+  color: var(--tp-text);
+}
+.tp-like[data-on='true'] {
+  color: var(--tp-coral);
+}
+
+/* The line being sung: folds away when there's none; each new line rises in from below. */
+.tp-line {
+  height: 0;
+  overflow: hidden;
+  transition: height 0.25s var(--tp-ease), margin 0.25s var(--tp-ease);
+}
+.tp-line[data-open='true'] {
+  height: 20px;
+  margin-top: 8px;
+}
+.tp-line-text {
+  display: flex;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tp-dim);
+  animation: tp-rise 0.32s var(--tp-ease) both;
+}
+.tp-line-text span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tp-line-text:hover {
+  color: var(--tp-text);
+}
+@keyframes tp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+.tp-progress {
+  margin-top: 12px;
+}
+.tp-bar {
+  position: relative;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+}
+.tp-bar-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.18);
+  overflow: hidden;
+  transition: height 0.15s;
+}
+.tp-bar-fill {
+  height: 100%;
+  width: calc(var(--tp-f) * 100%);
+  background: var(--tp-text);
+  border-radius: inherit;
+}
+.tp-bar-dot {
+  position: absolute;
+  left: calc(var(--tp-f) * 100%);
+  width: 11px;
+  height: 11px;
+  margin-left: -5.5px;
+  border-radius: 50%;
+  background: var(--tp-text);
+  transform: scale(0);
+  transition: transform 0.15s;
+}
+.tp-bar:hover .tp-bar-track,
+.tp-bar[data-drag='true'] .tp-bar-track {
+  height: 5px;
+}
+.tp-bar:hover .tp-bar-dot,
+.tp-bar[data-drag='true'] .tp-bar-dot {
+  transform: scale(1);
+}
+.tp-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--tp-faint);
+  font-variant-numeric: tabular-nums;
+}
+.tp-quality {
+  font-weight: 600;
+}
+
+.tp-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.tp-grow {
+  flex: 1;
+}
+.tp-side {
+  width: 38px;
+  height: 38px;
+  color: var(--tp-text);
+}
+.tp-side[data-dim='true'] {
+  opacity: 0.45;
+}
+.tp-skip {
+  width: 46px;
+  height: 46px;
+}
+.tp-play {
+  width: 58px;
+  height: 58px;
+}
+
+.tp-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-top: 8px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 0.22);
+}
+.tp-tabs button {
+  position: relative;
+  height: 28px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tp-dim);
+  transition: color 0.2s;
+}
+.tp-tabs button[aria-selected='true'] {
+  color: var(--tp-text);
+}
+.tp-tab-glow {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.1);
+  transition: transform 0.3s var(--tp-ease);
+}
+.tp-tabs[data-tab='lyrics'] .tp-tab-glow {
+  transform: translateX(100%);
+}
+
+/* The two panes side by side, sliding across as the tab changes. */
+.tp-panes {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 100% 100%;
+  margin-top: 8px;
+  overflow: hidden;
+}
+.tp-pane {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.32s var(--tp-ease), opacity 0.32s;
+}
+.tp-panes[data-tab='lyrics'] .tp-pane {
+  transform: translateX(-100%);
+}
+.tp-panes[data-tab='next'] .tp-pane:nth-child(2),
+.tp-panes[data-tab='lyrics'] .tp-pane:nth-child(1) {
+  opacity: 0;
+}
+
+.tp-list-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.tp-list {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  mask-image: linear-gradient(180deg, #000 calc(100% - 18px), transparent);
+}
+.tp-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 46px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  text-align: left;
+  cursor: default;
+  transition: transform 0.18s var(--tp-ease), background 0.15s;
+  touch-action: none;
+}
+.tp-row:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+.tp-row[data-lifted='true'] {
+  z-index: 2;
+  transition: background 0.15s;
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+}
+.tp-thumb {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.08);
+}
+.tp-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.tp-grip {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.45);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.tp-row:hover .tp-grip,
+.tp-row[data-lifted='true'] .tp-grip {
+  opacity: 1;
+}
+.tp-thumb-icon {
+  display: grid;
+  place-items: center;
+  color: var(--tp-text);
+}
+.tp-row-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tp-row-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tp-row-artist {
+  font-size: 11.5px;
+  color: var(--tp-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tp-row-end {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+}
+.tp-len {
+  font-size: 11px;
+  color: var(--tp-faint);
+  font-variant-numeric: tabular-nums;
+}
+.tp-remove {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 26px;
+  height: 26px;
+  color: var(--tp-dim);
+  opacity: 0;
+}
+.tp-row:hover .tp-len {
+  opacity: 0;
+}
+.tp-row:hover .tp-remove {
+  opacity: 1;
+}
+.tp-autoplay {
+  cursor: pointer;
+}
+.tp-switch {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin-right: 2px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.2);
+  transition: background 0.2s;
+}
+.tp-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.2s var(--tp-ease);
+}
+.tp-switch[data-on='true'] {
+  background: var(--tp-coral);
+}
+.tp-switch[data-on='true']::after {
+  transform: translateX(14px);
+}
+.tp-empty {
+  margin: 12px 6px;
+  font-size: 12.5px;
+  color: var(--tp-dim);
+  line-height: 1.45;
+}
+
+/* The right-click menu, in the card's own colours. */
+.tp-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+}
+.tp-menu {
+  position: absolute;
+  z-index: 6;
+  min-width: 170px;
+  padding: 4px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tp-top) 55%, var(--tp-bottom));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(255 255 255 / 0.08);
+  animation: tp-menu 0.14s var(--tp-ease) both;
+}
+@keyframes tp-menu {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+.tp-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+}
+.tp-menu button:hover {
+  background: rgb(255 255 255 / 0.1);
+}
+
+.tp-lyrics {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 2px 4px 60px;
+  mask-image: linear-gradient(180deg, transparent, #000 14px, #000 calc(100% - 28px), transparent);
+}
+.tp-lyric {
+  display: block;
+  width: 100%;
+  margin: 0 0 10px;
+  text-align: left;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.25;
+  transition: opacity 0.3s;
+}
+.tp-word {
+  background: linear-gradient(90deg, var(--tp-text) calc(var(--tp-w) * 100%), rgb(244 237 230 / 0.45) calc(var(--tp-w) * 100%));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.tp-plain {
+  white-space: pre-line;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  padding-bottom: 12px;
+}
+
+.tp-foot {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+.tp-pill {
+  height: 34px;
+  border-radius: 17px;
+  font-size: 13px;
+  font-weight: 700;
+  transition: filter 0.15s, background 0.15s;
+}
+.tp-open {
+  flex: 1;
+  background: var(--tp-coral);
+  color: #1a0f0b;
+}
+.tp-open:hover {
+  filter: brightness(1.08);
+}
+.tp-quit {
+  padding: 0 18px;
+  background: rgb(255 255 255 / 0.1);
+}
+.tp-quit:hover {
+  background: rgb(255 255 255 / 0.16);
 }

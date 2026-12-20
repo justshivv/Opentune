@@ -9,6 +9,7 @@ export interface PopupHost {
   command(command: unknown): void;
   close(): void;
   openApp(): void;
+  quit(): void;
   setPinned(on: boolean): void;
   onPrefs(listener: (prefs: unknown) => void): () => void;
   prefs(): Promise<unknown>;
@@ -23,6 +24,7 @@ export const popupHost: PopupHost =
     command: () => {},
     close: () => {},
     openApp: () => {},
+    quit: () => {},
     setPinned: () => {},
     onPrefs: () => () => {},
     prefs: async () => null,

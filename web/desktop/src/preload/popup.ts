@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('neptunePopup', {
   command: (command: unknown) => ipcRenderer.send('popup:command', command),
   close: () => ipcRenderer.send('popup:close'),
   openApp: () => ipcRenderer.send('popup:openApp'),
+  quit: () => ipcRenderer.send('popup:quit'),
   /** Kept open when it loses the focus. */
   setPinned: (on: boolean) => ipcRenderer.send('popup:pin', on === true),
   onPrefs: (listener: (prefs: unknown) => void) => listen('tray:prefs', listener),

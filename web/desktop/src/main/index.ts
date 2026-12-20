@@ -422,6 +422,9 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.on('popup:close', (event) => {
       if (fromPopup(event)) popup?.close();
     });
+    ipcMain.on('popup:quit', (event) => {
+      if (fromPopup(event)) app.quit();
+    });
     ipcMain.on('popup:openApp', (event) => {
       if (!fromPopup(event)) return;
       popup?.close();
