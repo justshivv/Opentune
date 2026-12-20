@@ -123,7 +123,13 @@ fun HomeScreen(
     val closedPlaylists by com.opentune.data.config.HomeDismissals.playlists.collectAsState()
     val playback by AppSettings.playback.collectAsState()
     val loader = rememberLoader(homeCacheKey(playback.recommender)) { MusicRepository.home() }
-    val state by loader.state.collectAsState()
+    val liveState by loader.state.collectAsState()
+    // While the opening holds, Home keeps the face it first composed (cached
+    // shelves or placeholders): no swap pops in mid-dive. It catches up the
+    // moment the gate opens.
+    val openingHold by com.opentune.data.OpeningGate.holding.collectAsState()
+    var state by remember { mutableStateOf(liveState) }
+    LaunchedEffect(liveState, openingHold) { if (!openingHold) state = liveState }
     val refreshing by loader.refreshing.collectAsState()
     // New picks shown as soon as they're made, while the rest of the page reloads. They stay
     // until the next refresh: YouTube Music's own Quick picks, the same every time, showed
@@ -273,7 +279,7 @@ fun HomeScreen(
         val liked = com.opentune.data.library.LibraryStore.liked.value
         val (played, known) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             (records.mapTo(HashSet()) { it.videoId } + liked.map { it.videoId }) to
-                (records.mapTo(HashSet()) { com.opentune.data.history.Wrapped.mainArtist(it.artist) } + followed.map { it.name })
+                    (records.mapTo(HashSet()) { com.opentune.data.history.Wrapped.mainArtist(it.artist) } + followed.map { it.name })
         }
         com.opentune.data.reco.GenreDiscover.refresh(
             discoverSeeds, played, hidden,
@@ -448,7 +454,7 @@ fun HomeScreen(
             // corner first, then the dashboard's banners (Discord's last), once the corner is known empty.
             item(key = "festival") { FestivalCard(festival) }
             val banner = if (festival.showing || !festival.loaded) null
-                else homeBanner(runtime.banners.filter { platform in it.platforms && it.id !in closedBanners }, runtime.discord)
+            else homeBanner(runtime.banners.filter { platform in it.platforms && it.id !in closedBanners }, runtime.discord)
             if (banner != null) item(key = "remote-banner:${banner.id}") { RemoteBannerCard(banner) }
             // Home's top stays put: Speed dial, the daylist, Quick picks. Under it, the rows made
             // for you and YouTube Music's shelves in an order of their own (see HomeLayout).
