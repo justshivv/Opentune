@@ -28,10 +28,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -48,6 +51,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
@@ -78,10 +84,12 @@ import com.opentune.ui.theme.tr
  * does not. The sections and their order come from the settings and the
  * configuration as they stand when the opening starts, passed in by the
  * caller: this file reads no state and collects no flow. Its one
- * motion is a single loading wave over the whole shell (see
- * [shellWave]): one shared phase, read only while drawing, so it
- * recomposes nothing and every block brightens in the same pass
- * instead of each placeholder running a wave of its own. The caller
+ * motion is a single loading wave masked inside the placeholder
+ * elements themselves (see [shellWaveMask]): one shared phase in
+ * the shell's own coordinates, read only while drawing, so it
+ * recomposes nothing, never crosses the page between elements,
+ * and every block brightens in the same pass instead of each
+ * placeholder running a wave of its own. The caller
  * turns it on only while the shell is actually on screen after the
  * opening has landed, so it never competes with the reveal, and it
  * stays off in Lite mode and under reduced animation.
@@ -202,55 +210,54 @@ internal fun OpeningHomeShell(
     wave: Boolean = false,
 ) {
     val block = MaterialTheme.colorScheme.surfaceContainerHighest
+    val waveState = rememberShellWave(wave && !config.liteMode)
     // Proof, counted not logged: one composition on the configuration's
     // shape, at most one more when the saved Home lands (see OpeningTrace).
     SideEffect { com.opentune.data.OpeningTrace.noteShell(sections.size) }
-    Box(
-        modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .clipToBounds()
-            // Nothing here is content: keep it out of accessibility.
-            .clearAndSetSemantics {},
-    ) {
-        // Home's list, measured at its full height and clipped to the
-        // screen: a column squeezed into the window would shrink the
-        // last sections instead of letting them run under the dock.
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .layout { measurable, constraints ->
-                    val placeable = measurable.measure(
-                        constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
-                    )
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeable.place(0, 0)
-                    }
-                },
+    CompositionLocalProvider(LocalShellWave provides waveState) {
+        Box(
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .clipToBounds()
+                .onSizeChanged { waveState?.diagonal = (it.width + it.height).toFloat() }
+                // Nothing here is content: keep it out of accessibility.
+                .clearAndSetSemantics {},
         ) {
-            ShellHeader(greeting, firstName, config.poster)
-            HomeShellSections(sections, config)
-        }
-        ShellTabPill(
-            block,
-            Modifier
-                .align(Alignment.TopEnd)
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(top = 8.dp, end = 16.dp),
-        )
-        ShellDock(
-            block,
-            dockTabs,
-            selectedTab,
-            Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(bottom = 12.dp),
-        )
-        // The wave is its own last layer, so a frame of it redraws
-        // only the band, never the shell under it.
-        if (wave && !config.liteMode) {
-            Box(Modifier.fillMaxSize().shellWave())
+            // Home's list, measured at its full height and clipped to the
+            // screen: a column squeezed into the window would shrink the
+            // last sections instead of letting them run under the dock.
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(
+                            constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
+                        )
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            placeable.place(0, 0)
+                        }
+                    },
+            ) {
+                ShellHeader(greeting, firstName, config.poster)
+                HomeShellSections(sections, config)
+            }
+            ShellTabPill(
+                block,
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 8.dp, end = 16.dp),
+            )
+            ShellDock(
+                block,
+                dockTabs,
+                selectedTab,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(bottom = 12.dp),
+            )
         }
     }
 }
@@ -344,6 +351,7 @@ private fun ShellTabPill(block: Color, modifier: Modifier = Modifier) {
             .height(48.dp)
             .clip(CircleShape)
             .background(block)
+            .shellWaveMask()
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -352,6 +360,7 @@ private fun ShellTabPill(block: Color, modifier: Modifier = Modifier) {
                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
                 Modifier.size(24.dp),
                 CircleShape,
+                wave = false,
             )
         }
         Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
@@ -361,6 +370,7 @@ private fun ShellTabPill(block: Color, modifier: Modifier = Modifier) {
                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
                 Modifier.size(36.dp),
                 CircleShape,
+                wave = false,
             )
         }
     }
@@ -381,6 +391,7 @@ private fun StreaksBlock(block: Color, section: ShellStreaks) {
                 Modifier
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .shellWaveMask()
                     .padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -388,6 +399,7 @@ private fun StreaksBlock(block: Color, section: ShellStreaks) {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                     Modifier.size(18.dp),
                     CircleShape,
+                    wave = false,
                 )
                 Spacer(Modifier.width(6.dp))
                 LineBlock(
@@ -395,6 +407,7 @@ private fun StreaksBlock(block: Color, section: ShellStreaks) {
                     text = null,
                     style = MaterialTheme.typography.labelLarge,
                     width = widths[i],
+                    wave = false,
                 )
             }
         }
@@ -473,7 +486,8 @@ private fun SpeedDialBlock(block: Color, section: ShellSpeedDial) {
                                 MaterialTheme.colorScheme.onSurface.copy(
                                     alpha = if (i == 0) 0.9f else 0.3f,
                                 ),
-                            ),
+                            )
+                            .shellWaveMask(),
                     )
                 }
             }
@@ -486,7 +500,8 @@ private fun SpeedDialBlock(block: Color, section: ShellSpeedDial) {
 private fun SpeedDialTileBlock(block: Color, tile: Dp, artist: Boolean) {
     Box(
         Modifier.size(tile).clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .shellWaveMask(),
     ) {
         if (artist) {
             // An artist's photo stands round inside the square, most of
@@ -499,9 +514,10 @@ private fun SpeedDialTileBlock(block: Color, tile: Dp, artist: Boolean) {
                     .padding(top = 8.dp)
                     .aspectRatio(1f),
                 CircleShape,
+                wave = false,
             )
         } else {
-            Box(Modifier.fillMaxSize().background(block))
+            Box(Modifier.fillMaxSize().background(block).shellWaveMask())
         }
         Box(
             Modifier.fillMaxSize().background(
@@ -519,6 +535,7 @@ private fun SpeedDialTileBlock(block: Color, tile: Dp, artist: Boolean) {
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(start = 10.dp, end = 6.dp, bottom = 8.dp),
+            wave = false,
         )
     }
 }
@@ -529,7 +546,8 @@ private fun DaylistBlock(block: Color, section: ShellDaylist) {
     Box(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
             .clip(AppShapes.extraLarge)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .shellWaveMask(),
     ) {
         Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -553,8 +571,8 @@ private fun DaylistBlock(block: Color, section: ShellDaylist) {
                     // The name is two lines of titleLarge more often than
                     // one; the card's height follows the words either way.
                     Column(Modifier.padding(top = 4.dp)) {
-                        LineBlock(block, null, MaterialTheme.typography.titleLarge, fraction = 0.92f)
-                        LineBlock(block, null, MaterialTheme.typography.titleLarge, fraction = 0.64f)
+                        LineBlock(block, null, MaterialTheme.typography.titleLarge, fraction = 0.92f, wave = false)
+                        LineBlock(block, null, MaterialTheme.typography.titleLarge, fraction = 0.64f, wave = false)
                     }
                 }
                 if (section.songs != null) {
@@ -574,10 +592,12 @@ private fun DaylistBlock(block: Color, section: ShellDaylist) {
                         MaterialTheme.typography.bodySmall,
                         fraction = 0.78f,
                         modifier = Modifier.padding(top = 4.dp),
+                        wave = false,
                     )
                 }
                 Row(
                     Modifier.padding(top = 14.dp).clip(CircleShape).background(block)
+                        .shellWaveMask()
                         .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -585,6 +605,7 @@ private fun DaylistBlock(block: Color, section: ShellDaylist) {
                         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
                         Modifier.size(20.dp),
                         CircleShape,
+                        wave = false,
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
@@ -595,7 +616,7 @@ private fun DaylistBlock(block: Color, section: ShellDaylist) {
                 }
             }
             Spacer(Modifier.width(14.dp))
-            ShellBlock(block, Modifier.size(112.dp), AppShapes.medium)
+            ShellBlock(block, Modifier.size(112.dp), AppShapes.medium, wave = false)
         }
     }
 }
@@ -812,7 +833,8 @@ private fun ItemCardBlock(block: Color, card: ShellCard, poster: Boolean) {
                     ) else Modifier,
                 )
                 .clip(frame)
-                .background(block),
+                .background(block)
+                .shellWaveMask(),
         )
         Spacer(Modifier.height(if (poster) 10.dp else 8.dp))
         LineBlock(
@@ -850,7 +872,8 @@ private fun VideosBlock(block: Color, section: ShellVideos, poster: Boolean) {
                 Box(
                     Modifier.width(300.dp).aspectRatio(16f / 9f)
                         .clip(MaterialTheme.shapes.medium)
-                        .background(block),
+                        .background(block)
+                        .shellWaveMask(),
                 ) {
                     Box(
                         Modifier.fillMaxWidth().fillMaxHeight(0.72f).background(
@@ -872,6 +895,7 @@ private fun VideosBlock(block: Color, section: ShellVideos, poster: Boolean) {
                             MaterialTheme.typography.titleSmall,
                             fraction = 0.8f,
                             maxLines = 2,
+                            wave = false,
                         )
                         if (subtitle == null || subtitle.isNotBlank()) {
                             LineBlock(
@@ -879,6 +903,7 @@ private fun VideosBlock(block: Color, section: ShellVideos, poster: Boolean) {
                                 subtitle,
                                 MaterialTheme.typography.bodySmall,
                                 fraction = 0.5f,
+                                wave = false,
                             )
                         }
                     }
@@ -929,7 +954,7 @@ private fun MixCardBlock(block: Color, materialLook: Boolean) {
             )
             .then(if (materialLook) Modifier.padding(8.dp) else Modifier),
     ) {
-        Box(Modifier.size(art).clip(shape).background(block)) {
+        Box(Modifier.size(art).clip(shape).background(block).shellWaveMask()) {
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
@@ -952,6 +977,7 @@ private fun MixCardBlock(block: Color, materialLook: Boolean) {
                 fraction = 0.7f,
                 modifier = Modifier.align(Alignment.BottomStart)
                     .padding(start = 12.dp, end = 12.dp, bottom = 22.dp),
+                wave = false,
             )
         }
         Column(Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp, bottom = 6.dp)) {
@@ -986,6 +1012,7 @@ private fun ShellDock(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(percent = 50))
                 .background(block)
+                .shellWaveMask()
                 .border(
                     1.dp,
                     Brush.verticalGradient(
@@ -1034,6 +1061,7 @@ private fun ShellDock(
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                             Modifier.size((if (roomy) 22.dp else 20.dp) * if (selected) 1.06f else 1f),
                             CircleShape,
+                            wave = false,
                         )
                         Text(
                             tr(label),
@@ -1051,13 +1079,14 @@ private fun ShellDock(
         }
         Spacer(Modifier.width(10.dp))
         Box(
-            Modifier.size(64.dp).clip(CircleShape).background(block),
+            Modifier.size(64.dp).clip(CircleShape).background(block).shellWaveMask(),
             contentAlignment = Alignment.Center,
         ) {
             ShellBlock(
                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
                 Modifier.size(20.dp),
                 CircleShape,
+                wave = false,
             )
         }
     }
@@ -1079,6 +1108,7 @@ private fun LineBlock(
     centred: Boolean = false,
     width: Dp? = null,
     modifier: Modifier = Modifier,
+    wave: Boolean = true,
 ) {
     val shape = MaterialTheme.shapes.extraSmall
     if (text != null) {
@@ -1090,7 +1120,7 @@ private fun LineBlock(
                 maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = if (centred) TextAlign.Center else TextAlign.Start,
-                modifier = Modifier.clip(shape).background(color),
+                modifier = Modifier.clip(shape).background(color).then(if (wave) Modifier.shellWaveMask() else Modifier),
             )
         }
         return
@@ -1110,7 +1140,8 @@ private fun LineBlock(
                 .then(if (width != null) Modifier.width(width) else Modifier.fillMaxWidth(fraction))
                 .height(lineHeight)
                 .clip(shape)
-                .background(color),
+                .background(color)
+                .then(if (wave) Modifier.shellWaveMask() else Modifier),
         )
     }
 }
@@ -1120,30 +1151,54 @@ private fun ShellBlock(
     color: Color,
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.small,
+    wave: Boolean = true,
 ) {
-    Box(modifier.clip(shape).background(color))
+    Box(modifier.clip(shape).background(color).then(if (wave) Modifier.shellWaveMask() else Modifier))
 }
 
 /**
- * The shell's one loading wave: a single soft band of light travelling
- * diagonally across the whole shell, so the page reads as loading
- * without any block animating on its own.
+ * The shell's one loading wave, masked inside the placeholder
+ * elements: a single soft band of light travelling diagonally in
+ * the shell's own coordinates, drawn only where a placeholder
+ * element stands — never over the page between elements, and
+ * never over the real words, which sit above their containers.
  *
- * Draw-only by construction, and its own layer: the caller puts it in
- * an empty box over the shell, so a frame redraws only the band and
- * recomposes nothing. The phase advances by each frame's real delta,
- * capped, so the band moves smoothly at the display rate and a busy
- * main thread (the app mounting under the shell) makes it pause
- * briefly instead of teleporting. It starts already entering the
- * shell, because the shell may lift within one crossing. The shader
- * is built once and slid by its own matrix, so a frame allocates
- * nothing. Off in Lite mode and reduced animation at the caller, and
- * gone with the shell itself when the real page lifts it.
+ * One shared phase for the whole shell, so it is one wave, not a
+ * wave per element; each element clips the same band to its own
+ * shape. Draw-only by construction: the phase is read only in
+ * each element's draw pass, so a frame recomposes nothing, and
+ * an element the band is not crossing draws nothing at all — the
+ * frame's work is the few elements under the band, each painting
+ * one gradient rectangle the size of itself. The phase advances
+ * by each frame's real delta, capped, so the band moves smoothly
+ * at the display rate and a busy main thread (the app mounting
+ * under the shell) makes it pause briefly instead of
+ * teleporting. It starts already entering the shell, because the
+ * shell may lift within one crossing. The shader is built once
+ * and slid by its own matrix, so a frame allocates nothing. Off
+ * in Lite mode and reduced animation at the caller, and gone
+ * with the shell itself when the real page lifts it.
  */
+private class ShellWave(crest: Color, alpha: Float) {
+    var phase by mutableFloatStateOf(WAVE_START_PHASE)
+
+    /** The shell's width + height, set by its root; 0 until laid out. */
+    var diagonal = 0f
+    val paint = ShellWavePaint(crest, alpha)
+}
+
+/** The running wave, or null where the shell stands still. */
+private val LocalShellWave = compositionLocalOf<ShellWave?> { null }
+
+/** Starts the one wave while [running], and hands it to the elements. */
 @Composable
-private fun Modifier.shellWave(): Modifier {
-    var phase by remember { mutableFloatStateOf(WAVE_START_PHASE) }
-    LaunchedEffect(Unit) {
+private fun rememberShellWave(running: Boolean): ShellWave? {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val crest = if (dark) Color.White else Color.Black
+    val alpha = if (dark) WAVE_ALPHA_DARK else WAVE_ALPHA_LIGHT
+    val wave = remember(crest, alpha) { ShellWave(crest, alpha) }
+    LaunchedEffect(wave, running) {
+        if (!running) return@LaunchedEffect
         var last = -1L
         while (true) {
             withFrameNanos { frame ->
@@ -1152,31 +1207,46 @@ private fun Modifier.shellWave(): Modifier {
                     // blocked frame pauses the band instead of making
                     // it jump by the whole blockage.
                     val delta = (frame - last).coerceIn(0L, WAVE_MAX_FRAME_NANOS)
-                    phase = (phase + delta.toFloat() / WAVE_PERIOD_NANOS) % 1f
+                    wave.phase = (wave.phase + delta.toFloat() / WAVE_PERIOD_NANOS) % 1f
                 }
                 last = frame
             }
         }
     }
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val crest = if (dark) Color.White else Color.Black
-    val alpha = if (dark) WAVE_ALPHA_DARK else WAVE_ALPHA_LIGHT
-    // The band's paint and shader, built once and slid across the
-    // shell by the shader's own matrix: a frame allocates nothing.
-    val wave = remember(crest, alpha) { ShellWavePaint(crest, alpha) }
-    return drawBehind {
-        // The crest travels the shell's diagonal (x + y), entering
-        // just before the first corner and leaving just past the
-        // last. Reading [phase] here, in the draw pass of this empty
-        // layer, is what keeps the wave out of composition and out
-        // of the shell's own redraw entirely.
-        val diagonal = size.width + size.height
-        val band = diagonal * WAVE_BAND_SHARE
-        val reach = band * 0.7071f
-        val crestAt = diagonal * (-0.1f + 1.2f * phase)
-        val offset = (crestAt - reach) / 2f
-        wave.draw(this, offset, band)
-    }
+    return if (running) wave else null
+}
+
+/**
+ * Masks the one wave inside this element: appended after the
+ * element's clip and background, so the band paints over its
+ * surface and nowhere else, aligned to the shell by the
+ * element's own place in it.
+ */
+@Composable
+private fun Modifier.shellWaveMask(): Modifier {
+    val wave = LocalShellWave.current
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    if (wave == null) return this
+    return this
+        .onGloballyPositioned { origin = it.positionInRoot() }
+        .drawBehind {
+            val diagonal = wave.diagonal
+            if (diagonal <= 0f) return@drawBehind
+            // The crest travels the shell's diagonal (x + y),
+            // entering just before the first corner and leaving
+            // just past the last. Reading the phase here, in the
+            // draw pass, is what keeps the wave out of composition.
+            val band = diagonal * WAVE_BAND_SHARE
+            val reach = band * 0.7071f
+            val crestAt = diagonal * (-0.1f + 1.2f * wave.phase)
+            // An element the band is not crossing draws nothing:
+            // the frame's work stays the elements under the band.
+            val near = origin.x + origin.y
+            val far = near + size.width + size.height
+            if (far < crestAt - reach || near > crestAt + reach) return@drawBehind
+            val offset = (crestAt - reach) / 2f
+            wave.paint.draw(this, offset - origin.x, offset - origin.y, band)
+        }
 }
 
 /** The wave's paint: one gradient shader, repositioned per frame, never rebuilt. */
@@ -1199,7 +1269,7 @@ private class ShellWavePaint(crest: Color, alpha: Float) {
     private var shader: android.graphics.LinearGradient? = null
     private var shaderBand = 0f
 
-    fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, offset: Float, band: Float) {
+    fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, offsetX: Float, offsetY: Float, band: Float) {
         if (shader == null || shaderBand != band) {
             shaderBand = band
             // Along the diagonal, so the band's edges run across it,
@@ -1213,7 +1283,7 @@ private class ShellWavePaint(crest: Color, alpha: Float) {
             )
             paint.shader = shader
         }
-        matrix.setTranslate(offset, offset)
+        matrix.setTranslate(offsetX, offsetY)
         shader?.setLocalMatrix(matrix)
         scope.drawContext.canvas.nativeCanvas.drawRect(
             0f, 0f, scope.size.width, scope.size.height, paint,
@@ -1233,6 +1303,6 @@ private const val WAVE_START_PHASE = 0.1f
 /** The band's width as a share of the shell's diagonal. */
 private const val WAVE_BAND_SHARE = 0.3f
 
-/** The crest's strength per theme: clearly seen, never washing the real words. */
+/** The crest's strength per theme: clearly seen inside the blocks. */
 private const val WAVE_ALPHA_LIGHT = 0.13f
 private const val WAVE_ALPHA_DARK = 0.18f
