@@ -79,13 +79,18 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
         }
         // Settings › Equalizer › Each output its own: follows the output from now on.
         com.opentune.playback.OutputEqualizer.start(this)
+        // Behind the opening gate, one task each (registered after Core's, so
+        // they run after its deferred work): icons, shortcuts and widgets
+        // wait for the mark, and none of them lands as one burst at landing.
         // A launcher icon that's no longer offered (Kitty, Chef, Ember) becomes Classic.
-        // Behind the opening gate: icons, shortcuts and widgets wait for the mark.
+        com.opentune.data.OpeningGate.afterOpening { com.opentune.ui.settings.retireAppIcons(this) }
+        // The icon's long-press shortcuts, published again only for a new version or language.
+        com.opentune.data.OpeningGate.afterOpening { com.opentune.ui.LauncherShortcuts.update(this) }
+        // The "What's this song?" widget's tap: the card over other apps, or the app, as allowed now.
+        com.opentune.data.OpeningGate.afterOpening { com.opentune.widget.RecognizeWidget.refresh(this) }
+        // Lyrics on widgets and floating over other apps; each does nothing until turned on.
+        com.opentune.data.OpeningGate.afterOpening { com.opentune.lyrics.FloatingLyrics.install(this) }
         com.opentune.data.OpeningGate.afterOpening {
-            com.opentune.ui.settings.retireAppIcons(this)
-            com.opentune.ui.LauncherShortcuts.update(this)
-            com.opentune.widget.RecognizeWidget.refresh(this)
-            com.opentune.lyrics.FloatingLyrics.install(this)
             com.opentune.lyrics.LyricsOutside.install(this, com.opentune.widget.WidgetLyrics, com.opentune.lyrics.FloatingLyrics)
         }
         // Spotify's personal song radio, when Spotify is connected; the cookie stays with the WebView.

@@ -54,69 +54,75 @@ object Core {
         QueueStore.init(app)
         com.opentune.data.connect.Connect.init(app, form)
         Subsonic.init(app)
-        // Only where the app set a Telegram client (the phone); a no-op elsewhere.
-        com.opentune.data.telegram.Telegram.init(app)
         com.opentune.data.config.HomeDismissals.init(app)
         if (phone) com.opentune.data.UpdateLock.init(app)
-        // Spotify sign-in is gone; drop any tokens an earlier version kept.
-        app.deleteSharedPreferences("spotify")
-        // The waveform seek bar is gone; drop the waveforms an earlier version saved.
-        java.io.File(app.filesDir, "waveforms").takeIf { it.exists() }?.let { dir -> Thread { dir.deleteRecursively() }.start() }
         com.opentune.data.library.ResumePoints.init(app)
         com.opentune.data.spotify.SpotifyWebPlayer.init(app)
         LibraryStore.init(app)
         Downloads.init(app)
-        com.opentune.data.lyrics.LyricsDisk.init(app)
         AccountStore.init(app, KeystoreSealer("opentune.account.session"))
         com.opentune.data.library.LibraryCache.init(app)
-        // After library and account: it sends playlist changes still waiting, when signed in.
-        com.opentune.data.library.PlaylistSync.init(app)
-        // After the account and the followed artists: it keeps them in step with YouTube Music's subscriptions.
-        InnerTubeXResolver.init(app)
-        // Behind the opening gate: nothing Home's first frame reads is in here
-        // (see the table with this change). The fallback runs it anyway when no
-        // opening plays in this process (a service or widget start), capped.
-        val deferred = {
-            // Not on a watch: nothing there reads the kept covers, and at every start it went through the
-            // whole library's (a hash and a file each) and fetched the missing ones at full size.
-            if (form != "watch") com.opentune.data.library.LibraryArtwork.init(app)
-            // On a watch a little after it opens: the whole liked list, page by page, took the CPU from its first screens.
-            com.opentune.data.library.LikedSync.init(startAfterMs = if (form == "watch") 20_000 else 0)
-            com.opentune.data.lyrics.LyricsTranslator.init(app)
-            if (usesAudioAddons(form)) com.opentune.data.addons.AddonRefreshWorker.schedule(app)
-            com.opentune.data.history.ListenedCollections.init(app)
-            com.opentune.data.covers.ArtistPhotos.init(app)
-            com.opentune.data.metadata.ArtistGenres.init(app)
-            com.opentune.data.history.MixSnapshots.init(app)
-            com.opentune.data.reco.HomeEngagement.init(app)
-            com.opentune.data.together.Together.init(app)
-            LastFm.init(app)
-            ListenBrainz.init(app)
-            com.opentune.data.discord.DiscordRpc.init(app)
-            com.opentune.cast.MaServer.init(app)
-            com.opentune.cast.RecentCasts.init(app)
-            com.opentune.data.reco.TasteModel.init(app)
-            com.opentune.data.reco.ListeningHabits.init(app)
-            com.opentune.data.reco.SongTraitStore.init(app)
-            com.opentune.data.reco.PlaylistListens.init(app)
-            com.opentune.data.audiobooks.Audiobooks.init(app)
-            com.opentune.data.radio.Radio.init(app)
-            com.opentune.data.podcasts.Podcasts.init(app)
-            com.opentune.data.innertube.VideoAvailability.init(app)
-            AlbumCovers.init(app)
-            com.opentune.data.spotify.SpotifySync.init(app)
-            AutoEq.init(app)
-            com.opentune.data.lossless.SaavnMatches.init(app)
-            com.opentune.playback.PreloadPlanner.init(app)
-            com.opentune.data.download.DownloadedLists.init(app)
-            if (phone) { com.opentune.data.releases.NewReleases.init(app); com.opentune.data.UpdateCheck.init(app); com.opentune.data.UpdateCheck.schedule(app); com.opentune.data.Usage.init(app) }
-            if (phone) com.opentune.data.download.SmartDownloads.init(app)
-            if (phone) com.opentune.data.releases.ArtistSync.init(app)
+        // Behind the opening gate, one task each: the gate releases them one
+        // per main-looper turn in registration order, so landing never pays
+        // the whole backlog as one burst. Nothing Home's first composition
+        // reads is in here (see the table with this change); the playback-
+        // adjacent ones go first, so a tap at landing finds them ready.
+        // The fallback runs them anyway when no opening plays in this process
+        // (a service or widget start), capped.
+        OpeningGate.afterOpening { InnerTubeXResolver.init(app) }
+        // Only where the app set a Telegram client (the phone); a no-op
+        // elsewhere. The app sets that client synchronously in its own
+        // onCreate, before the gate can open, so the order still holds.
+        OpeningGate.afterOpening { com.opentune.data.telegram.Telegram.init(app) }
+        // After library and account (both above): it sends playlist changes
+        // still waiting, when signed in.
+        OpeningGate.afterOpening { com.opentune.data.library.PlaylistSync.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.lyrics.LyricsDisk.init(app) }
+        // Not on a watch: nothing there reads the kept covers, and at every start it went through the
+        // whole library's (a hash and a file each) and fetched the missing ones at full size.
+        OpeningGate.afterOpening { if (form != "watch") com.opentune.data.library.LibraryArtwork.init(app) }
+        // On a watch a little after it opens: the whole liked list, page by page, took the CPU from its first screens.
+        OpeningGate.afterOpening { com.opentune.data.library.LikedSync.init(startAfterMs = if (form == "watch") 20_000 else 0) }
+        OpeningGate.afterOpening { com.opentune.data.lyrics.LyricsTranslator.init(app) }
+        OpeningGate.afterOpening { if (usesAudioAddons(form)) com.opentune.data.addons.AddonRefreshWorker.schedule(app) }
+        OpeningGate.afterOpening { com.opentune.data.history.ListenedCollections.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.covers.ArtistPhotos.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.metadata.ArtistGenres.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.history.MixSnapshots.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.reco.HomeEngagement.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.together.Together.init(app) }
+        OpeningGate.afterOpening { LastFm.init(app) }
+        OpeningGate.afterOpening { ListenBrainz.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.discord.DiscordRpc.init(app) }
+        OpeningGate.afterOpening { com.opentune.cast.MaServer.init(app) }
+        OpeningGate.afterOpening { com.opentune.cast.RecentCasts.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.reco.TasteModel.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.reco.ListeningHabits.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.reco.SongTraitStore.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.reco.PlaylistListens.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.audiobooks.Audiobooks.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.radio.Radio.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.podcasts.Podcasts.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.innertube.VideoAvailability.init(app) }
+        OpeningGate.afterOpening { AlbumCovers.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.spotify.SpotifySync.init(app) }
+        OpeningGate.afterOpening { AutoEq.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.lossless.SaavnMatches.init(app) }
+        OpeningGate.afterOpening { com.opentune.playback.PreloadPlanner.init(app) }
+        OpeningGate.afterOpening { com.opentune.data.download.DownloadedLists.init(app) }
+        if (phone) OpeningGate.afterOpening { com.opentune.data.releases.NewReleases.init(app) }
+        if (phone) OpeningGate.afterOpening { com.opentune.data.UpdateCheck.init(app) }
+        if (phone) OpeningGate.afterOpening { com.opentune.data.UpdateCheck.schedule(app) }
+        if (phone) OpeningGate.afterOpening { com.opentune.data.Usage.init(app) }
+        if (phone) OpeningGate.afterOpening { com.opentune.data.download.SmartDownloads.init(app) }
+        if (phone) OpeningGate.afterOpening { com.opentune.data.releases.ArtistSync.init(app) }
+        // One-off cleanups of what earlier versions kept; nothing reads either.
+        // Spotify sign-in is gone; drop any tokens an earlier version kept.
+        OpeningGate.afterOpening { app.deleteSharedPreferences("spotify") }
+        // The waveform seek bar is gone; drop the waveforms an earlier version saved.
+        OpeningGate.afterOpening {
+            java.io.File(app.filesDir, "waveforms").takeIf { it.exists() }?.let { dir -> Thread { dir.deleteRecursively() }.start() }
         }
-        OpeningGate.afterOpening(deferred)
-        // Safety for a background start with no opening to release the gate;
-        // when an opening plays, begin() re-arms this tied to the animation,
-        // so deferred work never lands in the middle of it.
         OpeningGate.armFallback(8_000)
     }
 
