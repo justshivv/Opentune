@@ -1,0 +1,251 @@
+package com.opentune.playback.dsp
+
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.pow
+import kotlin.math.sin
+
+/** How the two ears are fed. [OFF] is the plain stereo, untouched. */
+enum class CrossfeedMode {
+    OFF,
+    CROSSFEED,
+    VIRTUAL_SPEAKERS,
+}
+
+/**
+ * One snapshot of the spatial feeding. [amount] 0..1 is how much of
+ * the effect is heard; at 0 the samples pass exactly as they arrived.
+ * For [CrossfeedMode.CROSSFEED], [cutoffHz] is where the sound
+ * crossing to the far ear starts to dull (the head's shadow) and
+ * [feedDb] how much of it crosses. For
+ * [CrossfeedMode.VIRTUAL_SPEAKERS], [speakerAngleDeg] is where each
+ * speaker stands from straight ahead.
+ */
+data class CrossfeedParams(
+    val mode: CrossfeedMode = CrossfeedMode.OFF,
+    val amount: Float = 1f,
+    val cutoffHz: Float = 700f,
+    val feedDb: Float = -6f,
+    val speakerAngleDeg: Float = 30f,
+) {
+    /**
+     * The room already places the sound at the ears with its own cues;
+     * feeding it through a second set would double them. While the
+     * room stands, this stands down — the caller asks here instead of
+     * remembering the rule.
+     */
+    fun effective(roomActive: Boolean): CrossfeedParams =
+        if (roomActive && mode != CrossfeedMode.OFF) copy(mode = CrossfeedMode.OFF) else this
+}
+
+/**
+ * Headphone feeding for plain stereo, which otherwise puts a hard-left
+ * sound inside the left ear and nowhere else. Two honest shapes:
+ *
+ * - crossfeed: each ear also hears the other channel the way a head
+ *   lets it through — delayed a fraction of a millisecond, dulled
+ *   above [CrossfeedParams.cutoffHz], quieter by
+ *   [CrossfeedParams.feedDb]. The direct path gives back exactly what
+ *   the crossing adds at low frequencies, so centred sound (a voice,
+ *   the bass) keeps its level and only the hard-panned edges move
+ *   out of the ears;
+ * - virtual speakers: the two channels stand where speakers would,
+ *   each heard by both ears — the far ear later by the time sound
+ *   takes around a spherical head, quieter, and dulled — so the
+ *   stage sits in front instead of inside the skull.
+ *
+ * Surround material is folded to the two ears first (centre shared,
+ * surrounds behind at reduced level, the low channel shared quietly)
+ * instead of being left unprocessed, and mono is answered honestly:
+ * there is no stereo image to feed, [process] returns false and the
+ * sample is untouched, so the caller can say so rather than pretend.
+ *
+ * Bounded and allocation-free after construction: two short rings and
+ * a handful of one-pole states, about twenty multiply-adds a frame.
+ * Amount and feed glide over about 20 ms at any sample rate, so
+ * dragging a knob never steps. A non-finite sample is heard as
+ * silence for that frame and cannot poison the states.
+ */
+internal class Crossfeed(
+    private val sampleRate: Int,
+) {
+    private val ring = Array(2) { FloatArray(RING_SLOTS) }
+    private var at = 0
+    private val crossTone = FloatArray(2)
+    private val shadowTone = FloatArray(2)
+    private val heard = FloatArray(2)
+    private var amount = 0f
+    private var feed = 0f
+    private var started = false
+
+    /**
+     * Feeds one frame in place. [frame] holds [channels] samples;
+     * stereo is fed in place, surround is folded into the first two
+     * slots (the rest zeroed) and the caller hears stereo from there.
+     * Returns false, touching nothing, for mono or an empty frame:
+     * nothing here can widen one channel, and it will not fake it.
+     */
+    fun process(
+        frame: FloatArray,
+        channels: Int,
+        params: CrossfeedParams,
+    ): Boolean {
+        if (channels < 2 || frame.size < channels || sampleRate <= 0) return false
+        var left = finite(frame[0])
+        var right = finite(frame[1])
+        if (channels > 2) {
+            // Fold first, feed second: the surround image becomes the
+            // stereo image the ears are then fed. Layout assumed is
+            // the common one — front pair, centre, low channel, rear
+            // pair, side pair — and anything past that folds in
+            // quietly, alternating ears, rather than vanishing.
+            val centre = finite(frame[2]) * CENTRE_GAIN
+            left += centre
+            right += centre
+            if (channels > 3) {
+                val low = finite(frame[3]) * LOW_GAIN
+                left += low
+                right += low
+            }
+            if (channels > 4) left += finite(frame[4]) * SURROUND_GAIN
+            if (channels > 5) right += finite(frame[5]) * SURROUND_GAIN
+            if (channels > 6) left += finite(frame[6]) * SURROUND_GAIN
+            if (channels > 7) right += finite(frame[7]) * SURROUND_GAIN
+            for (c in 8 until channels) {
+                if (c % 2 == 0) left += finite(frame[c]) * EXTRA_GAIN else right += finite(frame[c]) * EXTRA_GAIN
+            }
+            // The fold can stack past full scale; bring the whole
+            // image down together so its shape survives.
+            left *= FOLD_GAIN
+            right *= FOLD_GAIN
+            for (c in 2 until channels) frame[c] = 0f
+        }
+        val targetAmount = if (params.mode == CrossfeedMode.OFF) 0f else params.amount.coerceIn(0f, 1f)
+        val targetFeed = 10f.pow(params.feedDb.coerceIn(-18f, -2f) / 20f)
+        if (!started) {
+            amount = targetAmount
+            feed = targetFeed
+            started = true
+        }
+        val glide = glideAlpha()
+        amount += (targetAmount - amount) * glide
+        feed += (targetFeed - feed) * glide
+        if (amount <= 0.0001f && targetAmount == 0f) {
+            // Fully off and settled: the plain stereo, bit for bit.
+            // The rings still track the signal so switching on does
+            // not reach back into an older song.
+            ring[0][at] = left
+            ring[1][at] = right
+            at = (at + 1) % RING_SLOTS
+            frame[0] = left
+            frame[1] = right
+            return true
+        }
+        ring[0][at] = left
+        ring[1][at] = right
+        when (params.mode) {
+            CrossfeedMode.OFF -> {
+                heard[0] = left
+                heard[1] = right
+            }
+
+            CrossfeedMode.CROSSFEED -> {
+                crossfeed(left, right, params)
+            }
+
+            CrossfeedMode.VIRTUAL_SPEAKERS -> {
+                virtualSpeakers(left, right, params)
+            }
+        }
+        at = (at + 1) % RING_SLOTS
+        frame[0] = left + (heard[0] - left) * amount
+        frame[1] = right + (heard[1] - right) * amount
+        return true
+    }
+
+    fun reset() {
+        ring.forEach { it.fill(0f) }
+        crossTone.fill(0f)
+        shadowTone.fill(0f)
+        at = 0
+        started = false
+    }
+
+    /**
+     * Each ear hears its own channel direct, less what the crossing
+     * will add back at low frequencies, plus the other channel
+     * delayed and dulled. Centred low sound therefore sums to itself.
+     */
+    private fun crossfeed(
+        left: Float,
+        right: Float,
+        params: CrossfeedParams,
+    ) {
+        val alpha = onePoleAlpha(params.cutoffHz.coerceIn(100f, 4_000f))
+        val delay = CROSS_DELAY_MS * sampleRate / 1000f
+        crossTone[0] += alpha * (read(1, delay) - crossTone[0])
+        crossTone[1] += alpha * (read(0, delay) - crossTone[1])
+        val direct = 1f - feed
+        heard[0] = left * direct + crossTone[0] * feed
+        heard[1] = right * direct + crossTone[1] * feed
+    }
+
+    /**
+     * Each channel stands at its speaker angle; the near ear hears it
+     * as it is, the far ear hears it after the trip around the head —
+     * later, quieter, dulled above where a head actually shadows.
+     */
+    private fun virtualSpeakers(
+        left: Float,
+        right: Float,
+        params: CrossfeedParams,
+    ) {
+        val angleRad = params.speakerAngleDeg.coerceIn(10f, 60f) * PI.toFloat() / 180f
+        // Around a spherical head: the extra path is the radius times
+        // the angle plus its sine, at the speed of sound.
+        val farDelay = HEAD_RADIUS_M / SPEED_OF_SOUND * (angleRad + sin(angleRad)) * sampleRate
+        val alpha = onePoleAlpha(SHADOW_HZ)
+        shadowTone[0] += alpha * (read(1, farDelay) - shadowTone[0])
+        shadowTone[1] += alpha * (read(0, farDelay) - shadowTone[1])
+        val farGain = 1f - 0.4f * sin(angleRad)
+        // Evened so a centred voice keeps about its level: it reaches
+        // each ear once direct and once around the head.
+        val even = 1f / (1f + farGain * 0.5f)
+        heard[0] = (left + shadowTone[0] * farGain) * even
+        heard[1] = (right + shadowTone[1] * farGain) * even
+    }
+
+    /** The ring [lag] samples back, read between samples so a moving angle never clicks. */
+    private fun read(
+        channel: Int,
+        lag: Float,
+    ): Float {
+        val whole = lag.toInt().coerceIn(0, RING_SLOTS - 2)
+        val frac = lag - whole
+        val a = ring[channel][(at - whole + RING_SLOTS) % RING_SLOTS]
+        val b = ring[channel][(at - whole - 1 + RING_SLOTS) % RING_SLOTS]
+        return a + (b - a) * frac
+    }
+
+    /** One-pole coefficient for a corner at [hz], from the sample rate, not tuned to one. */
+    private fun onePoleAlpha(hz: Float): Float = (1.0 - exp(-2.0 * PI * hz / sampleRate)).toFloat().coerceIn(0.001f, 1f)
+
+    /** About 20 ms to glide to a dragged value, at any sample rate. */
+    private fun glideAlpha(): Float = (1.0 - exp(-1.0 / (0.020 * sampleRate))).toFloat()
+
+    private fun finite(x: Float): Float = if (x.isFinite()) x else 0f
+
+    private companion object {
+        /** Covers the far-ear trip at 192 kHz with room to spare. */
+        const val RING_SLOTS = 256
+        const val CROSS_DELAY_MS = 0.25f
+        const val HEAD_RADIUS_M = 0.0875f
+        const val SPEED_OF_SOUND = 343f
+        const val SHADOW_HZ = 1_200f
+        const val CENTRE_GAIN = 0.7071f
+        const val SURROUND_GAIN = 0.5f
+        const val LOW_GAIN = 0.25f
+        const val EXTRA_GAIN = 0.3f
+        const val FOLD_GAIN = 0.8f
+    }
+}
