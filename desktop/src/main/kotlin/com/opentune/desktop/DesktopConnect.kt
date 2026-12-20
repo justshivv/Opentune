@@ -292,7 +292,11 @@ internal object DesktopConnect {
             bringOld = bring && !tainted && prev != null && prev != next
             stopSessionOnMain()
             // The old group is listened to for a while longer, for its devices that were off just now.
-            val former = if (tainted) emptyList() else (listOfNotNull(prev?.encoded) + formerSecrets()).filter { it != next.encoded }.distinct().take(MAX_FORMER)
+            // Not one named as left (what was heard before, or by the device letting this one in): the heard tags are
+            // dropped above, and a former group they name must not be told the new secret.
+            val former = if (tainted) emptyList() else com.opentune.data.connect.LeftGroups.formerKept(
+                (listOfNotNull(prev?.encoded) + formerSecrets()).filter { it != next.encoded }.distinct(), left,
+            ) { com.opentune.data.connect.ConnectGroup.parse(it)?.tag }.take(MAX_FORMER)
             SecretVault.write(formerFile, former.joinToString(",").ifEmpty { null })
             SecretVault.write(secretFile, next.encoded)
             _group.value = next

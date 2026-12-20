@@ -34,6 +34,21 @@ class LeftGroupsTest {
         assertEquals(listOf(tag(7)), LeftGroups.onJoin(listOf(joined, tag(1), tag(7)), listOf(tag(1)), joined))
     }
 
+    @Test fun aFormerGroupNamedAsLeftIsNotKeptOnJoiningAnother() {
+        // D came to G1 from F; a device in G1 said F was left, and D (no account) joins G2 with the heard tags dropped.
+        // F must not stay a former group, or whoever holds its leaked secret would be told G2's.
+        val f = ConnectGroup.generate()
+        val other = ConnectGroup.generate()
+        val former = listOf(f.encoded, other.encoded)
+        val tagOf = { s: String -> ConnectGroup.parse(s)?.tag }
+        // Named by what was heard (an invite that names nothing, or a move that follows) or by the device letting it in.
+        assertEquals(listOf(other.encoded), LeftGroups.formerKept(former, listOf(f.tag), tagOf))
+        assertEquals(listOf(other.encoded), LeftGroups.formerKept(former, emptyList<String>() + f.tag, tagOf))
+        // Named by nobody: kept; one that can't be read is kept too (it's told nothing anyway).
+        assertEquals(former, LeftGroups.formerKept(former, listOf(tag(1)), tagOf))
+        assertEquals(listOf("junk"), LeftGroups.formerKept(listOf("junk"), listOf(f.tag), tagOf))
+    }
+
     @Test fun aTrustedTagIsntKeptAsHeardToo() {
         assertEquals(listOf(tag(2)), LeftGroups.heard(emptyList(), listOf(tag(1), tag(2)), listOf(tag(1))))
     }

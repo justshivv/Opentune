@@ -28,6 +28,15 @@ object LeftGroups {
     fun onJoin(known: Collection<String>, trusted: Collection<String>, joined: String): List<String> =
         heard(emptyList(), known, trusted).filter { it != joined }
 
+    /**
+     * The former groups a device keeps listening to on joining another: not one named as left, by what it heard before
+     * (which is dropped on a join, see [onJoin]), by the account, or by the device letting it in ([heeded]). Dropping
+     * the heard tags alone would let a former group those said was left learn the new secret: one the session tells
+     * nothing as long as it is named. [tagOf] is a group's tag from its secret (null for one that can't be read: kept).
+     */
+    fun formerKept(former: List<String>, heeded: Collection<String>, tagOf: (String) -> String?): List<String> =
+        former.filter { f -> tagOf(f)?.let { it !in heeded } ?: true }
+
     /** Every group to heed, and to say: the heard ones first, the trusted ones last (a presence says the newest). */
     fun heed(heard: List<String>, trusted: List<String>): List<String> = heard.filter { it !in trusted } + trusted
 }

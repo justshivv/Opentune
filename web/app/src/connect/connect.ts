@@ -353,6 +353,15 @@ export function carriedLeft(known: string[], trusted: string[], joined: string):
   return known.filter((t, i, a) => a.indexOf(t) === i && t !== joined && !trusted.includes(t)).slice(-8);
 }
 
+/**
+ * The former groups to keep listening to on joining another: not one named as left (heard before, by the account, or
+ * by the device letting this browser in). As LeftGroups.formerKept on the phone.
+ */
+async function formerKept(former: string[], heeded: string[]): Promise<string[]> {
+  const tags = await Promise.all(former.map(async (f) => (await ConnectGroup.fromText(f))?.tag));
+  return former.filter((_, i) => !tags[i] || !heeded.includes(tags[i]!));
+}
+
 /** Groups other devices said were left (see Saved.heardLeft). */
 export function noteHeard(tags: string[]): void {
   if (!tags.length) return;
@@ -919,7 +928,9 @@ export function joinGroup(text: string, bring = true, remember = true, followed 
     // Coming from a group known to be left, now or where it first followed others from (a holder of the leaked
     // secret can move a device on to groups of their own with a "follow me"): nothing of the old ones is brought
     // or kept. What the device letting this browser in named is heeded at once.
-    const tainted = await cameFromLeft([...heedLeft(), ...knownLeft]);
+    // What is heeded before this join changes it: the heard tags are dropped below, so the former groups they name are too.
+    const heeded = [...heedLeft(), ...knownLeft];
+    const tainted = await cameFromLeft(heeded);
     bring = bring && !tainted;
     remember = remember && !tainted;
     const former = tainted ? [] : before;
@@ -939,7 +950,9 @@ export function joinGroup(text: string, bring = true, remember = true, followed 
       session = null;
     }
     // The old group is listened to for a while longer, for its devices that were off just now.
-    update({ secret: raw, movedFrom: origin, heardLeft, former: remember ? [...(old ? [old] : []), ...former].filter((f, i, all) => f !== raw && all.indexOf(f) === i).slice(0, MAX_FORMER) : [] });
+    // Not a former group named as left (see formerKept): the heard tags are dropped here, and one they name must not be told the new secret.
+    const kept = remember ? await formerKept([...(old ? [old] : []), ...former].filter((f, i, all) => f !== raw && all.indexOf(f) === i), heeded) : [];
+    update({ secret: raw, movedFrom: origin, heardLeft, former: kept.slice(0, MAX_FORMER) });
     restart();
     return true;
   });
