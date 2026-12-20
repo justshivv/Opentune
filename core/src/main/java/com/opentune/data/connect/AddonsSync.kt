@@ -129,9 +129,13 @@ internal class AddonsSync(
     private var askedAbout: AddonsBox? = null
     /** Lists the person kept this device's own over (their add-ons, by address): not asked about again. */
     private val declined = HashSet<Set<String>>()
+    /** Fresh lists ignored (not newer than one of their device taken in) that were answered, as "by@at": once each. */
+    private val answeredStale = HashSet<String>()
 
     @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
     fun start() {
+        // What an earlier build kept here as full addresses (which can carry tokens), not as short tags, isn't kept.
+        store.freshSaid.filterTo(HashSet()) { TAG_FORM.matches(it) }.let { if (it.size != store.freshSaid.size) store.freshSaid = it }
         jobs += scope.launch {
             transport.events.collect { event ->
                 val opened = mail.open(event) ?: return@collect
@@ -232,9 +236,18 @@ internal class AddonsSync(
             !store.settled -> firstTime(latest ?: box)
             // Not the newest perhaps (an older list, or one as old as this device's own), but one to merge.
             toMerge(box) && box.over?.startsWith("$myId@") != true -> reopen(box)
+            // A fresh list not newer than one of its device taken in is ignored ([toMerge]), but that device may be
+            // waiting for an answer that never came (its state was reset, or this device took in a time that its clock
+            // didn't reach after it was put right): this device's list answers it once, and the device, never merged,
+            // merges it. Without `over`: it must not take that for the answer to its own list.
+            staleFresh(box) && answeredStale.add("${box.by}@${box.at}") -> { reconcile(); say() }
             else -> reconcile()
         }
     }
+
+    /** [box] is another device's fresh list, no newer than one of its device taken in here. */
+    private fun staleFresh(box: AddonsBox): Boolean =
+        box.fresh && box.by != myId && box.at <= (store.freshSeen[box.by] ?: 0L)
 
     /**
      * Whether [box], another device's list, is to be merged here (or asked about) rather than taken or
@@ -300,7 +313,13 @@ internal class AddonsSync(
         // dropped here only where the lists come together by themselves (not asked), from the result.
         val all = mine()
         val theirs = AddonSyncRules.clean(box.sources)
-        val gone = goneOf(box, theirs)
+        val named = goneOf(box, theirs)
+        // Only a device whose earlier fresh list was taken in here is believed about what it removed from it: this one
+        // then had that list, and the change is the sender's own. From one never heard before, a removal of what this
+        // device has of its own is no answer to what this device has: asked.
+        val known = box.by in store.freshSeen
+        val gone = if (known) named else emptySet()
+        val unsure = !known && all.any { it.url != null && AddonSyncRules.tagOf(it.ref) in named }
         noteFresh(box)
         when {
             AddonSyncRules.same(theirs, all) -> {
@@ -311,9 +330,9 @@ internal class AddonsSync(
             }
             // Only one side has add-ons of the person's own, or either already has all of the other's:
             // nothing to choose, both are kept.
-            all.none { it.url != null } || theirs.none { it.url != null } ||
+            !unsure && (all.none { it.url != null } || theirs.none { it.url != null } ||
                 all.filter { it.url != null }.all { m -> theirs.any { it.ref == m.ref } } ||
-                theirs.filter { it.url != null }.all { t -> all.any { it.ref == t.ref } } -> {
+                theirs.filter { it.url != null }.all { t -> all.any { it.ref == t.ref } }) -> {
                 settle()
                 all.filter { AddonSyncRules.tagOf(it.ref) !in gone }.let { if (it.size != all.size) adopt(it) }
                 combine(box)
@@ -432,5 +451,7 @@ internal class AddonsSync(
         const val MAX_GONE = 64
         /** How many devices' newest fresh lists are remembered ([AddonSyncStore.freshSeen]). */
         const val MAX_SEEN = 16
+        /** What [AddonSyncRules.tagOf] gives: 16 hex characters. */
+        val TAG_FORM = Regex("[0-9a-f]{16}")
     }
 }

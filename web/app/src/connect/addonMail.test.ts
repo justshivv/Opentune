@@ -376,7 +376,7 @@ describe('between devices', () => {
     a.sync.stop(); b.sync.stop();
   });
 
-  it('a removal before any merge isn\'t merged back by a device that never saw the earlier list', async () => {
+  it('a removal made before a device saw any list from it is asked about, not applied to its own add-on', async () => {
     const relay = new Relay();
     const phone = new List([own('x'), own('y')]);
     const a = await device('phone', relay, phone);
@@ -384,15 +384,77 @@ describe('between devices', () => {
     // Nobody answered yet: the phone removes y, and its next fresh list says so.
     phone.set([own('x')]);
     await untilKept(relay, [own('x')]);
-    // A TV that still has y joins now: it drops y rather than merging it back.
+    a.sync.stop();
+    // A TV that has y itself and never saw the phone's first list: its own y isn't dropped on the phone's say-so.
     const tv = new List([own('x'), own('y')]);
     const b = await device('tv', relay, tv);
-    await until(() => tv.items.length === 1);
-    await wait(500);
-    expect(bare(phone.items)).toEqual([own('x')]);
-    expect(bare(tv.items)).toEqual([own('x')]);
+    await until(() => b.asked() != null);
+    expect(b.asked()).toEqual({ theirs: 1, mine: 2, canCombine: true });
+    await wait(300);
+    expect(bare(tv.items)).toEqual([own('x'), own('y')]);
+    b.sync.stop();
+    // A PC with one more of its own is asked just the same, and the pick decides.
+    const pc = new List([own('x'), own('y'), own('w')]);
+    const c = await device('pc', relay, pc);
+    await until(() => c.asked() != null);
+    expect(c.asked()!.mine).toBe(3);
+    await c.sync.answer('theirs');
+    await until(() => pc.items.length === 1);
+    expect(bare(pc.items)).toEqual([own('x')]);
+    c.sync.stop();
+  });
+
+  it('a list ignored because of what was taken in is answered, so its device merges', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), own('y')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    const web = new List([own('x'), own('y')]);
+    const webStore = store();
+    const b = await device('web', relay, web, webStore);
+    await until(() => webStore.settled && Object.keys(webStore.freshSeen).length === 1);
+    await wait(300);
+    // Sync turned off and on again on the phone: its state is gone, the relays keep nothing, and its list's last
+    // change is older than the fresh list the web took in. It has z besides.
+    a.sync.stop();
+    relay.kept = null;
+    const reset = new List([own('x'), own('y'), own('z')]);
+    const c = await device('phone', relay, reset);
+    // The web answers, and the phone, never merged, merges: both have all three, and nobody is asked.
+    await until(() => web.items.length === 3 && reset.items.length === 3);
+    expect(bare(web.items)).toEqual([own('x'), own('y'), own('z')]);
+    expect(bare(reset.items)).toEqual([own('x'), own('y'), own('z')]);
     expect(b.asked()).toBeNull();
+    expect(c.asked()).toBeNull();
+    b.sync.stop(); c.sync.stop();
+  });
+
+  it('a fresh list replayed many times is answered once', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    const old = relay.kept!;
+    const web = new List([]);
+    const b = await device('web', relay, web);
+    await until(() => web.items.length === 1);
+    await wait(300);
+    const said = relay.said;
+    for (let i = 0; i < 5; i++) relay.replay(old);
+    await wait(600);
+    // One answer at most, for the same list however often a relay sends it.
+    expect(relay.said - said).toBeLessThanOrEqual(2);
     a.sync.stop(); b.sync.stop();
+  });
+
+  it('what an earlier build kept as addresses is not kept', async () => {
+    const relay = new Relay();
+    const s = store();
+    s.freshSaid = ['url:https://secret.example/?token=abc', await tagOf(refOf(own('x')))];
+    const a = await device('phone', relay, new List([own('x')]), s);
+    await until(() => relay.kept != null);
+    expect(s.freshSaid.some((t) => t.includes('example'))).toBe(false);
+    a.sync.stop();
   });
 
   it('a device whose only add-on was removed elsewhere is asked, not dropped silently', async () => {
@@ -440,10 +502,13 @@ describe('between devices', () => {
     phone.set([own('x')]);
     await untilKept(relay, [own('x')]);
     const old = relay.kept!;
-    // The web joins, takes that list (y goes there too) and the phone is told it was seen.
+    // The web joins with y, never having seen the phone's first list: asked, and takes the phone's list (y goes
+    // there too); the phone is told it was seen.
     const web = new List([own('x'), own('y')]);
     const webStore = store();
     const b = await device('web', relay, web, webStore);
+    await until(() => b.asked() != null);
+    await b.sync.answer('theirs');
     await until(() => web.items.length === 1 && webStore.settled);
     await wait(300);
     // y is added back on the phone, and the web is reloaded (what it handled is gone from memory).
