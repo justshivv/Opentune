@@ -204,17 +204,36 @@ internal class FadingSessionPlayer(
 
     override fun isPlaying(): Boolean = exo.isPlaying && fades.shownPlayWhenReady()
 
+    /** Test-only probe for issue #257: records transport commands the system sends to the session. */
+    private fun probe(action: String, detail: String = "") {
+        com.opentune.data.DebugLog.i(
+            "SeekProbe",
+            listOf(
+                action,
+                detail,
+                "pos=${exo.currentPosition}",
+                "duration=${exo.duration}",
+                "state=${exo.playbackState}",
+                "playWhenReady=${exo.playWhenReady}",
+                "index=${exo.currentMediaItemIndex}",
+            ).filter { it.isNotEmpty() }.joinToString(" "),
+        )
+    }
+
     override fun seekToNext() {
+        probe("seekToNext")
         val target = exo.nextMediaItemIndex.takeIf { exo.hasNextMediaItem() }
         skip(target) { if (target != null) to(target, androidx.media3.common.C.TIME_UNSET) else exo.seekToNext() }
     }
 
     override fun seekToNextMediaItem() {
+        probe("seekToNextMediaItem")
         val target = exo.nextMediaItemIndex.takeIf { exo.hasNextMediaItem() } ?: return direct { fades.cancel(); exo.seekToNextMediaItem() }
         skip(target) { to(target, androidx.media3.common.C.TIME_UNSET) }
     }
 
     override fun seekToPrevious() {
+        probe("seekToPrevious")
         // Like the player's own: back a song only in a song's first seconds, else to its start.
         // A station has no start to go back to, so previous is always the station before.
         val back = exo.hasPreviousMediaItem() && (exo.currentPosition <= exo.maxSeekToPreviousPosition || onStation())
@@ -225,23 +244,32 @@ internal class FadingSessionPlayer(
     private fun onStation() = exo.isCurrentMediaItemLive || exo.currentMediaItem?.mediaId?.let(com.opentune.data.radio.Radio::isRadio) == true
 
     override fun seekToPreviousMediaItem() {
+        probe("seekToPreviousMediaItem")
         val target = exo.previousMediaItemIndex.takeIf { exo.hasPreviousMediaItem() } ?: return direct { fades.cancel(); exo.seekToPreviousMediaItem() }
         skip(target) { to(target, androidx.media3.common.C.TIME_UNSET) }
     }
 
     override fun seekToDefaultPosition(mediaItemIndex: Int) {
+        probe("seekToDefaultPosition", "index=$mediaItemIndex")
         if (mediaItemIndex == exo.currentMediaItemIndex) direct { fades.cancel(); exo.seekToDefaultPosition(mediaItemIndex) }
         else skip(mediaItemIndex) { to(mediaItemIndex, androidx.media3.common.C.TIME_UNSET) }
     }
 
     override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+        probe("seekToItem", "index=$mediaItemIndex target=$positionMs")
         if (mediaItemIndex == exo.currentMediaItemIndex) direct { fades.cancel(); exo.seekTo(mediaItemIndex, positionMs) }
         else skip(mediaItemIndex) { to(mediaItemIndex, positionMs) }
     }
 
-    override fun seekTo(positionMs: Long) = direct { fades.cancel(); exo.seekTo(positionMs) }
+    override fun seekTo(positionMs: Long) {
+        probe("seekTo", "target=$positionMs")
+        direct { fades.cancel(); exo.seekTo(positionMs) }
+    }
 
-    override fun seekToDefaultPosition() = direct { fades.cancel(); exo.seekToDefaultPosition() }
+    override fun seekToDefaultPosition() {
+        probe("seekToDefaultPosition")
+        direct { fades.cancel(); exo.seekToDefaultPosition() }
+    }
 
     override fun stop() = direct { fades.cancel(); exo.stop() }
 

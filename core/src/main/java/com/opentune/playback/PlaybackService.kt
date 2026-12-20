@@ -1619,21 +1619,8 @@ class PlaybackService : MediaLibraryService() {
 
     /** Like (heart) and Shuffle, as the notification and Android Auto show them now. */
     private fun mediaButtons(): List<CommandButton> {
-        val player = mediaSession?.player
-        val liked = player?.currentMediaItem?.mediaId?.let(LibraryStore::isLiked) == true
-        val shuffle = player?.shuffleModeEnabled == true
-        return listOf(
-            CommandButton.Builder(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
-                .setDisplayName(com.opentune.i18n.Tr.t(if (liked) "Remove from Liked" else "Like"))
-                .setSessionCommand(LIKE_COMMAND)
-                .setSlots(CommandButton.SLOT_OVERFLOW)
-                .build(),
-            CommandButton.Builder(if (shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
-                .setDisplayName(com.opentune.i18n.Tr.t(if (shuffle) "Shuffle off" else "Shuffle on"))
-                .setSessionCommand(SHUFFLE_COMMAND)
-                .setSlots(CommandButton.SLOT_OVERFLOW)
-                .build(),
-        )
+        // Test-only build for issue #257: leave only Previous, Play/Pause and Next in the session.
+        return emptyList()
     }
 
     /**
