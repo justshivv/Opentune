@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -188,10 +189,10 @@ class MainActivity : ComponentActivity(), PipHost {
             AppSettings.updateUi { (if (slow) com.opentune.data.settings.liteModeApplied(it, true) else it).copy(liteChecked = true) }
         }
         setContent {
-            // The whole app, composed at once below or after landing onto the shell. Defining
+            // The whole app: at once below, or in chunks after landing onto the shell. Defining
             // it here composes nothing: the player view model and the refresh-rate
             // effect are only created when this is called.
-            val appContent: @androidx.compose.runtime.Composable () -> Unit = {
+            val appContent: @androidx.compose.runtime.Composable (mountStage: Int) -> Unit = { mountStage ->
                 val vm: PlayerViewModel = viewModel()
                 val theme by AppSettings.theme.collectAsState()
                 val ui by AppSettings.ui.collectAsState()
@@ -228,14 +229,19 @@ class MainActivity : ComponentActivity(), PipHost {
                                         label = "welcome",
                                     ) { welcome ->
                                         val page: @androidx.compose.runtime.Composable () -> Unit = {
-                                            if (welcome) WelcomeScreen(onDone = {}) else AppRoot(vm)
+                                            if (welcome) WelcomeScreen(onDone = {}) else AppRoot(vm, mountStage)
                                         }
                                         page()
                                     }
                                 }
-                                com.opentune.ui.account.ConfirmPairing()
-                                com.opentune.ui.account.ConfirmWatch()
-                                com.opentune.ui.connect.ConnectKnocks()
+                                // The floating hosts mount last, with the
+                                // rest of the final chunk: nothing they show
+                                // can be needed before the page under them.
+                                if (mountStage >= com.opentune.ui.MOUNT_HOSTS) {
+                                    com.opentune.ui.account.ConfirmPairing()
+                                    com.opentune.ui.account.ConfirmWatch()
+                                    com.opentune.ui.connect.ConnectKnocks()
+                                }
                             }
                         }
                         if (inPip) {
@@ -252,7 +258,7 @@ class MainActivity : ComponentActivity(), PipHost {
                 }
             }
             if (!openingPlays) {
-                appContent()
+                appContent(Int.MAX_VALUE)
             } else {
                 // One opening over the Home shell, decoupled from the
                 // app's mount. Frame one is the mark over the shell —
@@ -261,32 +267,47 @@ class MainActivity : ComponentActivity(), PipHost {
                 // reveal's opaque field. The settle starts on a short
                 // wall-clock deadline from process start, never on app
                 // readiness, and nothing else takes the main thread
-                // before it: the full app mounts only after landing,
-                // onto the shell, so a slow mount can never delay the
-                // animation and the dive always lands on a composed
-                // page. The gate opens once that mount has presented,
+                // before it. After landing on the shell the app mounts
+                // beneath it in chunks — root, pages, chrome, hosts —
+                // one chunk per presented frame, so no single
+                // composition can freeze the landed shell for seconds
+                // and a slow mount still cannot delay the animation,
+                // which is already done. The shell covers the partial
+                // app and takes its touches until the last chunk has
+                // presented; only then does it lift and the gate open,
                 // which keeps Home's sections and the publish freeze
-                // releasing at gate-open exactly as before; until then
-                // the shell simply holds the landed frame. The system
+                // releasing at gate-open exactly as before. The system
                 // bars follow the field actually on screen: white
                 // icons on the black opening, then the theme
                 // background's own contrast once the shell is there.
-                var mountApp by remember { mutableStateOf(false) }
+                var mountStage by remember { mutableStateOf(0) }
+                var mountComplete by remember { mutableStateOf(false) }
                 var overlayDone by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     withFrameNanos { }
                     com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.FIRST_FRAME)
                 }
-                LaunchedEffect(mountApp) {
-                    if (!mountApp) return@LaunchedEffect
-                    // This effect runs after the composition that mounted
-                    // the app, so the mark means mounted, not requested.
+                LaunchedEffect(overlayDone) {
+                    if (!overlayDone) return@LaunchedEffect
+                    // Each chunk composes, then presents two frames of
+                    // its own before the next chunk takes the thread:
+                    // frames and input keep their turn between chunks
+                    // instead of the whole mount landing as one block.
+                    val chunks = listOf(
+                        com.opentune.ui.MOUNT_ROOT to com.opentune.data.OpeningTrace.MOUNT_ROOT,
+                        com.opentune.ui.MOUNT_PAGES to com.opentune.data.OpeningTrace.MOUNT_PAGES,
+                        com.opentune.ui.MOUNT_CHROME to com.opentune.data.OpeningTrace.MOUNT_CHROME,
+                        com.opentune.ui.MOUNT_HOSTS to com.opentune.data.OpeningTrace.MOUNT_HOSTS,
+                    )
+                    for ((stage, mark) in chunks) {
+                        mountStage = stage
+                        repeat(2) { withFrameNanos { } }
+                        com.opentune.data.OpeningTrace.mark(mark)
+                    }
                     com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.APP_MOUNTED)
-                    // Composed is not presented: two frames of the app
-                    // itself before the gate lets sections compose.
-                    repeat(2) { withFrameNanos { } }
                     com.opentune.data.OpeningGate.markAppReady()
                     com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.APP_READY)
+                    mountComplete = true
                     com.opentune.data.OpeningGate.open()
                     com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.GATE_OPEN)
                     com.opentune.data.OpeningTrace.logSummary()
@@ -299,16 +320,25 @@ class MainActivity : ComponentActivity(), PipHost {
                         if (overlayDone) background else androidx.compose.ui.graphics.Color.Black,
                     )
                     Box(modifier = Modifier.fillMaxSize()) {
-                        // The shell is the landing page; the app replaces
-                        // it once the reveal has landed on it.
-                        if (mountApp) appContent() else OpeningHomeShell()
+                        if (mountStage >= com.opentune.ui.MOUNT_ROOT) appContent(mountStage)
+                        if (!mountComplete) {
+                            // The shell holds the landed page over the
+                            // mounting app and swallows touches meant
+                            // for a page that is not whole yet.
+                            Box(
+                                Modifier.fillMaxSize().pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                                    }
+                                },
+                            ) { OpeningHomeShell() }
+                        }
                         if (!overlayDone) {
                             OpeningReveal(
                                 onDive = {},
                                 onDone = {
                                     Opening.played = true
                                     overlayDone = true
-                                    mountApp = true
                                 },
                                 settleAtElapsedMs = com.opentune.data.OpeningTrace.processStartElapsedMs + SETTLE_HOLD_MS,
                                 gateOwnedByCaller = true,

@@ -10,7 +10,8 @@ import android.os.SystemClock
  * Times are milliseconds since the process started (the platform's own
  * start stamp where it offers one), so the lines read as one timeline:
  * process, first frame, settle, dive, landing, app mounted, app ready,
- * gate open. The settle's place in that line is the proof it no longer
+ * gate open, with one mark per presented mount chunk between landing
+ * and app mounted. The settle's place in that line is the proof it no longer
  * waits on the app: it follows the first frame, not the mount.
  *
  * Bounded by construction: a fixed set of milestone names, each recorded
@@ -25,6 +26,10 @@ object OpeningTrace {
     const val SKIPPED = "skipped"
     const val FIRST_FRAME = "first-frame"
     const val SPLASH_GONE = "splash-gone"
+    const val MOUNT_ROOT = "mount-root"
+    const val MOUNT_PAGES = "mount-pages"
+    const val MOUNT_CHROME = "mount-chrome"
+    const val MOUNT_HOSTS = "mount-hosts"
     const val APP_MOUNTED = "app-mounted"
     const val APP_READY = "app-ready"
     const val SETTLE_START = "settle-start"

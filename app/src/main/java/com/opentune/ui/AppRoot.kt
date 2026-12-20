@@ -135,8 +135,14 @@ internal fun dockSlidesAwayOn(route: String?): Boolean =
     route != null && route != SEARCH_ROUTE && Tab.entries.none { it.route == route }
 
 
+/** Mount chunks on a launch, in order: the root and its collectors, the pages, the chrome around them, the floating hosts. A stage at or past [MOUNT_HOSTS] is the whole app; every non-launch mount passes that. */
+internal const val MOUNT_ROOT = 1
+internal const val MOUNT_PAGES = 2
+internal const val MOUNT_CHROME = 3
+internal const val MOUNT_HOSTS = 4
+
 @Composable
-fun AppRoot(vm: PlayerViewModel) {
+fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
     val nav = rememberNavController()
     // Pages opened by a tap, each once however fast the taps come (see PageOpener).
     val pages = remember(nav) { PageOpener({ nav.currentBackStackEntry?.id }, { nav.navigate(it) }) }
@@ -229,7 +235,7 @@ fun AppRoot(vm: PlayerViewModel) {
     var whatsNew by remember { mutableStateOf<List<Pair<String, List<com.opentune.ui.components.WhatsNew.Note>>>>(emptyList()) }
     LaunchedEffect(Unit) { com.opentune.data.library.AiShieldStore.init(appContext) }
     LaunchedEffect(Unit) { whatsNew = com.opentune.ui.components.WhatsNew.due(appContext, com.opentune.BuildConfig.VERSION_NAME) }
-    if (whatsNew.isNotEmpty() && update == null) {
+    if (mountStage >= MOUNT_HOSTS && whatsNew.isNotEmpty() && update == null) {
         com.opentune.ui.components.WhatsNewSheet(whatsNew, com.opentune.BuildConfig.VERSION_NAME, onDismiss = { whatsNew = emptyList() })
     }
     // Once a month each, after some days of use, a GitHub star or Discord invitation,
@@ -252,8 +258,8 @@ fun AppRoot(vm: PlayerViewModel) {
             invite?.let { com.opentune.ui.components.InviteCard(it, onDismiss = { askStar = false }) }
         }
     }
-    if (update == null) com.opentune.ui.connect.AccountSyncAsk()
-    update?.let { r ->
+    if (mountStage >= MOUNT_HOSTS && update == null) com.opentune.ui.connect.AccountSyncAsk()
+    if (mountStage >= MOUNT_HOSTS) update?.let { r ->
         com.opentune.ui.settings.UpdateDialog(
             r,
             onDismiss = { update = null },
@@ -263,7 +269,7 @@ fun AppRoot(vm: PlayerViewModel) {
     // An AerTune add link (opentune://add-source?url=...): the install sheet floats over
     // whatever page is showing — in the app, wherever the listener is.
     var addSourceLink by remember { mutableStateOf<String?>(null) }
-    addSourceLink?.let { link ->
+    if (mountStage >= MOUNT_HOSTS) addSourceLink?.let { link ->
         com.opentune.ui.settings.AddSourceSheet(link, onClose = { addSourceLink = null })
     }
 
@@ -782,7 +788,7 @@ fun AppRoot(vm: PlayerViewModel) {
                     androidx.compose.animation.SharedTransitionLayout(Modifier.fillMaxSize()) {
                         CompositionLocalProvider(com.opentune.ui.components.LocalSharedPages provides this, LocalPageBleed provides pageBleed) {
                             val covers = com.opentune.ui.components.CoverMorph
-                            NavHost(
+                            if (mountStage >= MOUNT_PAGES) NavHost(
                                 navController = nav,
                                 startDestination = Tab.HOME.route,
                                 modifier = Modifier.fillMaxSize(),
@@ -1081,17 +1087,17 @@ fun AppRoot(vm: PlayerViewModel) {
             // Pages blur and fade as they pass under the status bar. Pages on
             // GlassPage (Liked and the playlist pages) draw their own strip
             // under their top bar instead — here it would blur the bar itself.
-            if (chromeRoute && route != "liked" && route != "playlist/{id}" && route != "collection/{id}") com.opentune.ui.components.TopEdgeFrost(Modifier.align(Alignment.TopCenter))
+            if (mountStage >= MOUNT_CHROME && chromeRoute && route != "liked" && route != "playlist/{id}" && route != "collection/{id}") com.opentune.ui.components.TopEdgeFrost(Modifier.align(Alignment.TopCenter))
 
             // Solid system bars (Settings): the navigation bar's backdrop on
             // every page, the status bar's too except on GlassPage pages,
             // which draw their own inside the page (see GlassPage).
-            if (chromeRoute) com.opentune.ui.theme.SystemBarBackdrops(top = route != "liked" && route != "playlist/{id}" && route != "collection/{id}", bottom = true)
+            if (mountStage >= MOUNT_CHROME && chromeRoute) com.opentune.ui.theme.SystemBarBackdrops(top = route != "liked" && route != "playlist/{id}" && route != "collection/{id}", bottom = true)
 
             // The tab pill, top right of the page's box and over the pages, outside the recorded
             // layer so its glass can sample them as they scroll under it. On a tab's root only:
             // a page of its own (an album, Settings) has its own top bar, and the pill fades away.
-            if (chromeVisible) CompositionLocalProvider(
+            if (mountStage >= MOUNT_CHROME && chromeVisible) CompositionLocalProvider(
                 LocalBackdrop provides backdrop.takeIf { sampled },
                 com.opentune.ui.components.LocalAccountMenu provides accountMenu,
             ) {
@@ -1107,7 +1113,7 @@ fun AppRoot(vm: PlayerViewModel) {
 
             // Floating chrome: the mini player above the nav pill and search button.
             // It sits outside the recorded layer, so its Liquid Glass can sample it.
-            if (chromeVisible) CompositionLocalProvider(LocalBackdrop provides backdrop.takeIf { sampled }) {
+            if (mountStage >= MOUNT_CHROME && chromeVisible) CompositionLocalProvider(LocalBackdrop provides backdrop.takeIf { sampled }) {
                 val openPlayer: (Boolean) -> Unit = { _ ->
                     // The whole player grows out of the mini player, from wherever a pull left it.
                     if (!chromeUi.reduceAnimation) com.opentune.ui.components.PlayerMorph.openSheet()
@@ -1169,7 +1175,7 @@ fun AppRoot(vm: PlayerViewModel) {
 
             // Expanded windows: the player itself, docked on the end edge while a
             // song is loaded. It folds into the strip above, and back.
-            androidx.compose.animation.AnimatedVisibility(
+            if (mountStage >= MOUNT_CHROME) androidx.compose.animation.AnimatedVisibility(
                 visible = layout.nowPlaying == NowPlaying.PANE && chromeRoute,
                 enter = if (chromeUi.reduceAnimation) fadeIn(tween(160)) else slideInHorizontally(tween(420, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f))) { it } + fadeIn(tween(220)),
                 exit = if (chromeUi.reduceAnimation) fadeOut(tween(120)) else slideOutHorizontally(tween(320, easing = androidx.compose.animation.core.FastOutLinearInEasing)) { it } + fadeOut(tween(260)),
@@ -1215,7 +1221,9 @@ fun AppRoot(vm: PlayerViewModel) {
                     onDevices = { fromPlayer { nav.navigate("connect") } },
                 )
             }
-            if (sheetMorph) {
+            // The player and the floating hosts mount last: the page
+            // and chrome under the shell come first.
+            if (mountStage >= MOUNT_HOSTS && sheetMorph) {
                 // Out of the mini player as one card, and back into it.
                 var sheetSettled by remember { mutableStateOf(false) }
                 com.opentune.ui.components.PlayerSheet(
@@ -1230,7 +1238,7 @@ fun AppRoot(vm: PlayerViewModel) {
                 ) {
                     playerSheet(sheetSettled)
                 }
-            } else {
+            } else if (mountStage >= MOUNT_HOSTS) {
                 // Motion reduced (what turns the card off): the player fades in and out.
                 AnimatedVisibility(
                     visible = sheetOpen && song != null,
@@ -1243,7 +1251,7 @@ fun AppRoot(vm: PlayerViewModel) {
             // Notes about what was just done float in over everything, the player included.
             val notificationTheme by com.opentune.data.settings.AppSettings.theme.collectAsState()
             // Keep one host alive across player transitions, but use the visible screen's palette.
-            com.opentune.ui.theme.PlayerTheme(
+            if (mountStage >= MOUNT_HOSTS) com.opentune.ui.theme.PlayerTheme(
                 seed = com.opentune.ui.theme.rememberArtworkSeed(song?.thumbnailUrl),
                 settings = notificationTheme,
                 neutral = chromeUi.playerStyle == com.opentune.data.settings.PlayerStyle.APPLE_MUSIC,
@@ -1256,7 +1264,7 @@ fun AppRoot(vm: PlayerViewModel) {
                 com.opentune.ui.components.TipAnchors.pagesCovered = sheetOpen && song != null
                 com.opentune.ui.components.TipAnchors.playerShown = (sheetOpen || layout.sidePlayer) && song != null
             }
-            TipHost(chromeUi.reduceAnimation)
+            if (mountStage >= MOUNT_HOSTS) TipHost(chromeUi.reduceAnimation)
         }
     }
 }
