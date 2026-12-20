@@ -61,6 +61,8 @@ async function bundle(entry, outDir) {
 
 await bundle('src/main/index.ts', 'dist/main');
 await bundle('src/preload/index.ts', 'dist/preload');
+// The tray mini player's own preload (src/main/trayPopup.ts), exposing only what it needs.
+await bundle('src/preload/popup.ts', 'dist/preload-popup');
 
 // The window's and the tray's icons, into dist/ so they're packed with the app (package.json
 // build.files); build/ is only electron-builder's resources folder. See src/main/icons.ts.

@@ -1,0 +1,48 @@
+/* The tray mini player (PopupApp.tsx). The window is transparent; the card sits inside a 14px
+   margin (web/desktop/src/main/trayPopupLayout.ts, POPUP_MARGIN) that holds its shadow. */
+
+:root {
+  --tp-text: #f4ede6;
+  --tp-bottom: #161210;
+  --tp-top: #4a3222;
+  --tp-coral: #f07258;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: 'DM Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--tp-text);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+#popup {
+  height: 100%;
+  padding: 14px;
+}
+
+.tp-card {
+  position: relative;
+  height: 100%;
+  border-radius: 22px;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--tp-top) 0%, var(--tp-bottom) 100%);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.45), 0 0 0 1px rgb(255 255 255 / 0.06);
+  transition: --tp-top 0.6s;
+}
+
+.tp-body {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 18px;
+}

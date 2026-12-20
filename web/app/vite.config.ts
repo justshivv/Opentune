@@ -23,6 +23,17 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  // The desktop app's build also has the tray's mini player page (src/desktop/popup).
+  ...(process.env.VITE_DESKTOP === '1' && {
+    build: {
+      rollupOptions: {
+        input: {
+          main: fileURLToPath(new URL('./index.html', import.meta.url)),
+          popup: fileURLToPath(new URL('./popup.html', import.meta.url)),
+        },
+      },
+    },
+  }),
   server: {
     // The extension's externally_connectable and DNR rules name this origin
     // exactly, so the port must not drift to 5174 when 5173 is busy.
