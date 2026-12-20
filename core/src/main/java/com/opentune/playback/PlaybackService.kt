@@ -8,6 +8,7 @@ import com.opentune.data.model.artworkAt
 import com.opentune.data.model.durationMillis
 import kotlinx.coroutines.ensureActive
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -68,8 +69,32 @@ import com.opentune.data.model.Song
 import com.opentune.data.reco.Recommendations
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.bitPerfectMode
+import com.opentune.data.settings.CrossfeedChoice
+import com.opentune.data.settings.EffectsQuality
+import com.opentune.data.settings.EngineSettings
+import com.opentune.data.settings.ReplayGainChoice
+import com.opentune.playback.dsp.ChorusParams
+import com.opentune.playback.dsp.CompressorParams
+import com.opentune.playback.dsp.CrossfeedMode
+import com.opentune.playback.dsp.CrossfeedParams
+import com.opentune.playback.dsp.DelayParams
+import com.opentune.playback.dsp.DeviceTier
 import com.opentune.playback.dsp.DspAudioProcessor
 import com.opentune.playback.dsp.DspParams
+import com.opentune.playback.dsp.GateParams
+import com.opentune.playback.dsp.MixerParams
+import com.opentune.playback.dsp.ReplayGain
+import com.opentune.playback.dsp.ReplayGainMode
+import com.opentune.playback.dsp.ReplayGainTags
+import com.opentune.playback.dsp.SaturationParams
+import com.opentune.playback.dsp.StemPlacement
+import com.opentune.playback.dsp.StemRoomParams
+import com.opentune.playback.dsp.StemTier
+import com.opentune.playback.dsp.StereoParams
+import com.opentune.playback.dsp.StudioRackParams
+import com.opentune.playback.dsp.TptFilterParams
+import com.opentune.playback.dsp.TransientParams
+import com.opentune.playback.dsp.UtilityParams
 import com.opentune.playback.dsp.roomParams
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
@@ -616,7 +641,9 @@ class PlaybackService : MediaLibraryService() {
         player.addAnalyticsListener(PipelineTelemetry)
         // Where the song is being heard, for pictures that move with
         // the sound; read on the main thread, where the player lives.
-        PlaybackRequests.heardPosition = { player.currentPosition }
+        // The stem room delays the sound by its sorting window; the
+        // heard position stands that far behind the player's clock.
+        PlaybackRequests.heardPosition = { (player.currentPosition - stemLatencyMs).coerceAtLeast(0L) }
         PlaybackRequests.playing = { player.isPlaying }
 
         val effects = SoundEffects(player)
@@ -4020,6 +4047,117 @@ class PlaybackService : MediaLibraryService() {
      * changes only when a new output actually opens, not when the mode toggles,
      * so the old sink keeps its gain right up until it is stopped.
      */
+    /** How far behind the player's clock the stem room puts the sound. */
+    @Volatile
+    private var stemLatencyMs: Long = 0L
+
+    /** The device tier, read once from its signals; Auto quality goes by it. */
+    private val deviceTier: DeviceTier by lazy {
+        val activityManager = getSystemService(ActivityManager::class.java)
+        val memory = ActivityManager.MemoryInfo()
+        activityManager?.getMemoryInfo(memory)
+        DeviceTier.fromSignals(
+            cores = Runtime.getRuntime().availableProcessors(),
+            totalRamMb = (memory.totalMem / (1024L * 1024L)).toInt(),
+            isLowRamDevice = activityManager?.isLowRamDevice ?: false,
+        )
+    }
+
+    /** The tier the engines may spend: the listener's quality, or the device's. */
+    private fun engineTier(engines: EngineSettings): DeviceTier = when (engines.quality) {
+        EffectsQuality.AUTO -> deviceTier
+        EffectsQuality.LOW -> DeviceTier.LOW
+        EffectsQuality.MEDIUM -> DeviceTier.MID
+        EffectsQuality.HIGH -> DeviceTier.HIGH
+    }
+
+    /**
+     * The loudness gain in dB: ReplayGain where a tag exists, plus the
+     * free preamp. No tag source reaches the service yet — neither the
+     * media item nor the stream carries ReplayGain values — so the tag
+     * side honestly reads as untagged (0 dB) and only the preamp is
+     * heard. When tag extraction lands, its tags go in here and
+     * [applyDspParams] must also run on track changes.
+     */
+    private fun loudnessDbFor(engines: EngineSettings): Float {
+        val mode = when (engines.replayGain) {
+            ReplayGainChoice.OFF -> ReplayGainMode.OFF
+            ReplayGainChoice.TRACK -> ReplayGainMode.TRACK
+            ReplayGainChoice.ALBUM -> ReplayGainMode.ALBUM
+        }
+        val replayGainDb = ReplayGain.gainDb(ReplayGainTags(), mode, engines.preventClipping)
+        return replayGainDb + engines.loudnessPreampDb.coerceIn(-15f, 15f)
+    }
+
+    /** The studio rack as its settings stand; null while the rack is off. */
+    private fun rackParamsFor(engines: EngineSettings): StudioRackParams? {
+        // Mono is a rack utility, but a listener who asks for mono
+        // alone hears mono: it does not wait for the whole rack.
+        if (!engines.studioRack && !engines.mono) return null
+        val on = engines.studioRack
+        return StudioRackParams(
+            gate = GateParams(enabled = on && engines.gate, thresholdDb = engines.gateThresholdDb),
+            compressor = CompressorParams(
+                enabled = on && engines.compressor,
+                // One knob: amount 0.5 is the rack's own tuning
+                // (-18 dB, 3:1); gentler above it, firmer below.
+                thresholdDb = -6f - 24f * engines.compressorAmount.coerceIn(0f, 1f),
+                ratio = 1f + 4f * engines.compressorAmount.coerceIn(0f, 1f),
+            ),
+            transient = TransientParams(
+                enabled = on && engines.transient,
+                attack = engines.transientAttack.coerceIn(-1f, 1f),
+            ),
+            saturation = SaturationParams(
+                enabled = on && engines.saturation,
+                drive = engines.saturationDrive.coerceIn(1f, 24f),
+            ),
+            filter = TptFilterParams(
+                enabled = on && engines.filter,
+                cutoffHz = engines.filterCutoffHz.coerceIn(40f, 18_000f),
+            ),
+            chorus = ChorusParams(
+                enabled = on && engines.chorus,
+                mix = engines.chorusMix.coerceIn(0f, 1f),
+            ),
+            delay = DelayParams(
+                enabled = on && engines.delay,
+                timeMs = engines.delayTimeMs.coerceIn(1f, 2_000f),
+                mix = engines.delayMix.coerceIn(0f, 1f),
+            ),
+            stereo = StereoParams(
+                enabled = on && engines.stereo,
+                width = engines.stereoWidth.coerceIn(0f, 2f),
+            ),
+            utility = UtilityParams(enabled = engines.mono, mono = engines.mono),
+        )
+    }
+
+    /** The stem room as its settings stand; null while it is off. */
+    private fun stemRoomParamsFor(engines: EngineSettings): StemRoomParams? {
+        if (!engines.stemRoom) return null
+        val size = engines.stemSize.coerceIn(0.4f, 2.5f)
+        val sides = engines.stemSidesAzimuth.coerceIn(0f, 90f)
+        return StemRoomParams(
+            widthM = 5f * size,
+            depthM = 6f * size,
+            heightM = 3f * size,
+            absorption = engines.stemAbsorption.coerceIn(0.05f, 1f),
+            wet = engines.stemWet.coerceIn(0f, 1f),
+            placements = listOf(
+                StemPlacement(azimuthDeg = 0f, elevationDeg = -20f, distanceM = 1.5f),
+                StemPlacement(
+                    azimuthDeg = engines.stemVoiceAzimuth.coerceIn(-90f, 90f),
+                    elevationDeg = 0f,
+                    distanceM = 1.8f,
+                ),
+                StemPlacement(azimuthDeg = 0f, elevationDeg = 5f, distanceM = 2.6f),
+                StemPlacement(azimuthDeg = -sides, elevationDeg = 0f, distanceM = 2.4f),
+                StemPlacement(azimuthDeg = sides, elevationDeg = 0f, distanceM = 2.4f),
+            ),
+        )
+    }
+
     private fun applyDspParams() {
         val pb = AppSettings.playback.value
         val sound = AppSettings.sound.value
@@ -4046,11 +4184,51 @@ class PlaybackService : MediaLibraryService() {
                         decay = room.heardDecay, tail = room.heardTail,
                     )
                 } ?: sound.reverb.roomParams(sound.reverbAmount),
+                crossfeed = CrossfeedParams(
+                    mode = when (pb.engines.crossfeed) {
+                        CrossfeedChoice.OFF -> CrossfeedMode.OFF
+                        CrossfeedChoice.CROSSFEED -> CrossfeedMode.CROSSFEED
+                        CrossfeedChoice.VIRTUAL_SPEAKERS -> CrossfeedMode.VIRTUAL_SPEAKERS
+                    },
+                    amount = pb.engines.crossfeedAmount.coerceIn(0f, 1f),
+                    cutoffHz = pb.engines.crossfeedCutoffHz.coerceIn(100f, 4_000f),
+                    feedDb = pb.engines.crossfeedFeedDb.coerceIn(-24f, 0f),
+                    speakerAngleDeg = pb.engines.speakerAngleDeg.coerceIn(5f, 80f),
+                ),
+                stemRoom = stemRoomParamsFor(pb.engines),
+                stemTier = when (engineTier(pb.engines)) {
+                    DeviceTier.LOW -> StemTier.LOW
+                    DeviceTier.MID -> StemTier.MEDIUM
+                    DeviceTier.HIGH, DeviceTier.FLAGSHIP -> StemTier.HIGH
+                },
+                studioRack = rackParamsFor(pb.engines),
+                mixer = if (pb.engines.mixer) {
+                    MixerParams(
+                        dry = pb.engines.mixerDry.coerceIn(0f, 2f),
+                        rackSend = pb.engines.mixerRackSend.coerceIn(0f, 2f),
+                        roomSend = pb.engines.mixerRoomSend.coerceIn(0f, 2f),
+                        midSide = pb.engines.mixerMidSide,
+                    )
+                } else {
+                    null
+                },
+                loudnessDb = loudnessDbFor(pb.engines),
+                tier = engineTier(pb.engines),
+                watchdog = pb.engines.watchdog,
             )
         }
         if (dsp.params != params) dsp.params = params
         if (bridgeDsp.params != params) bridgeDsp.params = params
         if (tailDsp.params != params) tailDsp.params = params
+        // The stem room's window, in heard time: 512 frames on the low
+        // tier, 1024 otherwise, at the rate the sink last reported.
+        stemLatencyMs = if (params.stemRoom == null) {
+            0L
+        } else {
+            val frames = if (params.stemTier == StemTier.LOW) 512L else 1024L
+            val rate = dsp.meterRate.takeIf { it > 0 } ?: 48_000
+            frames * 1_000L / rate
+        }
     }
 
     /**

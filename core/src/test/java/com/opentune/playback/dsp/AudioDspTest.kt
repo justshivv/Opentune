@@ -674,3 +674,170 @@ class OrbitRoomExclusionTest {
         assertEquals(plain, reconcileOrbitAndRoom(SettingsState(), plain))
     }
 }
+
+class EnginesWiringTest {
+    private fun pcm16Stereo(frames: Int, gen: (Int) -> Float): ByteBuffer {
+        val b = ByteBuffer.allocateDirect(frames * 4).order(ByteOrder.nativeOrder())
+        repeat(frames) { i ->
+            val s = (gen(i) * 32767).toInt().toShort()
+            b.putShort(s)
+            b.putShort((s / 2).toShort())
+        }
+        b.flip()
+        return b
+    }
+
+    private fun run(params: DspParams, frames: Int = 4_800): ByteBuffer {
+        val p = DspAudioProcessor().apply {
+            this.params = params
+            configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        p.queueInput(pcm16Stereo(frames) { sin(it / 8.0).toFloat() * 0.5f })
+        return p.output
+    }
+
+    private fun peak(out: ByteBuffer): Int {
+        var peak = 0
+        while (out.remaining() >= 2) {
+            val v = abs(out.getShort().toInt())
+            if (v > peak) peak = v
+        }
+        return peak
+    }
+
+    @Test
+    fun enginesOffStayNeutralAndCannotBoost() {
+        val params = DspParams()
+        assertTrue(params.isNeutral)
+        assertFalse(params.canBoost)
+        // A rack with every unit off, and a mixer at unity with no
+        // sends, are still the untouched chain.
+        assertTrue(DspParams(studioRack = StudioRackParams()).isNeutral)
+        assertTrue(DspParams(mixer = MixerParams(dry = 1f, rackSend = 0f, roomSend = 0f)).isNeutral)
+    }
+
+    @Test
+    fun crossfeedAloneIsNotNeutralButCannotBoost() {
+        val params = DspParams(
+            crossfeed = CrossfeedParams(mode = CrossfeedMode.CROSSFEED, amount = 1f),
+        )
+        assertFalse(params.isNeutral)
+        assertFalse(params.canBoost)
+        assertTrue(peak(run(params)) > 0)
+    }
+
+    @Test
+    fun rackMixerStemAndLoudnessCanBoost() {
+        val rack = StudioRackParams(saturation = SaturationParams(enabled = true, drive = 4f))
+        assertTrue(DspParams(studioRack = rack).canBoost)
+        assertTrue(DspParams(mixer = MixerParams(rackSend = 0.5f)).canBoost)
+        assertTrue(DspParams(stemRoom = StemRoomParams()).canBoost)
+        assertTrue(DspParams(loudnessDb = 3f).canBoost)
+        assertFalse(DspParams(loudnessDb = -3f).canBoost)
+        assertFalse(DspParams(loudnessDb = -3f).isNeutral)
+    }
+
+    @Test
+    fun mixerGraphRunsTheRackAsASend() {
+        val rack = StudioRackParams(delay = DelayParams(enabled = true, mix = 0.5f))
+        val out = run(
+            DspParams(
+                studioRack = rack,
+                mixer = MixerParams(dry = 1f, rackSend = 0.5f, roomSend = 0f),
+                tier = DeviceTier.FLAGSHIP,
+            ),
+        )
+        assertTrue(peak(out) > 0)
+    }
+
+    @Test
+    fun mixerOverBudgetFallsBackToTheSeriesRack() {
+        // Every rack unit on, plus the room, cannot fit the low tier:
+        // the plan drops the mixer sends and the rack still sounds in
+        // series instead of the chain going silent or crashing.
+        val rack = StudioRackParams(
+            gate = GateParams(enabled = true),
+            compressor = CompressorParams(enabled = true),
+            transient = TransientParams(enabled = true),
+            saturation = SaturationParams(enabled = true),
+            filter = TptFilterParams(enabled = true),
+            chorus = ChorusParams(enabled = true),
+            delay = DelayParams(enabled = true),
+            stereo = StereoParams(enabled = true),
+            utility = UtilityParams(enabled = true),
+        )
+        val params = DspParams(
+            room = RoomParams(),
+            studioRack = rack,
+            mixer = MixerParams(dry = 1f, rackSend = 0.5f, roomSend = 0.5f),
+            tier = DeviceTier.LOW,
+        )
+        val plan = planEngines(params, paused = false, probation = false)
+        assertEquals(null, plan.mixer)
+        assertTrue(plan.rack?.anyEnabled == true)
+        // The low tier caps the rack's time units before anything else.
+        assertFalse(plan.rack!!.delay.enabled)
+        assertFalse(plan.rack!!.chorus.enabled)
+        assertTrue(peak(run(params)) > 0)
+    }
+
+    @Test
+    fun watchdogPauseBypassesTheEnginesOnly() {
+        val params = DspParams(
+            crossfeed = CrossfeedParams(mode = CrossfeedMode.CROSSFEED),
+            stemRoom = StemRoomParams(),
+            studioRack = StudioRackParams(saturation = SaturationParams(enabled = true)),
+            mixer = MixerParams(),
+            loudnessDb = 6f,
+        )
+        val plan = planEngines(params, paused = true, probation = false)
+        assertEquals(CrossfeedMode.OFF, plan.crossfeed.mode)
+        assertEquals(null, plan.stemRoom)
+        assertEquals(null, plan.rack)
+        assertEquals(null, plan.mixer)
+        assertEquals(0f, plan.loudnessDb)
+    }
+
+    @Test
+    fun probationFitsAgainstOneTierLower() {
+        val params = DspParams(
+            stemRoom = StemRoomParams(),
+            stemTier = StemTier.HIGH,
+            studioRack = StudioRackParams(
+                saturation = SaturationParams(enabled = true),
+                delay = DelayParams(enabled = true),
+            ),
+            tier = DeviceTier.MID,
+        )
+        val running = planEngines(params, paused = false, probation = false)
+        val probation = planEngines(params, paused = false, probation = true)
+        // Running sheds rack units and keeps the stem room whole;
+        // probation, fitted a tier lower, drops the stem tier too.
+        assertEquals(StemTier.HIGH, running.stemTier)
+        assertEquals(StemTier.LOW, probation.stemTier)
+        assertTrue(probation.budgetMacPerSample < running.budgetMacPerSample)
+    }
+
+    @Test
+    fun loudnessGainIsHeardAndLimited() {
+        val quiet = peak(run(DspParams(loudnessDb = -12f)))
+        val loud = peak(run(DspParams(loudnessDb = 12f)))
+        assertTrue(loud > quiet * 2)
+        assertTrue(loud <= 32767)
+    }
+
+    @Test
+    fun stemRoomStandsInsteadOfTheRoom() {
+        val out = run(
+            DspParams(
+                room = RoomParams(),
+                stemRoom = StemRoomParams(),
+                stemTier = StemTier.LOW,
+                tier = DeviceTier.FLAGSHIP,
+            ),
+            frames = 9_600,
+        )
+        assertTrue(peak(out) > 0)
+    }
+}
