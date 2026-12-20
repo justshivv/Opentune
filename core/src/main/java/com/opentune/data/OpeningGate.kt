@@ -20,6 +20,22 @@ object OpeningGate {
     private val _holding = MutableStateFlow(false)
     val holding: StateFlow<Boolean> = _holding
 
+    /**
+     * True once the full app has composed under the mark and presented
+     * frames of its own: the reveal's settle may start. Until then the
+     * mark stands motionless, exactly as the splash left it, while the
+     * app mounts beneath the opaque field. A skipped opening is ready
+     * by definition, so nothing ever waits on a mark that is not playing.
+     */
+    private val _appReady = MutableStateFlow(false)
+    val appReady: StateFlow<Boolean> = _appReady
+
+    /** The app composed under the mark and presented its frames. */
+    fun markAppReady() {
+        if (_appReady.value) return
+        _appReady.value = true
+    }
+
     private val _splashGone = MutableStateFlow(false)
 
     /** True once the system splash has fully left; the reveal waits on this. */
@@ -49,7 +65,10 @@ object OpeningGate {
     }
 
     /** No opening this launch (deep link, recreate, reduced motion): nothing waits. */
-    fun skip() = open()
+    fun skip() {
+        markAppReady()
+        open()
+    }
 
     fun onSplashGone() {
         splashGone = true
@@ -91,6 +110,11 @@ object OpeningGate {
         }
         handler?.removeCallbacks(fallback)
         _holding.value = false
+        // Landing implies the app is on screen; a late readiness signal
+        // after a capped hold must not leave the gate half-armed. Set
+        // directly, not via markAppReady: the trace must not claim a
+        // readiness that never arrived.
+        _appReady.value = true
         if (run.isEmpty()) return
         val main = handler ?: Handler(Looper.getMainLooper())
         postWaiting(main, run, 0)
@@ -119,7 +143,10 @@ object OpeningGate {
         if (now) runCatching(work)
     }
 
-    /** From [begin] to force-open: the capped splash wait plus the whole
-     *  animation fit inside it with room for a slow first composition. */
-    private const val BEGIN_FALLBACK_MS = 5_000L
+    /** From [begin] to force-open: a slow first frame, the reveal's whole
+     *  capped readiness hold and the animation itself fit inside it, so
+     *  the fallback can only fire when the opening is truly stuck — never
+     *  mid-hold or mid-dive, where it would release deferred work into
+     *  the animation's own frames. */
+    private const val BEGIN_FALLBACK_MS = 6_500L
 }

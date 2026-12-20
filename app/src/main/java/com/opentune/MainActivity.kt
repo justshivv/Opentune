@@ -8,7 +8,6 @@ import androidx.compose.runtime.remember
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -32,6 +32,7 @@ import com.opentune.ui.welcome.WelcomeScreen
 import com.opentune.ui.Links
 import com.opentune.ui.PlayerViewModel
 import com.opentune.ui.components.Opening
+import com.opentune.ui.components.OpeningHomeShell
 import com.opentune.ui.components.OpeningReveal
 import com.opentune.ui.theme.OpenTuneTheme
 import com.opentune.ui.theme.rememberArtworkSeed
@@ -253,19 +254,41 @@ class MainActivity : ComponentActivity(), PipHost {
             if (!openingPlays) {
                 appContent()
             } else {
-                // One opening, nothing competing with it: the first frame is
-                // the mark over the app theme's own background, and the full
-                // app composes only when the dive lands. Composing it under
-                // the mark put its whole first composition, the player view
-                // model and every Home collector on the same main thread as
-                // the splash exit, the reveal's waits and the animation, so
-                // each froze the others and a 1,200ms opening took twenty
-                // seconds. The background under the dive is the theme's, so
-                // landing is the app arriving on its own field, and the
-                // system bars follow the field actually on screen: white
-                // icons on the black opening, then the theme background's
-                // own contrast once the app is there.
+                // One opening over a composed page, in stages. Frame one
+                // is the mark over Home's shell — top bar, greeting,
+                // shelves and dock in their final geometry, static, no
+                // collectors — beneath the reveal's opaque field. After
+                // two frames the full app mounts under the motionless
+                // mark and loads in parallel with the hold; the settle
+                // starts only once the app has composed and presented
+                // two frames of its own (capped in real time inside the
+                // reveal), so the dive always opens onto composed Home
+                // or its shell, never a blank background. Mounting the
+                // app at landing instead put its whole first composition
+                // after the animation and left a white page; mounting it
+                // in frame one put that composition against the splash
+                // handover. The shell and the hold are what let each
+                // stage have the main thread to itself. The system bars
+                // follow the field actually on screen: white icons on
+                // the black opening, then the theme background's own
+                // contrast once the app is there.
+                var mountApp by remember { mutableStateOf(false) }
                 var overlayDone by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    // The shell presents first; only then does the app
+                    // take the main thread, under the motionless mark.
+                    repeat(2) { withFrameNanos { } }
+                    mountApp = true
+                }
+                LaunchedEffect(mountApp) {
+                    if (!mountApp) return@LaunchedEffect
+                    // This effect runs after the composition that mounted
+                    // the app, so the mark means mounted, not requested.
+                    // Composed is not presented: two frames of the app
+                    // itself before the mark is allowed to move.
+                    repeat(2) { withFrameNanos { } }
+                    com.opentune.data.OpeningGate.markAppReady()
+                }
                 LaunchedEffect(overlayDone) { if (overlayDone) watchPictureInPicture() }
                 val theme by AppSettings.theme.collectAsState()
                 OpenTuneTheme(theme) {
@@ -274,16 +297,18 @@ class MainActivity : ComponentActivity(), PipHost {
                         if (overlayDone) background else androidx.compose.ui.graphics.Color.Black,
                     )
                     Box(modifier = Modifier.fillMaxSize()) {
-                        if (overlayDone) {
-                            appContent()
-                        } else {
-                            Surface(modifier = Modifier.fillMaxSize(), color = background) {}
+                        // The shell holds the page until the app replaces
+                        // it under the field; after landing the app simply
+                        // stays, and the reveal leaves over it.
+                        if (mountApp) appContent() else OpeningHomeShell()
+                        if (!overlayDone) {
                             OpeningReveal(
                                 onDive = {},
                                 onDone = {
                                     Opening.played = true
                                     overlayDone = true
                                 },
+                                holdForReady = true,
                             )
                         }
                     }
