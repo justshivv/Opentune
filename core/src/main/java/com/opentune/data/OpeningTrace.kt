@@ -9,7 +9,9 @@ import android.os.SystemClock
  * cold start, so a slow opening is measured instead of argued about.
  * Times are milliseconds since the process started (the platform's own
  * start stamp where it offers one), so the lines read as one timeline:
- * process, first frame, app mounted, app ready, dive, landing.
+ * process, first frame, settle, dive, landing, app mounted, app ready,
+ * gate open. The settle's place in that line is the proof it no longer
+ * waits on the app: it follows the first frame, not the mount.
  *
  * Bounded by construction: a fixed set of milestone names, each recorded
  * once (the first time wins), at most [MAX_MARKS] of them, and nothing
@@ -25,7 +27,6 @@ object OpeningTrace {
     const val SPLASH_GONE = "splash-gone"
     const val APP_MOUNTED = "app-mounted"
     const val APP_READY = "app-ready"
-    const val READY_CAP = "ready-cap"
     const val SETTLE_START = "settle-start"
     const val DIVE_START = "dive-start"
     const val LANDING = "landing"
@@ -38,15 +39,19 @@ object OpeningTrace {
      * The process's start on the elapsed-realtime clock. Android 7 and
      * later report it directly; older versions fall back to this object's
      * first touch, which understates the process age but keeps every
-     * later gap exact.
+     * later gap exact. The opening's settle deadline is anchored here, so
+     * it is a wall-clock bound from process start, never a frame count.
      */
-    private val processStartMs: Long =
+    val processStartElapsedMs: Long =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) Process.getStartElapsedRealtime()
         else SystemClock.elapsedRealtime()
 
+    /** Milliseconds since the process started, on the same clock as the marks. */
+    fun elapsedMs(): Long = SystemClock.elapsedRealtime() - processStartElapsedMs
+
     /** Records [name] at its first occurrence and logs it on the timeline. */
     fun mark(name: String) {
-        val atMs = SystemClock.elapsedRealtime() - processStartMs
+        val atMs = elapsedMs()
         val first = synchronized(marks) {
             if (name in marks || marks.size >= MAX_MARKS) false
             else {
@@ -64,7 +69,7 @@ object OpeningTrace {
     /** Counts a reveal composing; the summary must read exactly one. */
     fun noteReveal() {
         val n = synchronized(marks) { ++reveals }
-        DebugLog.i(TAG, "reveal #$n +${SystemClock.elapsedRealtime() - processStartMs}ms")
+        DebugLog.i(TAG, "reveal #$n +${elapsedMs()}ms")
     }
 
     /**

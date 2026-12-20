@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Easing
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,17 +60,24 @@ val OPENING_FIELD = Color.Black
  * budgeted at 1,200ms of wall time however the frames fall. [onDone] removes this. [icon] is the chosen
  * icon unless one is given.
  *
- * With [holdForReady] the mark first stands motionless — no glint, no
- * growth, the splash's own picture — while the full app mounts beneath
- * the opaque field, and the settle starts only once the gate reports
- * the app composed and presented, capped at [READY_CAP_MS] of real time
- * so a stuck mount can never hold the screen hostage: on the cap the
- * dive reveals the Home shell that has been under the field since the
- * first frame, never a blank background. Callers that play the reveal
- * over an already-composed screen leave it off and keep the old timing.
+ * With [settleAtElapsedMs] the mark first stands motionless — no glint,
+ * no growth, the splash's own picture — only until that wall-clock
+ * deadline on the elapsed-realtime clock (a short hold from process
+ * start, set by the caller), and then settles whether or not the app
+ * behind it has mounted: the animation answers to the clock and the
+ * first frame alone, never to app readiness, so a slow mount cannot
+ * delay it. The dive lands on whatever the caller composed under the
+ * field from the first frame — the Home shell on a launch — never a
+ * blank background. Callers that play the reveal over an
+ * already-composed screen leave it unset and keep the old timing.
+ *
+ * With [gateOwnedByCaller] landing does not open the opening gate: the
+ * caller opens it once the app has mounted onto the shell, so Home's
+ * sections and the publish freeze still release exactly at gate-open,
+ * after the opening, as they did when the app mounted under the mark.
  */
 @Composable
-internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: com.opentune.ui.settings.AppIcon? = null, holdForReady: Boolean = false) {
+internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: com.opentune.ui.settings.AppIcon? = null, settleAtElapsedMs: Long? = null, gateOwnedByCaller: Boolean = false) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { com.opentune.data.OpeningTrace.noteReveal() }
     val density = LocalDensity.current
@@ -97,15 +105,14 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
         // as a second splash. The splash fades over this same mark at the
         // same size, so the handover is one picture either way.
         //
-        // The readiness hold is different in kind: it is the opening's
-        // own design, not a signal that can be lost. The mark stands
-        // motionless while the app mounts under the field, the cap runs
-        // on frame timestamps (real time, never frame counts), and the
-        // shell under the field means the cap's dive still lands on a
-        // composed page. A frame that arrives late — the app's first
-        // composition is exactly that — sees the elapsed time whole and
-        // ends the hold at once instead of stretching it.
-        if (holdForReady) awaitReady()
+        // The settle hold is different in kind: it is a deadline on the
+        // elapsed-realtime clock, not a signal that can be lost and not
+        // a frame count. Nothing mounts on the main thread ahead of it
+        // on a launch — the app mounts after landing, onto the shell —
+        // so no composition can queue in front of the deadline and
+        // stretch it; a first frame that arrives after the deadline
+        // settles at once.
+        settleAtElapsedMs?.let { awaitSettleDeadline(it) }
         com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.SETTLE_START)
         runPhase(settle, SETTLE_MS, CubicBezierEasing(0.2f, 0f, 0f, 1f))
         // Through the mark the camera gathers speed.
@@ -113,7 +120,7 @@ internal fun OpeningReveal(onDive: (Float) -> Unit, onDone: () -> Unit, icon: co
         runPhase(dive, DIVE_MS, CubicBezierEasing(0.6f, 0f, 0.85f, 0.35f)) { report(it) }
         report(1f)
         com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.LANDING)
-        com.opentune.data.OpeningGate.open()
+        if (!gateOwnedByCaller) com.opentune.data.OpeningGate.open()
         done()
     }
     Canvas(
@@ -220,22 +227,15 @@ private suspend fun runPhase(target: Animatable<Float, AnimationVector1D>, ms: I
 }
 
 /**
- * Holds the mark motionless until the gate reports the app composed and
- * presented under the field, capped at [READY_CAP_MS] of real time
- * measured on frame timestamps. Polling the gate once per frame is the
- * whole cost; a late frame ends the hold by the clock, not by count.
+ * Holds the mark motionless until [deadlineElapsedMs] on the
+ * elapsed-realtime clock, and not a frame longer: the wait is a plain
+ * timed delay of the remaining wall-clock time, so frame delivery —
+ * or a busy main thread elsewhere — cannot stretch it by counting.
+ * A deadline already past returns at once.
  */
-private suspend fun awaitReady() {
-    if (com.opentune.data.OpeningGate.appReady.value) return
-    var startNanos = -1L
-    while (!com.opentune.data.OpeningGate.appReady.value) {
-        val frameNanos = withFrameNanos { it }
-        if (startNanos < 0L) startNanos = frameNanos
-        if (frameNanos - startNanos >= READY_CAP_MS * 1_000_000L) {
-            com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.READY_CAP)
-            return
-        }
-    }
+private suspend fun awaitSettleDeadline(deadlineElapsedMs: Long) {
+    val remainingMs = deadlineElapsedMs - android.os.SystemClock.elapsedRealtime()
+    if (remainingMs > 0) delay(remainingMs)
 }
 
 /** The glint's band at fixed steps across the mark, built once. */
@@ -257,8 +257,6 @@ private val RIM = 2.5.dp
 /** Settle (the glint) and dive together: 300 + 900 = 1,200ms of real time, no hold between. */
 private const val SETTLE_MS = 300
 private const val DIVE_MS = 900
-/** Longest the mark stands motionless waiting for the app beneath it. */
-private const val READY_CAP_MS = 2_500L
 /** Cached glint positions; one step is well under a frame's travel. */
 private const val GLINT_STEPS = 64
 /** How many times its size the mark grows to by the end of the dive, enough for its band to fill the screen. */

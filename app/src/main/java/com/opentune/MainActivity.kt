@@ -152,7 +152,7 @@ class MainActivity : ComponentActivity(), PipHost {
         super.onCreate(savedInstanceState)
         splash.setOnExitAnimationListener { provider ->
             // A short fade over the same mark in the same place: only the seam goes.
-            provider.view.animate().alpha(0f).setDuration(90).withEndAction { provider.remove(); com.opentune.data.OpeningGate.onSplashGone() }.start()
+            provider.view.animate().alpha(0f).setDuration(90).withEndAction { provider.remove(); com.opentune.data.OpeningGate.onSplashGone(); com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.SPLASH_GONE) }.start()
         }
         com.opentune.data.innertube.Innertube.regionOverride = com.opentune.data.UserCountry.quick(this)
             ?: android.content.res.Resources.getSystem().configuration.locales[0].country.takeIf { it.length == 2 }
@@ -188,7 +188,7 @@ class MainActivity : ComponentActivity(), PipHost {
             AppSettings.updateUi { (if (slow) com.opentune.data.settings.liteModeApplied(it, true) else it).copy(liteChecked = true) }
         }
         setContent {
-            // The whole app, composed at once below or under the opening mark. Defining
+            // The whole app, composed at once below or after landing onto the shell. Defining
             // it here composes nothing: the player view model and the refresh-rate
             // effect are only created when this is called.
             val appContent: @androidx.compose.runtime.Composable () -> Unit = {
@@ -254,32 +254,28 @@ class MainActivity : ComponentActivity(), PipHost {
             if (!openingPlays) {
                 appContent()
             } else {
-                // One opening over a composed page, in stages. Frame one
-                // is the mark over Home's shell — top bar, greeting,
-                // shelves and dock in their final geometry, static, no
-                // collectors — beneath the reveal's opaque field. After
-                // two frames the full app mounts under the motionless
-                // mark and loads in parallel with the hold; the settle
-                // starts only once the app has composed and presented
-                // two frames of its own (capped in real time inside the
-                // reveal), so the dive always opens onto composed Home
-                // or its shell, never a blank background. Mounting the
-                // app at landing instead put its whole first composition
-                // after the animation and left a white page; mounting it
-                // in frame one put that composition against the splash
-                // handover. The shell and the hold are what let each
-                // stage have the main thread to itself. The system bars
-                // follow the field actually on screen: white icons on
-                // the black opening, then the theme background's own
-                // contrast once the app is there.
+                // One opening over the Home shell, decoupled from the
+                // app's mount. Frame one is the mark over the shell —
+                // top bar, greeting, shelves and dock in their final
+                // geometry, static, no collectors — beneath the
+                // reveal's opaque field. The settle starts on a short
+                // wall-clock deadline from process start, never on app
+                // readiness, and nothing else takes the main thread
+                // before it: the full app mounts only after landing,
+                // onto the shell, so a slow mount can never delay the
+                // animation and the dive always lands on a composed
+                // page. The gate opens once that mount has presented,
+                // which keeps Home's sections and the publish freeze
+                // releasing at gate-open exactly as before; until then
+                // the shell simply holds the landed frame. The system
+                // bars follow the field actually on screen: white
+                // icons on the black opening, then the theme
+                // background's own contrast once the shell is there.
                 var mountApp by remember { mutableStateOf(false) }
                 var overlayDone by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
+                    withFrameNanos { }
                     com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.FIRST_FRAME)
-                    // The shell presents first; only then does the app
-                    // take the main thread, under the motionless mark.
-                    repeat(2) { withFrameNanos { } }
-                    mountApp = true
                 }
                 LaunchedEffect(mountApp) {
                     if (!mountApp) return@LaunchedEffect
@@ -287,11 +283,15 @@ class MainActivity : ComponentActivity(), PipHost {
                     // the app, so the mark means mounted, not requested.
                     com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.APP_MOUNTED)
                     // Composed is not presented: two frames of the app
-                    // itself before the mark is allowed to move.
+                    // itself before the gate lets sections compose.
                     repeat(2) { withFrameNanos { } }
                     com.opentune.data.OpeningGate.markAppReady()
+                    com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.APP_READY)
+                    com.opentune.data.OpeningGate.open()
+                    com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.GATE_OPEN)
+                    com.opentune.data.OpeningTrace.logSummary()
+                    watchPictureInPicture()
                 }
-                LaunchedEffect(overlayDone) { if (overlayDone) { com.opentune.data.OpeningTrace.logSummary(); watchPictureInPicture() } }
                 val theme by AppSettings.theme.collectAsState()
                 OpenTuneTheme(theme) {
                     val background = MaterialTheme.colorScheme.background
@@ -299,9 +299,8 @@ class MainActivity : ComponentActivity(), PipHost {
                         if (overlayDone) background else androidx.compose.ui.graphics.Color.Black,
                     )
                     Box(modifier = Modifier.fillMaxSize()) {
-                        // The shell holds the page until the app replaces
-                        // it under the field; after landing the app simply
-                        // stays, and the reveal leaves over it.
+                        // The shell is the landing page; the app replaces
+                        // it once the reveal has landed on it.
                         if (mountApp) appContent() else OpeningHomeShell()
                         if (!overlayDone) {
                             OpeningReveal(
@@ -309,8 +308,10 @@ class MainActivity : ComponentActivity(), PipHost {
                                 onDone = {
                                     Opening.played = true
                                     overlayDone = true
+                                    mountApp = true
                                 },
-                                holdForReady = true,
+                                settleAtElapsedMs = com.opentune.data.OpeningTrace.processStartElapsedMs + SETTLE_HOLD_MS,
+                                gateOwnedByCaller = true,
                             )
                         }
                     }
@@ -408,6 +409,9 @@ class MainActivity : ComponentActivity(), PipHost {
         }
     }
 }
+
+/** Longest the mark stands motionless before the settle: a wall-clock hold from process start, so a slow first frame settles at once instead of adding to it. */
+private const val SETTLE_HOLD_MS = 400L
 
 /** How long the picture's place has to hold still before Android is told it (where the small window grows from). */
 private const val PIP_BOUNDS_SETTLE_MS = 150L
