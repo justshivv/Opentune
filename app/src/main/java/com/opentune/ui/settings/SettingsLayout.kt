@@ -190,7 +190,7 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "motion", "Motion and feel", "Animations, haptics, smoothness and battery", AppIcons.Animation,
         listOf(
-            "Dock" to listOf("Dock animation", "Dock lens", "Dock slides away"),
+            "Dock" to listOf("Dock animation", "Dock lens", "Dock slides away", "Hide dock labels"),
             "Pages and player" to listOf("Opening animation", "Page transitions", "Liquid song start"),
             "Feel" to listOf("Haptic feedback", "Show tips", "Show tips again"),
             "Smoothness" to listOf("Performance profile", "High performance mode", "Lite mode", "Reduce animation", "Lite three-dot menu"),

@@ -982,6 +982,8 @@ data class InterfaceSettings(
      * the screen's edge and the mini player has the bottom to itself.
      */
     val dockSlidesAway: Boolean = false,
+    /** The dock shows its tab icons alone, without their names under them. */
+    val hideDockLabels: Boolean = false,
     /** How one page gives way to the next. */
     val pageTransition: PageTransition = PageTransition.SLIDE,
     val lyricsAlign: LyricsAlign = LyricsAlign.LEFT,

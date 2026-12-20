@@ -1922,6 +1922,10 @@ private fun settingsSections(
                     ToggleRow("Dock slides away", ui.dockSlidesAway, { v -> AppSettings.updateUi { it.copy(dockSlidesAway = v) } }, summary = "Gives the mini player the whole bottom bar", icon = ImageVector.vectorResource(AppIcons.Dock),
                         enabled = !railShown, disabledReason = "Not with the side rail this wide window uses")
                 },
+                Entry("Hide dock labels", "hide dock labels names text icons only navigation bar bottom tabs") {
+                    ToggleRow("Hide dock labels", ui.hideDockLabels, { v -> AppSettings.updateUi { it.copy(hideDockLabels = v) } }, summary = "Icons only in the bottom bar", icon = ImageVector.vectorResource(AppIcons.TextFields),
+                        enabled = !railShown, disabledReason = "Not with the side rail this wide window uses")
+                },
                 Entry("Opening animation", "splash start launch intro logo reveal dive") {
                     ToggleRow(
                         "Opening animation",
