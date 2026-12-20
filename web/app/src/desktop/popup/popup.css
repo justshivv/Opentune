@@ -61,7 +61,9 @@ button:focus-visible {
   border-radius: 22px;
   overflow: hidden;
   background: linear-gradient(180deg, var(--tp-top) 0%, var(--tp-bottom) 72%);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 0.45), 0 0 0 1px rgb(255 255 255 / 0.06);
+  /* Kept inside the window's 14px margin: a wider shadow would be cut off at the window's
+     edge and show as a dark box around the card. */
+  box-shadow: 0 2px 9px rgb(0 0 0 / 0.32), 0 0 0 1px rgb(255 255 255 / 0.06);
   transition: --tp-top 0.6s ease;
 }
 
