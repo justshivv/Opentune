@@ -31,12 +31,13 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -47,14 +48,20 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -63,7 +70,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
@@ -87,9 +96,11 @@ import com.opentune.ui.theme.tr
  * configuration as they stand when the opening starts, passed in by the
  * caller: this file reads no state and collects no flow. Its one
  * motion is a single loading wave masked inside the placeholder
- * elements themselves (see [shellWaveMask]): one shared phase in
- * the shell's own coordinates, read only while drawing, so it
- * recomposes nothing, never crosses the page between elements,
+ * elements themselves (see [shellWaveMask]): the elements only
+ * register where they stand, one overlay above them draws the
+ * band once, clipped to their shapes, and the shell under it is
+ * cached in its own layer, so a wave frame recomposes nothing,
+ * redraws no element, never crosses the page between elements,
  * and every block brightens in the same pass instead of each
  * placeholder running a wave of its own. The caller
  * turns it on only while the shell is actually on screen after the
@@ -232,45 +243,60 @@ internal fun OpeningHomeShell(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .clipToBounds()
-                .onSizeChanged { waveState?.diagonal = (it.width + it.height).toFloat() }
+                .onGloballyPositioned { coordinates ->
+                    waveState?.let {
+                        it.rootOrigin = coordinates.positionInRoot()
+                        it.diagonal =
+                            (coordinates.size.width + coordinates.size.height).toFloat()
+                    }
+                }
                 // Nothing here is content: keep it out of accessibility.
                 .clearAndSetSemantics {},
         ) {
-            // Home's list, measured at its full height and clipped to the
-            // screen: a column squeezed into the window would shrink the
-            // last sections instead of letting them run under the dock.
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(
-                            constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
-                        )
-                        layout(constraints.maxWidth, constraints.maxHeight) {
-                            placeable.place(0, 0)
-                        }
-                    },
-            ) {
-                ShellHeader(greeting, firstName, config.poster)
-                HomeShellSections(sections, config)
+            // The shell's own drawing, cached in one layer: it is
+            // static while it stands, so it rasterizes once and a
+            // wave frame above it redraws none of it. When the saved
+            // Home reshapes the sections, the layer redraws once.
+            Box(Modifier.fillMaxSize().graphicsLayer {}) {
+                // Home's list, measured at its full height and clipped to the
+                // screen: a column squeezed into the window would shrink the
+                // last sections instead of letting them run under the dock.
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(
+                                constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
+                            )
+                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                placeable.place(0, 0)
+                            }
+                        },
+                ) {
+                    ShellHeader(greeting, firstName, config.poster)
+                    HomeShellSections(sections, config)
+                }
+                ShellTabPill(
+                    block,
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(top = 8.dp, end = 16.dp),
+                )
+                ShellDock(
+                    block,
+                    dockTabs,
+                    selectedTab,
+                    config.hideDockLabels,
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(bottom = 12.dp),
+                )
             }
-            ShellTabPill(
-                block,
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = 8.dp, end = 16.dp),
-            )
-            ShellDock(
-                block,
-                dockTabs,
-                selectedTab,
-                config.hideDockLabels,
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(bottom = 12.dp),
-            )
+            // The one wave draw, above the cached shell and clipped
+            // inside the placeholder shapes alone.
+            waveState?.let { ShellWaveOverlay(it) }
         }
     }
 }
@@ -370,7 +396,7 @@ private fun ShellTabPill(block: Color, modifier: Modifier = Modifier) {
             .height(48.dp)
             .clip(CircleShape)
             .background(block)
-            .shellWaveMask()
+            .shellWaveMask(CircleShape)
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -410,7 +436,7 @@ private fun StreaksBlock(block: Color, section: ShellStreaks) {
                 Modifier
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .shellWaveMask()
+                    .shellWaveMask(CircleShape)
                     .padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -506,7 +532,7 @@ private fun SpeedDialBlock(block: Color, section: ShellSpeedDial) {
                                     alpha = if (i == 0) 0.9f else 0.3f,
                                 ),
                             )
-                            .shellWaveMask(),
+                            .shellWaveMask(CircleShape),
                     )
                 }
             }
@@ -520,7 +546,7 @@ private fun SpeedDialTileBlock(block: Color, tile: Dp, artist: Boolean) {
     Box(
         Modifier.size(tile).clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .shellWaveMask(),
+            .shellWaveMask(RoundedCornerShape(10.dp)),
     ) {
         if (artist) {
             // An artist's photo stands round inside the square, most of
@@ -536,7 +562,11 @@ private fun SpeedDialTileBlock(block: Color, tile: Dp, artist: Boolean) {
                 wave = false,
             )
         } else {
-            Box(Modifier.fillMaxSize().background(block).shellWaveMask())
+            // No clip of its own; the tile's corners are its edge.
+            Box(
+                Modifier.fillMaxSize().background(block)
+                    .shellWaveMask(RoundedCornerShape(10.dp)),
+            )
         }
         Box(
             Modifier.fillMaxSize().background(
@@ -566,7 +596,7 @@ private fun DaylistBlock(block: Color, section: ShellDaylist) {
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
             .clip(AppShapes.extraLarge)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .shellWaveMask(),
+            .shellWaveMask(AppShapes.extraLarge),
     ) {
         Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -616,7 +646,7 @@ private fun DaylistBlock(block: Color, section: ShellDaylist) {
                 }
                 Row(
                     Modifier.padding(top = 14.dp).clip(CircleShape).background(block)
-                        .shellWaveMask()
+                        .shellWaveMask(CircleShape)
                         .padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -853,7 +883,7 @@ private fun ItemCardBlock(block: Color, card: ShellCard, poster: Boolean) {
                 )
                 .clip(frame)
                 .background(block)
-                .shellWaveMask(),
+                .shellWaveMask(frame),
         )
         Spacer(Modifier.height(if (poster) 10.dp else 8.dp))
         LineBlock(
@@ -892,7 +922,7 @@ private fun VideosBlock(block: Color, section: ShellVideos, poster: Boolean) {
                     Modifier.width(300.dp).aspectRatio(16f / 9f)
                         .clip(MaterialTheme.shapes.medium)
                         .background(block)
-                        .shellWaveMask(),
+                        .shellWaveMask(MaterialTheme.shapes.medium),
                 ) {
                     Box(
                         Modifier.fillMaxWidth().fillMaxHeight(0.72f).background(
@@ -973,7 +1003,7 @@ private fun MixCardBlock(block: Color, materialLook: Boolean) {
             )
             .then(if (materialLook) Modifier.padding(8.dp) else Modifier),
     ) {
-        Box(Modifier.size(art).clip(shape).background(block).shellWaveMask()) {
+        Box(Modifier.size(art).clip(shape).background(block).shellWaveMask(shape)) {
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
@@ -1033,7 +1063,7 @@ private fun ShellDock(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(percent = 50))
                 .background(block)
-                .shellWaveMask()
+                .shellWaveMask(RoundedCornerShape(percent = 50))
                 .border(
                     1.dp,
                     Brush.verticalGradient(
@@ -1106,7 +1136,8 @@ private fun ShellDock(
         }
         Spacer(Modifier.width(10.dp))
         Box(
-            Modifier.size(64.dp).clip(CircleShape).background(block).shellWaveMask(),
+            Modifier.size(64.dp).clip(CircleShape).background(block)
+                .shellWaveMask(CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             // Search's glyph stands the same size as the tabs' in the
@@ -1167,7 +1198,8 @@ private fun LineBlock(
                 maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = if (centred) TextAlign.Center else TextAlign.Start,
-                modifier = Modifier.clip(shape).background(color).then(if (wave) Modifier.shellWaveMask() else Modifier),
+                modifier = Modifier.clip(shape).background(color)
+                    .then(if (wave) Modifier.shellWaveMask(shape) else Modifier),
             )
         }
         return
@@ -1188,7 +1220,7 @@ private fun LineBlock(
                 .height(lineHeight)
                 .clip(shape)
                 .background(color)
-                .then(if (wave) Modifier.shellWaveMask() else Modifier),
+                .then(if (wave) Modifier.shellWaveMask(shape) else Modifier),
         )
     }
 }
@@ -1200,7 +1232,10 @@ private fun ShellBlock(
     shape: Shape = MaterialTheme.shapes.small,
     wave: Boolean = true,
 ) {
-    Box(modifier.clip(shape).background(color).then(if (wave) Modifier.shellWaveMask() else Modifier))
+    Box(
+        modifier.clip(shape).background(color)
+            .then(if (wave) Modifier.shellWaveMask(shape) else Modifier),
+    )
 }
 
 /**
@@ -1211,31 +1246,56 @@ private fun ShellBlock(
  * never over the real words, which sit above their containers.
  *
  * One shared phase for the whole shell, so it is one wave, not a
- * wave per element; each element clips the same band to its own
- * shape. Draw-only by construction: the phase is read only in
- * each element's draw pass, so a frame recomposes nothing, and
- * an element the band is not crossing draws nothing at all — the
- * frame's work is the few elements under the band, each painting
- * one gradient rectangle the size of itself. The phase is read
- * off the frame's own timestamp against the wave's start, never
- * accumulated frame by frame, so the band keeps wall-clock time:
- * a busy main thread (the app mounting under the shell) can drop
- * frames, but the frames that do present show the band where it
- * should be, at full speed, instead of a capped delta slowing it
- * to a crawl exactly while the mount is heaviest. It starts
- * already entering the shell, because the shell may lift
- * within one crossing. The shader is built once
- * and slid by its own matrix, so a frame allocates nothing. Off
- * in Lite mode and reduced animation at the caller, and gone
- * with the shell itself when the real page lifts it.
+ * wave per element. The elements themselves draw none of it:
+ * each only registers its bounds and clip shape when it is laid
+ * out (see [shellWaveMask]), and one overlay above the shell
+ * draws the band in a single clipped pass over the cached union
+ * of those shapes. A wave frame is therefore one draw, however
+ * many placeholders stand under it, and the shell below — cached
+ * in its own layer at the root — is not redrawn at all: the wave
+ * stops competing with the app mounting underneath it. The phase
+ * is read only in the overlay's draw pass, so a frame recomposes
+ * nothing. It is read off the frame's own timestamp against the
+ * wave's start, never accumulated frame by frame, so the band
+ * keeps wall-clock time: a busy main thread can drop frames, but
+ * the frames that do present show the band where it should be,
+ * at full speed, instead of a capped delta slowing it to a crawl
+ * exactly while the mount is heaviest. It starts already
+ * entering the shell, because the shell may lift within one
+ * crossing. The shader is built once and slid by its own matrix,
+ * so a frame allocates nothing. Off in Lite mode and reduced
+ * animation at the caller, and gone with the shell itself when
+ * the real page lifts it.
  */
 private class ShellWave(crest: Color, alpha: Float) {
     var phase by mutableFloatStateOf(WAVE_START_PHASE)
 
     /** The shell's width + height, set by its root; 0 until laid out. */
     var diagonal = 0f
+
+    /** The shell root's place in the window, set by the root itself. */
+    var rootOrigin = Offset.Zero
+
+    /**
+     * Where every waved placeholder stands, in the root's own
+     * coordinates, keyed by the element's stable identity. Written
+     * only from layout, only when an element actually moved or
+     * reshaped; [entriesVersion] is what the overlay's draw reads,
+     * so a burst of registrations before one frame coalesces into
+     * one redraw and at most one rebuild of the union path.
+     */
+    val entries = HashMap<Any, ShellWaveEntry>()
+    var entriesVersion by mutableIntStateOf(0)
+
+    /** The cached union of [entries]' shapes, and the version it was built for. */
+    var unionPath: Path? = null
+    var unionVersion = -1
+
     val paint = ShellWavePaint(crest, alpha)
 }
+
+/** One placeholder's place in the shell: its bounds and the shape it is clipped to. */
+private data class ShellWaveEntry(val bounds: Rect, val shape: Shape)
 
 /** The running wave, or null where the shell stands still. */
 private val LocalShellWave = compositionLocalOf<ShellWave?> { null }
@@ -1270,36 +1330,123 @@ private fun rememberShellWave(running: Boolean): ShellWave? {
 }
 
 /**
- * Masks the one wave inside this element: appended after the
- * element's clip and background, so the band paints over its
- * surface and nowhere else, aligned to the shell by the
- * element's own place in it.
+ * Registers this element with the one wave: appended after the
+ * element's clip and background, handing the wave the [shape] the
+ * element is clipped to (`RectangleShape` where it has no clip of
+ * its own), so the overlay's band paints inside that shape and
+ * nowhere else. The element draws none of the wave itself and
+ * reads no phase: it only reports where it stands when layout
+ * places it, writes only when that actually changed, and takes
+ * itself out of the registry when it leaves. Where no wave runs
+ * this is the element unchanged.
  */
 @Composable
-private fun Modifier.shellWaveMask(): Modifier {
+private fun Modifier.shellWaveMask(shape: Shape): Modifier {
     val wave = LocalShellWave.current
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    val key = remember { Any() }
     if (wave == null) return this
-    return this
-        .onGloballyPositioned { origin = it.positionInRoot() }
-        .drawBehind {
-            val diagonal = wave.diagonal
-            if (diagonal <= 0f) return@drawBehind
+    DisposableEffect(wave, key) {
+        onDispose {
+            if (wave.entries.remove(key) != null) wave.entriesVersion++
+        }
+    }
+    return this.onGloballyPositioned { coordinates ->
+        val origin = coordinates.positionInRoot() - wave.rootOrigin
+        val entry = ShellWaveEntry(
+            Rect(
+                origin,
+                Size(coordinates.size.width.toFloat(), coordinates.size.height.toFloat()),
+            ),
+            shape,
+        )
+        if (wave.entries[key] != entry) {
+            wave.entries[key] = entry
+            wave.entriesVersion++
+        }
+    }
+}
+
+/**
+ * The wave's one draw: a single gradient band over the whole
+ * shell, clipped to the cached union of every registered
+ * placeholder's shape, so it brightens the blocks and nothing
+ * between them. The union path is rebuilt only when the registry
+ * changed since the last frame — a reshape of the sections, not
+ * a wave frame — and the phase is read here, in the draw pass,
+ * which is what keeps the wave out of composition and the cached
+ * shell below out of the frame entirely.
+ */
+@Composable
+private fun ShellWaveOverlay(wave: ShellWave) {
+    Box(
+        Modifier.fillMaxSize().drawBehind {
             // The crest travels the shell's diagonal (x + y),
             // entering just before the first corner and leaving
-            // just past the last. Reading the phase here, in the
-            // draw pass, is what keeps the wave out of composition.
+            // just past the last.
+            val diagonal =
+                if (wave.diagonal > 0f) wave.diagonal else size.width + size.height
             val band = diagonal * WAVE_BAND_SHARE
             val reach = band * 0.7071f
             val crestAt = diagonal * (-0.1f + 1.2f * wave.phase)
-            // An element the band is not crossing draws nothing:
-            // the frame's work stays the elements under the band.
-            val near = origin.x + origin.y
-            val far = near + size.width + size.height
-            if (far < crestAt - reach || near > crestAt + reach) return@drawBehind
+            val version = wave.entriesVersion
+            if (wave.unionVersion != version) {
+                wave.unionPath =
+                    shellWaveUnionPath(wave.entries.values, layoutDirection, this)
+                wave.unionVersion = version
+            }
+            val path = wave.unionPath ?: return@drawBehind
             val offset = (crestAt - reach) / 2f
-            wave.paint.draw(this, offset - origin.x, offset - origin.y, band)
+            clipPath(path) {
+                wave.paint.draw(this, offset, offset, band)
+            }
+        },
+    )
+}
+
+/**
+ * Every registered shape as one path, in the root's coordinates:
+ * each element's outline at its own size, moved to where it
+ * stands. Overlaps fill once, so a waved container and the waved
+ * block inside it brighten together, never twice.
+ */
+private fun shellWaveUnionPath(
+    entries: Collection<ShellWaveEntry>,
+    layoutDirection: LayoutDirection,
+    density: Density,
+): Path {
+    val path = Path()
+    for (entry in entries) {
+        val outline = entry.shape.createOutline(entry.bounds.size, layoutDirection, density)
+        when (outline) {
+            is Outline.Rectangle -> {
+                path.addRect(
+                    Rect(entry.bounds.topLeft + outline.rect.topLeft, outline.rect.size),
+                )
+            }
+
+            is Outline.Rounded -> {
+                val rr = outline.roundRect
+                val at = entry.bounds.topLeft
+                path.addRoundRect(
+                    RoundRect(
+                        left = rr.left + at.x,
+                        top = rr.top + at.y,
+                        right = rr.right + at.x,
+                        bottom = rr.bottom + at.y,
+                        topLeftCornerRadius = rr.topLeftCornerRadius,
+                        topRightCornerRadius = rr.topRightCornerRadius,
+                        bottomRightCornerRadius = rr.bottomRightCornerRadius,
+                        bottomLeftCornerRadius = rr.bottomLeftCornerRadius,
+                    ),
+                )
+            }
+
+            is Outline.Generic -> {
+                path.addPath(outline.path, entry.bounds.topLeft)
+            }
         }
+    }
+    return path
 }
 
 /** The wave's paint: one gradient shader, repositioned per frame, never rebuilt. */
