@@ -74,6 +74,7 @@ import com.opentune.data.settings.EightD
 import com.opentune.data.settings.ReverbLevel
 import com.opentune.data.settings.RoomSettings
 import com.opentune.data.settings.Space3DSpeed
+import com.opentune.playback.AudioLevels
 import com.opentune.playback.PlaybackRequests
 import com.opentune.playback.dsp.OrbitTurn
 import com.opentune.ui.theme.AppIcons
@@ -103,6 +104,68 @@ internal val EffectStageHeight = 132.dp
 internal val EffectStageInset = 12.dp
 
 /**
+ * What drives a picture, declared once here so every gate
+ * judges every card the same way. Ambient pictures move on
+ * their own and follow the song: pausing settles them.
+ * Setting-driven pictures move because a hand is placing a
+ * value; the pause gate never holds them, so they answer the
+ * hand while the song stands paused. Visibility, covering,
+ * Reduce animation and Lite mode hold both kinds alike.
+ */
+internal enum class PreviewKind { AMBIENT, SETTING_DRIVEN }
+
+internal object PreviewKinds {
+    private val settingDriven = setOf(
+        "Clarity", "Spatial audio", "Crossfeed", "Mixer", "Reverb", "3D room",
+        "Effects performance",
+    )
+
+    fun forCard(title: String): PreviewKind =
+        if (title in settingDriven) PreviewKind.SETTING_DRIVEN else PreviewKind.AMBIENT
+}
+
+/**
+ * The song itself, followed once for every picture: the level
+ * being heard right now and the punch of its hits, read from
+ * the measured slices at the heard position. The follower
+ * rises fast and falls slow, against a slower baseline, so a
+ * hit stands out from the passage around it; with no song
+ * sounding both rest at zero and the pictures fall back to
+ * their idle motion. Read only inside the draw phase.
+ */
+internal object PreviewSong {
+    val level = mutableFloatStateOf(0f)
+    val punch = mutableFloatStateOf(0f)
+    val live = mutableStateOf(false)
+    private var slow = 0f
+
+    internal fun step(dtSeconds: Float) {
+        val pos = PlaybackRequests.heardPosition?.invoke()
+        val raw = if (PlaybackRequests.playing?.invoke() == true && pos != null) {
+            AudioLevels.atSmooth(pos)?.level?.coerceIn(0f, 1f)
+        } else {
+            null
+        }
+        live.value = raw != null
+        val target = raw ?: 0f
+        // Per-frame coefficients, normalised by elapsed time so
+        // the feel is the same at every refresh rate.
+        val frames = (dtSeconds * 60f).coerceIn(0f, 3f)
+        val rise = 1f - 0.5f.pow(frames)
+        val fall = 1f - 0.88f.pow(frames)
+        val now = level.floatValue
+        level.floatValue = now + (target - now) * if (target > now) rise else fall
+        slow += (target - slow) * (1f - 0.97f.pow(frames))
+        val candidate = ((target - 1.25f * slow) * 6f).coerceIn(0f, 1f)
+        punch.floatValue = if (candidate > punch.floatValue) {
+            candidate
+        } else {
+            (punch.floatValue - 3f * dtSeconds).coerceAtLeast(0f)
+        }
+    }
+}
+
+/**
  * The moving pictures on Audio Lab's effect cards. Each one draws what
  * its effect actually does to the sound — the orbit at its real period,
  * the clarity curve, the stereo field widening, the room the music
@@ -128,18 +191,48 @@ internal val EffectStageInset = 12.dp
  * Each picture keeps its own place in time. Switching its
  * effect off in view never freezes it mid-pose: its time
  * settles to rest over one bounded window while its eased
- * values reach their rest pose, then stands still. Off
- * screen, or on a still page, it freezes at once. When it
- * returns it resumes from where it stopped instead of
- * snapping to the shared clock's present. Times are read
- * only inside the draw phase, so a step repaints pictures
- * and recomposes nothing.
+ * values reach their rest pose, then stands still. Pausing
+ * the song holds every ambient picture the same way, and resuming
+ * picks each one up from the pose it reached. Off screen,
+ * or on a still page, it freezes at once. When it returns
+ * it resumes from where it stopped instead of snapping to
+ * the shared clock's present. Times are read only inside
+ * the draw phase, so a step repaints pictures and
+ * recomposes nothing.
  */
 internal class PreviewMotion {
     internal val pictures = ArrayList<PreviewPicture>()
     internal var wake by mutableIntStateOf(0)
         private set
     internal var working = false
+
+    // A loaded song standing paused holds every picture: each
+    // settles to rest and stands, then resumes from the pose
+    // it reached when the song plays again. No song loaded
+    // holds nothing — the pictures show their effect as
+    // before, so configuring before playing still moves.
+    internal var songHeld = false
+        private set
+
+    internal fun setSongHeld(held: Boolean) {
+        if (held == songHeld) return
+        songHeld = held
+        for (picture in pictures) picture.refresh(songHeld, covered)
+        wakeIfNeeded()
+    }
+
+    // The full player standing over the page: pictures freeze
+    // where they stand, as off screen, and resume from the
+    // same pose when it comes down. No unseen settle.
+    internal var covered = false
+        private set
+
+    internal fun setCovered(now: Boolean) {
+        if (now == covered) return
+        covered = now
+        for (picture in pictures) picture.refresh(songHeld, covered)
+        wakeIfNeeded()
+    }
 
     // Development counters: frames seen, steps written and the
     // step the clock last settled on, so smoothness is measured
@@ -179,11 +272,18 @@ internal class PreviewMotion {
  * the picture's own eased on/shown values reach their rest
  * pose, and only then stands still. Switching back on during
  * the settle resumes from the exact pose reached, the rate
- * ramping back up instead of snapping. Leaving the screen or
- * a still page (Reduce animation, Lite mode, page not landed)
- * freezes at once with no unseen settle.
+ * ramping back up instead of snapping. Pausing the song holds
+ * the picture through the same settle, and resuming ramps it
+ * back up from the pose reached — its place in time is never
+ * reset. The gates compose without interference: leaving the
+ * screen or a still page (Reduce animation, Lite mode, page
+ * not landed) freezes at once with no unseen settle, and
+ * coming back still paused or still off stands where it
+ * stood instead of settling again.
  */
-internal class PreviewPicture {
+internal class PreviewPicture(
+    internal val kind: PreviewKind = PreviewKind.AMBIENT,
+) {
     internal val time = mutableFloatStateOf(0f)
     private var running = false
     private var settling = false
@@ -193,23 +293,46 @@ internal class PreviewPicture {
     private var rampFromRate = 0f
     private var rampElapsed = PREVIEW_RAMP_SECONDS
 
+    // The last gates composition handed over, so a song pause
+    // or resume re-judges this picture exactly as it stands,
+    // without waiting for its card to recompose.
+    private var lastActive = false
+    private var lastVisible = false
+    private var lastStill = true
+    private var lastSongHeld = false
+    private var lastCovered = false
+
     internal val needsFrames: Boolean
         get() = running || settling
+
+    internal fun refresh(songHeld: Boolean, covered: Boolean) {
+        update(lastActive, lastVisible, lastStill, songHeld, covered)
+    }
 
     internal fun update(
         active: Boolean,
         visible: Boolean,
         still: Boolean,
+        songHeld: Boolean,
+        covered: Boolean = false,
     ) {
+        lastActive = active
+        lastVisible = visible
+        lastStill = still
+        lastSongHeld = songHeld
+        lastCovered = covered
+        // Only ambient pictures follow the song's pause; a
+        // setting-driven picture answers the hand regardless.
+        val held = songHeld && kind == PreviewKind.AMBIENT
         val wasRunning = running
-        if (active && visible && !still) {
+        if (active && visible && !still && !covered && !held) {
             if (!running) {
                 rampFromRate = rate
                 rampElapsed = 0f
             }
             running = true
             settling = false
-        } else if (!active && visible && !still && (wasRunning || settling)) {
+        } else if (visible && !still && !covered && (wasRunning || settling) && (!active || held)) {
             if (wasRunning) {
                 settling = true
                 settleElapsed = 0f
@@ -292,6 +415,25 @@ internal fun rememberPreviewMotion(still: Boolean): PreviewMotion {
 @Composable
 internal fun PreviewClockHost(motion: PreviewMotion, still: Boolean) {
     val live = LocalPreviewLive.current
+    // The song's own state, published by the service: a loaded
+    // song standing paused holds every picture on the page,
+    // and resuming wakes the clock from sleep with no polling.
+    // Collecting here, once per page, keeps the cards out of
+    // it — a pause recomposes this host and nothing else.
+    // Collected directly, not through recomposition: a pause
+    // pressed with the page open reaches the clock at once,
+    // and a resume wakes it from sleep. The same for the
+    // player covering the page.
+    LaunchedEffect(motion) {
+        PlaybackRequests.songPlaying.collect { motion.setSongHeld(it == false) }
+    }
+    LaunchedEffect(motion) {
+        PlaybackRequests.pageCovered.collect { motion.setCovered(it) }
+    }
+    DisposableEffect(motion) {
+        AudioLevels.hold()
+        onDispose { AudioLevels.release() }
+    }
     val wake = motion.wake
     LaunchedEffect(wake, still, live) {
         if (still || !live) {
@@ -330,6 +472,7 @@ internal fun PreviewClockHost(motion: PreviewMotion, still: Boolean) {
                         // A hitch never becomes a jump: one step
                         // carries at most 50ms of picture time.
                         val dt = (frame - shown).coerceAtMost(50L) / 1000f
+                        PreviewSong.step(dt)
                         needsMore = motion.advance(dt)
                         motion.stepsWritten++
                         shown = frame
@@ -355,14 +498,15 @@ internal fun PreviewMotion.rememberTime(
     active: Boolean,
     visible: Boolean,
     still: Boolean,
+    kind: PreviewKind = PreviewKind.AMBIENT,
 ): State<Float> {
-    val picture = remember { PreviewPicture() }
+    val picture = remember { PreviewPicture(kind) }
     DisposableEffect(this, picture) {
         register(picture)
         onDispose { unregister(picture) }
     }
     SideEffect {
-        picture.update(active, visible, still)
+        picture.update(active, visible, still, songHeld, covered)
         wakeIfNeeded()
     }
     return picture.time
@@ -481,7 +625,7 @@ internal fun SpeedPitchPreview(
         for (g in 1..5) {
             ring(centre, discR * (0.44f + g * 0.105f), faint.copy(alpha = 0.16f), 1f)
         }
-        rotate(travel.travel * 150f, centre) {
+        rotate(travel.travel * 200f, centre) {
             drawArc(
                 Brush.sweepGradient(
                     listOf(Color.Transparent, primary.copy(alpha = 0.20f), Color.Transparent),
@@ -507,9 +651,9 @@ internal fun SpeedPitchPreview(
         val right = size.width - 18.dp.toPx()
         if (right > left + 24.dp.toPx()) {
             val midY = size.height / 2f
-            val amp = size.height * 0.27f
-            val cycles = 2.6f * shownPitch
-            val phase = travel.travel * 2.6f
+            val amp = size.height * (0.16f + 0.12f * min(PreviewSong.level.floatValue, 1f))
+            val cycles = 2.5f * shownPitch
+            val phase = travel.travel * 2.4f
             drawLine(
                 faint.copy(alpha = 0.30f),
                 Offset(left, midY),
@@ -593,7 +737,11 @@ internal fun LoudnessPreview(
         while (t - history.lastSample >= 1f / 24f && steps < history.values.size) {
             history.lastSample += 1f / 24f
             val at = history.lastSample
-            val v = 0.18f + 0.12f * sin(at * 2.1f) + 0.1f * sin(at * 5.3f + 1f) + 0.06f * sin(at * 11f)
+            val v = if (PreviewSong.live.value) {
+                2.6f * PreviewSong.level.floatValue
+            } else {
+                0.18f + 0.12f * sin(at * 2.1f) + 0.1f * sin(at * 5.3f + 1f) + 0.06f * sin(at * 11f)
+            }
             history.values[history.head] = v.coerceIn(0.005f, 1.4f)
             history.head = (history.head + 1) % history.values.size
             steps++
@@ -786,12 +934,12 @@ internal fun SpatialPreview(
         if (inside > 0.01f) {
             dot(
                 Offset(head.x - r * 0.45f, head.y),
-                5.dp.toPx(),
+                (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(),
                 primary.copy(alpha = 0.7f * inside),
             )
             dot(
                 Offset(head.x + r * 0.45f, head.y),
-                5.dp.toPx(),
+                (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(),
                 tertiary.copy(alpha = 0.7f * inside),
             )
         }
@@ -909,6 +1057,23 @@ private fun DrawScope.drawFilledCurve(
     )
 }
 
+/** The reverb picture's waves: a small ring, oldest overwritten. */
+private class ReverbWaves {
+    val birth = FloatArray(14) { -100f }
+    val strength = FloatArray(14)
+    var head = 0
+    var nextAt = 0f
+    var lastAt = -100f
+
+    fun emit(at: Float, strength: Float, live: Boolean) {
+        birth[head] = at
+        this.strength[head] = strength
+        head = (head + 1) % birth.size
+        lastAt = at
+        nextAt = at + if (live) 0.9f else 1.3f
+    }
+}
+
 /**
  * Reverb as waves bouncing off a wall: a small speaker at
  * the left, a calm pulse every 1.3 seconds, the wall standing
@@ -933,8 +1098,14 @@ internal fun ReverbPreview(
         tween(if (reduced) 0 else 400),
         label = "reverbOn",
     )
+    val shownAmount by animateFloatAsState(
+        amount.coerceIn(0f, 1f),
+        if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 200f),
+        label = "reverbAmount",
+    )
     val bodyPath = remember { Path() }
     val frontPath = remember { Path() }
+    val waves = remember { ReverbWaves() }
     // Level size runs 0.55..2 across the levels; room position
     // runs 0..1, so the wall travel is mapped between the two.
     val roomTarget = ((level.size - 0.55f) / 1.45f).coerceIn(0f, 1f)
@@ -956,52 +1127,60 @@ internal fun ReverbPreview(
         val reflectivity = (0.35f + 0.55f * roomTarget) * (1f - 0.55f * level.damping)
         val echoAlpha =
             on * (0.35f + 0.65f * level.wet) *
-                    (0.4f + 0.6f * amount.coerceIn(0f, 1f))
+                    (0.4f + 0.6f * shownAmount)
         var flash = 0f
         val span = wallX - backX
-        // A calm pulse every 1.3s at strength 0.75, kept for
-        // 8s — a steady ring of waves, derived from the clock
-        // so it survives the clock stopping and restarting
-        // with the card.
-        for (i in 0 until 7) {
-            val age = (t % 1.3f) + i * 1.3f
-            if (age > 8f) continue
+        // Waves leave the speaker on the song's own hits: a
+        // steady pulse while it sounds, sooner when idle, and
+        // an extra wave on a hard hit. Each carries the
+        // strength of the moment that made it and dies after
+        // eight seconds, folding between the walls.
+        val live = PreviewSong.live.value
+        val songLevel = PreviewSong.level.floatValue
+        val punch = PreviewSong.punch.floatValue
+        fun strength() = if (live) {
+            0.55f + 0.45f * min(1f, 3f * songLevel + punch)
+        } else {
+            0.75f
+        }
+        if (t >= waves.nextAt) waves.emit(t, strength(), live)
+        if (live && punch > 0.55f && t - waves.lastAt >= 0.28f) {
+            waves.emit(t, strength(), live)
+        }
+        for (i in waves.birth.indices) {
+            val age = t - waves.birth[i]
+            if (age < 0f || age > 8f) continue
+            val born = waves.strength[i]
             val d = age * speed
             val first = wallX - speakerX
             if (d <= first || on < 0.01f) {
-                // The direct sound; with the reverb off it
-                // passes straight through the wall.
                 val x = speakerX + d
                 if (x > w + 20f) continue
-                val a = 0.75f * exp(-d / (w * 1.6f))
+                val a = born * exp(-d / (w * 1.6f))
                 drawWaveFront(
-                    frontPath,
-                    x,
-                    cy,
-                    h,
-                    d,
-                    alpha = a * (if (d > first) 1f - on else 1f),
+                    frontPath, x, cy, h, d,
+                    alpha = a,
                     rightward = true,
                     softness = 0f,
                     color = ink,
                 )
                 continue
             }
-            // After the first hit it folds back and forth
-            // between the walls, losing energy each time.
             val past = d - first
             val bounces = 1 + (past / span).toInt()
             val inLeg = past % span
             val rightward = bounces % 2 == 0
             val x = if (rightward) backX + inLeg else wallX - inLeg
-            val a =
-                0.75f * reflectivity.pow(bounces) *
-                        exp(-d / (w * 2.2f)) * echoAlpha
+            val a = born * reflectivity.pow(bounces) *
+                exp(-d / (w * 2.2f)) * echoAlpha
             if (a < 0.02f) continue
             if (inLeg < span * 0.08f && !rightward) {
                 flash = max(flash, a * (1f - inLeg / (span * 0.08f)))
             }
-            drawWaveFront(frontPath, x, cy, h, d, a, rightward, softness = level.damping, color = ink)
+            drawWaveFront(
+                frontPath, x, cy, h, d, a, rightward,
+                softness = level.damping, color = ink,
+            )
         }
 
         // The wall, lit for a moment by each wave that
@@ -1014,7 +1193,7 @@ internal fun ReverbPreview(
             CornerRadius(3.dp.toPx()),
         )
         // The small speaker the note leaves from, plain outline.
-        val s = 9.dp.toPx()
+        val s = 9.dp.toPx() * (1f + 0.12f * PreviewSong.punch.floatValue)
         val body =
             bodyPath.apply {
                 reset()
@@ -1047,7 +1226,8 @@ private fun DrawScope.drawWaveFront(
 ) {
     if (alpha <= 0.005f) return
     val reach = min(height * 0.42f, 14.dp.toPx() + travelled * 0.18f)
-    val bulge = reach * 0.42f * if (rightward) 1f else -1f
+    val bow = reach * 0.42f
+    val bulge = bow * if (rightward) 1f else -1f
     path.apply {
         reset()
         moveTo(x - bulge * 0.2f, cy - reach)
@@ -1096,8 +1276,11 @@ private class OrbitCarry {
  * — a song position and the phase there — and the picture reads
  * the phase at the position being heard from it ([OrbitTurn]), so
  * the point stands where the sound stands: right ear, screen
- * right. Paused, the heard position stands still and so does the
- * point. The heard position is carried between readings at the
+ * right. Pausing settles the point to rest over the shared
+ * settle window, a little ahead of the heard position, and
+ * resuming lets the song catch up to it through the same trim
+ * — never a step back. The heard position is carried between
+ * readings at the
  * song's own rate so the turning is smooth at the display's
  * rate, and it only ever advances while playing, so a chunky
  * reading can never make the point step back. Switching off
@@ -1224,6 +1407,15 @@ internal fun OrbitPreview(
         var shownMs = carry.shownMs
         var lastFrame = -1L
         var lastWrite = -1L
+        // Pausing settles like switching off: the point eases to
+        // rest over the shared window instead of stopping dead,
+        // standing a little ahead of the heard position, and on
+        // resume the trim below lets the song catch up to it.
+        // Only a pause seen inside this loop settles — arriving
+        // already paused, or coming back on screen still paused,
+        // stands exactly where it stood.
+        var wasPlaying: Boolean? = null
+        var pauseSettle = -1f
         while (true) {
             withFrameNanos { frame ->
                 // The point reads smooth at 60 writes a second;
@@ -1242,6 +1434,8 @@ internal fun OrbitPreview(
                     shownMs = Double.NaN
                     carry.shownMs = Double.NaN
                     lastFrame = -1L
+                    wasPlaying = null
+                    pauseSettle = -1f
                     return@withFrameNanos
                 }
                 if (!readingLive) readingLive = true
@@ -1254,14 +1448,35 @@ internal fun OrbitPreview(
                         ((frame - lastFrame) / 1_000_000.0).coerceIn(0.0, 50.0)
                     }
                 lastFrame = frame
+                if (playing) {
+                    pauseSettle = -1f
+                } else if (wasPlaying == true && !shownMs.isNaN()) {
+                    pauseSettle = 0f
+                }
+                wasPlaying = playing
                 shownMs =
                     when {
-                        shownMs.isNaN() || abs(heardMs - shownMs) > 500.0 -> {
+                        // A seek snaps; a settle's overshoot does
+                        // not. The point may stand ahead of the
+                        // heard position by what one settle window
+                        // carries it — no more — and the trim
+                        // below walks that back without a step.
+                        shownMs.isNaN() || heardMs - shownMs > 500.0 ||
+                            shownMs - heardMs > 500.0 + 400.0 * OrbitTurn.rate() -> {
                             heardMs.toDouble()
                         }
 
+                        !playing && pauseSettle >= 0f -> {
+                            pauseSettle += (dtMs / 1000.0).toFloat()
+                            val f = (pauseSettle / PREVIEW_SETTLE_SECONDS).coerceIn(0f, 1f)
+                            val rate = 0.5f * (1f + cos(PI.toFloat() * f))
+                            if (f >= 1f) pauseSettle = -1f
+                            shownMs + dtMs * OrbitTurn.rate() * rate
+                        }
+
                         !playing -> {
-                            heardMs.toDouble()
+                            // Stands where the settle left it.
+                            shownMs
                         }
 
                         else -> {
@@ -2240,7 +2455,7 @@ private fun DrawScope.drawRoomSource(
     drawRoomStem(camera, at, height, color, dim, dash)
     val seen = camera.project(at.x, height, at.y)
     val r = (if (compact) 4.5f else 6f).dp.toPx() * seen.scale * camera.roomScale
-    val pulse = if (on) 0.5f + 0.5f * sin(t * 2.2f) else 0f
+    val pulse = if (!on) 0f else if (PreviewSong.live.value) min(1f, 2.2f * PreviewSong.level.floatValue) else 0.5f + 0.5f * sin(t * 2.2f)
     val glow = r * (2.35f + 0.35f * pulse)
     val glowAlpha = (0.36f + 0.10f * pulse) * dim
     drawCircle(
@@ -2456,7 +2671,7 @@ internal fun TransitionPreview(
     reduced: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val time by motion.rememberTime(active, visible, reduced)
+    val time by motion.rememberTime(active, visible, reduced, PreviewKind.AMBIENT)
     val span by animateFloatAsState(
         overlap,
         if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 200f),
@@ -2618,7 +2833,7 @@ internal fun FadeCurvePreview(
     reduced: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val time by motion.rememberTime(enabled, visible, reduced)
+    val time by motion.rememberTime(enabled, visible, reduced, PreviewKind.SETTING_DRIVEN)
     val softness by animateFloatAsState(
         if (enabled) 1f else 0f,
         if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 260f),
@@ -2634,6 +2849,7 @@ internal fun FadeCurvePreview(
     Canvas(
         Modifier
             .fillMaxSize()
+            
             .trackEffectVisible { visible = it },
     ) {
         val left = 24.dp.toPx()

@@ -40,20 +40,23 @@ import kotlin.math.tanh
 /** Smoothed knob: glides [current] toward [target] with a one-pole per sample. */
 internal class SmoothedKnob(
     initial: Float,
-    private val alpha: Float,
+    alpha: Float,
 ) {
+    // State in Double: a float one-pole stalls when alpha * delta
+    // drops below half an ulp of current, which left the delay time
+    // permanently off-target and smeared every repeat.
+    private val alphaDouble = alpha.toDouble()
     var target: Float = initial
-    var current: Float = initial
-        private set
+    private var current: Double = initial.toDouble()
 
     fun snap(value: Float) {
         target = value
-        current = value
+        current = value.toDouble()
     }
 
     fun next(): Float {
-        current += alpha * (target - current)
-        return current
+        current += alphaDouble * (target.toDouble() - current)
+        return current.toFloat()
     }
 }
 
@@ -456,7 +459,10 @@ internal class SaturationUnit(
         x: Float,
         k: Float,
     ): Double {
-        val z = (k * x).toDouble()
+        // Formed in Double: the float32 product's rounding, divided
+        // by the small ADAA interval near a crest, breaks the tanh
+        // bound the antiderivative exists to keep.
+        val z = k.toDouble() * x.toDouble()
         val az = abs(z)
         val lnCosh = az + ln(1.0 + exp(-2.0 * az)) - ln(2.0)
         return lnCosh / k

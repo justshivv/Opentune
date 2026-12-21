@@ -89,6 +89,36 @@ object PlaybackRequests {
      */
     @Volatile var playing: (() -> Boolean)? = null
 
+    private val _songPlaying = MutableStateFlow<Boolean?>(null)
+
+    /**
+     * Whether a loaded song is sounding, for pictures that follow
+     * the song: true while it plays, false while a loaded song
+     * stands paused, null while no song is loaded or the service
+     * isn't alive — no song holds no picture. The service
+     * publishes every change, so a picture page settles on pause
+     * and wakes on resume without polling for either.
+     */
+    val songPlaying: StateFlow<Boolean?> = _songPlaying.asStateFlow()
+
+    internal fun publishSongPlaying(playing: Boolean?) {
+        _songPlaying.value = playing
+    }
+
+    private val _pageCovered = MutableStateFlow(false)
+
+    /**
+     * Whether the full player stands over the page beneath it.
+     * Pictures under it freeze where they stand and resume
+     * from the same pose when it comes down, instead of
+     * animating unseen behind it.
+     */
+    val pageCovered: StateFlow<Boolean> = _pageCovered.asStateFlow()
+
+    fun publishPageCovered(covered: Boolean) {
+        _pageCovered.value = covered
+    }
+
     private val _upgrade = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val upgrade: kotlinx.coroutines.flow.SharedFlow<Unit> = _upgrade
 

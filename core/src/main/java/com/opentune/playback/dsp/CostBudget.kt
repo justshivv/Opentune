@@ -328,7 +328,10 @@ enum class WatchdogState {
  * A pause is measured, not blind: while paused, blocks are still
  * timed, and if the shed chain still overruns — the overrun came
  * from the older chain — the watchdog sheds the next stage at
- * once instead of re-admitting anything. There is no cycle of
+ * once instead of re-admitting anything. Each escalation also
+ * doubles the cooldown (capped at [MAX_COOLDOWN_MS]): a chain that
+ * overruns even shed waits longer before anything is re-admitted.
+ * There is no cycle of
  * engines toggling on and off against an overrun they never caused.
  *
  * Cooldown and probation are counted in audio time, from the
@@ -352,6 +355,7 @@ class CpuWatchdog(
     private val overrunLimit: Int = 4,
     private val cooldownMs: Long = 2_000,
     private val probationMs: Long = 3_000,
+    private val sustainedMs: Long = SUSTAINED_OVERRUN_MS,
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
     init {
@@ -360,6 +364,7 @@ class CpuWatchdog(
         require(overrunLimit in 1..64) { "overrun limit out of range" }
         require(cooldownMs in 1..60_000) { "cooldown out of range" }
         require(probationMs in 1..60_000) { "probation out of range" }
+        require(sustainedMs in 0..60_000) { "sustained out of range" }
     }
 
     var state: WatchdogState = WatchdogState.RUNNING
@@ -418,7 +423,7 @@ class CpuWatchdog(
     /** An overrun streak is sustained: enough buffers and enough audio time. */
     private fun sustained(): Boolean =
         consecutiveOverruns >= overrunLimit &&
-            consecutiveOverrunFrames >= framesFor(SUSTAINED_OVERRUN_MS)
+            consecutiveOverrunFrames >= framesFor(sustainedMs)
 
     private fun clearStreak() {
         consecutiveOverruns = 0

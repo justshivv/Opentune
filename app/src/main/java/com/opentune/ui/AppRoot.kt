@@ -157,6 +157,11 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
     // The docked player folded into its strip, on screens wide enough for one.
     var paneCollapsed by rememberSaveable { mutableStateOf(false) }
     var playerCovers by remember { mutableStateOf(false) }
+    // Pictures under the full player freeze while it covers
+    // their page and resume from the same pose under it.
+    LaunchedEffect(playerCovers) {
+        com.opentune.playback.PlaybackRequests.publishPageCovered(playerCovers)
+    }
     val haze = rememberHazeState()
     val uiScope = rememberCoroutineScope()
     val artistLookup = remember { java.util.concurrent.atomic.AtomicReference<kotlinx.coroutines.Job?>(null) }

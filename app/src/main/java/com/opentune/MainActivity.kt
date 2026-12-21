@@ -47,6 +47,8 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 class MainActivity : ComponentActivity(), PipHost {
+    /** The restored page has posted its first frame; the starting window may go. */
+    @Volatile private var restoreFrameReady = false
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.opentune.ui.theme.AppLanguages.wrap(newBase))
     }
@@ -153,6 +155,19 @@ class MainActivity : ComponentActivity(), PipHost {
         // Before anything else: the splash hands over to the opening mark under it.
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            // A return after the process was closed while away: the system
+            // starting window is already up and the opening never plays on a
+            // return, so hold that window only until the restored page's
+            // first frame is ready to land under it, hard-capped so a slow
+            // mount can never trap the return on the mark.
+            com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.RESTORE)
+            val deadline = android.os.SystemClock.uptimeMillis() + RESTORE_SPLASH_CAP_MS
+            splash.setKeepOnScreenCondition {
+                !restoreFrameReady && android.os.SystemClock.uptimeMillis() < deadline
+            }
+            window.decorView.post { window.decorView.post { restoreFrameReady = true } }
+        }
         splash.setOnExitAnimationListener { provider ->
             // A short fade over the same mark in the same place: only the seam goes.
             provider.view.animate().alpha(0f).setDuration(90).withEndAction { provider.remove(); com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.SPLASH_GONE) }.start()
@@ -562,3 +577,6 @@ private const val PIP_BOUNDS_SETTLE_MS = 150L
 
 /** Phones with less memory than this start in Lite mode: about 3 GB, the low end today. */
 private const val LITE_MEMORY_BYTES = 3_300_000_000L
+
+/** Longest a return may hold the starting window waiting for its first frame. */
+private const val RESTORE_SPLASH_CAP_MS = 900L
