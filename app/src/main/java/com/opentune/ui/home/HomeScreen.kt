@@ -156,7 +156,7 @@ fun HomeScreen(
     // once-only cascade instead of the whole page in the landing frame. The
     // list itself still composes only what is visible.
     var sectionStage by remember {
-        androidx.compose.runtime.mutableIntStateOf(if (com.opentune.data.OpeningGate.holding.value) 0 else 2)
+        androidx.compose.runtime.mutableIntStateOf(if (openingHold) 0 else 2)
     }
     LaunchedEffect(openingHold) {
         if (!openingHold && sectionStage == 0) {
