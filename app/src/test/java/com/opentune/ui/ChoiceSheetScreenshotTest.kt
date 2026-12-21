@@ -31,7 +31,6 @@ import com.opentune.ui.components.ChoiceSheet
 import com.opentune.ui.components.FloatingDialog
 import com.opentune.ui.components.SheetButton
 import com.opentune.ui.components.SheetTone
-import com.opentune.ui.player.RemixSheet
 import com.opentune.ui.player.SleepTimerDialog
 import androidx.compose.material3.Text
 import java.io.File
@@ -202,11 +201,6 @@ class ChoiceSheetScreenshotTest {
         } finally {
             com.opentune.data.settings.AppSettings.updateLyrics { saved }
         }
-    }
-
-    @Test fun remix() {
-        show { RemixSheet(onDismiss = {}) }
-        save("remix_sheet")
     }
 
     /** The song menu opens at half height, and dragging its top takes it up. */

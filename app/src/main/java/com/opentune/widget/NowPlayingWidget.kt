@@ -39,6 +39,7 @@ import com.opentune.lyrics.LyricsNow
 import com.opentune.lyrics.LyricsOutlet
 import com.opentune.playback.PlaybackService
 import com.opentune.playback.toSong
+import com.opentune.ui.theme.AppIcons
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,7 +72,7 @@ open class NowPlayingWidget : AppWidgetProvider() {
         val state = load(context)
         render(context, state)
         if (state.thumbnailUrl != null && (!coverFile(context).exists() ||
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("cover-thumbnail", null) != state.thumbnailUrl)) {
+                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("cover-thumbnail", null) != state.thumbnailUrl)) {
             coverFor = state.thumbnailUrl
             loadCover(context, state)
         }
@@ -126,7 +127,7 @@ open class NowPlayingWidget : AppWidgetProvider() {
         /** The same thing on screen: equal but for the clock, which runs on its own. */
         fun looksLike(other: State, now: Long): Boolean =
             copy(positionMs = 0, sampledAt = 0) == other.copy(positionMs = 0, sampledAt = 0) &&
-                kotlin.math.abs(positionAt(now) - other.positionAt(now)) < CLOCK_SLACK_MS
+                    kotlin.math.abs(positionAt(now) - other.positionAt(now)) < CLOCK_SLACK_MS
     }
 
     companion object {
@@ -307,9 +308,9 @@ open class NowPlayingWidget : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_title, if (empty) context.getString(R.string.widget_nothing_playing) else state.title)
             views.setTextViewText(R.id.widget_artist, if (empty) context.getString(R.string.widget_open) else state.artist)
             if (cover != null) views.setImageViewBitmap(R.id.widget_cover, cover) else views.setImageViewResource(R.id.widget_cover, R.drawable.ic_widget_cover)
-            views.setImageViewResource(R.id.widget_play, if (state.playing) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
+            views.setImageViewResource(R.id.widget_play, if (state.playing) AppIcons.Pause else AppIcons.PlayArrow)
             views.setContentDescription(R.id.widget_play, context.getString(if (state.playing) R.string.widget_pause else R.string.widget_play))
-            views.setImageViewResource(R.id.widget_like, if (state.liked) R.drawable.ic_widget_heart_filled else R.drawable.ic_widget_heart)
+            views.setImageViewResource(R.id.widget_like, if (state.liked) AppIcons.Favorite else AppIcons.FavoriteBorder)
             views.setContentDescription(R.id.widget_like, context.getString(if (state.liked) R.string.widget_unlike else R.string.widget_like))
             views.setViewVisibility(R.id.widget_like, if (showLike) View.VISIBLE else View.GONE)
             views.setViewVisibility(R.id.widget_previous, if (showPrevious) View.VISIBLE else View.GONE)
@@ -345,7 +346,7 @@ open class NowPlayingWidget : AppWidgetProvider() {
         /** The cover saved for [state], if it's the one on disk. */
         internal fun coverFor(context: Context, state: State): Bitmap? = coverFile(context).takeIf {
             state.videoId != null && it.exists() && state.thumbnailUrl != null &&
-                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("cover-thumbnail", null) == state.thumbnailUrl
+                    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("cover-thumbnail", null) == state.thumbnailUrl
         }?.let { file ->
             val key = "${state.thumbnailUrl}@${file.lastModified()}"
             decodedCover?.takeIf { it.first == key }?.second
@@ -365,7 +366,7 @@ open class NowPlayingWidget : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_title, caption)
             if (cover != null) views.setImageViewBitmap(R.id.widget_cover, cover)
             else views.setImageViewResource(R.id.widget_cover, if (empty) R.drawable.widget_tv_no_signal else R.drawable.ic_widget_cover)
-            views.setImageViewResource(R.id.widget_play, if (state.playing) R.drawable.ic_widget_tv_pause else R.drawable.ic_widget_tv_play)
+            views.setImageViewResource(R.id.widget_play, if (state.playing) AppIcons.Pause else AppIcons.PlayArrow)
             views.setContentDescription(R.id.widget_play, context.getString(if (state.playing) R.string.widget_pause else R.string.widget_play))
             val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             views.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), flags))
@@ -387,7 +388,7 @@ open class NowPlayingWidget : AppWidgetProvider() {
         internal fun applyLyrics(views: RemoteViews, state: State, titleLines: Int, always: Boolean = false) {
             val shown = lyrics?.takeIf {
                 (always || AppSettings.lyrics.value.onWidgets) && state.videoId != null && it.videoId == state.videoId &&
-                    (it.current != null || it.next != null)
+                        (it.current != null || it.next != null)
             }
             val now = shown?.current
             val next = shown?.next
@@ -418,7 +419,7 @@ open class NowPlayingWidget : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context) ?: return false
             fun ids(provider: Class<*>) = manager.getAppWidgetIds(ComponentName(context, provider))
             return ids(AlbumArtWidget::class.java).isNotEmpty() || ids(StudioWidget::class.java).isNotEmpty() ||
-                ids(NowPlayingWidget::class.java).any { tall(manager, it) }
+                    ids(NowPlayingWidget::class.java).any { tall(manager, it) }
         }
 
         /**

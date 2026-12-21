@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,7 +32,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -47,6 +44,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.opentune.i18n.Tr
+import com.opentune.ui.theme.AppIcons
 
 /*
  * More of the kit (see TvKit.kt), for forms and lists: a text field that suits a remote, a switch
@@ -89,7 +87,7 @@ fun TvToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    icon: ImageVector? = null,
+    icon: Int? = null,
     focusKey: String? = null,
     entryFocus: Boolean = false,
     focusRequester: FocusRequester? = null,
@@ -127,7 +125,7 @@ fun TvToggleRow(
 fun TvIconCard(
     title: String,
     subtitle: String?,
-    icon: ImageVector,
+    icon: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     color: Color = TvColors.SurfaceHigh,
@@ -173,7 +171,7 @@ fun TvTextField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
-    icon: ImageVector? = Icons.Rounded.Search,
+    icon: Int? = AppIcons.Search,
     imeAction: ImeAction = ImeAction.Search,
     onSubmit: () -> Unit = {},
     focusKey: String? = null,
@@ -243,7 +241,7 @@ fun TvTextField(
 }
 
 @Composable
-private fun FieldRow(icon: ImageVector?, content: @Composable () -> Unit) {
+private fun FieldRow(icon: Int?, content: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().height(FieldHeight).padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
             Icon(icon, null, tint = TvColors.TextDim, modifier = Modifier.size(TvSizes.Icon))

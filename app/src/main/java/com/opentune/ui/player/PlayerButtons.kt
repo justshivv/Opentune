@@ -24,13 +24,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Forward30
-import androidx.compose.material.icons.rounded.Forward5
-import androidx.compose.material.icons.rounded.Replay10
-import androidx.compose.material.icons.rounded.Replay30
-import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -41,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -57,6 +51,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -64,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.opentune.data.settings.ControlStyle
+import com.opentune.ui.theme.AppIcons
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -805,20 +801,20 @@ fun JumpGlyph(
     val icon = remember(forward, seconds) {
         if (forward) {
             when (seconds) {
-                10 -> Icons.Rounded.Forward10
-                5 -> Icons.Rounded.Forward5
-                else -> Icons.Rounded.Forward30
+                10 -> AppIcons.Forward10
+                5 -> AppIcons.Forward5
+                else -> AppIcons.Forward30
             }
         } else {
             when (seconds) {
-                30 -> Icons.Rounded.Replay30
-                5 -> Icons.Rounded.Replay5
-                else -> Icons.Rounded.Replay10
+                30 -> AppIcons.Replay30
+                5 -> AppIcons.Replay5
+                else -> AppIcons.Replay10
             }
         }
     }
     Icon(
-        imageVector = icon,
+        imageVector = ImageVector.vectorResource(icon),
         contentDescription = null,
         tint = color,
         modifier = modifier

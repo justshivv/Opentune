@@ -43,13 +43,32 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
             .crossfade(200)
             .build()
 
+    /**
+     * The system is choosing which background processes to close: hand back
+     * every cache that can be rebuilt (decoded artwork, loaded pages, widget
+     * covers) so this process is a smaller, later victim while paused and
+     * locked. Nothing here is state: the queue, settings and navigation live
+     * elsewhere and are untouched.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            ScreenCache.clear()
+            com.opentune.widget.HubWidgets.trimCovers()
+            SingletonImageLoader.get(this).memoryCache?.clear()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // First, so a crash anywhere after this is kept for Export diagnostics.
         com.opentune.data.CrashLog.install(this)
         // The listener's country for YouTube's suggestions, also when the app starts from
         // Android Auto or the widget and the activity (which sets it again) never opens.
-        com.opentune.data.innertube.Innertube.regionOverride = com.opentune.data.UserCountry.quick(this)
+        // Two telephony calls are not first-frame work: they land beside it, and the
+        // activity sets the same value itself before its first composition.
+        Thread({ com.opentune.data.innertube.Innertube.regionOverride = com.opentune.data.UserCountry.quick(this) }, "startup-country")
+            .apply { isDaemon = true }.start()
         // The home-screen widget follows the shared player service.
         com.opentune.data.AppHooks.onPlayerChanged = { context, player ->
             com.opentune.widget.NowPlayingWidget.refresh(context, player)
@@ -70,35 +89,72 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
             com.opentune.data.telegram.Telegram.clientFactory = { com.opentune.telegram.TdlTelegramClient() }
         }
         com.opentune.data.Core.init(this)
-        // The phone asks the person before letting a device into their Connect group.
-        com.opentune.data.connect.Connect.answersKnocks = true
         // Tips at first use: which were seen, and none while the welcome is up.
+        // Kept here, not deferred: MainActivity counts this launch before the
+        // gate opens, and an init landing after that count would overwrite it
+        // from preferences, so the launch-gated tip would never advance and a
+        // tip dismissed meanwhile would come back when init reloads the seen set.
         com.opentune.data.tips.Tips.init(this)
         com.opentune.data.tips.Tips.welcoming = {
             com.opentune.data.settings.AppSettings.ui.value.welcome == com.opentune.data.settings.WelcomeState.DUE
         }
-        // Settings › Equalizer › Each output its own: follows the output from now on.
-        com.opentune.playback.OutputEqualizer.start(this)
+        // Settings › Equalizer › Each output its own: follows the output from
+        // now on. Registering the route callbacks is not first-frame work; it
+        // starts beside it, and starting applies the current output's curve,
+        // so nothing plays with the wrong one beyond that moment.
+        Thread({ com.opentune.playback.OutputEqualizer.start(this) }, "startup-equalizer")
+            .apply { isDaemon = true }.start()
+        // After the gate, and after the store lane: the phone asks the person
+        // before letting a device into their Connect group. Setting this is
+        // also what restarts Connect's session, which is why it must wait for
+        // Connect's own init on the lane: the player attaches while the app
+        // mounts, before the group is read, and that attach alone would leave
+        // Connect silent for the session. This setter restarts it with both
+        // the group and the player present.
+        com.opentune.data.OpeningGate.afterOpening {
+            com.opentune.data.Core.afterStartup { com.opentune.data.connect.Connect.answersKnocks = true }
+        }
+        // The welcome is settled after the gate and after the store lane, so
+        // history, library, downloads, account and followed artists have all
+        // landed before anyone is judged new or existing. Posted to the main
+        // thread, where every other settings write happens. A fresh install
+        // therefore shows the opening first and the welcome at landing; an
+        // existing user is settled to seen and never sees either change.
+        com.opentune.data.OpeningGate.afterOpening {
+            com.opentune.data.Core.afterStartup {
+                android.os.Handler(android.os.Looper.getMainLooper()).post { com.opentune.data.Welcome.settle(this) }
+            }
+        }
+        // Behind the opening gate, one task each (registered after Core's, so
+        // they run after its deferred work): icons, shortcuts and widgets
+        // wait for the mark, and none of them lands as one burst at landing.
         // A launcher icon that's no longer offered (Kitty, Chef, Ember) becomes Classic.
-        com.opentune.ui.settings.retireAppIcons(this)
+        com.opentune.data.OpeningGate.afterOpening { com.opentune.ui.settings.retireAppIcons(this) }
         // The icon's long-press shortcuts, published again only for a new version or language.
-        com.opentune.ui.LauncherShortcuts.update(this)
+        com.opentune.data.OpeningGate.afterOpening { com.opentune.ui.LauncherShortcuts.update(this) }
         // The "What's this song?" widget's tap: the card over other apps, or the app, as allowed now.
-        com.opentune.widget.RecognizeWidget.refresh(this)
+        com.opentune.data.OpeningGate.afterOpening { com.opentune.widget.RecognizeWidget.refresh(this) }
         // Lyrics on widgets and floating over other apps; each does nothing until turned on.
-        com.opentune.lyrics.FloatingLyrics.install(this)
-        com.opentune.lyrics.LyricsOutside.install(this, com.opentune.widget.WidgetLyrics, com.opentune.lyrics.FloatingLyrics)
+        com.opentune.data.OpeningGate.afterOpening { com.opentune.lyrics.FloatingLyrics.install(this) }
+        com.opentune.data.OpeningGate.afterOpening {
+            com.opentune.lyrics.LyricsOutside.install(this, com.opentune.widget.WidgetLyrics, com.opentune.lyrics.FloatingLyrics)
+        }
         // Spotify's personal song radio, when Spotify is connected; the cookie stays with the WebView.
         com.opentune.data.spotify.SpotifyWebPlayer.account = {
             if (com.opentune.ui.spotify.SpotifyConnection.connected.value) com.opentune.ui.spotify.SpotifyConnection.cookie() else null
         }
-        // Last session's Home, shown at once and refreshed in the background.
-        // Kept under the country and language it was made for: opened somewhere else, Home is fetched afresh.
-        MusicRepository.init(this)?.let { saved ->
-            ScreenCache.put(com.opentune.ui.home.homeCacheKey(locale = MusicRepository.savedHomeLocale ?: MusicRepository.homeLocale()), saved, at = MusicRepository.homeSavedAt)
+        // Last session's Home, decoded off the main thread and shown at once
+        // while the fresh one loads. Kept under the country and language it
+        // was made for: opened somewhere else, Home is fetched afresh. When
+        // the decode lands before Home's loader exists, the seed goes to the
+        // screen cache as before; when the loader already started, the
+        // repository publishes the seed through homeMore instead, so the
+        // shelves are never lost between the two and never shown twice.
+        MusicRepository.init(this) { saved, locale, savedAt, cacheable ->
+            if (saved != null && cacheable) {
+                ScreenCache.put(com.opentune.ui.home.homeCacheKey(locale = locale ?: MusicRepository.homeLocale()), saved, at = savedAt)
+            }
         }
-        // After history, library, downloads and account: they tell an existing user from a new one.
-        com.opentune.data.Welcome.settle(this)
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

@@ -49,7 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.opentune.data.history.SpeedDial
 import com.opentune.data.model.BrowseType
-import com.opentune.data.model.CARD_ART_PX
+import com.opentune.data.model.ROW_ART_PX
+import com.opentune.data.model.TILE_ART_PX
 import com.opentune.data.model.ShelfItem
 import com.opentune.data.model.artworkAt
 import com.opentune.ui.opens
@@ -98,7 +99,7 @@ internal fun SpeedDialSection(
             Modifier.fillMaxWidth().clickable(onClickLabel = "Show all", onClick = onOpenAll).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Artwork(avatarUrl, Modifier.size(48.dp), CircleShape, placeholder = ImageVector.vectorResource(AppIcons.Person))
+            Artwork(avatarUrl.artworkAt(ROW_ART_PX), Modifier.size(48.dp), CircleShape, placeholder = ImageVector.vectorResource(AppIcons.Person))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 if (strapline.isNotBlank()) {
@@ -217,13 +218,13 @@ private val TILE_CORNER = 10.dp
 private fun androidx.compose.foundation.layout.BoxScope.SpeedDialTileFace(item: ShelfItem, round: Boolean) {
     if (round) {
         Artwork(
-            item.thumbnailUrl.artworkAt(CARD_ART_PX),
+            item.thumbnailUrl.artworkAt(TILE_ART_PX),
             Modifier.fillMaxSize(0.86f).align(Alignment.TopCenter).padding(top = 8.dp).aspectRatio(1f),
             CircleShape,
             placeholder = ImageVector.vectorResource(AppIcons.Person),
         )
     } else {
-        Artwork(item.thumbnailUrl.artworkAt(CARD_ART_PX), Modifier.fillMaxSize(), RectangleShape)
+        Artwork(item.thumbnailUrl.artworkAt(TILE_ART_PX), Modifier.fillMaxSize(), RectangleShape)
     }
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))))
     Row(
