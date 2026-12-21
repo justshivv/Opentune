@@ -328,7 +328,10 @@ enum class WatchdogState {
  * A pause is measured, not blind: while paused, blocks are still
  * timed, and if the shed chain still overruns — the overrun came
  * from the older chain — the watchdog sheds the next stage at
- * once instead of re-admitting anything. There is no cycle of
+ * once instead of re-admitting anything. Each escalation also
+ * doubles the cooldown (capped at [MAX_COOLDOWN_MS]): a chain that
+ * overruns even shed waits longer before anything is re-admitted.
+ * There is no cycle of
  * engines toggling on and off against an overrun they never caused.
  *
  * Cooldown and probation are counted in audio time, from the

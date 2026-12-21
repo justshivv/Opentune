@@ -1367,17 +1367,13 @@ class DspAudioProcessor : BaseAudioProcessor() {
         val period = if (plan?.orbit == true) orbitPeriod(p) else 0f
         if (period > 0f) {
             // The limiter delays the sound by its lookahead, so the
-            // phase this buffer starts at is heard that much later in
-            // the song: anchor it where it will be heard, and the
-            // picture stands where the sound stands.
-            var heardUs = startUs
-            if (p.canBoost) heardUs -= limiter?.delayUs ?: 0L
-            // The stem room's sorting delays the sound by its window;
-            // the picture stands where the delayed sound stands.
-            if (stemLatencyFrames > 0 && sampleRate > 0) {
-                heardUs -= stemLatencyFrames * 1_000_000L / sampleRate
-            }
-            heardUs = heardUs.coerceAtLeast(0L)
+            // phase this buffer starts at is heard that much later:
+            // anchor it where it will be heard, and the picture
+            // stands where the sound stands. The heard position the
+            // picture queries already stands behind the player's
+            // clock by the stem room's latency, so that delay is not
+            // counted again here.
+            val heardUs = startUs + if (p.canBoost) limiter?.delayUs ?: 0L else 0L
             OrbitTurn.publish(heardUs, orbitPhase, orbitTiltPhase, period, songRate)
         }
     }

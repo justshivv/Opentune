@@ -217,8 +217,14 @@ class CostBudgetTest {
         watchdog.reportBlock(480, 9_000_000)
         watchdog.reportBlock(480, 9_000_000)
         assertEquals(3, watchdog.shedLevel)
-        // Cooldown, then each stage must prove itself for the full
-        // probation before the next one returns.
+        // Each escalation doubled the cooldown (10 -> 20 -> 40 ms):
+        // the shed chain itself could not keep time, so re-admission
+        // waits longer. 30 ms of clean audio is not enough yet.
+        repeat(3) {
+            assertEquals(WatchdogState.PAUSED, watchdog.reportBlock(480, 0))
+        }
+        // Cooldown over; each stage must then prove itself for the
+        // full probation before the next one returns.
         assertEquals(WatchdogState.PROBATION, watchdog.reportBlock(480, 0))
         assertEquals(2, watchdog.effectiveShedLevel)
         assertEquals(WatchdogState.PROBATION, watchdog.reportBlock(480, 1_000_000))

@@ -92,9 +92,13 @@ class DspAudioProcessorTest {
         try {
             for (params in listOf(DspParams(), DspParams(EqualizerSettings(enabled = true, preampDb = 0.5f)))) {
                 DspAudioProcessor.masterGain = 0.5f
-                val out = run(configured(params), pcm16Stereo(200) { 0.6f })
-                val first = out.getShort().toInt()
-                assertEquals(0.3 * 32767, first.toDouble(), 32767 * 0.03)
+                val out = run(configured(params), pcm16Stereo(4_800) { 0.6f })
+                // Past the limiter's 4 ms lookahead: a boosting chain
+                // is a pure delay below the ceiling, so the first
+                // frames are the delay filling, not the gain. Steady
+                // state is input * preamp * master.
+                val steady = out.getShort(2_400 * 2 * 2).toInt()
+                assertEquals(0.6 * params.preampGain * 0.5 * 32767, steady.toDouble(), 32767 * 0.01)
             }
         } finally {
             DspAudioProcessor.masterGain = 1f
@@ -196,9 +200,10 @@ class DspAudioProcessorTest {
     @Test
     fun orbitAnchorReadsBackWhereTheSoundStands() {
         // Buffers starting at song positions 10.0s and 11.0s, one
-        // second of frames each at a 4-second period: the anchor
-        // after the second buffer stands at 11.0s with a quarter
-        // turn of phase, and reading it back at 10.0s — behind the
+        // second of frames each at a 4-second period. The limiter's
+        // 4 ms lookahead delays the sound, so the anchor after the
+        // second buffer stands at 11.004s with a quarter turn of
+        // phase, and reading it back at 10.004s — behind the
         // anchor, where the ear still is — gives the phase the
         // sound had there. Rate is measured from the starts.
         val p = configured(DspParams(eightDPeriod = 4f))
@@ -207,11 +212,11 @@ class DspAudioProcessorTest {
         p.bufferSongUs = 11_000_000L
         run(p, pcm16Stereo(48_000) { 0.4f })
         val into = DoubleArray(2)
-        OrbitTurn.phaseAt(11_000L, 4f, into)
+        OrbitTurn.phaseAt(11_004L, 4f, into)
         assertEquals(PI / 2, into[0], 1e-9)
-        OrbitTurn.phaseAt(10_000L, 4f, into)
+        OrbitTurn.phaseAt(10_004L, 4f, into)
         assertEquals(0.0, into[0], 1e-9)
-        OrbitTurn.phaseAt(12_000L, 4f, into)
+        OrbitTurn.phaseAt(12_004L, 4f, into)
         assertEquals(PI, into[0], 1e-9)
         assertEquals(1.0, OrbitTurn.rate(), 1e-9)
     }
