@@ -80,8 +80,8 @@ class PodcastsTest {
         assertEquals(listOf("b", "d", "c"), Podcasts.seeds(all + queued.associateBy { it.episode.videoId }).map { it.videoId })
         // Nothing listened to yet: no seeds, so the subscribed shows' newest are used instead.
         assertTrue(Podcasts.seeds(queued.associateBy { it.episode.videoId }).isEmpty())
-        // Skipped past while it loaded: a length, no place. Still not one listened to.
-        val skipped = queued.map { it.copy(durationMs = 600_000) }
+        // Skipped past while it loaded (a length, no place), or a moment in: still not listened to.
+        val skipped = queued.map { it.copy(positionMs = 2_000, durationMs = 600_000) }
         assertEquals(listOf("b", "d", "c"), Podcasts.seeds(all + skipped.associateBy { it.episode.videoId }).map { it.videoId })
     }
 

@@ -33,7 +33,7 @@ object Podcasts {
     private const val SEARCH_EPISODES = "EgWKAQJIAWoKEAkQChAFEAMQBA=="
     internal const val MAX_PROGRESS = 300
     /** Resume only past the first half minute, and not in the last. */
-    private const val RESUME_MIN_MS = 30_000L
+    internal const val RESUME_MIN_MS = 30_000L
 
     /** Topics offered as chips, each a show search. */
     val TOPICS = listOf(

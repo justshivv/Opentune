@@ -4,11 +4,12 @@ import java.text.Normalizer
 import kotlin.math.pow
 
 /**
- * Whether this episode was listened to: somewhere into it, or finished. One only queued or
- * downloaded isn't, nor one skipped past while it loaded (a length saved, no place), nor one
- * marked unplayed without being heard.
+ * Whether this episode was listened to: far enough in that it would resume there
+ * ([Podcasts.RESUME_MIN_MS]), finished, or marked unplayed (to hear again). One only queued or
+ * downloaded isn't, nor one skipped past while it loaded or stalled a moment in.
  */
-internal val Podcasts.Progress.listened: Boolean get() = finished || positionMs > 0
+internal val Podcasts.Progress.listened: Boolean
+    get() = finished || markedUnplayed || positionMs >= Podcasts.RESUME_MIN_MS
 
 /**
  * What the listener is into, from everything they've listened to on the phone: each

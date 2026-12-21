@@ -57,13 +57,13 @@ class PodcastInterestsTest {
         val scores = PodcastInterests.topicScores(history, now)
         assertNull(scores["Sports"])
         assertEquals(PodcastInterests.weight(listened, now), scores["Technology"]!!, 0.001)
-        // Skipped past while it loaded (its length saved, no place), or marked unplayed without
-        // being heard: still nothing.
+        // Skipped past while it loaded (its length saved, no place), or stalled a moment in: still nothing.
         assertEquals(0.0, PodcastInterests.weight(queued("Match", "Sport").copy(durationMs = 60 * min), now), 0.0)
-        assertEquals(0.0, PodcastInterests.weight(queued("Match", "Sport").copy(markedUnplayed = true), now), 0.0)
-        // Somewhere into it, or finished: it counts as before.
-        assertTrue(PodcastInterests.weight(queued("Match", "Sport").copy(positionMs = 5_000, durationMs = 60 * min), now) > 0)
+        assertEquals(0.0, PodcastInterests.weight(queued("Match", "Sport").copy(positionMs = 800, durationMs = 60 * min), now), 0.0)
+        // Far enough in to resume there, finished, or marked unplayed to hear again: it counts as before.
+        assertTrue(PodcastInterests.weight(queued("Match", "Sport").copy(positionMs = 30_000, durationMs = 60 * min), now) > 0)
         assertTrue(PodcastInterests.weight(queued("Match", "Sport").copy(finished = true), now) > 0)
+        assertTrue(PodcastInterests.weight(queued("Match", "Sport").copy(markedUnplayed = true), now) > 0)
     }
 
     @Test fun wordsMatchWithoutAccentsAndNotInsideOthers() {
