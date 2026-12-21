@@ -27,8 +27,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -121,21 +121,25 @@ internal val EffectStageInset = 12.dp
  * then 20, and it climbs back as soon as frames recover, so a
  * weak phone spends its frame budget on scrolling and sound
  * rather than on pictures. It runs only while at least one
- * picture is active — on screen, its effect on, the page not
+ * picture is active or settling — on screen, the page not
  * covered — and stops dead under Reduce animation, sleeping
- * with no wake-ups at all while nothing subscribes.
+ * with no wake-ups at all while nothing needs a frame.
  *
- * Each picture keeps its own place in time: while it is off
- * screen or its effect is off, its time stands still and the
- * shared clock passing does not repaint it; when it returns, it
- * resumes from where it stopped instead of snapping to the
- * shared clock's present. Times are read only inside the draw
- * phase, so a step repaints pictures and recomposes nothing.
+ * Each picture keeps its own place in time. Switching its
+ * effect off in view never freezes it mid-pose: its time
+ * settles to rest over one bounded window while its eased
+ * values reach their rest pose, then stands still. Off
+ * screen, or on a still page, it freezes at once. When it
+ * returns it resumes from where it stopped instead of
+ * snapping to the shared clock's present. Times are read
+ * only inside the draw phase, so a step repaints pictures
+ * and recomposes nothing.
  */
 internal class PreviewMotion {
-    internal val time = mutableFloatStateOf(0f)
-    internal var subscribers by mutableIntStateOf(0)
+    internal val pictures = ArrayList<PreviewPicture>()
+    internal var wake by mutableIntStateOf(0)
         private set
+    internal var working = false
 
     // Development counters: frames seen, steps written and the
     // step the clock last settled on, so smoothness is measured
@@ -144,14 +148,115 @@ internal class PreviewMotion {
     internal var stepsWritten = 0L
     internal var stepMs = 0L
 
-    internal fun retain() {
-        subscribers++
+    internal fun register(picture: PreviewPicture) {
+        if (picture !in pictures) pictures.add(picture)
+        wakeIfNeeded()
     }
 
-    internal fun release() {
-        subscribers = (subscribers - 1).coerceAtLeast(0)
+    internal fun unregister(picture: PreviewPicture) {
+        pictures.remove(picture)
+    }
+
+    internal fun wakeIfNeeded() {
+        if (!working && pictures.any { it.needsFrames }) wake++
+    }
+
+    /** Advances every picture that needs this step; false when the page can sleep. */
+    internal fun advance(dtSeconds: Float): Boolean {
+        var needsMore = false
+        for (picture in pictures) {
+            if (picture.advance(dtSeconds)) needsMore = true
+        }
+        return needsMore
     }
 }
+
+/**
+ * One picture's place in time. While its feature is on it runs
+ * at full rate. When the feature goes off in front of the
+ * listener it does not freeze mid-pose: it settles for one
+ * bounded window, its rate easing to rest on a cosine while
+ * the picture's own eased on/shown values reach their rest
+ * pose, and only then stands still. Switching back on during
+ * the settle resumes from the exact pose reached, the rate
+ * ramping back up instead of snapping. Leaving the screen or
+ * a still page (Reduce animation, Lite mode, page not landed)
+ * freezes at once with no unseen settle.
+ */
+internal class PreviewPicture {
+    internal val time = mutableFloatStateOf(0f)
+    private var running = false
+    private var settling = false
+    private var settleElapsed = 0f
+    private var settleFromRate = 1f
+    private var rate = 0f
+    private var rampFromRate = 0f
+    private var rampElapsed = PREVIEW_RAMP_SECONDS
+
+    internal val needsFrames: Boolean
+        get() = running || settling
+
+    internal fun update(
+        active: Boolean,
+        visible: Boolean,
+        still: Boolean,
+    ) {
+        val wasRunning = running
+        if (active && visible && !still) {
+            if (!running) {
+                rampFromRate = rate
+                rampElapsed = 0f
+            }
+            running = true
+            settling = false
+        } else if (!active && visible && !still && (wasRunning || settling)) {
+            if (wasRunning) {
+                settling = true
+                settleElapsed = 0f
+                settleFromRate = rate.coerceIn(0f, 1f)
+            }
+            running = false
+        } else {
+            running = false
+            settling = false
+            rate = 0f
+        }
+    }
+
+    internal fun advance(dtSeconds: Float): Boolean {
+        if (dtSeconds <= 0f) return needsFrames
+        if (running) {
+            if (rampElapsed < PREVIEW_RAMP_SECONDS) {
+                rampElapsed = (rampElapsed + dtSeconds).coerceAtMost(PREVIEW_RAMP_SECONDS)
+                val f = rampElapsed / PREVIEW_RAMP_SECONDS
+                val eased = f * f * (3f - 2f * f)
+                rate = rampFromRate + (1f - rampFromRate) * eased
+            } else {
+                rate = 1f
+            }
+            time.floatValue += dtSeconds * rate
+            return true
+        }
+        if (settling) {
+            settleElapsed += dtSeconds
+            val f = (settleElapsed / PREVIEW_SETTLE_SECONDS).coerceIn(0f, 1f)
+            rate = settleFromRate * 0.5f * (1f + cos(PI.toFloat() * f))
+            time.floatValue += dtSeconds * rate
+            if (f >= 1f) {
+                settling = false
+                rate = 0f
+            }
+            return settling
+        }
+        return false
+    }
+}
+
+/** How long a picture takes to come to rest after its feature goes off. */
+internal const val PREVIEW_SETTLE_SECONDS = 0.72f
+
+/** How long a picture takes to reach full rate after switching on. */
+private const val PREVIEW_RAMP_SECONDS = 0.2f
 
 /**
  * Whether the page the pictures live on has landed: its page
@@ -176,80 +281,91 @@ internal fun rememberPreviewMotion(still: Boolean): PreviewMotion {
 
 /**
  * Runs one page's picture clock while the page asks for it: a
- * picture subscribed, the page landed, and nothing holding the
- * pictures still — Reduce animation or Lite mode. Kept apart
- * from the clock itself so a page whose cards come and go with
- * its list can host the loop above the list, where scrolling a
- * card away never stops the pictures that remain.
+ * picture running or settling, the page landed, and nothing
+ * holding the pictures still — Reduce animation or Lite mode.
+ * Kept apart from the clock itself so a page whose cards come
+ * and go with its list can host the loop above the list, where
+ * scrolling a card away never stops the pictures that remain.
+ * The loop sleeps the moment no picture needs a frame; a
+ * picture switching on wakes it again.
  */
 @Composable
 internal fun PreviewClockHost(motion: PreviewMotion, still: Boolean) {
     val live = LocalPreviewLive.current
-    val running = motion.subscribers > 0 && !still && live
-    LaunchedEffect(running) {
-        if (!running) return@LaunchedEffect
-        var last = -1L
-        var shown = -1L
-        var frameMs = 16f
-        while (true) {
-            withFrameMillis { frame ->
-                motion.framesSeen++
-                if (last < 0L) {
-                    last = frame
-                    shown = frame
-                }
-                // How long frames are really taking, smoothed:
-                // quick to notice a display missing its rate,
-                // quicker to forgive it, so the step down below
-                // is a shelter while frames struggle and never
-                // a ceiling the pictures live under.
-                val delta = (frame - last).coerceIn(1L, 250L).toFloat()
-                frameMs += (delta - frameMs) * if (delta > frameMs) 0.08f else 0.16f
-                last = frame
-                val step =
-                    when {
-                        frameMs > 40f -> 50L
-                        frameMs > 24f -> 33L
-                        else -> 0L
+    val wake = motion.wake
+    LaunchedEffect(wake, still, live) {
+        if (still || !live) {
+            motion.working = false
+            return@LaunchedEffect
+        }
+        motion.working = true
+        try {
+            var last = -1L
+            var shown = -1L
+            var frameMs = 16f
+            var needsMore = true
+            while (needsMore) {
+                withFrameMillis { frame ->
+                    motion.framesSeen++
+                    if (last < 0L) {
+                        last = frame
+                        shown = frame
                     }
-                motion.stepMs = step
-                if (frame - shown >= step) {
-                    // A hitch never becomes a jump: one step
-                    // carries at most 50ms of picture time.
-                    motion.time.floatValue += (frame - shown).coerceAtMost(50L) / 1000f
-                    motion.stepsWritten++
-                    shown = frame
+                    // How long frames are really taking, smoothed:
+                    // quick to notice a display missing its rate,
+                    // quicker to forgive it, so the step down below
+                    // is a shelter while frames struggle and never
+                    // a ceiling the pictures live under.
+                    val delta = (frame - last).coerceIn(1L, 250L).toFloat()
+                    frameMs += (delta - frameMs) * if (delta > frameMs) 0.08f else 0.16f
+                    last = frame
+                    val step =
+                        when {
+                            frameMs > 40f -> 50L
+                            frameMs > 24f -> 33L
+                            else -> 0L
+                        }
+                    motion.stepMs = step
+                    if (frame - shown >= step) {
+                        // A hitch never becomes a jump: one step
+                        // carries at most 50ms of picture time.
+                        val dt = (frame - shown).coerceAtMost(50L) / 1000f
+                        needsMore = motion.advance(dt)
+                        motion.stepsWritten++
+                        shown = frame
+                    }
                 }
             }
+        } finally {
+            motion.working = false
         }
     }
 }
 
 /**
  * One picture's place in the shared time: advancing only while
- * [active], standing still — and unrepainted — while it is not.
+ * [active] and [visible] on a live page, settling smoothly to
+ * rest when the feature goes off in view, standing still —
+ * and unrepainted — otherwise. The returned time is read only
+ * inside the draw phase, so a step repaints the picture and
+ * recomposes nothing.
  */
 @Composable
-internal fun PreviewMotion.rememberTime(active: Boolean): State<Float> {
-    val frozen = remember { mutableFloatStateOf(0f) }
-    val offset = remember { mutableFloatStateOf(0f) }
-    DisposableEffect(active) {
-        if (active) {
-            offset.floatValue = time.floatValue - frozen.floatValue
-            retain()
-        }
-        onDispose {
-            if (active) {
-                frozen.floatValue = time.floatValue - offset.floatValue
-                release()
-            }
-        }
+internal fun PreviewMotion.rememberTime(
+    active: Boolean,
+    visible: Boolean,
+    still: Boolean,
+): State<Float> {
+    val picture = remember { PreviewPicture() }
+    DisposableEffect(this, picture) {
+        register(picture)
+        onDispose { unregister(picture) }
     }
-    return remember(active) {
-        derivedStateOf {
-            if (active) time.floatValue - offset.floatValue else frozen.floatValue
-        }
+    SideEffect {
+        picture.update(active, visible, still)
+        wakeIfNeeded()
     }
+    return picture.time
 }
 
 /** Whether this card is inside the window, for holding its clock still off screen. */
@@ -301,15 +417,24 @@ private fun DrawScope.glowDot(
     )
 }
 
+/** The speed picture's accumulated travel, integrated frame by frame in the draw phase. */
+private class SpeedTravel {
+    var lastTime = Float.NaN
+    var travel = 0f
+}
+
 /**
  * Speed and pitch as the two things they are: a record turning at
  * the chosen speed on the left, and the wave it sings on the
  * right, its cycles packed tighter the higher the pitch. The
  * record's label marker and light sweep go round once per turn,
  * faster as the speed rises; the wave travels at the same rate,
- * so a turntable link reads as one motion. At 1x both rest in
- * their plain shape — nothing here promises a change that is
- * not set. Value changes ease instead of jumping.
+ * so a turntable link reads as one motion. At 1x both move at
+ * the song's own rate — Normal is a playing record, not a
+ * stopped one. One accumulated travel drives marker, light
+ * and wave together: each frame adds the frame's time at the
+ * eased shown speed, so changing speed accelerates or slows
+ * the picture smoothly and the phase can never jump.
  */
 @Composable
 internal fun SpeedPitchPreview(
@@ -334,11 +459,21 @@ internal fun SpeedPitchPreview(
     )
     val wavePath = remember { Path() }
     val fillPath = remember { Path() }
+    val travel = remember { SpeedTravel() }
     Canvas(modifier) {
         val t = time.value
+        // Integrate, never multiply: the phase is the sum of
+        // each frame's time at the speed shown that frame, so
+        // 1x travels at the normal rate and a speed change
+        // bends the rate instead of jumping the pose. A frozen
+        // clock adds nothing; a skipped frame adds at most one
+        // capped step, matching the shared clock's own cap.
+        if (travel.lastTime.isNaN()) travel.lastTime = t
+        val dt = (t - travel.lastTime).coerceIn(0f, 0.05f)
+        travel.lastTime = t
+        travel.travel += dt * shownSpeed
         val discR = size.height * 0.37f
         val centre = Offset(discR + 20.dp.toPx(), size.height / 2f)
-        val turning = shownSpeed != 1f || shownPitch != 1f
         // The record: dark body, fine grooves, a label, and the
         // light that sweeps it as it turns.
         dot(centre, discR, faint.copy(alpha = 0.16f))
@@ -346,7 +481,7 @@ internal fun SpeedPitchPreview(
         for (g in 1..5) {
             ring(centre, discR * (0.44f + g * 0.105f), faint.copy(alpha = 0.16f), 1f)
         }
-        rotate(t * 150f * shownSpeed, centre) {
+        rotate(travel.travel * 150f, centre) {
             drawArc(
                 Brush.sweepGradient(
                     listOf(Color.Transparent, primary.copy(alpha = 0.20f), Color.Transparent),
@@ -358,7 +493,7 @@ internal fun SpeedPitchPreview(
                 topLeft = Offset(centre.x - discR, centre.y - discR),
                 size = Size(discR * 2f, discR * 2f),
             )
-            dot(centre, discR * 0.30f, primary.copy(alpha = if (turning) 0.92f else 0.55f))
+            dot(centre, discR * 0.30f, primary.copy(alpha = if (reduced) 0.55f else 0.92f))
             dot(
                 Offset(centre.x, centre.y - discR * 0.17f),
                 discR * 0.065f,
@@ -374,7 +509,7 @@ internal fun SpeedPitchPreview(
             val midY = size.height / 2f
             val amp = size.height * 0.27f
             val cycles = 2.6f * shownPitch
-            val phase = t * 2.6f * shownSpeed
+            val phase = travel.travel * 2.6f
             drawLine(
                 faint.copy(alpha = 0.30f),
                 Offset(left, midY),
@@ -405,7 +540,7 @@ internal fun SpeedPitchPreview(
             )
             drawPath(
                 wave,
-                tertiary.copy(alpha = if (turning) 0.95f else 0.60f),
+                tertiary.copy(alpha = if (reduced) 0.60f else 0.95f),
                 style = Stroke(2.4f, cap = StrokeCap.Round),
             )
         }
@@ -932,6 +1067,13 @@ private fun DrawScope.drawWaveFront(
     )
 }
 
+/** Orbit's carried position, kept across switch-off so its settle and return stay continuous. */
+private class OrbitCarry {
+    var shownMs = Double.NaN
+    var lastPeriod = 0f
+    var wasPlaying = false
+}
+
 /**
  * Orbit around the listener, drawn from the DSP's own geometry so
  * the two modes can never be mistaken for each other:
@@ -958,8 +1100,10 @@ private fun DrawScope.drawWaveFront(
  * point. The heard position is carried between readings at the
  * song's own rate so the turning is smooth at the display's
  * rate, and it only ever advances while playing, so a chunky
- * reading can never make the point step back. Off, the guide
- * still shows the selected mode's shape and the point waits dim.
+ * reading can never make the point step back. Switching off
+ * in view settles the point to rest over the shared settle
+ * window while it dims; off, the guide still shows the
+ * selected mode's shape and the point waits dim.
  */
 @Composable
 internal fun OrbitPreview(
@@ -1015,6 +1159,7 @@ internal fun OrbitPreview(
         label = "orbitLit",
     )
     val holder = remember { DoubleArray(2) }
+    val carry = remember { OrbitCarry() }
     val density = LocalDensity.current
     val dash =
         remember(density) {
@@ -1033,11 +1178,50 @@ internal fun OrbitPreview(
         }
     val live = LocalPreviewLive.current
     LaunchedEffect(period, reduced, visible, live) {
-        if (period <= 0f || reduced || !visible || !live) {
+        if (period <= 0f) {
             readingLive = false
+            // Switching off in view settles like every other
+            // picture: the point keeps turning at a rate easing
+            // to rest over the shared settle window while its
+            // light fades, instead of freezing mid-orbit. The
+            // carried position advances at that same eased
+            // rate, so switching back on mid-settle trims back
+            // onto the heard position with no phase jump. Off
+            // screen, still, paused or never live: no settle.
+            if (!reduced && visible && live && carry.wasPlaying &&
+                carry.lastPeriod > 0f && !carry.shownMs.isNaN()
+            ) {
+                var elapsed = 0f
+                var lastSettleFrame = -1L
+                while (elapsed < PREVIEW_SETTLE_SECONDS) {
+                    withFrameNanos { frame ->
+                        val dtMs =
+                            if (lastSettleFrame < 0L) {
+                                0.0
+                            } else {
+                                ((frame - lastSettleFrame) / 1_000_000.0).coerceIn(0.0, 50.0)
+                            }
+                        lastSettleFrame = frame
+                        elapsed += (dtMs / 1000.0).toFloat()
+                        val f = (elapsed / PREVIEW_SETTLE_SECONDS).coerceIn(0f, 1f)
+                        val rate = 0.5f * (1f + cos(PI.toFloat() * f))
+                        carry.shownMs += dtMs * OrbitTurn.rate() * rate
+                        OrbitTurn.phaseAt(carry.shownMs.toLong(), carry.lastPeriod, holder)
+                        phase.floatValue = (holder[0] % (2.0 * PI)).toFloat()
+                        tiltPhase.floatValue = (holder[1] % (2.0 * PI)).toFloat()
+                    }
+                }
+            }
+            carry.wasPlaying = false
             return@LaunchedEffect
         }
-        var shownMs = Double.NaN
+        if (reduced || !visible || !live) {
+            readingLive = false
+            carry.wasPlaying = false
+            return@LaunchedEffect
+        }
+        carry.lastPeriod = period
+        var shownMs = carry.shownMs
         var lastFrame = -1L
         var lastWrite = -1L
         while (true) {
@@ -1054,12 +1238,15 @@ internal fun OrbitPreview(
                         ?: PlaybackRequests.heardPosition?.invoke()
                 if (heardMs == null) {
                     if (readingLive) readingLive = false
+                    carry.wasPlaying = false
                     shownMs = Double.NaN
+                    carry.shownMs = Double.NaN
                     lastFrame = -1L
                     return@withFrameNanos
                 }
                 if (!readingLive) readingLive = true
                 val playing = PlaybackRequests.playing?.invoke() ?: false
+                carry.wasPlaying = playing
                 val dtMs =
                     if (lastFrame < 0L) {
                         0.0
@@ -1069,7 +1256,7 @@ internal fun OrbitPreview(
                 lastFrame = frame
                 shownMs =
                     when {
-                        shownMs.isNaN() || abs(heardMs - shownMs) > 300.0 -> {
+                        shownMs.isNaN() || abs(heardMs - shownMs) > 500.0 -> {
                             heardMs.toDouble()
                         }
 
@@ -1091,6 +1278,7 @@ internal fun OrbitPreview(
                             shownMs + dtMs * OrbitTurn.rate() * trim
                         }
                     }
+                carry.shownMs = shownMs
                 OrbitTurn.phaseAt(shownMs.toLong(), period, holder)
                 phase.floatValue = (holder[0] % (2.0 * PI)).toFloat()
                 tiltPhase.floatValue = (holder[1] % (2.0 * PI)).toFloat()
@@ -1728,11 +1916,13 @@ internal fun RoomPreview(
             val on = room.enabled
             val dim = 0.5f + 0.5f * onEased
             // The gallery picture turns on its own: one full, steady
-            // turn every thirty seconds at a constant rate, so the
-            // motion never speeds up, slows down or jumps — toggling
-            // the room only eases the light, never the angle. The
-            // room page camera is the listener's own and never turns
-            // by itself.
+            // turn every thirty seconds. The shared clock carries
+            // the rate: switching the room off eases the turn to
+            // rest over the settle window while the light dims,
+            // never freezing the camera mid-turn, and switching
+            // back on ramps the rate up from the pose reached.
+            // The room page camera is the listener's own and never
+            // turns by itself.
             val turned = (HOME_YAW + t * 12f) % 360f
             val camera =
                 RoomCamera(
@@ -2266,7 +2456,7 @@ internal fun TransitionPreview(
     reduced: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val time by motion.rememberTime(active && visible && !reduced)
+    val time by motion.rememberTime(active, visible, reduced)
     val span by animateFloatAsState(
         overlap,
         if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 200f),
@@ -2428,7 +2618,7 @@ internal fun FadeCurvePreview(
     reduced: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val time by motion.rememberTime(enabled && visible && !reduced)
+    val time by motion.rememberTime(enabled, visible, reduced)
     val softness by animateFloatAsState(
         if (enabled) 1f else 0f,
         if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 260f),
@@ -2485,7 +2675,7 @@ internal fun FadeCurvePreview(
             style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round),
         )
 
-        if (enabled) {
+        if (softness > 0.01f) {
             // No line and no dot ride over the curve: the light
             // travels inside it, one pass every loop, entering
             // and leaving beyond the edges. Each short stretch
@@ -2504,14 +2694,14 @@ internal fun FadeCurvePreview(
                 val near = exp(-drift * drift)
                 if (near > 0.01f) {
                     drawLine(
-                        ink.copy(alpha = 0.35f * near),
+                        ink.copy(alpha = 0.35f * near * softness),
                         Offset(sx, yOf(levelAt(sx))),
                         Offset(next, yOf(levelAt(next))),
                         5.dp.toPx(),
                         StrokeCap.Round,
                     )
                     drawLine(
-                        ink.copy(alpha = 0.55f * near),
+                        ink.copy(alpha = 0.55f * near * softness),
                         Offset(sx, yOf(levelAt(sx))),
                         Offset(next, yOf(levelAt(next))),
                         2.6.dp.toPx(),

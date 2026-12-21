@@ -105,7 +105,11 @@ import kotlin.math.sin
 /**
  * Audio Lab's Audio effects page: a gallery of effect cards, each
  * picture the effect itself, moving only while it is on and on
- * screen. Presets stand at the top as one-tap whole sounds; every
+ * screen — the speed picture at Normal included, because a
+ * record at 1x is still turning. Switching an effect off in
+ * view settles its picture smoothly to rest instead of
+ * freezing it mid-pose. Presets stand at the top as one-tap
+ * whole sounds; every
  * effect below them is its own card with its controls inside it,
  * folded away while it is off. Only the 3D room opens its own
  * page — its placing and shaping do not fit a card.
@@ -225,7 +229,7 @@ private fun RoomCard(session: AudioEffectsSession, onOpenRoom: () -> Unit) {
     // into its own page, where the placing and shaping live.
     EffectCard(
         motion = session.motion,
-        activeWhenVisible = true,
+        activeWhenVisible = pb.room.enabled,
         still = still,
         title = "3D room",
         summary = if (pb.room.enabled) {
@@ -286,13 +290,13 @@ private fun SpeedPitchCard(session: AudioEffectsSession) {
     val ui by AppSettings.ui.collectAsState()
     val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
     val linked = session.linked ?: (sound.speed == sound.pitch)
-    // Speed & pitch: no switch — 1x is off — so the card stands
-    // open, its waveform travelling at the chosen speed. The
-    // picture is the remix waveform with the other effects
-    // taken out, so it shows this card's truth alone.
+    // Speed & pitch: no switch, so the card stands open and
+    // its picture always moves while seen — at Normal the
+    // record turns and the wave travels at the song's own
+    // rate, faster or slower exactly as the sliders say.
     EffectCard(
         motion = session.motion,
-        activeWhenVisible = sound.speed != 1f || sound.pitch != 1f,
+        activeWhenVisible = true,
         still = still,
         title = "Speed & pitch",
         summary = "Slower and deeper, or faster and brighter",
@@ -485,6 +489,10 @@ private fun OrbitCard(session: AudioEffectsSession) {
     }
     EffectCard(
         motion = session.motion,
+        // Orbit's point is anchored to the heard song position,
+        // so its preview carries its own bounded loop and the
+        // same settle on switch-off; the shared clock stands
+        // aside for this one card.
         activeWhenVisible = false,
         still = still,
         title = "8D / 3D orbit",
@@ -678,7 +686,7 @@ private fun LoudnessCard(session: AudioEffectsSession) {
     val loudnessReport by NerdStats.loudness.collectAsState()
     EffectCard(
         motion = session.motion,
-        activeWhenVisible = true,
+        activeWhenVisible = pb.loudnessNormalization,
         still = still,
         title = "Loudness normalization",
         summary = "Keeps every song at one steady volume",
@@ -1241,7 +1249,7 @@ private fun PerformanceCard(session: AudioEffectsSession) {
     // stutters.
     EffectCard(
         motion = session.motion,
-        activeWhenVisible = eng.quality == EffectsQuality.AUTO,
+        activeWhenVisible = eng.quality == EffectsQuality.AUTO || eng.watchdog,
         still = still,
         title = "Effects performance",
         summary = "How much of the phone the effects may spend",
@@ -2048,7 +2056,7 @@ private fun EffectStage(
     preview: @Composable (PreviewFrame) -> Unit,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val time = motion.rememberTime(activeWhenVisible && visible)
+    val time = motion.rememberTime(activeWhenVisible, visible, still)
     Box(
         Modifier
             .fillMaxWidth()
@@ -2143,7 +2151,7 @@ internal fun RoomStage(session: RoomPageSession, collapse: Float) {
     val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
     val room = pb.room
     val motion = rememberPreviewMotion(still)
-    val roomTime = motion.rememberTime(room.enabled && session.stageVisible)
+    val roomTime = motion.rememberTime(room.enabled, session.stageVisible, still)
     fun move(source: Boolean, x: Float, y: Float) =
         AppSettings.updatePlayback {
             it.copy(
