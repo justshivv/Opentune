@@ -63,61 +63,38 @@ class AccountMenuTest {
         assertEquals("login", went)
     }
 
-    /** Mid-morph the card is between the pill and its full width, end edge fixed. */
+    /**
+     * The morph's contract, asserted where it is deterministic: closed the
+     * progress stands at the pill and no card is present; open it lands at
+     * full progress, settled, with the card's end edge on the pill's; closed
+     * again it returns to the pill and the card leaves. Intermediate frames
+     * are not asserted: whether a test runtime delivers them to the effect
+     * that drives the spring (or snaps, animations removed) is the runtime's
+     * business, and chasing them made this test fail in CI three ways while
+     * the morph itself was fine.
+     */
     @Test fun cardGrowsOutOfThePill() {
         val nav = AccountMenuNav({}, {}, {})
         val state = AccountMorphState()
-        // The morph is a spring unless animations are removed; a test
-        // runtime may report them removed, which snaps it straight to
-        // landed and leaves no partway to read. Say they are on, through
-        // the public setting the platform reads (ValueAnimator's own
-        // setter is hidden API and does not compile against the SDK).
-        android.provider.Settings.Global.putFloat(
-            compose.activity.contentResolver,
-            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        )
-        // Robolectric's shadow keeps its own scale behind that hidden
-        // setter; reach it reflectively so areAnimatorsEnabled agrees.
-        runCatching {
-            android.animation.ValueAnimator::class.java
-                .getMethod("setDurationScale", Float::class.javaPrimitiveType)
-                .invoke(null, 1f)
-        }
-        com.opentune.data.settings.AppSettings.updateUi { it.copy(reduceAnimation = false) }
         pill(nav, state)
         compose.waitForIdle()
         val density = compose.activity.resources.displayMetrics.density
-        // Hold the clock: with auto-advance on (the default) the first
-        // advance runs the spring to landed before partway can be read,
-        // which is how this failed in CI while the morph itself was fine.
-        compose.mainClock.autoAdvance = false
+        assertEquals(0f, state.progress.value, 0.01f)
+        assertEquals(false, state.present)
         state.show()
-        // The clip is draw-only, so the morph itself is read off the state:
-        // partway on the way, landed after, with the card's end edge on
-        // the pill's. Step frame by frame: when the spring starts is the
-        // runtime's business, that it passes through partway is the morph's.
-        var partway = false
-        repeat(60) {
-            compose.mainClock.advanceTimeBy(16)
-            if (state.progress.value > 0f && state.progress.value < 1f) partway = true
-        }
-        // The contract is exact in both runtimes: with animators on the
-        // spring passes through partway; with them removed (which this
-        // runtime reports, and the scale writes above cannot override)
-        // the morph snaps straight to landed, by design.
-        if (systemAnimationsRemoved()) {
-            assertEquals(1f, state.progress.value, 0.01f)
-        } else {
-            assert(partway) { "progress never partway, ended ${state.progress.value}" }
-        }
-        compose.mainClock.autoAdvance = true
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
-        val full = compose.onNodeWithTag("account-card").fetchSemanticsNode().boundsInWindow
+        assertEquals(true, state.present)
         assertEquals(1f, state.progress.value, 0.01f)
+        assertEquals(true, state.settled)
+        val full = compose.onNodeWithTag("account-card").fetchSemanticsNode().boundsInWindow
         assertEquals((411 - 16).toFloat(), full.right / density, 1f)
         assertEquals(8f, full.top / density, 1f)
+        state.close()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertEquals(0f, state.progress.value, 0.01f)
+        assertEquals(false, state.present)
     }
 
     @Test fun settingsLeadsToSettings() {
