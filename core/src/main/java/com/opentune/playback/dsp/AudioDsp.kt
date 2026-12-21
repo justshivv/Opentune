@@ -232,7 +232,10 @@ data class DspParams(
         if (eqActive) {
             equalizer.bands.forEachIndexed { i, gain ->
                 val f = EQ_BANDS_HZ.getOrNull(i)?.toDouble() ?: return@forEachIndexed
-                if (gain != 0f && f < nyquistSafe) out += { Biquad.peaking(fs, f, BAND_Q, gain.toDouble()) }
+                if (gain != 0f && f < nyquistSafe) {
+                    val q = bandQ(f, fs)
+                    out += { Biquad.peaking(fs, f, q, gain.toDouble()) }
+                }
             }
             if (equalizer.bassDb != 0f) out += { Biquad.lowShelf(fs, 120.0, equalizer.bassDb.toDouble()) }
             if (equalizer.trebleDb != 0f && 8_000.0 < nyquistSafe) out += { Biquad.highShelf(fs, 8_000.0, equalizer.trebleDb.toDouble()) }
@@ -329,9 +332,22 @@ data class DspParams(
     }
     val balance: Float get() = if (equalizer.enabled) equalizer.balance.coerceIn(-1f, 1f) else 0f
 
+    /**
+     * Calculates optimal Q for 2/3-octave equalizer bands.
+     * Near Nyquist, Q is scaled dynamically to avoid frequency warping and aliasing.
+     */
+    fun bandQ(freqHz: Double, sampleRate: Double): Double {
+        val baseQ = 2.15
+        val nyquist = sampleRate * 0.48
+        if (freqHz * 1.4 > nyquist) {
+            return (baseQ * (freqHz * 1.4 / nyquist)).coerceAtMost(4.5)
+        }
+        return baseQ
+    }
+
     companion object {
-        /** √2: neighbouring 2/3-octave bands overlap at about -3 dB. */
-        const val BAND_Q = 1.4142
+        /** Optimal Q for 2/3-octave bands (2.15) for minimal adjacent ripple. */
+        const val BAND_Q = 2.15
         const val CLARITY_HEADROOM_DB = 1.0f
         const val MAX_BASS_BOOST_DB = 12.0
         /** Boost the lookahead limiter absorbs on peaks before headroom pays. */
