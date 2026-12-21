@@ -19,10 +19,13 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Android Auto's covers come from the app's own lasting copies before the web, so they show offline. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class)
+// Real decoding: the car only gets a kept cover that decodes.
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CarArtworkOfflineTest {
     private val context: Application get() = ApplicationProvider.getApplicationContext()
     private val realCheck = Downloads.isPicture
@@ -37,9 +40,8 @@ class CarArtworkOfflineTest {
 
     @Test fun anAlbumsCoverInTheCarIsADownloadedSongsOwnArtWithNoNetwork() {
         // A real image: the car's covers are decode-checked as a fetched one is.
-        val bytes = java.io.ByteArrayOutputStream().also {
-            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it)
-        }.toByteArray()
+        val bytes = java.util.Base64.getDecoder()
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
         val art = File(context.filesDir, "car-offline.png").apply { writeBytes(bytes) }
         // The album folder asks for its cover at the car's size; the song's art was saved at the player's.
         val cover = "https://lh3.googleusercontent.com/car-album=w544-h544-l90-rj"
