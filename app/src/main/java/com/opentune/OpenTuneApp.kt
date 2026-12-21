@@ -43,6 +43,22 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
             .crossfade(200)
             .build()
 
+    /**
+     * The system is choosing which background processes to close: hand back
+     * every cache that can be rebuilt (decoded artwork, loaded pages, widget
+     * covers) so this process is a smaller, later victim while paused and
+     * locked. Nothing here is state: the queue, settings and navigation live
+     * elsewhere and are untouched.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            ScreenCache.clear()
+            com.opentune.widget.HubWidgets.trimCovers()
+            SingletonImageLoader.get(this).memoryCache?.clear()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // First, so a crash anywhere after this is kept for Export diagnostics.

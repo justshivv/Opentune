@@ -24,6 +24,7 @@ object OpeningTrace {
     /** Milestone names, spelled once so log lines stay greppable. */
     const val BEGIN = "begin"
     const val SKIPPED = "skipped"
+    const val RESTORE = "restore"
     const val FIRST_FRAME = "first-frame"
     const val SPLASH_GONE = "splash-gone"
     const val MOUNT_ROOT = "mount-root"
