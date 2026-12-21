@@ -2,21 +2,25 @@ package com.opentune
 
 import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -28,6 +32,11 @@ import com.opentune.ui.AppRoot
 import com.opentune.ui.welcome.WelcomeScreen
 import com.opentune.ui.Links
 import com.opentune.ui.PlayerViewModel
+import com.opentune.ui.components.Opening
+import com.opentune.ui.components.HomeShellConfig
+import com.opentune.ui.components.OpeningHomeShell
+import com.opentune.ui.home.shellSectionsFor
+import com.opentune.ui.components.OpeningReveal
 import com.opentune.ui.theme.OpenTuneTheme
 import com.opentune.ui.theme.rememberArtworkSeed
 import com.opentune.ui.player.HeldInPictureInPicture
@@ -141,7 +150,13 @@ class MainActivity : ComponentActivity(), PipHost {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Before anything else: the splash hands over to the opening mark under it.
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        splash.setOnExitAnimationListener { provider ->
+            // A short fade over the same mark in the same place: only the seam goes.
+            provider.view.animate().alpha(0f).setDuration(90).withEndAction { provider.remove(); com.opentune.data.OpeningGate.onSplashGone(); com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.SPLASH_GONE) }.start()
+        }
         com.opentune.data.innertube.Innertube.regionOverride = com.opentune.data.UserCountry.quick(this)
             ?: android.content.res.Resources.getSystem().configuration.locales[0].country.takeIf { it.length == 2 }
         java.util.Locale.setDefault(resources.configuration.locales[0])
@@ -154,9 +169,18 @@ class MainActivity : ComponentActivity(), PipHost {
         )
         PictureInPicture.setAllowed(PictureInPicture.isAllowed(this))
         PictureInPicture.setActive(isInPictureInPictureMode)
-        watchPictureInPicture()
         // Opened afresh, not turned or restored: counts toward the tips that wait for a later launch.
         if (savedInstanceState == null) com.opentune.data.tips.Tips.opened()
+        // The opening holds heavy work behind the mark; a link, a restore or a due
+        // welcome skips it: the welcome comes first, with no mark over it.
+        val openingPlays = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN &&
+                AppSettings.ui.value.openingAnimation && !AppSettings.ui.value.reduceAnimation &&
+                AppSettings.ui.value.welcome != WelcomeState.DUE
+        if (openingPlays) com.opentune.data.OpeningGate.begin() else com.opentune.data.OpeningGate.skip()
+        // Watching the small window reads the player view model; when the opening
+        // plays that waits until the app has composed under the mark (below), so
+        // the first frame is the mark alone.
+        if (!openingPlays) watchPictureInPicture()
         if (savedInstanceState == null) receive(intent)
         // An older Android or a phone short of memory: Lite mode, once, before the first frame.
         if (!AppSettings.ui.value.liteChecked) {
@@ -167,61 +191,214 @@ class MainActivity : ComponentActivity(), PipHost {
             AppSettings.updateUi { (if (slow) com.opentune.data.settings.liteModeApplied(it, true) else it).copy(liteChecked = true) }
         }
         setContent {
-            val vm: PlayerViewModel = viewModel()
-            val theme by AppSettings.theme.collectAsState()
-            val ui by AppSettings.ui.collectAsState()
-            // Battery saver holds the screen at 60 Hz while OpenTune is open; otherwise as chosen.
-            val saver = ui.performanceProfile == com.opentune.data.settings.PerformanceProfile.BATTERY_SAVER
-            LaunchedEffect(ui.highRefreshRate, ui.refreshRateHz, saver) {
-                if (saver) preferRefreshRate(true, 60) else preferRefreshRate(ui.highRefreshRate, ui.refreshRateHz)
-            }
-            val song by vm.currentSong.collectAsState()
-            val inPip by PictureInPicture.active.collectAsState()
-            OpenTuneTheme(theme, artworkSeed = rememberArtworkSeed(song?.thumbnailUrl)) {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    // In the small window only the picture shows; the app is kept just as it was underneath.
-                    HeldInPictureInPicture(inPip, inWindow = { isInPictureInPictureMode }) {
-                    androidx.compose.foundation.layout.Box {
-                        // More than two releases behind, the app is only its update screen until it's updated.
-                        val required by com.opentune.data.UpdateLock.required.collectAsState()
-                        val behind by com.opentune.data.UpdateLock.behind.collectAsState()
-                        LaunchedEffect(required) { if (required != null && vm.isPlaying.value) vm.togglePlayPause() }
-                        if (required != null) com.opentune.ui.settings.UpdateRequiredScreen(required!!, behind) else {
-                            // A fresh install's welcome comes first; Home, built after it, starts from the picks.
-                            androidx.compose.animation.AnimatedContent(
-                                ui.welcome == WelcomeState.DUE,
-                                transitionSpec = {
-                                    if (ui.reduceAnimation) {
-                                        androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) togetherWith
-                                                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
-                                    } else {
-                                        (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(320, delayMillis = 80)) +
-                                                androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(420), initialScale = 0.96f)) togetherWith
-                                                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200))
+            // The whole app: at once below, or in chunks after landing onto the shell. Defining
+            // it here composes nothing: the player view model and the refresh-rate
+            // effect are only created when this is called.
+            val appContent: @androidx.compose.runtime.Composable (mountStage: Int) -> Unit = { mountStage ->
+                val vm: PlayerViewModel = viewModel()
+                val theme by AppSettings.theme.collectAsState()
+                val ui by AppSettings.ui.collectAsState()
+                // Battery saver holds the screen at 60 Hz while OpenTune is open; otherwise as chosen.
+                val saver = ui.performanceProfile == com.opentune.data.settings.PerformanceProfile.BATTERY_SAVER
+                LaunchedEffect(ui.highRefreshRate, ui.refreshRateHz, saver) {
+                    if (saver) preferRefreshRate(true, 60) else preferRefreshRate(ui.highRefreshRate, ui.refreshRateHz)
+                }
+                val song by vm.currentSong.collectAsState()
+                val inPip by PictureInPicture.active.collectAsState()
+                OpenTuneTheme(theme, artworkSeed = rememberArtworkSeed(song?.thumbnailUrl)) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        // In the small window only the picture shows; the app is kept just as it was underneath.
+                        HeldInPictureInPicture(inPip, inWindow = { isInPictureInPictureMode }) {
+                            androidx.compose.foundation.layout.Box {
+                                // More than two releases behind, the app is only its update screen until it's updated.
+                                val required by com.opentune.data.UpdateLock.required.collectAsState()
+                                val behind by com.opentune.data.UpdateLock.behind.collectAsState()
+                                LaunchedEffect(required) { if (required != null && vm.isPlaying.value) vm.togglePlayPause() }
+                                if (required != null) com.opentune.ui.settings.UpdateRequiredScreen(required!!, behind) else {
+                                    // A fresh install's welcome comes first; Home, built after it, starts from the picks.
+                                    androidx.compose.animation.AnimatedContent(
+                                        ui.welcome == WelcomeState.DUE,
+                                        transitionSpec = {
+                                            if (ui.reduceAnimation) {
+                                                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) togetherWith
+                                                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                                            } else {
+                                                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(320, delayMillis = 80)) +
+                                                        androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(420), initialScale = 0.96f)) togetherWith
+                                                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200))
+                                            }
+                                        },
+                                        label = "welcome",
+                                    ) { welcome ->
+                                        val page: @androidx.compose.runtime.Composable () -> Unit = {
+                                            if (welcome) WelcomeScreen(onDone = {}) else AppRoot(vm, mountStage)
+                                        }
+                                        page()
                                     }
-                                },
-                                label = "welcome",
-                            ) { welcome ->
-                                val page: @androidx.compose.runtime.Composable () -> Unit = {
-                                    if (welcome) WelcomeScreen(onDone = {}) else AppRoot(vm)
                                 }
-                                page()
+                                // The floating hosts mount last, with the
+                                // rest of the final chunk: nothing they show
+                                // can be needed before the page under them.
+                                if (mountStage >= com.opentune.ui.MOUNT_HOSTS) {
+                                    com.opentune.ui.account.ConfirmPairing()
+                                    com.opentune.ui.account.ConfirmWatch()
+                                    com.opentune.ui.connect.ConnectKnocks()
+                                }
                             }
                         }
-                        com.opentune.ui.account.ConfirmPairing()
-                        com.opentune.ui.account.ConfirmWatch()
-                        com.opentune.ui.connect.ConnectKnocks()
+                        if (inPip) {
+                            val videoMode by vm.videoMode.collectAsState()
+                            val videoSize by vm.player.videoSize.collectAsState()
+                            val output = PictureInPicture.output
+                            PictureInPictureContent(
+                                song?.thumbnailUrl,
+                                videoMode = videoMode,
+                                picture = if (output != null) ({ com.opentune.ui.player.VideoSurface(output, videoSize, Modifier.matchParentSize()) }) else null,
+                            )
+                        }
                     }
+                }
+            }
+            if (!openingPlays) {
+                appContent(Int.MAX_VALUE)
+            } else {
+                // One opening over the Home shell, decoupled from the
+                // app's mount. Frame one is the mark over the shell —
+                // top bar, greeting, shelves and dock in their final
+                // geometry, static, no collectors — beneath the
+                // reveal's opaque field. The settle starts on a short
+                // wall-clock deadline from process start, never on app
+                // readiness, and nothing else takes the main thread
+                // before it. After landing on the shell the app mounts
+                // beneath it in chunks — root, pages, chrome, hosts —
+                // one chunk per presented frame, so no single
+                // composition can freeze the landed shell for seconds
+                // and a slow mount still cannot delay the animation,
+                // which is already done. The shell covers the partial
+                // app and takes its touches until the last chunk has
+                // presented; only then does it lift and the gate open,
+                // which keeps Home's sections and the publish freeze
+                // releasing at gate-open exactly as before. The system
+                // bars follow the field actually on screen: white
+                // icons on the black opening, then the theme
+                // background's own contrast once the shell is there.
+                // The shell's shape, read once from what is already known
+                // before the first frame: the settings and the
+                // configuration as they stand, the hour, and the
+                // account's first name where it is already on the phone.
+                // Nothing here collects or waits; a configuration that
+                // lands during the dive changes the real page, and the
+                // shell is replaced by it whole at the lift.
+                val shell = remember {
+                    val ui = AppSettings.ui.value
+                    val runtime = com.opentune.data.config.RemoteConfig.state.value
+                    val on = runtime.sections.filter { it.enabled }.map { it.id }.toSet()
+                    val hour = java.util.Calendar.getInstance()
+                        .get(java.util.Calendar.HOUR_OF_DAY)
+                    val greeting = when (hour) {
+                        in 5..11 -> "Good morning"
+                        in 12..16 -> "Good afternoon"
+                        in 17..21 -> "Good evening"
+                        else -> "Late night"
                     }
-                    if (inPip) {
-                        val videoMode by vm.videoMode.collectAsState()
-                        val videoSize by vm.player.videoSize.collectAsState()
-                        val output = PictureInPicture.output
-                        PictureInPictureContent(
-                            song?.thumbnailUrl,
-                            videoMode = videoMode,
-                            picture = if (output != null) ({ com.opentune.ui.player.VideoSurface(output, videoSize, Modifier.matchParentSize()) }) else null,
-                        )
+                    val firstName = AccountStore.account.value?.name
+                        ?.substringBefore(' ')?.trim()?.takeIf { it.isNotBlank() }
+                    val config = HomeShellConfig(
+                        poster = ui.pageLayout ==
+                                com.opentune.data.settings.PageLayout.POSTER,
+                        materialLook = ui.materialLook,
+                        streaks = ui.homeStreaks,
+                        speedDial = ui.speedDial && "speed-dial" in on,
+                        daylist = ui.homeDaylist,
+                        quickPicks = "quick-picks" in on,
+                        mixes = "mixes" in on,
+                        recommendations = "recommendations" in on,
+                        liteMode = ui.liteMode,
+                        podcasts = ui.podcasts,
+                        speedDialTitle = runtime.title("speed-dial", "Speed dial"),
+                        quickPicksTitle = runtime.title("quick-picks", "Quick picks"),
+                        mixesTitle = runtime.title("mixes", "Made for you today"),
+                        hideDockLabels = ui.hideDockLabels,
+                    )
+                    val dockTabs = buildList {
+                        add("Home")
+                        if (ui.radioTab) add("Radio")
+                        if (ui.podcasts) add("Podcasts")
+                        add("Library")
+                    }
+                    ShellShape(greeting, firstName, config, dockTabs)
+                }
+                var mountStage by remember { mutableStateOf(0) }
+                var mountComplete by remember { mutableStateOf(false) }
+                var overlayDone by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    withFrameNanos { }
+                    com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.FIRST_FRAME)
+                }
+                LaunchedEffect(overlayDone) {
+                    if (!overlayDone) return@LaunchedEffect
+                    // Each chunk composes, then presents two frames of
+                    // its own before the next chunk takes the thread:
+                    // frames and input keep their turn between chunks
+                    // instead of the whole mount landing as one block.
+                    val chunks = listOf(
+                        com.opentune.ui.MOUNT_ROOT to com.opentune.data.OpeningTrace.MOUNT_ROOT,
+                        com.opentune.ui.MOUNT_PAGES to com.opentune.data.OpeningTrace.MOUNT_PAGES,
+                        com.opentune.ui.MOUNT_CHROME to com.opentune.data.OpeningTrace.MOUNT_CHROME,
+                        com.opentune.ui.MOUNT_HOSTS to com.opentune.data.OpeningTrace.MOUNT_HOSTS,
+                    )
+                    for ((stage, mark) in chunks) {
+                        mountStage = stage
+                        repeat(2) { withFrameNanos { } }
+                        com.opentune.data.OpeningTrace.mark(mark)
+                    }
+                    com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.APP_MOUNTED)
+                    com.opentune.data.OpeningGate.markAppReady()
+                    com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.APP_READY)
+                    mountComplete = true
+                    com.opentune.data.OpeningGate.open()
+                    com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.GATE_OPEN)
+                    com.opentune.data.OpeningTrace.logSummary()
+                    watchPictureInPicture()
+                }
+                val theme by AppSettings.theme.collectAsState()
+                OpenTuneTheme(theme) {
+                    val background = MaterialTheme.colorScheme.background
+                    com.opentune.ui.theme.SystemBars(
+                        if (overlayDone) background else androidx.compose.ui.graphics.Color.Black,
+                    )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (mountStage >= com.opentune.ui.MOUNT_ROOT) appContent(mountStage)
+                        if (!mountComplete) {
+                            // The shell holds the landed page over the
+                            // mounting app and swallows touches meant
+                            // for a page that is not whole yet.
+                            Box(
+                                Modifier.fillMaxSize().pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                                    }
+                                },
+                            ) {
+                                // The wave runs only once the reveal has landed
+                                // and the shell is the page on screen: covered
+                                // by the reveal it would spend frames the
+                                // dive needs, and at the lift the shell (and
+                                // its wave) leaves composition whole.
+                                OpeningShellHost(shell, wave = overlayDone)
+                            }
+                        }
+                        if (!overlayDone) {
+                            OpeningReveal(
+                                onDive = {},
+                                onDone = {
+                                    Opening.played = true
+                                    overlayDone = true
+                                },
+                                settleAtElapsedMs = com.opentune.data.OpeningTrace.processStartElapsedMs + SETTLE_HOLD_MS,
+                                gateOwnedByCaller = true,
+                            )
+                        }
                     }
                 }
             }
@@ -317,6 +494,43 @@ class MainActivity : ComponentActivity(), PipHost {
         }
     }
 }
+
+/**
+ * The shell, collecting the saved Home's snapshot and nothing else. The
+ * decode publishes once, off the main thread, while the dive is over
+ * the shell; that one publish recomposes this host alone — the reveal
+ * beside it is not recomposed, and nothing animates — and the shell's
+ * sections take the saved shelves' titles and counts. Where no saved
+ * Home lands, the shell keeps the configuration's shape throughout.
+ */
+@androidx.compose.runtime.Composable
+private fun OpeningShellHost(shell: ShellShape, wave: Boolean) {
+    val seed by com.opentune.data.MusicRepository.homeSeedSnapshot.collectAsState()
+    val sections = remember(seed, shell) {
+        shellSectionsFor(seed, shell.config, shell.firstName)
+    }
+    OpeningHomeShell(
+        greeting = shell.greeting,
+        firstName = shell.firstName,
+        config = shell.config,
+        sections = sections,
+        dockTabs = shell.dockTabs,
+        // Reduced animation never reaches here (the opening itself is
+        // skipped then); Lite mode is honoured inside the shell.
+        wave = wave && !AppSettings.ui.value.reduceAnimation,
+    )
+}
+
+/** What the opening shell is made of, read once before its first frame. */
+private class ShellShape(
+    val greeting: String,
+    val firstName: String?,
+    val config: HomeShellConfig,
+    val dockTabs: List<String>,
+)
+
+/** Longest the mark stands motionless before the settle: a wall-clock hold from process start, so a slow first frame settles at once instead of adding to it. */
+private const val SETTLE_HOLD_MS = 400L
 
 /** How long the picture's place has to hold still before Android is told it (where the small window grows from). */
 private const val PIP_BOUNDS_SETTLE_MS = 150L

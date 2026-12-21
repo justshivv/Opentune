@@ -24,14 +24,14 @@
     </FrameLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="52dp" android:layout_marginTop="8dp" android:orientation="horizontal">
         <ImageButton android:id="@+id/widget_previous" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-            android:background="@drawable/widget_tv_key_start" android:src="@drawable/ic_widget_tv_previous" android:scaleType="center"
+            android:background="@drawable/widget_tv_key_start" android:src="@drawable/symbol_skip_previous_rounded" android:tint="#FFF2F2F3" tools:ignore="UseAppTint" android:scaleType="center"
             android:contentDescription="@string/widget_previous" />
         <ImageButton android:id="@+id/widget_play" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
             android:layout_marginStart="6dp" android:layout_marginEnd="6dp"
-            android:background="@drawable/widget_tv_key" android:src="@drawable/ic_widget_tv_play" android:scaleType="center"
+            android:background="@drawable/widget_tv_key" android:src="@drawable/symbol_play_arrow_rounded" android:tint="#FFF2F2F3" tools:ignore="UseAppTint" android:scaleType="center"
             android:contentDescription="@string/widget_play" />
         <ImageButton android:id="@+id/widget_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-            android:background="@drawable/widget_tv_key_end" android:src="@drawable/ic_widget_tv_next" android:scaleType="center"
+            android:background="@drawable/widget_tv_key_end" android:src="@drawable/symbol_skip_next_rounded" android:tint="#FFF2F2F3" tools:ignore="UseAppTint" android:scaleType="center"
             android:contentDescription="@string/widget_next" />
     </LinearLayout>
 </LinearLayout>

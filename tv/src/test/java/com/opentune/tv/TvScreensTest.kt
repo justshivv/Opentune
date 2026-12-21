@@ -20,11 +20,6 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +42,7 @@ import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
 import com.opentune.data.settings.AppSettings
 import com.opentune.playback.AudioFormatInfo
+import com.opentune.ui.theme.AppIcons
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -322,9 +318,9 @@ class TvScreensTest {
                 TvPage(title = "The kit", subtitle = "Cards, buttons, rows and states", scroll = TvScroll.List) {
                     item {
                         Row(Modifier.safeSides(), horizontalArrangement = Arrangement.spacedBy(TvSpace.L), verticalAlignment = Alignment.CenterVertically) {
-                            TvPillButton("Play", {}, icon = Icons.Rounded.PlayArrow, primary = true)
-                            TvPillButton("Shuffle", {}, icon = Icons.Rounded.Shuffle)
-                            TvIconButton(Icons.Rounded.Favorite, "Like", {}, active = true, activeTint = TvColors.Like)
+                            TvPillButton("Play", {}, icon = AppIcons.PlayArrow, primary = true)
+                            TvPillButton("Shuffle", {}, icon = AppIcons.Shuffle)
+                            TvIconButton(AppIcons.Favorite, "Like", {}, active = true, activeTint = TvColors.Like)
                             TvTextTile("Chill", {})
                         }
                     }
@@ -333,7 +329,7 @@ class TvScreensTest {
                             TvSongRow(song(1), {}, index = 1, playing = true)
                             TvSongRow(song(2), {}, index = 2)
                             TvSongRow(song(3), {}, playing = true)
-                            TvRowButton("Streaming quality", {}, subtitle = "Best available", icon = Icons.Rounded.Settings, value = "High")
+                            TvRowButton("Streaming quality", {}, subtitle = "Best available", icon = AppIcons.Settings, value = "High")
                         }
                     }
                     item { TvLoadingState(kind = TvLoadingKind.Rows) }

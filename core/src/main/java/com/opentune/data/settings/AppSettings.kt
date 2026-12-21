@@ -10,10 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -242,16 +242,36 @@ data class ThemeSettings(
 
     )
 
-/** Reverb presets map onto android.media.audiofx.PresetReverb's. */
+/**
+ * Reverb levels, rung on the room's own tail engine
+ * ([com.opentune.playback.dsp.RoomSim] with no placing): one reverb in
+ * the app, not Android's PresetReverb beside the room's. The numbers
+ * mean what [RoomPreset]'s mean — [size] scales the early echoes'
+ * arrival, [wet] their level, [damping] how much treble they lose,
+ * [decay] how many seconds the late tail rings, [tail] how much of it
+ * is heard — tuned a touch wetter than the room presets, because the
+ * direct sound here stands untouched in front of them instead of
+ * being placed in the room with them. A small room is close, dry and
+ * stops soon after the note; a large hall answers late and keeps
+ * ringing; a plate is bright, its damping low, the way a plate is.
+ * Entry names are what is saved, so they do not change.
+ */
 @Serializable
-enum class ReverbLevel(val label: String, val preset: Short) {
-    OFF("Off", 0),
-    SMALL_ROOM("Small room", 1),
-    MEDIUM_ROOM("Room", 2),
-    LARGE_ROOM("Large room", 3),
-    MEDIUM_HALL("Hall", 4),
-    LARGE_HALL("Large hall", 5),
-    PLATE("Plate", 6),
+enum class ReverbLevel(
+    val label: String,
+    val size: Float,
+    val wet: Float,
+    val damping: Float,
+    val decay: Float,
+    val tail: Float,
+) {
+    OFF("Off", 1f, 0f, 0.5f, 0.1f, 0f),
+    SMALL_ROOM("Small room", 0.55f, 0.32f, 0.6f, 0.7f, 0.3f),
+    MEDIUM_ROOM("Room", 1f, 0.5f, 0.5f, 1.3f, 0.48f),
+    LARGE_ROOM("Large room", 1.35f, 0.62f, 0.45f, 1.9f, 0.6f),
+    MEDIUM_HALL("Hall", 1.7f, 0.72f, 0.4f, 2.6f, 0.7f),
+    LARGE_HALL("Large hall", 2f, 0.85f, 0.38f, 3.8f, 0.85f),
+    PLATE("Plate", 1.15f, 0.7f, 0.18f, 2.2f, 0.78f),
 }
 
 @Serializable
@@ -259,6 +279,13 @@ data class SoundSettings(
     val speed: Float = 1f,
     val pitch: Float = 1f,
     val reverb: ReverbLevel = ReverbLevel.OFF,
+    /**
+     * How much of the chosen reverb is heard: 0 none of it, 1 the level
+     * as tuned, up to 1.5 for more. Scales the echoes and the tail
+     * together; the gallery's amount slider drives it. A preset still
+     * matches only at 1, so turning it makes the sound custom, honestly.
+     */
+    val reverbAmount: Float = 1f,
     /** 0..1000; drives the low-shelf in [com.opentune.playback.dsp.AudioDsp]. */
     val bassBoost: Int = 0,
     /** The sound circling around the listener's head. */
@@ -433,6 +460,233 @@ enum class EqPreset(val label: String, val bands: List<Float>, val summary: Stri
     CLASSICAL("Classical", listOf(3f, 3f, 2.5f, 2f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, -1f, -1.5f, -2f, -2.5f), "A hall's warmth, gentle highs", EqGroup.GENRE),
 }
 
+/**
+ * The room the 3D room effect places the music in. Each preset is its
+ * own room, not a louder copy of the next: [size] scales the early
+ * echoes' arrival times, [wet] their level, [damping] how much treble
+ * the walls take, [decay] how many seconds the room's late tail rings
+ * before it is gone, and [tail] how much of that tail is heard. A
+ * studio is close and dry and stops with the note; a hall answers
+ * late, bright enough to hear, and keeps ringing after it.
+ */
+@Serializable
+enum class RoomPreset(
+    val label: String,
+    val summary: String,
+    val size: Float,
+    val wet: Float,
+    val damping: Float,
+    val decay: Float,
+    val tail: Float,
+) {
+    STUDIO("Studio", "Close and dry — the room stops with the note", 0.55f, 0.3f, 0.65f, 0.5f, 0.25f),
+    LIVING_ROOM("Living room", "A short warm ring around the music", 1f, 0.5f, 0.5f, 1.1f, 0.42f),
+    HALL("Hall", "Answers late and keeps ringing after the note", 1.9f, 0.8f, 0.4f, 3.4f, 0.75f),
+    CLUB("Club", "Bigger and brighter, hanging in the air", 1.35f, 0.65f, 0.25f, 1.9f, 0.6f),
+}
+
+/**
+ * The 3D room: the music plays from [sourceX]/[sourceY] and is heard at
+ * [listenerX]/[listenerY], in room coordinates from -1 (left, or the back
+ * wall) to 1 (right, or the front wall) — x and y are the floor plane,
+ * so height keeps its own name: [sourceHeight] and [listenerHeight]
+ * run 0 at the floor to 1 at the ceiling. The listener's back is to the
+ * viewer in the room picture: they face the front wall, away from us,
+ * so their left is the picture's left and the front is the deep end of
+ * the room. Dragging either point in Audio Lab moves the sound with
+ * it; the gap between them is what the ears are given — direction,
+ * distance and the room's own echoes.
+ */
+/** What the room's walls are made of: how much treble each echo keeps. */
+@Serializable
+enum class RoomWalls(val label: String, val dampingScale: Float) {
+    SOFT("Soft", 1.35f),
+    WOOD("Wood", 1f),
+    CONCRETE("Concrete", 0.55f),
+}
+
+@Serializable
+data class RoomSettings(
+    val enabled: Boolean = false,
+    val preset: RoomPreset = RoomPreset.LIVING_ROOM,
+    val sourceX: Float = 0f,
+    val sourceY: Float = 0.45f,
+    val listenerX: Float = 0f,
+    val listenerY: Float = -0.2f,
+    /** How high the music stands, 0 floor to 1 ceiling; the picture's own height until moved. */
+    val sourceHeight: Float = 0.42f,
+    /** How high the listener sits, 0 floor to 1 ceiling; the picture's own height until moved. */
+    val listenerHeight: Float = 0.39f,
+    /** Wall material over the preset's own damping; Wood leaves it as designed. */
+    val walls: RoomWalls = RoomWalls.WOOD,
+    /** Room size over the preset's: 0.6 a closer room, 1.6 a larger one. */
+    val sizeScale: Float = 1f,
+    /** How much of the room is heard: 0 dry placement only, 1 the preset as designed. */
+    val amount: Float = 1f,
+) {
+    /** The room as heard, preset and the listener's own shaping together. */
+    val heardSize: Float get() = preset.size * sizeScale.coerceIn(0.6f, 1.6f)
+    val heardWet: Float get() = preset.wet * amount.coerceIn(0f, 1f)
+    val heardDamping: Float get() = (preset.damping * walls.dampingScale).coerceIn(0.05f, 0.95f)
+    val heardDecay: Float get() = preset.decay * (0.7f + 0.3f * sizeScale.coerceIn(0.6f, 1.6f))
+    val heardTail: Float get() = preset.tail * amount.coerceIn(0f, 1f)
+
+    /**
+     * Where the source sits from the listener: -1 at their left ear,
+     * 1 at their right. The listener faces the front wall with their
+     * back to the viewer, so their left hand points at smaller x —
+     * the same side the picture and the Left to right slider call
+     * left. A source placed at smaller x than the listener stands by
+     * their left ear and must be heard on the left.
+     */
+    val azimuth: Float get() = (sourceX - listenerX).coerceIn(-1.6f, 1.6f) / 1.6f
+
+    /**
+     * How far in front of the listener the source is: 1 at the front
+     * wall (deeper in the picture, beyond the listener), -1 behind
+     * them (toward the viewer).
+     */
+    val front: Float get() = ((sourceY - listenerY) / 1.6f).coerceIn(-1f, 1f)
+
+    /**
+     * The ceiling the height readouts count to, in metres. It grows
+     * gently with the room — a hall stands taller than a studio, but
+     * no preset puts the music on a shelf nobody can reach.
+     */
+    val ceilingMetres: Float get() = 2.4f + heardSize * 0.8f
+
+    /** The vertical gap in room units: the full floor-to-ceiling span counts as one. */
+    private val heightGap: Float
+        get() = sourceHeight.coerceIn(0f, 1f) - listenerHeight.coerceIn(0f, 1f)
+
+    /** Source-to-listener distance in room units, height included, 0..~3. */
+    val distance: Float
+        get() {
+            val dx = sourceX - listenerX
+            val dy = sourceY - listenerY
+            val dz = heightGap
+            return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+        }
+
+    /**
+     * How far above the listener's ears the music stands, as the
+     * sine of its elevation angle: 1 straight overhead, -1 straight
+     * underfoot, 0 level with the ears. Only the gap counts —
+     * raising both points together changes nothing the ears hear.
+     */
+    val elevation: Float
+        get() {
+            val dz = heightGap
+            val d = distance
+            return if (d < 0.001f) 0f else (dz / d).coerceIn(-1f, 1f)
+        }
+}
+
+/** How the two ears are fed for headphones; the room stands it down while it stands. */
+@Serializable
+enum class CrossfeedChoice(val label: String) {
+    OFF("Off"),
+    CROSSFEED("Crossfeed"),
+    VIRTUAL_SPEAKERS("Virtual speakers"),
+}
+
+/** Which ReplayGain tag levels a song, when the song carries one. */
+@Serializable
+enum class ReplayGainChoice(val label: String) {
+    OFF("Off"),
+    TRACK("Track"),
+    ALBUM("Album"),
+}
+
+/** How much machine the effects engines may spend; Auto reads the device. */
+@Serializable
+enum class EffectsQuality(val label: String) {
+    AUTO("Auto"),
+    LOW("Low"),
+    MEDIUM("Medium"),
+    HIGH("High"),
+}
+
+/**
+ * The effects engines' settings, as one snapshot: headphone feeding,
+ * the stem room, the studio rack, the mixer sends and loudness.
+ * Every engine is off by default, so a saved state from before these
+ * existed reads back exactly as it sounded — the whole state is one
+ * JSON document and missing keys take these defaults.
+ */
+@Serializable
+data class EngineSettings(
+    val crossfeed: CrossfeedChoice = CrossfeedChoice.OFF,
+    /** How much of the feeding is heard, 0..1. */
+    val crossfeedAmount: Float = 1f,
+    /** Where the sound crossing to the far ear starts to dull, in Hz. */
+    val crossfeedCutoffHz: Float = 700f,
+    /** How much of the other channel crosses, in dB. */
+    val crossfeedFeedDb: Float = -6f,
+    /** Where each virtual speaker stands from straight ahead, in degrees. */
+    val speakerAngleDeg: Float = 30f,
+    /** Sort the song into stems and stand each one in a room. */
+    val stemRoom: Boolean = false,
+    /** How much of the stem room's answer is heard, 0..1. */
+    val stemWet: Float = 0.5f,
+    /** Room size over the reference room: 1 is as designed. */
+    val stemSize: Float = 1f,
+    /** How much the stem room's walls swallow, 0 bare to 1 dead. */
+    val stemAbsorption: Float = 0.35f,
+    /** Where the voice stem stands, degrees from straight ahead. */
+    val stemVoiceAzimuth: Float = 0f,
+    /** How wide the left and right stems stand, in degrees each side. */
+    val stemSidesAzimuth: Float = 55f,
+    /** The studio rack: gate, compressor, saturation and friends, in order. */
+    val studioRack: Boolean = false,
+    val gate: Boolean = false,
+    /** Level under which the gate closes, in dB. */
+    val gateThresholdDb: Float = -40f,
+    val compressor: Boolean = false,
+    /** How hard the compressor works, 0 gentle to 1 firm. */
+    val compressorAmount: Float = 0.5f,
+    val transient: Boolean = false,
+    /** Positive sharpens attacks, negative softens them, -1..1. */
+    val transientAttack: Float = 0f,
+    val saturation: Boolean = false,
+    /** Drive into the saturation curve; 1 is clean. */
+    val saturationDrive: Float = 2f,
+    val filter: Boolean = false,
+    /** The rack filter's cutoff, in Hz. */
+    val filterCutoffHz: Float = 8000f,
+    val chorus: Boolean = false,
+    /** How much chorus is mixed in, 0..1. */
+    val chorusMix: Float = 0.5f,
+    val delay: Boolean = false,
+    /** How much delay is mixed in, 0..1. */
+    val delayMix: Float = 0.3f,
+    /** Time between delay repeats, in milliseconds. */
+    val delayTimeMs: Float = 375f,
+    val stereo: Boolean = false,
+    /** Stereo width: 0 mono, 1 unchanged, 2 double. */
+    val stereoWidth: Float = 1f,
+    /** Fold everything to mono. */
+    val mono: Boolean = false,
+    /** Route the rack and the room as sends beside the dry sound. */
+    val mixer: Boolean = false,
+    /** The dry sound's level in the mixer. */
+    val mixerDry: Float = 1f,
+    /** How much sound is sent through the rack. */
+    val mixerRackSend: Float = 0.5f,
+    /** How much sound is sent through the room. */
+    val mixerRoomSend: Float = 0.5f,
+    /** The rack hears mid and side instead of left and right. */
+    val mixerMidSide: Boolean = false,
+    val replayGain: ReplayGainChoice = ReplayGainChoice.OFF,
+    /** A free level trim on top of ReplayGain, in dB. */
+    val loudnessPreampDb: Float = 0f,
+    /** ReplayGain never pushes a tagged peak past full scale. */
+    val preventClipping: Boolean = true,
+    val quality: EffectsQuality = EffectsQuality.AUTO,
+    /** Pause the engines rather than stutter when the device cannot keep up. */
+    val watchdog: Boolean = true,
+)
+
 @Serializable
 data class PlaybackSettings(
     /** The sleep timer fades the music out over its last minutes instead of stopping it dead. */
@@ -472,6 +726,10 @@ data class PlaybackSettings(
     val dsdOverPcm: Boolean = false,
     /** The "Clarity" tone curve in the app's DSP. */
     val clarity: Boolean = false,
+    /** The 3D room the music plays in, placed by hand in Audio Lab. */
+    val room: RoomSettings = RoomSettings(),
+    /** The effects engines: crossfeed, stem room, studio rack, mixer, loudness. */
+    val engines: EngineSettings = EngineSettings(),
     /**
      * When the queue runs out, recommended songs keep coming. On, and saved under a new name so
      * it comes on once for everyone who had turned it off.
@@ -831,6 +1089,8 @@ data class InterfaceSettings(
      * the screen's edge and the mini player has the bottom to itself.
      */
     val dockSlidesAway: Boolean = false,
+    /** The dock shows its tab icons alone, without their names under them. */
+    val hideDockLabels: Boolean = false,
     /** How one page gives way to the next. */
     val pageTransition: PageTransition = PageTransition.SLIDE,
     val lyricsAlign: LyricsAlign = LyricsAlign.LEFT,
@@ -1202,6 +1462,50 @@ data class LyricsSettings(
 
 val DEFAULT_LYRICS_SOURCES = LyricsSource.entries.map(::LyricsSourceEntry)
 
+/**
+ * The orbit and the room take turns. 8D and Space move the sound round
+ * the listener's head; the room stands it in one placed spot. Both at
+ * once fight over the same ear cues, so the settings themselves refuse
+ * the pair — here, in one place every change passes through, not in
+ * each screen that can flip either switch. Presets and imports obey
+ * for free: an orbit preset (8D, 3D) turns the room off, every other
+ * preset leaves the room exactly as it was, and a backup carrying both
+ * comes in with one of them off. Reverb is not part of this: it rings
+ * on the room's own tail, the room wins while it is on, and neither
+ * turns the other off.
+ *
+ * Who wins is whoever was just switched on. When both arrive together
+ * — a stored or imported state already carrying the pair — the room
+ * wins: its placing is work the listener did by hand, the orbit is one
+ * tap to bring back. The same goes for a state that somehow already
+ * holds both: the next change settles it, for whichever side that
+ * change touched, and for the room when it touched neither. Nothing
+ * is ever switched back on here: turning the winner off leaves the
+ * loser off, to be chosen again on purpose.
+ */
+fun reconcileOrbitAndRoom(old: SettingsState, new: SettingsState): SettingsState {
+    val orbitOn = new.sound.eightD != EightD.OFF || new.sound.space != Space3DSpeed.OFF
+    if (!orbitOn || !new.playback.room.enabled) return new
+    val orbitArrived = old.sound.eightD == EightD.OFF && old.sound.space == Space3DSpeed.OFF
+    val roomArrived = !old.playback.room.enabled
+    val orbitTouched = new.sound.eightD != old.sound.eightD || new.sound.space != old.sound.space
+    val roomTouched = new.playback.room != old.playback.room
+    val orbitWins = when {
+        // Just switched on, alone: the newest choice stands.
+        orbitArrived && !roomArrived -> true
+        // The room just arrived, alone or together with the orbit.
+        roomArrived -> false
+        // Both were already on: the side this change touched stands.
+        orbitTouched && !roomTouched -> true
+        else -> false
+    }
+    return if (orbitWins) {
+        new.copy(playback = new.playback.copy(room = new.playback.room.copy(enabled = false)))
+    } else {
+        new.copy(sound = new.sound.copy(eightD = EightD.OFF, space = Space3DSpeed.OFF))
+    }
+}
+
 /** Everything persisted, as one document: what's stored, exported and imported. */
 @Serializable
 data class SettingsState(
@@ -1357,7 +1661,9 @@ object AppSettings {
         val saved = p.getString(K_STATE, null)?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
         val migrated = saved?.let(::migrateGlassStyle)
         val stored = migrated?.let { runCatching { json.decodeFromJsonElement(SettingsState.serializer(), it) }.getOrNull() }
-        publish(stored ?: migrateLegacy(p))
+        // A state saved before the orbit and the room took turns may
+        // carry both; it loads settled, the room standing.
+        publish(reconcileOrbitAndRoom(SettingsState(), stored ?: migrateLegacy(p)))
         // Moved to the new glass style: written back at once, so it's moved only this once
         // and a later choice of the old default (now Frosted) is kept.
         if (stored != null && migrated !== saved) {
@@ -1407,7 +1713,9 @@ object AppSettings {
     }
 
     private fun update(transform: (SettingsState) -> SettingsState) {
-        publish(transform(_state.value))
+        // Every change — a switch, a preset, an import — settles the
+        // orbit against the room here, against what stood before it.
+        publish(reconcileOrbitAndRoom(_state.value, transform(_state.value)))
         dirty.set(true)
         persistJob?.cancel()
         persistJob = persistScope.launch {

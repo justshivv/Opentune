@@ -1,15 +1,19 @@
 package com.opentune.ui.theme
 
-import com.opentune.R
+import com.opentune.core.R
 
 /**
- * The app's icons: Google's Material Symbols (Rounded style, Apache 2.0 —
- * see THIRD_PARTY_NOTICES). The artwork lives in res/drawable as symbol_*
- * vector drawables; this file is the one place that lists them, so screens
- * just call an icon by name: AppIcons.History.
- * To add one: drop its drawable in res/drawable and give it a line here.
+ * Every surface's icons: Google's Material Symbols (Rounded style, Apache
+ * 2.0 — see THIRD_PARTY_NOTICES). The artwork lives in core's res/drawable
+ * as symbol_* vector drawables and this file, also in core, is the one
+ * registry that lists them, so the phone, TV, watch, car and widgets all
+ * call an icon by the same name: AppIcons.History. The desktop has no
+ * Android resources to load, so its shim mirrors these names with the same
+ * Material icons as vectors.
+ * To add one: drop its drawable in core's res/drawable and give it a line
+ * here.
  */
-internal object AppIcons {
+object AppIcons {
     val AccountCircle = R.drawable.symbol_account_circle
     val Add = R.drawable.symbol_add_rounded
     val Album = R.drawable.symbol_album
@@ -51,6 +55,7 @@ internal object AppIcons {
     val CloudOff = R.drawable.symbol_cloud_off_rounded
     val CloudUpload = R.drawable.symbol_cloud_upload_rounded
     val Code = R.drawable.symbol_code_rounded
+    val Computer = R.drawable.symbol_computer_rounded
     val ContentCopy = R.drawable.symbol_content_copy_rounded
     val ContentPaste = R.drawable.symbol_content_paste_rounded
     val Delete = R.drawable.symbol_delete_rounded
@@ -62,6 +67,7 @@ internal object AppIcons {
     val Dock = R.drawable.symbol_dock_to_bottom
     val Download = R.drawable.symbol_download_rounded
     val DownloadDone = R.drawable.symbol_download_done_rounded
+    val Downloading = R.drawable.symbol_downloading_rounded
     val DragHandle = R.drawable.symbol_drag_handle_rounded
     val Draw = R.drawable.symbol_draw_rounded
     val Edit = R.drawable.symbol_edit_rounded
@@ -124,9 +130,11 @@ internal object AppIcons {
     val LightMode = R.drawable.symbol_light_mode_rounded
     val LineWeight = R.drawable.symbol_line_weight_rounded
     val Link = R.drawable.symbol_link_rounded
+    val LinkOff = R.drawable.symbol_link_off_rounded
     val LocalFireDepartment = R.drawable.symbol_local_fire_department_rounded
     val LocationOff = R.drawable.symbol_location_off_rounded
     val Lock = R.drawable.symbol_lock
+    val Login = R.drawable.symbol_login_rounded
     val Logout = R.drawable.symbol_logout_rounded
     val Lyrics = R.drawable.symbol_lyrics_rounded
     val ManageAccounts = R.drawable.symbol_manage_accounts_rounded
@@ -142,11 +150,14 @@ internal object AppIcons {
     val NetworkCell = R.drawable.symbol_network_cell_rounded
     val NewReleases = R.drawable.symbol_fiber_new_rounded
     val NorthWest = R.drawable.symbol_north_west_rounded
+    /** The playback notification's small icon; media3 also finds it by name. */
+    val NotificationMark = R.drawable.media3_notification_small_icon
     val Notifications = R.drawable.symbol_notifications_rounded
     val NotificationsActive = R.drawable.symbol_notifications_active_rounded
     val OpenInNew = R.drawable.symbol_open_in_new_rounded
     val Palette = R.drawable.symbol_palette
     val Pause = R.drawable.symbol_pause_rounded
+    val PauseCircle = R.drawable.symbol_pause_circle_rounded
     val People = R.drawable.symbol_group_rounded
     val Person = R.drawable.symbol_person_rounded
     val PersonOutline = R.drawable.symbol_person_outline_rounded
@@ -160,6 +171,7 @@ internal object AppIcons {
     val PlaylistAdd = R.drawable.symbol_playlist_add_rounded
     val PlaylistPlay = R.drawable.symbol_playlist_play_rounded
     val Podcasts = R.drawable.symbol_podcasts_rounded
+    val PowerSettingsNew = R.drawable.symbol_power_settings_new_rounded
     val Public = R.drawable.symbol_public
     val PushPin = R.drawable.symbol_keep_rounded
     val QrCode2 = R.drawable.symbol_qr_code_2_rounded

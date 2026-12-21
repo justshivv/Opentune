@@ -70,6 +70,25 @@ object PlaybackRequests {
      */
     @Volatile var soundingPosition: (() -> Long)? = null
 
+    /**
+     * Where the main player's song is being heard, in milliseconds,
+     * whenever the service is alive; null otherwise. This is the
+     * ordinary heard position — [soundingPosition] only takes over
+     * from it while a quality switch has another player sounding the
+     * song. Pictures that must move with the sound (the orbit) read
+     * the song's position from here and ask what the sound was doing
+     * at that moment, instead of keeping a clock of their own that
+     * starts from an arbitrary offset. Read on the main thread only.
+     */
+    @Volatile var heardPosition: (() -> Long)? = null
+
+    /**
+     * Whether the main player is actually sounding, for pictures
+     * that move with the sound and must freeze on pause; null
+     * while the service isn't alive. Read on the main thread only.
+     */
+    @Volatile var playing: (() -> Boolean)? = null
+
     private val _upgrade = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val upgrade: kotlinx.coroutines.flow.SharedFlow<Unit> = _upgrade
 

@@ -28,8 +28,6 @@ import kotlin.math.sqrt
  * it moves an ordinary stereo song around you.
  */
 internal class Space3D(private val sampleRate: Int) {
-    private var turn = 0.0
-    private var clock = 0.0
     private val ear = Array(2) { FloatArray(EAR_SLOTS) }
     private var earAt = 0
     private val shadow = FloatArray(2)
@@ -46,15 +44,19 @@ internal class Space3D(private val sampleRate: Int) {
     var y = 1f; private set
     var z = 0f; private set
 
-    /** Moves [frame] (stereo, in place) one sample along a turn of [periodSeconds]. */
-    fun process(frame: FloatArray, periodSeconds: Float) {
-        turn += 2 * PI / (periodSeconds * sampleRate)
-        if (turn > 2 * PI) turn -= 2 * PI
-        clock += 1.0 / sampleRate
+    /**
+     * Moves [frame] (stereo, in place) to where the shared orbit
+     * integrator stands: [turn] around the head and [tiltPhase] in
+     * the circle's slow tip, both unwrapped radians. The phase is
+     * integrated once, in the processor, for both orbit modes, so
+     * this only places the sound — it keeps no clock of its own to
+     * disagree with 8D's when the mode switches.
+     */
+    fun process(frame: FloatArray, turn: Double, tiltPhase: Double) {
         // The circle tilts about the left-right axis and back, once every few
         // turns: the front of the circle rises overhead while the back dips
         // below, then the other way.
-        val tilt = TILT_MAX * sin(2 * PI * clock / (periodSeconds * TILT_TURNS))
+        val tilt = TILT_MAX * sin(tiltPhase)
         val ahead = cos(turn)
         x = sin(turn).toFloat()
         y = (ahead * cos(tilt)).toFloat()
@@ -179,9 +181,8 @@ internal class Space3D(private val sampleRate: Int) {
         const val ROOM_SLOTS = 8192
         /** Filters follow the sound this often, in samples. */
         const val UPDATE_EVERY = 32
-        /** How far the circle tips up and down, and over how many turns it swings once. */
+        /** How far the circle tips up and down; it swings once per three turns of the shared integrator. */
         val TILT_MAX = 75.0 * PI / 180
-        const val TILT_TURNS = 3.0
         val ROOM_TAPS_MS = listOf(7.3f, 11.1f, 17.9f, 23.3f, 31.7f, 37.1f)
         val ROOM_GAINS = floatArrayOf(0.13f, 0.12f, 0.09f, 0.08f, 0.05f, 0.045f)
     }

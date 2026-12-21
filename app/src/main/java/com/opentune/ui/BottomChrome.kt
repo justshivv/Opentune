@@ -120,6 +120,22 @@ private val CAPSULE_INSET = 4.dp
 /** At this many tabs or fewer (Explore moved into Search), the tabs' icons and names are a size up. */
 private const val ROOMY_TABS = 3
 
+/**
+ * The one icon size every destination in the chrome wears, Search included:
+ * a size up while the tabs are roomy, the standard size once they crowd.
+ * Nothing in the dock or beside it sizes its icon on its own, so the row
+ * can never drift apart when the tab count or the labels change.
+ */
+internal fun dockIconSize(roomy: Boolean): Dp = if (roomy) 29.dp else 25.dp
+
+/**
+ * Search's glyph fills less of its box than the tabs' do: on the shared
+ * 24 viewport the tab glyphs draw 20 across, the magnifier only 17.575,
+ * the rest being empty margin. Its box grows by the ratio, so the glyph
+ * the eye sees stands the same size as the tabs' beside it.
+ */
+private const val SEARCH_GLYPH = 20f / 17.575f
+
 /** Between the now-playing card and the dock, and between the dock and Search. */
 private val CARD_GAP = 8.dp
 private val SEARCH_GAP = 10.dp
@@ -239,6 +255,8 @@ fun BottomChrome(
     dockAway: Boolean = false,
     lens: DockLens = DockLens.STRETCH,
     reduceMotion: Boolean = false,
+    /** The tabs wear their icons alone; their names stay for accessibility. */
+    hideLabels: Boolean = false,
 ) {
     // On destination pages the dock and Search slide away past the
     // screen's edge and the mini player has the bottom to itself. [away]
@@ -264,6 +282,7 @@ fun BottomChrome(
         if (reduceMotion) DockLens.GLIDE else lens,
         { awayProgress.value },
         CHROME_TAB_HEIGHT + navBottom + 32.dp,
+        hideLabels,
     )
     val chrome: @Composable (Boolean, () -> Float, Modifier) -> Unit = { folded, progress, m ->
         when (motion) {
@@ -309,6 +328,7 @@ private class ChromeContent(
     val away: () -> Float,
     /** How far the dock and Search travel to clear the screen's edge. */
     val drop: Dp,
+    val hideLabels: Boolean,
 )
 
 /** The spring each [DockMotion] runs on, from open to folded and back. */
@@ -433,6 +453,8 @@ private fun MinimizeChrome(
                     away = c.away,
                     awayDrop = c.drop
                 ),
+                roomy = c.tabs.size <= ROOMY_TABS,
+                hideLabels = c.hideLabels,
                 onClick = {
                     if (!c.searchSelected) haptics.tick()
                     c.onSearch()
@@ -540,6 +562,8 @@ private fun CapsuleChrome(
                                 awayDrop = c.drop,
                             )
                             .graphicsLayer { alpha = 1f - ramp(0f, 0.45f, progress()) },
+                        roomy = c.tabs.size <= ROOMY_TABS,
+                        hideLabels = c.hideLabels,
                         onClick = onSearch,
                         onLongPress = { c.onSearchLongPress() },
                     )
@@ -571,6 +595,8 @@ private fun CapsuleChrome(
                         away = c.away,
                         awayDrop = c.drop
                     ),
+                    roomy = c.tabs.size <= ROOMY_TABS,
+                    hideLabels = c.hideLabels,
                     onClick = onSearch,
                     onLongPress = { c.onSearchLongPress() },
                 )
@@ -670,6 +696,8 @@ private fun SinkChrome(
                         Spacer(Modifier.width(SEARCH_GAP))
                         SearchOrb(
                             c.searchSelected,
+                            roomy = c.tabs.size <= ROOMY_TABS,
+                            hideLabels = c.hideLabels,
                             onClick = {
                                 if (!c.searchSelected) haptics.tick()
                                 c.onSearch()
@@ -701,7 +729,8 @@ private fun SinkChrome(
                             scaleX = s
                             scaleY = s
                         },
-                    c.onExpand,
+                    roomy = c.tabs.size <= ROOMY_TABS,
+                    onClick = c.onExpand,
                 )
             }
         }
@@ -790,242 +819,243 @@ private fun DockPill(
         label = "lensAlpha"
     )
     Box(modifier) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .dockShadow(pill, soft = expressive)
-            .lensSource(lensSource)
-            .glass(pill, tint = ink.film ?: MaterialTheme.colorScheme.surfaceContainerHigh)
-            .dockHighlight(pill)
-            .clip(pill)
-            .pointerInput(c.tabs.size, folded, slot) {
-                // Folded, the overlay inside owns every touch (it expands the dock).
-                if (!folded) {
-                    val slotPx = slot.toPx()
-                    val insetPx = DOCK_INSET.toPx()
-                    val strayPx = 48.dp.toPx()
-                    fun slotAt(x: Float): Int =
-                        ((x - insetPx) / slotPx).toInt().coerceIn(0, currentContent.tabs.size - 1)
-
-                    // The finger's centre in slot space, kept inside the end
-                    // slots so the lens never slides past the dock.
-                    fun centreAt(x: Float): Dp {
-                        val half = slotPx / 2
-                        // An empty range (no room for the tabs) would throw: it stays at the first.
-                        return (x - insetPx).coerceIn(
-                            half,
-                            maxOf(half, slotPx * currentContent.tabs.size - half)
-                        ).toDp()
-                    }
-                    awaitEachGesture {
-                        // The initial pass watches the press before the items
-                        // see it. The scrub is a long-press feature: a plain
-                        // press or a quick swipe never engages it — the finger
-                        // must hold still past the long-press timeout first.
-                        val down = awaitFirstDown(
-                            requireUnconsumed = false,
-                            pass = PointerEventPass.Initial
-                        )
-                        suppressTap = false
-                        var dragging = false
-                        try {
-                            // Phase one: wait out the long press. Only lifting
-                            // early cancels it — the finger may already be
-                            // moving; what counts is that it stayed down.
-                            var lastX = down.position.x
-                            val engaged = withTimeoutOrNull(160L) {
-                                var alive = true
-                                while (alive) {
-                                    val e = awaitPointerEvent(PointerEventPass.Initial)
-                                    val ch = e.changes.firstOrNull { it.id == down.id }
-                                    if (ch == null || !ch.pressed) {
-                                        alive = false
-                                    } else {
-                                        lastX = ch.position.x
-                                    }
-                                }
-                                false
-                            } ?: true
-                            if (engaged) {
-                                // Held: the lens swells, and scrubbing is live
-                                // from exactly where the finger rests.
-                                fingerDown = true
-                                dragging = true
-                                dragTarget = slotAt(lastX)
-                                dragCentre = centreAt(lastX)
-                                haptics.tick()
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val change =
-                                        event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) {
-                                        change.consume()
-                                        suppressTap = true
-                                        val target = dragTarget
-                                        val strayed =
-                                            kotlin.math.abs(change.position.y - down.position.y) > strayPx
-                                        if (target != null && !strayed && target != currentShown) {
-                                            haptics.tick()
-                                            currentContent.onSelect(target)
-                                        }
-                                        break
-                                    }
-                                    change.consume()
-                                    dragCentre = centreAt(change.position.x)
-                                    val s = slotAt(change.position.x)
-                                    if (s != dragTarget) {
-                                        dragTarget = s
-                                        haptics.tick()
-                                    }
-                                }
-                            }
-                        } finally {
-                            dragTarget = null
-                            fingerDown = false
-                            dragCentre = null
-                        }
-                    }
-                }
-            },
-    ) {
-        val (left, right) = rememberStretchingLens(dragTarget ?: resting, slot, if (expressive) DockLens.JELLY else c.lens, dragCentre)
-        // Held, the lens swells a little, the way iOS's does; let go and it
-        // springs back to its natural size.
-        val lensScale by animateFloatAsState(
-            if (fingerDown) 1.10f else 1f,
-            spring(dampingRatio = 0.45f, stiffness = 400f),
-            label = "lensScale"
-        )
-
         Box(
             Modifier
-                .layout { measurable, constraints ->
-                    val inset = DOCK_INSET.roundToPx()
-                    val w = (full - DOCK_INSET * 2).roundToPx().coerceAtLeast(0)
-                    val h = (constraints.maxHeight - inset * 2).coerceAtLeast(0)
-                    val placeable = measurable.measure(Constraints.fixed(w, h))
-                    // From the open tab's own place to [anchor].
-                    val slide = (anchor - DOCK_INSET - slot * (resting + 0.5f)).toPx() * fold()
-                    layout(
-                        constraints.maxWidth,
-                        constraints.maxHeight
-                    ) { placeable.place(inset + slide.roundToInt(), inset) }
+                .fillMaxSize()
+                .dockShadow(pill, soft = expressive)
+                .lensSource(lensSource)
+                .glass(pill, tint = ink.film ?: MaterialTheme.colorScheme.surfaceContainerHigh)
+                .dockHighlight(pill)
+                .clip(pill)
+                .pointerInput(c.tabs.size, folded, slot) {
+                    // Folded, the overlay inside owns every touch (it expands the dock).
+                    if (!folded) {
+                        val slotPx = slot.toPx()
+                        val insetPx = DOCK_INSET.toPx()
+                        val strayPx = 48.dp.toPx()
+                        fun slotAt(x: Float): Int =
+                            ((x - insetPx) / slotPx).toInt().coerceIn(0, currentContent.tabs.size - 1)
+
+                        // The finger's centre in slot space, kept inside the end
+                        // slots so the lens never slides past the dock.
+                        fun centreAt(x: Float): Dp {
+                            val half = slotPx / 2
+                            // An empty range (no room for the tabs) would throw: it stays at the first.
+                            return (x - insetPx).coerceIn(
+                                half,
+                                maxOf(half, slotPx * currentContent.tabs.size - half)
+                            ).toDp()
+                        }
+                        awaitEachGesture {
+                            // The initial pass watches the press before the items
+                            // see it. The scrub is a long-press feature: a plain
+                            // press or a quick swipe never engages it — the finger
+                            // must hold still past the long-press timeout first.
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial
+                            )
+                            suppressTap = false
+                            var dragging = false
+                            try {
+                                // Phase one: wait out the long press. Only lifting
+                                // early cancels it — the finger may already be
+                                // moving; what counts is that it stayed down.
+                                var lastX = down.position.x
+                                val engaged = withTimeoutOrNull(160L) {
+                                    var alive = true
+                                    while (alive) {
+                                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                                        val ch = e.changes.firstOrNull { it.id == down.id }
+                                        if (ch == null || !ch.pressed) {
+                                            alive = false
+                                        } else {
+                                            lastX = ch.position.x
+                                        }
+                                    }
+                                    false
+                                } ?: true
+                                if (engaged) {
+                                    // Held: the lens swells, and scrubbing is live
+                                    // from exactly where the finger rests.
+                                    fingerDown = true
+                                    dragging = true
+                                    dragTarget = slotAt(lastX)
+                                    dragCentre = centreAt(lastX)
+                                    haptics.tick()
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change =
+                                            event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) {
+                                            change.consume()
+                                            suppressTap = true
+                                            val target = dragTarget
+                                            val strayed =
+                                                kotlin.math.abs(change.position.y - down.position.y) > strayPx
+                                            if (target != null && !strayed && target != currentShown) {
+                                                haptics.tick()
+                                                currentContent.onSelect(target)
+                                            }
+                                            break
+                                        }
+                                        change.consume()
+                                        dragCentre = centreAt(change.position.x)
+                                        val s = slotAt(change.position.x)
+                                        if (s != dragTarget) {
+                                            dragTarget = s
+                                            haptics.tick()
+                                        }
+                                    }
+                                }
+                            } finally {
+                                dragTarget = null
+                                fingerDown = false
+                                dragCentre = null
+                            }
+                        }
+                    }
                 },
         ) {
-            if (hops) Box(
-                Modifier
-                    .offset { IntOffset((motion.x * slot.toPx()).roundToInt(), 0) }
-                    .width(slot)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        val h = motion.hop
-                        // Gone while it's up in the air as the lens; back as it lands, squashing wide and low.
-                        alpha = lensAlpha * (1f - fold()).coerceIn(0f, 1f) * (1f - h.coerceIn(0f, 1f))
-                        scaleX = 1f - 0.10f * h.coerceAtMost(0f)
-                        scaleY = 1f + 0.14f * h.coerceAtMost(0f)
-                    }
-                    .clip(pill)
-                    .background(Brush.verticalGradient(listOf(softPill.copy(alpha = 0.16f), softPill.copy(alpha = 0.07f))))
-                    .border(1.dp, Brush.verticalGradient(listOf(softPill.copy(alpha = 0.28f), softPill.copy(alpha = 0.04f))), pill),
-            ) else Box(
-                Modifier
-                    .offset { IntOffset(left().roundToPx(), 0) }
-                    .layout { measurable, constraints ->
-                        val w = (right() - left()).roundToPx().coerceAtLeast(0)
-                        val placeable =
-                            measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
-                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-                    }
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        alpha = lensAlpha * (1f - fold()).coerceIn(0f, 1f)
-                        scaleX = lensScale
-                        scaleY = lensScale
-                    }
-                    .clip(if (expressive) pill else LENS_SHAPE)
-                    .background(Brush.verticalGradient(listOf(ink.lensTop, ink.lensBottom)))
-                    .then(
-                        if (expressive) Modifier else Modifier.border(
-                            1.dp,
-                            Brush.verticalGradient(listOf(ink.rimTop, ink.rimBottom)),
-                            LENS_SHAPE
-                        )
-                    ),
+            val (left, right) = rememberStretchingLens(dragTarget ?: resting, slot, if (expressive) DockLens.JELLY else c.lens, dragCentre)
+            // Held, the lens swells a little, the way iOS's does; let go and it
+            // springs back to its natural size.
+            val lensScale by animateFloatAsState(
+                if (fingerDown) 1.10f else 1f,
+                spring(dampingRatio = 0.45f, stiffness = 400f),
+                label = "lensScale"
             )
-            Row(Modifier.fillMaxSize()) {
-                c.tabs.forEachIndexed { i, tab ->
-                    DockItem(
-                        tab,
-                        i == shown,
-                        Modifier
-                            .width(slot)
-                            .fillMaxHeight()
-                            // The other tabs fade as the edge reaches them.
-                            .graphicsLayer {
-                                if (i != resting) alpha = (1f - fold() * 1.6f).coerceIn(0f, 1f)
-                            },
-                        collapse = fold,
-                        roomy = c.tabs.size <= ROOMY_TABS,
-                    ) {
-                        if (suppressTap) {
-                            // The release that ended a drag: its selection
-                            // already happened in the drag handler above.
-                            suppressTap = false
-                        } else {
-                            if (i != shown) haptics.tick()
-                            c.onSelect(i)
+
+            Box(
+                Modifier
+                    .layout { measurable, constraints ->
+                        val inset = DOCK_INSET.roundToPx()
+                        val w = (full - DOCK_INSET * 2).roundToPx().coerceAtLeast(0)
+                        val h = (constraints.maxHeight - inset * 2).coerceAtLeast(0)
+                        val placeable = measurable.measure(Constraints.fixed(w, h))
+                        // From the open tab's own place to [anchor].
+                        val slide = (anchor - DOCK_INSET - slot * (resting + 0.5f)).toPx() * fold()
+                        layout(
+                            constraints.maxWidth,
+                            constraints.maxHeight
+                        ) { placeable.place(inset + slide.roundToInt(), inset) }
+                    },
+            ) {
+                if (hops) Box(
+                    Modifier
+                        .offset { IntOffset((motion.x * slot.toPx()).roundToInt(), 0) }
+                        .width(slot)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            val h = motion.hop
+                            // Gone while it's up in the air as the lens; back as it lands, squashing wide and low.
+                            alpha = lensAlpha * (1f - fold()).coerceIn(0f, 1f) * (1f - h.coerceIn(0f, 1f))
+                            scaleX = 1f - 0.10f * h.coerceAtMost(0f)
+                            scaleY = 1f + 0.14f * h.coerceAtMost(0f)
+                        }
+                        .clip(pill)
+                        .background(Brush.verticalGradient(listOf(softPill.copy(alpha = 0.16f), softPill.copy(alpha = 0.07f))))
+                        .border(1.dp, Brush.verticalGradient(listOf(softPill.copy(alpha = 0.28f), softPill.copy(alpha = 0.04f))), pill),
+                ) else Box(
+                    Modifier
+                        .offset { IntOffset(left().roundToPx(), 0) }
+                        .layout { measurable, constraints ->
+                            val w = (right() - left()).roundToPx().coerceAtLeast(0)
+                            val placeable =
+                                measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                        }
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            alpha = lensAlpha * (1f - fold()).coerceIn(0f, 1f)
+                            scaleX = lensScale
+                            scaleY = lensScale
+                        }
+                        .clip(if (expressive) pill else LENS_SHAPE)
+                        .background(Brush.verticalGradient(listOf(ink.lensTop, ink.lensBottom)))
+                        .then(
+                            if (expressive) Modifier else Modifier.border(
+                                1.dp,
+                                Brush.verticalGradient(listOf(ink.rimTop, ink.rimBottom)),
+                                LENS_SHAPE
+                            )
+                        ),
+                )
+                Row(Modifier.fillMaxSize()) {
+                    c.tabs.forEachIndexed { i, tab ->
+                        DockItem(
+                            tab,
+                            i == shown,
+                            Modifier
+                                .width(slot)
+                                .fillMaxHeight()
+                                // The other tabs fade as the edge reaches them.
+                                .graphicsLayer {
+                                    if (i != resting) alpha = (1f - fold() * 1.6f).coerceIn(0f, 1f)
+                                },
+                            collapse = fold,
+                            roomy = c.tabs.size <= ROOMY_TABS,
+                            hideLabels = c.hideLabels,
+                        ) {
+                            if (suppressTap) {
+                                // The release that ended a drag: its selection
+                                // already happened in the drag handler above.
+                                suppressTap = false
+                            } else {
+                                if (i != shown) haptics.tick()
+                                c.onSelect(i)
+                            }
                         }
                     }
                 }
             }
+            if (folded) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .clickable(onClickLabel = "Show navigation", onClick = c.onExpand)
+                        .semantics { role = Role.Button },
+                )
+            }
         }
-        if (folded) {
+        if (hops) {
+            // The raised lens: a round piece of clear glass, about a tab wide and a little taller than
+            // the dock. It grows out of the soft pill as it lifts, flies to the new tab at full size,
+            // and there shrinks back into the pill as the pill fills in again. Where the phone can bend
+            // what's behind it, the tabs under it swell and bend at its rim with a colour fringe.
+            val dark = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
             Box(
                 Modifier
                     .matchParentSize()
-                    .clickable(onClickLabel = "Show navigation", onClick = c.onExpand)
-                    .semantics { role = Role.Button },
+                    .layout { measurable, constraints ->
+                        val h = constraints.maxHeight
+                        val up = motion.hop.coerceIn(0f, 1f)
+                        val round = maxOf(slot.toPx(), h * LENS_HEIGHT)
+                        val w = androidx.compose.ui.util.lerp(slot.toPx(), round, up)
+                        val lh = androidx.compose.ui.util.lerp(h - DOCK_INSET.toPx() * 2, round, up)
+                        val placeable = measurable.measure(Constraints.fixed(w.roundToInt().coerceAtLeast(0), lh.roundToInt().coerceAtLeast(0)))
+                        layout(constraints.maxWidth, h) {
+                            val slide = (anchor - DOCK_INSET - slot * (resting + 0.5f)).toPx() * fold()
+                            val centre = DOCK_INSET.toPx() + slot.toPx() * (motion.x + 0.5f) + slide
+                            placeable.place((centre - w / 2f).roundToInt(), ((h - lh) / 2f).roundToInt())
+                        }
+                    }
+                    .graphicsLayer {
+                        // Fully there for most of the hop, fading only in the last moment of landing.
+                        alpha = (motion.hop / 0.3f).coerceIn(0f, 1f) * lensAlpha * (1f - fold()).coerceIn(0f, 1f)
+                    }
+                    .raisedLens(lensSource, pill, dark)
+                    .border(
+                        1.dp,
+                        Brush.linearGradient(
+                            0f to Color.White.copy(alpha = if (dark) 0.55f else 0.85f),
+                            0.5f to Color.White.copy(alpha = if (dark) 0.08f else 0.2f),
+                            1f to Color.White.copy(alpha = if (dark) 0.35f else 0.6f),
+                        ),
+                        pill,
+                    ),
             )
         }
-    }
-    if (hops) {
-        // The raised lens: a round piece of clear glass, about a tab wide and a little taller than
-        // the dock. It grows out of the soft pill as it lifts, flies to the new tab at full size,
-        // and there shrinks back into the pill as the pill fills in again. Where the phone can bend
-        // what's behind it, the tabs under it swell and bend at its rim with a colour fringe.
-        val dark = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
-        Box(
-            Modifier
-                .matchParentSize()
-                .layout { measurable, constraints ->
-                    val h = constraints.maxHeight
-                    val up = motion.hop.coerceIn(0f, 1f)
-                    val round = maxOf(slot.toPx(), h * LENS_HEIGHT)
-                    val w = androidx.compose.ui.util.lerp(slot.toPx(), round, up)
-                    val lh = androidx.compose.ui.util.lerp(h - DOCK_INSET.toPx() * 2, round, up)
-                    val placeable = measurable.measure(Constraints.fixed(w.roundToInt().coerceAtLeast(0), lh.roundToInt().coerceAtLeast(0)))
-                    layout(constraints.maxWidth, h) {
-                        val slide = (anchor - DOCK_INSET - slot * (resting + 0.5f)).toPx() * fold()
-                        val centre = DOCK_INSET.toPx() + slot.toPx() * (motion.x + 0.5f) + slide
-                        placeable.place((centre - w / 2f).roundToInt(), ((h - lh) / 2f).roundToInt())
-                    }
-                }
-                .graphicsLayer {
-                    // Fully there for most of the hop, fading only in the last moment of landing.
-                    alpha = (motion.hop / 0.3f).coerceIn(0f, 1f) * lensAlpha * (1f - fold()).coerceIn(0f, 1f)
-                }
-                .raisedLens(lensSource, pill, dark)
-                .border(
-                    1.dp,
-                    Brush.linearGradient(
-                        0f to Color.White.copy(alpha = if (dark) 0.55f else 0.85f),
-                        0.5f to Color.White.copy(alpha = if (dark) 0.08f else 0.2f),
-                        1f to Color.White.copy(alpha = if (dark) 0.35f else 0.6f),
-                    ),
-                    pill,
-                ),
-        )
-    }
     }
 }
 
@@ -1112,8 +1142,17 @@ internal fun DockItem(
     modifier: Modifier,
     collapse: () -> Float = { 0f },
     roomy: Boolean = false,
+    hideLabels: Boolean = false,
     onClick: () -> Unit
 ) {
+    // Hiding the names fades them out while the icon settles to the
+    // middle, the same travel folding already makes; the dock keeps
+    // its height either way, so nothing around it moves.
+    val labelProgress by animateFloatAsState(
+        if (hideLabels) 0f else 1f,
+        tween(260, easing = FastOutSlowInEasing),
+        label = "dockLabels",
+    )
     val interaction = remember { MutableInteractionSource() }
     val expressive = com.opentune.ui.theme.expressiveLook()
     val scale by animateFloatAsState(
@@ -1151,10 +1190,10 @@ internal fun DockItem(
                 tint = fg,
                 // With fewer tabs each has more room, and uses it.
                 modifier = Modifier
-                    .size(if (roomy) 29.dp else 25.dp)
+                    .size(dockIconSize(roomy))
                     .graphicsLayer {
                         // Folding into a button, the icon drops to the middle as the name goes.
-                        val c = collapse()
+                        val c = maxOf(collapse(), 1f - labelProgress)
                         val s = scale * (1f + 0.04f * c)
                         scaleX = s
                         scaleY = s
@@ -1177,22 +1216,46 @@ internal fun DockItem(
                 .padding(top = 2.dp)
                 .graphicsLayer {
                     val c = collapse()
-                    alpha = (1f - c * 2.5f).coerceIn(0f, 1f)
+                    alpha = (1f - c * 2.5f).coerceIn(0f, 1f) * labelProgress
                     translationY = 6.dp.toPx() * c
                 },
         )
     }
 }
 
-/** Search on its own: a glass circle that fills with the accent while search is open. */
+/**
+ * Search on its own: a glass circle that fills with the accent while search
+ * is open. Its icon wears the dock's one size ([dockIconSize] for the same
+ * [roomy] tabs, grown by [SEARCH_GLYPH] for its emptier box), lifts the
+ * same 4% while the tabs' names are hidden, and swells on the same spring
+ * as a tab's while it's the open destination.
+ */
 @Composable
-internal fun SearchOrb(selected: Boolean, modifier: Modifier = Modifier, onLongPress: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun SearchOrb(
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null,
+    roomy: Boolean = false,
+    hideLabels: Boolean = false,
+    onClick: () -> Unit
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         if (pressed) 0.9f else 1f,
         spring(dampingRatio = 0.5f, stiffness = 600f),
         label = "orbScale"
+    )
+    val labelProgress by animateFloatAsState(
+        if (hideLabels) 0f else 1f,
+        tween(260, easing = FastOutSlowInEasing),
+        label = "orbLabels",
+    )
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val iconScale by animateFloatAsState(
+        if (selected) (if (expressive) 1.12f else 1.06f) else 1f,
+        if (expressive) spring(dampingRatio = 0.45f, stiffness = 420f) else spring(dampingRatio = 0.85f, stiffness = 320f),
+        label = "orbIconScale",
     )
     val fill by animateColorAsState(
         if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
@@ -1233,7 +1296,18 @@ internal fun SearchOrb(selected: Boolean, modifier: Modifier = Modifier, onLongP
             .semantics { role = Role.Tab; this.selected = selected },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(ImageVector.vectorResource(AppIcons.Search), "Search", tint = fg, modifier = Modifier.size(26.dp))
+        Icon(
+            ImageVector.vectorResource(AppIcons.Search),
+            "Search",
+            tint = fg,
+            modifier = Modifier
+                .size(dockIconSize(roomy) * SEARCH_GLYPH)
+                .graphicsLayer {
+                    val s = iconScale * (1f + 0.04f * (1f - labelProgress))
+                    scaleX = s
+                    scaleY = s
+                },
+        )
     }
 }
 
@@ -1247,6 +1321,7 @@ private fun TabOrb(
     tab: ChromeTab,
     searchSelected: Boolean,
     modifier: Modifier,
+    roomy: Boolean = false,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -1255,6 +1330,14 @@ private fun TabOrb(
         if (pressed) 0.9f else 1f,
         spring(dampingRatio = 0.5f, stiffness = 600f),
         label = "tabOrbScale"
+    )
+    // The folded dock's icon, at the dock's one size: the 4% the fold
+    // gives it, and the open tab's swell while Search isn't the open one.
+    val expressive = com.opentune.ui.theme.expressiveLook()
+    val iconScale by animateFloatAsState(
+        (if (searchSelected) 1f else if (expressive) 1.12f else 1.06f) * 1.04f,
+        if (expressive) spring(dampingRatio = 0.45f, stiffness = 420f) else spring(dampingRatio = 0.85f, stiffness = 320f),
+        label = "tabOrbIconScale",
     )
     val ink = dockInk()
     Box(
@@ -1278,7 +1361,9 @@ private fun TabOrb(
             if (searchSelected) tab.icon else tab.selectedIcon,
             com.opentune.ui.theme.tr(tab.label),
             tint = if (searchSelected) ink.off else ink.on,
-            modifier = Modifier.size(26.dp),
+            modifier = Modifier
+                .size(dockIconSize(roomy))
+                .graphicsLayer { scaleX = iconScale; scaleY = iconScale },
         )
     }
 }

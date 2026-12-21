@@ -31,25 +31,53 @@ object SpotifyConnection {
         if (_connected.value) _problem.value = null
     }
 
-    /** Brings the Spotify library's playlists into Library; at most every few hours unless [force]. */
-    fun syncPlaylists(force: Boolean = false) {
+    /**
+     * The listener asked (Sync now, the account row, a playlist refresh):
+     * looks at once for playlists added, changed or removed on Spotify,
+     * reading only those, and shows as running. [withMixes] also brings
+     * Spotify's mixes for Home.
+     */
+    fun syncNow(withMixes: Boolean = false) {
         val cookie = cookie() ?: return
-        com.opentune.data.spotify.SpotifySync.sync(cookie, force, onSignedOut = ::lost)
+        com.opentune.data.spotify.SpotifySync.sync(
+            cookie, com.opentune.data.spotify.SpotifySync.Trigger.MANUAL, withMixes = withMixes, onSignedOut = ::lost,
+        )
     }
 
     /**
-     * Looks at once for playlists added, changed or removed on Spotify, reading only those;
-     * [withMixes] also looks at Spotify's mixes for Home.
+     * The app looking on its own (opening the app, opening Library's Spotify
+     * face): a silent check that runs only when due and shows as running
+     * only once changed playlists or mixes are actually being read.
+     * Entering a page never starts a visible sync by itself.
      */
-    fun checkPlaylists(withMixes: Boolean = false) {
+    fun syncIfDue() {
         val cookie = cookie() ?: return
-        com.opentune.data.spotify.SpotifySync.sync(cookie, onSignedOut = ::lost, now = true, withMixes = withMixes)
+        com.opentune.data.spotify.SpotifySync.sync(
+            cookie, com.opentune.data.spotify.SpotifySync.Trigger.AUTOMATIC, onSignedOut = ::lost,
+        )
     }
 
-    /** A validated connection returned, or the app resumed: retry a failed read without signing out. */
+    /** Just signed in: bring everything over now, reading every playlist again. */
+    fun syncAfterSignIn() {
+        val cookie = cookie() ?: return
+        com.opentune.data.spotify.SpotifySync.sync(
+            cookie, com.opentune.data.spotify.SpotifySync.Trigger.MANUAL, force = true, onSignedOut = ::lost,
+        )
+    }
+
+    /**
+     * The connection came back after a failed read: retry it silently. The
+     * failure backoff does not hold this — the connection returning is what
+     * it was waiting for — only a short floor since the failed attempt, so
+     * a flapping connection cannot loop it. Entering a page never does this.
+     */
     fun retryFailedSync() {
         val status = com.opentune.data.spotify.SpotifySync.status.value
-        if (status.retryable && !status.running && connected.value) syncPlaylists()
+        if (!status.retryable || status.running || status.checking || !connected.value) return
+        val cookie = cookie() ?: return
+        com.opentune.data.spotify.SpotifySync.sync(
+            cookie, com.opentune.data.spotify.SpotifySync.Trigger.RECONNECT, onSignedOut = ::lost,
+        )
     }
 
     /** Spotify no longer accepts the sign-in: show it as disconnected and say why. */

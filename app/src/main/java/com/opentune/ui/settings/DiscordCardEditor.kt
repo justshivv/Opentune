@@ -8,11 +8,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -36,9 +39,9 @@ import com.opentune.data.discord.DiscordRpc
 import com.opentune.ui.components.AppSwitch
 import com.opentune.ui.components.ChoiceSheet
 import com.opentune.ui.components.GroupCard
-import com.opentune.ui.components.PageHeader
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.NavRow
+import com.opentune.ui.components.ResetRow
 import com.opentune.ui.components.RowDivider
 import com.opentune.ui.components.ToggleRow
 import com.opentune.ui.theme.AppIcons
@@ -51,16 +54,57 @@ import com.opentune.ui.theme.Text
  * Discord draws it, over the words and switches that shape it. The app's
  * mark on the cover's corner is part of the example and of every card;
  * nothing here can take it off.
+ *
+ * The labelled example at rest, as search shows it. On the card's
+ * own page the label is a scrolling row of the page's list and
+ * only the example card itself sticks over its controls, melting
+ * the way the 3D room's inner card melts as it sticks.
  */
 @Composable
 internal fun DiscordCardPreview() {
+    Column {
+        GroupLabel("Live preview")
+        DiscordCardExample(0f)
+    }
+}
+
+/**
+ * The example card's own background, in Discord's dress. Fully
+ * stuck, the card itself reaches the top of the screen and
+ * this background runs behind the transparent status bar,
+ * covering it to exactly the card's extent — the same way
+ * the 3D room's inner card covers it. Nothing paints the
+ * status bar itself.
+ */
+@Composable
+internal fun discordCardBackground(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() > 0.5f) Color(0xFFF2F3F5) else Color(0xFF2B2D31)
+
+/**
+ * The live example card itself, without its label. [collapse]
+ * is the page scroll's own progress, 0 at rest and 1 fully
+ * stuck, and the card wears the whole melt itself — there is
+ * no container around it to stick or shrink in its place:
+ * its side margins melt 16dp to the screen's edges, its top
+ * and bottom margins melt 12dp to nothing, and its top
+ * corners melt 16dp to square while its bottom corners
+ * keep their full 16dp radius, so fully stuck it is a band
+ * edge to edge reaching the top of the screen, its
+ * background running behind the transparent status bar,
+ * still rounded where it meets the page below.
+ * Inside, nothing folds away or is cut: the heading, cover,
+ * words, progress bar and buttons all stay and adapt to the
+ * smaller height, each size read off that one value — no
+ * timer, no loop, and at rest every size is the old card's.
+ */
+@Composable
+internal fun DiscordCardExample(collapse: Float) {
     val card by DiscordRpc.card.collectAsState()
     val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val cardBg = if (light) Color(0xFFF2F3F5) else Color(0xFF2B2D31)
+    val cardBg = discordCardBackground()
     val cardText = if (light) Color(0xFF060607) else Color.White
     val cardSub = if (light) Color(0xFF4E5058) else Color(0xFFB5BAC1)
     val cardBtn = if (light) Color(0xFFE3E5E8) else Color(0xFF4E5058)
-    var picking by remember { mutableStateOf<String?>(null) }
     val live by DiscordRpc.now.collectAsState()
     var tick by remember { mutableStateOf(0L) }
     androidx.compose.runtime.LaunchedEffect(live?.playing, live?.videoId) {
@@ -75,63 +119,119 @@ internal fun DiscordCardPreview() {
         album = "Single", artworkUrl = "https://i.ytimg.com/vi/4xnka1XfWOk/hqdefault.jpg", durationMs = 140_000, positionMs = 28_000,
         rate = 1f, playing = true, quality = "127 kbps · 48 kHz",
     )
-    Column {
-        GroupLabel("Live preview")
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            // The live example, in Discord's own dress.
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(cardBg).padding(16.dp),
-            ) {
-                Text(
-                    "Listening to " + card.fill(card.heading, sample),
-                    color = cardSub, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box {
-                        com.opentune.ui.components.Artwork(
-                            sample.artworkUrl, Modifier.size(64.dp), RoundedCornerShape(8.dp),
-                        )
-                        // The app's mark, badged on the corner. Always.
-                        com.opentune.ui.components.Artwork(
-                            "https://raw.githubusercontent.com/justshivv/Opentune/main/site/icon-512.png",
-                            Modifier.align(Alignment.BottomEnd)
-                                .offset(x = 4.dp, y = 4.dp).size(26.dp), CircleShape,
-                        )
-                    }
-                    Column(Modifier.padding(start = 12.dp)) {
-                        Text(
-                            card.fill(card.details, sample),
-                            color = cardText, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            if (sample.playing) card.fill(card.state, sample)
-                            else DiscordRpc.pausedState(sample, card.pausedText),
-                            color = cardSub, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+    // The card's own margins and corners are the melt: at rest
+    // the card sits in the page as it always did; stuck, its
+    // top margin has melted to nothing, so the card itself
+    // reaches the top of the screen and its background runs
+    // behind the transparent status bar, covering it to
+    // exactly the card's extent — the 3D room's inner card
+    // does the same, and nothing paints the bar itself. The
+    // card's words take the status bar's inset INSIDE the
+    // card, in step with the same collapse — none at rest,
+    // the whole of it fully stuck. The inset is itself the
+    // separation below the bar, so the card's own top
+    // padding melts all the way to nothing as it sticks
+    // instead of stacking its compact 10dp on top of the
+    // inset: that double count is what left the heading
+    // sitting far below the bar while the buttons kept
+    // only their 10dp above the card's bottom edge. The
+    // heading's own line leading is the last of the gap,
+    // eased back by its offset below, so the words settle
+    // the same distance under the bar as the buttons stand
+    // above the bottom. One continuous value, so the words
+    // never jump and never sit behind the bar's own icons.
+    val statusTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() * collapse
+    Column(
+        Modifier.fillMaxWidth().padding(
+            start = (16f - 16f * collapse).dp, end = (16f - 16f * collapse).dp,
+            top = (12f - 12f * collapse).dp,
+            bottom = (12f - 12f * collapse).dp,
+        ),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().clip(
+                RoundedCornerShape(
+                    topStart = (16f - 16f * collapse).dp,
+                    topEnd = (16f - 16f * collapse).dp,
+                    bottomEnd = 16.dp,
+                    bottomStart = 16.dp,
+                ),
+            )
+                .background(cardBg)
+                .padding(
+                    start = 16.dp, end = 16.dp,
+                    top = (16f - 16f * collapse).dp + statusTopInset,
+                    bottom = (16f - 6f * collapse).dp,
+                ),
+        ) {
+            Text(
+                "Listening to " + card.fill(card.heading, sample),
+                color = cardSub, fontSize = (15f - 2f * collapse).sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                // The line's own leading rides above the glyphs;
+                // easing it back as the card sticks is what
+                // makes the visible gap under the bar match
+                // the buttons' gap above the bottom edge.
+                modifier = Modifier.offset(y = (-3f * collapse).dp),
+            )
+            Spacer(Modifier.height((12f - 5f * collapse).dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    com.opentune.ui.components.Artwork(
+                        sample.artworkUrl, Modifier.size((64f - 20f * collapse).dp),
+                        RoundedCornerShape((8f - 2f * collapse).dp),
+                    )
+                    // The app's mark, badged on the corner. Always.
+                    com.opentune.ui.components.Artwork(
+                        "https://raw.githubusercontent.com/justshivv/Opentune/main/site/icon-512.png",
+                        Modifier.align(Alignment.BottomEnd)
+                            .offset(x = (4f - collapse).dp, y = (4f - collapse).dp).size((26f - 8f * collapse).dp), CircleShape,
+                    )
                 }
-                if (card.showProgress && sample.playing) {
-                    Spacer(Modifier.height(14.dp))
-                    Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(cardBtn)) {
-                        Box(Modifier.fillMaxWidth(if (sample.durationMs > 0) (sample.positionMs.toFloat() / sample.durationMs).coerceIn(0f, 1f) else 0f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFF5865F2)))
-                    }
-                    Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-                        Text(clockText(sample.positionMs), color = cardSub, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Text(clockText(sample.durationMs), color = cardSub, fontSize = 13.sp)
-                    }
+                Column(Modifier.padding(start = (12f - 2f * collapse).dp)) {
+                    Text(
+                        card.fill(card.details, sample),
+                        color = cardText, fontSize = (17f - 2f * collapse).sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (sample.playing) card.fill(card.state, sample)
+                        else DiscordRpc.pausedState(sample, card.pausedText),
+                        color = cardSub, fontSize = (14f - 1.5f * collapse).sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                if (card.showButtons && sample.playing) {
-                    Spacer(Modifier.height(12.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Listen on YouTube Music", "Get NepTune").forEach { label ->
-                            Box(
-                                Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                                    .background(cardBtn).padding(horizontal = 12.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) { Text(label, color = cardText, fontSize = 13.sp, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+            }
+            if (card.showProgress && sample.playing) {
+                Spacer(Modifier.height((14f - 6f * collapse).dp))
+                Box(
+                    Modifier.fillMaxWidth().height((4f - collapse).dp)
+                        .clip(RoundedCornerShape((2f - 0.5f * collapse).dp)).background(cardBtn),
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth(if (sample.durationMs > 0) (sample.positionMs.toFloat() / sample.durationMs).coerceIn(0f, 1f) else 0f)
+                            .height((4f - collapse).dp).clip(RoundedCornerShape((2f - 0.5f * collapse).dp))
+                            .background(Color(0xFF5865F2)),
+                    )
+                }
+                Row(Modifier.fillMaxWidth().padding(top = (6f - 2f * collapse).dp)) {
+                    Text(clockText(sample.positionMs), color = cardSub, fontSize = (13f - 1.5f * collapse).sp, modifier = Modifier.weight(1f))
+                    Text(clockText(sample.durationMs), color = cardSub, fontSize = (13f - 1.5f * collapse).sp)
+                }
+            }
+            if (card.showButtons && sample.playing) {
+                Spacer(Modifier.height((12f - 4f * collapse).dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy((8f - 2f * collapse).dp)) {
+                    listOf("Listen on YouTube Music", "Get NepTune").forEach { label ->
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape((8f - 2f * collapse).dp))
+                                .background(cardBtn)
+                                .padding(horizontal = (12f - 2f * collapse).dp, vertical = (8f - 2f * collapse).dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label, color = cardText, fontSize = (13f - collapse).sp, maxLines = 1,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
@@ -168,11 +268,12 @@ internal fun DiscordCardEditor() {
         }
         GroupLabel("Reset")
         GroupCard {
-            NavRow(
-                "Reset card", { DiscordRpc.setCard(DiscordCard.DEFAULT) },
+            ResetRow(
+                "Reset card",
+                changed = card != DiscordCard.DEFAULT,
+                onReset = { DiscordRpc.setCard(DiscordCard.DEFAULT) },
                 summary = "Back to the original design. The NepTune mark stays on the cover, always.",
-                icon = ImageVector.vectorResource(AppIcons.Autorenew),
-                enabled = cardOn && card != DiscordCard.DEFAULT,
+                enabled = cardOn,
             )
         }
     }
@@ -219,20 +320,3 @@ private fun clockText(ms: Long): String {
     return "%d:%02d".format(total / 60, total % 60)
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-internal fun DiscordCardScreen(contentPadding: androidx.compose.foundation.layout.PaddingValues, onBack: () -> Unit) {
-    androidx.activity.compose.BackHandler { onBack() }
-    androidx.compose.foundation.lazy.LazyColumn(
-        contentPadding = contentPadding,
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        item { PageHeader("Discord card", onBack = onBack) }
-        stickyHeader {
-            Box(Modifier.background(MaterialTheme.colorScheme.background).padding(top = 12.dp, bottom = 12.dp)) {
-                DiscordCardPreview()
-            }
-        }
-        item { DiscordCardEditor() }
-    }
-}

@@ -40,10 +40,29 @@ import kotlinx.serialization.json.Json
 object SpotifySync {
     private const val TAG = "SpotifySync"
     private const val PARALLEL = 4
-    /** How often opening the app looks for changes on Spotify. */
+    /** How often an automatic look for changes on Spotify is due. */
     private const val EVERY_MS = 6 * 60 * 60_000L
-    /** Looking again sooner than this, even when asked to look now, finds nothing new. */
-    private const val MIN_GAP_MS = 60_000L
+    /** After a failed look, automatic looks wait this long before trying again. */
+    private const val FAILURE_BACKOFF_MS = 30 * 60_000L
+    /** A reconnect retry waits at least this long after the failed attempt, so a flapping connection cannot loop it. */
+    private const val RECONNECT_GAP_MS = 60_000L
+
+    /**
+     * Who asked for a sync, which owns when it may run and what it may show.
+     * [MANUAL] is the listener asking (Sync now, the account row, a playlist
+     * refresh, signing in): it always runs and shows as running from the
+     * first moment, and its failure is shown. [AUTOMATIC] is the app looking
+     * on its own (opening the app, opening Library's Spotify face): it runs
+     * only when due and stays silent while it only asks what changed.
+     * [RECONNECT] is the connection coming back after a failed read: silent
+     * like [AUTOMATIC], but the failure backoff does not hold it, because
+     * the connection returning is exactly what the backoff was waiting for.
+     * A silent look that fails leaves no error of its own behind: the
+     * listener never asked, so a passing connection drop must not sit on
+     * the account page as if Spotify were broken. Sync now still shows
+     * the real failure when asked.
+     */
+    enum class Trigger { MANUAL, AUTOMATIC, RECONNECT }
 
     data class Status(
         val running: Boolean = false,
@@ -52,6 +71,8 @@ object SpotifySync {
         val index: Int = 0,
         val count: Int = 0,
         val lastSynced: Long = 0,
+        /** When a sync last actually started reading, kept across restarts so a failure backs off instead of retrying on every page. */
+        val lastAttempt: Long = 0,
         val error: String? = null,
         val retryable: Boolean = false,
         /** Asking Spotify which playlists changed, before reading any. */
@@ -75,7 +96,7 @@ object SpotifySync {
     }
 
     @Serializable
-    private data class Saved(val lastSynced: Long = 0, val found: Map<String, SongRef> = emptyMap(), val mixes: List<Mix> = emptyList(), val creditsReset: Boolean = false)
+    private data class Saved(val lastSynced: Long = 0, val found: Map<String, SongRef> = emptyMap(), val mixes: List<Mix> = emptyList(), val creditsReset: Boolean = false, val lastAttempt: Long = 0)
 
     /** The fewest songs found for a mix to be worth showing. */
     private const val MIX_MIN = 6
@@ -84,6 +105,10 @@ object SpotifySync {
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
+    /** The trigger owning the running job; a manual ask promotes an automatic check instead of being ignored. */
+    @Volatile private var activeTrigger: Trigger? = null
+    /** A manual ask with mixes landed while an automatic check without them was running: mixes are still owed. */
+    @Volatile private var mixesOwed = false
     private var file: File? = null
     /** YouTube Music's song for each Spotify song id found so far. */
     private val found = ConcurrentHashMap<String, SongRef>()
@@ -110,30 +135,68 @@ object SpotifySync {
                 // for a song whose new search fails, which keeps its old match.
                 if (saved.creditsReset) found.putAll(saved.found) else earlier.putAll(saved.found)
                 _mixes.value = saved.mixes
-                _status.update { it.copy(lastSynced = saved.lastSynced) }
+                _status.update { it.copy(lastSynced = saved.lastSynced, lastAttempt = saved.lastAttempt) }
             }
         }
     }
 
     /**
-     * Brings the library over, unless it was done within the last few hours.
-     * [now] looks for changes at once (a minute after the last look at the
-     * earliest), still reading only playlists Spotify says changed; [force]
-     * reads every playlist again whatever Spotify says. [withMixes] also
-     * brings Spotify's mixes for Home. [onSignedOut] hears when Spotify no
-     * longer accepts [cookie].
+     * Brings the library over under [trigger]'s ownership (see [Trigger]):
+     * a manual ask always runs and shows as running; an automatic look runs
+     * only when due and stays silent until something changed is being read.
+     * [force] reads every playlist again whatever Spotify says (signing in).
+     * [withMixes] also brings Spotify's mixes for Home. [onSignedOut] hears
+     * when Spotify no longer accepts [cookie]. A manual ask landing while an
+     * automatic check is already asking promotes that check to a visible
+     * sync instead of being ignored or starting a second read.
      */
-    fun sync(cookie: String, force: Boolean = false, onSignedOut: (String?) -> Unit = {}, now: Boolean = false, withMixes: Boolean = true) {
-        if (job?.isActive == true) return
-        val since = System.currentTimeMillis() - _status.value.lastSynced
-        if (!force && _status.value.error == null && since < (if (now) MIN_GAP_MS else EVERY_MS)) return
+    @Synchronized
+    fun sync(cookie: String, trigger: Trigger, force: Boolean = false, withMixes: Boolean = true, onSignedOut: (String?) -> Unit = {}) {
+        if (job?.isActive == true) {
+            if (trigger == Trigger.MANUAL && activeTrigger != Trigger.MANUAL) {
+                activeTrigger = Trigger.MANUAL
+                if (withMixes) mixesOwed = true
+                _status.update { it.copy(running = true) }
+            }
+            return
+        }
+        activeTrigger = trigger
+        mixesOwed = false
         job = scope.launch {
-            _status.update { it.copy(running = true, current = null, index = 0, count = 0, error = null, retryable = false, checking = true, changed = 0) }
+            val self = coroutineContext[Job]
+            var shownError: String? = null
             try {
+                // The saved state first: the due check reads the kept
+                // lastSynced/lastAttempt, never the empty state a cold start
+                // begins with, so opening the app cannot sync by itself.
+                loaded?.join()
+                val started = System.currentTimeMillis()
+                val status = _status.value
+                if (activeTrigger == Trigger.AUTOMATIC &&
+                    !spotifySyncDue(started, status.lastSynced, status.lastAttempt, EVERY_MS, FAILURE_BACKOFF_MS)
+                ) return@launch
+                if (activeTrigger == Trigger.RECONNECT &&
+                    !spotifyReconnectDue(started, status.lastAttempt, RECONNECT_GAP_MS)
+                ) return@launch
+                // The error already on show (from a sync the listener asked
+                // for): a silent look failing must not replace or invent one.
+                shownError = status.error
+                _status.update {
+                    it.copy(
+                        running = activeTrigger == Trigger.MANUAL, current = null, index = 0, count = 0,
+                        error = if (activeTrigger == Trigger.MANUAL) null else it.error, retryable = false, checking = true, changed = 0, lastAttempt = started,
+                    )
+                }
+                // The attempt is kept before reading, so a failure (or the
+                // app dying mid-read) backs automatic looks off instead of
+                // re-triggering on every page and tab.
+                save(status.lastSynced)
                 recoverSpotifyRead(
                     online = com.opentune.data.settings.AppSettings::isOnline,
                     connected = { SpotifyWebPlayer.account() == cookie },
-                    onRetry = { e -> _status.update { it.copy(current = null, error = spotifySyncError(e), retryable = true) } },
+                    // A silent check retrying stays silent; only a sync the
+                    // listener can see says the connection was interrupted.
+                    onRetry = { e -> if (_status.value.running && activeTrigger == Trigger.MANUAL) _status.update { it.copy(current = null, error = spotifySyncError(e), retryable = true) } },
                 ) { run(cookie, force, withMixes) }
                 val done = System.currentTimeMillis()
                 _status.update { it.copy(running = false, current = null, lastSynced = done, error = null, retryable = false, checking = false) }
@@ -143,19 +206,35 @@ object SpotifySync {
                 throw e
             } catch (e: SpotifyWebPlayer.SignedOut) {
                 _status.update { it.copy(running = false, current = null, error = e.message, retryable = false, checking = false) }
+                save(_status.value.lastSynced)
                 onSignedOut(e.message)
             } catch (e: Exception) {
                 Log.w(TAG, "sync failed", e)
-                _status.update { it.copy(running = false, current = null, error = spotifySyncError(e), retryable = spotifyConnectionFailure(e), checking = false) }
+                val silent = activeTrigger != Trigger.MANUAL
+                _status.update {
+                    it.copy(
+                        running = false, current = null,
+                        error = if (silent) shownError else spotifySyncError(e),
+                        retryable = spotifyConnectionFailure(e), checking = false,
+                    )
+                }
+                save(_status.value.lastSynced)
+            } finally {
+                synchronized(this@SpotifySync) { if (job === self) activeTrigger = null }
             }
         }
+    }
+
+    /** Changed playlists or mixes are actually being read now: the sync may show as running. */
+    private fun beginReading(current: String, index: Int, count: Int) {
+        _status.update { it.copy(running = true, checking = false, current = current, index = index, count = count) }
     }
 
     fun cancel() = job?.cancel()
 
     private suspend fun run(cookie: String, force: Boolean, withMixes: Boolean) {
-        // The saved state first: started before it's read, the one-time re-read below ran again.
-        loaded?.join()
+        // The saved state was read before the due check in sync(): started
+        // before it's read, the one-time re-read below ran again.
         // One-time: playlists stored before credits were kept whole are
         // re-read once, so their songs are matched again and stored with
         // every performer named. Forgetting the kept revisions is what
@@ -166,19 +245,8 @@ object SpotifySync {
                 LibraryStore.putSpotifyPlaylistRefs(p.spotifyId!!, p.name, p.songs, null, p.coverUrl)
             }
         }
-        if (withMixes && com.opentune.data.settings.AppSettings.ui.value.spotifyMixes) {
-            try {
-                syncMixes(cookie, force)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: SpotifyWebPlayer.SignedOut) {
-                throw e
-            } catch (e: Exception) {
-                if (spotifyConnectionFailure(e)) throw e
-                // The library still comes over without unavailable mixes.
-                Log.w(TAG, "mixes failed", e)
-            }
-        }
+        var mixesDone = false
+        if (withMixes) mixesDone = trySyncMixes(cookie, force)
         _status.update { it.copy(checking = true, current = null) }
         val lists = SpotifyLibrary.playlists(cookie)
         val have = LibraryStore.playlists.value.filter { it.spotifyId != null }.associateBy { it.spotifyId }
@@ -199,7 +267,9 @@ object SpotifySync {
                 }
             }.awaitAll().filterNotNull()
         }
-        _status.update { it.copy(checking = false, changed = stale.size) }
+        // Only now, with changed playlists in hand, does an automatic look
+        // become a visible sync; finding nothing changed never showed one.
+        _status.update { it.copy(checking = false, changed = stale.size, running = it.running || stale.isNotEmpty()) }
         stale.forEachIndexed { i, list ->
             _status.update { it.copy(current = list.name, index = i + 1, count = stale.size) }
             val (items, revision) = SpotifyLibrary.tracks(cookie, list.id)
@@ -217,6 +287,27 @@ object SpotifySync {
         }
         // Only after the whole library was listed: a failed read must not empty Library.
         LibraryStore.dropSpotifyPlaylists(lists.mapTo(HashSet()) { it.id })
+        // A manual ask promoted this check and wanted mixes it wasn't
+        // bringing: they are still owed before the sync can call itself done.
+        if (mixesOwed && !mixesDone) trySyncMixes(cookie, force = false)
+    }
+
+    /** Mixes for Home, when the setting asks for them; true when they were brought over. */
+    private suspend fun trySyncMixes(cookie: String, force: Boolean): Boolean {
+        if (!com.opentune.data.settings.AppSettings.ui.value.spotifyMixes) return false
+        return try {
+            syncMixes(cookie, force)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SpotifyWebPlayer.SignedOut) {
+            throw e
+        } catch (e: Exception) {
+            if (spotifyConnectionFailure(e)) throw e
+            // The library still comes over without unavailable mixes.
+            Log.w(TAG, "mixes failed", e)
+            false
+        }
     }
 
     private suspend fun syncMixes(cookie: String, force: Boolean) {
@@ -224,7 +315,6 @@ object SpotifySync {
         val had = _mixes.value.associateBy { it.id }
         val out = mutableListOf<Mix>()
         lists.forEachIndexed { i, list ->
-            _status.update { it.copy(current = list.name, index = i + 1, count = lists.size) }
             val mine = had[list.id]
             if (mine != null && !force) {
                 val revision = SpotifyLibrary.revision(cookie, list.id)
@@ -233,6 +323,8 @@ object SpotifySync {
                     return@forEachIndexed
                 }
             }
+            // This mix changed and is being read: only now may the sync show.
+            beginReading(list.name, i + 1, lists.size)
             val (items, read) = SpotifyLibrary.tracks(cookie, list.id)
             out += Mix(list.id, list.name, list.owner, list.imageUrl, read, matchAll(items))
         }
@@ -266,7 +358,24 @@ object SpotifySync {
 
     private fun save(lastSynced: Long) {
         val f = file ?: return
-        runCatching { f.writeText(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value, creditsReset))) }
+        runCatching { f.writeText(json.encodeToString(Saved.serializer(), Saved(lastSynced, HashMap(found), _mixes.value, creditsReset, _status.value.lastAttempt))) }
             .onFailure { Log.w(TAG, "couldn't save", it) }
     }
 }
+
+/**
+ * Whether an automatic look is due: the last completed sync is at least
+ * [everyMs] old and the last attempt (which a failure leaves behind) is at
+ * least [backoffMs] old. A failure never makes a look due sooner; only the
+ * listener asking by hand runs inside either window.
+ */
+internal fun spotifySyncDue(now: Long, lastSynced: Long, lastAttempt: Long, everyMs: Long, backoffMs: Long): Boolean =
+    now - lastSynced >= everyMs && now - lastAttempt >= backoffMs
+
+/**
+ * Whether a reconnect retry may run: the connection coming back is what the
+ * failure backoff was waiting for, so only a short floor since the failed
+ * attempt holds it, enough that a flapping connection cannot loop retries.
+ */
+internal fun spotifyReconnectDue(now: Long, lastAttempt: Long, gapMs: Long): Boolean =
+    now - lastAttempt >= gapMs
