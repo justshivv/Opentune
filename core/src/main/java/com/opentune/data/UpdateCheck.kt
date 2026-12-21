@@ -57,6 +57,7 @@ object UpdateCheck {
     private const val RECHECK_FOUND_MS = 20L * 60 * 1000
     /** The processors releases carry their own APK for; anything else gets the universal one. */
     private val BUILT_FOR = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+    private val WATCH_APK = Regex("""^(?:NepTune|OpenTune)-Wear-.*\.apk$""")
     private val TAG_IN_URL = Regex("""/releases/tag/v?([0-9][0-9A-Za-z.\-]*)$""")
 
     /** One file attached to a release. */
@@ -70,6 +71,8 @@ object UpdateCheck {
         val apk: Asset?,
         /** SHA256SUMS.txt, when the release has one. */
         val sums: Asset?,
+        /** The watch app's APK (NepTune-Wear-vX.Y.Z.apk), when the release has one; the watch updates itself from it. */
+        val watchApk: Asset? = null,
     )
 
     sealed interface Result {
@@ -162,6 +165,7 @@ object UpdateCheck {
             notes = "",
             apk = Asset(name, "$DOWNLOADS/v$version/$name", 0),
             sums = Asset("SHA256SUMS.txt", "$DOWNLOADS/v$version/SHA256SUMS.txt", 0),
+            watchApk = Asset("NepTune-Wear-v$version.apk", "$DOWNLOADS/v$version/NepTune-Wear-v$version.apk", 0),
         )
     }
 
@@ -297,14 +301,17 @@ object UpdateCheck {
             )
         }
         val apks = assets.filter { it.name.endsWith(".apk") }
-        val apk = abis.firstNotNullOfOrNull { abi -> apks.firstOrNull { it.name.endsWith("-$abi.apk") } }
-            ?: apks.firstOrNull { it.name.endsWith("-universal.apk") }
+        // The watch app's file is never the phone's, whatever its name ends in.
+        val phoneApks = apks.filterNot { WATCH_APK.matches(it.name) }
+        val apk = abis.firstNotNullOfOrNull { abi -> phoneApks.firstOrNull { it.name.endsWith("-$abi.apk") } }
+            ?: phoneApks.firstOrNull { it.name.endsWith("-universal.apk") }
         return Release(
             version = tag,
             page = obj.str("html_url") ?: RELEASES_PAGE,
             notes = obj.str("body").orEmpty(),
             apk = apk,
             sums = assets.firstOrNull { it.name.startsWith("SHA256SUMS") },
+            watchApk = apks.firstOrNull { WATCH_APK.matches(it.name) },
         )
     }
 

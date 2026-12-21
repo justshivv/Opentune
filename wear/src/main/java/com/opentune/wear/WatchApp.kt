@@ -101,6 +101,7 @@ internal object Route {
     const val LYRICS = "lyrics"
     const val SLEEP = "sleep"
     const val DOWNLOADED = "downloaded"
+    const val UPDATE = "update"
 
     fun shelf(kind: LibraryKind) = "shelf/${kind.name}"
     fun collection(id: String, title: String) = "collection/${Uri.encode(id)}/${Uri.encode(title)}"
@@ -114,6 +115,10 @@ fun WatchApp(player: WatchPlayer) {
         player.playAll(songs, index)
         nav.navigate(Route.PLAYING) { launchSingleTop = true }
     }
+    fun shuffle(songs: List<Song>) {
+        player.shuffleAll(songs)
+        nav.navigate(Route.PLAYING) { launchSingleTop = true }
+    }
     fun open(route: String) = nav.navigate(route) { launchSingleTop = true }
     MaterialTheme {
         AppScaffold {
@@ -123,20 +128,21 @@ fun WatchApp(player: WatchPlayer) {
                 composable(Route.SEARCH) { Search(player, ::play) }
                 composable(Route.LIKED) {
                     val liked by LibraryStore.liked.collectAsState()
-                    SongList("Liked songs", liked.map { it.toSong() }, empty = "Tap the heart while a song plays to keep it here.", ::play)
+                    SongList("Liked songs", liked.map { it.toSong() }, empty = "Tap the heart while a song plays to keep it here.", ::play, onShuffle = ::shuffle)
                 }
                 composable(Route.RECENT) {
                     val records by History.records.collectAsState()
-                    SongList("Recent", remember(records) { History.recents(records) }, empty = "Nothing played on the watch yet.", ::play)
+                    SongList("Recent", remember(records) { History.recents(records) }, empty = "Nothing played on the watch yet.", ::play, onShuffle = ::shuffle)
                 }
                 composable(Route.QUEUE) {
                     val (queue, current) = player.upNext.collectAsState().value
-                    SongList("Up next", queue, empty = "The queue is empty.", { _, i -> player.playQueueItem(i); nav.popBackStack() }, current = current)
+                    SongList("Up next", queue, empty = "The queue is empty.", { _, i -> player.playQueueItem(i); nav.popBackStack() }, current = current, header = { com.opentune.wear.ui.ModesPill(player) })
                 }
                 composable(Route.MORE) { More(player, onOpen = ::open) }
                 composable(Route.DEVICES) { Devices(onPair = { open(Route.PAIR) }, onDone = { nav.popBackStack() }) }
                 composable(Route.PAIR) { Pair(onDone = { nav.popBackStack() }) }
-                composable(Route.SETTINGS) { Settings(onPair = { open(Route.PAIR) }) }
+                composable(Route.SETTINGS) { Settings(onPair = { open(Route.PAIR) }, onUpdate = { open(Route.UPDATE) }) }
+                composable(Route.UPDATE) { com.opentune.wear.ui.UpdateScreen() }
                 composable(Route.LIBRARY) { Library(onOpen = { open(Route.shelf(it)) }) }
                 composable(Route.SHELF, arguments = listOf(navArgument("kind") { type = NavType.StringType })) { entry ->
                     val kind = runCatching { LibraryKind.valueOf(entry.arguments?.getString("kind").orEmpty()) }.getOrDefault(LibraryKind.PLAYLISTS)
@@ -146,7 +152,7 @@ fun WatchApp(player: WatchPlayer) {
                     Route.COLLECTION,
                     arguments = listOf(navArgument("id") { type = NavType.StringType }, navArgument("title") { type = NavType.StringType }),
                 ) { entry ->
-                    CollectionSongs(entry.arguments?.getString("id").orEmpty(), entry.arguments?.getString("title").orEmpty(), ::play)
+                    CollectionSongs(entry.arguments?.getString("id").orEmpty(), entry.arguments?.getString("title").orEmpty(), ::play, ::shuffle)
                 }
                 composable(Route.LYRICS) { Lyrics(player) }
                 composable(Route.SLEEP) { SleepTimerScreen(onDone = { nav.popBackStack() }) }
@@ -163,10 +169,14 @@ private fun Home(player: WatchPlayer, onOpen: (String) -> Unit) {
     val group by Connect.group.collectAsState()
     val signedIn by AccountStore.signedIn.collectAsState()
     val answer by Connect.accountSync.collectAsState()
+    val update by WatchSelfUpdate.state.collectAsState()
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { WatchSelfUpdate.checkIfDue(context) }
     val list = rememberScalingLazyListState()
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
             item { ListHeader { Text("NepTune") } }
+            (update as? WatchSelfUpdate.State.Found)?.let { f -> item { Place("Update available", AppIcons.SystemUpdate, secondary = f.version) { onOpen(Route.UPDATE) } } }
             if (signedIn && answer == null) item { AccountAsk() }
             shown?.let { s ->
                 item {
@@ -368,11 +378,13 @@ internal fun rememberWords(label: String, onWords: (String) -> Unit): () -> Unit
 }
 
 @Composable
-internal fun SongList(title: String, songs: List<Song>, empty: String, onPlay: (List<Song>, Int) -> Unit, current: Int = -1, onDownloadAll: (() -> Unit)? = null) {
+internal fun SongList(title: String, songs: List<Song>, empty: String, onPlay: (List<Song>, Int) -> Unit, current: Int = -1, onDownloadAll: (() -> Unit)? = null, onShuffle: ((List<Song>) -> Unit)? = null, header: (@Composable () -> Unit)? = null) {
     val list = rememberScalingLazyListState()
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
             item { ListHeader { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) } }
+            if (header != null) item { header() }
+            if (onShuffle != null && songs.size > 1) item { Place("Shuffle", AppIcons.Shuffle) { onShuffle(songs) } }
             if (onDownloadAll != null && songs.isNotEmpty()) item { Place("Download all", AppIcons.Download, secondary = "${songs.size} songs") { onDownloadAll() } }
             if (songs.isEmpty()) item { Message(empty) }
             items(songs.size) { i -> SongRow(songs[i], playing = i == current) { onPlay(songs, i) } }

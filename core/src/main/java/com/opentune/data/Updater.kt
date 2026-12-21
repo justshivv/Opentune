@@ -64,8 +64,14 @@ object Updater {
      * [onProgress]; checks it and returns the file. An APK already
      * downloaded for this release is used again without fetching it.
      */
-    suspend fun download(context: Context, release: UpdateCheck.Release, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
-        val apk = release.apk ?: throw IOException("This release has no APK for this phone")
+    suspend fun download(
+        context: Context,
+        release: UpdateCheck.Release,
+        onProgress: (Float) -> Unit,
+        /** Which of the release's files to fetch: the phone's APK, or the watch app's. */
+        file: UpdateCheck.Asset? = release.apk,
+    ): File = withContext(Dispatchers.IO) {
+        val apk = file ?: throw IOException("This release has no APK for this phone")
         val dir = dir(context).apply { mkdirs() }
         // Only this release's APK is worth keeping.
         dir.listFiles().orEmpty().filter { it.name != apk.name }.forEach { it.delete() }
@@ -173,6 +179,9 @@ object Updater {
         }
     }
 
+    /** Told how an install ended (a PackageInstaller.STATUS_* other than the confirmation being asked for), by an app that shows it. */
+    @Volatile var onInstallResult: ((Int) -> Unit)? = null
+
     /** The installer's answers: the confirmation to show, or why it failed. */
     class StatusReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -182,7 +191,7 @@ object Updater {
                         ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         ?.let(context::startActivity)
                 }
-                PackageInstaller.STATUS_SUCCESS -> Unit // the app restarts as the new version
+                PackageInstaller.STATUS_SUCCESS -> onInstallResult?.invoke(status) // the app restarts as the new version
                 else -> {
                     val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                     Log.w(TAG, "Install failed: $status $message")
@@ -194,6 +203,7 @@ object Updater {
                         else -> "Update failed${message?.let { ": $it" } ?: ""}"
                     }
                     Pills.error(text, context)
+                    onInstallResult?.invoke(status)
                 }
             }
         }
