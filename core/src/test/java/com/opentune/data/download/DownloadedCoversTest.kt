@@ -94,9 +94,8 @@ class DownloadedCoversTest {
         val page = art("covers-4.jpg", picture = false)
         val shared = "https://lh3.googleusercontent.com/album-four=w544-h544"
         rebuilt { Downloads.put("covers-4") { entry("covers-4", DownloadState.DONE, page, shared) } }
-        // Left to the network (or the library's copy), not shown broken; the player's too.
+        // Left to the network (or the library's copy), not shown broken.
         assertSoon(null, shared)
-        assertNull(Downloads.artFor("covers-4"))
         // Another song of the same album, its art a picture: its copy is the cover.
         val good = art("covers-5.jpg")
         rebuilt { Downloads.put("covers-5") { entry("covers-5", DownloadState.DONE, good, shared) } }
@@ -113,11 +112,18 @@ class DownloadedCoversTest {
             Downloads.coversOf(listOf(a, noArt, noAddress, failed, missing)).values.map { it.toURI().toString() })
     }
 
-    @Test fun aWebPageIsntAPictureButAnyImageFormatIs() {
-        assertTrue(Downloads.looksLikePage("<!DOCTYPE html><html><head>".toByteArray()))
-        assertTrue(Downloads.looksLikePage("\n  <html lang=\"en\">".toByteArray()))
-        // An SVG cover (which Coil decodes, Android's own decoder doesn't) is a picture.
-        assertFalse(Downloads.looksLikePage("<?xml version=\"1.0\"?><svg xmlns=".toByteArray()))
-        assertFalse(Downloads.looksLikePage(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())))
+    @Test fun onlyWhatStartsAsAnImageIsAPicture() {
+        fun b(vararg x: Int) = ByteArray(x.size) { x[it].toByte() }
+        assertTrue(Downloads.looksLikeImage(b(0xFF, 0xD8, 0xFF, 0xE0)))
+        assertTrue(Downloads.looksLikeImage(b(0x89, 'P'.code, 'N'.code, 'G'.code, 0x0D, 0x0A)))
+        assertTrue(Downloads.looksLikeImage("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ".toByteArray()))
+        assertTrue(Downloads.looksLikeImage("\u0000\u0000\u0000\u001cftypavif".toByteArray()))
+        // SVG, which Coil decodes and Android's own decoder doesn't, is a picture.
+        assertTrue(Downloads.looksLikeImage("\uFEFF<?xml version=\"1.0\"?>\n<svg xmlns=".toByteArray()))
+        // A captive portal's page isn't, however it starts.
+        assertFalse(Downloads.looksLikeImage("<!DOCTYPE html><html><head>".toByteArray()))
+        assertFalse(Downloads.looksLikeImage("\uFEFF<!DOCTYPE html>".toByteArray()))
+        assertFalse(Downloads.looksLikeImage("<!-- portal --><meta http-equiv=refresh>".toByteArray()))
+        assertFalse(Downloads.looksLikeImage(ByteArray(0)))
     }
 }

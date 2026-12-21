@@ -77,10 +77,11 @@ class ArtworkProvider : ContentProvider() {
         }.onFailure { Log.w(TAG, "artwork fetch failed", it) }.getOrNull()
     }
 
+    /** The library's copy, else a download's, that passes the same checks as a fetched cover. */
     private fun kept(url: String): File? =
-        (com.opentune.data.library.LibraryArtwork.local(url) ?: Downloads.artForArtwork(url))
-            ?.let { runCatching { File(java.net.URI(it)) }.getOrNull() }
-            ?.takeIf { it.isFile && it.length() in 1..MAX_BYTES }
+        sequenceOf({ com.opentune.data.library.LibraryArtwork.local(url) }, { Downloads.artForArtwork(url) })
+            .mapNotNull { it()?.let { address -> runCatching { File(java.net.URI(address)) }.getOrNull() } }
+            .firstOrNull { file -> runCatching { file.isFile && decodable(file) }.getOrDefault(false) }
 
     private fun sha1(text: String): String =
         MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

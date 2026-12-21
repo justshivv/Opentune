@@ -179,7 +179,6 @@ object Downloads {
     fun init(context: Context) {
         val d = File(context.filesDir, "downloads").apply { mkdirs() }
         dir = d
-        watchCovers()
         val f = com.opentune.data.SavedFile(File(d, "index.json"), "Downloads").also { saved = it }
         // An index that won't read is kept aside: saved over empty, every download would be forgotten.
         _entries.value = f.read(emptyMap()) { json.decodeFromString(serializer, it) }
@@ -187,6 +186,8 @@ object Downloads {
             // WorkManager; until then it is simply queued.
             .mapValues { (_, e) -> if (e.state == DownloadState.DOWNLOADING) e.copy(state = DownloadState.QUEUED) else e }
         _ready.value = true
+        // After the index is read: its covers are found from the first rows drawn.
+        watchCovers()
         applyArtistLines(com.opentune.data.library.LibraryStore.artistLines())
         scope.launch {
             _entries.drop(1)
@@ -286,7 +287,7 @@ object Downloads {
     }
 
     fun artFor(videoId: String): File? =
-        _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE }?.artPath?.let(::File)?.takeIf(::pictureChecked)
+        _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE }?.artPath?.let(::File)?.takeIf { it.exists() }
 
     /**
      * A finished download's own cover for the artwork address [url], asked for at any size: a
@@ -346,17 +347,24 @@ object Downloads {
     }
 
     /**
-     * Whether a file is a picture, as far as a cover goes: not empty, and not a web page (a
-     * captive portal answers an image request with its login page). Any image format passes,
-     * those Android's own decoder can't read included (SVG; AVIF on older versions).
+     * Whether a file is a picture: it starts as an image does (JPEG, PNG, GIF, WebP, BMP, an
+     * AVIF or HEIF container, or SVG). Anything else, a captive portal's login page above all,
+     * isn't a cover. An unreadable file isn't either.
      */
     internal var isPicture: (File) -> Boolean = { f ->
-        f.length() > 0 && !looksLikePage(f.inputStream().use { input -> ByteArray(64).let { it.copyOf(input.read(it).coerceAtLeast(0)) } })
+        runCatching { f.inputStream().use { input -> ByteArray(256).let { it.copyOf(input.read(it).coerceAtLeast(0)) } } }
+            .getOrNull()?.let(::looksLikeImage) == true
     }
 
-    internal fun looksLikePage(head: ByteArray): Boolean {
-        val text = String(head, Charsets.ISO_8859_1).trimStart('\uFEFF', ' ', '\t', '\r', '\n').lowercase()
-        return text.startsWith("<!doctype html") || text.startsWith("<html") || text.startsWith("<head") || text.startsWith("<body")
+    internal fun looksLikeImage(head: ByteArray): Boolean {
+        fun at(i: Int, text: String) = head.size >= i + text.length && text.indices.all { head[i + it] == text[it].code.toByte() }
+        fun bytes(vararg b: Int) = head.size >= b.size && b.indices.all { head[it] == b[it].toByte() }
+        if (bytes(0xFF, 0xD8, 0xFF) || bytes(0x89, 'P'.code, 'N'.code, 'G'.code) || at(0, "GIF8") || at(0, "BM")) return true
+        if (at(0, "RIFF") && at(8, "WEBP")) return true
+        if (at(4, "ftyp")) return true
+        // SVG: text, perhaps after a byte order mark, an XML declaration or a comment, with <svg early on.
+        val text = String(head, Charsets.UTF_8).lowercase()
+        return "<svg" in text && "<html" !in text
     }
 
     /** Each file's [isPicture] verdict, for the version of it (its time and length) it was given for. */
@@ -368,7 +376,7 @@ object Downloads {
         val length = f.length()
         pictures[f.path]?.takeIf { it.first == at && it.second == length }?.let { return it.third }
         if (pictures.size > MAX_PICTURE_VERDICTS) pictures.clear()
-        return isPicture(f).also { pictures[f.path] = Triple(at, length, it) }
+        return runCatching { isPicture(f) }.getOrDefault(false).also { pictures[f.path] = Triple(at, length, it) }
     }
 
     private const val MAX_PICTURE_VERDICTS = 20_000

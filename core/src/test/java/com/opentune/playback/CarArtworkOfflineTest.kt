@@ -36,8 +36,11 @@ class CarArtworkOfflineTest {
     @After fun tearDown() { Downloads.isPicture = realCheck }
 
     @Test fun anAlbumsCoverInTheCarIsADownloadedSongsOwnArtWithNoNetwork() {
-        val bytes = byteArrayOf(9, 8, 7, 6)
-        val art = File(context.filesDir, "car-offline.jpg").apply { writeBytes(bytes) }
+        // A real image: the car's covers are decode-checked as a fetched one is.
+        val bytes = java.io.ByteArrayOutputStream().also {
+            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it)
+        }.toByteArray()
+        val art = File(context.filesDir, "car-offline.png").apply { writeBytes(bytes) }
         // The album folder asks for its cover at the car's size; the song's art was saved at the player's.
         val cover = "https://lh3.googleusercontent.com/car-album=w544-h544-l90-rj"
         Downloads.put("car-offline") {
