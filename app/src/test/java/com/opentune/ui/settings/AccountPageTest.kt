@@ -134,7 +134,7 @@ class AccountPageTest {
         assertEquals(1, sourceDropIndex(listOf(200, 200, 200), from = 1, top = 150f))
     }
 
-    @Test fun audioSourcesIsOnTheMainSettingsPage() {
+    @Test fun audioSourcesLivesInAudioLabQuality() {
         AppSettings.init(context)
         LibraryStore.init(context)
         compose.setContent {
@@ -144,13 +144,17 @@ class AccountPageTest {
                 }
             }
         }
-        val list = compose.onNode(hasScrollToNodeAction())
-        list.performScrollToNode(hasText("Audio sources"))
-        compose.onAllNodesWithText("Audio sources").assertCountEquals(1)
-        // Not on Sound and quality any more.
-        compose.onNodeWithText("Sound and quality").performClick()
-        compose.waitForIdle()
+        // Audio Lab is the one home for sound: sources live on its
+        // Audio quality page, not on the main list.
         compose.onAllNodesWithText("Audio sources").assertCountEquals(0)
-        compose.onAllNodesWithText("Audio add-ons").assertCountEquals(0)
+        val list = compose.onNode(hasScrollToNodeAction())
+        list.performScrollToNode(hasText("Audio Lab"))
+        compose.onNodeWithText("Audio Lab").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Audio quality"))
+        compose.onNodeWithText("Audio quality").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Audio sources"))
+        compose.onAllNodesWithText("Audio sources").assertCountEquals(1)
     }
 }

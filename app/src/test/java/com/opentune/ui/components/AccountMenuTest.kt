@@ -67,13 +67,37 @@ class AccountMenuTest {
     @Test fun cardGrowsOutOfThePill() {
         val nav = AccountMenuNav({}, {}, {})
         val state = AccountMorphState()
+        // The morph is a spring unless animations are removed; a test
+        // runtime may report them removed, which snaps it straight to
+        // landed and leaves no partway to read. Say they are on, through
+        // the public setting the platform reads (ValueAnimator's own
+        // setter is hidden API and does not compile against the SDK).
+        android.provider.Settings.Global.putFloat(
+            compose.activity.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+        // Robolectric's shadow keeps its own scale behind that hidden
+        // setter; reach it reflectively so areAnimatorsEnabled agrees.
+        runCatching {
+            android.animation.ValueAnimator::class.java
+                .getMethod("setDurationScale", Float::class.javaPrimitiveType)
+                .invoke(null, 1f)
+        }
         pill(nav, state)
+        compose.waitForIdle()
         val density = compose.activity.resources.displayMetrics.density
         state.show()
-        compose.mainClock.advanceTimeBy(120)
         // The clip is draw-only, so the morph itself is read off the state:
-        // partway at 120ms, landed after, with the card's end edge on the pill's.
-        assert(state.progress.value > 0f && state.progress.value < 1f) { "progress ${state.progress.value}" }
+        // partway on the way, landed after, with the card's end edge on
+        // the pill's. Step frame by frame: when the spring starts is the
+        // runtime's business, that it passes through partway is the morph's.
+        var partway = false
+        repeat(60) {
+            compose.mainClock.advanceTimeBy(16)
+            if (state.progress.value > 0f && state.progress.value < 1f) partway = true
+        }
+        assert(partway) { "progress never partway, ended ${state.progress.value}" }
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
         val full = compose.onNodeWithTag("account-card").fetchSemanticsNode().boundsInWindow
@@ -151,8 +175,9 @@ class AccountMenuTest {
         state.show()
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
-        // The card takes its taps itself, so its title's node is the whole card.
-        val card = compose.onNodeWithText("Account").fetchSemanticsNode().boundsInWindow
+        // The card's own node, by its tag: its title's node is only the
+        // title's bounds, wherever the card hangs.
+        val card = compose.onNodeWithTag("account-card").fetchSemanticsNode().boundsInWindow
         val settings = compose.onNodeWithText("Settings").fetchSemanticsNode().boundsInWindow
         val dp = { r: androidx.compose.ui.geometry.Rect -> "(${r.left / density}, ${r.top / density}, ${r.right / density}, ${r.bottom / density}) dp" }
         // Hanging from the pill's left edge, at the width of the screen less its margins.

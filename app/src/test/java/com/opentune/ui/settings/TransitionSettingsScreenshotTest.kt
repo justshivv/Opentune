@@ -22,15 +22,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Playback › Between songs: the Automix controls, the album guard and the fades on pause and skip. */
+/** Audio Lab › Transition: the Automix controls, the album guard and the fades on pause and skip. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = android.app.Application::class)
@@ -45,7 +43,7 @@ class TransitionSettingsScreenshotTest {
         compose.setContent {
             OpenTuneTheme(ThemeSettings().copy(mode = com.opentune.data.settings.ThemeMode.DARK, dynamicColor = false)) {
                 Surface(color = MaterialTheme.colorScheme.background) {
-                    SettingsScreen(PaddingValues(), onBack = {}, onOpenEqualizer = {}, onOpenReplay = {}, startPage = "playback")
+                    SettingsScreen(PaddingValues(), onBack = {}, onOpenEqualizer = {}, onOpenReplay = {}, startPage = "audio-transition")
                 }
             }
         }
@@ -67,9 +65,7 @@ class TransitionSettingsScreenshotTest {
         assertEquals(8, AppSettings.playback.value.automixSeconds)
         compose.onNodeWithText("Each blend lasts about 8 s, kept to whole bars").assertExists()
 
-        // Between songs shows its first rows; the rest come with "See N more".
-        compose.onAllNodesWithText("See ", substring = true).onFirst().performClick()
-        compose.waitForIdle()
+        // The picked card carries its controls under its picture.
         list().performScrollToNode(hasText("Tempo match"))
         compose.onNodeWithText("Gentle").performClick()
         compose.waitForIdle()
