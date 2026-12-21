@@ -20,7 +20,6 @@ HSPLcom/opentune/MainActivity;->onCreate(Landroid/os/Bundle;)V
 HSPLcom/opentune/data/Core;->init(Landroid/app/Application;ZLjava/lang/String;)V
 HSPLcom/opentune/data/OpeningGate;->begin()V
 HSPLcom/opentune/data/OpeningGate;->open()V
-HSPLcom/opentune/data/OpeningGate;->markAppReady()V
 HSPLcom/opentune/ui/AppRootKt;
 HSPLcom/opentune/ui/home/HomeScreenKt;
 HSPLcom/opentune/ui/components/HomeShellKt;

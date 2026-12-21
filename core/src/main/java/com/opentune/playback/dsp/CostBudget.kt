@@ -352,6 +352,7 @@ class CpuWatchdog(
     private val overrunLimit: Int = 4,
     private val cooldownMs: Long = 2_000,
     private val probationMs: Long = 3_000,
+    private val sustainedMs: Long = SUSTAINED_OVERRUN_MS,
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
     init {
@@ -360,6 +361,7 @@ class CpuWatchdog(
         require(overrunLimit in 1..64) { "overrun limit out of range" }
         require(cooldownMs in 1..60_000) { "cooldown out of range" }
         require(probationMs in 1..60_000) { "probation out of range" }
+        require(sustainedMs in 0..60_000) { "sustained out of range" }
     }
 
     var state: WatchdogState = WatchdogState.RUNNING
@@ -418,7 +420,7 @@ class CpuWatchdog(
     /** An overrun streak is sustained: enough buffers and enough audio time. */
     private fun sustained(): Boolean =
         consecutiveOverruns >= overrunLimit &&
-            consecutiveOverrunFrames >= framesFor(SUSTAINED_OVERRUN_MS)
+            consecutiveOverrunFrames >= framesFor(sustainedMs)
 
     private fun clearStreak() {
         consecutiveOverruns = 0

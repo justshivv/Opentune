@@ -117,6 +117,7 @@ class CostBudgetTest {
                 overrunLimit = 3,
                 cooldownMs = 100,
                 probationMs = 100,
+                sustainedMs = 10,
                 clockNanos = { now },
             )
         // 480 frames at 48 kHz = 10 ms; budget is 5 ms.
@@ -150,6 +151,7 @@ class CostBudgetTest {
                     overrunLimit = 1,
                     cooldownMs = 100,
                     probationMs = 100,
+                    sustainedMs = 10,
                 )
             watchdog.reportBlock(480, 9_000_000)
             assertEquals(WatchdogState.PAUSED, watchdog.state)
@@ -172,6 +174,7 @@ class CostBudgetTest {
                 overrunLimit = 2,
                 cooldownMs = 100,
                 probationMs = 100,
+                sustainedMs = 10,
             )
         repeat(2) { watchdog.reportBlock(480, 9_000_000) }
         assertEquals(1, watchdog.effectiveShedLevel)
@@ -207,6 +210,7 @@ class CostBudgetTest {
                 overrunLimit = 1,
                 cooldownMs = 10,
                 probationMs = 10,
+                sustainedMs = 10,
             )
         // Trip, then escalate twice while paused: shed to stage 3.
         watchdog.reportBlock(480, 9_000_000)
@@ -233,6 +237,7 @@ class CostBudgetTest {
                 overrunLimit = 2,
                 cooldownMs = 10,
                 probationMs = 10,
+                sustainedMs = 10,
             )
         repeat(2) { watchdog.reportBlock(480, 9_000_000) }
         repeat(CpuWatchdog.MAX_FAILED_PROBATIONS) {
@@ -251,6 +256,27 @@ class CostBudgetTest {
         watchdog.reset()
         assertEquals(WatchdogState.RUNNING, watchdog.state)
         assertFalse(watchdog.latched)
+    }
+
+    @Test
+    fun jitterBurstsNeverTripButSustainedOverrunDoes() {
+        // Default sustained window: 200 ms of consecutive overrun
+        // audio. Bursts of jitter separated by clean blocks are not
+        // evidence, however often they repeat.
+        val watchdog = CpuWatchdog(sampleRate = 48_000)
+        repeat(10) {
+            repeat(3) { watchdog.reportBlock(480, 9_000_000) }
+            watchdog.reportBlock(480, 1_000_000)
+        }
+        assertEquals(WatchdogState.RUNNING, watchdog.state)
+        assertEquals(0, watchdog.tripCount)
+        // 19 blocks of 10 ms is 190 ms: still not sustained.
+        repeat(19) {
+            assertEquals(WatchdogState.RUNNING, watchdog.reportBlock(480, 9_000_000))
+        }
+        // The 20th crosses 200 ms and sheds.
+        assertEquals(WatchdogState.PAUSED, watchdog.reportBlock(480, 9_000_000))
+        assertEquals(1, watchdog.shedLevel)
     }
 
     @Test
