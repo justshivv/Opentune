@@ -51,6 +51,9 @@ object Core {
         if (phone) com.opentune.data.UpdateLock.init(app)
         QueueStore.init(app)
         com.opentune.data.spotify.SpotifyWebPlayer.init(app)
+        // A file assignment and a read queued on its own thread: a play before a later start
+        // would keep a figure and save it over every one kept before.
+        com.opentune.playback.StreamLoudness.init(app)
         // Everything that reads a store off disk runs on one background
         // lane, started now so it races the splash and the opening instead
         // of standing in front of the first frame. One lane, in dependency
@@ -223,7 +226,6 @@ object Core {
             }
             step { LoudnessStore.init(app) }
             step { com.opentune.data.local.LocalLoudness.init(app) }
-            step { com.opentune.playback.StreamLoudness.init(app) }
             step { com.opentune.data.library.ResumePoints.init(app) }
             // After library and account: it sends playlist changes still
             // waiting, when signed in.
