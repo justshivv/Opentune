@@ -42,7 +42,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -75,6 +74,7 @@ import com.opentune.data.settings.EightD
 import com.opentune.data.settings.ReverbLevel
 import com.opentune.data.settings.RoomSettings
 import com.opentune.data.settings.Space3DSpeed
+import com.opentune.playback.AudioLevels
 import com.opentune.playback.PlaybackRequests
 import com.opentune.playback.dsp.OrbitTurn
 import com.opentune.ui.theme.AppIcons
@@ -116,12 +116,53 @@ internal enum class PreviewKind { AMBIENT, SETTING_DRIVEN }
 
 internal object PreviewKinds {
     private val settingDriven = setOf(
-        "Clarity", "Spatial audio", "Crossfeed", "Mixer",
+        "Clarity", "Spatial audio", "Crossfeed", "Mixer", "Reverb", "3D room",
         "Effects performance",
     )
 
     fun forCard(title: String): PreviewKind =
         if (title in settingDriven) PreviewKind.SETTING_DRIVEN else PreviewKind.AMBIENT
+}
+
+/**
+ * The song itself, followed once for every picture: the level
+ * being heard right now and the punch of its hits, read from
+ * the measured slices at the heard position. The follower
+ * rises fast and falls slow, against a slower baseline, so a
+ * hit stands out from the passage around it; with no song
+ * sounding both rest at zero and the pictures fall back to
+ * their idle motion. Read only inside the draw phase.
+ */
+internal object PreviewSong {
+    val level = mutableFloatStateOf(0f)
+    val punch = mutableFloatStateOf(0f)
+    val live = mutableStateOf(false)
+    private var slow = 0f
+
+    internal fun step(dtSeconds: Float) {
+        val pos = PlaybackRequests.heardPosition?.invoke()
+        val raw = if (PlaybackRequests.playing?.invoke() == true && pos != null) {
+            AudioLevels.atSmooth(pos)?.level?.coerceIn(0f, 1f)
+        } else {
+            null
+        }
+        live.value = raw != null
+        val target = raw ?: 0f
+        // Per-frame coefficients, normalised by elapsed time so
+        // the feel is the same at every refresh rate.
+        val frames = (dtSeconds * 60f).coerceIn(0f, 3f)
+        val rise = 1f - 0.5f.pow(frames)
+        val fall = 1f - 0.88f.pow(frames)
+        val now = level.floatValue
+        level.floatValue = now + (target - now) * if (target > now) rise else fall
+        slow += (target - slow) * (1f - 0.97f.pow(frames))
+        val candidate = ((target - 1.25f * slow) * 6f).coerceIn(0f, 1f)
+        punch.floatValue = if (candidate > punch.floatValue) {
+            candidate
+        } else {
+            (punch.floatValue - 3f * dtSeconds).coerceAtLeast(0f)
+        }
+    }
 }
 
 /**
@@ -176,7 +217,7 @@ internal class PreviewMotion {
     internal fun setSongHeld(held: Boolean) {
         if (held == songHeld) return
         songHeld = held
-        for (picture in pictures) picture.refresh()
+        for (picture in pictures) picture.refresh(songHeld, covered)
         wakeIfNeeded()
     }
 
@@ -189,7 +230,7 @@ internal class PreviewMotion {
     internal fun setCovered(now: Boolean) {
         if (now == covered) return
         covered = now
-        for (picture in pictures) picture.refresh()
+        for (picture in pictures) picture.refresh(songHeld, covered)
         wakeIfNeeded()
     }
 
@@ -264,8 +305,8 @@ internal class PreviewPicture(
     internal val needsFrames: Boolean
         get() = running || settling
 
-    internal fun refresh() {
-        update(lastActive, lastVisible, lastStill, lastSongHeld, lastCovered)
+    internal fun refresh(songHeld: Boolean, covered: Boolean) {
+        update(lastActive, lastVisible, lastStill, songHeld, covered)
     }
 
     internal fun update(
@@ -389,6 +430,10 @@ internal fun PreviewClockHost(motion: PreviewMotion, still: Boolean) {
     LaunchedEffect(motion) {
         PlaybackRequests.pageCovered.collect { motion.setCovered(it) }
     }
+    DisposableEffect(motion) {
+        AudioLevels.hold()
+        onDispose { AudioLevels.release() }
+    }
     val wake = motion.wake
     LaunchedEffect(wake, still, live) {
         if (still || !live) {
@@ -427,6 +472,7 @@ internal fun PreviewClockHost(motion: PreviewMotion, still: Boolean) {
                         // A hitch never becomes a jump: one step
                         // carries at most 50ms of picture time.
                         val dt = (frame - shown).coerceAtMost(50L) / 1000f
+                        PreviewSong.step(dt)
                         needsMore = motion.advance(dt)
                         motion.stepsWritten++
                         shown = frame
@@ -558,7 +604,7 @@ internal fun SpeedPitchPreview(
     val wavePath = remember { Path() }
     val fillPath = remember { Path() }
     val travel = remember { SpeedTravel() }
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         // Integrate, never multiply: the phase is the sum of
         // each frame's time at the speed shown that frame, so
@@ -579,7 +625,7 @@ internal fun SpeedPitchPreview(
         for (g in 1..5) {
             ring(centre, discR * (0.44f + g * 0.105f), faint.copy(alpha = 0.16f), 1f)
         }
-        rotate(travel.travel * 150f, centre) {
+        rotate(travel.travel * 200f, centre) {
             drawArc(
                 Brush.sweepGradient(
                     listOf(Color.Transparent, primary.copy(alpha = 0.20f), Color.Transparent),
@@ -605,9 +651,9 @@ internal fun SpeedPitchPreview(
         val right = size.width - 18.dp.toPx()
         if (right > left + 24.dp.toPx()) {
             val midY = size.height / 2f
-            val amp = size.height * 0.27f
-            val cycles = 2.6f * shownPitch
-            val phase = travel.travel * 2.6f
+            val amp = size.height * (0.16f + 0.12f * min(PreviewSong.level.floatValue, 1f))
+            val cycles = 2.5f * shownPitch
+            val phase = travel.travel * 2.4f
             drawLine(
                 faint.copy(alpha = 0.30f),
                 Offset(left, midY),
@@ -681,7 +727,7 @@ internal fun LoudnessPreview(
         remember(density) {
             with(density) { PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())) }
         }
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         // One new bar every 1/24s of picture time; the clock
         // only runs while the card is seen, so the history
@@ -691,7 +737,11 @@ internal fun LoudnessPreview(
         while (t - history.lastSample >= 1f / 24f && steps < history.values.size) {
             history.lastSample += 1f / 24f
             val at = history.lastSample
-            val v = 0.18f + 0.12f * sin(at * 2.1f) + 0.1f * sin(at * 5.3f + 1f) + 0.06f * sin(at * 11f)
+            val v = if (PreviewSong.live.value) {
+                2.6f * PreviewSong.level.floatValue
+            } else {
+                0.18f + 0.12f * sin(at * 2.1f) + 0.1f * sin(at * 5.3f + 1f) + 0.06f * sin(at * 11f)
+            }
             history.values[history.head] = v.coerceIn(0.005f, 1.4f)
             history.head = (history.head + 1) % history.values.size
             steps++
@@ -782,7 +832,7 @@ internal fun ClarityPreview(
     )
     val curvePath = remember { Path() }
     val fillPath = remember { Path() }
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         val left = size.width * 0.07f
         val right = size.width * 0.93f
@@ -858,7 +908,7 @@ internal fun SpatialPreview(
     )
     val nosePath = remember { Path() }
     val arcPath = remember { Path() }
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         val head = Offset(size.width / 2f, size.height * 0.66f)
         val r = 17.dp.toPx()
@@ -884,12 +934,12 @@ internal fun SpatialPreview(
         if (inside > 0.01f) {
             dot(
                 Offset(head.x - r * 0.45f, head.y),
-                5.dp.toPx(),
+                (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(),
                 primary.copy(alpha = 0.7f * inside),
             )
             dot(
                 Offset(head.x + r * 0.45f, head.y),
-                5.dp.toPx(),
+                (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(),
                 tertiary.copy(alpha = 0.7f * inside),
             )
         }
@@ -1007,6 +1057,23 @@ private fun DrawScope.drawFilledCurve(
     )
 }
 
+/** The reverb picture's waves: a small ring, oldest overwritten. */
+private class ReverbWaves {
+    val birth = FloatArray(14) { -100f }
+    val strength = FloatArray(14)
+    var head = 0
+    var nextAt = 0f
+    var lastAt = -100f
+
+    fun emit(at: Float, strength: Float, live: Boolean) {
+        birth[head] = at
+        this.strength[head] = strength
+        head = (head + 1) % birth.size
+        lastAt = at
+        nextAt = at + if (live) 0.9f else 1.3f
+    }
+}
+
 /**
  * Reverb as waves bouncing off a wall: a small speaker at
  * the left, a calm pulse every 1.3 seconds, the wall standing
@@ -1038,6 +1105,7 @@ internal fun ReverbPreview(
     )
     val bodyPath = remember { Path() }
     val frontPath = remember { Path() }
+    val waves = remember { ReverbWaves() }
     // Level size runs 0.55..2 across the levels; room position
     // runs 0..1, so the wall travel is mapped between the two.
     val roomTarget = ((level.size - 0.55f) / 1.45f).coerceIn(0f, 1f)
@@ -1046,7 +1114,7 @@ internal fun ReverbPreview(
         if (reduced) tween(0) else spring(dampingRatio = 0.8f, stiffness = 120f),
         label = "reverbRoom",
     )
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         val w = size.width
         val h = size.height
@@ -1062,47 +1130,49 @@ internal fun ReverbPreview(
                     (0.4f + 0.6f * shownAmount)
         var flash = 0f
         val span = wallX - backX
-        // A calm pulse every 1.3s at strength 0.75, kept for
-        // 8s — a steady ring of waves, derived from the clock
-        // so it survives the clock stopping and restarting
-        // with the card.
-        for (i in 0 until 7) {
-            val age = (t % 1.3f) + i * 1.3f
-            if (age > 8f) continue
+        // Waves leave the speaker on the song's own hits: a
+        // steady pulse while it sounds, sooner when idle, and
+        // an extra wave on a hard hit. Each carries the
+        // strength of the moment that made it and dies after
+        // eight seconds, folding between the walls.
+        val live = PreviewSong.live.value
+        val songLevel = PreviewSong.level.floatValue
+        val punch = PreviewSong.punch.floatValue
+        fun strength() = if (live) {
+            0.55f + 0.45f * min(1f, 3f * songLevel + punch)
+        } else {
+            0.75f
+        }
+        if (t >= waves.nextAt) waves.emit(t, strength(), live)
+        if (live && punch > 0.55f && t - waves.lastAt >= 0.28f) {
+            waves.emit(t, strength(), live)
+        }
+        for (i in waves.birth.indices) {
+            val age = t - waves.birth[i]
+            if (age < 0f || age > 8f) continue
+            val born = waves.strength[i]
             val d = age * speed
             val first = wallX - speakerX
             if (d <= first || on < 0.01f) {
-                // The direct sound; with the reverb off it
-                // passes straight through the wall.
                 val x = speakerX + d
                 if (x > w + 20f) continue
-                val a = 0.75f * exp(-d / (w * 1.6f))
+                val a = born * exp(-d / (w * 1.6f))
                 drawWaveFront(
-                    frontPath,
-                    x,
-                    cy,
-                    h,
-                    d,
-                    alpha = a * (if (d > first) 1f - on else 1f),
+                    frontPath, x, cy, h, d,
+                    alpha = a,
                     rightward = true,
                     softness = 0f,
                     color = ink,
-                    // Direct sound may pass the wall only while
-                    // the reverb is off; it never leaves the card.
-                    limitX = if (on < 0.01f) w else wallX,
                 )
                 continue
             }
-            // After the first hit it folds back and forth
-            // between the walls, losing energy each time.
             val past = d - first
             val bounces = 1 + (past / span).toInt()
             val inLeg = past % span
             val rightward = bounces % 2 == 0
             val x = if (rightward) backX + inLeg else wallX - inLeg
-            val a =
-                0.75f * reflectivity.pow(bounces) *
-                        exp(-d / (w * 2.2f)) * echoAlpha
+            val a = born * reflectivity.pow(bounces) *
+                exp(-d / (w * 2.2f)) * echoAlpha
             if (a < 0.02f) continue
             if (inLeg < span * 0.08f && !rightward) {
                 flash = max(flash, a * (1f - inLeg / (span * 0.08f)))
@@ -1110,7 +1180,6 @@ internal fun ReverbPreview(
             drawWaveFront(
                 frontPath, x, cy, h, d, a, rightward,
                 softness = level.damping, color = ink,
-                limitX = if (rightward) wallX else backX,
             )
         }
 
@@ -1124,7 +1193,7 @@ internal fun ReverbPreview(
             CornerRadius(3.dp.toPx()),
         )
         // The small speaker the note leaves from, plain outline.
-        val s = 9.dp.toPx()
+        val s = 9.dp.toPx() * (1f + 0.12f * PreviewSong.punch.floatValue)
         val body =
             bodyPath.apply {
                 reset()
@@ -1154,15 +1223,10 @@ private fun DrawScope.drawWaveFront(
     rightward: Boolean,
     softness: Float,
     color: Color,
-    limitX: Float,
 ) {
     if (alpha <= 0.005f) return
     val reach = min(height * 0.42f, 14.dp.toPx() + travelled * 0.18f)
-    // The arc's bow is bounded by the wall it travels toward
-    // (and by the card itself): a front near its wall flattens
-    // against it instead of crossing it, stroke included.
-    val room = if (rightward) limitX - x else x - limitX
-    val bow = min(reach * 0.42f, max(0f, room - 2.dp.toPx()))
+    val bow = reach * 0.42f
     val bulge = bow * if (rightward) 1f else -1f
     path.apply {
         reset()
@@ -1436,7 +1500,7 @@ internal fun OrbitPreview(
             }
         }
     }
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val centre = Offset(size.width / 2f, size.height / 2f)
         val radius = min(size.width * 0.36f, size.height * 0.44f)
         val rx = radius
@@ -1605,7 +1669,7 @@ internal fun BassPreview(
     )
     val curvePath = remember { Path() }
     val fillPath = remember { Path() }
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         val left = size.width * 0.07f
         val right = size.width * 0.93f
@@ -1870,7 +1934,7 @@ internal fun RoomPreview(
 
     Box(modifier) {
         Canvas(
-            Modifier.fillMaxSize().clipToBounds().then(
+            Modifier.fillMaxSize().then(
                 if (interactive) {
                     Modifier.pointerInput(Unit) {
                         var lastTap = 0L
@@ -2391,7 +2455,7 @@ private fun DrawScope.drawRoomSource(
     drawRoomStem(camera, at, height, color, dim, dash)
     val seen = camera.project(at.x, height, at.y)
     val r = (if (compact) 4.5f else 6f).dp.toPx() * seen.scale * camera.roomScale
-    val pulse = if (on) 0.5f + 0.5f * sin(t * 2.2f) else 0f
+    val pulse = if (!on) 0f else if (PreviewSong.live.value) min(1f, 2.2f * PreviewSong.level.floatValue) else 0.5f + 0.5f * sin(t * 2.2f)
     val glow = r * (2.35f + 0.35f * pulse)
     val glowAlpha = (0.36f + 0.10f * pulse) * dim
     drawCircle(
@@ -2619,7 +2683,7 @@ internal fun TransitionPreview(
     val arriving = MaterialTheme.colorScheme.tertiary
     val curveOutPath = remember { Path() }
     val curveInPath = remember { Path() }
-    Canvas(Modifier.fillMaxSize().clipToBounds().trackEffectVisible { visible = it }) {
+    Canvas(Modifier.fillMaxSize().trackEffectVisible { visible = it }) {
         val w = size.width
         val h = size.height
         val cy = h / 2f
@@ -2785,7 +2849,7 @@ internal fun FadeCurvePreview(
     Canvas(
         Modifier
             .fillMaxSize()
-            .clipToBounds()
+            
             .trackEffectVisible { visible = it },
     ) {
         val left = 24.dp.toPx()

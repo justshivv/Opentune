@@ -46,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -231,7 +230,7 @@ private fun RoomCard(session: AudioEffectsSession, onOpenRoom: () -> Unit) {
     // into its own page, where the placing and shaping live.
     EffectCard(
         motion = session.motion,
-        activeWhenVisible = pb.room.enabled,
+        activeWhenVisible = true,
         still = still,
         title = "3D room",
         summary = if (pb.room.enabled) {
@@ -409,7 +408,7 @@ private fun ReverbCard(session: AudioEffectsSession) {
     }
     EffectCard(
         motion = session.motion,
-        activeWhenVisible = sound.reverb != ReverbLevel.OFF,
+        activeWhenVisible = true,
         still = still,
         title = "Reverb",
         summary = "The space the music plays in, from a small room to a hall",
@@ -1433,7 +1432,7 @@ private fun CrossfeedPreview(
     )
     val nosePath = remember { Path() }
     val arcPath = remember { Path() }
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         val head = Offset(size.width / 2f, size.height * 0.66f)
         val r = 17.dp.toPx()
@@ -1452,8 +1451,8 @@ private fun CrossfeedPreview(
 
         val inside = 1f - shown
         if (inside > 0.01f) {
-            drawCircle(primary.copy(alpha = 0.7f * inside), 5.dp.toPx(), Offset(head.x - r * 0.45f, head.y))
-            drawCircle(tertiary.copy(alpha = 0.7f * inside), 5.dp.toPx(), Offset(head.x + r * 0.45f, head.y))
+            drawCircle(primary.copy(alpha = 0.7f * inside), (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(), Offset(head.x - r * 0.45f, head.y))
+            drawCircle(tertiary.copy(alpha = 0.7f * inside), (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(), Offset(head.x + r * 0.45f, head.y))
         }
         if (shown <= 0.01f) return@Canvas
 
@@ -1482,8 +1481,8 @@ private fun CrossfeedPreview(
             }
             leak(earL, earR, primary)
             leak(earR, earL, tertiary)
-            drawCircle(primary.copy(alpha = 0.8f * cross), 5.dp.toPx(), Offset(earL.x - 10.dp.toPx(), earL.y))
-            drawCircle(tertiary.copy(alpha = 0.8f * cross), 5.dp.toPx(), Offset(earR.x + 10.dp.toPx(), earR.y))
+            drawCircle(primary.copy(alpha = 0.8f * cross), (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(), Offset(earL.x - 10.dp.toPx(), earL.y))
+            drawCircle(tertiary.copy(alpha = 0.8f * cross), (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(), Offset(earR.x + 10.dp.toPx(), earR.y))
         }
 
         // Virtual speakers: boxes on the ring at the chosen angle.
@@ -1585,7 +1584,7 @@ private fun StemRoomPreview(
         if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 120f),
         label = "stemSides",
     )
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         val cx = this.size.width / 2f
         val cy = this.size.height * 0.52f
@@ -1679,7 +1678,7 @@ private fun StudioRackPreview(
     val u8 by animateFloatAsState(if (mono) 1f else 0f, unitSpec, label = "mono")
     val wavePath = remember { Path() }
     val fillPath = remember { Path() }
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         val units = floatArrayOf(u0, u1, u2, u3, u4, u5, u6, u7, u8)
         val left = size.width * 0.07f
@@ -1789,7 +1788,7 @@ private fun MixerPreview(
         tween(if (reduced) 0 else 400),
         label = "midSide",
     )
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         val left = size.width * 0.10f
         val right = size.width * 0.90f
@@ -1861,7 +1860,7 @@ private fun ReplayGainPreview(
         if (reduced) tween(0) else spring(dampingRatio = 0.9f, stiffness = 110f),
         label = "preamp",
     )
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         val left = size.width * 0.09f
         val right = size.width * 0.91f
@@ -1935,7 +1934,7 @@ private fun PerformancePreview(
         tween(if (reduced) 0 else 400),
         label = "watchdog",
     )
-    Canvas(modifier.clipToBounds()) {
+    Canvas(modifier) {
         val t = time.value
         val left = size.width * 0.14f
         val right = size.width * 0.86f
