@@ -44,6 +44,24 @@ class PodcastInterestsTest {
         assertEquals(listOf("Sports", "News", "Technology").toSet(), PodcastInterests.favouriteTopics(mapOf("Sports" to 1), scores).toSet())
     }
 
+    @Test fun episodesOnlyQueuedCountForNothing() {
+        // Queued, or downloaded, never played: no position, no length, not finished.
+        fun queued(title: String, show: String) = Podcasts.Progress(
+            PodcastEpisode("q-$show-$title".take(40), title, show, showBrowseId = "MPSP$show"), 0, 0, now,
+        )
+        val listened = heard("Weekly tech news", "Tech", minutes = 1, daysAgo = 20)
+        val history = listOf(listened) + (1..50).map { queued("Football match report $it", "Sport") }
+        assertEquals(0.0, PodcastInterests.weight(history[1], now), 0.0)
+        // The show queued fifty times doesn't come before, or beside, the one listened to.
+        assertEquals(listOf("MPSPTech"), PodcastInterests.topShows(history, emptyList(), now = now).map { it.browseId })
+        val scores = PodcastInterests.topicScores(history, now)
+        assertNull(scores["Sports"])
+        assertEquals(PodcastInterests.weight(listened, now), scores["Technology"]!!, 0.001)
+        // Started, finished or marked unplayed, it counts as before.
+        assertTrue(PodcastInterests.weight(queued("Match", "Sport").copy(durationMs = 60 * min), now) > 0)
+        assertTrue(PodcastInterests.weight(queued("Match", "Sport").copy(finished = true), now) > 0)
+    }
+
     @Test fun wordsMatchWithoutAccentsAndNotInsideOthers() {
         val history = listOf(heard("Válka na Ukrajině", "Show", 30, 0), heard("Warm weather tips", "Other", 30, 0))
         val scores = PodcastInterests.topicScores(history, now)

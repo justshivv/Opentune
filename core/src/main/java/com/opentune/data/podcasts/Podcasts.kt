@@ -238,10 +238,11 @@ object Podcasts {
 
     /**
      * The episodes suggestions are drawn from: the last few listened to, one a show; with none
-     * yet, the newest of the subscribed shows.
+     * yet, the newest of the subscribed shows. Episodes only queued aren't listened to: a long
+     * queue started a moment ago would otherwise be all of them.
      */
     fun seeds(all: Map<String, Progress> = _progress.value, limit: Int = 3): List<PodcastEpisode> =
-        all.values.sortedByDescending { it.updatedAt }.map { it.episode }
+        all.values.filter { it.hasProgress }.sortedByDescending { it.updatedAt }.map { it.episode }
             .distinctBy { it.showBrowseId ?: it.showTitle }.take(limit)
 
     /** What YouTube Music lists beside [videoId] (its Related tab): similar episodes, and suggested shows. */

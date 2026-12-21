@@ -75,6 +75,11 @@ class PodcastsTest {
         fun p(id: String, show: String, at: Long) = Podcasts.Progress(PodcastEpisode(id, id, show, showBrowseId = "MPSP$show"), 60_000, 600_000, at)
         val all = listOf(p("a", "x", 1), p("b", "x", 5), p("c", "y", 3), p("d", "z", 4), p("e", "w", 2)).associateBy { it.episode.videoId }
         assertEquals(listOf("b", "d", "c"), Podcasts.seeds(all).map { it.videoId })
+        // A queue started later registered its episodes, none played yet: they aren't seeds.
+        val queued = (1..5).map { Podcasts.Progress(PodcastEpisode("q$it", "q$it", "v$it", showBrowseId = "MPSPv$it"), 0, 0, 10L + it) }
+        assertEquals(listOf("b", "d", "c"), Podcasts.seeds(all + queued.associateBy { it.episode.videoId }).map { it.videoId })
+        // Nothing listened to yet: no seeds, so the subscribed shows' newest are used instead.
+        assertTrue(Podcasts.seeds(queued.associateBy { it.episode.videoId }).isEmpty())
     }
 
     @Test
