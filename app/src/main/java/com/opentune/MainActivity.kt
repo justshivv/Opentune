@@ -155,7 +155,7 @@ class MainActivity : ComponentActivity(), PipHost {
         super.onCreate(savedInstanceState)
         splash.setOnExitAnimationListener { provider ->
             // A short fade over the same mark in the same place: only the seam goes.
-            provider.view.animate().alpha(0f).setDuration(90).withEndAction { provider.remove(); com.opentune.data.OpeningGate.onSplashGone(); com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.SPLASH_GONE) }.start()
+            provider.view.animate().alpha(0f).setDuration(90).withEndAction { provider.remove(); com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.SPLASH_GONE) }.start()
         }
         com.opentune.data.innertube.Innertube.regionOverride = com.opentune.data.UserCountry.quick(this)
             ?: android.content.res.Resources.getSystem().configuration.locales[0].country.takeIf { it.length == 2 }
@@ -172,8 +172,10 @@ class MainActivity : ComponentActivity(), PipHost {
         // Opened afresh, not turned or restored: counts toward the tips that wait for a later launch.
         if (savedInstanceState == null) com.opentune.data.tips.Tips.opened()
         // The opening holds heavy work behind the mark; a link, a restore or a due
-        // welcome skips it: the welcome comes first, with no mark over it.
-        val openingPlays = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN &&
+        // welcome skips it: the welcome comes first, with no mark over it. So does
+        // a warm relaunch in a process that already played it (back out, tap the
+        // icon again): the opening is a cold start's, never a return's.
+        val openingPlays = savedInstanceState == null && !Opening.played && intent?.action == Intent.ACTION_MAIN &&
                 AppSettings.ui.value.openingAnimation && !AppSettings.ui.value.reduceAnimation &&
                 AppSettings.ui.value.welcome != WelcomeState.DUE
         if (openingPlays) com.opentune.data.OpeningGate.begin() else com.opentune.data.OpeningGate.skip()
@@ -353,7 +355,6 @@ class MainActivity : ComponentActivity(), PipHost {
                         com.opentune.data.OpeningTrace.mark(mark)
                     }
                     com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.APP_MOUNTED)
-                    com.opentune.data.OpeningGate.markAppReady()
                     com.opentune.data.OpeningTrace.mark(com.opentune.data.OpeningTrace.APP_READY)
                     mountComplete = true
                     com.opentune.data.OpeningGate.open()
@@ -449,11 +450,26 @@ class MainActivity : ComponentActivity(), PipHost {
         com.opentune.playback.AppOnScreen.shown.value = true
         com.opentune.data.AppInUse.started.value = true
         com.opentune.ui.components.GlassPerformance.watch(this)
-        com.opentune.data.history.AccountHistory.syncSoon()
-        // The process may have started in the background, offline (after an update, say).
-        AccountStore.ensureProfile()
-        lifecycleScope.launchWhenStarted {
-            com.opentune.data.addons.AddonRefresh.refresh()
+        // Behind the store lane, like the welcome and Connect in OpenTuneApp:
+        // on a cold start onStart beats the lane, and each of these read a
+        // store that had not landed — the history sync saw a signed-out
+        // account and quietly did nothing for the session, the profile check
+        // likewise, and the add-on refresh fetched the catalog against an
+        // empty installed list and lost the time it recorded. Once the lane
+        // has landed this runs at once, as before, on every start. The
+        // waiter itself runs on the lane's thread, so it hops back to the
+        // main thread before touching anything lifecycle-bound; if this
+        // activity is gone by then, the next start registers again and
+        // runs at once.
+        com.opentune.data.Core.afterStartup {
+            lifecycleScope.launch {
+                com.opentune.data.history.AccountHistory.syncSoon()
+                // The process may have started in the background, offline (after an update, say).
+                AccountStore.ensureProfile()
+                lifecycleScope.launchWhenStarted {
+                    com.opentune.data.addons.AddonRefresh.refresh()
+                }
+            }
         }
         // Whether this version is still allowed to run (UpdateLock), at most once an hour.
         lifecycleScope.launch { com.opentune.data.UpdateLock.refresh(this@MainActivity) }
@@ -463,10 +479,17 @@ class MainActivity : ComponentActivity(), PipHost {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // The activity's intent is the latest one handed to it, so nothing
+        // later (a recreate, say) re-reads the link the app first opened with.
+        setIntent(intent)
         receive(intent)
     }
 
     private fun receive(intent: Intent?) {
+        // Brought back from Recents, Android hands back the intent the task
+        // was first opened with: a link or share already dealt with, not a
+        // new one. Acting on it again replayed the song, page or pairing.
+        if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         if (!com.opentune.ui.account.PairingLinks.receive(intent)) Links.receive(intent)
     }
 

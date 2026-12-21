@@ -395,6 +395,12 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         com.opentune.data.AppInUse.started.value = true
+        // A start with no opening ahead of it (a media button, the widget,
+        // another device handing this one a song) must not leave the
+        // deferred startup work waiting on an opening that is not coming:
+        // the resolver and its neighbours are in that queue. When the
+        // opening did begin, this does nothing and the gate keeps its hold.
+        com.opentune.data.OpeningGate.openForBackgroundStart()
         super.onCreate()
         val context: Context = this
         // What Dolby this device can decode or pass on, before any add-on is asked for it.
