@@ -287,6 +287,49 @@ object Downloads {
     fun artFor(videoId: String): File? =
         _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE }?.artPath?.let(::File)?.takeIf { it.exists() }
 
+    /**
+     * A finished download's own cover for the artwork address [url], asked for at any size: a
+     * list or page then shows offline the art the player does. Null when no download has it.
+     */
+    fun artForArtwork(url: String): String? {
+        val key = url.artworkAt(PLAYER_ART_PX) ?: return null
+        return coverIndex()[key]?.let(::File)?.takeIf { it.isFile }?.toURI()?.toString()
+    }
+
+    /** [index] built from the downloads [of], whose finished covers [mark] sums up. */
+    private class Covers(val of: Map<String, DownloadEntry>, val mark: Long, val index: Map<String, String>)
+
+    @Volatile private var covers: Covers? = null
+
+    /**
+     * Asked for every picture drawn, so built once per change to the downloads, and not again
+     * when the change left the finished ones as they were (a download's progress, say).
+     */
+    private fun coverIndex(): Map<String, String> {
+        val now = _entries.value
+        val last = covers
+        if (last != null && last.of === now) return last.index
+        val mark = coverMark(now.values)
+        val index = if (last != null && last.mark == mark) last.index else coversOf(now.values)
+        covers = Covers(now, mark, index)
+        return index
+    }
+
+    private fun coverMark(entries: Collection<DownloadEntry>): Long = entries.fold(17L) { acc, e ->
+        if (e.state != DownloadState.DONE || e.artPath == null) acc
+        else acc * 31 + (e.artPath.hashCode().toLong() shl 32 or (e.song.thumbnailUrl.hashCode().toLong() and 0xffffffffL))
+    }
+
+    /** Each finished download's cover address, at the size its art was saved, to that art's file. */
+    internal fun coversOf(entries: Collection<DownloadEntry>): Map<String, String> = buildMap {
+        for (e in entries) {
+            if (e.state != DownloadState.DONE) continue
+            val art = e.artPath ?: continue
+            val key = e.song.thumbnailUrl.artworkAt(PLAYER_ART_PX) ?: continue
+            putIfAbsent(key, art)
+        }
+    }
+
     /** What [videoId]'s finished download knows of its own loudness, for playback to match it to what plays. */
     internal fun downloadedLoudness(videoId: String): com.opentune.playback.DownloadedLoudness? =
         _entries.value[videoId]?.takeIf { it.state == DownloadState.DONE }?.let {

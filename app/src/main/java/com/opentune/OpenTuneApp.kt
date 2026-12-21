@@ -30,6 +30,10 @@ class OpenTuneApp : Application(), SingletonImageLoader.Factory {
                 add(OkHttpNetworkFetcherFactory(callFactory = { Http.client }))
                 add(coil3.svg.SvgDecoder.Factory())
                 add(coil3.map.Mapper<String, String> { data, _ -> com.opentune.data.library.LibraryArtwork.local(data) })
+                // Else a downloaded song's own cover, saved with its file, so lists show it offline too.
+                add(coil3.map.Mapper<String, String> { data, _ ->
+                    if (data.startsWith("https://") || data.startsWith("http://")) com.opentune.data.download.Downloads.artForArtwork(data) else null
+                })
                 // A cover on your own server is stored without credentials; sign it here.
                 add(coil3.map.Mapper<String, String> { data, _ -> if (Subsonic.isCoverRef(data)) Subsonic.resolveCover(data) else null })
             }
