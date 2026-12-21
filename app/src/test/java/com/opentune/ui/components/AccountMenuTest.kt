@@ -13,6 +13,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,14 +67,10 @@ class AccountMenuTest {
     }
 
     /**
-     * The morph's contract, asserted where it is deterministic: closed the
-     * progress stands at the pill and no card is present; open it lands at
-     * full progress, settled, with the card's end edge on the pill's; closed
-     * again it returns to the pill and the card leaves. Intermediate frames
-     * are not asserted: whether a test runtime delivers them to the effect
-     * that drives the spring (or snaps, animations removed) is the runtime's
-     * business, and chasing them made this test fail in CI three ways while
-     * the morph itself was fine.
+     * The morph's end states, in the composed tree: closed, no card; open,
+     * the card hangs from the pill's top end corner at its full width;
+     * closed again, it leaves. The growth between the two is geometry,
+     * checked without a clock in [theClipGrowsFromThePillsEndCorner].
      */
     @Test fun cardGrowsOutOfThePill() {
         val nav = AccountMenuNav({}, {}, {})
@@ -88,6 +87,7 @@ class AccountMenuTest {
         assertEquals(1f, state.progress.value, 0.01f)
         assertEquals(true, state.settled)
         val full = compose.onNodeWithTag("account-card").fetchSemanticsNode().boundsInWindow
+        assertEquals(16f, full.left / density, 1f)
         assertEquals((411 - 16).toFloat(), full.right / density, 1f)
         assertEquals(8f, full.top / density, 1f)
         state.close()
@@ -95,6 +95,21 @@ class AccountMenuTest {
         compose.waitForIdle()
         assertEquals(0f, state.progress.value, 0.01f)
         assertEquals(false, state.present)
+    }
+
+    /** At rest the clip is the pill, landed it is the card, and the end edge never moves. */
+    @Test fun theClipGrowsFromThePillsEndCorner() {
+        val pill = Size(96f, 48f)
+        val card = Size(379f, 500f)
+        for (rtl in listOf(false, true)) {
+            val pillLeft = if (rtl) 0f else card.width - pill.width
+            assertEquals(Rect(Offset(pillLeft, 0f), pill), morphBounds(0f, pill, card, rtl))
+            assertEquals(Rect(Offset.Zero, card), morphBounds(1f, pill, card, rtl))
+            val half = morphBounds(0.5f, pill, card, rtl)
+            assertEquals(237.5f, half.width, 0.01f)
+            assertEquals(274f, half.height, 0.01f)
+            assertEquals(if (rtl) 0f else card.width, if (rtl) half.left else half.right, 0.01f)
+        }
     }
 
     @Test fun settingsLeadsToSettings() {
