@@ -19,19 +19,24 @@ plugins {
 // resolves the jars as ordinary dependencies, through the mirror and
 // the cache CI already restores, and the tests run offline from them.
 //
-// Which jar a test needs depends on its SDK: most tests pin
-// @Config(sdk = [35]), but unpinned ones follow the module targetSdk
-// (core compiles against 37 and declares no target, so its unpinned
-// tests ask for the newest runtime). Robolectric looks every jar up
+// Which jar a test needs depends on its SDK. The suite's SDK is 35:
+// most tests pin @Config(sdk = [35]), a few pin 30, and every module
+// carries src/test/resources/robolectric.properties with sdk=35 so an
+// unpinned test defaults to 35 too. That file matters: without it an
+// unpinned test follows the manifest targetSdk, and core declares no
+// target, so AGP 8 defaults it to minSdk 26 and Robolectric asks for
+// the SDK 26 runtime nobody carried. Robolectric looks every jar up
 // by name in one dependency directory, and Gradle keeps each resolved
-// jar in its own cache directory, so the three runtimes are gathered
-// into one shared directory every module's tests point at. Update the
-// jar versions together with the Robolectric version.
+// jar in its own cache directory, so the two runtimes the suite can
+// ask for are gathered into one shared directory every module's
+// tests point at. A test pinning another SDK must add its jar here.
+// Update the jar versions together with the Robolectric version.
 val robolectricRuntimes =
     listOf(
+        // SDK 30, pinned by the widget and output-route tests.
+        "11-robolectric-6757853-i7",
+        // SDK 35, the suite default.
         "15-robolectric-13954326-i7",
-        "16-robolectric-13921718-i7",
-        "17-robolectric-15733970-i7",
     ).mapIndexed { index, version ->
         configurations
             .create("robolectricSdk$index") {
