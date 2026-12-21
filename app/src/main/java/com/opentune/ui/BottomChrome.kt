@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -1167,6 +1168,9 @@ internal fun DockItem(
         tween(320, easing = FastOutSlowInEasing),
         label = "dockFg",
     )
+    // Half the name's height, with its gap: how far the icon drops to sit in the middle once the
+    // name is gone. Measured, since the name's height follows the font and the text size.
+    var drop by remember { mutableFloatStateOf(-1f) }
     Column(
         modifier
             .clip(LENS_SHAPE)
@@ -1197,7 +1201,7 @@ internal fun DockItem(
                         val s = scale * (1f + 0.04f * c)
                         scaleX = s
                         scaleY = s
-                        translationY = 9.dp.toPx() * c
+                        translationY = (if (drop >= 0f) drop else 9.dp.toPx()) * c
                     },
             )
         }
@@ -1213,6 +1217,7 @@ internal fun DockItem(
             color = fg,
             maxLines = 1,
             modifier = Modifier
+                .onSizeChanged { drop = it.height / 2f }
                 .padding(top = 2.dp)
                 .graphicsLayer {
                     val c = collapse()

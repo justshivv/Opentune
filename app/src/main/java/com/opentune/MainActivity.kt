@@ -506,6 +506,8 @@ class MainActivity : ComponentActivity(), PipHost {
 @androidx.compose.runtime.Composable
 private fun OpeningShellHost(shell: ShellShape, wave: Boolean) {
     val seed by com.opentune.data.MusicRepository.homeSeedSnapshot.collectAsState()
+    // Read once: the opening is over long before the setting could change.
+    val reduced = remember { AppSettings.ui.value.reduceAnimation }
     val sections = remember(seed, shell) {
         shellSectionsFor(seed, shell.config, shell.firstName)
     }
@@ -517,7 +519,7 @@ private fun OpeningShellHost(shell: ShellShape, wave: Boolean) {
         dockTabs = shell.dockTabs,
         // Reduced animation never reaches here (the opening itself is
         // skipped then); Lite mode is honoured inside the shell.
-        wave = wave && !AppSettings.ui.value.reduceAnimation,
+        wave = wave && !reduced,
     )
 }
 
