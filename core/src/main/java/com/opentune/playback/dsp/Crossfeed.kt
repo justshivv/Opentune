@@ -63,7 +63,13 @@ data class CrossfeedParams(
  * Bounded and allocation-free after construction: two short rings and
  * a handful of one-pole states, about twenty multiply-adds a frame.
  * Amount and feed glide over about 20 ms at any sample rate, so
- * dragging a knob never steps. A non-finite sample is heard as
+ * dragging a knob never steps. Switching off glides the same way:
+ * the mode that was sounding keeps computing while its amount
+ * travels to nothing, so the wet sound fades instead of snapping to
+ * dry the frame the switch moves — and switching between the two
+ * modes crossfades what is heard between them over the same glide,
+ * both computed while the fade travels, so neither state's stale
+ * start is ever heard as a step. A non-finite sample is heard as
  * silence for that frame and cannot poison the states.
  */
 internal class Crossfeed(
@@ -74,9 +80,27 @@ internal class Crossfeed(
     private val crossTone = FloatArray(2)
     private val shadowTone = FloatArray(2)
     private val heard = FloatArray(2)
+
+    /** What the mode being faded from hears, while a mode switch travels. */
+    private val heardFrom = FloatArray(2)
     private var amount = 0f
     private var feed = 0f
     private var started = false
+
+    /** The mode whose sound is heard now; kept computing while it fades out. */
+    private var activeMode = CrossfeedMode.OFF
+
+    /** The mode a switch is fading from, and how far the fade has travelled. */
+    private var fadeFromMode = CrossfeedMode.OFF
+    private var modeMix = 1f
+
+    /**
+     * Whether any of the effect is still heard, including while it
+     * glides out after being switched off: the caller keeps feeding
+     * frames until this stands false, or the glide is cut short and
+     * the switch snaps after all.
+     */
+    val audible: Boolean get() = amount > 0.0001f
 
     // Coefficients that depend only on a knob, worked out when the
     // knob moves instead of on every frame: the glide step, the
@@ -145,6 +169,9 @@ internal class Crossfeed(
             // Fully off and settled: the plain stereo, bit for bit.
             // The rings still track the signal so switching on does
             // not reach back into an older song.
+            activeMode = CrossfeedMode.OFF
+            fadeFromMode = CrossfeedMode.OFF
+            modeMix = 1f
             ring[0][at] = left
             ring[1][at] = right
             at = (at + 1) % RING_SLOTS
@@ -152,20 +179,34 @@ internal class Crossfeed(
             frame[1] = right
             return true
         }
+        // Which mode sounds this frame. Switched off, the mode that
+        // was sounding keeps computing while the amount glides out,
+        // so what fades is the wet sound itself. Switched between
+        // modes, the old one is faded from; switched on from
+        // silence, the amount's own glide is the fade and no second
+        // one is needed.
+        if (params.mode != CrossfeedMode.OFF && params.mode != activeMode) {
+            if (activeMode != CrossfeedMode.OFF && amount > 0.0001f) {
+                fadeFromMode = activeMode
+                modeMix = 0f
+            } else {
+                fadeFromMode = CrossfeedMode.OFF
+                modeMix = 1f
+            }
+            activeMode = params.mode
+        }
         ring[0][at] = left
         ring[1][at] = right
-        when (params.mode) {
-            CrossfeedMode.OFF -> {
-                heard[0] = left
-                heard[1] = right
-            }
-
-            CrossfeedMode.CROSSFEED -> {
-                crossfeed(left, right, params)
-            }
-
-            CrossfeedMode.VIRTUAL_SPEAKERS -> {
-                virtualSpeakers(left, right, params)
+        hear(activeMode, left, right, params, heard)
+        if (modeMix < 1f) {
+            hear(fadeFromMode, left, right, params, heardFrom)
+            modeMix += (1f - modeMix) * glide
+            if (modeMix >= 0.999f) {
+                modeMix = 1f
+                fadeFromMode = CrossfeedMode.OFF
+            } else {
+                heard[0] = heardFrom[0] + (heard[0] - heardFrom[0]) * modeMix
+                heard[1] = heardFrom[1] + (heard[1] - heardFrom[1]) * modeMix
             }
         }
         at = (at + 1) % RING_SLOTS
@@ -178,10 +219,36 @@ internal class Crossfeed(
         ring.forEach { it.fill(0f) }
         crossTone.fill(0f)
         shadowTone.fill(0f)
+        heard.fill(0f)
+        heardFrom.fill(0f)
+        amount = 0f
+        feed = 0f
+        activeMode = CrossfeedMode.OFF
+        fadeFromMode = CrossfeedMode.OFF
+        modeMix = 1f
         at = 0
         started = false
         crossAlphaFor = Float.NaN
         speakerAngleFor = Float.NaN
+    }
+
+    /** What [mode] hears of this frame, written into [out]; off hears the dry pair. */
+    private fun hear(
+        mode: CrossfeedMode,
+        left: Float,
+        right: Float,
+        params: CrossfeedParams,
+        out: FloatArray,
+    ) {
+        when (mode) {
+            CrossfeedMode.OFF -> {
+                out[0] = left
+                out[1] = right
+            }
+
+            CrossfeedMode.CROSSFEED -> crossfeed(left, right, params, out)
+            CrossfeedMode.VIRTUAL_SPEAKERS -> virtualSpeakers(left, right, params, out)
+        }
     }
 
     /**
@@ -193,6 +260,7 @@ internal class Crossfeed(
         left: Float,
         right: Float,
         params: CrossfeedParams,
+        out: FloatArray,
     ) {
         val cutoff = params.cutoffHz.coerceIn(100f, 4_000f)
         if (cutoff != crossAlphaFor) {
@@ -204,8 +272,8 @@ internal class Crossfeed(
         crossTone[0] += alpha * (read(1, delay) - crossTone[0])
         crossTone[1] += alpha * (read(0, delay) - crossTone[1])
         val direct = 1f - feed
-        heard[0] = left * direct + crossTone[0] * feed
-        heard[1] = right * direct + crossTone[1] * feed
+        out[0] = left * direct + crossTone[0] * feed
+        out[1] = right * direct + crossTone[1] * feed
     }
 
     /**
@@ -217,6 +285,7 @@ internal class Crossfeed(
         left: Float,
         right: Float,
         params: CrossfeedParams,
+        out: FloatArray,
     ) {
         val angleDeg = params.speakerAngleDeg.coerceIn(10f, 60f)
         if (angleDeg != speakerAngleFor) {
@@ -237,8 +306,8 @@ internal class Crossfeed(
         // The shadow state is a one-pole average of past samples, so
         // no ear can pass the loudest sample it was fed: this
         // feeding cannot boost, and needs no limiter.
-        heard[0] = (left + shadowTone[0] * farGain) * even
-        heard[1] = (right + shadowTone[1] * farGain) * even
+        out[0] = (left + shadowTone[0] * farGain) * even
+        out[1] = (right + shadowTone[1] * farGain) * even
     }
 
     /** The ring [lag] samples back, read between samples so a moving angle never clicks. */

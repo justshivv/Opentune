@@ -1082,6 +1082,19 @@ class EnginesWiringTest {
     }
 
     @Test
+    fun aPoisonedBiquadClearsAloneAndRecovers() {
+        val filter = Biquad.peaking(48_000.0, 1_000.0, 1.0, 6.0)
+        repeat(100) { filter.process(0.5) }
+        assertEquals(0.0, filter.process(Double.NaN), 0.0)
+        // The next samples are finite and the section answers again,
+        // instead of carrying NaN state for the rest of the song.
+        var last = 0.0
+        repeat(4_800) { last = filter.process(0.5) }
+        assertTrue(last.isFinite())
+        assertTrue(kotlin.math.abs(last) > 0.1)
+    }
+
+    @Test
     fun stemRoomStandsInsteadOfTheRoom() {
         val out = run(
             DspParams(

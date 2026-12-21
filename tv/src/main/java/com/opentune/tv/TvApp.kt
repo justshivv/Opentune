@@ -52,8 +52,10 @@ class TvApp : Application(), SingletonImageLoader.Factory {
         com.opentune.i18n.Tr.use(this, "")
         MusicRepository.init(this)
         // The TV has no add-on editor, and the catalog is not something a sign-in carries over:
-        // reading it here, as the phone does, is how lossless sources reach the TV.
-        background.launch { com.opentune.data.addons.AddonRefresh.refresh() }
+        // reading it here, as the phone does, is how lossless sources reach the TV. Behind
+        // the store lane: refreshing before the installed list is read fetches the
+        // catalog against an empty list and loses the time it records.
+        Core.afterStartup { background.launch { com.opentune.data.addons.AddonRefresh.refresh() } }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

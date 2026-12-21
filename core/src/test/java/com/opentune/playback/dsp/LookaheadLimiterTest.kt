@@ -136,6 +136,48 @@ class LookaheadLimiterTest {
     }
 
     @Test
+    fun engagingAfterALoudTransientLimitsTheHistoryFrame() {
+        // A loud passage while the limiter stands idle fills its
+        // delay ring with history nobody demanded gain for. The last
+        // history frame leaves in the frame the engage reaches 1,
+        // where the soft limit no longer guards the mix: it must
+        // leave limited, not at the level it was recorded at.
+        val lim = LookaheadLimiter(2, fs)
+        val frame = FloatArray(2)
+        repeat(lim.lookaheadFrames * 2) {
+            frame[0] = 2f
+            frame[1] = -2f
+            lim.process(frame, enabled = false)
+        }
+        var peak = 0f
+        repeat(fs / 10) {
+            frame[0] = 0f
+            frame[1] = 0f
+            lim.process(frame, enabled = true)
+            peak = maxOf(peak, abs(frame[0]), abs(frame[1]))
+        }
+        assertTrue("peak $peak", peak <= CEILING + 1e-6f)
+        // And the history really was heard, limited — not dropped.
+        assertTrue("peak $peak", peak > 0.9f)
+    }
+
+    @Test
+    fun idleNonFiniteLeavesAsSilence() {
+        val lim = LookaheadLimiter(2, fs)
+        val frame = floatArrayOf(Float.NaN, Float.POSITIVE_INFINITY)
+        lim.process(frame, enabled = false)
+        assertEquals(0f, frame[0], 0f)
+        assertEquals(0f, frame[1], 0f)
+        // Engaging afterwards still works and stays finite.
+        repeat(fs / 10) {
+            frame[0] = 0.5f
+            frame[1] = 0.5f
+            lim.process(frame, enabled = true)
+            assertTrue(frame[0].isFinite() && frame[1].isFinite())
+        }
+    }
+
+    @Test
     fun stackedBoostsPayMoreThanOneAloneButLessThanTheirSum() {
         fun headroomDb(params: DspParams): Float =
             -20f * kotlin.math.log10(params.preampGain)

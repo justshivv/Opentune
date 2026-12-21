@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -452,7 +453,7 @@ private fun BlendCard(
     val interaction = remember { MutableInteractionSource() }
     Layout(
         contents = listOf(
-            { BlendCardHeader(title, beta, opened) },
+            { BlendCardHeader(title, beta, selected, opened) },
             {
                 Box(
                     Modifier
@@ -480,9 +481,11 @@ private fun BlendCard(
                 selected = selected,
                 interactionSource = interaction,
                 indication = null,
-                enabled = !selected,
+                // The selected card stays enabled: a disabled radio
+                // reads as unavailable to TalkBack. Tapping it is
+                // simply a no-op — it is already the choice.
                 role = Role.RadioButton,
-                onClick = onSelect,
+                onClick = { if (!selected) onSelect() },
             ),
     ) { (header, stage, extras), constraints ->
         val pad = EffectStageInset.roundToPx()
@@ -508,7 +511,7 @@ private fun BlendCard(
 
 /** The blend's name, with "selected" fading in at the other end as the card opens. */
 @Composable
-private fun BlendCardHeader(title: String, beta: Boolean, opened: State<Float>) {
+private fun BlendCardHeader(title: String, beta: Boolean, selected: Boolean, opened: State<Float>) {
     Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         Row(
             Modifier.align(Alignment.CenterStart),
@@ -532,6 +535,11 @@ private fun BlendCardHeader(title: String, beta: Boolean, opened: State<Float>) 
             maxLines = 1,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
+                // Faded to nothing is not gone: while unselected the
+                // word leaves the semantics tree too, or TalkBack
+                // reads "Selected" on every card. The radio itself
+                // already announces the chosen one.
+                .then(if (selected) Modifier else Modifier.clearAndSetSemantics {})
                 .graphicsLayer { alpha = opened.value.coerceIn(0f, 1f) },
         )
     }

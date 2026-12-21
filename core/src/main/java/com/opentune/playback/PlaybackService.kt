@@ -175,7 +175,7 @@ class PlaybackService : MediaLibraryService() {
     private var retriedMediaId: String? = null
 
     private var soundEffects: SoundEffects? = null
-    private val dsp = DspAudioProcessor()
+    private val dsp = DspAudioProcessor().apply { reportsPlan = true }
     /** The same effects, for the bridge player that carries a song across a quality swap. */
     private val bridgeDsp = DspAudioProcessor()
     /** And for the crossfade's tail, which plays out the old song while the next one comes in. */
@@ -395,6 +395,12 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         com.opentune.data.AppInUse.started.value = true
+        // A start with no opening ahead of it (a media button, the widget,
+        // another device handing this one a song) must not leave the
+        // deferred startup work waiting on an opening that is not coming:
+        // the resolver and its neighbours are in that queue. When the
+        // opening did begin, this does nothing and the gate keeps its hold.
+        com.opentune.data.OpeningGate.openForBackgroundStart()
         super.onCreate()
         val context: Context = this
         // What Dolby this device can decode or pass on, before any add-on is asked for it.
@@ -4047,9 +4053,15 @@ class PlaybackService : MediaLibraryService() {
      * changes only when a new output actually opens, not when the mode toggles,
      * so the old sink keeps its gain right up until it is stopped.
      */
-    /** How far behind the player's clock the stem room puts the sound. */
-    @Volatile
-    private var stemLatencyMs: Long = 0L
+    /**
+     * How far behind the player's clock the stem room puts the
+     * sound, read from the processor's plan and engine in force —
+     * never from the tier that was asked for. A plan that degraded
+     * the stem tier or stood the stem room down, and a stream that
+     * is not stereo, therefore report the delay the sound really
+     * carries instead of the requested window.
+     */
+    private val stemLatencyMs: Long get() = dsp.stemLatencyMs
 
     /** The device tier, read once from its signals; Auto quality goes by it. */
     private val deviceTier: DeviceTier by lazy {
@@ -4220,15 +4232,9 @@ class PlaybackService : MediaLibraryService() {
         if (dsp.params != params) dsp.params = params
         if (bridgeDsp.params != params) bridgeDsp.params = params
         if (tailDsp.params != params) tailDsp.params = params
-        // The stem room's window, in heard time: 512 frames on the low
-        // tier, 1024 otherwise, at the rate the sink last reported.
-        stemLatencyMs = if (params.stemRoom == null) {
-            0L
-        } else {
-            val frames = if (params.stemTier == StemTier.LOW) 512L else 1024L
-            val rate = dsp.meterRate.takeIf { it > 0 } ?: 48_000
-            frames * 1_000L / rate
-        }
+        // No stem latency is stated here: it is read live from the
+        // processor (see stemLatencyMs), whose plan decides what
+        // actually stands.
     }
 
     /**

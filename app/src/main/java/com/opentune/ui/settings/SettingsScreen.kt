@@ -36,13 +36,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import com.opentune.data.settings.bitPerfectMode
 import androidx.compose.material3.FilterChip
 import com.opentune.ui.theme.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import com.opentune.ui.theme.Text
 import androidx.compose.material3.TextField
@@ -50,7 +48,6 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -83,7 +80,6 @@ import com.opentune.data.LogExport
 import com.opentune.data.UpdateCheck
 import com.opentune.data.Updater
 import com.opentune.data.account.AccountStore
-import com.opentune.data.download.DownloadState
 import com.opentune.data.download.Downloads
 import com.opentune.data.download.downloadedPlayback
 import com.opentune.data.download.withDownloadedPlayback
@@ -98,8 +94,11 @@ import com.opentune.data.settings.AudioQuality
 import com.opentune.data.settings.ChoiceMenuStyle
 import com.opentune.data.settings.ControlStyle
 import com.opentune.data.settings.CoverChange
+import com.opentune.data.settings.CrossfeedChoice
 import com.opentune.data.settings.DockLens
 import com.opentune.data.settings.DockMotion
+import com.opentune.data.settings.EffectsQuality
+import com.opentune.data.settings.EngineSettings
 import com.opentune.data.settings.GlassStyle
 import com.opentune.data.settings.LyricsAlign
 import com.opentune.data.settings.LyricsAnimation
@@ -109,6 +108,7 @@ import com.opentune.data.settings.PlayerBackground
 import com.opentune.data.settings.PlayerStyle
 import com.opentune.data.settings.Recommender
 import com.opentune.data.settings.RemixPreset
+import com.opentune.data.settings.ReplayGainChoice
 import com.opentune.data.settings.SEED_COLORS
 import com.opentune.data.settings.ThemeMode
 import com.opentune.data.settings.VolumeLevel
@@ -116,7 +116,6 @@ import com.opentune.data.sponsorblock.SponsorBlock
 import com.opentune.data.subsonic.Subsonic
 import com.opentune.playback.AudioCache
 import com.opentune.playback.BitPerfectUsb
-import com.opentune.ui.components.AppSwitch
 import com.opentune.ui.components.Artwork
 import com.opentune.ui.components.ChoiceSheet
 import com.opentune.ui.components.FloatingDialog
@@ -174,6 +173,12 @@ private val PAGE_OWNED: Map<String, Set<String>> = mapOf(
     "audio-effects" to setOf(
         "Remix", "Clarity", "Spatial audio", "System spatial audio",
         "Loudness normalization", "Volume level", "Normalize on the phone speaker",
+        "Crossfeed", "Stem room", "Studio rack",
+        "Gate", "Compressor", "Transient", "Saturation", "Filter",
+        "Chorus", "Delay", "Stereo", "Mono",
+        "Mixer", "Mid/side lanes",
+        "ReplayGain & preamp", "Prevent clipping",
+        "Effects performance", "CPU watchdog",
     ),
     "audio-room" to setOf("3D room"),
     // The transition page is its cards; every claimed row lives
@@ -620,6 +625,14 @@ private fun sectionPageSummary(child: SettingsCategory): String {
             else -> "Off"
         }
         "audio-effects" -> {
+            // Every effect that is shaping the sound is named, the
+            // engines and loudness included, so this row never says
+            // "All off" over a running effect. Settings that only
+            // guard or budget the effects — Prevent clipping, the
+            // watchdog, Effects performance — make no sound of their
+            // own and stay unnamed. The list is capped so the row
+            // keeps its two lines however much is on at once.
+            val eng = pb.engines
             val active = buildList {
                 if (pb.room.enabled) add("3D room · ${pb.room.preset.label}")
                 val preset = RemixPreset.matching(sound)
@@ -628,8 +641,22 @@ private fun sectionPageSummary(child: SettingsCategory): String {
                 if (pb.clarity) add("Clarity")
                 if (pb.spatialAudio) add("Spatial audio")
                 if (pb.systemSpatialAudio) add("System spatial audio")
+                if (pb.loudnessNormalization) add("Loudness normalization")
+                if (eng.crossfeed != CrossfeedChoice.OFF) add(eng.crossfeed.label)
+                if (eng.stemRoom) add("Stem room")
+                val anyUnit = eng.gate || eng.compressor || eng.transient || eng.saturation ||
+                        eng.filter || eng.chorus || eng.delay || eng.stereo || eng.mono
+                if (eng.studioRack && anyUnit) add("Studio rack")
+                if (eng.mixer) add("Mixer")
+                if (eng.replayGain != ReplayGainChoice.OFF) add("ReplayGain")
+                if (eng.loudnessPreampDb != 0f) add("Preamp")
             }
-            if (active.isEmpty()) "All off" else active.joinToString(", ")
+            when {
+                active.isEmpty() -> com.opentune.i18n.Tr.t("All off")
+                active.size <= 4 -> active.joinToString(", ") { com.opentune.i18n.Tr.t(it) }
+                else -> active.take(4).joinToString(", ") { com.opentune.i18n.Tr.t(it) } +
+                        ", " + com.opentune.i18n.Tr.f("+{0} more", active.size - 4)
+            }
         }
         "audio-quality" -> {
             val addon = when (pb.addonQuality) {
@@ -885,6 +912,13 @@ private fun settingsSections(
     val theme by AppSettings.theme.collectAsState()
     val pb by AppSettings.playback.collectAsState()
     val ui by AppSettings.ui.collectAsState()
+    // The engines' one handle, as on the effects page: the search
+    // rows below read this snapshot and write back through the
+    // same copy, so a row never reaches past its own field.
+    val eng = pb.engines
+    fun updateEngines(change: (EngineSettings) -> EngineSettings) {
+        AppSettings.updatePlayback { it.copy(engines = change(it.engines)) }
+    }
     val lib by AppSettings.library.collectAsState()
     // What other settings decide, for the rows they make do nothing: those are shown greyed out,
     // with what turns them on, and keep what they're set to for when it does.
@@ -1690,6 +1724,109 @@ private fun settingsSections(
                 Entry("System spatial audio", "spatial phone output surround") {
                     ToggleRow("System spatial audio", pb.systemSpatialAudio, { v -> AppSettings.updatePlayback { it.copy(systemSpatialAudio = v) } }, summary = "Lets the phone spatialize songs on outputs that support it; applies from the next song", icon = ImageVector.vectorResource(AppIcons.SurroundSound))
                 },
+                Entry("Loudness normalization", "loudness normalization volume steady level even songs") {
+                    ToggleRow("Loudness normalization", pb.loudnessNormalization, { v -> AppSettings.updatePlayback { it.copy(loudnessNormalization = v) } }, summary = "Keeps every song at one steady volume", icon = ImageVector.vectorResource(AppIcons.VolumeUp))
+                },
+                Entry("Volume level", "volume level loudness quiet normal loud reference") {
+                    SettingRow(
+                        "Volume level",
+                        summary = pb.volumeLevel.summary,
+                        icon = ImageVector.vectorResource(AppIcons.VolumeUp),
+                        below = {
+                            PillSegmented(VolumeLevel.entries, pb.volumeLevel, { it.label }, { v -> AppSettings.updatePlayback { it.copy(volumeLevel = v) } })
+                        },
+                    )
+                },
+                Entry("Normalize on the phone speaker", "normalize loudness phone speaker level") {
+                    ToggleRow(
+                        "Normalize on the phone speaker",
+                        pb.normalizeOnSpeaker,
+                        { v -> AppSettings.updatePlayback { it.copy(normalizeOnSpeaker = v) } },
+                        summary = if (pb.normalizeOnSpeaker) "Songs are levelled on the speaker too, which turns loud ones down"
+                        else "Off: the speaker never turns a song down, only lifts quiet ones; headphones and Bluetooth are fully levelled",
+                        icon = ImageVector.vectorResource(AppIcons.Speaker),
+                        enabled = pb.loudnessNormalization,
+                        disabledReason = "Only while Loudness normalization is on",
+                    )
+                },
+                Entry("Crossfeed", "crossfeed virtual speakers headphones ears stereo feed") {
+                    SettingRow(
+                        "Crossfeed",
+                        summary = "Each ear hears a little of the other side, like speakers in a room — made for headphones",
+                        icon = ImageVector.vectorResource(AppIcons.Headphones),
+                        beta = true,
+                        below = {
+                            PillSegmented(CrossfeedChoice.entries, eng.crossfeed, { it.label }, { v -> updateEngines { it.copy(crossfeed = v) } })
+                        },
+                    )
+                },
+                Entry("Stem room", "stem room voice sides bass place headphones") {
+                    ToggleRow("Stem room", eng.stemRoom, { v -> updateEngines { it.copy(stemRoom = v) } }, summary = "The song's parts stand in a room: voice, sides and bass each in their place — made for headphones", icon = ImageVector.vectorResource(AppIcons.SpeakerGroup), beta = true)
+                },
+                Entry("Studio rack", "studio rack chain units gate compressor saturation filter chorus delay") {
+                    ToggleRow("Studio rack", eng.studioRack, { v -> updateEngines { it.copy(studioRack = v) } }, summary = "Studio units in one chain: gate, compressor, saturation, filter, chorus, delay and more", icon = ImageVector.vectorResource(AppIcons.Tune), beta = true)
+                },
+                Entry("Gate", "gate threshold silence noise studio rack") {
+                    ToggleRow("Gate", eng.gate, { v -> updateEngines { it.copy(gate = v) } }, summary = "Silence under the threshold stays silent", icon = ImageVector.vectorResource(AppIcons.BlurOff))
+                },
+                Entry("Compressor", "compressor dynamics loud quiet studio rack") {
+                    ToggleRow("Compressor", eng.compressor, { v -> updateEngines { it.copy(compressor = v) } }, summary = "Loud parts held, quiet parts lifted", icon = ImageVector.vectorResource(AppIcons.GraphicEq))
+                },
+                Entry("Transient", "transient attack note sharpen soften studio rack") {
+                    ToggleRow("Transient", eng.transient, { v -> updateEngines { it.copy(transient = v) } }, summary = "The attack of each note, sharpened or softened", icon = ImageVector.vectorResource(AppIcons.Flare))
+                },
+                Entry("Saturation", "saturation drive warm thicken studio rack") {
+                    ToggleRow("Saturation", eng.saturation, { v -> updateEngines { it.copy(saturation = v) } }, summary = "Warm drive that thickens as it rises", icon = ImageVector.vectorResource(AppIcons.Gradient))
+                },
+                Entry("Filter", "filter cutoff roll off studio rack") {
+                    ToggleRow("Filter", eng.filter, { v -> updateEngines { it.copy(filter = v) } }, summary = "Everything above the cutoff rolls away", icon = ImageVector.vectorResource(AppIcons.FilterAlt))
+                },
+                Entry("Chorus", "chorus thicken copy studio rack") {
+                    ToggleRow("Chorus", eng.chorus, { v -> updateEngines { it.copy(chorus = v) } }, summary = "A slow-moving copy thickens the sound", icon = ImageVector.vectorResource(AppIcons.Waves))
+                },
+                Entry("Delay", "delay echo repeats studio rack") {
+                    ToggleRow("Delay", eng.delay, { v -> updateEngines { it.copy(delay = v) } }, summary = "Echoes that answer each note", icon = ImageVector.vectorResource(AppIcons.Timer))
+                },
+                Entry("Stereo", "stereo width sides apart studio rack") {
+                    ToggleRow("Stereo", eng.stereo, { v -> updateEngines { it.copy(stereo = v) } }, summary = "How wide the two sides stand apart", icon = ImageVector.vectorResource(AppIcons.SwapHoriz))
+                },
+                Entry("Mono", "mono fold both sides one studio rack") {
+                    ToggleRow("Mono", eng.mono, { v -> updateEngines { it.copy(mono = v) } }, summary = "Both sides folded into one", icon = ImageVector.vectorResource(AppIcons.Lens))
+                },
+                Entry("Mixer", "mixer dry rack room sends parallel lanes blend") {
+                    ToggleRow("Mixer", eng.mixer, { v -> updateEngines { it.copy(mixer = v) } }, summary = "Dry sound, studio rack and room as parallel lanes you blend", icon = ImageVector.vectorResource(AppIcons.Equalizer), beta = true)
+                },
+                Entry("Mid/side lanes", "mid side lanes centre sides mixer") {
+                    ToggleRow("Mid/side lanes", eng.mixerMidSide, { v -> updateEngines { it.copy(mixerMidSide = v) } }, summary = "Lanes carry the centre and the sides apart", icon = ImageVector.vectorResource(AppIcons.VerticalSplit))
+                },
+                Entry("ReplayGain & preamp", "replaygain preamp loudness tag track album gain level") {
+                    SettingRow(
+                        "ReplayGain & preamp",
+                        summary = "Songs carry their own loudness tag; playback evens them by it",
+                        icon = ImageVector.vectorResource(AppIcons.BarChart),
+                        beta = true,
+                        below = {
+                            PillSegmented(ReplayGainChoice.entries, eng.replayGain, { it.label }, { v -> updateEngines { it.copy(replayGain = v) } })
+                        },
+                    )
+                },
+                Entry("Prevent clipping", "prevent clipping peak gain replaygain") {
+                    ToggleRow("Prevent clipping", eng.preventClipping, { v -> updateEngines { it.copy(preventClipping = v) } }, summary = "Positive gain stops at the song's tagged peak", icon = ImageVector.vectorResource(AppIcons.VolumeUp))
+                },
+                Entry("Effects performance", "effects performance quality auto low medium high phone cpu") {
+                    SettingRow(
+                        "Effects performance",
+                        summary = "How much of the phone the effects may spend",
+                        icon = ImageVector.vectorResource(AppIcons.Memory),
+                        beta = true,
+                        below = {
+                            PillSegmented(EffectsQuality.entries, eng.quality, { it.label }, { v -> updateEngines { it.copy(quality = v) } })
+                        },
+                    )
+                },
+                Entry("CPU watchdog", "cpu watchdog overrun stutter dry effects performance") {
+                    ToggleRow("CPU watchdog", eng.watchdog, { v -> updateEngines { it.copy(watchdog = v) } }, summary = "If effects overrun the phone, sound goes dry for a moment instead of stuttering", icon = ImageVector.vectorResource(AppIcons.Watch))
+                },
                 Entry("DSD over PCM (DoP)", "dsd dop dac usb hi-res") {
                     ToggleRow("DSD over PCM (DoP)", pb.dsdOverPcm, { v -> AppSettings.updatePlayback { it.copy(dsdOverPcm = v) } }, summary = "Only if your DAC explicitly supports DoP. An incompatible device may play noise; leave off for ordinary USB headsets", icon = ImageVector.vectorResource(AppIcons.Usb))
                 },
@@ -1934,6 +2071,10 @@ private fun settingsSections(
                 },
                 Entry("Dock slides away", "dock slides away hide navigation bar bottom pages liked playlist artist settings mini player") {
                     ToggleRow("Dock slides away", ui.dockSlidesAway, { v -> AppSettings.updateUi { it.copy(dockSlidesAway = v) } }, summary = "Gives the mini player the whole bottom bar", icon = ImageVector.vectorResource(AppIcons.Dock),
+                        enabled = !railShown, disabledReason = "Not with the side rail this wide window uses")
+                },
+                Entry("Hide dock labels", "hide dock labels names text icons only navigation bar bottom tabs") {
+                    ToggleRow("Hide dock labels", ui.hideDockLabels, { v -> AppSettings.updateUi { it.copy(hideDockLabels = v) } }, summary = "Icons only in the bottom bar", icon = ImageVector.vectorResource(AppIcons.TextFields),
                         enabled = !railShown, disabledReason = "Not with the side rail this wide window uses")
                 },
                 Entry("Opening animation", "splash start launch intro logo reveal dive") {

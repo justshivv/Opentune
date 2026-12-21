@@ -465,8 +465,15 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
         )
     }
     // Links opened from outside: a song plays with its radio, anything else opens its page.
+    // The pages chunk mounts the NavHost, so a link that lands while the opening
+    // is still mounting the root (a second intent mid-opening, say) waits here,
+    // unconsumed, instead of navigating a graph that has not composed yet —
+    // which throws. Crossing into the pages chunk re-runs the effect on the
+    // same waiting link; later chunks do not, the gate key stays true.
     val incoming by Links.incoming.collectAsState()
-    LaunchedEffect(incoming) {
+    val pagesMounted = mountStage >= MOUNT_PAGES
+    LaunchedEffect(incoming, pagesMounted) {
+        if (!pagesMounted) return@LaunchedEffect
         when (val link = incoming) {
             is LinkTarget.Song -> {
                 vm.player.connected.first { it }

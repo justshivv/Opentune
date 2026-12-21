@@ -65,8 +65,10 @@ object Core {
         // the whole backlog as one burst. Nothing Home's first composition
         // reads is in here (see the table with this change); the playback-
         // adjacent ones go first, so a tap at landing finds them ready.
-        // The fallback runs them anyway when no opening plays in this process
-        // (a service or widget start), capped.
+        // Only the phone has an opening to wait for: on the TV and the watch
+        // the gate is skipped at the end of this init, and a phone process
+        // that starts in the background (a service or widget start) opens it
+        // from the playback service or the capped fallback there.
         OpeningGate.afterOpening { InnerTubeXResolver.init(app) }
         // Only where the app set a Telegram client (the phone); a no-op
         // elsewhere. The app sets that client synchronously in its own
@@ -121,7 +123,19 @@ object Core {
         OpeningGate.afterOpening {
             java.io.File(app.filesDir, "waveforms").takeIf { it.exists() }?.let { dir -> Thread { dir.deleteRecursively() }.start() }
         }
-        OpeningGate.armFallback(8_000)
+        if (phone) {
+            // A launch reaches begin()/skip() moments after this; the
+            // fallback is only for a start that never shows the opening.
+            // Four seconds is generous for the activity to arrive on a weak
+            // phone, and a background start that plays opens the gate from
+            // the playback service at once instead of waiting even that.
+            OpeningGate.armFallback(4_000)
+        } else {
+            // No opening ever plays on the TV or the watch, so nothing here
+            // may wait for one: the gate opens now and its queue still runs
+            // one task per turn, after the first frame (see OpeningGate).
+            OpeningGate.skip()
+        }
     }
 
     // ---- The store lane ---------------------------------------------------
@@ -146,7 +160,7 @@ object Core {
                 false
             }
         }
-        if (now) runCatching(work)
+        if (now) runCatching(work).onFailure { DebugLog.w("Core", "Startup work failed", it) }
     }
 
     /**
@@ -174,9 +188,11 @@ object Core {
             // sign-in publish either way).
             try {
                 AccountStore.init(app, KeystoreSealer("opentune.account.session"))
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
                 // A store that will not read leaves its signed-out default;
-                // the lane and the latch carry on.
+                // the lane and the latch carry on. Kept in the log: a silent
+                // signed-out start is otherwise impossible to tell from one.
+                DebugLog.w("Core", "Account store could not be read", e)
             } finally {
                 accountReady.complete(Unit)
             }
@@ -216,13 +232,13 @@ object Core {
                 startupDone.complete(Unit)
                 startupWaiters.toList().also { startupWaiters.clear() }
             }
-            waiters.forEach { runCatching(it) }
+            waiters.forEach { runCatching(it).onFailure { e -> DebugLog.w("Core", "Startup work failed", e) } }
         }, "startup-stores").apply { isDaemon = true }.start()
     }
 
     /** One store on the lane: a failure leaves its default and never stops the rest. */
     private fun step(work: () -> Unit) {
-        runCatching(work)
+        runCatching(work).onFailure { DebugLog.w("Core", "A store could not be read at startup", it) }
     }
 
     /**

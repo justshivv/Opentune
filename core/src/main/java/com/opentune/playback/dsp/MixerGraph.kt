@@ -28,13 +28,22 @@ import kotlin.math.sin
  * buses are the integration remainder (see the slice README).
  */
 
-/** One bus processor: processes [frames] interleaved stereo frames in place. */
+/**
+ * One bus processor: processes [frames] interleaved stereo frames in
+ * place. A processor holding state of its own — a rack, a room —
+ * overrides [reset] so a graph reset clears what it holds too, not
+ * only the graph's buffers and compensation lines: otherwise the
+ * sound it froze with resurfaces when the graph next runs.
+ */
 fun interface BusProcessor {
     fun process(
         buffer: FloatArray,
         offset: Int,
         frames: Int,
     )
+
+    /** Clears any state the processor holds; stateless ones need none. */
+    fun reset() {}
 }
 
 enum class LaneMode {
@@ -297,6 +306,7 @@ class MixerGraph internal constructor(
         inputLines.forEach { it.reset() }
         sendLines.forEach { it.reset() }
         masterLines.forEach { it.reset() }
+        for (bus in buses) bus.processor?.reset()
     }
 
     private fun audible(bus: BusSpec): Boolean = !bus.muted && (!anySolo || bus.solo || bus.soloSafe)
