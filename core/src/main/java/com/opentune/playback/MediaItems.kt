@@ -139,6 +139,13 @@ fun Song.toMediaItem(): MediaItem =
                 // media card draws, not stretched over it in blocks.
                 .setArtworkUri(Downloads.artFor(videoId)?.let(Uri::fromFile) ?: Subsonic.resolveCover(thumbnailUrl).artworkAt(NOTIFICATION_ART_PX)?.let(Uri::parse))
                 .setAlbumTitle(albumName)
+                // Test-only probe for issue #257: match the extra MediaMetadata fields Mochy 8.5.2 sets.
+                .setDisplayTitle(title)
+                .setSubtitle(artist)
+                .setAlbumArtist(artist.takeIf { it.isNotBlank() })
+                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
                 .setExtras(
                     Bundle().apply {
                         putString(EXTRA_DURATION_TEXT, durationText)
@@ -186,7 +193,14 @@ internal fun MediaItem.withTrackArtistCredit(credit: Song): MediaItem {
         remove(EXTRA_ARTIST_ID)
         credit.artistId?.let { putString(EXTRA_ARTIST_ID, it) }
     }
-    return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setArtist(credit.artist).setExtras(extras).build()).build()
+    return buildUpon().setMediaMetadata(
+        mediaMetadata.buildUpon()
+            .setArtist(credit.artist)
+            .setSubtitle(credit.artist)
+            .setAlbumArtist(credit.artist)
+            .setExtras(extras)
+            .build(),
+    ).build()
 }
 
 /** This entry marked as the [position]th song of the list it was queued from. */
