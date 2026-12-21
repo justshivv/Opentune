@@ -210,7 +210,7 @@ private fun PresetsCard(session: AudioEffectsSession) {
                 }
             }
             Text(
-                tr("A preset sets speed, pitch, reverb, bass and orbit together. It never touches the 3D room."),
+                tr("A preset sets speed, pitch, reverb, bass and orbit together. The 8D and 3D presets turn the 3D room off — both move the sound around your head."),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 10.dp),
@@ -223,6 +223,7 @@ private fun PresetsCard(session: AudioEffectsSession) {
 @Composable
 private fun RoomCard(session: AudioEffectsSession, onOpenRoom: () -> Unit) {
     val pb by AppSettings.playback.collectAsState()
+    val engines by NerdStats.engines.collectAsState()
     val ui by AppSettings.ui.collectAsState()
     val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
     // The 3D room: a gallery card — picture, switch, and the way
@@ -278,6 +279,25 @@ private fun RoomCard(session: AudioEffectsSession, onOpenRoom: () -> Unit) {
                         modifier = Modifier.size(16.dp),
                     )
                 }
+            }
+        },
+        footer = {
+            // On but stood down is stated where the switch is, with
+            // the reason the plan gives — never a silent dry room.
+            val report = engines
+            if (pb.room.enabled && report != null && report.roomRequested && !report.roomStanding) {
+                EffectNote(
+                    when {
+                        report.channels != 2 ->
+                            "The room is on, but this stream is not stereo, so it cannot stand."
+                        report.stemStanding ->
+                            "The room is on, but the stem room stands instead of it."
+                        report.shedLevel >= 2 ->
+                            "The room is on, but the CPU watchdog paused it so the music keeps time. It returns on its own."
+                        else ->
+                            "The room is on, but the quality fitting stood it down to fit this phone. A higher quality lets it stand."
+                    },
+                )
             }
         },
     )

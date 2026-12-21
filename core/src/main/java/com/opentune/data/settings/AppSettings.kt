@@ -1700,10 +1700,19 @@ object AppSettings {
     @Volatile private var persistJob: Job? = null
     private val dirty = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    // One lock for update and persist: a transform and the document
+    // written for it can never interleave with another writer, so a
+    // toggle cannot be dropped by a concurrent update or reverted by
+    // a stale document landing last.
+    private val stateLock = Any()
+
     private fun persistNow() {
-        if (!dirty.getAndSet(false)) return
+        val snapshot = synchronized(stateLock) {
+            if (!dirty.getAndSet(false)) return
+            _state.value
+        }
         val p = prefs ?: return
-        p.edit { putString(K_STATE, json.encodeToString(SettingsState.serializer(), _state.value)) }
+        p.edit { putString(K_STATE, json.encodeToString(SettingsState.serializer(), snapshot)) }
     }
 
     /** Writes a change still waiting on the delay. */
@@ -1713,10 +1722,12 @@ object AppSettings {
     }
 
     private fun update(transform: (SettingsState) -> SettingsState) {
-        // Every change — a switch, a preset, an import — settles the
-        // orbit against the room here, against what stood before it.
-        publish(reconcileOrbitAndRoom(_state.value, transform(_state.value)))
-        dirty.set(true)
+        synchronized(stateLock) {
+            // Every change — a switch, a preset, an import — settles the
+            // orbit against the room here, against what stood before it.
+            publish(reconcileOrbitAndRoom(_state.value, transform(_state.value)))
+            dirty.set(true)
+        }
         persistJob?.cancel()
         persistJob = persistScope.launch {
             delay(600)

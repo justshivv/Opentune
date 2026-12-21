@@ -175,7 +175,7 @@ class PlaybackService : MediaLibraryService() {
     private var retriedMediaId: String? = null
 
     private var soundEffects: SoundEffects? = null
-    private val dsp = DspAudioProcessor()
+    private val dsp = DspAudioProcessor().apply { reportsPlan = true }
     /** The same effects, for the bridge player that carries a song across a quality swap. */
     private val bridgeDsp = DspAudioProcessor()
     /** And for the crossfade's tail, which plays out the old song while the next one comes in. */
