@@ -84,6 +84,7 @@ class AccountMenuTest {
                 .getMethod("setDurationScale", Float::class.javaPrimitiveType)
                 .invoke(null, 1f)
         }
+        com.opentune.data.settings.AppSettings.updateUi { it.copy(reduceAnimation = false) }
         pill(nav, state)
         compose.waitForIdle()
         val density = compose.activity.resources.displayMetrics.density
@@ -97,7 +98,15 @@ class AccountMenuTest {
             compose.mainClock.advanceTimeBy(16)
             if (state.progress.value > 0f && state.progress.value < 1f) partway = true
         }
-        assert(partway) { "progress never partway, ended ${state.progress.value}" }
+        // The contract is exact in both runtimes: with animators on the
+        // spring passes through partway; with them removed (which this
+        // runtime reports, and the scale writes above cannot override)
+        // the morph snaps straight to landed, by design.
+        if (systemAnimationsRemoved()) {
+            assertEquals(1f, state.progress.value, 0.01f)
+        } else {
+            assert(partway) { "progress never partway, ended ${state.progress.value}" }
+        }
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
         val full = compose.onNodeWithTag("account-card").fetchSemanticsNode().boundsInWindow

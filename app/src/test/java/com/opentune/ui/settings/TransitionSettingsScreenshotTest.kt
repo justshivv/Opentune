@@ -39,6 +39,10 @@ class TransitionSettingsScreenshotTest {
         val context = ApplicationProvider.getApplicationContext<android.app.Application>()
         AppSettings.init(context)
         LibraryStore.init(context)
+        // Preview pictures move while their page is open by design, so
+        // the page never idles; stand them still the same way Reduce
+        // animation does for a member (as SettingsPagesOpenTest does).
+        AppSettings.updateUi { it.copy(reduceAnimation = true, liteMode = true) }
         AppSettings.updatePlayback { it.copy(automix = true, transportFade = true, transportFadeMs = 1_000, automixSeconds = 0, tempoMatch = TempoMatch.FULL, gaplessAlbums = true) }
         compose.setContent {
             OpenTuneTheme(ThemeSettings().copy(mode = com.opentune.data.settings.ThemeMode.DARK, dynamicColor = false)) {
@@ -51,6 +55,7 @@ class TransitionSettingsScreenshotTest {
     }
 
     @After fun tearDown() {
+        AppSettings.updateUi { it.copy(reduceAnimation = false, liteMode = false) }
         AppSettings.updatePlayback { it.copy(automix = false, transportFade = false, automixSeconds = 0, tempoMatch = TempoMatch.FULL, gaplessAlbums = true, automixAlwaysMix = false) }
     }
 
