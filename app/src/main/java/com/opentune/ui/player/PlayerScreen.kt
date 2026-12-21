@@ -129,6 +129,7 @@ import com.opentune.ui.components.LocalHazeState
 import com.opentune.ui.components.LocalSongMenu
 import com.opentune.ui.components.MarqueeText
 import com.opentune.ui.components.MenuRow
+import com.opentune.ui.components.ResetSheetButton
 import com.opentune.ui.components.SheetButton
 import com.opentune.ui.components.SongMenuSheet
 import com.opentune.ui.components.glass
@@ -217,6 +218,8 @@ class PlayerActions(
     val moveIndex: (Int, Int) -> Unit = { _, _ -> },
     val openTogether: () -> Unit = {},
     val openEqualizer: () -> Unit = {},
+    /** Audio Lab › Audio effects, where the remix controls live now. */
+    val openAudioEffects: () -> Unit = {},
     /** Settings › Your devices (Connect). */
     val openDevices: () -> Unit = {},
     /** Switches the playing song between its audio stream and its music video. */
@@ -235,6 +238,7 @@ fun PlayerScreen(
     onCovering: (Boolean) -> Unit = {},
     onTogether: () -> Unit = {},
     onEqualizer: () -> Unit = {},
+    onAudioEffects: () -> Unit = {},
     onDevices: () -> Unit = {},
     /** Docked beside the page on a large screen; see [PlayerLayout]. */
     docked: Boolean = false,
@@ -288,6 +292,7 @@ fun PlayerScreen(
             moveIndex = vm::moveQueueItem,
             openTogether = onTogether,
             openEqualizer = onEqualizer,
+            openAudioEffects = onAudioEffects,
             openDevices = onDevices,
             setVideoMode = vm::setVideoMode,
             pictureInPicture = if (pipAllowed && pipHost != null) ({ pipHost.enterPictureInPicture(); Unit }) else null,
@@ -457,7 +462,6 @@ fun PlayerLayout(
         if (flight.toSmall) flight.progress else 1f - flight.progress
     } else listsShown.value
 
-    var showRemix by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
     var showCast by remember { mutableStateOf(false) }
     var showOutput by remember { mutableStateOf(false) }
@@ -523,7 +527,7 @@ fun PlayerLayout(
     // closing (the "…" menu) and every touch (the tap that opens it) composed this whole
     // player again, in the very frame the sheet began to move; see SheetSlot.
     val sheetOpen: () -> Boolean = {
-        showMenu || showRemix || showSpeed || showSleep || showCast || showOffset || showLyricsSource || songSheet != SongSheetOpen.CLOSED || showCredits || showSignal
+        showMenu || showSpeed || showSleep || showCast || showOffset || showLyricsSource || songSheet != SongSheetOpen.CLOSED || showCredits || showSignal
     }
     // The view the countdown was started on: moving from the Canvas to the lyrics brings the
     // controls back, and they go again from there after their own few seconds.
@@ -977,7 +981,7 @@ fun PlayerLayout(
                         if (!state.ui.hideSongStatus) SongStatus(state.source)
                     } else {
                         AssistChip(
-                            onClick = { showRemix = true },
+                            onClick = { actions.openAudioEffects() },
                             label = { Text(RemixPreset.matching(sound)?.label ?: "Custom remix") },
                             leadingIcon = {
                                 Icon(
@@ -2644,7 +2648,6 @@ fun PlayerLayout(
                         .background(Color.Black)
                 )
             }
-            if (showRemix) RemixSheet(onDismiss = { showRemix = false })
             if (showSpeed) PlaybackSpeedSheet(onDismiss = { showSpeed = false })
             if (showOutput) com.opentune.ui.cast.AudioOutputSheet(
                 onDismiss = { showOutput = false },
@@ -2747,9 +2750,9 @@ fun PlayerLayout(
                             if (sound.speed != 1f) "Playback speed (%.2f×)".format(sound.speed) else "Playback speed"
                         ) { close(); showSpeed = true }
                         MenuRow(
-                            ImageVector.vectorResource(AppIcons.GraphicEq),
-                            "Remix"
-                        ) { close(); showRemix = true }
+                            ImageVector.vectorResource(AppIcons.AutoAwesome),
+                            "Audio effects"
+                        ) { close(); actions.openAudioEffects() }
                     },
                     end = { close ->
                         MenuRow(ImageVector.vectorResource(AppIcons.BugReport), "Copy log") {
@@ -2870,9 +2873,10 @@ private fun LyricsOffsetDialog(videoId: String, autoMs: Long, onDismiss: () -> U
         },
         confirmButton = { SheetButton("Done", onClick = onDismiss, closes = true) },
         dismissButton = {
-            SheetButton(
-                "Reset",
-                onClick = { AppSettings.setLyricsOffset(videoId, 0) })
+            ResetSheetButton(
+                changed = ms != 0L,
+                onReset = { AppSettings.setLyricsOffset(videoId, 0) },
+            )
         },
     )
 }

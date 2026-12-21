@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -94,3 +95,8 @@ fun Icon(bitmap: ImageBitmap, contentDescription: String?, modifier: Modifier = 
 @Composable
 fun Icon(painter: Painter, contentDescription: String?, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) =
     androidx.compose.material3.Icon(painter, contentDescription?.let(Tr::t), modifier, tint)
+
+/** One of the app's icons by its AppIcons entry: the TV's one door into the icon system. */
+@Composable
+fun Icon(iconRes: Int, contentDescription: String?, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) =
+    Icon(ImageVector.vectorResource(iconRes), contentDescription, modifier, tint)

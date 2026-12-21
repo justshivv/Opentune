@@ -72,13 +72,24 @@ async function render() {
   });
 }
 
-it('uses the primary text token on the wrapper and dark mode only once a Canvas can play', async () => {
+it('switches lyrics and picker to on-dark only after the Canvas fades in', async () => {
   await render();
   const el = document.querySelector('am-lyrics') as HTMLElement;
   expect(el).toBeTruthy();
   const ink = () => el.parentElement!.style.getPropertyValue('--am-lyrics-highlight-color');
   expect(ink()).toBe('var(--systemPrimary)');
   expect(el.className).not.toContain('--am-lyrics-highlight-color');
+  const pickerButton = document.querySelector('button[aria-haspopup="menu"]') as HTMLButtonElement;
+  const settingsButton = document.querySelector('button[aria-label="Lyric settings"]') as HTMLButtonElement;
+  const expectChrome = (onDark: boolean) => {
+    for (const button of [pickerButton, settingsButton]) {
+      expect(button.classList.contains('text-secondary')).toBe(!onDark);
+      expect(button.classList.contains('text-secondary-on-dark')).toBe(onDark);
+      expect(button.classList.contains('hover:bg-quinary')).toBe(!onDark);
+      expect(button.classList.contains('hover:bg-[#ffffff1a]')).toBe(onDark);
+    }
+  };
+  expectChrome(false);
 
   const sheets = (el.shadowRoot as ShadowRoot).adoptedStyleSheets;
   expect(sheets.length).toBeGreaterThan(0);
@@ -95,29 +106,41 @@ it('uses the primary text token on the wrapper and dark mode only once a Canvas 
   });
   const video = document.querySelector('video')!;
   expect(video).toBeTruthy();
+  expect(video.style.transitionDuration).toBe('600ms');
   expect(video.hasAttribute('data-ready')).toBe(false);
   expect(ink()).toBe('var(--systemPrimary)');
+  expectChrome(false);
 
   await act(async () => {
     video.dispatchEvent(new Event('canplay'));
   });
   expect(video.hasAttribute('data-ready')).toBe(true);
+  expect(ink()).toBe('var(--systemPrimary)');
+  expectChrome(false);
+
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  });
   expect(ink()).toBe('var(--systemPrimary-onDark)');
+  expectChrome(true);
 
   await act(async () => {
     video.dispatchEvent(new Event('error'));
   });
   expect(video.hasAttribute('data-ready')).toBe(false);
   expect(ink()).toBe('var(--systemPrimary)');
+  expectChrome(false);
 
   await act(async () => {
     video.dispatchEvent(new Event('canplay'));
   });
-  expect(ink()).toBe('var(--systemPrimary-onDark)');
-
   state.canvas = null;
   await act(async () => {
     root!.render(<LyricsPanel />);
+  });
+  expect(ink()).toBe('var(--systemPrimary)');
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
   });
   expect(ink()).toBe('var(--systemPrimary)');
 });

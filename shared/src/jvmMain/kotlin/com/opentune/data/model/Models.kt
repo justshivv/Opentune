@@ -234,6 +234,20 @@ private val CAA_SIZE = Regex("""/front-\d+$""")
  */
 const val ROW_ART_PX = 160
 
+/**
+ * Artwork for a blurred wash behind a card: only its colours survive the
+ * blur, so a small copy is the whole picture. One size for every wash, so
+ * the wash never fetches a second, larger copy of a cover a tile holds.
+ */
+const val WASH_ART_PX = 96
+
+/**
+ * Artwork for a mosaic tile or a Speed dial tile — up to about 112dp, so
+ * about 340px on a 3x screen. One size for every tile, hero and mix alike,
+ * so the same cover in two mosaics is one cache entry, not two.
+ */
+const val TILE_ART_PX = 320
+
 /** Artwork for a shelf card: 166dp wide, so a little under 450px at 3x. */
 const val CARD_ART_PX = 480
 

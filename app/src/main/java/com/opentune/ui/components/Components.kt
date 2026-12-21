@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import com.opentune.data.OpeningGate
 import com.opentune.data.model.BrowseType
 import com.opentune.data.model.CARD_ART_PX
 import com.opentune.data.model.ROW_ART_PX
@@ -764,7 +765,9 @@ fun Placeholder(modifier: Modifier = Modifier, shape: Shape = MaterialTheme.shap
     val screenPx = with(LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
     var left by remember { mutableFloatStateOf(0f) }
     // Only here to redraw every frame; the band's place comes from the shared clock.
-    val tick = if (ui.reduceAnimation) null else rememberInfiniteTransition(label = "skeleton")
+    // Still while the opening plays: its frames belong to the mark.
+    val openingHold by OpeningGate.holding.collectAsState()
+    val tick = if (ui.reduceAnimation || openingHold) null else rememberInfiniteTransition(label = "skeleton")
         .animateFloat(0f, 1f, infiniteRepeatable(tween(SHIMMER_MS.toInt(), easing = LinearEasing)), label = "tick")
     Box(
         modifier

@@ -96,8 +96,11 @@ fun ExploreScreen(
     /** False inside the Search page, which has its own bar at the top. */
     showHeader: Boolean = true,
 ) {
+    // The account rides in the tab pages' pill here too, so its card grows
+    // out of the same container as on Home, Radio, Podcasts and Library.
+    val pill = com.opentune.ui.components.rememberTabPill(register = showHeader && onOpenSettings != null)
     val header: (@Composable () -> Unit)? = if (!showHeader) null else ({
-        PageHeader(com.opentune.ui.theme.tr("Explore"), actions = onOpenSettings?.let { open -> { com.opentune.ui.components.AccountButton(open) } })
+        PageHeader(com.opentune.ui.theme.tr("Explore"), actions = onOpenSettings?.let { open -> { com.opentune.ui.components.TabPillSlot(pill, open, buttons = 0) } })
     })
     val loader = rememberLoader("explore:canvas") { ExploreFeed.load() }
     val state by loader.state.collectAsState()

@@ -35,6 +35,7 @@ import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import com.opentune.data.DebugLog as Log
 import com.opentune.data.spotify.ExportedPlaylists
+import com.opentune.ui.theme.AppIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,7 +63,8 @@ class ExportifyActivity : ComponentActivity() {
         val dark = Color.rgb(0x12, 0x12, 0x12)
 
         val back = ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+            setImageResource(AppIcons.Close)
+            setColorFilter(Color.WHITE)
             setBackgroundColor(Color.TRANSPARENT)
             contentDescription = "Close"
             setOnClickListener { finish() }
@@ -94,7 +96,7 @@ class ExportifyActivity : ComponentActivity() {
         }
         val hint = TextView(this).apply {
             text = "Sign in with Spotify, then tap Export on a playlist, or Export All. NepTune picks the file up by itself. " +
-                "Use your Spotify email or username: Google sign-in doesn't work inside apps."
+                    "Use your Spotify email or username: Google sign-in doesn't work inside apps."
             setTextColor(Color.rgb(0xB3, 0xB3, 0xB3))
             textSize = 12f
             setBackgroundColor(dark)

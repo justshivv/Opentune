@@ -38,16 +38,16 @@
     <FrameLayout android:layout_width="112dp" android:layout_height="112dp" android:layout_marginStart="12dp">
         <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:src="@drawable/widget_pocket_ring" />
         <ImageButton android:id="@+id/widget_open" android:layout_width="40dp" android:layout_height="30dp" android:layout_gravity="top|center_horizontal" android:padding="8dp"
-            android:scaleType="fitCenter" android:background="@drawable/widget_pocket_key" android:src="@drawable/ic_widget_music" android:tint="#FF9A9BA1"
+            android:scaleType="fitCenter" android:background="@drawable/widget_pocket_key" android:src="@drawable/symbol_music_note_rounded" android:tint="#FF9A9BA1"
             android:contentDescription="@string/widget_open" tools:ignore="UseAppTint" />
         <ImageButton android:id="@+id/widget_previous" android:layout_width="34dp" android:layout_height="34dp" android:layout_gravity="start|center_vertical" android:padding="9dp"
-            android:scaleType="fitCenter" android:background="@drawable/widget_pocket_key" android:src="@drawable/ic_widget_previous" android:tint="#FF9A9BA1"
+            android:scaleType="fitCenter" android:background="@drawable/widget_pocket_key" android:src="@drawable/symbol_skip_previous_rounded" android:tint="#FF9A9BA1"
             android:contentDescription="@string/widget_previous" tools:ignore="UseAppTint" />
         <ImageButton android:id="@+id/widget_next" android:layout_width="34dp" android:layout_height="34dp" android:layout_gravity="end|center_vertical" android:padding="9dp"
-            android:scaleType="fitCenter" android:background="@drawable/widget_pocket_key" android:src="@drawable/ic_widget_next" android:tint="#FF9A9BA1"
+            android:scaleType="fitCenter" android:background="@drawable/widget_pocket_key" android:src="@drawable/symbol_skip_next_rounded" android:tint="#FF9A9BA1"
             android:contentDescription="@string/widget_next" tools:ignore="UseAppTint" />
         <ImageButton android:id="@+id/widget_play" android:layout_width="34dp" android:layout_height="30dp" android:layout_gravity="bottom|center_horizontal" android:padding="8dp"
-            android:scaleType="fitCenter" android:background="@drawable/widget_pocket_key" android:src="@drawable/ic_widget_play" android:tint="#FF9A9BA1"
+            android:scaleType="fitCenter" android:background="@drawable/widget_pocket_key" android:src="@drawable/symbol_play_arrow_rounded" android:tint="#FF9A9BA1"
             android:contentDescription="@string/widget_play" tools:ignore="UseAppTint" />
         <ImageButton android:id="@+id/widget_center" android:layout_width="44dp" android:layout_height="44dp" android:layout_gravity="center"
             android:background="@drawable/widget_pocket_center" android:contentDescription="@string/widget_play" />

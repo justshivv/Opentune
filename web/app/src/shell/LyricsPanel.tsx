@@ -40,6 +40,9 @@ const HIDE_FOOTER = '.lyrics-footer { visibility: hidden !important; pointer-eve
 /** The phone's lyric typeface (@font-face in styles/global.css), then the app's. */
 const LYRIC_FONT = "'DM Sans', 'DM Sans', system-ui, sans-serif";
 
+/** How long CanvasBackdrop takes to fade in; the on-dark palette waits for it. */
+const CANVAS_FADE_MS = 600;
+
 let lyricFont: Promise<void> | null = null;
 let lyricFontLoaded = false;
 
@@ -346,7 +349,7 @@ function useUngranted(): string[] {
 const NO_STATES: Partial<Record<LyricsSourceId, SourceState>> = {};
 
 /** The provider picker: which provider these lyrics are from, and the others' answers for this track. */
-function ProviderPicker({ current, full }: { current: LyricsSourceId | null; full: boolean }) {
+function ProviderPicker({ current, full, onDark }: { current: LyricsSourceId | null; full: boolean; onDark: boolean }) {
   const videoId = useShownNowPlaying()?.videoId ?? '';
   const states = useLyricsUi((s) => s.states[videoId]) ?? NO_STATES;
   const picked = useLyricsUi((s) => s.picked[videoId]);
@@ -355,6 +358,7 @@ function ProviderPicker({ current, full }: { current: LyricsSourceId | null; ful
   const [settings, setSettings] = useState(false);
   const close = useCallback(() => setAnchor(null), []);
   const label = current ? sourceById(current)?.label : 'Lyrics';
+  const chrome = onDark ? 'text-secondary-on-dark hover:bg-[#ffffff1a]' : 'text-secondary hover:bg-quinary';
 
   return (
     // In full screen the picker sits quietly above the lines, shown on hover.
@@ -366,7 +370,7 @@ function ProviderPicker({ current, full }: { current: LyricsSourceId | null; ful
       }
     >
       <button
-        className="inline-flex items-center gap-1 rounded-[8px] px-2 py-1 type-callout-emphasized text-secondary hover:bg-quinary"
+        className={`inline-flex items-center gap-1 rounded-[8px] px-2 py-1 type-callout-emphasized ${chrome}`}
         aria-haspopup="menu"
         onClick={(e) => setAnchor(e.currentTarget)}
       >
@@ -374,7 +378,7 @@ function ProviderPicker({ current, full }: { current: LyricsSourceId | null; ful
         <ChevronDown size={14} />
       </button>
       <button
-        className="grid size-7 place-items-center rounded-[8px] text-secondary hover:bg-quinary"
+        className={`grid size-7 place-items-center rounded-[8px] ${chrome}`}
         aria-label="Lyric settings"
         onClick={() => setSettings(true)}
       >
@@ -466,7 +470,8 @@ function CanvasBackdrop({
     <video
       ref={video}
       key={url}
-      className="absolute top-[-5%] left-[-5%] -z-1 size-[27.5%] origin-[0_0] scale-400 object-cover opacity-0 blur-[3px] transition-opacity duration-600 [mask-image:linear-gradient(to_bottom,rgb(0_0_0/1),rgb(0_0_0/0.85))] data-ready:opacity-85"
+      className="absolute top-[-5%] left-[-5%] -z-1 size-[27.5%] origin-[0_0] scale-400 object-cover opacity-0 blur-[3px] transition-opacity [mask-image:linear-gradient(to_bottom,rgb(0_0_0/1),rgb(0_0_0/0.85))] data-ready:opacity-85"
+      style={{ transitionDuration: `${CANVAS_FADE_MS}ms` }}
       data-ready={ready || undefined}
       src={url}
       muted
@@ -497,14 +502,28 @@ export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' 
   const ungranted = useUngranted();
   const canvas = useCanvas();
   const [readyCanvas, setReadyCanvas] = useState<string | null>(null);
-  useEffect(() => setReadyCanvas(null), [canvas]);
+  const [darkCanvas, setDarkCanvas] = useState<string | null>(null);
   const fontReady = useLyricFont();
   const result = lyrics.data;
   const full = variant === 'full';
   // CanvasBackdrop is a mostly dark video behind the lines once it can play,
   // even in light mode.
   const hasCanvas = !!canvas && variant === 'panel';
-  const canvasShowing = hasCanvas && readyCanvas === canvas;
+  const videoReady = hasCanvas && readyCanvas === canvas;
+  useEffect(() => {
+    setReadyCanvas(null);
+    setDarkCanvas(null);
+  }, [canvas]);
+  useEffect(() => {
+    if (!videoReady || !canvas) {
+      setDarkCanvas(null);
+      return;
+    }
+    // Wait for the video's fade-in before switching the text and chrome to white.
+    const timer = setTimeout(() => setDarkCanvas(canvas), CANVAS_FADE_MS);
+    return () => clearTimeout(timer);
+  }, [videoReady, canvas]);
+  const canvasShowing = hasCanvas && darkCanvas === canvas;
   const empty = full
     ? 'flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center type-title-3 text-secondary'
     : 'flex flex-1 flex-col items-center justify-center gap-2 px-6 pb-20 text-center type-[400_12px/16px] text-secondary';
@@ -515,11 +534,11 @@ export function LyricsPanel({ variant = 'panel' }: { variant?: 'panel' | 'full' 
       {hasCanvas && canvas && (
         <CanvasBackdrop
           url={canvas}
-          ready={canvasShowing}
+          ready={videoReady}
           onReadyChange={(ready) => setReadyCanvas(ready ? canvas : null)}
         />
       )}
-      <ProviderPicker current={result?.source ?? null} full={full} />
+      <ProviderPicker current={result?.source ?? null} full={full} onDark={canvasShowing} />
       {/* Only worth raising when nothing was found: then the hosts behind the extension might have it. */}
       {/* The desktop app has no permission to ask for: it reaches its lyric providers as they are. */}
       {ungranted.length > 0 && !isDesktop && !result && !lyrics.isFetching && <PermissionNotice origins={ungranted} />}

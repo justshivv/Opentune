@@ -51,7 +51,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import com.opentune.data.account.AccountStore
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -67,11 +70,14 @@ import androidx.compose.ui.unit.sp
 import com.opentune.data.MusicRepository
 import com.opentune.data.ContentFilter
 import com.opentune.data.history.History
+import com.opentune.data.model.CARD_ART_PX
 import com.opentune.data.model.HomeShelf
 import com.opentune.data.model.ROW_ART_PX
 import com.opentune.data.model.ShelfItem
 import com.opentune.data.model.Song
+import com.opentune.data.model.TILE_ART_PX
 import com.opentune.data.model.UiState
+import com.opentune.data.model.WASH_ART_PX
 import com.opentune.data.model.artworkAt
 import com.opentune.data.settings.AppSettings
 import com.opentune.ui.browse.SongActions
@@ -80,7 +86,18 @@ import com.opentune.ui.components.Artwork
 import com.opentune.ui.components.ErrorState
 import com.opentune.ui.components.GlassIconButton
 import com.opentune.ui.components.ItemCard
+import com.opentune.ui.components.HomeShellConfig
+import com.opentune.ui.components.HomeShellSection
+import com.opentune.ui.components.ShellCard
+import com.opentune.ui.components.ShellCards
+import com.opentune.ui.components.ShellDaylist
+import com.opentune.ui.components.ShellQuickPicks
+import com.opentune.ui.components.ShellSpeedDial
+import com.opentune.ui.components.ShellStreaks
+import com.opentune.ui.components.ShellVideos
+import com.opentune.ui.components.HomeShellSections
 import com.opentune.ui.components.SectionHeader
+import com.opentune.ui.components.homeShellSections
 import com.opentune.ui.components.Shelf
 import com.opentune.ui.components.ShelfPlaceholder
 import com.opentune.ui.components.SongListItem
@@ -118,20 +135,43 @@ fun HomeScreen(
 ) {
     val platform = "android"
     val runtime by com.opentune.data.config.RemoteConfig.state.collectAsState()
-    val closedBanners by com.opentune.data.config.HomeDismissals.banners.collectAsState()
     val festival = rememberFestivalPrompt()
-    val closedPlaylists by com.opentune.data.config.HomeDismissals.playlists.collectAsState()
     val playback by AppSettings.playback.collectAsState()
     val loader = rememberLoader(homeCacheKey(playback.recommender)) { MusicRepository.home() }
-    val state by loader.state.collectAsState()
+    val liveState by loader.state.collectAsState()
+    // While the opening holds, Home keeps the face it first composed (cached
+    // shelves or placeholders): no swap pops in mid-dive. It catches up the
+    // moment the gate opens.
+    val openingHold by com.opentune.data.OpeningGate.holding.collectAsState()
+    var state by remember { mutableStateOf(liveState) }
+    LaunchedEffect(liveState, openingHold) { if (!openingHold) state = liveState }
+    // While the opening holds, the list below is the top and static bones only:
+    // no real section composes until the gate opens, so the mark's frames never
+    // compete with section composition, cover decodes or row layout. Everything
+    // above keeps loading underneath exactly as before; only composition waits.
+    // The stage is read once from the gate at first composition, so a Home
+    // composed after the opening (a tab return, a deep link, a recreate) shows
+    // its sections at once and the cascade never replays. At gate-open the top
+    // sections compose first and the ordered rows one frame later: a capped,
+    // once-only cascade instead of the whole page in the landing frame. The
+    // list itself still composes only what is visible.
+    var sectionStage by remember {
+        androidx.compose.runtime.mutableIntStateOf(if (openingHold) 0 else 2)
+    }
+    LaunchedEffect(openingHold) {
+        if (!openingHold && sectionStage == 0) {
+            sectionStage = 1
+            com.opentune.data.OpeningTrace.markSectionsComposed()
+            androidx.compose.runtime.withFrameNanos { }
+            sectionStage = 2
+        }
+    }
     val refreshing by loader.refreshing.collectAsState()
     // New picks shown as soon as they're made, while the rest of the page reloads. They stay
     // until the next refresh: YouTube Music's own Quick picks, the same every time, showed
     // first and were swapped for these a few seconds later.
     val pickScope = androidx.compose.runtime.rememberCoroutineScope()
     val fresh = remember(pickScope) { FreshPicks(pickScope) }
-    val freshPicks = fresh.shelf
-    val picksPending = fresh.pending
     // Pulling Home down also shuffles the rows below its top (see HomeLayout).
     var shuffleTurn by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
     // [reorder] for a refresh asked for (a pull, Home tapped again); the quiet one after a
@@ -152,29 +192,14 @@ fun HomeScreen(
     // What the user hid is taken off every song shelf and out of the mixes.
     val hidden by com.opentune.data.library.LibraryStore.hidden.collectAsState()
     val more = remember(moreAll, hideExplicit, hidden) { hidden.shelves(ContentFilter.shelves(moreAll, hideExplicit)) }
-    val records by History.records.collectAsState()
-    val newestListen = records.firstOrNull()?.playedAt
-    var shownListen by remember { mutableStateOf(newestListen) }
-    var lastListeningRefresh by remember { mutableStateOf(0L) }
-    var lastListeningReload by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
-    LaunchedEffect(newestListen, covered) {
-        if (!covered && newestListen != shownListen) {
-            val wait = (60_000L - (android.os.SystemClock.elapsedRealtime() - lastListeningRefresh)).coerceAtLeast(0)
-            kotlinx.coroutines.delay(wait)
-            shownListen = newestListen
-            val now = android.os.SystemClock.elapsedRealtime()
-            lastListeningRefresh = now
-            // While saving data, a listen refreshes the picks only. The whole page, the costly
-            // part, waits out its freshness (see ScreenCache); a pull still fetches it at once.
-            if (com.opentune.data.DataPolicy.saving() && now - lastListeningReload < com.opentune.ui.ScreenCache.SAVING_FRESH_MS) {
-                fresh.refresh(MusicRepository.refreshPicks())
-            } else {
-                lastListeningReload = now
-                reloadHome(false)
-            }
-        }
-    }
-    val recents = rememberHomeDerived("recents", records, hideExplicit, initial = emptyList()) { ContentFilter.songs(History.recents(records, 100), hideExplicit) }
+    // A new listen refreshes Home quietly, at most once a minute (see the
+    // watch below); it collects the history itself, so a listen no longer
+    // recomposes the whole screen to be noticed.
+    ListeningWatch(
+        covered = covered,
+        onPicksOnly = { fresh.refresh(MusicRepository.refreshPicks()) },
+        onReloadQuiet = { reloadHome(false) },
+    )
     // Not saved with the page: a page opened from inside it (an artist, from a
     // song's menu) is left with one back press, not one that brings the list up again.
     var historyOpen by remember { mutableStateOf(false) }
@@ -188,127 +213,56 @@ fun HomeScreen(
     val podcastsOn = ui.podcasts
     val feed = remember(first, more, podcastsOn) {
         val all = arrangeHomeShelves(withoutPodcasts(first + more, !podcastsOn))
-        all.copy(quickPicks = arrangeHomeShelves(withoutPodcasts(first, !podcastsOn)).quickPicks ?: all.quickPicks)
-    }
-    // YouTube Music's own Speed dial when it sends one (signed in), else the songs
-    // played most on this phone, with what's hidden or filtered left out.
-    val collectionPlays by com.opentune.data.history.ListenedCollections.plays.collectAsState()
-    val localDial = rememberHomeDerived("speedDial", records, collectionPlays, hidden, hideExplicit, initial = emptyList()) {
-        val picks = com.opentune.data.history.SpeedDial.fromHistory(records, collections = collectionPlays)
-        hidden.shelves(ContentFilter.shelves(listOf(HomeShelf(com.opentune.data.history.SpeedDial.TITLE, picks)), hideExplicit))
-            .firstOrNull()?.items.orEmpty()
-    }
-    val speedDial = com.opentune.data.history.SpeedDial.personalized(localDial, feed.speedDial?.items.orEmpty())
-    androidx.compose.runtime.SideEffect { SpeedDialItems.items = speedDial }
-    // With little history, mixes from the followed artists fill in (see HomeSeed);
-    // what the user hid stays out of both.
-    val seedsAll by MusicRepository.seeds.collectAsState()
-    val seeds = remember(seedsAll, hidden) {
-        seedsAll.filterNot { hidden.hidesArtist(it.name, it.browseId) }
-            .map { it.copy(top = hidden.songs(it.top), radio = hidden.songs(it.radio)) }
-    }
-    val mixes = rememberHomeDerived("mixes", records, seeds, hidden, initial = emptyList()) {
-        com.opentune.data.reco.HomeSeed.mixes(com.opentune.data.history.DailyMixes.build(records, hidden = hidden), seeds, records.size)
-    }
-    // One mix for each genre played most, from the artists' genres as they're learnt; the most
-    // played artists are looked up first, a few at a time, and kept.
-    val artistGenres by com.opentune.data.metadata.ArtistGenres.genres.collectAsState()
-    // Kept as made for twelve hours (see MixSnapshots): playing a song or coming back to Home
-    // shows the same mixes in the same order. Made again once they're older, or when a genre
-    // turns up that has no mix yet.
-    val savedGenreMixes by com.opentune.data.history.MixSnapshots.mixes(com.opentune.data.history.MixSnapshots.GENRES).collectAsState()
-    LaunchedEffect(records.size / 10, artistGenres.size) {
-        val built = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            com.opentune.data.history.GenreMixes.build(records, { artistGenres[com.opentune.data.metadata.ArtistGenres.key(it)] }, hidden = hidden)
+        // The personal picks join through the later shelves now, not the
+        // first page: when they are here they are the quick picks, wherever
+        // they arrived. Otherwise the first page's own shelf stands, as
+        // before, so a later page's song row never takes its place.
+        val personal = all.quickPicks?.takeIf { shelf ->
+            shelf.title.startsWith(com.opentune.data.reco.HomeSeed.TITLE_PREFIX, ignoreCase = true) ||
+                    shelf.title.startsWith("Because you played", ignoreCase = true)
         }
-        val key = com.opentune.data.history.MixSnapshots.GENRES
-        if (built.isNotEmpty() && com.opentune.data.history.MixSnapshots.due(key, built.map { it.id })) {
-            com.opentune.data.history.MixSnapshots.save(key, built)
-        }
+        all.copy(
+            quickPicks = personal
+                ?: arrangeHomeShelves(withoutPodcasts(first, !podcastsOn)).quickPicks
+                ?: all.quickPicks,
+        )
     }
-    // A song or artist hidden since stays out straight away.
-    val genreMixes = remember(savedGenreMixes, hidden) {
-        savedGenreMixes.mapNotNull { m -> hidden.songs(m.songs).takeIf { it.size >= 6 }?.let { m.copy(songs = it) } }
-    }
-    // The artists picked at the welcome count too, so a new install has genres from the start.
-    val followed by com.opentune.data.releases.NewReleases.followed.collectAsState()
-    LaunchedEffect(records.size / 25, hidden, followed.size) {
-        // Over the whole history, so off the main thread, as the derived rows are.
-        val ask = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            val top = hidden.records(records).groupBy { com.opentune.data.history.Wrapped.mainArtist(it.artist) }
-                .filterKeys { it.isNotBlank() }.toList().sortedByDescending { it.second.size }.take(GENRE_ARTISTS).map { it.first }
-            val picked = followed.sortedByDescending { it.followedAt }.map { it.name }.filterNot { hidden.hidesArtist(it) }
-            (top + picked).distinct()
-        }
-        if (ask.isNotEmpty()) com.opentune.data.metadata.ArtistGenres.learn(ask)
-    }
-    // The daylist, turning over with the part of the day: checked every few minutes, rebuilt
-    // only when the part changes.
-    var daylistPart by remember { mutableStateOf(com.opentune.data.history.Daylist.partAt(System.currentTimeMillis())) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(5 * 60_000L)
-            daylistPart = com.opentune.data.history.Daylist.partAt(System.currentTimeMillis())
-        }
-    }
-    val daylist = rememberHomeDerived("daylist", records, artistGenres, hidden, daylistPart, initial = null) {
-        com.opentune.data.history.Daylist.build(records, { artistGenres[com.opentune.data.metadata.ArtistGenres.key(it)] }, hidden = hidden)
-    }
-    // Discover: songs not played yet from the radios of each genre's favourites, made once a day.
-    // While history is short, the welcome's artists' top songs stand in as each genre's favourites.
-    val discoverMixes by com.opentune.data.reco.GenreDiscover.mixes.collectAsState()
-    val discoverSeeds = rememberHomeDerived("discoverSeeds", records, artistGenres, hidden, seeds, initial = LinkedHashMap()) {
-        val genreOf = { a: String -> artistGenres[com.opentune.data.metadata.ArtistGenres.key(a)] }
-        val fromHistory = com.opentune.data.history.GenreMixes.favourites(records, genreOf, hidden)
-        if (com.opentune.data.reco.HomeSeed.isShort(records.size)) {
-            seeds.forEach { a ->
-                val g = genreOf(a.name) ?: return@forEach
-                fromHistory[g] = (fromHistory[g].orEmpty() + a.top).distinctBy { it.videoId }
-            }
-        }
-        fromHistory
-    }
-    LaunchedEffect(discoverSeeds.keys.toList()) {
-        if (discoverSeeds.isEmpty()) return@LaunchedEffect
-        val liked = com.opentune.data.library.LibraryStore.liked.value
-        val (played, known) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            (records.mapTo(HashSet()) { it.videoId } + liked.map { it.videoId }) to
-                (records.mapTo(HashSet()) { com.opentune.data.history.Wrapped.mainArtist(it.artist) } + followed.map { it.name })
-        }
-        com.opentune.data.reco.GenreDiscover.refresh(
-            discoverSeeds, played, hidden,
-            { a -> com.opentune.data.metadata.ArtistGenres.genreOf(a) }, known,
-        ) { com.opentune.data.reco.Recommendations.youtube(it.videoId) }
-    }
-    val discover = remember(discoverMixes, hidden) {
-        discoverMixes.mapNotNull { m -> hidden.songs(m.songs).takeIf { it.size >= 6 }?.let { m.copy(songs = it) } }
-    }
-    val badges = rememberHomeDerived("badges", records, initial = emptyList()) { com.opentune.data.history.Streaks.badges(records) }
-    // Spotify's own mixes for the listener, when Spotify is connected (see SpotifySync).
-    val spotifyConnected by com.opentune.ui.spotify.SpotifyConnection.connected.collectAsState()
-    val spotifyMixesAll by com.opentune.data.spotify.SpotifySync.mixes.collectAsState()
-    val spotifyMixes = remember(spotifyMixesAll, hidden, spotifyConnected, ui.spotifyMixes) {
-        if (!spotifyConnected || !ui.spotifyMixes) emptyList()
-        else spotifyMixesAll.mapNotNull { m ->
-            val songs = hidden.songs(m.songs.map { it.toSong() })
-            if (songs.size < 6) null else com.opentune.data.history.DailyMixes.Mix("spotify:${m.id}", m.name, m.readableDescription, songs)
-        }
-    }
-    val signedIn by AccountStore.signedIn.collectAsState()
+    // Each section's collectors live in a child of their own (below), writing
+    // the section's value into a holder this body never reads: a publish then
+    // recomposes that section's item, and the collector that made it, not the
+    // whole screen. The order below needs only whether each personal row is
+    // there, so presence is a derived boolean per row and the body recomposes
+    // when a row appears or goes, not on every publish inside it. What stays
+    // here is what the screen itself is made of: the feed and its shelves, the
+    // section switches and titles, what is hidden, and the loader's state.
+    val recentsHolder = remember { mutableStateOf<List<Song>>(emptyList()) }
+    val speedDialHolder = remember { mutableStateOf<List<ShelfItem>>(emptyList()) }
+    val mixesHolder = remember { mutableStateOf<List<com.opentune.data.history.DailyMixes.Mix>>(emptyList()) }
+    val genreMixesHolder = remember { mutableStateOf<List<com.opentune.data.history.DailyMixes.Mix>>(emptyList()) }
+    val discoverHolder = remember { mutableStateOf<List<com.opentune.data.history.DailyMixes.Mix>>(emptyList()) }
+    val spotifyMixesHolder = remember { mutableStateOf<List<com.opentune.data.history.DailyMixes.Mix>>(emptyList()) }
+    val daylistHolder = remember { mutableStateOf<com.opentune.data.history.DailyMixes.Mix?>(null) }
+    val badgesHolder = remember { mutableStateOf<List<com.opentune.data.history.Streaks.Badge>>(emptyList()) }
+    val communityHolder = remember { mutableStateOf(false) }
+    val mixesPresent by remember { derivedStateOf { mixesHolder.value.isNotEmpty() } }
+    val genrePresent by remember { derivedStateOf { genreMixesHolder.value.isNotEmpty() } }
+    val discoverPresent by remember { derivedStateOf { discoverHolder.value.isNotEmpty() } }
+    val spotifyPresent by remember { derivedStateOf { spotifyMixesHolder.value.isNotEmpty() } }
+    val communityPresent by remember { derivedStateOf { communityHolder.value } }
+    RecentsCollector(recentsHolder, hideExplicit)
+    SpeedDialCollector(speedDialHolder, hideExplicit, feed.speedDial?.items.orEmpty())
+    MixesCollector(mixesHolder)
+    GenreMixesCollector(genreMixesHolder)
+    GenreLearning()
+    DaylistCollector(daylistHolder)
+    DiscoverCollector(discoverHolder)
+    BadgesCollector(badgesHolder)
+    SpotifyMixesCollector(spotifyMixesHolder, ui.spotifyMixes)
+    CommunityCollector(communityHolder, runtime.playlists.map { it.id })
+    AccountWatch { loader.reload(keepContent = true) }
+    // Read only inside the top and Speed dial items below, so an account
+    // publish recomposes those items, never this body.
     val account by AccountStore.account.collectAsState()
-    val savedAccounts by AccountStore.accounts.collectAsState()
-    val listeningAs by AccountStore.listeningAs.collectAsState()
-    // Each profile an account listens as (Settings › Listen as) has its own recommendations too.
-    val homeAccount = Triple(signedIn, savedAccounts.firstOrNull { it.active }?.id, listeningAs)
-    // Switching between two signed-in accounts must refresh recommendations too.
-    var seenAccount by remember { mutableStateOf(homeAccount) }
-    LaunchedEffect(homeAccount) {
-        if (homeAccount != seenAccount) {
-            seenAccount = homeAccount
-            MusicRepository.refreshHomeRecommendations()
-            loader.reload(keepContent = true)
-        }
-    }
 
     val page = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val app = LocalActivityLifecycle()
@@ -329,6 +283,7 @@ fun HomeScreen(
             fitContent = true,
             fullFraction = 1f,
         ) {
+            val recents = recentsHolder.value
             if (recents.isEmpty()) Text(com.opentune.ui.theme.tr("Your recently played songs will appear here"), Modifier.padding(24.dp))
             else Recents(recents, ui.recentsAsGrid, actions) {
                 AppSettings.updateUi { it.copy(recentsAsGrid = !it.recentsAsGrid) }
@@ -337,7 +292,8 @@ fun HomeScreen(
     }
 
     // One or two of the big cards below move their cover while the page sits still.
-    val covers = rememberMovingCovers(LocalLayoutDirection.current == LayoutDirection.Rtl, covered)
+    // Moving covers hold still while the opening plays, as they do under the player.
+    val covers = rememberMovingCovers(LocalLayoutDirection.current == LayoutDirection.Rtl, covered || openingHold)
     val listState = rememberLazyListState()
     // The recogniser goes in the tab pill, before the account (whose button brings its own menu and update dot).
     val tabPill = com.opentune.ui.components.rememberTabPill {
@@ -362,22 +318,31 @@ fun HomeScreen(
 
     // Which rows are on, and the order of the ones below Home's top (see homeOrder).
     val on = runtime.sections.filter { it.enabled }.associateBy { it.id }
-    val showsCommunity = "featured-playlists" in on &&
-            com.opentune.data.config.HomeDismissals.showsPlaylists(runtime.playlists.map { it.id }, closedPlaylists)
     val personal = buildList {
-        if ("mixes" in on && mixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("mixes", 1.0))
-        if ("mixes" in on && genreMixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("genres", 0.9))
-        if ("mixes" in on && discover.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("discover", 0.8))
-        if ("spotify-mixes" in on && spotifyMixes.isNotEmpty()) add(com.opentune.data.reco.HomeLayout.Personal("spotify", 0.7))
-        if (showsCommunity) add(com.opentune.data.reco.HomeLayout.Personal("community", 0.3))
+        if ("mixes" in on && mixesPresent) add(com.opentune.data.reco.HomeLayout.Personal("mixes", 1.0))
+        if ("mixes" in on && genrePresent) add(com.opentune.data.reco.HomeLayout.Personal("genres", 0.9))
+        if ("mixes" in on && discoverPresent) add(com.opentune.data.reco.HomeLayout.Personal("discover", 0.8))
+        if ("spotify-mixes" in on && spotifyPresent) add(com.opentune.data.reco.HomeLayout.Personal("spotify", 0.7))
+        if ("featured-playlists" in on && communityPresent) add(com.opentune.data.reco.HomeLayout.Personal("community", 0.3))
     }
     val shelves = if ("recommendations" in on && state is UiState.Success) (if (ui.liteMode) feed.cards.take(LITE_SHELVES) else feed.cards) else emptyList()
     val order = homeOrder(personal, shelves, shuffleTurn)
     // Shelves without repeats, in the order they're shown: a card already higher up is left off.
-    val shownShelves = remember(order, shelves) {
+    val (shownShelves, shelfKeys) = remember(order, shelves) {
         val ids = order.filter { it.startsWith(SHELF_ID) && shelves.getOrNull(it.removePrefix(SHELF_ID).toIntOrNull() ?: -1) != null }
         val clean = com.opentune.data.reco.HomeLayout.withoutRepeats(ids.map { shelves[it.removePrefix(SHELF_ID).toInt()] })
-        ids.zip(clean).toMap()
+        // A shelf keeps its identity when a publish inserts or reorders rows
+        // around it: keyed by what the shelf is, never by where it sits. The
+        // same shelf twice over is told apart by occurrence, and only then.
+        val seen = mutableMapOf<String, Int>()
+        // A null shelf is one repeats left too thin to show, so it gets no key.
+        val keys = ids.zip(clean).mapNotNull { (id, shelf) ->
+            val shown = shelf ?: return@mapNotNull null
+            val base = shown.dedupeKey()
+            val occurrence = seen.getOrPut(base) { 0 }.also { seen[base] = it + 1 }
+            id to if (occurrence == 0) base else "$base#$occurrence"
+        }.toMap()
+        ids.zip(clean).toMap() to keys
     }
     com.opentune.ui.components.MarkRefreshBox(
         isRefreshing = refreshing,
@@ -385,7 +350,7 @@ fun HomeScreen(
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(state = listState, contentPadding = contentPadding, modifier = Modifier.fillMaxSize().nestedScroll(covers.scrollWatch)) {
-            item(key = "top") {
+            item(key = "top", contentType = "top") {
                 // A greeting for the time of day, by name when signed in, with the
                 // account (and settings) one tap away on the right.
                 // Read again each time Home comes back into view: kept from the morning,
@@ -443,60 +408,89 @@ fun HomeScreen(
                     }
                 }
             }
-            if (ui.homeStreaks && badges.isNotEmpty()) item(key = "streaks") { StreakPills(badges) }
+            if (sectionStage == 0) item(key = "opening-bones", contentType = "opening-bones") {
+                OpeningBones(
+                    HomeShellConfig(
+                        poster = ui.pageLayout == com.opentune.data.settings.PageLayout.POSTER,
+                        materialLook = ui.materialLook,
+                        streaks = ui.homeStreaks,
+                        speedDial = ui.speedDial && "speed-dial" in on,
+                        daylist = ui.homeDaylist,
+                        quickPicks = "quick-picks" in on,
+                        mixes = "mixes" in on,
+                        recommendations = "recommendations" in on,
+                        liteMode = ui.liteMode,
+                        podcasts = ui.podcasts,
+                        speedDialTitle = runtime.title("speed-dial", "Speed dial"),
+                        quickPicksTitle = runtime.title("quick-picks", "Quick picks"),
+                        mixesTitle = runtime.title("mixes", "Made for you today"),
+                    ),
+                    firstName = account?.name?.substringBefore(' ')?.trim()
+                        ?.takeIf { it.isNotBlank() },
+                    seed = (state as? UiState.Success<List<HomeShelf>>)?.data
+                        ?.let { it + more },
+                )
+            }
+            if (sectionStage >= 1 && ui.homeStreaks) item(key = "streaks", contentType = "streaks") { val badges = badgesHolder.value; if (badges.isNotEmpty()) StreakPills(badges) }
             // One card at a time above the music, so it starts on the first screen: the festival
             // corner first, then the dashboard's banners (Discord's last), once the corner is known empty.
-            item(key = "festival") { FestivalCard(festival) }
-            val banner = if (festival.showing || !festival.loaded) null
+            if (sectionStage >= 1) item(key = "festival", contentType = "festival") { FestivalCard(festival) }
+            if (sectionStage >= 1) item(key = "remote-banner", contentType = "banner") {
+                val closedBanners by com.opentune.data.config.HomeDismissals.banners.collectAsState()
+                val banner = if (festival.showing || !festival.loaded) null
                 else homeBanner(runtime.banners.filter { platform in it.platforms && it.id !in closedBanners }, runtime.discord)
-            if (banner != null) item(key = "remote-banner:${banner.id}") { RemoteBannerCard(banner) }
+                if (banner != null) key(banner.id) { RemoteBannerCard(banner) }
+            }
             // Home's top stays put: Speed dial, the daylist, Quick picks. Under it, the rows made
             // for you and YouTube Music's shelves in an order of their own (see HomeLayout).
-            if ("speed-dial" in on && ui.speedDial && speedDial.size >= SPEED_DIAL_MIN) item(key = "speed-dial") {
-                SpeedDialSection(speedDial,
+            if (sectionStage >= 1 && "speed-dial" in on && ui.speedDial) item(key = "speed-dial", contentType = "speed-dial") {
+                val speedDial = speedDialHolder.value
+                if (speedDial.size >= SPEED_DIAL_MIN) SpeedDialSection(speedDial,
                     strapline = feed.speedDial?.subtitle?.takeIf { it.isNotBlank() } ?: account?.name?.substringBefore(' ').orEmpty(),
                     avatarUrl = account?.thumbnailUrl, onItemClick = onItemClick, onOpenAll = onOpenSpeedDial,
                     title = runtime.title("speed-dial", "Speed dial"))
             }
-            if ("mixes" in on && ui.homeDaylist && daylist != null) item(key = "daylist") {
-                DaylistHero(daylist) {
+            if (sectionStage >= 1 && "mixes" in on && ui.homeDaylist) item(key = "daylist", contentType = "daylist") {
+                val daylist = daylistHolder.value
+                if (daylist != null) DaylistHero(daylist) {
                     com.opentune.data.reco.HomeEngagement.record("daylist")
                     actions.playAll(daylist.songs, 0, false, daylist.title)
                 }
             }
-            if ("quick-picks" in on) item(key = "quick-picks") {
+            if (sectionStage >= 1 && "quick-picks" in on) item(key = "quick-picks", contentType = "quick-picks") {
                 val historyAction: @Composable () -> Unit = {
                     IconButton(onClick = { historyOpen = true }, modifier = Modifier.size(48.dp)) {
                         Icon(ImageVector.vectorResource(AppIcons.History), "Recently played", Modifier.size(22.dp))
                     }
                 }
                 val title = runtime.title("quick-picks", "Quick picks")
-                val picks = freshPicks ?: feed.quickPicks
+                val picks = fresh.shelf ?: feed.quickPicks
                 // Quick picks sits at Home's top: no Poster hairline above it.
                 // A loading row only when there's nothing to show yet: the picks on hand stay up
                 // while Home refreshes behind them (on opening, after a listen, on a pull).
-                if (picks == null && (refreshing || picksPending)) SongRowPlaceholder()
+                if (picks == null && (refreshing || fresh.pending)) SongRowPlaceholder()
                 else if (picks != null) QuickPicks(picks.copy(title = title, subtitle = ""), onItemClick, historyAction, rule = false)
                 else SectionHeader(title, action = historyAction, rule = false)
             }
-            order.forEach { id ->
+            if (sectionStage >= 2) order.forEach { id ->
                 when {
-                    id == "mixes" -> item(key = "mixes") {
+                    id == "mixes" -> item(key = "mixes", contentType = "mixes") {
+                        val mixes = mixesHolder.value
                         val seededOnly = mixes.all { it.id.startsWith("seed:") }
                         MixesShelf(mixes, actions, if (seededOnly) "From the artists you follow, until you've played more" else MIXES_LINE,
                             title = runtime.title("mixes", "Made for you today"), onPlay = { com.opentune.data.reco.HomeEngagement.record("mixes") })
                     }
-                    id == "genres" -> item(key = "genre-mixes") {
-                        MixesShelf(genreMixes, actions, GENRE_MIXES_LINE, title = "Your genres", onPlay = { com.opentune.data.reco.HomeEngagement.record("genres") })
+                    id == "genres" -> item(key = "genre-mixes", contentType = "mixes") {
+                        MixesShelf(genreMixesHolder.value, actions, GENRE_MIXES_LINE, title = "Your genres", onPlay = { com.opentune.data.reco.HomeEngagement.record("genres") })
                     }
-                    id == "discover" -> item(key = "discover-mixes") {
-                        MixesShelf(discover, actions, DISCOVER_LINE, title = "Discover by genre", onPlay = { com.opentune.data.reco.HomeEngagement.record("discover") })
+                    id == "discover" -> item(key = "discover-mixes", contentType = "mixes") {
+                        MixesShelf(discoverHolder.value, actions, DISCOVER_LINE, title = "Discover by genre", onPlay = { com.opentune.data.reco.HomeEngagement.record("discover") })
                     }
-                    id == "spotify" -> item(key = "spotifyMixes") {
-                        MixesShelf(spotifyMixes, actions, "Spotify's mixes for you, from your likes and listening there",
+                    id == "spotify" -> item(key = "spotifyMixes", contentType = "mixes") {
+                        MixesShelf(spotifyMixesHolder.value, actions, "Spotify's mixes for you, from your likes and listening there",
                             title = runtime.title("spotify-mixes", "Made for you on Spotify"), onPlay = { com.opentune.data.reco.HomeEngagement.record("spotify") })
                     }
-                    id == "community" -> item(key = "featured-playlists") {
+                    id == "community" -> item(key = "featured-playlists", contentType = "cards") {
                         HomeShelfView(HomeShelf(runtime.title("featured-playlists", "From the community"), runtime.playlists.map {
                             ShelfItem(it.title, "NepTune picks", it.artwork, null, it.browseId)
                         }), { item -> com.opentune.data.reco.HomeEngagement.record("community"); onItemClick(item) },
@@ -508,23 +502,122 @@ fun HomeScreen(
                             })
                     }
                     id.startsWith(SHELF_ID) -> {
-                        val i = id.removePrefix(SHELF_ID).toIntOrNull() ?: return@forEach
                         val shelf = shownShelves[id] ?: return@forEach
-                        item(key = "shelf:$i:${shelf.title}", contentType = "cards") {
+                        val shelfKey = shelfKeys[id] ?: shelf.dedupeKey()
+                        item(key = "shelf:$shelfKey", contentType = "cards") {
                             HomeShelfView(shelf, { item ->
                                 com.opentune.data.reco.HomeEngagement.record(com.opentune.data.reco.HomeEngagement.shelfKey(shelf.title))
                                 onItemClick(item)
-                            }, songRows = false, covers = covers, coverKey = "shelf:$i")
+                            }, songRows = false, covers = covers, coverKey = shelfKey)
                         }
                     }
                 }
             }
-            if ("recommendations" in on) when (val st = state) {
-                is UiState.Loading -> items(3) { ShelfPlaceholder() }
-                is UiState.Error -> item(key = "error") {
+            if (sectionStage >= 2 && "recommendations" in on) when (val st = state) {
+                is UiState.Loading -> items(3, key = { "shelf-placeholder:$it" }, contentType = { "shelf-placeholder" }) { ShelfPlaceholder() }
+                is UiState.Error -> item(key = "error", contentType = "error") {
                     ErrorState(st.message, onRetry = { loader.reload() }, modifier = Modifier.padding(top = 24.dp))
                 }
                 else -> Unit
+            }
+        }
+    }
+}
+
+/**
+ * Home's shape while the opening holds: the same sections, in the same
+ * geometry, as the shell over it and the page under it — the switched-on
+ * sections in Home's order at their real sizes. Deliberately inert, like
+ * the shell: it reads no state of its own, collects nothing and animates
+ * nothing, so holding it costs the opening no frames. The shimmering
+ * placeholders are not used here; they collect settings and redraw.
+ */
+@Composable
+private fun OpeningBones(
+    config: HomeShellConfig,
+    firstName: String?,
+    seed: List<HomeShelf>?,
+) {
+    HomeShellSections(shellSectionsFor(seed, config, firstName), config)
+}
+
+/**
+ * The shell's sections from the saved Home, arranged as Home arranges
+ * it: Speed dial and Quick picks at the top, the card shelves under
+ * them in the feed's own order. Titles and counts are the saved
+ * shelves' own, capped to what a screen can show — four cards to a
+ * shelf, two video cards, four shelves — so the shell never composes
+ * more than the page it stands for. What the saved Home cannot know
+ * keeps its configuration guess: the streaks, the daylist, and a Speed
+ * dial the feed did not carry, which the phone's own history may still
+ * fill. The personal rows below the top are left out entirely; their
+ * presence and order are the account's, and a guessed row in the wrong
+ * place moves more than a missing one. With no saved Home this is the
+ * configuration's shape alone.
+ */
+internal fun shellSectionsFor(
+    seed: List<HomeShelf>?,
+    config: HomeShellConfig,
+    firstName: String?,
+): List<HomeShellSection> {
+    if (seed.isNullOrEmpty()) return homeShellSections(config, firstName)
+    val feed = arrangeHomeShelves(withoutPodcasts(seed, !config.podcasts))
+    return buildList {
+        if (config.streaks) add(ShellStreaks(pills = 2))
+        if (config.speedDial) {
+            val dial = feed.speedDial
+            if (dial == null) {
+                add(ShellSpeedDial(config.speedDialTitle, firstName, tiles = 9, pages = 3))
+            } else {
+                val shown = dial.items.take(com.opentune.data.history.SpeedDial.ON_HOME)
+                add(
+                    ShellSpeedDial(
+                        title = config.speedDialTitle,
+                        strapline = dial.subtitle.takeIf { it.isNotBlank() } ?: firstName,
+                        tiles = shown.size.coerceAtMost(9),
+                        pages = (shown.size + 8) / 9,
+                        artistTiles = shown.take(9).indices
+                            .filter { shown[it].type() == com.opentune.data.model.BrowseType.ARTIST }
+                            .toSet(),
+                    ),
+                )
+            }
+        }
+        if (config.mixes && config.daylist) add(ShellDaylist(title = null, songs = null))
+        if (config.quickPicks) {
+            val picks = feed.quickPicks
+            val rows: List<Pair<String?, String?>> =
+                picks?.items?.take(4)?.map { it.title to it.subtitle }
+                    ?: List(4) { null to null }
+            add(ShellQuickPicks(config.quickPicksTitle, rows))
+        }
+        if (config.recommendations) {
+            val shelves = if (config.liteMode) feed.cards.take(LITE_SHELVES) else feed.cards
+            shelves.take(4).forEach { shelf ->
+                if (shelf.videos) {
+                    add(
+                        ShellVideos(
+                            title = shelf.title,
+                            subtitle = shelf.subtitle,
+                            cards = shelf.items.take(2).map { it.title to it.subtitle },
+                        ),
+                    )
+                } else {
+                    add(
+                        ShellCards(
+                            title = shelf.title,
+                            subtitle = shelf.subtitle,
+                            cards = shelf.items.take(4).map { item ->
+                                ShellCard(
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    artist = item.type() ==
+                                            com.opentune.data.model.BrowseType.ARTIST,
+                                )
+                            },
+                        ),
+                    )
+                }
             }
         }
     }
@@ -553,7 +646,7 @@ private fun Recents(songs: List<Song>, asGrid: Boolean, actions: SongActions, on
                     flingBehavior = rememberSnapFlingBehavior(rowState, snapPosition = SnapPosition.Start),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                 ) {
-                    itemsIndexed(songs, key = { _, song -> song.videoId }) { _, song ->
+                    itemsIndexed(songs, key = { _, song -> song.videoId }, contentType = { _, _ -> "song-card" }) { _, song ->
                         ItemCard(song.title, song.artist, song.thumbnailUrl, null, onClick = { actions.playSong(song, "Recents") }, explicit = song.isExplicit == true, menu = com.opentune.ui.components.CardMenu.ForSong(song))
                     }
                 }
@@ -567,21 +660,25 @@ private fun Recents(songs: List<Song>, asGrid: Boolean, actions: SongActions, on
                     contentPadding = PaddingValues(end = 40.dp),
                 ) { page ->
                     Column(Modifier.fillMaxWidth()) {
+                        val seen = mutableMapOf<String, Int>()
                         for (i in page * 4 until minOf(page * 4 + 4, songs.size)) {
                             val song = songs[i]
-                            SongListItem(
-                                song = song,
-                                // The songs around it were only played around the same time: it plays with its radio.
-                                onClick = { actions.playSong(song, "Recents") },
-                                modifier = Modifier.fillMaxWidth().height(64.dp),
-                                isCurrent = song.videoId == actions.currentVideoId,
-                                isPlaying = actions.isPlaying,
-                                onPlayNext = { actions.playNext(song) },
-                                onAddToQueue = { actions.addToQueue(song) },
-                                // A sideways drag changes pages; Play next and
-                                // Add to queue stay in the long-press menu.
-                                swipeToQueue = false,
-                            )
+                            val occurrence = seen.getOrPut(song.videoId) { 0 }.also { seen[song.videoId] = it + 1 }
+                            key(if (occurrence == 0) song.videoId else "${song.videoId}#$occurrence") {
+                                SongListItem(
+                                    song = song,
+                                    // The songs around it were only played around the same time: it plays with its radio.
+                                    onClick = { actions.playSong(song, "Recents") },
+                                    modifier = Modifier.fillMaxWidth().height(64.dp),
+                                    isCurrent = song.videoId == actions.currentVideoId,
+                                    isPlaying = actions.isPlaying,
+                                    onPlayNext = { actions.playNext(song) },
+                                    onAddToQueue = { actions.addToQueue(song) },
+                                    // A sideways drag changes pages; Play next and
+                                    // Add to queue stay in the long-press menu.
+                                    swipeToQueue = false,
+                                )
+                            }
                         }
                     }
                 }
@@ -608,6 +705,17 @@ internal fun withoutPodcasts(shelves: List<HomeShelf>, drop: Boolean): List<Home
 }
 
 private val PODCAST_WORDS = Regex("podcast|episode", RegexOption.IGNORE_CASE)
+
+/**
+ * What a shelf is, apart from where it sits: its subtitle and title, the
+ * same identity the feed itself dedupes shelves by, so a row keeps its
+ * place in the list's memory when a publish moves it.
+ */
+private fun HomeShelf.dedupeKey(): String = "${subtitle.lowercase()}|${title.lowercase()}"
+
+/** What a shelf item opens, as its identity in a row: the song, else the page, else its words. */
+private fun ShelfItem.identityKey(): String =
+    videoId?.let { "video:$it" } ?: browseId?.let { "browse:$it" } ?: "words:$title|$subtitle"
 
 /** Songs-only shelves of four or more are laid out as quick picks. */
 private fun HomeShelf.isQuickPicks(): Boolean =
@@ -669,13 +777,22 @@ fun HomeShelfView(
                     ItemCard(item.title, item.subtitle, item.thumbnailUrl, item.type(), onClick = { onItemClick(item) }, explicit = item.explicit, menu = item.cardMenu(), opens = item.opens())
                 }
             } else {
-                // By place in the shelf, since a shelf can hold the same item twice.
-                val indexed = remember(shelf.items) { shelf.items.withIndex().toList() }
-                Shelf(title = shelf.title, subtitle = shelf.subtitle, items = indexed, action = action) { (i, item) ->
+                // By the item itself, so a publish that reorders the row does
+                // not hand one card's cover to another; the same item twice
+                // over is told apart by occurrence, and only then.
+                val keyed = remember(shelf.items) {
+                    val seen = mutableMapOf<String, Int>()
+                    shelf.items.map { item ->
+                        val base = item.identityKey()
+                        val occurrence = seen.getOrPut(base) { 0 }.also { seen[base] = it + 1 }
+                        (if (occurrence == 0) base else "$base#$occurrence") to item
+                    }
+                }
+                Shelf(title = shelf.title, subtitle = shelf.subtitle, items = keyed, action = action) { (itemKey, item) ->
                     val type = item.type()
                     val motion = rememberCoverMotion(
                         covers,
-                        key = "$coverKey:$i",
+                        key = "$coverKey:$itemKey",
                         shelf = coverKey,
                         hasMovingArt = MovingCoverRules.hasMovingArt(isSong = item.videoId != null && item.browseId == null, type = type),
                     )
@@ -713,26 +830,31 @@ private fun QuickPicks(shelf: HomeShelf, onItemClick: (ShelfItem) -> Unit, actio
             pageSize = if (spread) QUICK_PICKS_COLUMNS else androidx.compose.foundation.pager.PageSize.Fill,
         ) { page ->
             Column(Modifier.fillMaxWidth()) {
+                val seen = mutableMapOf<String, Int>()
                 for (item in shelf.items.drop(page * 4).take(4)) {
-                    val song = item.toSong()
-                    if (song != null) {
-                        // The same row as Recents, so each gets the three-dot menu.
-                        SongListItem(
-                            song = song,
-                            onClick = { onItemClick(item) },
-                            modifier = Modifier.fillMaxWidth().height(64.dp),
-                            swipeToQueue = false,
-                        )
-                    } else {
-                        Row(
-                            Modifier.fillMaxWidth().height(64.dp).clickable { onItemClick(item) }.padding(horizontal = 20.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Artwork(item.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(48.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                                com.opentune.ui.components.SubtitleLine(item.subtitle, explicit = item.explicit)
+                    val base = item.identityKey()
+                    val occurrence = seen.getOrPut(base) { 0 }.also { seen[base] = it + 1 }
+                    key(if (occurrence == 0) base else "$base#$occurrence") {
+                        val song = item.toSong()
+                        if (song != null) {
+                            // The same row as Recents, so each gets the three-dot menu.
+                            SongListItem(
+                                song = song,
+                                onClick = { onItemClick(item) },
+                                modifier = Modifier.fillMaxWidth().height(64.dp),
+                                swipeToQueue = false,
+                            )
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth().height(64.dp).clickable { onItemClick(item) }.padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Artwork(item.thumbnailUrl.artworkAt(ROW_ART_PX), Modifier.size(48.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                                    com.opentune.ui.components.SubtitleLine(item.subtitle, explicit = item.explicit)
+                                }
                             }
                         }
                     }
@@ -806,12 +928,12 @@ internal fun DaylistHero(mix: com.opentune.data.history.DailyMixes.Mix, onPlay: 
                 val four = if (covers.isEmpty()) listOf<String?>(null) else List(4) { covers[it % covers.size] }
                 four.chunked(2).forEach { row ->
                     Row(Modifier.weight(1f).fillMaxWidth()) {
-                        row.forEach { url -> Artwork(url, Modifier.weight(1f).fillMaxHeight(), androidx.compose.ui.graphics.RectangleShape) }
+                        row.forEach { url -> Artwork(url.artworkAt(WASH_ART_PX), Modifier.weight(1f).fillMaxHeight(), androidx.compose.ui.graphics.RectangleShape) }
                     }
                 }
             }
         } else {
-            Artwork(covers.firstOrNull().artworkAt(24), Modifier.matchParentSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f },
+            Artwork(covers.firstOrNull().artworkAt(WASH_ART_PX), Modifier.matchParentSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f },
                 androidx.compose.ui.graphics.RectangleShape)
         }
         // Darker on the side the words are, so white reads on any covers.
@@ -846,9 +968,9 @@ internal fun DaylistHero(mix: com.opentune.data.history.DailyMixes.Mix, onPlay: 
             Spacer(Modifier.width(14.dp))
             Box(Modifier.size(112.dp).clip(AppShapes.medium)) {
                 if (covers.size >= 4) {
-                    Column { for (row in 0..1) Row { for (col in 0..1) Artwork(covers[row * 2 + col], Modifier.size(56.dp), androidx.compose.ui.graphics.RectangleShape) } }
+                    Column { for (row in 0..1) Row { for (col in 0..1) Artwork(covers[row * 2 + col].artworkAt(TILE_ART_PX), Modifier.size(56.dp), androidx.compose.ui.graphics.RectangleShape) } }
                 } else {
-                    Artwork(covers.firstOrNull(), Modifier.size(112.dp), androidx.compose.ui.graphics.RectangleShape)
+                    Artwork(covers.firstOrNull().artworkAt(TILE_ART_PX), Modifier.size(112.dp), androidx.compose.ui.graphics.RectangleShape)
                 }
             }
         }
@@ -862,8 +984,14 @@ internal fun StreakPills(badges: List<com.opentune.data.history.Streaks.Badge>) 
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
     ) {
-        items(badges.size) { i ->
-            val (icon, text) = when (val b = badges[i]) {
+        itemsIndexed(badges, key = { _, b ->
+            when (b) {
+                is com.opentune.data.history.Streaks.Badge.DayStreak -> "day-streak"
+                is com.opentune.data.history.Streaks.Badge.NewArtists -> "new-artists"
+                is com.opentune.data.history.Streaks.Badge.ArtistHours -> "artist-hours:${b.artist}"
+            }
+        }, contentType = { _, _ -> "streak" }) { _, b ->
+            val (icon, text) = when (b) {
                 is com.opentune.data.history.Streaks.Badge.DayStreak ->
                     ImageVector.vectorResource(AppIcons.LocalFireDepartment) to com.opentune.i18n.Tr.f("{0}-day streak", b.days)
                 is com.opentune.data.history.Streaks.Badge.NewArtists ->
@@ -911,7 +1039,7 @@ internal fun MixesShelf(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
         ) {
-            items(mixes.size, key = { mixes[it].id }) { i ->
+            items(mixes.size, key = { mixes[it].id }, contentType = { "mix" }) { i ->
                 val mix = mixes[i]
                 MixCard(mix) { onPlay(); actions.playAll(mix.songs, 0, false, mix.title) }
             }
@@ -939,11 +1067,11 @@ private fun MixCard(mix: com.opentune.data.history.DailyMixes.Mix, onClick: () -
             if (covers.size >= 4) {
                 Column {
                     for (row in 0..1) Row {
-                        for (col in 0..1) Artwork(covers[row * 2 + col], Modifier.size(art / 2), androidx.compose.ui.graphics.RectangleShape)
+                        for (col in 0..1) Artwork(covers[row * 2 + col].artworkAt(TILE_ART_PX), Modifier.size(art / 2), androidx.compose.ui.graphics.RectangleShape)
                     }
                 }
             } else {
-                Artwork(covers.firstOrNull(), Modifier.size(art), androidx.compose.ui.graphics.RectangleShape)
+                Artwork(covers.firstOrNull().artworkAt(CARD_ART_PX), Modifier.size(art), androidx.compose.ui.graphics.RectangleShape)
             }
             // A band of colour at the foot with the mix's name.
             val accent = card?.first ?: MaterialTheme.colorScheme.primary
@@ -978,6 +1106,267 @@ private fun MixCard(mix: com.opentune.data.history.DailyMixes.Mix, onClick: () -
     }
 }
 
+
+
+/**
+ * Writes [value] into a section's holder when it changed. Collectors run
+ * before the order is worked out in the same composition, so the write is
+ * made there and then: presence for the order is right on the first frame,
+ * with no row popping in a frame later. The guard makes it converge, and
+ * reading the holder back is kept out of the collector's own subscriptions.
+ */
+private fun <T> MutableState<T>.setIfChanged(value: T) {
+    androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+        if (this.value != value) this.value = value
+    }
+}
+
+/** The followed artists' seeds with what the user hid taken out, for the rows made from them. */
+@Composable
+private fun rememberHomeSeeds(): List<com.opentune.data.reco.HomeSeed.Artist> {
+    val seedsAll by MusicRepository.seeds.collectAsState()
+    val hidden by com.opentune.data.library.LibraryStore.hidden.collectAsState()
+    return remember(seedsAll, hidden) {
+        seedsAll.filterNot { hidden.hidesArtist(it.name, it.browseId) }
+            .map { it.copy(top = hidden.songs(it.top), radio = hidden.songs(it.radio)) }
+    }
+}
+
+/** Recently played, kept ready for the history sheet. */
+@Composable
+private fun RecentsCollector(holder: MutableState<List<Song>>, hideExplicit: Boolean) {
+    val records by History.records.collectAsState()
+    holder.setIfChanged(
+        rememberHomeDerived("recents", records, hideExplicit, initial = emptyList()) {
+            ContentFilter.songs(History.recents(records, 100), hideExplicit)
+        },
+    )
+}
+
+/**
+ * Speed dial: YouTube Music's own when it sends one (signed in), else the songs
+ * played most on this phone, with what's hidden or filtered left out. Published
+ * for its full page as well as shown here.
+ */
+@Composable
+private fun SpeedDialCollector(holder: MutableState<List<ShelfItem>>, hideExplicit: Boolean, feedItems: List<ShelfItem>) {
+    val records by History.records.collectAsState()
+    val collectionPlays by com.opentune.data.history.ListenedCollections.plays.collectAsState()
+    val hidden by com.opentune.data.library.LibraryStore.hidden.collectAsState()
+    val localDial = rememberHomeDerived("speedDial", records, collectionPlays, hidden, hideExplicit, initial = emptyList()) {
+        val picks = com.opentune.data.history.SpeedDial.fromHistory(records, collections = collectionPlays)
+        hidden.shelves(ContentFilter.shelves(listOf(HomeShelf(com.opentune.data.history.SpeedDial.TITLE, picks)), hideExplicit))
+            .firstOrNull()?.items.orEmpty()
+    }
+    val speedDial = com.opentune.data.history.SpeedDial.personalized(localDial, feedItems)
+    androidx.compose.runtime.SideEffect { SpeedDialItems.items = speedDial }
+    holder.setIfChanged(speedDial)
+}
+
+/** The daily mixes; with little history, mixes from the followed artists fill in. */
+@Composable
+private fun MixesCollector(holder: MutableState<List<com.opentune.data.history.DailyMixes.Mix>>) {
+    val records by History.records.collectAsState()
+    val hidden by com.opentune.data.library.LibraryStore.hidden.collectAsState()
+    val seeds = rememberHomeSeeds()
+    holder.setIfChanged(
+        rememberHomeDerived("mixes", records, seeds, hidden, initial = emptyList()) {
+            com.opentune.data.reco.HomeSeed.mixes(com.opentune.data.history.DailyMixes.build(records, hidden = hidden), seeds, records.size)
+        },
+    )
+}
+
+/** One mix for each genre played most, as kept; a song or artist hidden since stays out straight away. */
+@Composable
+private fun GenreMixesCollector(holder: MutableState<List<com.opentune.data.history.DailyMixes.Mix>>) {
+    val savedGenreMixes by com.opentune.data.history.MixSnapshots.mixes(com.opentune.data.history.MixSnapshots.GENRES).collectAsState()
+    val hidden by com.opentune.data.library.LibraryStore.hidden.collectAsState()
+    holder.setIfChanged(
+        remember(savedGenreMixes, hidden) {
+            savedGenreMixes.mapNotNull { m -> hidden.songs(m.songs).takeIf { it.size >= 6 }?.let { m.copy(songs = it) } }
+        },
+    )
+}
+
+/**
+ * Learning the most played artists' genres, and keeping the genre mixes made
+ * from them: kept as made for twelve hours (see MixSnapshots), made again
+ * once they're older, or when a genre turns up that has no mix yet. The
+ * artists picked at the welcome count too, so a new install has genres from
+ * the start; the most played are looked up first, a few at a time, and kept.
+ */
+@Composable
+private fun GenreLearning() {
+    val records by History.records.collectAsState()
+    val genreVersion by com.opentune.data.metadata.ArtistGenres.version.collectAsState()
+    val hidden by com.opentune.data.library.LibraryStore.hidden.collectAsState()
+    val followed by com.opentune.data.releases.NewReleases.followed.collectAsState()
+    LaunchedEffect(records.size / 10, genreVersion) {
+        val built = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            com.opentune.data.history.GenreMixes.build(records, { com.opentune.data.metadata.ArtistGenres.genreOf(it) }, hidden = hidden)
+        }
+        val key = com.opentune.data.history.MixSnapshots.GENRES
+        if (built.isNotEmpty() && com.opentune.data.history.MixSnapshots.due(key, built.map { it.id })) {
+            com.opentune.data.history.MixSnapshots.save(key, built)
+        }
+    }
+    LaunchedEffect(records.size / 25, hidden, followed.size) {
+        // Over the whole history, so off the main thread, as the derived rows are.
+        val ask = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val top = hidden.records(records).groupBy { com.opentune.data.history.Wrapped.mainArtist(it.artist) }
+                .filterKeys { it.isNotBlank() }.toList().sortedByDescending { it.second.size }.take(GENRE_ARTISTS).map { it.first }
+            val picked = followed.sortedByDescending { it.followedAt }.map { it.name }.filterNot { hidden.hidesArtist(it) }
+            (top + picked).distinct()
+        }
+        if (ask.isNotEmpty()) com.opentune.data.metadata.ArtistGenres.learn(ask)
+    }
+}
+
+/** The daylist, turning over with the part of the day: checked every few minutes, rebuilt only when the part changes. */
+@Composable
+private fun DaylistCollector(holder: MutableState<com.opentune.data.history.DailyMixes.Mix?>) {
+    val records by History.records.collectAsState()
+    val genreVersion by com.opentune.data.metadata.ArtistGenres.version.collectAsState()
+    val hidden by com.opentune.data.library.LibraryStore.hidden.collectAsState()
+    var daylistPart by remember { mutableStateOf(com.opentune.data.history.Daylist.partAt(System.currentTimeMillis())) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(5 * 60_000L)
+            daylistPart = com.opentune.data.history.Daylist.partAt(System.currentTimeMillis())
+        }
+    }
+    holder.setIfChanged(
+        rememberHomeDerived("daylist", records, genreVersion, hidden, daylistPart, initial = null) {
+            com.opentune.data.history.Daylist.build(records, { com.opentune.data.metadata.ArtistGenres.genreOf(it) }, hidden = hidden)
+        },
+    )
+}
+
+/**
+ * Discover: songs not played yet from the radios of each genre's favourites,
+ * made once a day. While history is short, the welcome's artists' top songs
+ * stand in as each genre's favourites.
+ */
+@Composable
+private fun DiscoverCollector(holder: MutableState<List<com.opentune.data.history.DailyMixes.Mix>>) {
+    val records by History.records.collectAsState()
+    val genreVersion by com.opentune.data.metadata.ArtistGenres.version.collectAsState()
+    val hidden by com.opentune.data.library.LibraryStore.hidden.collectAsState()
+    val followed by com.opentune.data.releases.NewReleases.followed.collectAsState()
+    val seeds = rememberHomeSeeds()
+    val discoverMixes by com.opentune.data.reco.GenreDiscover.mixes.collectAsState()
+    val discoverSeeds = rememberHomeDerived("discoverSeeds", records, genreVersion, hidden, seeds, initial = LinkedHashMap()) {
+        val genreOf = { a: String -> com.opentune.data.metadata.ArtistGenres.genreOf(a) }
+        val fromHistory = com.opentune.data.history.GenreMixes.favourites(records, genreOf, hidden)
+        if (com.opentune.data.reco.HomeSeed.isShort(records.size)) {
+            seeds.forEach { a ->
+                val g = genreOf(a.name) ?: return@forEach
+                fromHistory[g] = (fromHistory[g].orEmpty() + a.top).distinctBy { it.videoId }
+            }
+        }
+        fromHistory
+    }
+    LaunchedEffect(discoverSeeds.keys.toList()) {
+        if (discoverSeeds.isEmpty()) return@LaunchedEffect
+        val liked = com.opentune.data.library.LibraryStore.liked.value
+        val (played, known) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            (records.mapTo(HashSet()) { it.videoId } + liked.map { it.videoId }) to
+                    (records.mapTo(HashSet()) { com.opentune.data.history.Wrapped.mainArtist(it.artist) } + followed.map { it.name })
+        }
+        com.opentune.data.reco.GenreDiscover.refresh(
+            discoverSeeds, played, hidden,
+            { a -> com.opentune.data.metadata.ArtistGenres.genreOf(a) }, known,
+        ) { com.opentune.data.reco.Recommendations.youtube(it.videoId) }
+    }
+    holder.setIfChanged(
+        remember(discoverMixes, hidden) {
+            discoverMixes.mapNotNull { m -> hidden.songs(m.songs).takeIf { it.size >= 6 }?.let { m.copy(songs = it) } }
+        },
+    )
+}
+
+/** Streaks and milestones, from the history. */
+@Composable
+private fun BadgesCollector(holder: MutableState<List<com.opentune.data.history.Streaks.Badge>>) {
+    val records by History.records.collectAsState()
+    holder.setIfChanged(
+        rememberHomeDerived("badges", records, initial = emptyList()) { com.opentune.data.history.Streaks.badges(records) },
+    )
+}
+
+/** Spotify's own mixes for the listener, when Spotify is connected and the row is on. */
+@Composable
+private fun SpotifyMixesCollector(holder: MutableState<List<com.opentune.data.history.DailyMixes.Mix>>, enabled: Boolean) {
+    val spotifyConnected by com.opentune.ui.spotify.SpotifyConnection.connected.collectAsState()
+    val spotifyMixesAll by com.opentune.data.spotify.SpotifySync.mixes.collectAsState()
+    val hidden by com.opentune.data.library.LibraryStore.hidden.collectAsState()
+    holder.setIfChanged(
+        remember(spotifyMixesAll, hidden, spotifyConnected, enabled) {
+            if (!spotifyConnected || !enabled) emptyList()
+            else spotifyMixesAll.mapNotNull { m ->
+                val songs = hidden.songs(m.songs.map { it.toSong() })
+                if (songs.size < 6) null else com.opentune.data.history.DailyMixes.Mix("spotify:${m.id}", m.name, m.readableDescription, songs)
+            }
+        },
+    )
+}
+
+/** Whether the featured playlists row shows: something in it the listener hasn't closed. */
+@Composable
+private fun CommunityCollector(holder: MutableState<Boolean>, playlistIds: List<String>) {
+    val closedPlaylists by com.opentune.data.config.HomeDismissals.playlists.collectAsState()
+    holder.setIfChanged(
+        com.opentune.data.config.HomeDismissals.showsPlaylists(playlistIds, closedPlaylists),
+    )
+}
+
+/**
+ * Each profile an account listens as (Settings, Listen as) has its own
+ * recommendations too, and switching between two signed-in accounts must
+ * refresh them: watched here so the screen body need not collect the account.
+ */
+@Composable
+private fun AccountWatch(onReload: () -> Unit) {
+    val signedIn by AccountStore.signedIn.collectAsState()
+    val savedAccounts by AccountStore.accounts.collectAsState()
+    val listeningAs by AccountStore.listeningAs.collectAsState()
+    val homeAccount = Triple(signedIn, savedAccounts.firstOrNull { it.active }?.id, listeningAs)
+    var seenAccount by remember { mutableStateOf(homeAccount) }
+    LaunchedEffect(homeAccount) {
+        if (homeAccount != seenAccount) {
+            seenAccount = homeAccount
+            MusicRepository.refreshHomeRecommendations()
+            onReload()
+        }
+    }
+}
+
+/** A new listen refreshes Home quietly, at most once a minute, and never while the player covers it. */
+@Composable
+private fun ListeningWatch(covered: Boolean, onPicksOnly: () -> Unit, onReloadQuiet: () -> Unit) {
+    val records by History.records.collectAsState()
+    val newestListen = records.firstOrNull()?.playedAt
+    var shownListen by remember { mutableStateOf(newestListen) }
+    var lastListeningRefresh by remember { mutableStateOf(0L) }
+    var lastListeningReload by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
+    LaunchedEffect(newestListen, covered) {
+        if (!covered && newestListen != shownListen) {
+            val wait = (60_000L - (android.os.SystemClock.elapsedRealtime() - lastListeningRefresh)).coerceAtLeast(0)
+            kotlinx.coroutines.delay(wait)
+            shownListen = newestListen
+            val now = android.os.SystemClock.elapsedRealtime()
+            lastListeningRefresh = now
+            // While saving data, a listen refreshes the picks only. The whole page, the costly
+            // part, waits out its freshness (see ScreenCache); a pull still fetches it at once.
+            if (com.opentune.data.DataPolicy.saving() && now - lastListeningReload < com.opentune.ui.ScreenCache.SAVING_FRESH_MS) {
+                onPicksOnly()
+            } else {
+                lastListeningReload = now
+                onReloadQuiet()
+            }
+        }
+    }
+}
 
 /** The activity's own lifecycle, apart from the page's (which also stops when another page covers it). */
 @Composable

@@ -6,11 +6,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,6 +32,7 @@ import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
 import com.opentune.data.settings.AppSettings
 import com.opentune.i18n.Tr
+import com.opentune.ui.theme.AppIcons
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -177,7 +173,7 @@ fun SearchScreen(nav: TvNav) {
                     onClear = { toField(); AppSettings.clearRecentSearches() },
                 )
             } else item(key = "hint") {
-                TvEmptyState("Find something to play", message = "Search for a song, artist, album or playlist.", icon = Icons.Rounded.Search)
+                TvEmptyState("Find something to play", message = "Search for a song, artist, album or playlist.", icon = AppIcons.Search)
             }
             f is Load.Loading -> item(key = "loading") { TvLoadingState(label = "Searching…") }
             f is Load.Failed -> item(key = "failed") {
@@ -186,7 +182,7 @@ fun SearchScreen(nav: TvNav) {
             f is Load.Done -> {
                 val r = f.value
                 if (r.isEmpty) item(key = "none") {
-                    TvEmptyState(Tr.f("Nothing found for \"{0}\"", q), icon = Icons.Rounded.SearchOff)
+                    TvEmptyState(Tr.f("Nothing found for \"{0}\"", q), icon = AppIcons.SearchOff)
                 }
                 if (r.songs.isNotEmpty()) item(key = "songs") {
                     TvShelf("Songs") {
@@ -234,9 +230,9 @@ private fun RecentSearches(recent: List<String>, onPick: (String) -> Unit, onCle
             modifier = Modifier.fillMaxWidth().focusRestorer(),
         ) {
             itemsIndexed(recent, key = { _, s -> s }) { i, s ->
-                TvPillButton(s, { onPick(s) }, icon = Icons.Rounded.History, focusKey = "recent/$i:$s")
+                TvPillButton(s, { onPick(s) }, icon = AppIcons.History, focusKey = "recent/$i:$s")
             }
-            item(key = "tv:clear") { TvPillButton("Clear", onClear, icon = Icons.Rounded.Close, focusKey = "recent/clear") }
+            item(key = "tv:clear") { TvPillButton("Clear", onClear, icon = AppIcons.Close, focusKey = "recent/clear") }
         }
     }
 }

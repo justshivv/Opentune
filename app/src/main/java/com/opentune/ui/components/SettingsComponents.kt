@@ -230,9 +230,11 @@ fun NavRow(
     /** See [SettingRow]: caps on the title's and summary's lines. */
     titleMaxLines: Int = Int.MAX_VALUE,
     summaryMaxLines: Int = Int.MAX_VALUE,
+    /** Still being worked on: marked with a small "Beta" tag after the title, as on [SettingRow]. */
+    beta: Boolean = false,
 ) {
     val alpha = if (enabled) 1f else DISABLED_ROW_ALPHA
-    SettingRow(title, summary = summary, icon = icon, enabled = enabled, disabledReason = disabledReason, titleMaxLines = titleMaxLines, summaryMaxLines = summaryMaxLines, onClick = if (busy) null else onClick, leading = leading, trailing = {
+    SettingRow(title, summary = summary, icon = icon, enabled = enabled, beta = beta, disabledReason = disabledReason, titleMaxLines = titleMaxLines, summaryMaxLines = summaryMaxLines, onClick = if (busy) null else onClick, leading = leading, trailing = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (dot) UpdateDot(Modifier.padding(end = 6.dp))
             if (badge != null) {

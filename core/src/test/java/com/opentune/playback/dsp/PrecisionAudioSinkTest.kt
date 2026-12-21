@@ -141,6 +141,31 @@ class PrecisionAudioSinkTest {
         }
     }
 
+    @Test fun floatCarrierUsesTheOfferedDepthAndDoesNotLeakItToTheNextTrack() {
+        val oldEncoding = BitPerfectUsb.sourceEncoding
+        val oldBits = BitPerfectUsb.sourceBits
+        try {
+            BitPerfectUsb.clearFloatSourceBits()
+            val sink = PrecisionAudioSink(Delegate(takesFloat = true).sink, DspAudioProcessor(), floatWanted = { true }, meterLevels = true)
+            BitPerfectUsb.offerFloatSourceBits(24)
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(24, BitPerfectUsb.sourceBits)
+            // A renderer that offers no stream info (FFmpeg for Dolby) must not inherit 24.
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(32, BitPerfectUsb.sourceBits)
+            // An integer carrier takes its depth from the encoding and consumes the offer.
+            BitPerfectUsb.offerFloatSourceBits(16)
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertEquals(24, BitPerfectUsb.sourceBits)
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(32, BitPerfectUsb.sourceBits)
+        } finally {
+            BitPerfectUsb.clearFloatSourceBits()
+            BitPerfectUsb.sourceEncoding = oldEncoding
+            BitPerfectUsb.sourceBits = oldBits
+        }
+    }
+
     @Test fun effectsRunOnTheFloatSignal() {
         val d = Delegate(takesFloat = false)
         val dsp = DspAudioProcessor().apply { params = DspParams(outputGainDb = -6.0206f) }
@@ -269,6 +294,31 @@ class PrecisionAudioSinkTest {
         val silence = pcm(4_800 * 2 * 4) { while (hasRemaining()) putFloat(0f) }
         assertTrue(feed(sink, silence, 0) > 100)
         assertEquals(4_800L, dsp.silentFrames)
+    }
+
+    @Test fun ditherErrorNeverWindsUpPastFullScale() {
+        // An over-range sample clamps the output; the clamped-off
+        // part must not be carried as noise-shaping error, or every
+        // following sample stays pinned at full scale while the
+        // integrator unwinds.
+        val dither = Dither16(1)
+        dither.nextFrame()
+        assertEquals(32767, dither.encode(2f, 0).toInt())
+        dither.nextFrame()
+        val quiet = dither.encode(0.25f, 0).toInt()
+        assertTrue("quiet $quiet", quiet in 7_000..9_500)
+        // The same on the negative rail, and non-finite is silence
+        // that leaves no error behind.
+        dither.nextFrame()
+        assertEquals(-32768, dither.encode(-2f, 0).toInt())
+        dither.nextFrame()
+        val quietNegative = dither.encode(-0.25f, 0).toInt()
+        assertTrue("quiet $quietNegative", quietNegative in -9_500..-7_000)
+        dither.nextFrame()
+        assertEquals(0, dither.encode(Float.NaN, 0).toInt())
+        dither.nextFrame()
+        val afterNan = dither.encode(0.25f, 0).toInt()
+        assertTrue("after NaN $afterNan", afterNan in 7_000..9_500)
     }
 
     @Test fun silenceCountsAsHeardOnlyOnceTheOutputReachesIt() {

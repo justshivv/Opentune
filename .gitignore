@@ -40,3 +40,6 @@ website-reports/
 
 # Design-check hook cache
 .impeccable/
+
+# Python bytecode from the i18n scripts.
+__pycache__/

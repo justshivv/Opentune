@@ -10,6 +10,8 @@ internal class SettingsCategory(
     val iconRes: Int,
     /** Subsections, each a heading and the titles of the settings under it, in order. */
     val groups: List<Pair<String, List<String>>>,
+    /** Still being worked on: its row wears the general Beta tag. */
+    val beta: Boolean = false,
 )
 
 /**
@@ -20,7 +22,6 @@ internal val FOLDED_GROUPS = mapOf(
     "Spotify & Discord" to 1,
     "More services" to 1,
     "Seek bar" to 2,
-    "Between songs" to 3,
     "Pages" to 3,
     "Music videos" to 3,
     "On the player" to 3,
@@ -32,18 +33,19 @@ internal val FOLDED_TAIL = mapOf(
     "Spotify & Discord" to 3,
 )
 
-internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates", "Discord card")
+internal val UNLABELLED_GROUPS = setOf("YouTube Music", "Updates", "Discord card", "Equalizer", "Audio effects", "3D room", "Audio quality", "Transition", "Output")
 
 /** Subsections whose settings sit side by side in one row instead of stacked: the two developers. */
 internal val SIDE_BY_SIDE_GROUPS = setOf("Developers")
 
 /** Settings shown as a row on the main Settings page instead of on their category's page; search still finds them. */
-internal val MAIN_PAGE_ONLY = setOf("Audio sources")
+internal val MAIN_PAGE_ONLY = emptySet<String>()
 
 /** A short line under a subsection's card, saying what it's for. */
 internal val GROUP_NOTES = mapOf(
     "YouTube Music" to "A Google account can have Personal and Brand profiles. Each has its own library, likes and history.",
     "Connected services" to "Each one is optional. Spotify brings over your playlists; songs still play through NepTune's own sources.",
+    "Output" to "Bit-perfect sends the file to a USB DAC untouched, past Android's mixer. Everything else plays through Android's output as usual.",
 )
 
 /**
@@ -60,6 +62,13 @@ internal val SETTINGS_CATEGORIES = listOf(
         "discordcard", "Discord card", "Design how your listening card reads", AppIcons.Animation,
         listOf("Discord card" to listOf("Card preview", "Design your card")),
     ),
+    // Reached from the Amazon Music import instructions, not from the main
+    // list. A page of its own rather than settings rows, so it claims none:
+    // the songs waiting to be matched are its content.
+    SettingsCategory(
+        "amazonmatches", "Songs not found", "Songs an Amazon Music import couldn't find, matched by hand", AppIcons.MusicOff,
+        emptyList(),
+    ),
     SettingsCategory(
         "account", "Account & integrations", "YouTube Music, Spotify, Telegram, scrobbling, Discord and your other devices", AppIcons.Person,
         listOf(
@@ -71,20 +80,78 @@ internal val SETTINGS_CATEGORIES = listOf(
             "Links" to listOf("Open YouTube Music links"),
         ),
     ),
+    // Audio Lab: the one home for everything that shapes the sound —
+    // equalizer, effects, quality, transitions and output. No audio
+    // setting lives anywhere else.
     SettingsCategory(
-        "audio", "Sound and quality", "Streaming quality, lossless, loudness, effects and bit-perfect output", AppIcons.GraphicEq,
+        "audio", "Audio Lab", "Equalizer, effects, quality, transitions and bit-perfect output", AppIcons.GraphicEq,
         listOf(
-            "Streaming quality" to listOf("On Wi-Fi", "On mobile data", "Add-on quality", "Upgrade quality while playing"),
-            "Lossless" to listOf("Lossless streaming", "Dolby Atmos", "Audio sources", "Unmetered networks only", "Not on the phone's speaker"),
-            "Loudness" to listOf("Loudness normalization", "Volume level", "Normalize on the phone speaker"),
-            "Effects" to listOf("Equalizer", "Clarity", "Spatial audio", "System audio effects"),
-            "Output and bit-perfect" to listOf("Bit-perfect output", "Output precision", "Prefer USB DAC"),
+        ),
+    ),
+    // Audio Lab section page, opened from Audio Lab's Equalizer row.
+    SettingsCategory(
+        "audio-equalizer", "Equalizer", "Fifteen bands, tone and balance, and the phone’s own effects", AppIcons.Equalizer,
+        listOf(
+            "Equalizer" to listOf("Equalizer", "System audio effects"),
+        ),
+    ),
+    // Audio Lab section page, opened from Audio Lab's Audio effects row.
+    SettingsCategory(
+        "audio-effects", "Audio effects", "Remix, clarity and spatial sound", AppIcons.AutoAwesome,
+        listOf(
+            "Audio effects" to listOf(
+                "Remix", "Clarity", "Spatial audio", "System spatial audio",
+                "Loudness normalization", "Volume level", "Normalize on the phone speaker",
+                "Crossfeed", "Stem room", "Studio rack",
+                "Gate", "Compressor", "Transient", "Saturation", "Filter",
+                "Chorus", "Delay", "Stereo", "Mono",
+                "Mixer", "Mid/side lanes",
+                "ReplayGain & preamp", "Prevent clipping",
+                "Effects performance", "CPU watchdog",
+            ),
+        ),
+        beta = true,
+    ),
+    // The 3D room's own page, opened from its gallery card in Audio
+    // effects. Its one claimed row is the switch the page itself owns.
+    SettingsCategory(
+        "audio-room", "3D room", "The music stands in a room, placed by hand", AppIcons.SurroundSound,
+        listOf(
+            "3D room" to listOf("3D room"),
+        ),
+    ),
+    // Audio Lab section page, opened from Audio Lab's Audio quality row.
+    SettingsCategory(
+        "audio-quality", "Audio quality", "Streaming quality, lossless and sources", AppIcons.HighQuality,
+        listOf(
+            "Audio quality" to listOf(
+                "On Wi-Fi", "On mobile data", "Add-on quality", "Upgrade quality while playing",
+                "Lossless streaming", "Dolby Atmos", "Audio sources", "Unmetered networks only",
+                "Not on the phone's speaker",
+            ),
+        ),
+    ),
+    // Audio Lab section page, opened from Audio Lab's Transition row.
+    SettingsCategory(
+        "audio-transition", "Transition", "How one song becomes the next", AppIcons.Animation,
+        listOf(
+            "Transition" to listOf(
+                "Automix", "Automix performance", "Automix length", "Tempo match", "Always mix",
+                "Crossfade", "Keep albums gapless",
+                "Fade on pause and skip", "Fade length", "Skip silence",
+            ),
+        ),
+    ),
+    // Audio Lab section page, opened from Audio Lab's Output row.
+    SettingsCategory(
+        "audio-output", "Output", "Bit-perfect output, USB DAC and DSD", AppIcons.Usb,
+        listOf(
+            "Output" to listOf("Bit-perfect output", "Output precision", "Prefer USB DAC", "DSD over PCM (DoP)"),
         ),
     ),
     SettingsCategory(
-        "playback", "Playback", "Automix and crossfade, loading ahead, autoplay, headphones and music videos", AppIcons.PlayCircle,
+        "playback", "Playback", "Loading ahead, autoplay, headphones and music videos", AppIcons.PlayCircle,
         listOf(
-            "Between songs" to listOf("Automix", "Automix performance", "Automix length", "Tempo match", "Always mix", "Crossfade", "Keep albums gapless", "Fade on pause and skip", "Fade length", "Skip silence"),
             "Loading ahead" to listOf("Data saver", "Preload upcoming songs", "Preload more songs", "Songs to preload", "Preload whole lossless songs", "Boost preloading on Wi-Fi"),
             "Autoplay and suggestions" to listOf("Autoplay", "Recommendations", "Smart shuffle", "Songs, not music videos", "Don't repeat songs in current session"),
             "Headphones and background" to listOf("Resume when headphones connect", "Resume after other apps", "Pause at zero volume", "Background playback", "Stop music on close from recents"),
@@ -129,7 +196,7 @@ internal val SETTINGS_CATEGORIES = listOf(
     SettingsCategory(
         "motion", "Motion and feel", "Animations, haptics, smoothness and battery", AppIcons.Animation,
         listOf(
-            "Dock" to listOf("Dock animation", "Dock lens", "Dock slides away"),
+            "Dock" to listOf("Dock animation", "Dock lens", "Dock slides away", "Hide dock labels"),
             "Pages and player" to listOf("Opening animation", "Page transitions", "Liquid song start"),
             "Feel" to listOf("Haptic feedback", "Show tips", "Show tips again"),
             "Smoothness" to listOf("Performance profile", "High performance mode", "Lite mode", "Reduce animation", "Lite three-dot menu"),
@@ -183,8 +250,23 @@ internal val SETTINGS_CATEGORIES = listOf(
 )
 
 /** How the main Settings page groups its pages: what's yours, how it sounds, how it looks, the app. */
-/** Pages opened from a row on another page rather than from the main list: page to the page that opens it. */
-internal val NESTED_PAGES = mapOf("discordcard" to "account")
+/**
+ * Pages that live inside another page rather than on the main list: page to
+ * the page that opens it. Back from a nested page returns to its parent, and
+ * search names a nested setting by its parent page and its group.
+ */
+internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account", "audio-equalizer" to "audio", "audio-effects" to "audio", "audio-quality" to "audio", "audio-transition" to "audio", "audio-output" to "audio", "audio-room" to "audio-effects")
+
+/**
+ * A page whose sections are pages of their own: parent page to its section
+ * pages, in order. The parent shows one row per section page and nothing
+ * else of theirs; each section's settings live on its own page, claimed
+ * there exactly once. A section page is an ordinary category, so search,
+ * folds and notes work on it unchanged.
+ */
+internal val PAGE_CHILDREN = mapOf(
+    "audio" to listOf("audio-equalizer", "audio-effects", "audio-quality", "audio-transition", "audio-output"),
+)
 
 internal val SETTINGS_HOME = listOf(
     "You" to listOf("account", "history"),

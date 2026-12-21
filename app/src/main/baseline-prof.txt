@@ -11,3 +11,16 @@ HSPLcoil3/**->**(**)**
 Lcoil3/**;
 HSPLcom/materialkolor/**->**(**)**
 Lcom/materialkolor/**;
+
+# Opening path, named explicitly as well as covered by the wildcard above.
+HSPLcom/opentune/OpenTuneApp;-><init>()V
+HSPLcom/opentune/OpenTuneApp;->onCreate()V
+HSPLcom/opentune/MainActivity;-><init>()V
+HSPLcom/opentune/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/opentune/data/Core;->init(Landroid/app/Application;ZLjava/lang/String;)V
+HSPLcom/opentune/data/OpeningGate;->begin()V
+HSPLcom/opentune/data/OpeningGate;->open()V
+Lcom/opentune/ui/AppRootKt;
+Lcom/opentune/ui/home/HomeScreenKt;
+Lcom/opentune/ui/components/HomeShellKt;
+Lcom/opentune/ui/components/OpeningRevealKt;
