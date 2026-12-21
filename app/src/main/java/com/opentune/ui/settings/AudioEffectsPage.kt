@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -1432,7 +1433,7 @@ private fun CrossfeedPreview(
     )
     val nosePath = remember { Path() }
     val arcPath = remember { Path() }
-    Canvas(modifier) {
+    Canvas(modifier.clipToBounds()) {
         val t = time.value
         val head = Offset(size.width / 2f, size.height * 0.66f)
         val r = 17.dp.toPx()
@@ -1584,7 +1585,7 @@ private fun StemRoomPreview(
         if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 120f),
         label = "stemSides",
     )
-    Canvas(modifier) {
+    Canvas(modifier.clipToBounds()) {
         val t = time.value
         val cx = this.size.width / 2f
         val cy = this.size.height * 0.52f
@@ -1678,7 +1679,7 @@ private fun StudioRackPreview(
     val u8 by animateFloatAsState(if (mono) 1f else 0f, unitSpec, label = "mono")
     val wavePath = remember { Path() }
     val fillPath = remember { Path() }
-    Canvas(modifier) {
+    Canvas(modifier.clipToBounds()) {
         val t = time.value
         val units = floatArrayOf(u0, u1, u2, u3, u4, u5, u6, u7, u8)
         val left = size.width * 0.07f
@@ -1788,7 +1789,7 @@ private fun MixerPreview(
         tween(if (reduced) 0 else 400),
         label = "midSide",
     )
-    Canvas(modifier) {
+    Canvas(modifier.clipToBounds()) {
         val t = time.value
         val left = size.width * 0.10f
         val right = size.width * 0.90f
@@ -1860,7 +1861,7 @@ private fun ReplayGainPreview(
         if (reduced) tween(0) else spring(dampingRatio = 0.9f, stiffness = 110f),
         label = "preamp",
     )
-    Canvas(modifier) {
+    Canvas(modifier.clipToBounds()) {
         val t = time.value
         val left = size.width * 0.09f
         val right = size.width * 0.91f
@@ -1934,7 +1935,7 @@ private fun PerformancePreview(
         tween(if (reduced) 0 else 400),
         label = "watchdog",
     )
-    Canvas(modifier) {
+    Canvas(modifier.clipToBounds()) {
         val t = time.value
         val left = size.width * 0.14f
         val right = size.width * 0.86f
@@ -2023,7 +2024,7 @@ private fun EffectCard(
     footer: (@Composable () -> Unit)? = null,
 ) {
     GroupCard(Modifier.padding(top = 12.dp)) {
-        EffectStage(motion, activeWhenVisible, still, onOpen, preview)
+        EffectStage(motion, activeWhenVisible, still, PreviewKinds.forCard(title), onOpen, preview)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -2111,11 +2112,12 @@ private fun EffectStage(
     motion: PreviewMotion,
     activeWhenVisible: Boolean,
     still: Boolean,
+    kind: PreviewKind,
     onOpen: (() -> Unit)?,
     preview: @Composable (PreviewFrame) -> Unit,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val time = motion.rememberTime(activeWhenVisible, visible, still)
+    val time = motion.rememberTime(activeWhenVisible, visible, still, kind)
     Box(
         Modifier
             .fillMaxWidth()
@@ -2210,7 +2212,7 @@ internal fun RoomStage(session: RoomPageSession, collapse: Float) {
     val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
     val room = pb.room
     val motion = rememberPreviewMotion(still)
-    val roomTime = motion.rememberTime(room.enabled, session.stageVisible, still)
+    val roomTime = motion.rememberTime(room.enabled, session.stageVisible, still, PreviewKind.SETTING_DRIVEN)
     fun move(source: Boolean, x: Float, y: Float) =
         AppSettings.updatePlayback {
             it.copy(

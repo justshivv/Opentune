@@ -105,6 +105,20 @@ object PlaybackRequests {
         _songPlaying.value = playing
     }
 
+    private val _pageCovered = MutableStateFlow(false)
+
+    /**
+     * Whether the full player stands over the page beneath it.
+     * Pictures under it freeze where they stand and resume
+     * from the same pose when it comes down, instead of
+     * animating unseen behind it.
+     */
+    val pageCovered: StateFlow<Boolean> = _pageCovered.asStateFlow()
+
+    fun publishPageCovered(covered: Boolean) {
+        _pageCovered.value = covered
+    }
+
     private val _upgrade = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val upgrade: kotlinx.coroutines.flow.SharedFlow<Unit> = _upgrade
 

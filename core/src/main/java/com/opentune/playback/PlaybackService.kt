@@ -650,7 +650,7 @@ class PlaybackService : MediaLibraryService() {
         // The stem room delays the sound by its sorting window; the
         // heard position stands that far behind the player's clock.
         PlaybackRequests.heardPosition = { (player.currentPosition - stemLatencyMs).coerceAtLeast(0L) }
-        PlaybackRequests.playing = { player.isPlaying }
+        PlaybackRequests.playing = { player.isPlaying && transportFades?.shownPlayWhenReady() != false }
         publishSongPlaying()
 
         val effects = SoundEffects(player)
@@ -860,6 +860,10 @@ class PlaybackService : MediaLibraryService() {
             blend = { target, ms, fallback -> crossfade?.blendSkip(target, ms, fallback) == true },
         )
         transportFades = fades
+        // A pause or play press reaches the pictures at the
+        // press itself, not when the fade finishes moving the
+        // raw player.
+        fades.onIntentChanged = { publishSongPlaying() }
         dsp.meter = true
         // Casting: the device follows this player while one is connected; a Music Assistant
         // speaker takes the queue over instead, and the session shows the speaker (handOff).
@@ -1409,6 +1413,14 @@ class PlaybackService : MediaLibraryService() {
             when {
                 remotePlaying -> true
                 p == null || p.currentMediaItem == null -> null
+                // Pause is intent, certain at the press: the
+                // session already shows it while the fade is
+                // still letting the song down. Play is the
+                // opposite — a press on a weak connection may
+                // only be buffering, so sounding is claimed
+                // only when the player really sounds, and
+                // buffering stands held until it does.
+                !p.playWhenReady -> false
                 else -> p.isPlaying
             },
         )
@@ -1814,6 +1826,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val playerListener = object : Player.Listener {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            publishSongPlaying()
             // Another app took the sound for good (a Reel, a Short): remembered, to play on when it's done.
             // Any other change (a pause or play by hand, the song's end) forgets it.
             pausedForOthersAt = if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) SystemClock.elapsedRealtime() else 0L
@@ -1941,6 +1954,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            publishSongPlaying()
             watchStall(playbackState)
             watchVideoStall(playbackState)
             if (playbackState == Player.STATE_READY) {
