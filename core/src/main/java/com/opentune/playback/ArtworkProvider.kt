@@ -21,7 +21,8 @@ import okhttp3.Request
  * for the items it browses (see [CarArtwork]).
  *
  * `download/<videoId>` is a downloaded song's own cover file. `web?u=<url>`
- * is fetched once into the cache and served from there. Only YouTube's and
+ * is the app's own lasting copy of that cover when it has one (the library's, or a download's),
+ * and otherwise fetched once into the cache and served from there. Only YouTube's and
  * Apple's image hosts, your own music server, and covers [CarArtwork] handed
  * out are fetched, so nothing can use this as a general web proxy. A fetch must be an image of
  * at most [MAX_BYTES], and a redirect between https and http isn't followed. The provider isn't
@@ -57,6 +58,9 @@ class ArtworkProvider : ContentProvider() {
             runCatching { if (decodable(old)) old.renameTo(file) else old.delete() }
             if (file.length() > 0) return file
         }
+        // The app's own lasting copy of this cover, kept for the library or saved with a
+        // download: offline it's the only one there is, and online it saves fetching it again.
+        kept(url)?.let { return it }
         val parsed = url.toHttpUrlOrNull() ?: return null
         // https only, except your own server, which may be on a home network.
         if (parsed.scheme != "https" && parsed.host != Subsonic.host()) return null
@@ -72,6 +76,11 @@ class ArtworkProvider : ContentProvider() {
             }
         }.onFailure { Log.w(TAG, "artwork fetch failed", it) }.getOrNull()
     }
+
+    private fun kept(url: String): File? =
+        (com.opentune.data.library.LibraryArtwork.local(url) ?: Downloads.artForArtwork(url))
+            ?.let { runCatching { File(java.net.URI(it)) }.getOrNull() }
+            ?.takeIf { it.isFile && it.length() in 1..MAX_BYTES }
 
     private fun sha1(text: String): String =
         MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
