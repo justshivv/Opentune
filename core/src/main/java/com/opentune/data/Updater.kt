@@ -67,9 +67,9 @@ object Updater {
     suspend fun download(
         context: Context,
         release: UpdateCheck.Release,
-        onProgress: (Float) -> Unit,
         /** Which of the release's files to fetch: the phone's APK, or the watch app's. */
         file: UpdateCheck.Asset? = release.apk,
+        onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val apk = file ?: throw IOException("This release has no APK for this phone")
         val dir = dir(context).apply { mkdirs() }

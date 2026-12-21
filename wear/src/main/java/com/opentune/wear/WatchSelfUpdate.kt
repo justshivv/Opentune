@@ -130,7 +130,7 @@ object WatchSelfUpdate {
                 val found = release ?: (UpdateCheck.check() as? UpdateCheck.Result.Newer)?.release
                 val asset = found?.watchApk
                 if (found == null || asset == null) { _state.value = State.Failed(Reason.NO_WATCH_APK); return@launch }
-                val file = withWifi(app) { Updater.download(app, found, { _state.value = State.Downloading(it) }, asset) }
+                val file = withWifi(app) { Updater.download(app, found, asset) { _state.value = State.Downloading(it) } }
                 _state.value = State.Installing
                 Updater.install(app, file)
             } catch (e: kotlinx.coroutines.CancellationException) {
