@@ -174,6 +174,11 @@ internal class RoomSim(private val sampleRate: Int) {
      * delayed and shaded on its way through.
      */
     fun process(frame: FloatArray, params: RoomParams, wetOnly: Boolean = false) {
+        // A non-finite sample is silence for that frame, never state:
+        // the rings, tone poles and tail below would otherwise carry
+        // it forever, and the room would stay silent for the song.
+        if (!frame[0].isFinite()) frame[0] = 0f
+        if (!frame[1].isFinite()) frame[1] = 0f
         if (!started) {
             // First sample after switching on: start at the placed spot,
             // not glide in from wherever the last song left it.
@@ -306,6 +311,15 @@ internal class RoomSim(private val sampleRate: Int) {
         val wetR = tailEngine.diffuse(1, echoTone[1]) + tailEngine.wetRight
         frame[0] = if (wetOnly) wetL else outL + wetL
         frame[1] = if (wetOnly) wetR else outR + wetR
+        if (!frame[0].isFinite() || !frame[1].isFinite()) {
+            // Something inside went non-finite anyway — a gliding
+            // parameter, a tone pole: this frame is silence and the
+            // engine starts clean on the next, rather than ringing
+            // poison for the rest of the song.
+            reset()
+            frame[0] = 0f
+            frame[1] = 0f
+        }
     }
 
     /**

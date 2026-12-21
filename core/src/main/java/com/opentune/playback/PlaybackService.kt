@@ -4053,9 +4053,15 @@ class PlaybackService : MediaLibraryService() {
      * changes only when a new output actually opens, not when the mode toggles,
      * so the old sink keeps its gain right up until it is stopped.
      */
-    /** How far behind the player's clock the stem room puts the sound. */
-    @Volatile
-    private var stemLatencyMs: Long = 0L
+    /**
+     * How far behind the player's clock the stem room puts the
+     * sound, read from the processor's plan and engine in force —
+     * never from the tier that was asked for. A plan that degraded
+     * the stem tier or stood the stem room down, and a stream that
+     * is not stereo, therefore report the delay the sound really
+     * carries instead of the requested window.
+     */
+    private val stemLatencyMs: Long get() = dsp.stemLatencyMs
 
     /** The device tier, read once from its signals; Auto quality goes by it. */
     private val deviceTier: DeviceTier by lazy {
@@ -4226,15 +4232,9 @@ class PlaybackService : MediaLibraryService() {
         if (dsp.params != params) dsp.params = params
         if (bridgeDsp.params != params) bridgeDsp.params = params
         if (tailDsp.params != params) tailDsp.params = params
-        // The stem room's window, in heard time: 512 frames on the low
-        // tier, 1024 otherwise, at the rate the sink last reported.
-        stemLatencyMs = if (params.stemRoom == null) {
-            0L
-        } else {
-            val frames = if (params.stemTier == StemTier.LOW) 512L else 1024L
-            val rate = dsp.meterRate.takeIf { it > 0 } ?: 48_000
-            frames * 1_000L / rate
-        }
+        // No stem latency is stated here: it is read live from the
+        // processor (see stemLatencyMs), whose plan decides what
+        // actually stands.
     }
 
     /**

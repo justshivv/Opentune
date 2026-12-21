@@ -53,6 +53,11 @@ internal class Space3D(private val sampleRate: Int) {
      * disagree with 8D's when the mode switches.
      */
     fun process(frame: FloatArray, turn: Double, tiltPhase: Double) {
+        // A non-finite sample is silence for that frame, never state:
+        // the ear ring, the shadow poles and the swept filters would
+        // otherwise carry it around the head forever.
+        if (!frame[0].isFinite()) frame[0] = 0f
+        if (!frame[1].isFinite()) frame[1] = 0f
         // The circle tilts about the left-right axis and back, once every few
         // turns: the front of the circle rises overhead while the back dips
         // below, then the other way.
@@ -121,6 +126,13 @@ internal class Space3D(private val sampleRate: Int) {
 
         frame[0] = outL + echoL
         frame[1] = outR + echoR
+        if (!frame[0].isFinite() || !frame[1].isFinite()) {
+            // State went non-finite anyway: silence this frame and a
+            // clean engine on the next, never poison going round.
+            reset()
+            frame[0] = 0f
+            frame[1] = 0f
+        }
     }
 
     fun reset() {
@@ -141,6 +153,12 @@ internal class Space3D(private val sampleRate: Int) {
             val y = b0 * x + z1
             z1 = b1 * x - a1 * y + z2
             z2 = b2 * x - a2 * y
+            if (!y.isFinite() || !z1.isFinite() || !z2.isFinite()) {
+                // One poisoned section is cleared alone, the way the
+                // tail clears one line; the orbit keeps turning.
+                reset()
+                return 0.0
+            }
             return y
         }
 
