@@ -17,7 +17,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,9 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
-import com.opentune.ui.theme.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import com.opentune.ui.theme.Text
@@ -124,7 +121,10 @@ fun EqualizerContent() {
     val shown = eq.bands.mapIndexed { i, g ->
         animateFloatAsState(g, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), label = "band$i").value
     }
-    val setBand: (Int, Float) -> Unit = { i, v -> AppSettings.updateEqualizer { s -> s.copy(enabled = true, bands = s.bands.toMutableList().also { it[i] = v }) } }
+    // One rule for every band editor — graph and faders alike: they
+    // answer only while the equalizer is on, and editing a band
+    // never turns it on. The switch (and picking a preset) does.
+    val setBand: (Int, Float) -> Unit = { i, v -> AppSettings.updateEqualizer { s -> s.copy(bands = s.bands.toMutableList().also { it[i] = v }) } }
 
     Column {
         GroupCard {
@@ -163,8 +163,13 @@ fun EqualizerContent() {
                     )
                 }
                 ResetTextButton(
-                    changed = eq.bands.any { it != 0f } || eq.bassDb != 0f || eq.trebleDb != 0f || eq.preampDb != 0f,
-                    onReset = { AppSettings.updateEqualizer { it.copy(bands = List(EQ_BANDS_HZ.size) { 0f }, bassDb = 0f, trebleDb = 0f, preampDb = 0f) } },
+                    changed = eq.bands.any { it != 0f } || eq.bassDb != 0f || eq.trebleDb != 0f ||
+                        eq.preampDb != 0f || eq.balance != 0f,
+                    onReset = {
+                        AppSettings.updateEqualizer {
+                            it.copy(bands = List(EQ_BANDS_HZ.size) { 0f }, bassDb = 0f, trebleDb = 0f, preampDb = 0f, balance = 0f)
+                        }
+                    },
                 )
             }
             ResponseGraph(eq, shown, onBand = setBand, Modifier.fillMaxWidth().height(230.dp).padding(horizontal = 12.dp, vertical = 12.dp))
@@ -271,9 +276,11 @@ private fun ResponseGraph(eq: EqualizerSettings, shown: List<Float>, onBand: (In
     Canvas(
         modifier
             .pointerInput(eq.enabled) {
+                if (!eq.enabled) return@pointerInput
                 detectTapGestures(onDoubleTap = { p -> change(bandAt(p.x, size.width.toFloat()), 0f) })
             }
             .pointerInput(eq.enabled) {
+                if (!eq.enabled) return@pointerInput
                 detectDragGestures(
                     onDragStart = { p -> held = bandAt(p.x, size.width.toFloat()); haptics.tick() },
                     onDragEnd = { held = -1 },

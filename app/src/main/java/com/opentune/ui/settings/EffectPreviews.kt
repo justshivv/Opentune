@@ -44,7 +44,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -80,6 +79,7 @@ import com.opentune.playback.dsp.OrbitTurn
 import com.opentune.ui.theme.AppIcons
 import com.opentune.ui.theme.Icon
 import com.opentune.ui.theme.Text
+import com.opentune.ui.theme.tr
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -1480,13 +1480,15 @@ internal fun RoomPreview(
     // The points' names, measured once — the draw phase only places
     // them, it never measures or allocates text per frame.
     val measurer = rememberTextMeasurer()
+    val musicText = tr("Music")
+    val youText = tr("You")
     val musicLabel =
-        remember(measurer) {
-            measurer.measure("Music", TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
+        remember(measurer, musicText) {
+            measurer.measure(musicText, TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
         }
     val youLabel =
-        remember(measurer) {
-            measurer.measure("You", TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
+        remember(measurer, youText) {
+            measurer.measure(youText, TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
         }
     // The preset's size as the room's visible scale, eased between
     // presets so the walls travel instead of jumping. The exponent
@@ -1570,132 +1572,144 @@ internal fun RoomPreview(
                             var liftStartHeight = 0f
                             var pendingHeight: Float? = null
                             var spent = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val pressed = event.changes.filter { it.pressed }
-                                if (pressed.isEmpty()) break
-                                if (spent) {
-                                    pressed.forEach { it.consume() }
-                                    continue
-                                }
-                                if (pressed.size >= 2) {
-                                    if (lifting == null) {
-                                        // Settle any drag in flight before the
-                                        // lift takes the point over.
-                                        if (hit != null && pending != null) {
+                            // However the gesture ends — fingers up, or the
+                            // pointer input cancelled under it (the page
+                            // taking the scroll, the stage leaving) — the
+                            // last spot the finger left is published and
+                            // the held point is let go. Without this a
+                            // cancellation stranded draggingSource, and the
+                            // drawn points never resynced to the settings.
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+                                    if (spent) {
+                                        pressed.forEach { it.consume() }
+                                        continue
+                                    }
+                                    if (pressed.size >= 2) {
+                                        if (lifting == null) {
+                                            // Settle any drag in flight before the
+                                            // lift takes the point over.
+                                            if (hit != null && pending != null) {
+                                                currentOnMove(hit, pending!!.x, pending!!.y)
+                                                pending = null
+                                            }
+                                            lifting = hit ?: currentSelected
+                                            dragging = true
+                                            draggingSource = lifting
+                                            currentOnSelect(lifting!!)
+                                            liftStartY = (pressed[0].position.y + pressed[1].position.y) / 2f
+                                            liftStartHeight = if (lifting!!) sourceHeightAt else listenerHeightAt
+                                        }
+                                        val centroidY = (pressed[0].position.y + pressed[1].position.y) / 2f
+                                        // A full picture's travel is the full
+                                        // floor-to-ceiling range, at any stage size.
+                                        val height =
+                                            (liftStartHeight + (liftStartY - centroidY) / size.height)
+                                                .coerceIn(0f, 1f)
+                                        if (lifting!!) sourceHeightAt = height else listenerHeightAt = height
+                                        pendingHeight = height
+                                        val now = pressed[0].uptimeMillis
+                                        if (now - lastPublish >= 33L) {
+                                            lastPublish = now
+                                            currentOnHeight(lifting!!, height)
+                                            pendingHeight = null
+                                        }
+                                        pressed.forEach { it.consume() }
+                                        continue
+                                    }
+                                    if (lifting != null) {
+                                        if (pendingHeight != null) {
+                                            currentOnHeight(lifting!!, pendingHeight!!)
+                                            pendingHeight = null
+                                        }
+                                        lifting = null
+                                        spent = true
+                                        pressed.forEach { it.consume() }
+                                        continue
+                                    }
+                                    val change = pressed.first()
+                                    if (!dragging &&
+                                        (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                                    ) {
+                                        dragging = true
+                                        if (hit != null) {
+                                            draggingSource = hit
+                                            // Keep the point where the finger took
+                                            // it: centre minus fingertip, on screen.
+                                            grab = (if (hit) srcSeen else lisSeen).point - down.position
+                                        }
+                                    }
+                                    if (!dragging) continue
+                                    if (hit != null) {
+                                        // Every sample the finger left between frames,
+                                        // not just the last: the point walks the same
+                                        // path the finger took, at the finger's pace.
+                                        // The camera is the latest drawn, so a room
+                                        // still growing under a preset change is the
+                                        // room the finger is measured against.
+                                        val live = lastCamera[0] ?: camera
+                                        val samples = change.historical.map { it.position } + change.position
+                                        val height = if (hit) sourceHeightAt else listenerHeightAt
+                                        for (sample in samples) {
+                                            // Back through the projection at the
+                                            // point's own height — not the floor
+                                            // beneath it. The floor inverse made
+                                            // the point outrun the finger by the
+                                            // height parallax and slide along the
+                                            // walls against it; at its own plane
+                                            // the centre follows the finger exactly,
+                                            // same direction, same distance, at
+                                            // every orbit angle.
+                                            val plane = live.onPlane(sample + grab, height) ?: continue
+                                            val at =
+                                                Offset(
+                                                    plane.x.coerceIn(-1f, 1f),
+                                                    plane.y.coerceIn(-1f, 1f),
+                                                )
+                                            if (hit) sourceAt = at else listenerAt = at
+                                            pending = at
+                                        }
+                                        // The picture follows the finger at once; the
+                                        // settings follow at frame pace, so publishing
+                                        // never makes the drag itself stutter. The
+                                        // release below always sends the final spot.
+                                        val now = change.uptimeMillis
+                                        if (pending != null && now - lastPublish >= 33L) {
+                                            lastPublish = now
                                             currentOnMove(hit, pending!!.x, pending!!.y)
                                             pending = null
                                         }
-                                        lifting = hit ?: currentSelected
-                                        dragging = true
-                                        draggingSource = lifting
-                                        currentOnSelect(lifting!!)
-                                        liftStartY = (pressed[0].position.y + pressed[1].position.y) / 2f
-                                        liftStartHeight = if (lifting!!) sourceHeightAt else listenerHeightAt
+                                    } else {
+                                        val delta = change.positionChange()
+                                        // The room turns with the finger: the near
+                                        // side, the side the finger is on, travels
+                                        // the way the finger travels — drag left
+                                        // and the near wall comes left with you,
+                                        // drag down and it tips down. In this
+                                        // camera's axes that is yaw against the
+                                        // finger's x and pitch with its y.
+                                        var turned = yaw - delta.x * 0.35f
+                                        if (turned > 180f) turned -= 360f
+                                        if (turned < -180f) turned += 360f
+                                        yaw = turned
+                                        pitch = (pitch + delta.y * 0.3f).coerceIn(8f, 72f)
                                     }
-                                    val centroidY = (pressed[0].position.y + pressed[1].position.y) / 2f
-                                    // A full picture's travel is the full
-                                    // floor-to-ceiling range, at any stage size.
-                                    val height =
-                                        (liftStartHeight + (liftStartY - centroidY) / size.height)
-                                            .coerceIn(0f, 1f)
-                                    if (lifting!!) sourceHeightAt = height else listenerHeightAt = height
-                                    pendingHeight = height
-                                    val now = pressed[0].uptimeMillis
-                                    if (now - lastPublish >= 33L) {
-                                        lastPublish = now
-                                        currentOnHeight(lifting!!, height)
-                                        pendingHeight = null
-                                    }
-                                    pressed.forEach { it.consume() }
-                                    continue
+                                    change.consume()
                                 }
-                                if (lifting != null) {
-                                    if (pendingHeight != null) {
-                                        currentOnHeight(lifting!!, pendingHeight!!)
-                                        pendingHeight = null
-                                    }
-                                    lifting = null
-                                    spent = true
-                                    pressed.forEach { it.consume() }
-                                    continue
+                            } finally {
+                                if (hit != null && pending != null) {
+                                    currentOnMove(hit, pending!!.x, pending!!.y)
+                                    pending = null
                                 }
-                                val change = pressed.first()
-                                if (!dragging &&
-                                    (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-                                ) {
-                                    dragging = true
-                                    if (hit != null) {
-                                        draggingSource = hit
-                                        // Keep the point where the finger took
-                                        // it: centre minus fingertip, on screen.
-                                        grab = (if (hit) srcSeen else lisSeen).point - down.position
-                                    }
+                                if (lifting != null && pendingHeight != null) {
+                                    currentOnHeight(lifting!!, pendingHeight!!)
+                                    pendingHeight = null
                                 }
-                                if (!dragging) continue
-                                if (hit != null) {
-                                    // Every sample the finger left between frames,
-                                    // not just the last: the point walks the same
-                                    // path the finger took, at the finger's pace.
-                                    // The camera is the latest drawn, so a room
-                                    // still growing under a preset change is the
-                                    // room the finger is measured against.
-                                    val live = lastCamera[0] ?: camera
-                                    val samples = change.historical.map { it.position } + change.position
-                                    val height = if (hit) sourceHeightAt else listenerHeightAt
-                                    for (sample in samples) {
-                                        // Back through the projection at the
-                                        // point's own height — not the floor
-                                        // beneath it. The floor inverse made
-                                        // the point outrun the finger by the
-                                        // height parallax and slide along the
-                                        // walls against it; at its own plane
-                                        // the centre follows the finger exactly,
-                                        // same direction, same distance, at
-                                        // every orbit angle.
-                                        val plane = live.onPlane(sample + grab, height) ?: continue
-                                        val at =
-                                            Offset(
-                                                plane.x.coerceIn(-1f, 1f),
-                                                plane.y.coerceIn(-1f, 1f),
-                                            )
-                                        if (hit) sourceAt = at else listenerAt = at
-                                        pending = at
-                                    }
-                                    // The picture follows the finger at once; the
-                                    // settings follow at frame pace, so publishing
-                                    // never makes the drag itself stutter. The
-                                    // release below always sends the final spot.
-                                    val now = change.uptimeMillis
-                                    if (pending != null && now - lastPublish >= 33L) {
-                                        lastPublish = now
-                                        currentOnMove(hit, pending!!.x, pending!!.y)
-                                        pending = null
-                                    }
-                                } else {
-                                    val delta = change.positionChange()
-                                    // The room turns with the finger: the near
-                                    // side, the side the finger is on, travels
-                                    // the way the finger travels — drag left
-                                    // and the near wall comes left with you,
-                                    // drag down and it tips down. In this
-                                    // camera's axes that is yaw against the
-                                    // finger's x and pitch with its y.
-                                    var turned = yaw - delta.x * 0.35f
-                                    if (turned > 180f) turned -= 360f
-                                    if (turned < -180f) turned += 360f
-                                    yaw = turned
-                                    pitch = (pitch + delta.y * 0.3f).coerceIn(8f, 72f)
-                                }
-                                change.consume()
+                                draggingSource = null
                             }
-                            if (hit != null && pending != null) {
-                                currentOnMove(hit, pending!!.x, pending!!.y)
-                            }
-                            if (lifting != null && pendingHeight != null) {
-                                currentOnHeight(lifting!!, pendingHeight!!)
-                            }
-                            draggingSource = null
                             if (!dragging && hit == null) {
                                 if (down.uptimeMillis - lastTap < 320L) {
                                     yaw = HOME_YAW

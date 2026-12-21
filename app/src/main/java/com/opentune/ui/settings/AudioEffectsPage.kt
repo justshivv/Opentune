@@ -228,8 +228,11 @@ private fun RoomCard(session: AudioEffectsSession, onOpenRoom: () -> Unit) {
         activeWhenVisible = true,
         still = still,
         title = "3D room",
-        summary = if (pb.room.enabled) "${pb.room.preset.label} room, placed by hand — made for headphones"
-        else "The music stands in a room, heard from where you sit — made for headphones",
+        summary = if (pb.room.enabled) {
+            com.opentune.i18n.Tr.f("{0} room, placed by hand — made for headphones", tr(pb.room.preset.label))
+        } else {
+            "The music stands in a room, heard from where you sit — made for headphones"
+        },
         icon = ImageVector.vectorResource(AppIcons.SurroundSound),
         beta = true,
         checked = pb.room.enabled,
@@ -490,8 +493,15 @@ private fun OrbitCard(session: AudioEffectsSession) {
         checked = orbitOn,
         onChecked = { on ->
             if (on) {
-                applyOrbit(orbitMode, lastOrbitTier)
+                // What the card shows is what comes back on: the
+                // remembered mode/tier can lag a change made
+                // elsewhere (a preset, say), the shown ones cannot.
+                applyOrbit(shownMode, shownTier)
             } else {
+                // Seed the memory from what is playing now, so the
+                // next switch-on returns to it, not to an older pick.
+                orbitMode = shownMode
+                lastOrbitTier = shownTier
                 AppSettings.updateSound { it.copy(eightD = EightD.OFF, space = Space3DSpeed.OFF) }
             }
         },
@@ -559,6 +569,11 @@ private fun BassCard(session: AudioEffectsSession) {
     var lastBass by rememberSaveable {
         mutableStateOf(if (sound.bassBoost > 0) sound.bassBoost else 800)
     }
+    // The options' open state is remembered, seeded from the switch:
+    // dragging the slider to zero turns the switch off, and the card
+    // must not fold shut under the finger mid-drag. Only the switch
+    // itself folds it; a boost arriving from elsewhere opens it.
+    var optionsOpen by rememberSaveable { mutableStateOf(sound.bassBoost > 0) }
     EffectCard(
         motion = session.motion,
         activeWhenVisible = sound.bassBoost > 0,
@@ -567,7 +582,9 @@ private fun BassCard(session: AudioEffectsSession) {
         summary = "A firmer low end, lifted under everything else",
         icon = ImageVector.vectorResource(AppIcons.Speaker),
         checked = sound.bassBoost > 0,
+        expanded = optionsOpen || sound.bassBoost > 0,
         onChecked = { on ->
+            optionsOpen = on
             AppSettings.updateSound { it.copy(bassBoost = if (on) lastBass.coerceAtLeast(1) else 0) }
         },
         preview = { frame ->
@@ -936,11 +953,20 @@ private fun StudioRackCard(session: AudioEffectsSession) {
             )
         },
         options = {
-            val anyUnit = eng.gate || eng.compressor || eng.transient || eng.saturation ||
+            val knobUnit = eng.gate || eng.compressor || eng.transient || eng.saturation ||
                     eng.filter || eng.chorus || eng.delay || eng.stereo
+            val anyUnit = knobUnit || eng.mono
             if (!anyUnit) {
                 Text(
                     tr("Turn a unit on below and its main knob stands here."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (!knobUnit) {
+                // Mono is a unit with no knob: say so instead of
+                // leaving the options standing empty under it.
+                Text(
+                    tr("Mono has no knob — it folds both sides into one."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -2270,7 +2296,11 @@ internal fun RoomControls(session: RoomPageSession) {
             ToggleRow(
                 "3D room", room.enabled,
                 { v -> update { it.copy(enabled = v) } },
-                summary = if (room.enabled) "${room.preset.label} room is playing" else "Off — the room keeps its placing",
+                summary = if (room.enabled) {
+                    com.opentune.i18n.Tr.f("{0} room is playing", tr(room.preset.label))
+                } else {
+                    "Off — the room keeps its placing"
+                },
                 icon = ImageVector.vectorResource(AppIcons.SurroundSound),
                 beta = true,
             )
@@ -2320,7 +2350,7 @@ internal fun RoomControls(session: RoomPageSession) {
                     }
                 }
                 Text(
-                    tr("The music stands ${room.distance.oneDecimal()} m from you"),
+                    com.opentune.i18n.Tr.f("The music stands {0} m from you", room.distance.oneDecimal()),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp),
