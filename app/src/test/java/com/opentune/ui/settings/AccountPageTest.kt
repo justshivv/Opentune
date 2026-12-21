@@ -1,7 +1,12 @@
 package com.opentune.ui.settings
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.Surface
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -109,11 +114,13 @@ class AccountPageTest {
     @Test fun movingASourceChangesTheOrder() {
         AppSettings.init(context)
         AddonStore.init(context)
+        // The page's daily source check is not due: no network here.
+        AddonStore.checkedAt = System.currentTimeMillis()
         AddonStore.add("https://first.example.com", AddonManifest("a", "First Source", "1"))
         AddonStore.add("https://second.example.com", AddonManifest("b", "Second Source", "1"))
         compose.setContent {
             OpenTuneTheme(ThemeSettings().copy(mode = ThemeMode.DARK, dynamicColor = false)) {
-                AudioAddonsPage(onDismiss = {}, onAdd = {}, notice = null, onNotice = {})
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { AudioSourcesContent() }
             }
         }
         compose.onNodeWithText("First Source").performClick()
