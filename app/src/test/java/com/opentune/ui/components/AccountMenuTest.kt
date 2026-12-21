@@ -88,6 +88,10 @@ class AccountMenuTest {
         pill(nav, state)
         compose.waitForIdle()
         val density = compose.activity.resources.displayMetrics.density
+        // Hold the clock: with auto-advance on (the default) the first
+        // advance runs the spring to landed before partway can be read,
+        // which is how this failed in CI while the morph itself was fine.
+        compose.mainClock.autoAdvance = false
         state.show()
         // The clip is draw-only, so the morph itself is read off the state:
         // partway on the way, landed after, with the card's end edge on
@@ -107,6 +111,7 @@ class AccountMenuTest {
         } else {
             assert(partway) { "progress never partway, ended ${state.progress.value}" }
         }
+        compose.mainClock.autoAdvance = true
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
         val full = compose.onNodeWithTag("account-card").fetchSemanticsNode().boundsInWindow
