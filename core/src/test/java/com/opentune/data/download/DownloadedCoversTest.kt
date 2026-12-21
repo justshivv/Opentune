@@ -118,12 +118,15 @@ class DownloadedCoversTest {
         assertTrue(Downloads.looksLikeImage(b(0x89, 'P'.code, 'N'.code, 'G'.code, 0x0D, 0x0A)))
         assertTrue(Downloads.looksLikeImage("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ".toByteArray()))
         assertTrue(Downloads.looksLikeImage("\u0000\u0000\u0000\u001cftypavif".toByteArray()))
+        // Any other ISO media file isn't (an M4A is one).
+        assertFalse(Downloads.looksLikeImage("\u0000\u0000\u0000\u0020ftypM4A ".toByteArray()))
         // SVG, which Coil decodes and Android's own decoder doesn't, is a picture.
         assertTrue(Downloads.looksLikeImage("\uFEFF<?xml version=\"1.0\"?>\n<svg xmlns=".toByteArray()))
         // A captive portal's page isn't, however it starts.
         assertFalse(Downloads.looksLikeImage("<!DOCTYPE html><html><head>".toByteArray()))
         assertFalse(Downloads.looksLikeImage("\uFEFF<!DOCTYPE html>".toByteArray()))
         assertFalse(Downloads.looksLikeImage("<!-- portal --><meta http-equiv=refresh>".toByteArray()))
+        assertFalse(Downloads.looksLikeImage("<!DOCTYPE html><meta charset=utf-8><svg class=logo>".toByteArray()))
         assertFalse(Downloads.looksLikeImage(ByteArray(0)))
     }
 }

@@ -181,12 +181,15 @@ object Downloads {
         dir = d
         val f = com.opentune.data.SavedFile(File(d, "index.json"), "Downloads").also { saved = it }
         // An index that won't read is kept aside: saved over empty, every download would be forgotten.
-        _entries.value = f.read(emptyMap()) { json.decodeFromString(serializer, it) }
+        val read = f.read(emptyMap()) { json.decodeFromString(serializer, it) }
             // A download interrupted by the process dying is picked up again by
             // WorkManager; until then it is simply queued.
             .mapValues { (_, e) -> if (e.state == DownloadState.DOWNLOADING) e.copy(state = DownloadState.QUEUED) else e }
+        // Their covers first (checked: an old download's art can be a login page), so the first
+        // rows drawn with the downloads find them.
+        runCatching { setCovers(coversOf(read.values)) }
+        _entries.value = read
         _ready.value = true
-        // After the index is read: its covers are found from the first rows drawn.
         watchCovers()
         applyArtistLines(com.opentune.data.library.LibraryStore.artistLines())
         scope.launch {
@@ -301,18 +304,16 @@ object Downloads {
     /** Each finished download's cover address, at the size its art was saved, to that art's file. */
     @Volatile private var covers: Map<String, File> = emptyMap()
     /** How many times [covers] has been built, for tests to wait on. */
-    @Volatile internal var coversBuilt = 0L
-        private set
+    private val coversBuilds = java.util.concurrent.atomic.AtomicLong()
+    internal val coversBuilt: Long get() = coversBuilds.get()
     private val watchingCovers = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
-     * Keeps [covers] in step with the finished downloads. Filled at once from the index as read
-     * (rows drawn straight after an offline start find their covers), then checked off the main
-     * thread, and again whenever the finished downloads change; a download's progress leaves it be.
+     * Keeps [covers] in step with the finished downloads, off the main thread, whenever they
+     * change; a download's progress leaves it be. ([init] built the first one.)
      */
     private fun watchCovers() {
         if (!watchingCovers.compareAndSet(false, true)) return
-        setCovers(coversOf(_entries.value.values, check = false))
         scope.launch {
             _entries.map { m -> m.values.filter { it.state == DownloadState.DONE && it.artPath != null } }
                 .distinctUntilChanged { a, b ->
@@ -328,20 +329,20 @@ object Downloads {
 
     private fun setCovers(index: Map<String, File>) {
         covers = index
-        coversBuilt++
+        coversBuilds.incrementAndGet()
     }
 
     /**
      * Each finished download's cover address, at the size its art was saved, to that art's
-     * file. Only a file that is a picture counts, when [check]ed (an art fetch could have kept a
-     * login page), and of the downloads sharing a cover (an album's songs), the first whose file is.
+     * file. Only a file that is a picture counts (an art fetch could have kept a login page),
+     * and of the downloads sharing a cover (an album's songs), the first whose file is.
      */
-    internal fun coversOf(entries: Collection<DownloadEntry>, check: Boolean = true): Map<String, File> = buildMap {
+    internal fun coversOf(entries: Collection<DownloadEntry>): Map<String, File> = buildMap {
         for (e in entries) {
             if (e.state != DownloadState.DONE) continue
             val art = e.artPath?.let(::File) ?: continue
             val key = e.song.thumbnailUrl.artworkAt(PLAYER_ART_PX) ?: continue
-            if (key in this || (check && !pictureChecked(art))) continue
+            if (key in this || !pictureChecked(art)) continue
             put(key, art)
         }
     }
@@ -361,10 +362,12 @@ object Downloads {
         fun bytes(vararg b: Int) = head.size >= b.size && b.indices.all { head[it] == b[it].toByte() }
         if (bytes(0xFF, 0xD8, 0xFF) || bytes(0x89, 'P'.code, 'N'.code, 'G'.code) || at(0, "GIF8") || at(0, "BM")) return true
         if (at(0, "RIFF") && at(8, "WEBP")) return true
-        if (at(4, "ftyp")) return true
-        // SVG: text, perhaps after a byte order mark, an XML declaration or a comment, with <svg early on.
+        // An AVIF or HEIF container, not any ISO media file (an M4A is one too).
+        if (at(4, "ftyp") && listOf("avif", "avis", "heic", "heix", "heim", "heis", "mif1", "msf1").any { at(8, it) }) return true
+        // SVG: text, perhaps after a byte order mark, an XML declaration or a comment, with <svg
+        // early on, and no sign of a web page around it.
         val text = String(head, Charsets.UTF_8).lowercase()
-        return "<svg" in text && "<html" !in text
+        return "<svg" in text && listOf("<!doctype html", "<html", "<head", "<body", "<meta").none { it in text }
     }
 
     /** Each file's [isPicture] verdict, for the version of it (its time and length) it was given for. */

@@ -81,7 +81,17 @@ class ArtworkProvider : ContentProvider() {
     private fun kept(url: String): File? =
         sequenceOf({ com.opentune.data.library.LibraryArtwork.local(url) }, { Downloads.artForArtwork(url) })
             .mapNotNull { it()?.let { address -> runCatching { File(java.net.URI(address)) }.getOrNull() } }
-            .firstOrNull { file -> runCatching { file.isFile && decodable(file) }.getOrDefault(false) }
+            .firstOrNull { file -> runCatching { file.isFile && keptDecodes(file) }.getOrDefault(false) }
+
+    /** [decodable], once for each version of a kept file (its time and length): the car asks for the same covers over and over. */
+    private fun keptDecodes(file: File): Boolean {
+        val stamp = file.lastModified() to file.length()
+        keptVerdicts[file.path]?.takeIf { it.first == stamp }?.let { return it.second }
+        if (keptVerdicts.size > 5_000) keptVerdicts.clear()
+        return decodable(file).also { keptVerdicts[file.path] = stamp to it }
+    }
+
+    private val keptVerdicts = java.util.concurrent.ConcurrentHashMap<String, Pair<Pair<Long, Long>, Boolean>>()
 
     private fun sha1(text: String): String =
         MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
