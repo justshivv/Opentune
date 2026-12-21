@@ -123,6 +123,7 @@ internal class RoomSim(private val sampleRate: Int) {
     private val behind = FloatArray(2)
     private val heightTone = FloatArray(2)
     private val air = FloatArray(2)
+    private val pinnaNotch = Array(2) { PinnaFilter() }
     private val echoTone = FloatArray(2)
     private val tailEngine = TailEngine(sampleRate)
     private var sinceTailShape = TAIL_SHAPE_EVERY
@@ -268,6 +269,10 @@ internal class RoomSim(private val sampleRate: Int) {
             outL = outL * (1f - offLevel) + heightTone[0] * offLevel
             outR = outR * (1f - offLevel) + heightTone[1] * offLevel
 
+            // Pinna spectral notch filter for HRTF elevation & front/back discrimination.
+            outL = pinnaNotch[0].process(outL)
+            outR = pinnaNotch[1].process(outR)
+
             // Distance: further is quieter and darker, closer a touch nearer.
             val level = coeffLevel
             val airMix = coeffAirMix
@@ -360,6 +365,14 @@ internal class RoomSim(private val sampleRate: Int) {
         coeffTone = poleAlpha(damping.coerceIn(0f, 1f) * 0.75f)
         coeffPreDelay = ((10f + 22f * size) * sampleRate / 1000f).toInt()
             .coerceIn(1, roomSlots - 1)
+
+        if (placed) {
+            val fs = sampleRate.toDouble()
+            val notchHz = (6500.0 + 2500.0 * elevation).coerceIn(4000.0, 11000.0)
+            val notchDepth = if (ahead < 0f) -7.5 else -4.5 * abs(elevation).toDouble()
+            pinnaNotch[0].updateNotch(fs, notchHz, 2.2, notchDepth)
+            pinnaNotch[1].updateNotch(fs, notchHz, 2.2, notchDepth)
+        }
     }
 
     /** Shapes the tail for the room as it stands now. */
@@ -380,10 +393,44 @@ internal class RoomSim(private val sampleRate: Int) {
         ear.forEach { it.fill(0f) }
         room.forEach { it.fill(0f) }
         shadow.fill(0f); behind.fill(0f); heightTone.fill(0f); air.fill(0f); echoTone.fill(0f)
+        pinnaNotch.forEach { it.reset() }
         tailEngine.reset()
         started = false
         sinceCoeff = COEFF_EVERY
         coeffPlaced = null
+    }
+
+    /** A swept pinna notch filter for 3D elevation and front/back HRTF spectral cues. */
+    private class PinnaFilter {
+        private var b0 = 1.0; private var b1 = 0.0; private var b2 = 0.0; private var a1 = 0.0; private var a2 = 0.0
+        private var z1 = 0.0; private var z2 = 0.0
+
+        fun process(x: Float): Float {
+            val xd = x.toDouble()
+            val y = b0 * xd + z1
+            z1 = b1 * xd - a1 * y + z2
+            z2 = b2 * xd - a2 * y
+            if (!y.isFinite() || !z1.isFinite() || !z2.isFinite()) {
+                reset()
+                return 0f
+            }
+            return y.toFloat()
+        }
+
+        fun reset() { z1 = 0.0; z2 = 0.0 }
+
+        fun updateNotch(fs: Double, freqHz: Double, q: Double, gainDb: Double) {
+            val a = 10.0.pow(gainDb / 40.0)
+            val w0 = 2 * PI * freqHz / fs
+            val alpha = sin(w0) / (2 * q)
+            val cw = cos(w0)
+            val a0 = 1 + alpha / a
+            b0 = (1 + alpha * a) / a0
+            b1 = -2 * cw / a0
+            b2 = (1 - alpha * a) / a0
+            a1 = -2 * cw / a0
+            a2 = (1 - alpha / a) / a0
+        }
     }
 
     private companion object {
