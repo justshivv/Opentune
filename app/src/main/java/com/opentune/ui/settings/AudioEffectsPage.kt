@@ -444,6 +444,12 @@ private fun ReverbCard(session: AudioEffectsSession) {
                 sound.reverbAmount,
                 0f..1.5f,
             ) { v -> AppSettings.updateSound { it.copy(reverbAmount = v) } }
+            EffectSlider(
+                "Pre-delay",
+                "${sound.reverbPreDelayMs.roundToInt()} ms",
+                sound.reverbPreDelayMs,
+                0f..100f,
+            ) { v -> AppSettings.updateSound { it.copy(reverbPreDelayMs = v) } }
         },
         footer = {
             reverbDecay?.let { decay ->
@@ -455,7 +461,7 @@ private fun ReverbCard(session: AudioEffectsSession) {
                 )
             }
             if (pb.room.enabled) {
-                EffectNote("The 3D room is on, and its tail is the reverb — this card shapes the space for when the room is off.")
+                EffectNote("The 3D room is on, and its tail is the reverb — this card shapes the space for when the room is off.", stoodDown = true)
             }
         },
     )
@@ -864,7 +870,12 @@ private fun CrossfeedCard(session: AudioEffectsSession) {
         },
         footer = if (pb.room.enabled || eng.stemRoom || orbitOn) {
             {
-                EffectNote("Crossfeed stands down while the 3D room, stem room or orbit is on — the ear cues would double.")
+                val standing = when {
+                    pb.room.enabled -> "3D room"
+                    eng.stemRoom -> "Stem room"
+                    else -> "Orbit"
+                }
+                EffectNote("Crossfeed is stood down while $standing is active — ear cues stand down so they do not double.", stoodDown = true)
             }
         } else {
             null
@@ -2132,14 +2143,27 @@ private fun EffectStage(
 
 /** A quiet line at a card's foot: what another effect means for this one. */
 @Composable
-private fun EffectNote(text: String) {
+private fun EffectNote(text: String, stoodDown: Boolean = false) {
     RowDivider()
-    Text(
-        tr(text),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 14.dp),
-    )
+    ) {
+        if (stoodDown) {
+            Icon(
+                ImageVector.vectorResource(AppIcons.Info),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(16.dp).padding(end = 6.dp),
+            )
+        }
+        Text(
+            tr(text),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (stoodDown) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+    }
 }
 
 /** Snap to two decimals, and onto 1.0 when close, so "normal" is easy to hit. */

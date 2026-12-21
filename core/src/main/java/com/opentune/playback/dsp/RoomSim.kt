@@ -32,6 +32,7 @@ data class RoomParams(
     val damping: Float = 0.5f,
     val decay: Float = 1.1f,
     val tail: Float = 0.42f,
+    val preDelayMs: Float = 20f,
     /** False is reverb only: direct sound untouched, echoes and tail added. */
     val placed: Boolean = true,
 )
@@ -43,13 +44,13 @@ data class RoomParams(
  * is nothing to hear — off, or turned down to nothing — so the chain
  * stays neutral instead of running an engine that adds silence.
  */
-fun ReverbLevel.roomParams(amount: Float): RoomParams? {
+fun ReverbLevel.roomParams(amount: Float, preDelayMs: Float = 20f): RoomParams? {
     if (this == ReverbLevel.OFF) return null
     val heard = amount.coerceIn(0f, 1.5f)
     if (heard <= 0f) return null
     return RoomParams(
         size = size, wet = wet * heard, damping = damping,
-        decay = decay, tail = tail * heard, placed = false,
+        decay = decay, tail = tail * heard, preDelayMs = preDelayMs, placed = false,
     )
 }
 
@@ -208,7 +209,7 @@ internal class RoomSim(private val sampleRate: Int) {
         if (++sinceCoeff >= COEFF_EVERY || coeffPlaced != params.placed) {
             sinceCoeff = 0
             coeffPlaced = params.placed
-            refreshCoefficients(params.placed)
+            refreshCoefficients(params)
         }
 
         // The direct sound. Placed, it is mostly one voice standing in
@@ -334,7 +335,8 @@ internal class RoomSim(private val sampleRate: Int) {
      * height dullness, distance level and air, the echo level and
      * tap delays, the echo tone and the tail's pre-delay.
      */
-    private fun refreshCoefficients(placed: Boolean) {
+    private fun refreshCoefficients(params: RoomParams) {
+        val placed = params.placed
         val horizontal = sqrt((1f - elevation * elevation).coerceAtLeast(0f))
         val side = azimuth * horizontal
         val ahead = front * horizontal
@@ -363,7 +365,7 @@ internal class RoomSim(private val sampleRate: Int) {
                 .coerceIn(1, roomSlots - 1)
         }
         coeffTone = poleAlpha(damping.coerceIn(0f, 1f) * 0.75f)
-        coeffPreDelay = ((10f + 22f * size) * sampleRate / 1000f).toInt()
+        coeffPreDelay = ((params.preDelayMs.coerceIn(0f, 100f) + 10f * size) * sampleRate / 1000f).toInt()
             .coerceIn(1, roomSlots - 1)
 
         if (placed) {
