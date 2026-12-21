@@ -57,8 +57,12 @@ class PodcastInterestsTest {
         val scores = PodcastInterests.topicScores(history, now)
         assertNull(scores["Sports"])
         assertEquals(PodcastInterests.weight(listened, now), scores["Technology"]!!, 0.001)
-        // Started, finished or marked unplayed, it counts as before.
-        assertTrue(PodcastInterests.weight(queued("Match", "Sport").copy(durationMs = 60 * min), now) > 0)
+        // Skipped past while it loaded (its length saved, no place), or marked unplayed without
+        // being heard: still nothing.
+        assertEquals(0.0, PodcastInterests.weight(queued("Match", "Sport").copy(durationMs = 60 * min), now), 0.0)
+        assertEquals(0.0, PodcastInterests.weight(queued("Match", "Sport").copy(markedUnplayed = true), now), 0.0)
+        // Somewhere into it, or finished: it counts as before.
+        assertTrue(PodcastInterests.weight(queued("Match", "Sport").copy(positionMs = 5_000, durationMs = 60 * min), now) > 0)
         assertTrue(PodcastInterests.weight(queued("Match", "Sport").copy(finished = true), now) > 0)
     }
 
