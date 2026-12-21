@@ -35,7 +35,10 @@ object SpotifyConnection {
      * The listener asked (Sync now, the account row, a playlist refresh):
      * looks at once for playlists added, changed or removed on Spotify,
      * reading only those, and shows as running. [withMixes] also brings
-     * Spotify's mixes for Home.
+     * Spotify's mixes for Home. The one exception is a repeat tap inside a
+     * minute of a manual sync that just succeeded: that status already
+     * answers it, and scanning again would only re-ask Spotify what
+     * changed. After an error it always runs.
      */
     fun syncNow(withMixes: Boolean = false) {
         val cookie = cookie() ?: return
@@ -69,7 +72,10 @@ object SpotifyConnection {
      * The connection came back after a failed read: retry it silently. The
      * failure backoff does not hold this — the connection returning is what
      * it was waiting for — only a short floor since the failed attempt, so
-     * a flapping connection cannot loop it. Entering a page never does this.
+     * a flapping connection cannot loop it; arriving inside that floor
+     * waits the rest of it out and then retries, rather than the retry
+     * being lost until the connection drops again. Entering a page never
+     * does this.
      */
     fun retryFailedSync() {
         val status = com.opentune.data.spotify.SpotifySync.status.value
@@ -80,7 +86,11 @@ object SpotifyConnection {
         )
     }
 
-    /** Spotify no longer accepts the sign-in: show it as disconnected and say why. */
+    /**
+     * Spotify no longer accepts the sign-in: show it as disconnected and
+     * say why. [com.opentune.data.spotify.SpotifySync] only calls this for
+     * the account currently signed in, never for a superseded sync's cookie.
+     */
     fun lost(reason: String?) {
         com.opentune.data.spotify.SpotifySync.cancel()
         clearCookies()
