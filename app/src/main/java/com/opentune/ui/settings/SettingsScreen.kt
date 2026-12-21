@@ -776,9 +776,9 @@ private fun ContributorsSheet(onDismiss: () -> Unit) {
     }
 }
 
-/** The last row of a folded subsection: "See more" with how many are tucked away, or "See less". */
+/** The last row of a folded subsection or card: "See more" with how many are tucked away, or "See less". */
 @Composable
-private fun SeeMoreRow(open: Boolean, hidden: Int, onClick: () -> Unit) {
+internal fun SeeMoreRow(open: Boolean, hidden: Int, onClick: () -> Unit) {
     val turn by animateFloatAsState(if (open) 180f else 0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow), label = "seeMore")
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 72.dp, end = 24.dp, top = 16.dp, bottom = 16.dp),
