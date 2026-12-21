@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -91,6 +92,7 @@ import com.opentune.ui.components.PillSegmented
 import com.opentune.ui.components.ResetRow
 import com.opentune.ui.components.RowDivider
 import com.opentune.ui.components.ToggleRow
+import com.opentune.ui.components.rememberHaptics
 import com.opentune.ui.theme.AppIcons
 import com.opentune.ui.theme.AppShapes
 import com.opentune.ui.theme.Icon
@@ -2535,6 +2537,18 @@ private fun EffectSlider(
     physical: Boolean = false,
     onChange: (Float) -> Unit,
 ) {
+    val haptics = rememberHaptics()
+    val mid = (range.start + range.endInclusive) / 2f
+    val current by rememberUpdatedState(onChange)
+    val now by rememberUpdatedState(at)
+
+    val handleChange: (Float) -> Unit = { newValue ->
+        if ((now < mid && newValue >= mid) || (now > mid && newValue <= mid) || newValue == range.start || newValue == range.endInclusive) {
+            haptics.tick()
+        }
+        current(newValue)
+    }
+
     Row(
         Modifier.fillMaxWidth().padding(top = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2553,10 +2567,10 @@ private fun EffectSlider(
     }
     if (physical) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Slider(value = at, onValueChange = onChange, valueRange = range)
+            Slider(value = at, onValueChange = handleChange, valueRange = range)
         }
     } else {
-        Slider(value = at, onValueChange = onChange, valueRange = range)
+        Slider(value = at, onValueChange = handleChange, valueRange = range)
     }
 }
 
