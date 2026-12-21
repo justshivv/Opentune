@@ -651,6 +651,7 @@ class PlaybackService : MediaLibraryService() {
         // heard position stands that far behind the player's clock.
         PlaybackRequests.heardPosition = { (player.currentPosition - stemLatencyMs).coerceAtLeast(0L) }
         PlaybackRequests.playing = { player.isPlaying }
+        publishSongPlaying()
 
         val effects = SoundEffects(player)
         soundEffects = effects
@@ -999,6 +1000,7 @@ class PlaybackService : MediaLibraryService() {
         if (PlaybackHooks.keepRemote) scope.launch {
             com.opentune.data.connect.Connect.controlling.map { it?.state?.playing == true }.distinctUntilChanged().collect { on ->
                 remotePlaying = on
+                publishSongPlaying()
                 keepConnect(on || keepsLocal())
             }
         }
@@ -1395,6 +1397,23 @@ class PlaybackService : MediaLibraryService() {
     private fun keepsLocal(): Boolean =
         localPlaying && (PlaybackHooks.keepRemote || com.opentune.data.connect.Connect.keepInBackground.value)
 
+    /**
+     * Tells the effect pictures what the song is doing: sounding,
+     * loaded and paused, or nothing loaded at all. They settle
+     * and stand on pause and resume from the pose reached, so
+     * this is published on every change that can move it.
+     */
+    private fun publishSongPlaying() {
+        val p = mediaSession?.player
+        PlaybackRequests.publishSongPlaying(
+            when {
+                remotePlaying -> true
+                p == null || p.currentMediaItem == null -> null
+                else -> p.isPlaying
+            },
+        )
+    }
+
     private fun keepConnect(playing: Boolean) {
         if (playing) {
             connectLetGo?.cancel()
@@ -1469,6 +1488,7 @@ class PlaybackService : MediaLibraryService() {
         remotePlayer = null
         PlaybackRequests.heardPosition = null
         PlaybackRequests.playing = null
+        PlaybackRequests.publishSongPlaying(null)
         mediaSession?.run {
             player.removeListener(playerListener)
             player.release()
@@ -1841,6 +1861,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            publishSongPlaying()
             nowPlayingId = mediaItem?.mediaId
             if (mediaItem?.mediaId != videoModeSongId) videoModeSongId = null
             // A video picked to play as a video (a Home video card): onto its picture as it starts.
@@ -1902,6 +1923,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             localPlaying = isPlaying
+            publishSongPlaying()
             keepConnect(keepsLocal() || remotePlaying)
             mediaSession?.player?.let { watchPlayed(it, isPlaying) }
             if (!isPlaying) mediaSession?.player?.let(::saveEpisodePosition)

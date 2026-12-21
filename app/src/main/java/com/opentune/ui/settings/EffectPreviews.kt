@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -128,18 +129,35 @@ internal val EffectStageInset = 12.dp
  * Each picture keeps its own place in time. Switching its
  * effect off in view never freezes it mid-pose: its time
  * settles to rest over one bounded window while its eased
- * values reach their rest pose, then stands still. Off
- * screen, or on a still page, it freezes at once. When it
- * returns it resumes from where it stopped instead of
- * snapping to the shared clock's present. Times are read
- * only inside the draw phase, so a step repaints pictures
- * and recomposes nothing.
+ * values reach their rest pose, then stands still. Pausing
+ * the song holds every picture the same way, and resuming
+ * picks each one up from the pose it reached. Off screen,
+ * or on a still page, it freezes at once. When it returns
+ * it resumes from where it stopped instead of snapping to
+ * the shared clock's present. Times are read only inside
+ * the draw phase, so a step repaints pictures and
+ * recomposes nothing.
  */
 internal class PreviewMotion {
     internal val pictures = ArrayList<PreviewPicture>()
     internal var wake by mutableIntStateOf(0)
         private set
     internal var working = false
+
+    // A loaded song standing paused holds every picture: each
+    // settles to rest and stands, then resumes from the pose
+    // it reached when the song plays again. No song loaded
+    // holds nothing — the pictures show their effect as
+    // before, so configuring before playing still moves.
+    internal var songHeld = false
+        private set
+
+    internal fun setSongHeld(held: Boolean) {
+        if (held == songHeld) return
+        songHeld = held
+        for (picture in pictures) picture.refresh(held)
+        wakeIfNeeded()
+    }
 
     // Development counters: frames seen, steps written and the
     // step the clock last settled on, so smoothness is measured
@@ -179,9 +197,14 @@ internal class PreviewMotion {
  * the picture's own eased on/shown values reach their rest
  * pose, and only then stands still. Switching back on during
  * the settle resumes from the exact pose reached, the rate
- * ramping back up instead of snapping. Leaving the screen or
- * a still page (Reduce animation, Lite mode, page not landed)
- * freezes at once with no unseen settle.
+ * ramping back up instead of snapping. Pausing the song holds
+ * the picture through the same settle, and resuming ramps it
+ * back up from the pose reached — its place in time is never
+ * reset. The gates compose without interference: leaving the
+ * screen or a still page (Reduce animation, Lite mode, page
+ * not landed) freezes at once with no unseen settle, and
+ * coming back still paused or still off stands where it
+ * stood instead of settling again.
  */
 internal class PreviewPicture {
     internal val time = mutableFloatStateOf(0f)
@@ -193,23 +216,38 @@ internal class PreviewPicture {
     private var rampFromRate = 0f
     private var rampElapsed = PREVIEW_RAMP_SECONDS
 
+    // The last gates composition handed over, so a song pause
+    // or resume re-judges this picture exactly as it stands,
+    // without waiting for its card to recompose.
+    private var lastActive = false
+    private var lastVisible = false
+    private var lastStill = true
+
     internal val needsFrames: Boolean
         get() = running || settling
+
+    internal fun refresh(songHeld: Boolean) {
+        update(lastActive, lastVisible, lastStill, songHeld)
+    }
 
     internal fun update(
         active: Boolean,
         visible: Boolean,
         still: Boolean,
+        songHeld: Boolean,
     ) {
+        lastActive = active
+        lastVisible = visible
+        lastStill = still
         val wasRunning = running
-        if (active && visible && !still) {
+        if (active && visible && !still && !songHeld) {
             if (!running) {
                 rampFromRate = rate
                 rampElapsed = 0f
             }
             running = true
             settling = false
-        } else if (!active && visible && !still && (wasRunning || settling)) {
+        } else if (visible && !still && (wasRunning || settling) && (!active || songHeld)) {
             if (wasRunning) {
                 settling = true
                 settleElapsed = 0f
@@ -292,6 +330,13 @@ internal fun rememberPreviewMotion(still: Boolean): PreviewMotion {
 @Composable
 internal fun PreviewClockHost(motion: PreviewMotion, still: Boolean) {
     val live = LocalPreviewLive.current
+    // The song's own state, published by the service: a loaded
+    // song standing paused holds every picture on the page,
+    // and resuming wakes the clock from sleep with no polling.
+    // Collecting here, once per page, keeps the cards out of
+    // it — a pause recomposes this host and nothing else.
+    val songPlaying by PlaybackRequests.songPlaying.collectAsState()
+    SideEffect { motion.setSongHeld(songPlaying == false) }
     val wake = motion.wake
     LaunchedEffect(wake, still, live) {
         if (still || !live) {
@@ -362,7 +407,7 @@ internal fun PreviewMotion.rememberTime(
         onDispose { unregister(picture) }
     }
     SideEffect {
-        picture.update(active, visible, still)
+        picture.update(active, visible, still, songHeld)
         wakeIfNeeded()
     }
     return picture.time
@@ -1096,8 +1141,11 @@ private class OrbitCarry {
  * — a song position and the phase there — and the picture reads
  * the phase at the position being heard from it ([OrbitTurn]), so
  * the point stands where the sound stands: right ear, screen
- * right. Paused, the heard position stands still and so does the
- * point. The heard position is carried between readings at the
+ * right. Pausing settles the point to rest over the shared
+ * settle window, a little ahead of the heard position, and
+ * resuming lets the song catch up to it through the same trim
+ * — never a step back. The heard position is carried between
+ * readings at the
  * song's own rate so the turning is smooth at the display's
  * rate, and it only ever advances while playing, so a chunky
  * reading can never make the point step back. Switching off
@@ -1224,6 +1272,15 @@ internal fun OrbitPreview(
         var shownMs = carry.shownMs
         var lastFrame = -1L
         var lastWrite = -1L
+        // Pausing settles like switching off: the point eases to
+        // rest over the shared window instead of stopping dead,
+        // standing a little ahead of the heard position, and on
+        // resume the trim below lets the song catch up to it.
+        // Only a pause seen inside this loop settles — arriving
+        // already paused, or coming back on screen still paused,
+        // stands exactly where it stood.
+        var wasPlaying: Boolean? = null
+        var pauseSettle = -1f
         while (true) {
             withFrameNanos { frame ->
                 // The point reads smooth at 60 writes a second;
@@ -1242,6 +1299,8 @@ internal fun OrbitPreview(
                     shownMs = Double.NaN
                     carry.shownMs = Double.NaN
                     lastFrame = -1L
+                    wasPlaying = null
+                    pauseSettle = -1f
                     return@withFrameNanos
                 }
                 if (!readingLive) readingLive = true
@@ -1254,14 +1313,35 @@ internal fun OrbitPreview(
                         ((frame - lastFrame) / 1_000_000.0).coerceIn(0.0, 50.0)
                     }
                 lastFrame = frame
+                if (playing) {
+                    pauseSettle = -1f
+                } else if (wasPlaying == true && !shownMs.isNaN()) {
+                    pauseSettle = 0f
+                }
+                wasPlaying = playing
                 shownMs =
                     when {
-                        shownMs.isNaN() || abs(heardMs - shownMs) > 500.0 -> {
+                        // A seek snaps; a settle's overshoot does
+                        // not. The point may stand ahead of the
+                        // heard position by what one settle window
+                        // carries it — no more — and the trim
+                        // below walks that back without a step.
+                        shownMs.isNaN() || heardMs - shownMs > 500.0 ||
+                            shownMs - heardMs > 500.0 + 400.0 * OrbitTurn.rate() -> {
                             heardMs.toDouble()
                         }
 
+                        !playing && pauseSettle >= 0f -> {
+                            pauseSettle += (dtMs / 1000.0).toFloat()
+                            val f = (pauseSettle / PREVIEW_SETTLE_SECONDS).coerceIn(0f, 1f)
+                            val rate = 0.5f * (1f + cos(PI.toFloat() * f))
+                            if (f >= 1f) pauseSettle = -1f
+                            shownMs + dtMs * OrbitTurn.rate() * rate
+                        }
+
                         !playing -> {
-                            heardMs.toDouble()
+                            // Stands where the settle left it.
+                            shownMs
                         }
 
                         else -> {
