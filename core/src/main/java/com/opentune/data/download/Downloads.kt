@@ -179,6 +179,7 @@ object Downloads {
     fun init(context: Context) {
         val d = File(context.filesDir, "downloads").apply { mkdirs() }
         dir = d
+        watchCovers()
         val f = com.opentune.data.SavedFile(File(d, "index.json"), "Downloads").also { saved = it }
         // An index that won't read is kept aside: saved over empty, every download would be forgotten.
         _entries.value = f.read(emptyMap()) { json.decodeFromString(serializer, it) }
@@ -290,44 +291,53 @@ object Downloads {
     /**
      * A finished download's own cover for the artwork address [url], asked for at any size: a
      * list or page then shows offline the art the player does. Null when no download has it.
+     * Asked for every picture drawn, on the main thread: a lookup only (see [watchCovers]).
      */
-    fun artForArtwork(url: String): String? {
-        val key = url.artworkAt(PLAYER_ART_PX) ?: return null
-        return coverIndex()[key]?.let(::File)?.takeIf { it.isFile }?.toURI()?.toString()
+    fun artForArtwork(url: String): String? = url.artworkAt(PLAYER_ART_PX)?.let { covers[it] }
+
+    /** Each finished download's cover address, at the size its art was saved, to that art's file address. */
+    @Volatile private var covers: Map<String, String> = emptyMap()
+    private val watchingCovers = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Keeps [covers] in step with the finished downloads, off the main thread; a download's progress leaves it be. */
+    private fun watchCovers() {
+        if (!watchingCovers.compareAndSet(false, true)) return
+        scope.launch {
+            _entries.map { m -> m.values.filter { it.state == DownloadState.DONE && it.artPath != null } }
+                .distinctUntilChanged { a, b ->
+                    a.size == b.size && a.indices.all { i -> a[i].artPath == b[i].artPath && a[i].song.thumbnailUrl == b[i].song.thumbnailUrl }
+                }
+                .collect { finished -> covers = coversOf(finished) }
+        }
     }
-
-    /** [index] built from the downloads [of], whose finished covers [mark] sums up. */
-    private class Covers(val of: Map<String, DownloadEntry>, val mark: Long, val index: Map<String, String>)
-
-    @Volatile private var covers: Covers? = null
 
     /**
-     * Asked for every picture drawn, so built once per change to the downloads, and not again
-     * when the change left the finished ones as they were (a download's progress, say).
+     * Each finished download's cover address, at the size its art was saved, to that art's
+     * file. Only a file that is a picture counts (an art fetch could have kept a login page),
+     * and of the downloads sharing a cover (an album's songs), the first whose file is.
      */
-    private fun coverIndex(): Map<String, String> {
-        val now = _entries.value
-        val last = covers
-        if (last != null && last.of === now) return last.index
-        val mark = coverMark(now.values)
-        val index = if (last != null && last.mark == mark) last.index else coversOf(now.values)
-        covers = Covers(now, mark, index)
-        return index
-    }
-
-    private fun coverMark(entries: Collection<DownloadEntry>): Long = entries.fold(17L) { acc, e ->
-        if (e.state != DownloadState.DONE || e.artPath == null) acc
-        else acc * 31 + (e.artPath.hashCode().toLong() shl 32 or (e.song.thumbnailUrl.hashCode().toLong() and 0xffffffffL))
-    }
-
-    /** Each finished download's cover address, at the size its art was saved, to that art's file. */
     internal fun coversOf(entries: Collection<DownloadEntry>): Map<String, String> = buildMap {
         for (e in entries) {
             if (e.state != DownloadState.DONE) continue
-            val art = e.artPath ?: continue
+            val art = e.artPath?.let(::File) ?: continue
             val key = e.song.thumbnailUrl.artworkAt(PLAYER_ART_PX) ?: continue
-            putIfAbsent(key, art)
+            if (key in this || !pictureChecked(art)) continue
+            put(key, art.toURI().toString())
         }
+    }
+
+    /** Whether a file is a picture: its header read once for each version of it. */
+    internal var isPicture: (File) -> Boolean = { f ->
+        f.length() > 0 && android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            .also { android.graphics.BitmapFactory.decodeFile(f.path, it) }.let { it.outWidth > 0 && it.outHeight > 0 }
+    }
+    private val pictures = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Boolean>>()
+
+    private fun pictureChecked(f: File): Boolean {
+        val stamp = f.lastModified() xor (f.length() shl 20)
+        if (!f.isFile) return false
+        pictures[f.path]?.takeIf { it.first == stamp }?.let { return it.second }
+        return isPicture(f).also { pictures[f.path] = stamp to it }
     }
 
     /** What [videoId]'s finished download knows of its own loudness, for playback to match it to what plays. */
@@ -1241,6 +1251,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (!r.isSuccessful) return null
             file.outputStream().use { out -> r.body?.byteStream()?.copyTo(out) }
         }
+        // A 200 that isn't a picture (a captive portal's login page) is no cover: the player and
+        // the lists would show it broken rather than ask for the real one.
+        if (!Downloads.isPicture(file)) { file.delete(); return null }
         return file
     }
 

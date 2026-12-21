@@ -7,6 +7,7 @@ import androidx.work.WorkManager
 import com.opentune.data.library.SongRef
 import com.opentune.data.model.Song
 import java.io.File
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -21,53 +22,75 @@ import org.robolectric.annotation.Config
 class DownloadedCoversTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val cover = "https://lh3.googleusercontent.com/cover-abc=w544-h544-l90-rj"
+    private val realCheck = Downloads.isPicture
 
     @Before fun setup() {
         runCatching { WorkManager.initialize(context, Configuration.Builder().build()) }
+        // A "picture" here is a file that starts with byte 1; anything else stands for a login page.
+        Downloads.isPicture = { it.length() > 0 && it.readBytes()[0] == 1.toByte() }
         Downloads.init(context)
     }
 
-    private fun art(name: String) = File(context.filesDir, name).apply { writeBytes(byteArrayOf(1, 2, 3)) }
+    @After fun tearDown() { Downloads.isPicture = realCheck }
+
+    private fun art(name: String, picture: Boolean = true) =
+        File(context.filesDir, name).apply { writeBytes(if (picture) byteArrayOf(1, 2, 3) else "<html>".toByteArray()) }
 
     private fun entry(id: String, state: DownloadState, art: File?, thumbnail: String? = cover) =
         DownloadEntry(SongRef.of(Song(id, "Song $id", "Artist", thumbnail)), state = state, artPath = art?.path)
+
+    /** The index follows the downloads off the main thread: asks until [expected] or two seconds pass. */
+    private fun assertSoon(expected: String?, url: String) {
+        val until = System.currentTimeMillis() + 2_000
+        while (Downloads.artForArtwork(url) != expected && System.currentTimeMillis() < until) Thread.sleep(10)
+        assertEquals(expected, Downloads.artForArtwork(url))
+    }
 
     @Test fun anyListSizeOfAFinishedDownloadsCoverIsItsSavedArt() {
         val file = art("covers-1.jpg")
         Downloads.put("covers-1") { entry("covers-1", DownloadState.DONE, file) }
         // A list row asks for a small size, a page header a large one: the same picture.
-        assertEquals(file.toURI().toString(), Downloads.artForArtwork("https://lh3.googleusercontent.com/cover-abc=w60-h60-l90-rj"))
+        assertSoon(file.toURI().toString(), "https://lh3.googleusercontent.com/cover-abc=w60-h60-l90-rj")
         assertEquals(file.toURI().toString(), Downloads.artForArtwork("https://lh3.googleusercontent.com/cover-abc=w1200-h1200-l90-rj"))
         // Another picture isn't this one.
         assertNull(Downloads.artForArtwork("https://lh3.googleusercontent.com/other=w60-h60-l90-rj"))
     }
 
-    @Test fun onlyAFinishedDownloadWithItsArtStillThereCounts() {
+    @Test fun onlyAFinishedDownloadCountsAndItStopsCountingWhenItsGone() {
         val file = art("covers-2.jpg")
         val other = "https://lh3.googleusercontent.com/cover-two=w544-h544"
         Downloads.put("covers-2") { entry("covers-2", DownloadState.DOWNLOADING, file, other) }
-        assertNull(Downloads.artForArtwork(other))
+        assertSoon(null, other)
         Downloads.put("covers-2") { it!!.copy(state = DownloadState.DONE) }
-        assertEquals(file.toURI().toString(), Downloads.artForArtwork(other))
-        // Another download's progress leaves the finished ones as they were.
+        assertSoon(file.toURI().toString(), other)
+        // Another download's progress leaves it as it was.
         Downloads.put("covers-3") { entry("covers-3", DownloadState.DOWNLOADING, null) }
         Downloads.put("covers-3") { it!!.copy(progress = 0.5f) }
-        assertEquals(file.toURI().toString(), Downloads.artForArtwork(other))
-        // The art file gone (the download removed under it): nothing.
-        file.delete()
-        assertNull(Downloads.artForArtwork(other))
+        assertSoon(file.toURI().toString(), other)
         // Queued again for another try: not a finished one any more.
-        val again = art("covers-2.jpg")
         Downloads.put("covers-2") { it!!.copy(state = DownloadState.QUEUED) }
-        assertNull(Downloads.artForArtwork(other))
-        again.delete()
+        assertSoon(null, other)
     }
 
-    @Test fun theIndexHasOnlyFinishedDownloadsWithArtAndAnAddress() {
-        val a = entry("a", DownloadState.DONE, File("/a.jpg"))
+    @Test fun artThatIsntAPictureIsNeverAnyonesCover() {
+        val page = art("covers-4.jpg", picture = false)
+        val shared = "https://lh3.googleusercontent.com/album-four=w544-h544"
+        Downloads.put("covers-4") { entry("covers-4", DownloadState.DONE, page, shared) }
+        // Left to the network (or the library's copy), not shown broken.
+        assertSoon(null, shared)
+        // Another song of the same album, its art a picture: its copy is the cover.
+        val good = art("covers-5.jpg")
+        Downloads.put("covers-5") { entry("covers-5", DownloadState.DONE, good, shared) }
+        assertSoon(good.toURI().toString(), shared)
+    }
+
+    @Test fun theIndexHasOnlyFinishedDownloadsWithAPictureAndAnAddress() {
+        val a = entry("a", DownloadState.DONE, art("covers-a.jpg"))
         val noArt = entry("b", DownloadState.DONE, null, "https://lh3.googleusercontent.com/b=w60-h60")
-        val noAddress = entry("c", DownloadState.DONE, File("/c.jpg"), thumbnail = null)
-        val failed = entry("d", DownloadState.FAILED, File("/d.jpg"), "https://lh3.googleusercontent.com/d=w60-h60")
-        assertEquals(setOf("/a.jpg"), Downloads.coversOf(listOf(a, noArt, noAddress, failed)).values.toSet())
+        val noAddress = entry("c", DownloadState.DONE, art("covers-c.jpg"), thumbnail = null)
+        val failed = entry("d", DownloadState.FAILED, art("covers-d.jpg"), "https://lh3.googleusercontent.com/d=w60-h60")
+        val missing = entry("e", DownloadState.DONE, File(context.filesDir, "covers-missing.jpg"), "https://lh3.googleusercontent.com/e=w60-h60")
+        assertEquals(listOf(File(context.filesDir, "covers-a.jpg").toURI().toString()),
+            Downloads.coversOf(listOf(a, noArt, noAddress, failed, missing)).values.toList())
     }
 }
