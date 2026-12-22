@@ -291,6 +291,7 @@ export class AddonsSync {
       if (!box || !asked) return;
       if (choice === 'both' && !asked.canCombine) return;
       this.settle();
+      this.noteFresh(box);
       const over = this.answering(box);
       if (choice === 'theirs') {
         this.take(box);
@@ -475,9 +476,11 @@ export class AddonsSync {
     const ownTags = await Promise.all(all.map((s) => tagOf(refOf(s))));
     const unsure = !known && all.some((s, i) => s.url != null && named.has(ownTags[i]!));
     const over = this.answering(box);
-    this.noteFresh(box);
+    // Counted as taken in only where it settles, or once the person has answered: a question shown and not
+    // answered (a reload, "not now") must be asked again from the same list, not decided by what it said.
     if (same(theirs, all)) {
       this.settle();
+      this.noteFresh(box);
       this.store.at = Math.max(box.at, this.latest?.at ?? 0);
       // A fresh list here already: its device is told, by a list that isn't fresh, so it stops saying it is.
       if (over) {
@@ -490,6 +493,7 @@ export class AddonsSync {
       // Only one side has add-ons of the person's own, or either already has all of the other's: nothing to
       // choose, both are kept.
       this.settle();
+      this.noteFresh(box);
       if (gone.size) {
         const kept = all.filter((_, i) => !gone.has(ownTags[i]!));
         if (kept.length !== all.length) this.adopt(kept);
@@ -499,6 +503,7 @@ export class AddonsSync {
       // A list the person already kept this browser's own over (the same one again, or a forged one sent
       // again): kept so, unasked.
       this.settle();
+      this.noteFresh(box);
       this.store.at = this.after(box);
       await this.say(over);
     } else {

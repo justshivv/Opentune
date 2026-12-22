@@ -404,6 +404,35 @@ describe('between devices', () => {
     c.sync.stop();
   });
 
+  it('a question shown and not answered is asked again after a restart, not decided by what the list said', async () => {
+    const relay = new Relay();
+    const phone = new List([own('x'), own('y')]);
+    const a = await device('phone', relay, phone);
+    await until(() => relay.kept != null);
+    // The phone removes y before anyone answered, so its next fresh list says y is gone.
+    phone.set([own('x')]);
+    await untilKept(relay, [own('x')]);
+    a.sync.stop();
+    // A PC with x and y of its own is asked, and the phone is not yet counted as heard from.
+    const pc = new List([own('x'), own('y')]);
+    const pcStore = store();
+    const b = await device('pc', relay, pc, pcStore);
+    await until(() => b.asked() != null);
+    expect(b.asked()).toEqual({ theirs: 1, mine: 2, canCombine: true });
+    expect(Object.keys(pcStore.freshSeen)).toEqual([]);
+    b.sync.stop();
+    // Reloaded without an answer: the same question again, and y is still there.
+    const c = await device('pc', relay, pc, pcStore);
+    await until(() => c.asked() != null);
+    await wait(300);
+    expect(c.asked()).toEqual({ theirs: 1, mine: 2, canCombine: true });
+    expect(bare(pc.items)).toEqual([own('x'), own('y')]);
+    // Keeping its own is the answer: only then the phone's list counts as taken in.
+    await c.sync.answer('mine');
+    expect(Object.keys(pcStore.freshSeen)).toEqual(['phone']);
+    c.sync.stop();
+  });
+
   it('a list ignored because of what was taken in is answered, so its device merges', async () => {
     const relay = new Relay();
     const phone = new List([own('x'), own('y')]);

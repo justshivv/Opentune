@@ -443,6 +443,33 @@ class AddonSyncTest {
         pc.stop()
     }
 
+    @Test fun aQuestionShownAndNotAnsweredIsAskedAgainAfterARestartNotDecidedByWhatTheListSaid() {
+        val relay = Relay()
+        val phone = Device("phone", relay, listOf(own("x"), own("y")))
+        waitFor { relay.kept != null && phone.store.settled }
+        // The phone removes y before anyone answered, so its next fresh list says y is gone.
+        phone.list.edit(listOf(own("x")))
+        waitFor { relay.list()?.bare() == listOf(own("x")) }
+        phone.stop()
+        // A PC with x and y of its own is asked, and the phone is not yet counted as heard from.
+        val store = Store()
+        val pc = Device("pc", relay, listOf(own("x"), own("y")), store)
+        waitFor { pc.sync.question.value != null }
+        assertEquals(AddonSyncQuestion(theirs = 1, mine = 2, canCombine = true), pc.sync.question.value)
+        assertTrue(store.freshSeen.isEmpty())
+        pc.stop()
+        // Restarted without an answer: the same question again, and y is still there.
+        val again = Device("pc", relay, emptyList(), store, list = pc.list)
+        waitFor { again.sync.question.value != null }
+        runBlocking { delay(300) }
+        assertEquals(AddonSyncQuestion(theirs = 1, mine = 2, canCombine = true), again.sync.question.value)
+        assertEquals(listOf(own("x"), own("y")), again.list.items.value.bare())
+        // Keeping its own is the answer: only then the phone's list counts as taken in.
+        again.sync.answer(AddonSyncChoice.MINE)
+        waitFor { store.freshSeen.keys == setOf("phone") }
+        again.stop()
+    }
+
     @Test fun aListIgnoredBecauseOfWhatWasTakenInIsAnsweredSoItsDeviceMerges() {
         val relay = Relay()
         val phone = Device("phone", relay, listOf(own("x"), own("y")))

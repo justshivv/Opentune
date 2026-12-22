@@ -193,6 +193,7 @@ internal class AddonsSync(
                 val asked = _question.value ?: return@withLock
                 if (choice == AddonSyncChoice.BOTH && !asked.canCombine) return@withLock
                 settle()
+                noteFresh(box)
                 val over = answering(box)
                 when (choice) {
                     AddonSyncChoice.THEIRS -> {
@@ -320,10 +321,12 @@ internal class AddonsSync(
         val known = box.by in store.freshSeen
         val gone = if (known) named else emptySet()
         val unsure = !known && all.any { it.url != null && AddonSyncRules.tagOf(it.ref) in named }
-        noteFresh(box)
+        // Counted as taken in only where it settles, or once the person has answered: a question shown and not
+        // answered (a restart, "not now") must be asked again from the same list, not decided by what it said.
         when {
             AddonSyncRules.same(theirs, all) -> {
                 settle()
+                noteFresh(box)
                 store.at = maxOf(box.at, latest?.at ?: 0L)
                 // A fresh list here already: its device is told, by a list that isn't fresh, so it stops saying it is.
                 answering(box)?.let { store.at = after(box); say(it) }
@@ -334,12 +337,13 @@ internal class AddonsSync(
                 all.filter { it.url != null }.all { m -> theirs.any { it.ref == m.ref } } ||
                 theirs.filter { it.url != null }.all { t -> all.any { it.ref == t.ref } }) -> {
                 settle()
+                noteFresh(box)
                 all.filter { AddonSyncRules.tagOf(it.ref) !in gone }.let { if (it.size != all.size) adopt(it) }
                 combine(box)
             }
             // A list the person already kept this device's own over (the same one again, or a forged one
             // sent again): kept so, unasked.
-            ownOf(theirs) in declined -> { settle(); store.at = after(box); say(answering(box)) }
+            ownOf(theirs) in declined -> { settle(); noteFresh(box); store.at = after(box); say(answering(box)) }
             else -> {
                 askedAbout = box
                 _question.value = AddonSyncQuestion(theirs.size, all.size, AddonSyncRules.canCombine(theirs, all))
