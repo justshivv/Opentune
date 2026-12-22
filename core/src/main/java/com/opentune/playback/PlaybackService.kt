@@ -4231,7 +4231,7 @@ class PlaybackService : MediaLibraryService() {
                         size = room.heardSize, wet = room.heardWet, damping = room.heardDamping,
                         decay = room.heardDecay, tail = room.heardTail,
                     )
-                } ?: sound.reverb.roomParams(sound.reverbAmount),
+                } ?: sound.reverb.roomParams(sound.reverbAmount, sound.reverbPreDelayMs),
                 crossfeed = CrossfeedParams(
                     mode = when (pb.engines.crossfeed) {
                         CrossfeedChoice.OFF -> CrossfeedMode.OFF
@@ -4239,9 +4239,18 @@ class PlaybackService : MediaLibraryService() {
                         CrossfeedChoice.VIRTUAL_SPEAKERS -> CrossfeedMode.VIRTUAL_SPEAKERS
                     },
                     amount = pb.engines.crossfeedAmount.coerceIn(0f, 1f),
-                    cutoffHz = pb.engines.crossfeedCutoffHz.coerceIn(100f, 4_000f),
-                    feedDb = pb.engines.crossfeedFeedDb.coerceIn(-24f, 0f),
-                    speakerAngleDeg = pb.engines.speakerAngleDeg.coerceIn(5f, 80f),
+                    cutoffHz = pb.engines.crossfeedCutoffHz.coerceIn(
+                        CrossfeedParams.MIN_CUTOFF_HZ,
+                        CrossfeedParams.MAX_CUTOFF_HZ,
+                    ),
+                    feedDb = pb.engines.crossfeedFeedDb.coerceIn(
+                        CrossfeedParams.MIN_FEED_DB,
+                        CrossfeedParams.MAX_FEED_DB,
+                    ),
+                    speakerAngleDeg = pb.engines.speakerAngleDeg.coerceIn(
+                        CrossfeedParams.MIN_SPEAKER_ANGLE_DEG,
+                        CrossfeedParams.MAX_SPEAKER_ANGLE_DEG,
+                    ),
                 ),
                 stemRoom = stemRoomParamsFor(pb.engines),
                 stemTier = when (engineTier(pb.engines)) {

@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "यह गाना अब उन Telegram चैट में नहीं है जहाँ से आया था",
   "This song: measuring its loudness": "यह गाना: इसका ध्वनि स्तर नापा जा रहा है",
   "This song: no loudness figure, playing at its own level": "यह गाना: ध्वनि स्तर का कोई अंक नहीं, अपने स्तर पर चल रहा है",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "यह स्रोत जोड़ा नहीं जा सका।",
   "This source is already installed. Adding it again refreshes it with this link.": "यह स्रोत पहले से इंस्टॉल है। इसे फिर से जोड़ने पर यह इस लिंक से रीफ़्रेश हो जाएगा।",
   "This time, ": "इस बार, ",

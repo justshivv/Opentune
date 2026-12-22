@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "Bài hát này không còn trong các cuộc trò chuyện Telegram mà nó đến từ đó",
   "This song: measuring its loudness": "Bài hát này: đang đo độ lớn",
   "This song: no loudness figure, playing at its own level": "Bài hát này: không có số độ lớn, phát ở mức của chính nó",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "Không thể thêm nguồn này.",
   "This source is already installed. Adding it again refreshes it with this link.": "Nguồn này đã được cài. Thêm lại sẽ làm mới nó bằng liên kết này.",
   "This time, ": "Lần này, ",

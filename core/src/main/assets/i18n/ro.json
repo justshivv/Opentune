@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "Această melodie nu mai este în conversațiile Telegram din care provine",
   "This song: measuring its loudness": "Această melodie: îi măsurăm volumul",
   "This song: no loudness figure, playing at its own level": "Această melodie: nicio valoare de volum, se redă la propriul nivel",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "Această sursă nu a putut fi adăugată.",
   "This source is already installed. Adding it again refreshes it with this link.": "Această sursă este deja instalată. Dacă o adaugi din nou, se actualizează cu acest link.",
   "This time, ": "De data aceasta, ",

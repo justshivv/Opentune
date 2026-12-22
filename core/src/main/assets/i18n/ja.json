@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "この曲は元の Telegram チャットにもうありません",
   "This song: measuring its loudness": "この曲：ラウドネスを測定中",
   "This song: no loudness figure, playing at its own level": "この曲：ラウドネスの値がなく、本来の音量で再生中",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "このソースを追加できませんでした。",
   "This source is already installed. Adding it again refreshes it with this link.": "このソースはすでにインストールされています。もう一度追加すると、このリンクで更新されます。",
   "This time, ": "今回は ",

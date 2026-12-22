@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "Ez a dal már nincs azokban a Telegram-csevegésekben, ahonnan származik",
   "This song: measuring its loudness": "Ez a dal: mérjük a hangerejét",
   "This song: no loudness figure, playing at its own level": "Ez a dal: nincs hangerőérték, saját szintjén szól",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "Ezt a forrást nem sikerült hozzáadni.",
   "This source is already installed. Adding it again refreshes it with this link.": "Ez a forrás már telepítve van. Ha újra hozzáadod, ezzel a linkkel frissül.",
   "This time, ": "Ezúttal ",

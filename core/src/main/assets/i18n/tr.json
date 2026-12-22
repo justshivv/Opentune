@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "Bu şarkı artık geldiği Telegram sohbetlerinde yok",
   "This song: measuring its loudness": "Bu şarkı: ses yüksekliği ölçülüyor",
   "This song: no loudness figure, playing at its own level": "Bu şarkı: ses yüksekliği değeri yok, kendi düzeyinde çalıyor",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "Bu kaynak eklenemedi.",
   "This source is already installed. Adding it again refreshes it with this link.": "Bu kaynak zaten yüklü. Yeniden eklemek onu bu bağlantıyla yeniler.",
   "This time, ": "Bu sefer, ",

@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -195,6 +196,76 @@ class StemRoomTest {
         assertEquals(5, StemRoom(sampleRate, StemTier.MEDIUM).voiceBudget)
         assertEquals(512, StemRoom(sampleRate, StemTier.LOW).latencyFrames)
         assertEquals(1_024, StemRoom(sampleRate, StemTier.MEDIUM).latencyFrames)
+    }
+
+    @Test
+    fun lowTierTailLevelUsesOnlyTheActiveStems() {
+        // On LOW only sub and centre are placed, so the tail's feed must
+        // be shared between those two voices, not all five splitter stems.
+        // Dividing by five made the tail 2.5x quieter (about 0.16x in
+        // energy), well below the full tier's tail.
+        fun tailEnergy(tier: StemTier): Double {
+            val room = StemRoom(sampleRate, tier)
+            val params =
+                StemRoomParams(
+                    widthM = 10f,
+                    depthM = 12f,
+                    heightM = 5f,
+                    absorption = 0.15f,
+                    wet = 0.8f,
+                )
+            var energy = 0.0
+            for (i in 0 until sampleRate * 2) {
+                val v =
+                    if (i < sampleRate / 5) {
+                        (0.5 * sin(2 * PI * 440 * i / sampleRate)).toFloat()
+                    } else {
+                        0f
+                    }
+                val frame = floatArrayOf(v, v)
+                room.process(frame, params)
+                assertTrue(frame[0].isFinite() && frame[1].isFinite())
+                if (i > sampleRate * 3 / 2) energy += frame[0] * frame[0] + frame[1] * frame[1]
+            }
+            return energy
+        }
+        val low = tailEnergy(StemTier.LOW)
+        val medium = tailEnergy(StemTier.MEDIUM)
+        assertTrue("LOW tail $low vs MEDIUM $medium", low > 0.0 && low > medium)
+    }
+
+    @Test
+    fun changingRoomShapeAndAbsorptionGlidesInsteadOfStepping() {
+        val room = StemRoom(sampleRate)
+        val base = StemRoomParams(wet = 0.8f)
+        val changed =
+            base.copy(widthM = 20f, depthM = 20f, heightM = 10f, absorption = 1f)
+        val frame = FloatArray(2)
+        var prev = 0f
+        var baselineMax = 0f
+        for (i in 0 until sampleRate) {
+            frame[0] = 0.3f
+            frame[1] = 0.3f
+            room.process(frame, base)
+            if (i >= sampleRate - 2_048) {
+                baselineMax = maxOf(baselineMax, abs(frame[0] - prev))
+            }
+            prev = frame[0]
+        }
+        var transitionMax = 0f
+        for (i in 0 until 4_096) {
+            frame[0] = 0.3f
+            frame[1] = 0.3f
+            room.process(frame, changed)
+            val step = abs(frame[0] - prev)
+            transitionMax = maxOf(transitionMax, step)
+            prev = frame[0]
+        }
+        println("geometry step $transitionMax baseline $baselineMax")
+        assertTrue(
+            "step $transitionMax vs baseline $baselineMax",
+            transitionMax < maxOf(baselineMax * 6f, 0.005f),
+        )
     }
 
     @Test

@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "Этой песни больше нет в чатах Telegram, из которых она взята",
   "This song: measuring its loudness": "Эта песня: измеряем её громкость",
   "This song: no loudness figure, playing at its own level": "Эта песня: нет значения громкости, играет на собственном уровне",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "Не удалось добавить этот источник.",
   "This source is already installed. Adding it again refreshes it with this link.": "Этот источник уже установлен. Повторное добавление обновит его по этой ссылке.",
   "This time, ": "На этот раз ",

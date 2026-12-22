@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "Lagu ini sudah tidak ada di chat Telegram asalnya",
   "This song: measuring its loudness": "Lagu ini: mengukur kenyaringannya",
   "This song: no loudness figure, playing at its own level": "Lagu ini: tidak ada angka kenyaringan, diputar pada levelnya sendiri",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "Sumber ini tidak dapat ditambahkan.",
   "This source is already installed. Adding it again refreshes it with this link.": "Sumber ini sudah terpasang. Menambahkannya lagi akan memperbaruinya dengan tautan ini.",
   "This time, ": "Kali ini, ",

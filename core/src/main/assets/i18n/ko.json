@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "이 노래는 원래 있던 Telegram 채팅들에 더 이상 없습니다",
   "This song: measuring its loudness": "이 곡: 라우드니스 측정 중",
   "This song: no loudness figure, playing at its own level": "이 곡: 라우드니스 수치가 없어 원래 레벨로 재생 중",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "이 소스를 추가할 수 없습니다.",
   "This source is already installed. Adding it again refreshes it with this link.": "이 소스는 이미 설치되어 있습니다. 다시 추가하면 이 링크로 새로고침됩니다.",
   "This time, ": "이번에는 ",

@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "Tato skladba už v chatech Telegramu, ze kterých pochází, není",
   "This song: measuring its loudness": "Tato skladba: měříme její hlasitost",
   "This song: no loudness figure, playing at its own level": "Tato skladba: žádná hodnota hlasitosti, hraje na vlastní úrovni",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "Tento zdroj se nepodařilo přidat.",
   "This source is already installed. Adding it again refreshes it with this link.": "Tento zdroj už je nainstalovaný. Dalším přidáním se obnoví tímto odkazem.",
   "This time, ": "Tentokrát ",

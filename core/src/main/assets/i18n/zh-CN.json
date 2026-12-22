@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "这首歌已不在其来源的 Telegram 聊天中",
   "This song: measuring its loudness": "此歌曲：正在测量其响度",
   "This song: no loudness figure, playing at its own level": "此歌曲：无响度数值，以自身音量播放",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "无法添加此音源。",
   "This source is already installed. Adding it again refreshes it with this link.": "此音源已安装。再次添加会用此链接刷新它。",
   "This time, ": "这一次， ",

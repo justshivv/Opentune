@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "Dit nummer staat niet meer in de Telegram-chats waar het vandaan kwam",
   "This song: measuring its loudness": "Dit nummer: luidheid meten",
   "This song: no loudness figure, playing at its own level": "Dit nummer: geen luidheidscijfer, speelt op eigen niveau",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "Deze bron kon niet worden toegevoegd.",
   "This source is already installed. Adding it again refreshes it with this link.": "Deze bron is al geïnstalleerd. Opnieuw toevoegen werkt hem bij met deze link.",
   "This time, ": "Deze keer hield ",

@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "Låten finns inte längre i Telegram-chattarna den kom från",
   "This song: measuring its loudness": "Den här låten: mäter dess ljudstyrka",
   "This song: no loudness figure, playing at its own level": "Den här låten: ingen ljudstyrkesiffra, spelas på egen nivå",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "Källan kunde inte läggas till.",
   "This source is already installed. Adding it again refreshes it with this link.": "Källan är redan installerad. Om du lägger till den igen uppdateras den med den här länken.",
   "This time, ": "Den här gången fångade ",

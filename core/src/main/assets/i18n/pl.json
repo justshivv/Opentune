@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "Tego utworu nie ma już w czatach Telegramu, z których pochodził",
   "This song: measuring its loudness": "Ten utwór: mierzenie jego głośności",
   "This song: no loudness figure, playing at its own level": "Ten utwór: brak wartości głośności, gra na własnym poziomie",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "Nie udało się dodać tego źródła.",
   "This source is already installed. Adding it again refreshes it with this link.": "To źródło jest już zainstalowane. Ponowne dodanie odświeży je tym linkiem.",
   "This time, ": "Tym razem ",

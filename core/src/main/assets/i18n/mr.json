@@ -3745,6 +3745,7 @@
   "This song is no longer in the Telegram chats it came from": "हे गाणे आता ते आलेल्या Telegram चॅटमध्ये नाही",
   "This song: measuring its loudness": "हे गाणे: त्याचा लाउडनेस मोजला जात आहे",
   "This song: no loudness figure, playing at its own level": "हे गाणे: लाउडनेस आकडा नाही, स्वतःच्या पातळीवर वाजत आहे",
+  "This song: {0} dB, {1}": "This song: {0} dB, {1}",
   "This source could not be added.": "हा स्रोत जोडता आला नाही.",
   "This source is already installed. Adding it again refreshes it with this link.": "हा स्रोत आधीच इंस्टॉल आहे. पुन्हा जोडल्यास तो या लिंकने रिफ्रेश होईल.",
   "This time, ": "या वेळी, ",
