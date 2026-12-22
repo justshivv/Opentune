@@ -83,6 +83,7 @@ import com.opentune.data.settings.VolumeLevel
 import com.opentune.data.LoudnessState
 import com.opentune.data.NerdStats
 import com.opentune.playback.LoudnessOrigin
+import com.opentune.playback.dsp.CrossfeedParams
 import com.opentune.playback.dsp.ImpulseMeasure
 import com.opentune.playback.dsp.RoomParams
 import com.opentune.ui.components.AppSwitch
@@ -864,19 +865,29 @@ private fun CrossfeedCard(session: AudioEffectsSession) {
             EffectSlider("Amount", percent(eng.crossfeedAmount), eng.crossfeedAmount, 0f..1f) { v ->
                 updateEngines { it.copy(crossfeedAmount = v) }
             }
-            EffectSlider("Cutoff", hzLabel(eng.crossfeedCutoffHz), eng.crossfeedCutoffHz, 200f..2000f) { v ->
-                updateEngines { it.copy(crossfeedCutoffHz = v) }
-            }
-            EffectSlider("Feed", signedDb(eng.crossfeedFeedDb), eng.crossfeedFeedDb, -18f..0f) { v ->
-                updateEngines { it.copy(crossfeedFeedDb = v) }
-            }
             if (eng.crossfeed == CrossfeedChoice.VIRTUAL_SPEAKERS) {
+                // Virtual speakers read only the speaker angle; cutoff
+                // and feed belong to the plain crossfeed shape, so they
+                // stay off this mode rather than moving nothing.
                 EffectSlider(
                     "Speaker angle",
                     "${eng.speakerAngleDeg.roundToInt()}°",
                     eng.speakerAngleDeg,
-                    10f..60f,
+                    CrossfeedParams.MIN_SPEAKER_ANGLE_DEG..CrossfeedParams.MAX_SPEAKER_ANGLE_DEG,
                 ) { v -> updateEngines { it.copy(speakerAngleDeg = v) } }
+            } else {
+                EffectSlider(
+                    "Cutoff",
+                    hzLabel(eng.crossfeedCutoffHz),
+                    eng.crossfeedCutoffHz,
+                    CrossfeedParams.MIN_CUTOFF_HZ..CrossfeedParams.MAX_CUTOFF_HZ,
+                ) { v -> updateEngines { it.copy(crossfeedCutoffHz = v) } }
+                EffectSlider(
+                    "Feed",
+                    signedDb(eng.crossfeedFeedDb),
+                    eng.crossfeedFeedDb,
+                    CrossfeedParams.MIN_FEED_DB..CrossfeedParams.MAX_FEED_DB,
+                ) { v -> updateEngines { it.copy(crossfeedFeedDb = v) } }
             }
         },
         footer = if (pb.room.enabled || eng.stemRoom || orbitOn) {
