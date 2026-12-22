@@ -72,7 +72,8 @@ object DataBackup {
             ?.trimStart()?.startsWith("http", ignoreCase = true) == true
     }
 
-    private val FEED_ID = Regex("(?:${PodcastFeeds.SHOW_PREFIX}|${PodcastFeeds.EPISODE_PREFIX})([A-Za-z0-9_-]+)")
+    // Looked ahead to, so an id right after another prefix ("pod:rss:…") is seen too.
+    private val FEED_ID = Regex("(?:${PodcastFeeds.SHOW_PREFIX}|${PodcastFeeds.EPISODE_PREFIX})(?=([A-Za-z0-9_-]+))")
 
     /**
      * Imports [doc]; true when it held podcasts, which are merged in. Every section is read and

@@ -1661,6 +1661,10 @@ object AppSettings {
         val saved = p.getString(K_STATE, null)?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
         val migrated = saved?.let(::migrateGlassStyle)
         val stored = migrated?.let { runCatching { json.decodeFromJsonElement(SettingsState.serializer(), it) }.getOrNull() }
+        // The oldest version kept the searches under a key of their own, never written since.
+        p.getString(K_LEGACY_SEARCHES, null)?.split('\u001F')?.let { old ->
+            if (old.any(::holdsLink)) p.edit().putString(K_LEGACY_SEARCHES, old.filterNot(::holdsLink).joinToString("\u001F")).apply()
+        }
         // A state saved before the orbit and the room took turns may
         // carry both; it loads settled, the room standing.
         val loaded = stored ?: migrateLegacy(p)
@@ -1780,15 +1784,25 @@ object AppSettings {
      * "192.168.1.10:8080/feed"), or a login for one ("name:password@example.com"). One searched for
      * isn't kept as a recent search, nor so in a backup: a private feed's link can hold its access
      * key. A search that only looks like one ("will.i.am/…") isn't kept either: that costs less.
+     * Nor is a text too long to be a search, which could take these patterns a while to go through.
      */
-    internal fun holdsLink(text: String): Boolean = "://" in text || BARE_LINK.containsMatchIn(text)
+    internal fun holdsLink(text: String): Boolean = text.length > MAX_SEARCH_CHARS || LINKS.any { it.containsMatchIn(text) }
 
-    private val BARE_LINK = Regex(
-        // A name with dots, an IPv4 address, localhost, or any host with a port or in IPv6's brackets, and something after it.
-        """(?:(?:[\p{L}\p{N}_-]+\.)+(?:[\p{L}\p{N}-]{2,}|\d)\.?(?::\d+)?|localhost(?::\d+)?|[\p{L}\p{N}_-]+:\d{2,5}|\[[0-9a-fA-F:.]+\](?::\d+)?)[/?]\S""" +
-            """|\S:\S*@\S""",
-        RegexOption.IGNORE_CASE,
-    )
+    private const val MAX_SEARCH_CHARS = 500
+
+    private const val HOST_CHAR = """[\p{L}\p{M}\p{N}_-]"""
+
+    private val LINKS = listOf(
+        // A scheme, as it is or percent-encoded.
+        """://|%3A%2F%2F""",
+        // A host, and something after it: a name with dots ending in letters, an IPv4 address…
+        """(?:(?:$HOST_CHAR+\.)+\p{L}(?:$HOST_CHAR)+|(?:\d{1,3}\.){3}\d{1,3})\.?(?::\d+)?[/?#]\S""",
+        // …localhost, any name with a letter in it and a port, or an IPv6 address in its brackets.
+        """(?:localhost(?::\d+)?|\p{L}$HOST_CHAR*:\d{2,5}|\[[0-9a-fA-F:.]+\](?::\d+)?)[/?#]\S""",
+        // Whatever the host looks like: a path with a query, and a login.
+        """/\S*\?\S+=\S""",
+        """\S:\S*@\S""",
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
 
     /** This state without the links among its recent searches; itself when there are none. */
     private fun SettingsState.withoutLinks(): SettingsState =
@@ -1841,11 +1855,12 @@ object AppSettings {
                 bassBoost = p.getInt("sound_bass", 0),
             ),
             playback = PlaybackSettings(autoplay = p.getBoolean("autoplay", true)),
-            recentSearches = p.getString("recent_searches", null)?.split('\u001F')?.filter { it.isNotBlank() }.orEmpty(),
+            recentSearches = p.getString(K_LEGACY_SEARCHES, null)?.split('\u001F')?.filter { it.isNotBlank() }.orEmpty(),
         )
     }
 
     private const val MAX_RECENT = 12
+    private const val K_LEGACY_SEARCHES = "recent_searches"
     private const val K_STATE = "state_v2"
 }
 

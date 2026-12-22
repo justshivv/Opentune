@@ -125,6 +125,7 @@ class DataBackupTest {
             assertTrue(address, DataBackup.holdsFeed(PodcastFeeds.episodeId(address)))
             assertTrue(address, DataBackup.holdsFeed("collection:${PodcastFeeds.showId(address)}|newest"))
         }
+        assertTrue(DataBackup.holdsFeed("pod:${show.browseId}"))
         assertFalse(DataBackup.holdsFeed("pod:morning"))
         assertFalse(DataBackup.holdsFeed(PodcastFeeds.EPISODE_PREFIX + "bm90IGFuIGFkZHJlc3M"))
     }
@@ -140,9 +141,19 @@ class DataBackupTest {
             "example.com:8443/secret", "192.168.1.10:8080/feed?key=secret", "10.0.0.5/secret", "localhost:4000/secret", "podserver:8080/secret",
             "[fe80::1]:80/secret", "m\u00FCnchen.de/secret", "example.xn--p1ai/secret", "example.com./secret", "(example.com/feed?key=secret)",
             "feed:example.com/feed?key=secret", "name:secret@example.com/feed", "name:secret@example.com",
+            "podserver/feed?key=secret", "example. com/feed?key=secret", "https%3A%2F%2Fexample.com%2Ffeed%3Fkey%3Dsecret", "example.com#secret",
+            "\u0909\u0926\u093E\u0939\u0930\u0923.\u092D\u093E\u0930\u0924/secret",
         )
-        val searches = listOf("daft punk", "AC/DC", "M.I.A./Diplo", "mr. brightside", "what is love?", "blink-182", "4:44", "@handle", "Re: Stacks", "R.E.M.")
+        val searches = listOf("daft punk", "AC/DC", "M.I.A./Diplo", "mr. brightside", "what is love?", "4:44", "@handle", "R.E.M.", "24.7/365", "vol.2/3", "Psalm 23:10/11")
         links.forEach { assertTrue(it, AppSettings.holdsLink(it)) }
+        (searches + listOf("blink-182", "Re: Stacks", "24/7", "who?/what=")).forEach { assertFalse(it, AppSettings.holdsLink(it)) }
+        // The longest text looked through, of the kinds that make the patterns work hardest.
+        for (c in listOf("a", "/", "a.", "a:", "?=")) {
+            val t0 = System.nanoTime()
+            AppSettings.holdsLink(c.repeat(500 / c.length))
+            assertTrue("\"$c\" took too long", (System.nanoTime() - t0) / 1_000_000 < 1_000)
+        }
+        assertTrue(AppSettings.holdsLink("a".repeat(501)))
         val before = AppSettings.exportJson()
         try {
             AppSettings.clearRecentSearches()
@@ -164,6 +175,12 @@ class DataBackupTest {
             assertEquals(listOf("queen"), AppSettings.recentSearches.value)
             AppSettings.flush()
             assertFalse("secret" in prefs.getString(key, null)!!)
+            // The oldest version's own key for them, before there was one state.
+            prefs.edit().remove(key).putString("theme_mode", "DARK").putString("recent_searches", "${links[0]}\u001Fabba").commit()
+            AppSettings.init(context)
+            assertEquals(listOf("abba"), AppSettings.recentSearches.value)
+            assertFalse(prefs.all.values.any { "secret" in it.toString() })
+            prefs.edit().remove("theme_mode").remove("recent_searches").commit()
         } finally {
             AppSettings.importJson(before)
             AppSettings.flush()
