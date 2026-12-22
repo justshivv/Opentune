@@ -30,6 +30,32 @@ class RoomSimTest {
     }
 
     @Test
+    fun placementOnlyIsTheSeriesDirectTerm() {
+        // The mixer's dry lane takes the placed direct sound, while the
+        // room bus returns wet only. Together they must equal the series
+        // room, so placement and reverb can be split without losing or
+        // doubling either term, even while the placed spot glides.
+        val series = RoomSim(sampleRate)
+        val wet = RoomSim(sampleRate)
+        val placement = RoomSim(sampleRate, placementOnly = true)
+        val params = RoomParams(
+            azimuth = 0.7f, front = 0.2f, distance = 1.2f, elevation = 0.3f,
+            wet = 0.5f, placed = true,
+        )
+        for (i in 0 until sampleRate / 2) {
+            val v = (0.4 * sin(2 * PI * 220 * i / sampleRate)).toFloat()
+            val a = floatArrayOf(v, v * 0.5f)
+            val b = floatArrayOf(v, v * 0.5f)
+            val c = floatArrayOf(v, v * 0.5f)
+            series.process(a, params)
+            wet.process(b, params, wetOnly = true)
+            placement.process(c, params)
+            assertEquals(c[0], a[0] - b[0], 1e-5f)
+            assertEquals(c[1], a[1] - b[1], 1e-5f)
+        }
+    }
+
+    @Test
     fun wetOnlyIsTheSeriesSoundWithoutItsDirectTerm() {
         // Unplaced, the direct sound is the input itself, so series
         // minus wet-only must give the input back sample for sample:

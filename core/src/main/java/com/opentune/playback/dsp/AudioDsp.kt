@@ -766,6 +766,8 @@ private const val ORBIT_MAC = 56
 private const val CROSSFEED_MAC = 20
 private const val LOUDNESS_MAC = 4
 private const val ROOM_COST_MAC = 120
+private const val ROOM_PLACEMENT_COST_MAC = 30
+private const val ROOM_WET_COST_MAC = ROOM_COST_MAC - ROOM_PLACEMENT_COST_MAC
 private const val MIXER_COST_MAC = 24
 
 /**
@@ -877,6 +879,9 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private var rackConfigured: StudioRackParams? = null
     /** The room as a mixer send hears it: its own engine, never the series one. */
     private var mixerRoomSim: RoomSim? = null
+    /** The placed room's direct cues for the mixer's dry lane. */
+    private var mixerRoomPlacement: RoomSim? = null
+    private var mixerPlacementRunning: Boolean = false
     private val mixerFrame = FloatArray(2)
     private var loudnessGain: LoudnessGain? = null
     private var loudnessTargetDb: Float? = null
@@ -1005,6 +1010,8 @@ class DspAudioProcessor : BaseAudioProcessor() {
         studioRack = if (engineRate) StudioRack(sampleRate) else null
         rackConfigured = null
         mixerRoomSim = if (sampleRate > 0) RoomSim(sampleRate) else null
+        mixerRoomPlacement = if (sampleRate > 0) RoomSim(sampleRate, placementOnly = true) else null
+        mixerPlacementRunning = false
         loudnessGain = if (engineRate) LoudnessGain(sampleRate) else null
         loudnessTargetDb = null
         watchdog = if (engineRate) CpuWatchdog(sampleRate) else null
@@ -1136,6 +1143,9 @@ class DspAudioProcessor : BaseAudioProcessor() {
             roomSim?.reset()
         }
         if (mixerRoomRunning(made) && !mixerRoomRunning(before)) mixerRoomSim?.reset()
+        val placementRunning = made.mixer != null && roomInMixer(made) && made.room?.placed == true
+        if (placementRunning && !mixerPlacementRunning) mixerRoomPlacement?.reset()
+        mixerPlacementRunning = placementRunning
         // The orbit's two shapes freeze each other: whichever starts
         // sounding — 3D, or 8D's ear rings — starts clean, while the
         // shared phase integrator travels on from where it stands.
@@ -1213,15 +1223,60 @@ class DspAudioProcessor : BaseAudioProcessor() {
      * the room as pre-fader sends beside it, each returning to the
      * master at its send level. The room returns wet only — its
      * echoes and tail, never a second copy of the dry sound the dry
-     * bus already carries. Declared costs are the plan's own, and
-     * the builder refuses a graph over the tier's budget — that refusal
-     * is the honest fallback to series, never a crash in the sink.
+     * bus already carries. A placed room also places that dry sound
+     * itself, with its own direct-cue engine beside the wet send, so
+     * the 3D room still moves the music when the mixer owns it. The
+     * rack and room sends tap the chain before that placing, so their
+     * wet and rack returns hear the unplaced source. Declared costs are
+     * the plan's own, and the builder refuses a graph over the tier's
+     * budget — that refusal is the honest fallback to series, never a
+     * crash in the sink.
      */
     private fun buildMixerGraph(p: DspParams, made: EnginePlan, key: MixerGraphKey): MixerGraph? {
         val mixer = made.mixer ?: return null
         return try {
             val builder = MixerGraphBuilder(BLOCK_FRAMES, key.budgetMacPerSample)
-            builder.addBus(BusSpec(id = DRY_BUS, gain = mixer.dry.coerceIn(0f, 4f)))
+            val room = key.room
+            val placement = if (room?.placed == true) mixerRoomPlacement else null
+            val sendSource: String
+            if (placement != null && room != null) {
+                val placementParams = room
+                builder.addBus(BusSpec(id = DRY_SOURCE_BUS, toMaster = false))
+                builder.addBus(
+                    BusSpec(
+                        id = DRY_BUS,
+                        gain = mixer.dry.coerceIn(0f, 4f),
+                        costMacPerSample = ROOM_PLACEMENT_COST_MAC,
+                        processor = object : BusProcessor {
+                            override fun process(buffer: FloatArray, offset: Int, frames: Int) {
+                                val sim = mixerRoomPlacement
+                                if (sim != null) {
+                                    var at = offset
+                                    repeat(frames) {
+                                        mixerFrame[0] = buffer[at]
+                                        mixerFrame[1] = buffer[at + 1]
+                                        sim.process(mixerFrame, placementParams)
+                                        buffer[at] = mixerFrame[0]
+                                        buffer[at + 1] = mixerFrame[1]
+                                        at += 2
+                                    }
+                                }
+                            }
+
+                            override fun reset() {
+                                mixerRoomPlacement?.reset()
+                            }
+                        },
+                    ),
+                )
+                builder.addSend(
+                    SendSpec(DRY_SOURCE_BUS, DRY_BUS, gain = 1f, preFader = true),
+                )
+                sendSource = DRY_SOURCE_BUS
+            } else {
+                builder.addBus(BusSpec(id = DRY_BUS, gain = mixer.dry.coerceIn(0f, 4f)))
+                sendSource = DRY_BUS
+            }
             if (key.rackPresent) {
                 builder.addBus(
                     BusSpec(
@@ -1240,15 +1295,14 @@ class DspAudioProcessor : BaseAudioProcessor() {
                     ),
                 )
                 builder.addSend(
-                    SendSpec(DRY_BUS, RACK_BUS, gain = mixer.rackSend.coerceIn(0f, 4f), preFader = true),
+                    SendSpec(sendSource, RACK_BUS, gain = mixer.rackSend.coerceIn(0f, 4f), preFader = true),
                 )
             }
-            val room = key.room
             if (room != null) {
                 builder.addBus(
                     BusSpec(
                         id = ROOM_BUS,
-                        costMacPerSample = ROOM_COST_MAC,
+                        costMacPerSample = if (placement != null) ROOM_WET_COST_MAC else ROOM_COST_MAC,
                         processor = object : BusProcessor {
                             override fun process(buffer: FloatArray, offset: Int, frames: Int) {
                                 val sim = mixerRoomSim
@@ -1272,7 +1326,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
                     ),
                 )
                 builder.addSend(
-                    SendSpec(DRY_BUS, ROOM_BUS, gain = mixer.roomSend.coerceIn(0f, 4f), preFader = true),
+                    SendSpec(sendSource, ROOM_BUS, gain = mixer.roomSend.coerceIn(0f, 4f), preFader = true),
                 )
             }
             builder.build()
@@ -1730,6 +1784,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         stemEngine?.reset()
         studioRack?.reset()
         mixerRoomSim?.reset()
+        mixerRoomPlacement?.reset()
         mixerSwapper?.current?.reset()
         // A seek lands at the loudness the song already had.
         loudnessGain?.snap()
@@ -1742,6 +1797,8 @@ class DspAudioProcessor : BaseAudioProcessor() {
         stemEngine = null
         studioRack = null
         mixerRoomSim = null
+        mixerRoomPlacement = null
+        mixerPlacementRunning = false
         loudnessGain = null
         watchdog = null
         plan = null
@@ -1778,6 +1835,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
 
         /** Cold-start watchdog grace after a configure or a parameters change. */
         private const val COLD_GRACE_MS = 1_500L
+        private const val DRY_SOURCE_BUS = "dry-source"
         private const val DRY_BUS = "dry"
         private const val RACK_BUS = "rack"
         private const val ROOM_BUS = "room"

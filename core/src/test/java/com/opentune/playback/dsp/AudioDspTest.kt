@@ -844,13 +844,33 @@ class EnginesWiringTest {
         )
         val withRoomSend = rmsOf(
             DspParams(
-                room = RoomParams(),
+                // Unplaced reverb: the direct sound is untouched by the
+                // room, so the send adds only its echoes and tail.
+                room = RoomParams(placed = false),
                 mixer = MixerParams(dry = 1f, rackSend = 0f, roomSend = 0.5f),
                 tier = DeviceTier.FLAGSHIP,
             ),
         )
         assertTrue("dry $dryOnly with send $withRoomSend", withRoomSend > dryOnly * 0.9)
         assertTrue("dry $dryOnly with send $withRoomSend", withRoomSend < dryOnly * 1.3)
+    }
+
+    @Test
+    fun placedRoomStillPlacesTheDryLaneWhenTheMixerOwnsIt() {
+        fun level(params: DspParams, channel: Int): Double {
+            val out = run(params, frames = 48_000)
+            var sum = 0.0
+            for (i in 24_000 until 48_000) sum += abs(out.getShort((i * 2 + channel) * 2).toInt())
+            return sum / 24_000
+        }
+        val params = DspParams(
+            room = RoomParams(azimuth = 1f, front = 0.2f, distance = 1f, wet = 0f),
+            mixer = MixerParams(dry = 1f, rackSend = 0f, roomSend = 0.5f),
+            tier = DeviceTier.FLAGSHIP,
+        )
+        val left = level(params, 0)
+        val right = level(params, 1)
+        assertTrue("mixer dry lane is placed right: left $left right $right", right > 3 * left)
     }
 
     @Test

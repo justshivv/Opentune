@@ -91,7 +91,11 @@ fun ReverbLevel.roomParams(amount: Float, preDelayMs: Float = 20f): RoomParams? 
  * recorded for it, and on speakers the ear cues mostly cancel — it is
  * made for headphones, and says so where it is switched on.
  */
-internal class RoomSim(private val sampleRate: Int) {
+internal class RoomSim(
+    private val sampleRate: Int,
+    /** True for a placement-only engine: the direct cues run, the room answer is never kept. */
+    private val placementOnly: Boolean = false,
+) {
     // Rings are sized by time, not by samples: the same room at any
     // rate, with the longest echo and the full ear lag fitting at
     // 192 kHz where fixed rings used to truncate them.
@@ -100,7 +104,7 @@ internal class RoomSim(private val sampleRate: Int) {
     private val ear = Array(2) { FloatArray(earSlots) }
     private var earAt = 0
     /** One ring a channel, so unplaced reverb echoes keep the stereo they were fed. */
-    private val room = Array(2) { FloatArray(roomSlots) }
+    private val room = Array(2) { FloatArray(if (placementOnly) 0 else roomSlots) }
 
     /**
      * The tone poles below were tuned as per-sample coefficients at
@@ -126,7 +130,7 @@ internal class RoomSim(private val sampleRate: Int) {
     private val air = FloatArray(2)
     private val pinnaNotch = Array(2) { PinnaFilter() }
     private val echoTone = FloatArray(2)
-    private val tailEngine = TailEngine(sampleRate)
+    private val tailEngine: TailEngine? = if (placementOnly) null else TailEngine(sampleRate)
     private var sinceTailShape = TAIL_SHAPE_EVERY
 
     // Where the sound is heard from now, gliding toward the placed spot.
@@ -188,7 +192,7 @@ internal class RoomSim(private val sampleRate: Int) {
             elevation = params.elevation
             wet = params.wet; size = params.size; damping = params.damping
             decay = params.decay; tail = params.tail
-            shapeTail()
+            if (!placementOnly) shapeTail()
             started = true
         }
         azimuth += (params.azimuth - azimuth) * glide
@@ -202,7 +206,7 @@ internal class RoomSim(private val sampleRate: Int) {
         tail += (params.tail - tail) * glide
         // The tail's shape follows the gliding room, reshaped at block
         // pace and only while it is actually moving, never per sample.
-        if (++sinceTailShape >= TAIL_SHAPE_EVERY) {
+        if (!placementOnly && ++sinceTailShape >= TAIL_SHAPE_EVERY) {
             sinceTailShape = 0
             shapeTail()
         }
@@ -220,7 +224,7 @@ internal class RoomSim(private val sampleRate: Int) {
         val mono = (frame[0] + frame[1]) * 0.5f
         var outL = frame[0]
         var outR = frame[1]
-        if (params.placed) {
+        if (params.placed && !wetOnly) {
             val l = mono * 0.85f + frame[0] * 0.15f
             val r = mono * 0.85f + frame[1] * 0.15f
 
@@ -282,6 +286,18 @@ internal class RoomSim(private val sampleRate: Int) {
             outL = (outL * (1f - airMix) + air[0] * airMix) * level
             outR = (outR * (1f - airMix) + air[1] * airMix) * level
         }
+        if (placementOnly) {
+            // A placement engine stands beside a wet-only send: it
+            // carries the direct term alone, the dry lane of a mixer.
+            frame[0] = outL
+            frame[1] = outR
+            if (!frame[0].isFinite() || !frame[1].isFinite()) {
+                reset()
+                frame[0] = 0f
+                frame[1] = 0f
+            }
+            return
+        }
 
         // The room answers: early echoes off the walls, alternating ears,
         // later and quieter as they come, darker with damping. Further
@@ -311,10 +327,11 @@ internal class RoomSim(private val sampleRate: Int) {
         // way out, so the taps arrive smeared instead of discrete.
         val tailAtRing = (roomAt - coeffPreDelay + roomSlots) % roomSlots
         val feed = (room[0][tailAtRing] + room[1][tailAtRing]) * 0.5f
-        tailEngine.process(feed)
+        val tail = tailEngine ?: return
+        tail.process(feed)
 
-        val wetL = tailEngine.diffuse(0, echoTone[0]) + tailEngine.wetLeft
-        val wetR = tailEngine.diffuse(1, echoTone[1]) + tailEngine.wetRight
+        val wetL = tail.diffuse(0, echoTone[0]) + tail.wetLeft
+        val wetR = tail.diffuse(1, echoTone[1]) + tail.wetRight
         frame[0] = if (wetOnly) wetL else outL + wetL
         frame[1] = if (wetOnly) wetR else outR + wetR
         if (!frame[0].isFinite() || !frame[1].isFinite()) {
@@ -379,7 +396,7 @@ internal class RoomSim(private val sampleRate: Int) {
 
     /** Shapes the tail for the room as it stands now. */
     private fun shapeTail() {
-        tailEngine.shape(size, damping, decay, tail)
+        tailEngine?.shape(size, damping, decay, tail)
     }
 
     /** The ear's ring [lag] samples back, read between samples so a moving lag never clicks. */
@@ -396,7 +413,7 @@ internal class RoomSim(private val sampleRate: Int) {
         room.forEach { it.fill(0f) }
         shadow.fill(0f); behind.fill(0f); heightTone.fill(0f); air.fill(0f); echoTone.fill(0f)
         pinnaNotch.forEach { it.reset() }
-        tailEngine.reset()
+        tailEngine?.reset()
         started = false
         sinceCoeff = COEFF_EVERY
         coeffPlaced = null
