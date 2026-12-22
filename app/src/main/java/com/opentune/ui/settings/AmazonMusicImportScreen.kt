@@ -159,7 +159,7 @@ internal fun AmazonMusicImportScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        IMPORTED.forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
+                        IMPORTED.forEach { Text("•  ${Tr.t(it)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
                         Text(
                             Tr.f(
                                 "Your listening history keeps its newest {0} plays, so a longer Amazon history can drop older plays, including ones already here.",
@@ -412,9 +412,9 @@ private fun Bullet(lead: String, text: String) {
         Spacer(Modifier.width(10.dp))
         Text(
             buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(lead) }
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(Tr.t(lead)) }
                 append(" ")
-                append(text)
+                append(Tr.t(text))
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
