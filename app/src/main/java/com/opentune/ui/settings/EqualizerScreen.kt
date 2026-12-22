@@ -271,7 +271,10 @@ private fun ResponseGraph(eq: EqualizerSettings, shown: List<Float>, onBand: (In
     val change by rememberUpdatedState(onBand)
     var held by remember { mutableIntStateOf(-1) }
     val range = MAX_DB * 1.25f
-    fun dbAt(y: Float, h: Float) = ((0.5f - y / h) * 2 * range).coerceIn(-MAX_DB, MAX_DB).let { (it * 2).roundToInt() / 2f }
+    fun dbAt(y: Float, h: Float) = ((0.5f - y / h) * 2 * range).coerceIn(-MAX_DB, MAX_DB).let {
+        val db = (it * 2).roundToInt() / 2f
+        if (abs(db) <= 0.4f) 0f else db
+    }
     fun bandAt(x: Float, w: Float) = EQ_BANDS_HZ.indices.minBy { abs(xOf(EQ_BANDS_HZ[it].toDouble(), w) - x) }
     Canvas(
         modifier

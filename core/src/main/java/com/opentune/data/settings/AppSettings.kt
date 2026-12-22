@@ -286,6 +286,8 @@ data class SoundSettings(
      * matches only at 1, so turning it makes the sound custom, honestly.
      */
     val reverbAmount: Float = 1f,
+    /** Pre-delay in milliseconds (0..100ms) before late reverb tail begins. */
+    val reverbPreDelayMs: Float = 20f,
     /** 0..1000; drives the low-shelf in [com.opentune.playback.dsp.AudioDsp]. */
     val bassBoost: Int = 0,
     /** The sound circling around the listener's head. */

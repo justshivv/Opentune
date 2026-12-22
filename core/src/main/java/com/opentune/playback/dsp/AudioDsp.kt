@@ -204,6 +204,27 @@ data class DspParams(
                 ))
 
     /**
+     * Whether the filter stages [eqLevel] actually runs can push a sample
+     * past full scale: the listener's bands and tone shelves whenever the
+     * cascade stands, plus the headphone correction, bass boost and
+     * Clarity only while [EqLevel.FULL] is in force.
+     */
+    internal fun eqCanBoost(eqLevel: EqLevel): Boolean {
+        if (eqLevel == EqLevel.OFF) return false
+        if (eqActive && (
+                equalizer.preampDb > 0f || equalizer.bassDb > 0f ||
+                    equalizer.trebleDb > 0f || equalizer.bands.any { it > 0f }
+                )
+        ) return true
+        if (eqLevel == EqLevel.FULL) {
+            if (headphone?.filters?.any { it.gainDb > 0f } == true) return true
+            if (bassBoost > 0) return true
+            if (clarity) return true
+        }
+        return false
+    }
+
+    /**
      * The filter stages to run, given the sample rate and how much of
      * the cascade the cost plan allows: [EqLevel.SIMPLE] keeps the
      * listener's own bands and tone shelves and stands the headphone
@@ -232,7 +253,10 @@ data class DspParams(
         if (eqActive) {
             equalizer.bands.forEachIndexed { i, gain ->
                 val f = EQ_BANDS_HZ.getOrNull(i)?.toDouble() ?: return@forEachIndexed
-                if (gain != 0f && f < nyquistSafe) out += { Biquad.peaking(fs, f, BAND_Q, gain.toDouble()) }
+                if (gain != 0f && f < nyquistSafe) {
+                    val q = bandQ(f, fs)
+                    out += { Biquad.peaking(fs, f, q, gain.toDouble()) }
+                }
             }
             if (equalizer.bassDb != 0f) out += { Biquad.lowShelf(fs, 120.0, equalizer.bassDb.toDouble()) }
             if (equalizer.trebleDb != 0f && 8_000.0 < nyquistSafe) out += { Biquad.highShelf(fs, 8_000.0, equalizer.trebleDb.toDouble()) }
@@ -291,35 +315,45 @@ data class DspParams(
      * in preamp. Cuts pay nothing, as before.
      */
     val preampGain: Float
-        get() {
-            var stackedSquares = 0f
-            if (eqActive) {
-                equalizer.bands.forEachIndexed { i, gain ->
-                    if (gain > 0f) {
-                        val weighted = gain * bandWeight(EQ_BANDS_HZ.getOrNull(i) ?: 1_000f)
-                        stackedSquares += weighted * weighted
-                    }
-                }
-                if (equalizer.bassDb > 0f) stackedSquares += equalizer.bassDb * equalizer.bassDb
-                if (equalizer.trebleDb > 0f) {
-                    val weighted = equalizer.trebleDb * TREBLE_WEIGHT
+        get() = preampGain(EqLevel.FULL)
+
+    /**
+     * The input gain for the stages [eqLevel] actually runs: headroom and
+     * preamps for a stage that the plan shed are not paid.
+     */
+    fun preampGain(eqLevel: EqLevel): Float {
+        var stackedSquares = 0f
+        val eqRuns = eqLevel != EqLevel.OFF && eqActive
+        if (eqRuns) {
+            equalizer.bands.forEachIndexed { i, gain ->
+                if (gain > 0f) {
+                    val weighted = gain * bandWeight(EQ_BANDS_HZ.getOrNull(i) ?: 1_000f)
                     stackedSquares += weighted * weighted
                 }
             }
+            if (equalizer.bassDb > 0f) stackedSquares += equalizer.bassDb * equalizer.bassDb
+            if (equalizer.trebleDb > 0f) {
+                val weighted = equalizer.trebleDb * TREBLE_WEIGHT
+                stackedSquares += weighted * weighted
+            }
+        }
+        if (eqLevel == EqLevel.FULL) {
             val bassBoostDb = (bassBoost / 1000.0 * MAX_BASS_BOOST_DB).toFloat()
             if (bassBoostDb > 0f) stackedSquares += bassBoostDb * bassBoostDb
-            val stacked = sqrt(stackedSquares)
-            // Clarity's headroom is its own tuned figure, already net of
-            // what limiting absorbs, so its loudness stands as measured.
-            val headroom = maxOf(
-                (stacked - LIMITER_ROOM_DB).coerceAtLeast(0f),
-                if (clarity) CLARITY_HEADROOM_DB else 0f,
-            )
-            // AutoEq's preamp already makes room for its own boosts.
-            val user = (if (eqActive) equalizer.preampDb else 0f) + (headphone?.preampDb?.coerceAtMost(0f) ?: 0f)
-            if (outputGainDb <= BitPerfectUsb.SILENT_DB) return 0f
-            return dbToGain(user - headroom + outputGainDb.coerceAtMost(0f))
         }
+        val stacked = sqrt(stackedSquares)
+        // Clarity's headroom is its own tuned figure, already net of
+        // what limiting absorbs, so its loudness stands as measured.
+        val headroom = maxOf(
+            (stacked - LIMITER_ROOM_DB).coerceAtLeast(0f),
+            if (eqLevel == EqLevel.FULL && clarity) CLARITY_HEADROOM_DB else 0f,
+        )
+        // AutoEq's preamp already makes room for its own boosts.
+        val user = (if (eqRuns) equalizer.preampDb else 0f) +
+                (if (eqLevel == EqLevel.FULL) headphone?.preampDb?.coerceAtMost(0f) ?: 0f else 0f)
+        if (outputGainDb <= BitPerfectUsb.SILENT_DB) return 0f
+        return dbToGain(user - headroom + outputGainDb.coerceAtMost(0f))
+    }
 
     /** How much a boost at [freqHz] counts toward stacked headroom. */
     private fun bandWeight(freqHz: Float): Float = when {
@@ -329,9 +363,22 @@ data class DspParams(
     }
     val balance: Float get() = if (equalizer.enabled) equalizer.balance.coerceIn(-1f, 1f) else 0f
 
+    /**
+     * Calculates optimal Q for 2/3-octave equalizer bands.
+     * Near Nyquist, Q is scaled dynamically to avoid frequency warping and aliasing.
+     */
+    fun bandQ(freqHz: Double, sampleRate: Double): Double {
+        val baseQ = 2.15
+        val nyquist = sampleRate * 0.48
+        if (freqHz * 1.4 > nyquist) {
+            return (baseQ * (freqHz * 1.4 / nyquist)).coerceAtMost(4.5)
+        }
+        return baseQ
+    }
+
     companion object {
-        /** √2: neighbouring 2/3-octave bands overlap at about -3 dB. */
-        const val BAND_Q = 1.4142
+        /** Optimal Q for 2/3-octave bands (2.15) for minimal adjacent ripple. */
+        const val BAND_Q = 2.15
         const val CLARITY_HEADROOM_DB = 1.0f
         const val MAX_BASS_BOOST_DB = 12.0
         /** Boost the lookahead limiter absorbs on peaks before headroom pays. */
@@ -420,6 +467,14 @@ internal data class EnginePlan(
     val spatialWiden: Boolean,
     /** How much of the filter cascade stands. */
     val eqLevel: EqLevel,
+    /** Whether the cascade, preamp or balance can push a sample past full scale on any layout. */
+    val baseCanBoost: Boolean,
+    /** Whether the cascade or preamp changes the samples on any layout. */
+    val baseActive: Boolean,
+    /** Whether anything the plan leaves standing can push a stereo sample past full scale. */
+    val canBoost: Boolean,
+    /** Whether the plan leaves stereo samples untouched. */
+    val neutral: Boolean,
     /** The watchdog shed stage this plan was made at; 0 is running whole. */
     val shedLevel: Int,
     /** The counted cost of everything that will run, per sample frame. */
@@ -429,7 +484,13 @@ internal data class EnginePlan(
     val withinBudget: Boolean,
     /** What the fitting stood down, in the order it stood it down. */
     val degraded: List<String>,
-)
+) {
+    /** Whether the plan can boost on a stream with [channels] channels. */
+    fun canBoostOn(channels: Int): Boolean = if (channels == 2) canBoost else baseCanBoost
+
+    /** Whether the plan leaves a stream with [channels] channels untouched. */
+    fun neutralOn(channels: Int): Boolean = if (channels == 2) neutral else !baseActive
+}
 
 /**
  * One candidate standing of the whole chain, before it is fitted.
@@ -458,6 +519,9 @@ private data class ChainConfig(
     /** The room runs as a mixer send return. */
     val mixerRoom: Boolean
         get() = mixer != null && mixer.roomSend > 0f && room != null && stemRoom == null
+
+    /** The room is heard at all: in series, or as a mixer send. */
+    val roomRuns: Boolean get() = seriesRoom || mixerRoom
 
     /** Crossfeed runs only while nothing else places the sound. */
     val crossfeedRuns: Boolean
@@ -491,9 +555,39 @@ private data class ChainConfig(
  * A cascade redesign crossfades two cascades for 30 ms; that
  * transient is the watchdog's to catch, not the steady plan's.
  */
+private fun chainBaseCanBoost(p: DspParams, config: ChainConfig): Boolean =
+    p.eqCanBoost(config.eqLevel)
+
+private fun chainBaseActive(p: DspParams, config: ChainConfig): Boolean =
+    chainBaseCanBoost(p, config) ||
+        p.stageCount(config.eqLevel) > 0 ||
+        p.preampGain(config.eqLevel) != 1f
+
+private fun chainCanBoost(p: DspParams, config: ChainConfig): Boolean =
+    chainBaseCanBoost(p, config) ||
+        config.spatialWiden ||
+        config.orbit ||
+        config.stemRoom != null ||
+        config.roomRuns ||
+        config.rackRuns ||
+        (config.mixer != null && config.mixer.dry > 1f) ||
+        config.loudnessDb > 0f
+
+private fun chainNeutral(p: DspParams, config: ChainConfig): Boolean =
+    !chainBaseActive(p, config) &&
+        p.balance == 0f &&
+        !config.spatialWiden &&
+        !config.orbit &&
+        !config.crossfeedRuns &&
+        config.stemRoom == null &&
+        !config.roomRuns &&
+        !config.rackRuns &&
+        config.mixer == null &&
+        config.loudnessDb == 0f
+
 private fun chainCostMac(p: DspParams, config: ChainConfig): Int {
     var cost = BASE_CHAIN_MAC + BASS_SWAP_RESERVE_MAC
-    if (p.canBoost) cost += LIMITER_MAC
+    if (chainCanBoost(p, config)) cost += LIMITER_MAC
     cost += p.stageCount(config.eqLevel) * EQ_STAGE_MAC
     if (config.spatialWiden) cost += WIDEN_MAC
     if (config.orbit) cost += ORBIT_MAC
@@ -651,6 +745,10 @@ internal fun planEngines(
         orbit = config.orbit,
         spatialWiden = config.spatialWiden,
         eqLevel = config.eqLevel,
+        baseCanBoost = chainBaseCanBoost(p, config),
+        baseActive = chainBaseActive(p, config),
+        canBoost = chainCanBoost(p, config),
+        neutral = chainNeutral(p, config),
         shedLevel = shedLevel,
         totalMacPerSample = total,
         budgetMacPerSample = budget,
@@ -668,6 +766,8 @@ private const val ORBIT_MAC = 56
 private const val CROSSFEED_MAC = 20
 private const val LOUDNESS_MAC = 4
 private const val ROOM_COST_MAC = 120
+private const val ROOM_PLACEMENT_COST_MAC = 30
+private const val ROOM_WET_COST_MAC = ROOM_COST_MAC - ROOM_PLACEMENT_COST_MAC
 private const val MIXER_COST_MAC = 24
 
 /**
@@ -779,6 +879,9 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private var rackConfigured: StudioRackParams? = null
     /** The room as a mixer send hears it: its own engine, never the series one. */
     private var mixerRoomSim: RoomSim? = null
+    /** The placed room's direct cues for the mixer's dry lane. */
+    private var mixerRoomPlacement: RoomSim? = null
+    private var mixerPlacementRunning: Boolean = false
     private val mixerFrame = FloatArray(2)
     private var loudnessGain: LoudnessGain? = null
     private var loudnessTargetDb: Float? = null
@@ -786,6 +889,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
     /** The cost plan in force, and the params and watchdog state it was made for. */
     @Volatile
     private var plan: EnginePlan? = null
+    @Volatile
     private var planFor: DspParams? = null
     private var planKeyShedLevel: Int? = null
     private var appliedEqLevel: EqLevel? = null
@@ -817,6 +921,23 @@ class DspAudioProcessor : BaseAudioProcessor() {
     @Volatile
     var planShedLevel: Int = 0
         private set
+
+    /**
+     * Whether the chain in force leaves the current stream untouched: read
+     * from the plan when it belongs to [params], else from the asked params
+     * until the audio thread has made the new plan.
+     */
+    val effectiveNeutral: Boolean
+        get() {
+            val p = params
+            val made = plan
+            return if (made != null && planFor === p) made.neutralOn(channels) else p.isNeutral
+        }
+
+    /** Whether the stream can bypass the chain now: neutral and every fade settled. */
+    val passThroughReady: Boolean
+        get() = effectiveNeutral && !smoothing && limiter?.idle != false
+
     private var mixerSwapper: MixerGraphSwapper? = null
     private var mixerGraphKey: MixerGraphKey? = null
     private var mixerGraphBuilt: Boolean = false
@@ -827,6 +948,14 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private var roomMixAlpha: Float = 1f
     private var lastRoomParams: RoomParams? = null
     private val roomFrame = FloatArray(2)
+    // The stem room's mix, like the room's: a fade-in/out instead of a
+    // hard switch, still feeding the engine while it glides away.
+    private var stemMix: Float = 0f
+    private var stemMixAlpha: Float = 1f
+    /** Frames the new stem engine still needs to fill its splitter window, kept dry meanwhile. */
+    private var stemWarmup: Int = 0
+    private var lastStemParams: StemRoomParams? = null
+    private val stemFrame = FloatArray(2)
     /** Bounded block the rack, mixer and loudness run over; never grown per buffer. */
     private var block = FloatArray(0)
 
@@ -883,12 +1012,15 @@ class DspAudioProcessor : BaseAudioProcessor() {
         crossfeedEngine = if (sampleRate > 0) Crossfeed(sampleRate) else null
         stemEngine = null
         stemTierApplied = null
+        stemWarmup = 0
         // The rack, loudness gain and watchdog state their rate window;
         // outside it they stand down and the rest of the chain plays.
         val engineRate = sampleRate in 8_000..384_000
         studioRack = if (engineRate) StudioRack(sampleRate) else null
         rackConfigured = null
         mixerRoomSim = if (sampleRate > 0) RoomSim(sampleRate) else null
+        mixerRoomPlacement = if (sampleRate > 0) RoomSim(sampleRate, placementOnly = true) else null
+        mixerPlacementRunning = false
         loudnessGain = if (engineRate) LoudnessGain(sampleRate) else null
         loudnessTargetDb = null
         watchdog = if (engineRate) CpuWatchdog(sampleRate) else null
@@ -903,6 +1035,10 @@ class DspAudioProcessor : BaseAudioProcessor() {
         roomMix = 0f
         roomMixAlpha = glideAlpha(30f, sampleRate)
         lastRoomParams = null
+        stemMix = 0f
+        stemMixAlpha = glideAlpha(30f, sampleRate)
+        stemWarmup = 0
+        lastStemParams = null
         block = FloatArray(BLOCK_FRAMES * 2)
         applied = null
         return inputAudioFormat
@@ -933,14 +1069,15 @@ class DspAudioProcessor : BaseAudioProcessor() {
         val left = if (balance > 0) 1 - balance else 1f
         val right = if (balance < 0) 1 + balance else 1f
         val widen = if (made.spatialWiden) 1f else 0f
+        val preamp = p.preampGain(made.eqLevel)
         if (snap) {
-            limiter?.snap(p.canBoost)
-            preampGlide?.snap(p.preampGain)
+            limiter?.snap(made.canBoostOn(channels))
+            preampGlide?.snap(preamp)
             leftGlide?.snap(left)
             rightGlide?.snap(right)
             spatialGlide?.snap(widen)
         } else {
-            preampGlide?.aim(p.preampGain)
+            preampGlide?.aim(preamp)
             leftGlide?.aim(left)
             rightGlide?.aim(right)
             spatialGlide?.aim(widen)
@@ -989,6 +1126,13 @@ class DspAudioProcessor : BaseAudioProcessor() {
         if (first) watchdog?.grace(COLD_GRACE_MS)
         val before = plan
         val beforeParams = planFor
+        // Which engines the plan being replaced actually ran, under the
+        // graph that stood for it: compared after the new plan's graph
+        // decision so a start or stop resets the right engine.
+        val rackWasRunning = rackRunning(before)
+        val seriesRoomWasRunning = seriesRoomRunning(before)
+        val mixerRoomWasRunning = mixerRoomRunning(before)
+        val placementWasRunning = mixerPlacementRunning
         val made = planEngines(p, shedLevel = shed, sampleRate = sampleRate)
         plan = made
         planFor = p
@@ -1006,6 +1150,47 @@ class DspAudioProcessor : BaseAudioProcessor() {
         if (made.stemRoom != null && (stemEngine == null || stemTierApplied != made.stemTier)) {
             stemEngine = if (sampleRate > 0) StemRoom(sampleRate, made.stemTier) else null
             stemTierApplied = made.stemTier
+            // A new engine starts without history: keep the dry sound
+            // until its splitter window fills, then fade it in.
+            stemMix = 0f
+            stemWarmup = 0
+        }
+        // Build or drop the mixer graph before the routing below: the
+        // reset checks and the report must reflect what actually stands.
+        val mixer = made.mixer
+        if (mixer == null) {
+            mixerGraphKey = null
+            mixerGraphBuilt = false
+        } else {
+            val key = MixerGraphKey(
+                mixer = mixer,
+                room = if (mixer.roomSend > 0f && made.stemRoom == null) made.room else null,
+                rackPresent = made.rack?.anyEnabled == true && mixer.rackSend > 0f,
+                budgetMacPerSample = made.budgetMacPerSample,
+            )
+            if (key != mixerGraphKey) {
+                mixerGraphKey = key
+                val graph = buildMixerGraph(p, made, key)
+                if (graph == null) {
+                    // The graph would not build inside its budget or its
+                    // routing was refused: the rack (only while its send
+                    // is up) and the room fall back to series, each at no
+                    // more than the plan counted for it. A routing refusal
+                    // never silences a room the listener switched on.
+                    mixerSwapper = null
+                    mixerGraphBuilt = false
+                } else {
+                    mixerGraphBuilt = true
+                    val swapper = mixerSwapper
+                    if (swapper == null) {
+                        mixerSwapper = MixerGraphSwapper(graph)
+                    } else {
+                        // The retired graph is dropped here, off the sample path;
+                        // nothing on the audio thread waits for it.
+                        swapper.swap(graph)
+                    }
+                }
+            }
         }
         // An engine that stood frozen while its plan stood it down
         // starts clean when it stands again: the tail, rings and
@@ -1013,12 +1198,19 @@ class DspAudioProcessor : BaseAudioProcessor() {
         // not resurface under the new one. An engine that kept
         // running — the rack moving from series to a send, say —
         // keeps its state, because that sound is still being heard.
-        if (made.stemRoom != null && before?.stemRoom == null) stemEngine?.reset()
-        if (rackRunning(made) && !rackRunning(before)) studioRack?.reset()
-        if (seriesRoomRunning(made) && !seriesRoomRunning(before) && roomMix <= 0.001f) {
+        if (made.stemRoom != null && before?.stemRoom == null) {
+            stemEngine?.reset()
+            stemMix = 0f
+            stemWarmup = 0
+        }
+        if (rackRunning(made) && !rackWasRunning) studioRack?.reset()
+        if (seriesRoomRunning(made) && !seriesRoomWasRunning && roomMix <= 0.001f) {
             roomSim?.reset()
         }
-        if (mixerRoomRunning(made) && !mixerRoomRunning(before)) mixerRoomSim?.reset()
+        if (mixerRoomRunning(made) && !mixerRoomWasRunning) mixerRoomSim?.reset()
+        val placementRunning = mixerRoomRunning(made) && made.room?.placed == true
+        if (placementRunning && !placementWasRunning) mixerRoomPlacement?.reset()
+        mixerPlacementRunning = placementRunning
         // The orbit's two shapes freeze each other: whichever starts
         // sounding — 3D, or 8D's ear rings — starts clean, while the
         // shared phase integrator travels on from where it stands.
@@ -1055,39 +1247,6 @@ class DspAudioProcessor : BaseAudioProcessor() {
                 ),
             )
         }
-        val mixer = made.mixer
-        if (mixer == null) {
-            mixerGraphKey = null
-            mixerGraphBuilt = false
-            return made
-        }
-        val key = MixerGraphKey(
-            mixer = mixer,
-            room = if (mixer.roomSend > 0f && made.stemRoom == null) made.room else null,
-            rackPresent = made.rack?.anyEnabled == true && mixer.rackSend > 0f,
-            budgetMacPerSample = made.budgetMacPerSample,
-        )
-        if (key == mixerGraphKey) return made
-        mixerGraphKey = key
-        val graph = buildMixerGraph(p, made, key)
-        if (graph == null) {
-            // The graph would not build inside its budget: the rack
-            // and the room fall back to series, where the room costs
-            // no more than its counted send. A routing refusal never
-            // silences a room the listener switched on.
-            mixerSwapper = null
-            mixerGraphBuilt = false
-            return made
-        }
-        mixerGraphBuilt = true
-        val swapper = mixerSwapper
-        if (swapper == null) {
-            mixerSwapper = MixerGraphSwapper(graph)
-        } else {
-            // The retired graph is dropped here, off the sample path;
-            // nothing on the audio thread waits for it.
-            swapper.swap(graph)
-        }
         return made
     }
 
@@ -1096,15 +1255,60 @@ class DspAudioProcessor : BaseAudioProcessor() {
      * the room as pre-fader sends beside it, each returning to the
      * master at its send level. The room returns wet only — its
      * echoes and tail, never a second copy of the dry sound the dry
-     * bus already carries. Declared costs are the plan's own, and
-     * the builder refuses a graph over the tier's budget — that refusal
-     * is the honest fallback to series, never a crash in the sink.
+     * bus already carries. A placed room also places that dry sound
+     * itself, with its own direct-cue engine beside the wet send, so
+     * the 3D room still moves the music when the mixer owns it. The
+     * rack and room sends tap the chain before that placing, so their
+     * wet and rack returns hear the unplaced source. Declared costs are
+     * the plan's own, and the builder refuses a graph over the tier's
+     * budget — that refusal is the honest fallback to series, never a
+     * crash in the sink.
      */
     private fun buildMixerGraph(p: DspParams, made: EnginePlan, key: MixerGraphKey): MixerGraph? {
         val mixer = made.mixer ?: return null
         return try {
             val builder = MixerGraphBuilder(BLOCK_FRAMES, key.budgetMacPerSample)
-            builder.addBus(BusSpec(id = DRY_BUS, gain = mixer.dry.coerceIn(0f, 4f)))
+            val room = key.room
+            val placement = if (room?.placed == true) mixerRoomPlacement else null
+            val sendSource: String
+            if (placement != null && room != null) {
+                val placementParams = room
+                builder.addBus(BusSpec(id = DRY_SOURCE_BUS, toMaster = false))
+                builder.addBus(
+                    BusSpec(
+                        id = DRY_BUS,
+                        gain = mixer.dry.coerceIn(0f, 4f),
+                        costMacPerSample = ROOM_PLACEMENT_COST_MAC,
+                        processor = object : BusProcessor {
+                            override fun process(buffer: FloatArray, offset: Int, frames: Int) {
+                                val sim = mixerRoomPlacement
+                                if (sim != null) {
+                                    var at = offset
+                                    repeat(frames) {
+                                        mixerFrame[0] = buffer[at]
+                                        mixerFrame[1] = buffer[at + 1]
+                                        sim.process(mixerFrame, placementParams)
+                                        buffer[at] = mixerFrame[0]
+                                        buffer[at + 1] = mixerFrame[1]
+                                        at += 2
+                                    }
+                                }
+                            }
+
+                            override fun reset() {
+                                mixerRoomPlacement?.reset()
+                            }
+                        },
+                    ),
+                )
+                builder.addSend(
+                    SendSpec(DRY_SOURCE_BUS, DRY_BUS, gain = 1f, preFader = true),
+                )
+                sendSource = DRY_SOURCE_BUS
+            } else {
+                builder.addBus(BusSpec(id = DRY_BUS, gain = mixer.dry.coerceIn(0f, 4f)))
+                sendSource = DRY_BUS
+            }
             if (key.rackPresent) {
                 builder.addBus(
                     BusSpec(
@@ -1123,15 +1327,14 @@ class DspAudioProcessor : BaseAudioProcessor() {
                     ),
                 )
                 builder.addSend(
-                    SendSpec(DRY_BUS, RACK_BUS, gain = mixer.rackSend.coerceIn(0f, 4f), preFader = true),
+                    SendSpec(sendSource, RACK_BUS, gain = mixer.rackSend.coerceIn(0f, 4f), preFader = true),
                 )
             }
-            val room = key.room
             if (room != null) {
                 builder.addBus(
                     BusSpec(
                         id = ROOM_BUS,
-                        costMacPerSample = ROOM_COST_MAC,
+                        costMacPerSample = if (placement != null) ROOM_WET_COST_MAC else ROOM_COST_MAC,
                         processor = object : BusProcessor {
                             override fun process(buffer: FloatArray, offset: Int, frames: Int) {
                                 val sim = mixerRoomSim
@@ -1155,7 +1358,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
                     ),
                 )
                 builder.addSend(
-                    SendSpec(DRY_BUS, ROOM_BUS, gain = mixer.roomSend.coerceIn(0f, 4f), preFader = true),
+                    SendSpec(sendSource, ROOM_BUS, gain = mixer.roomSend.coerceIn(0f, 4f), preFader = true),
                 )
             }
             builder.build()
@@ -1190,7 +1393,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         swap?.rest = restGain
 
         val swapIdle = swap == null || swap.idle
-        if ((p.isNeutral && swapIdle && !smoothing && limiter?.idle != false) || channels == 0) {
+        if ((made.neutralOn(channels) && swapIdle && !smoothing && limiter?.idle != false) || channels == 0) {
             if (gain >= 0.999f || channels == 0) {
                 out.put(inputBuffer)
             } else if (isFloat) {
@@ -1215,7 +1418,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         }
         val bytesPerFrame = channels * if (isFloat) 4 else 2
         val frames = size / bytesPerFrame
-        val limit = p.canBoost
+        val limit = made.canBoostOn(channels)
         publishOrbitAnchor(p, frames)
         // The watchdog times the whole buffer's work against the time
         // the buffer itself will take to play.
@@ -1281,11 +1484,12 @@ class DspAudioProcessor : BaseAudioProcessor() {
     /**
      * The block stages, in order: the mixer when its graph stands
      * (dry beside the rack and room sends, neither also in series),
-     * otherwise the rack in series; then the loudness gain; then the
-     * finite guard, so nothing a feedback network made can leave as a
-     * non-finite sample. A mixer whose graph would not build falls
-     * back here to the series rack alone, at its counted cost; the
-     * room stays stood down as the plan counted it.
+     * otherwise the rack in series when [rackRunning]; then the
+     * loudness gain; then the finite guard, so nothing a feedback
+     * network made can leave as a non-finite sample. A mixer whose
+     * graph would not build falls back to the series rack only while
+     * its send is up, at its counted cost; the room follows the same
+     * rule in the frame path, so nothing uncounted runs.
      */
     private fun processBlock(chunk: Int) {
         val made = plan ?: return
@@ -1293,7 +1497,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         if (graph != null) {
             block.copyInto(graph.inputBuffer(DRY_BUS), 0, 0, chunk * 2)
             graph.process(block, chunk)
-        } else if (made.rack?.anyEnabled == true) {
+        } else if (rackRunning(made)) {
             studioRack?.process(block, 0, chunk)
         }
         loudnessGain?.process(block, 0, chunk)
@@ -1301,11 +1505,10 @@ class DspAudioProcessor : BaseAudioProcessor() {
     }
 
     /**
-     * Whether the plan routes the room as a mixer send. Routing
-     * follows the plan, not whether the graph built: if building
-     * ever failed, the series room and crossfeed stay stood down
-     * exactly as counted, and only the rack falls back to series,
-     * at no more than its counted send cost.
+     * Whether the plan routes the room as a mixer send. Whether it
+     * actually stands as that send depends on the graph building
+     * ([mixerRoomRunning]); a refused graph lets the series room run
+     * when the send is up, at the same counted room cost.
      */
     private fun roomInMixer(made: EnginePlan): Boolean =
         made.mixer != null && made.mixer.roomSend > 0f && made.room != null &&
@@ -1315,15 +1518,20 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private fun rackRunning(made: EnginePlan?): Boolean =
         made?.rack?.anyEnabled == true && (made.mixer == null || made.mixer.rackSend > 0f)
 
-    /** Whether the series room engine sounds under [made]. */
+    /** Whether the series room engine sounds under [made], including a refused mixer's fallback. */
     private fun seriesRoomRunning(made: EnginePlan?): Boolean =
         made != null && made.room != null && made.stemRoom == null &&
             (made.mixer == null || (!mixerGraphBuilt && made.mixer.roomSend > 0f))
 
-    /** Whether the mixer-send room engine sounds under [made]. */
-    private fun mixerRoomRunning(made: EnginePlan?): Boolean = made != null && roomInMixer(made)
+    /** Whether the mixer-send room engine actually sounds under [made]. */
+    private fun mixerRoomRunning(made: EnginePlan?): Boolean =
+        made != null && mixerGraphBuilt && roomInMixer(made)
 
-    /** Whether the plan gives the mixer the room routing, send up or down. */
+    /**
+     * Whether a built mixer graph owns the room routing, send up or
+     * down; a refused graph leaves the series room in charge when its
+     * send is up.
+     */
     private fun mixerOwnsRoom(made: EnginePlan): Boolean = made.mixer != null && mixerGraphBuilt
 
     // Float to 16-bit is [Dither16]'s work, the same one the sink
@@ -1373,7 +1581,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
             // picture queries already stands behind the player's
             // clock by the stem room's latency, so that delay is not
             // counted again here.
-            val heardUs = startUs + if (p.canBoost) limiter?.delayUs ?: 0L else 0L
+            val heardUs = startUs + if (plan?.canBoostOn(channels) == true) limiter?.delayUs ?: 0L else 0L
             OrbitTurn.publish(heardUs, orbitPhase, orbitTiltPhase, period, songRate)
         }
     }
@@ -1388,7 +1596,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         }
         // Every glide steps every frame, stereo or not, so none is left
         // travelling forever on a mono stream.
-        val pre = preampGlide?.next() ?: p.preampGain
+        val pre = preampGlide?.next() ?: p.preampGain(plan?.eqLevel ?: EqLevel.FULL)
         val widen = spatialGlide?.next() ?: if (p.spatial) 1f else 0f
         val leftGain = leftGlide?.next() ?: 1f
         val rightGain = rightGlide?.next() ?: 1f
@@ -1433,38 +1641,69 @@ class DspAudioProcessor : BaseAudioProcessor() {
             }
             // The stem room instead of the placed room while it stands;
             // the placed room otherwise, unless the mixer owns it as a
-            // send (or owns the routing with the send turned down).
+            // send (or owns the routing with the send turned down). The
+            // stem room fades in and out over the same 30 ms as the room
+            // and stays fed while fading out, so enabling, disabling or
+            // changing its tier never snaps the sound.
             val stem = made?.stemRoom
-            if (stem != null) {
-                stemEngine?.process(frame, stem)
+            if (stem != null) lastStemParams = stem
+            val engine = stemEngine
+            if (stem != null && engine != null && stemWarmup < engine.latencyFrames) {
+                // Fill the splitter window before fading in: the dry
+                // sound stands whole while the engine has no history,
+                // instead of fading into the window's first silence.
+                stemFrame[0] = frame[0]
+                stemFrame[1] = frame[1]
+                engine.process(stemFrame, stem)
+                stemWarmup++
                 roomMix = 0f
-            } else if (made == null || !mixerOwnsRoom(made)) {
-                val room = when {
-                    made == null -> p.room
-                    made.mixer != null && made.mixer.roomSend <= 0f -> null
-                    else -> made.room
-                }
-                if (room != null) lastRoomParams = room
-                val target = if (room != null) 1f else 0f
-                if (roomMix != target) {
-                    roomMix += (target - roomMix) * roomMixAlpha
-                    if (kotlin.math.abs(target - roomMix) < 0.001f) roomMix = target
-                }
-                val heard = room ?: lastRoomParams
-                if (heard != null && roomMix > 0f) {
-                    roomFrame[0] = frame[0]
-                    roomFrame[1] = frame[1]
-                    roomSim?.process(roomFrame, heard)
-                    if (roomMix >= 1f) {
-                        frame[0] = roomFrame[0]
-                        frame[1] = roomFrame[1]
-                    } else {
-                        frame[0] += (roomFrame[0] - frame[0]) * roomMix
-                        frame[1] += (roomFrame[1] - frame[1]) * roomMix
-                    }
-                }
             } else {
-                roomMix = 0f
+                val stemTarget = if (stem != null) 1f else 0f
+                if (stemMix != stemTarget) {
+                    stemMix += (stemTarget - stemMix) * stemMixAlpha
+                    if (kotlin.math.abs(stemTarget - stemMix) < 0.001f) stemMix = stemTarget
+                }
+                val heardStem = stem ?: lastStemParams
+                if (heardStem != null && stemMix > 0f) {
+                    stemFrame[0] = frame[0]
+                    stemFrame[1] = frame[1]
+                    engine?.process(stemFrame, heardStem)
+                    if (stemMix >= 1f) {
+                        frame[0] = stemFrame[0]
+                        frame[1] = stemFrame[1]
+                    } else {
+                        frame[0] += (stemFrame[0] - frame[0]) * stemMix
+                        frame[1] += (stemFrame[1] - frame[1]) * stemMix
+                    }
+                    roomMix = 0f
+                } else if (made == null || !mixerOwnsRoom(made)) {
+                    val room = when {
+                        made == null -> p.room
+                        made.mixer != null && made.mixer.roomSend <= 0f -> null
+                        else -> made.room
+                    }
+                    if (room != null) lastRoomParams = room
+                    val target = if (room != null) 1f else 0f
+                    if (roomMix != target) {
+                        roomMix += (target - roomMix) * roomMixAlpha
+                        if (kotlin.math.abs(target - roomMix) < 0.001f) roomMix = target
+                    }
+                    val heard = room ?: lastRoomParams
+                    if (heard != null && roomMix > 0f) {
+                        roomFrame[0] = frame[0]
+                        roomFrame[1] = frame[1]
+                        roomSim?.process(roomFrame, heard)
+                        if (roomMix >= 1f) {
+                            frame[0] = roomFrame[0]
+                            frame[1] = roomFrame[1]
+                        } else {
+                            frame[0] += (roomFrame[0] - frame[0]) * roomMix
+                            frame[1] += (roomFrame[1] - frame[1]) * roomMix
+                        }
+                    }
+                } else {
+                    roomMix = 0f
+                }
             }
             frame[0] *= leftGain
             frame[1] *= rightGain
@@ -1584,16 +1823,23 @@ class DspAudioProcessor : BaseAudioProcessor() {
     @Volatile var heardSilentMs = 0L
         private set
 
+    /** Whether the chain for [p] can boost under the plan in force, with fallbacks for a pending swap. */
+    private fun effectiveCanBoost(p: DspParams): Boolean {
+        val made = plan
+        if (made != null && planFor === p) return made.canBoostOn(channels)
+        return if (channels == 2) p.canBoost else p.eqCanBoost(EqLevel.FULL)
+    }
+
     override fun onFlush() {
         silentFrames = 0
         silentFromUs = C.TIME_UNSET
         heardSilentMs = 0L
         cascade?.reset()
-        limiter?.snap(applied?.canBoost ?: params.canBoost)
+        limiter?.snap(effectiveCanBoost(applied ?: params))
         // A seek lands with the gains standing where they belong, not
         // gliding in from wherever the last song left them.
         applied?.let { p ->
-            preampGlide?.snap(p.preampGain)
+            preampGlide?.snap(p.preampGain(plan?.eqLevel ?: EqLevel.FULL))
             val balance = p.balance
             leftGlide?.snap(if (balance > 0) 1 - balance else 1f)
             rightGlide?.snap(if (balance < 0) 1 + balance else 1f)
@@ -1604,8 +1850,11 @@ class DspAudioProcessor : BaseAudioProcessor() {
         roomSim?.reset()
         crossfeedEngine?.reset()
         stemEngine?.reset()
+        stemMix = 0f
+        stemWarmup = 0
         studioRack?.reset()
         mixerRoomSim?.reset()
+        mixerRoomPlacement?.reset()
         mixerSwapper?.current?.reset()
         // A seek lands at the loudness the song already had.
         loudnessGain?.snap()
@@ -1616,8 +1865,13 @@ class DspAudioProcessor : BaseAudioProcessor() {
         limiter = null
         crossfeedEngine = null
         stemEngine = null
+        lastStemParams = null
+        stemMix = 0f
+        stemWarmup = 0
         studioRack = null
         mixerRoomSim = null
+        mixerRoomPlacement = null
+        mixerPlacementRunning = false
         loudnessGain = null
         watchdog = null
         plan = null
@@ -1654,6 +1908,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
 
         /** Cold-start watchdog grace after a configure or a parameters change. */
         private const val COLD_GRACE_MS = 1_500L
+        private const val DRY_SOURCE_BUS = "dry-source"
         private const val DRY_BUS = "dry"
         private const val RACK_BUS = "rack"
         private const val ROOM_BUS = "room"

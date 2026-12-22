@@ -2,6 +2,7 @@ package com.opentune.playback.dsp
 
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import com.opentune.data.NerdStats
 import com.opentune.data.settings.EightD
 import com.opentune.data.settings.EqualizerSettings
 import com.opentune.data.settings.FilterType
@@ -340,6 +341,12 @@ class DspAudioProcessorTest {
     }
 
     @Test
+    fun reverbRoomParamsCarryPreDelay() {
+        assertEquals(60f, ReverbLevel.LARGE_HALL.roomParams(1f, 60f)!!.preDelayMs, 0f)
+        assertEquals(0f, ReverbLevel.LARGE_HALL.roomParams(1f, 0f)!!.preDelayMs, 0f)
+    }
+
+    @Test
     fun reverbOffOrTurnedDownIsNeutral() {
         // Nothing to hear is null, so the chain stays neutral instead
         // of running an engine that adds silence.
@@ -488,6 +495,47 @@ class DspAudioProcessorTest {
         assertEquals(1f, small.preampGain, 1e-4f)
         // Cuts never pay.
         assertEquals(1f, DspParams(EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) -3f else 0f })).preampGain, 1e-4f)
+    }
+
+    @Test
+    fun preampHeadroomOnlyPaysForStagesThatRun() {
+        val eq = EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) 6f else 0f })
+        val p = DspParams(equalizer = eq, bassBoost = 1_000, clarity = true)
+        assertEquals(
+            dbToGain(-(kotlin.math.sqrt(36f + 144f) - 3f)),
+            p.preampGain(EqLevel.FULL),
+            1e-4f,
+        )
+        assertEquals(dbToGain(-3f), p.preampGain(EqLevel.SIMPLE), 1e-4f)
+        assertEquals(1f, p.preampGain(EqLevel.OFF), 1e-4f)
+        val headphone = HeadphoneEq(
+            name = "test",
+            source = "test",
+            preampDb = -6f,
+            filters = listOf(ParametricFilter(FilterType.PEAK, 1_000f, 1f, 6f)),
+        )
+        val onlyHeadphone = DspParams(equalizer = EqualizerSettings(headphone = headphone))
+        assertEquals(dbToGain(-6f), onlyHeadphone.preampGain(EqLevel.FULL), 1e-4f)
+        assertEquals(1f, onlyHeadphone.preampGain(EqLevel.SIMPLE), 1e-4f)
+        assertEquals(1f, onlyHeadphone.preampGain(EqLevel.OFF), 1e-4f)
+    }
+
+    @Test
+    fun planShedHeadphonePreampDoesNotAttenuateTheSignal() {
+        val heavy = HeadphoneEq(
+            name = "test",
+            source = "test",
+            preampDb = -6f,
+            filters = List(100) { ParametricFilter(FilterType.PEAK, 1_000f, 1f, 1f) },
+        )
+        val params = DspParams(
+            equalizer = EqualizerSettings(headphone = heavy),
+            tier = DeviceTier.LOW,
+        )
+        assertEquals(EqLevel.SIMPLE, planEngines(params).eqLevel)
+        val out = run(configured(params), pcm16Stereo(4_800) { 0.6f })
+        val steady = out.getShort(2_400 * 2 * 2).toInt()
+        assertEquals(0.6 * 32767, steady.toDouble(), 32767 * 0.01)
     }
 
     @Test
@@ -797,13 +845,33 @@ class EnginesWiringTest {
         )
         val withRoomSend = rmsOf(
             DspParams(
-                room = RoomParams(),
+                // Unplaced reverb: the direct sound is untouched by the
+                // room, so the send adds only its echoes and tail.
+                room = RoomParams(placed = false),
                 mixer = MixerParams(dry = 1f, rackSend = 0f, roomSend = 0.5f),
                 tier = DeviceTier.FLAGSHIP,
             ),
         )
         assertTrue("dry $dryOnly with send $withRoomSend", withRoomSend > dryOnly * 0.9)
         assertTrue("dry $dryOnly with send $withRoomSend", withRoomSend < dryOnly * 1.3)
+    }
+
+    @Test
+    fun placedRoomStillPlacesTheDryLaneWhenTheMixerOwnsIt() {
+        fun level(params: DspParams, channel: Int): Double {
+            val out = run(params, frames = 48_000)
+            var sum = 0.0
+            for (i in 24_000 until 48_000) sum += abs(out.getShort((i * 2 + channel) * 2).toInt())
+            return sum / 24_000
+        }
+        val params = DspParams(
+            room = RoomParams(azimuth = 1f, front = 0.2f, distance = 1f, wet = 0f),
+            mixer = MixerParams(dry = 1f, rackSend = 0f, roomSend = 0.5f),
+            tier = DeviceTier.FLAGSHIP,
+        )
+        val left = level(params, 0)
+        val right = level(params, 1)
+        assertTrue("mixer dry lane is placed right: left $left right $right", right > 3 * left)
     }
 
     @Test
@@ -885,6 +953,82 @@ class EnginesWiringTest {
     }
 
     @Test
+    fun refusedMixerGraphDoesNotRunAnUnsentRack() {
+        // A non-finite mixer fader makes the graph builder refuse the
+        // routing. With the rack's send down the rack was not counted,
+        // so the refused graph must not sneak it into the series path.
+        fun rendered(rack: StudioRackParams): ByteArray {
+            val out = run(
+                DspParams(
+                    studioRack = rack,
+                    mixer = MixerParams(dry = Float.NaN, rackSend = 0f, roomSend = 0f),
+                    tier = DeviceTier.FLAGSHIP,
+                ),
+            )
+            return ByteArray(out.remaining()).also { out.get(it) }
+        }
+        val rackOff = rendered(StudioRackParams())
+        val rackOnUnsent = rendered(
+            StudioRackParams(saturation = SaturationParams(enabled = true, drive = 9f)),
+        )
+        assertTrue("unsent rack fed the refused mixer's fallback", rackOff.contentEquals(rackOnUnsent))
+    }
+
+    @Test
+    fun refusedMixerGraphFallsBackToTheSeriesRoomOnlyWhenSent() {
+        fun level(params: DspParams, channel: Int): Double {
+            val out = run(params, frames = 48_000)
+            var sum = 0.0
+            for (i in 24_000 until 48_000) sum += abs(out.getShort((i * 2 + channel) * 2).toInt())
+            return sum / 24_000
+        }
+        val room = RoomParams(azimuth = 1f, front = 0.2f, distance = 1f, wet = 0f)
+        val sent = DspParams(
+            room = room,
+            mixer = MixerParams(dry = Float.NaN, rackSend = 0f, roomSend = 0.5f),
+            tier = DeviceTier.FLAGSHIP,
+        )
+        val left = level(sent, 0)
+        val right = level(sent, 1)
+        assertTrue("series room fallback places right: left $left right $right", right > 3 * left)
+
+        val processor = DspAudioProcessor().apply {
+            reportsPlan = true
+            params = sent
+            configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        processor.queueInput(pcm16Stereo(4_800) { sin(it / 8.0).toFloat() * 0.5f })
+        val sentReport = NerdStats.engines.value
+        assertTrue("room falls back to series and is reported", sentReport?.roomStanding == true)
+
+        val unsent = DspParams(
+            room = room,
+            mixer = MixerParams(dry = Float.NaN, rackSend = 0f, roomSend = 0f),
+            tier = DeviceTier.FLAGSHIP,
+        )
+        val uLeft = level(unsent, 0)
+        val uRight = level(unsent, 1)
+        assertTrue(
+            "room send down keeps dry unplaced: left $uLeft right $uRight",
+            abs(uLeft / uRight - 2.0) < 0.05,
+        )
+
+        val second = DspAudioProcessor().apply {
+            reportsPlan = true
+            params = unsent
+            configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        second.queueInput(pcm16Stereo(4_800) { sin(it / 8.0).toFloat() * 0.5f })
+        val downReport = NerdStats.engines.value
+        assertTrue(
+            "room send down is reported stood down",
+            downReport != null && downReport.roomRequested && !downReport.roomStanding,
+        )
+    }
+
+    @Test
     fun lowTierKeepsEqualizerRoomAndRackEssentialsAudible() {
         // The weak-device floor is still a listening chain: the
         // full equalizer, the room and the rack's level-keeping
@@ -942,8 +1086,153 @@ class EnginesWiringTest {
         val plan = planEngines(params)
         assertEquals(null, plan.stemRoom)
         assertEquals(CrossfeedMode.VIRTUAL_SPEAKERS, plan.crossfeed.mode)
-        assertEquals(68, plan.totalMacPerSample)
+        // Crossfeed alone cannot boost, so the limiter's share is not counted.
+        assertEquals(56, plan.totalMacPerSample)
+        assertFalse(plan.canBoost)
+        assertFalse(plan.neutral)
         assertTrue(plan.withinBudget)
+    }
+
+    @Test
+    fun droppedMixerIsNeutralAndCannotBoost() {
+        val params = DspParams(
+            mixer = MixerParams(dry = 1f, rackSend = 0.5f, roomSend = 0.5f),
+        )
+        val plan = planEngines(params)
+        assertEquals(null, plan.mixer)
+        assertTrue(plan.neutral)
+        assertFalse(plan.canBoost)
+        assertFalse(plan.canBoostOn(1))
+        val processor = DspAudioProcessor().apply {
+            this.params = params
+            configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        assertFalse(processor.effectiveNeutral)
+        val input = pcm16Stereo(1_000) { sin(it / 10.0).toFloat() * 0.5f }
+        val copy = ByteBuffer.allocate(input.remaining()).put(input.duplicate()).apply { flip() }
+        processor.queueInput(input)
+        val out = processor.output
+        assertTrue(processor.effectiveNeutral)
+        assertEquals(copy.remaining(), out.remaining())
+        while (copy.hasRemaining()) assertEquals(copy.get(), out.get())
+    }
+
+    @Test
+    fun shedPlanStopsPayingForBoostThatNoLongerRuns() {
+        val params = DspParams(bassBoost = 500, clarity = true, tier = DeviceTier.FLAGSHIP)
+        val whole = planEngines(params)
+        assertTrue(whole.canBoost)
+        assertFalse(whole.neutral)
+        val shed = planEngines(params, shedLevel = 3)
+        assertEquals(EqLevel.SIMPLE, shed.eqLevel)
+        assertFalse(shed.canBoost)
+        assertTrue(shed.neutral)
+        assertTrue(shed.totalMacPerSample < whole.totalMacPerSample)
+        // A listener EQ boost still running at SIMPLE keeps its limiter.
+        val band = DspParams(
+            EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) 3f else 0f }),
+        )
+        val simple = planEngines(band, shedLevel = 3)
+        assertEquals(EqLevel.SIMPLE, simple.eqLevel)
+        assertTrue(simple.canBoost)
+        assertTrue(simple.baseCanBoost)
+        // EqLevel.OFF leaves stereo balance active but cannot boost; mono
+        // does not run the stereo-only balance, so it passes untouched.
+        val balanced = DspParams(EqualizerSettings(enabled = true, balance = 0.5f))
+        val off = planEngines(balanced, shedLevel = 4)
+        assertEquals(EqLevel.OFF, off.eqLevel)
+        assertFalse(off.canBoost)
+        assertFalse(off.neutral)
+        assertFalse(off.baseActive)
+        assertTrue(off.neutralOn(1))
+        assertFalse(off.neutralOn(2))
+    }
+
+    @Test
+    fun monoIgnoresStereoOnlyBoostsAndSkipsTheLimiter() {
+        val params = DspParams(spatial = true, tier = DeviceTier.FLAGSHIP)
+        val plan = planEngines(params)
+        assertTrue(plan.spatialWiden)
+        assertTrue(plan.canBoost)
+        assertFalse(plan.canBoostOn(1))
+        val processor = DspAudioProcessor().apply {
+            this.params = params
+            configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        val input = ByteBuffer.allocateDirect(500 * 2).order(ByteOrder.nativeOrder())
+        repeat(500) { input.putShort((sin(it / 8.0) * 12_000).toInt().toShort()) }
+        input.flip()
+        val copy = ByteBuffer.allocate(input.remaining()).put(input.duplicate()).apply { flip() }
+        processor.queueInput(input)
+        val out = processor.output
+        assertEquals(copy.remaining(), out.remaining())
+        while (copy.hasRemaining()) assertEquals(copy.get(), out.get())
+        // The same layout still runs the limiter for an EQ boost that can run.
+        val boosted = planEngines(
+            DspParams(EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) 3f else 0f })),
+        )
+        assertTrue(boosted.canBoostOn(1))
+    }
+
+    @Test
+    fun sheddingTheBoostStopsTheLimiterAndReturnsToTheFastPath() {
+        val active = DspParams(bassBoost = 500, clarity = true, tier = DeviceTier.LOW)
+        val processor = DspAudioProcessor().apply {
+            params = active
+            configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        processor.queueInput(pcm16Stereo(256) { sin(it / 8.0).toFloat() * 0.4f })
+        assertFalse(processor.effectiveNeutral)
+        assertFalse(processor.passThroughReady)
+        // A heavy correction pushes the low tier's plan to SIMPLE, which
+        // stands the boost stages down: the raw params still ask for them,
+        // but the plan no longer runs any of them.
+        val shed = active.copy(
+            equalizer = EqualizerSettings(
+                headphone = HeadphoneEq(
+                    name = "test",
+                    source = "test",
+                    preampDb = 0f,
+                    filters = List(100) { ParametricFilter(FilterType.PEAK, 1_000f, 1f, 1f) },
+                ),
+            ),
+        )
+        val plan = planEngines(shed)
+        assertEquals(EqLevel.SIMPLE, plan.eqLevel)
+        assertTrue(plan.neutral)
+        assertFalse(plan.canBoost)
+        processor.params = shed
+        val first = pcm16Stereo(256) { sin(it / 7.0).toFloat() * 0.4f }
+        val copy = ByteBuffer.allocate(first.remaining()).put(first.duplicate()).apply { flip() }
+        processor.queueInput(first)
+        assertTrue(processor.effectiveNeutral)
+        assertFalse(processor.passThroughReady)
+        val out = processor.output
+        var changed = false
+        while (copy.hasRemaining()) {
+            if (copy.get() != out.get()) {
+                changed = true
+                break
+            }
+        }
+        assertTrue("the leaving limiter still shapes the first buffer", changed)
+        // Enough buffers for the 30 ms cascade fade, the limiter's 4 ms
+        // crossfade and the 20 ms preamp glide to settle; then the chain
+        // copies untouched again.
+        repeat(40) { i ->
+            processor.queueInput(pcm16Stereo(256) { sin((it + i) / 9.0).toFloat() * 0.4f })
+            processor.output
+        }
+        assertTrue(processor.passThroughReady)
+        val last = pcm16Stereo(256) { sin(it / 11.0).toFloat() * 0.4f }
+        val lastCopy = ByteBuffer.allocate(last.remaining()).put(last.duplicate()).apply { flip() }
+        processor.queueInput(last)
+        val tail = processor.output
+        assertEquals(lastCopy.remaining(), tail.remaining())
+        while (lastCopy.hasRemaining()) assertEquals(lastCopy.get(), tail.get())
     }
 
     @Test

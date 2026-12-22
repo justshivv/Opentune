@@ -1,6 +1,7 @@
 package com.opentune.playback.dsp
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -132,5 +133,13 @@ class ImpulseMeasureTest {
         assertNotNull(short.wholeSeconds)
         assertNotNull(long.wholeSeconds)
         assertTrue(long.wholeSeconds!! > short.wholeSeconds!!)
+    }
+
+    @Test
+    fun preDelayChangesTheRenderedRoomAnswer() {
+        val params = RoomParams(wet = 0.5f, damping = 0.5f, decay = 1.1f, tail = 0.42f, placed = false)
+        val quick = ImpulseMeasure.renderRoomImpulse(params.copy(preDelayMs = 0f), sampleRate, 1.5f)
+        val delayed = ImpulseMeasure.renderRoomImpulse(params.copy(preDelayMs = 80f), sampleRate, 1.5f)
+        assertFalse(quick.contentEquals(delayed))
     }
 }
