@@ -204,6 +204,27 @@ data class DspParams(
                 ))
 
     /**
+     * Whether the filter stages [eqLevel] actually runs can push a sample
+     * past full scale: the listener's bands and tone shelves whenever the
+     * cascade stands, plus the headphone correction, bass boost and
+     * Clarity only while [EqLevel.FULL] is in force.
+     */
+    internal fun eqCanBoost(eqLevel: EqLevel): Boolean {
+        if (eqLevel == EqLevel.OFF) return false
+        if (eqActive && (
+                equalizer.preampDb > 0f || equalizer.bassDb > 0f ||
+                    equalizer.trebleDb > 0f || equalizer.bands.any { it > 0f }
+                )
+        ) return true
+        if (eqLevel == EqLevel.FULL) {
+            if (headphone?.filters?.any { it.gainDb > 0f } == true) return true
+            if (bassBoost > 0) return true
+            if (clarity) return true
+        }
+        return false
+    }
+
+    /**
      * The filter stages to run, given the sample rate and how much of
      * the cascade the cost plan allows: [EqLevel.SIMPLE] keeps the
      * listener's own bands and tone shelves and stands the headphone
@@ -446,6 +467,14 @@ internal data class EnginePlan(
     val spatialWiden: Boolean,
     /** How much of the filter cascade stands. */
     val eqLevel: EqLevel,
+    /** Whether the cascade, preamp or balance can push a sample past full scale on any layout. */
+    val baseCanBoost: Boolean,
+    /** Whether the cascade or preamp changes the samples on any layout. */
+    val baseActive: Boolean,
+    /** Whether anything the plan leaves standing can push a stereo sample past full scale. */
+    val canBoost: Boolean,
+    /** Whether the plan leaves stereo samples untouched. */
+    val neutral: Boolean,
     /** The watchdog shed stage this plan was made at; 0 is running whole. */
     val shedLevel: Int,
     /** The counted cost of everything that will run, per sample frame. */
@@ -455,7 +484,13 @@ internal data class EnginePlan(
     val withinBudget: Boolean,
     /** What the fitting stood down, in the order it stood it down. */
     val degraded: List<String>,
-)
+) {
+    /** Whether the plan can boost on a stream with [channels] channels. */
+    fun canBoostOn(channels: Int): Boolean = if (channels == 2) canBoost else baseCanBoost
+
+    /** Whether the plan leaves a stream with [channels] channels untouched. */
+    fun neutralOn(channels: Int): Boolean = if (channels == 2) neutral else !baseActive
+}
 
 /**
  * One candidate standing of the whole chain, before it is fitted.
@@ -484,6 +519,9 @@ private data class ChainConfig(
     /** The room runs as a mixer send return. */
     val mixerRoom: Boolean
         get() = mixer != null && mixer.roomSend > 0f && room != null && stemRoom == null
+
+    /** The room is heard at all: in series, or as a mixer send. */
+    val roomRuns: Boolean get() = seriesRoom || mixerRoom
 
     /** Crossfeed runs only while nothing else places the sound. */
     val crossfeedRuns: Boolean
@@ -517,9 +555,39 @@ private data class ChainConfig(
  * A cascade redesign crossfades two cascades for 30 ms; that
  * transient is the watchdog's to catch, not the steady plan's.
  */
+private fun chainBaseCanBoost(p: DspParams, config: ChainConfig): Boolean =
+    p.eqCanBoost(config.eqLevel)
+
+private fun chainBaseActive(p: DspParams, config: ChainConfig): Boolean =
+    chainBaseCanBoost(p, config) ||
+        p.stageCount(config.eqLevel) > 0 ||
+        p.preampGain(config.eqLevel) != 1f
+
+private fun chainCanBoost(p: DspParams, config: ChainConfig): Boolean =
+    chainBaseCanBoost(p, config) ||
+        config.spatialWiden ||
+        config.orbit ||
+        config.stemRoom != null ||
+        config.roomRuns ||
+        config.rackRuns ||
+        (config.mixer != null && config.mixer.dry > 1f) ||
+        config.loudnessDb > 0f
+
+private fun chainNeutral(p: DspParams, config: ChainConfig): Boolean =
+    !chainBaseActive(p, config) &&
+        p.balance == 0f &&
+        !config.spatialWiden &&
+        !config.orbit &&
+        !config.crossfeedRuns &&
+        config.stemRoom == null &&
+        !config.roomRuns &&
+        !config.rackRuns &&
+        config.mixer == null &&
+        config.loudnessDb == 0f
+
 private fun chainCostMac(p: DspParams, config: ChainConfig): Int {
     var cost = BASE_CHAIN_MAC + BASS_SWAP_RESERVE_MAC
-    if (p.canBoost) cost += LIMITER_MAC
+    if (chainCanBoost(p, config)) cost += LIMITER_MAC
     cost += p.stageCount(config.eqLevel) * EQ_STAGE_MAC
     if (config.spatialWiden) cost += WIDEN_MAC
     if (config.orbit) cost += ORBIT_MAC
@@ -677,6 +745,10 @@ internal fun planEngines(
         orbit = config.orbit,
         spatialWiden = config.spatialWiden,
         eqLevel = config.eqLevel,
+        baseCanBoost = chainBaseCanBoost(p, config),
+        baseActive = chainBaseActive(p, config),
+        canBoost = chainCanBoost(p, config),
+        neutral = chainNeutral(p, config),
         shedLevel = shedLevel,
         totalMacPerSample = total,
         budgetMacPerSample = budget,
@@ -812,6 +884,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
     /** The cost plan in force, and the params and watchdog state it was made for. */
     @Volatile
     private var plan: EnginePlan? = null
+    @Volatile
     private var planFor: DspParams? = null
     private var planKeyShedLevel: Int? = null
     private var appliedEqLevel: EqLevel? = null
@@ -843,6 +916,23 @@ class DspAudioProcessor : BaseAudioProcessor() {
     @Volatile
     var planShedLevel: Int = 0
         private set
+
+    /**
+     * Whether the chain in force leaves the current stream untouched: read
+     * from the plan when it belongs to [params], else from the asked params
+     * until the audio thread has made the new plan.
+     */
+    val effectiveNeutral: Boolean
+        get() {
+            val p = params
+            val made = plan
+            return if (made != null && planFor === p) made.neutralOn(channels) else p.isNeutral
+        }
+
+    /** Whether the stream can bypass the chain now: neutral and every fade settled. */
+    val passThroughReady: Boolean
+        get() = effectiveNeutral && !smoothing && limiter?.idle != false
+
     private var mixerSwapper: MixerGraphSwapper? = null
     private var mixerGraphKey: MixerGraphKey? = null
     private var mixerGraphBuilt: Boolean = false
@@ -961,7 +1051,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         val widen = if (made.spatialWiden) 1f else 0f
         val preamp = p.preampGain(made.eqLevel)
         if (snap) {
-            limiter?.snap(p.canBoost)
+            limiter?.snap(made.canBoostOn(channels))
             preampGlide?.snap(preamp)
             leftGlide?.snap(left)
             rightGlide?.snap(right)
@@ -1217,7 +1307,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         swap?.rest = restGain
 
         val swapIdle = swap == null || swap.idle
-        if ((p.isNeutral && swapIdle && !smoothing && limiter?.idle != false) || channels == 0) {
+        if ((made.neutralOn(channels) && swapIdle && !smoothing && limiter?.idle != false) || channels == 0) {
             if (gain >= 0.999f || channels == 0) {
                 out.put(inputBuffer)
             } else if (isFloat) {
@@ -1242,7 +1332,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         }
         val bytesPerFrame = channels * if (isFloat) 4 else 2
         val frames = size / bytesPerFrame
-        val limit = p.canBoost
+        val limit = made.canBoostOn(channels)
         publishOrbitAnchor(p, frames)
         // The watchdog times the whole buffer's work against the time
         // the buffer itself will take to play.
@@ -1400,7 +1490,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
             // picture queries already stands behind the player's
             // clock by the stem room's latency, so that delay is not
             // counted again here.
-            val heardUs = startUs + if (p.canBoost) limiter?.delayUs ?: 0L else 0L
+            val heardUs = startUs + if (plan?.canBoostOn(channels) == true) limiter?.delayUs ?: 0L else 0L
             OrbitTurn.publish(heardUs, orbitPhase, orbitTiltPhase, period, songRate)
         }
     }
@@ -1611,12 +1701,19 @@ class DspAudioProcessor : BaseAudioProcessor() {
     @Volatile var heardSilentMs = 0L
         private set
 
+    /** Whether the chain for [p] can boost under the plan in force, with fallbacks for a pending swap. */
+    private fun effectiveCanBoost(p: DspParams): Boolean {
+        val made = plan
+        if (made != null && planFor === p) return made.canBoostOn(channels)
+        return if (channels == 2) p.canBoost else p.eqCanBoost(EqLevel.FULL)
+    }
+
     override fun onFlush() {
         silentFrames = 0
         silentFromUs = C.TIME_UNSET
         heardSilentMs = 0L
         cascade?.reset()
-        limiter?.snap(applied?.canBoost ?: params.canBoost)
+        limiter?.snap(effectiveCanBoost(applied ?: params))
         // A seek lands with the gains standing where they belong, not
         // gliding in from wherever the last song left them.
         applied?.let { p ->

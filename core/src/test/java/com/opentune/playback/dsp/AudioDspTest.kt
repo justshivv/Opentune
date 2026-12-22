@@ -989,8 +989,153 @@ class EnginesWiringTest {
         val plan = planEngines(params)
         assertEquals(null, plan.stemRoom)
         assertEquals(CrossfeedMode.VIRTUAL_SPEAKERS, plan.crossfeed.mode)
-        assertEquals(68, plan.totalMacPerSample)
+        // Crossfeed alone cannot boost, so the limiter's share is not counted.
+        assertEquals(56, plan.totalMacPerSample)
+        assertFalse(plan.canBoost)
+        assertFalse(plan.neutral)
         assertTrue(plan.withinBudget)
+    }
+
+    @Test
+    fun droppedMixerIsNeutralAndCannotBoost() {
+        val params = DspParams(
+            mixer = MixerParams(dry = 1f, rackSend = 0.5f, roomSend = 0.5f),
+        )
+        val plan = planEngines(params)
+        assertEquals(null, plan.mixer)
+        assertTrue(plan.neutral)
+        assertFalse(plan.canBoost)
+        assertFalse(plan.canBoostOn(1))
+        val processor = DspAudioProcessor().apply {
+            this.params = params
+            configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        assertFalse(processor.effectiveNeutral)
+        val input = pcm16Stereo(1_000) { sin(it / 10.0).toFloat() * 0.5f }
+        val copy = ByteBuffer.allocate(input.remaining()).put(input.duplicate()).apply { flip() }
+        processor.queueInput(input)
+        val out = processor.output
+        assertTrue(processor.effectiveNeutral)
+        assertEquals(copy.remaining(), out.remaining())
+        while (copy.hasRemaining()) assertEquals(copy.get(), out.get())
+    }
+
+    @Test
+    fun shedPlanStopsPayingForBoostThatNoLongerRuns() {
+        val params = DspParams(bassBoost = 500, clarity = true, tier = DeviceTier.FLAGSHIP)
+        val whole = planEngines(params)
+        assertTrue(whole.canBoost)
+        assertFalse(whole.neutral)
+        val shed = planEngines(params, shedLevel = 3)
+        assertEquals(EqLevel.SIMPLE, shed.eqLevel)
+        assertFalse(shed.canBoost)
+        assertTrue(shed.neutral)
+        assertTrue(shed.totalMacPerSample < whole.totalMacPerSample)
+        // A listener EQ boost still running at SIMPLE keeps its limiter.
+        val band = DspParams(
+            EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) 3f else 0f }),
+        )
+        val simple = planEngines(band, shedLevel = 3)
+        assertEquals(EqLevel.SIMPLE, simple.eqLevel)
+        assertTrue(simple.canBoost)
+        assertTrue(simple.baseCanBoost)
+        // EqLevel.OFF leaves stereo balance active but cannot boost; mono
+        // does not run the stereo-only balance, so it passes untouched.
+        val balanced = DspParams(EqualizerSettings(enabled = true, balance = 0.5f))
+        val off = planEngines(balanced, shedLevel = 4)
+        assertEquals(EqLevel.OFF, off.eqLevel)
+        assertFalse(off.canBoost)
+        assertFalse(off.neutral)
+        assertFalse(off.baseActive)
+        assertTrue(off.neutralOn(1))
+        assertFalse(off.neutralOn(2))
+    }
+
+    @Test
+    fun monoIgnoresStereoOnlyBoostsAndSkipsTheLimiter() {
+        val params = DspParams(spatial = true, tier = DeviceTier.FLAGSHIP)
+        val plan = planEngines(params)
+        assertTrue(plan.spatialWiden)
+        assertTrue(plan.canBoost)
+        assertFalse(plan.canBoostOn(1))
+        val processor = DspAudioProcessor().apply {
+            this.params = params
+            configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        val input = ByteBuffer.allocateDirect(500 * 2).order(ByteOrder.nativeOrder())
+        repeat(500) { input.putShort((sin(it / 8.0) * 12_000).toInt().toShort()) }
+        input.flip()
+        val copy = ByteBuffer.allocate(input.remaining()).put(input.duplicate()).apply { flip() }
+        processor.queueInput(input)
+        val out = processor.output
+        assertEquals(copy.remaining(), out.remaining())
+        while (copy.hasRemaining()) assertEquals(copy.get(), out.get())
+        // The same layout still runs the limiter for an EQ boost that can run.
+        val boosted = planEngines(
+            DspParams(EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) 3f else 0f })),
+        )
+        assertTrue(boosted.canBoostOn(1))
+    }
+
+    @Test
+    fun sheddingTheBoostStopsTheLimiterAndReturnsToTheFastPath() {
+        val active = DspParams(bassBoost = 500, clarity = true, tier = DeviceTier.LOW)
+        val processor = DspAudioProcessor().apply {
+            params = active
+            configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        processor.queueInput(pcm16Stereo(256) { sin(it / 8.0).toFloat() * 0.4f })
+        assertFalse(processor.effectiveNeutral)
+        assertFalse(processor.passThroughReady)
+        // A heavy correction pushes the low tier's plan to SIMPLE, which
+        // stands the boost stages down: the raw params still ask for them,
+        // but the plan no longer runs any of them.
+        val shed = active.copy(
+            equalizer = EqualizerSettings(
+                headphone = HeadphoneEq(
+                    name = "test",
+                    source = "test",
+                    preampDb = 0f,
+                    filters = List(100) { ParametricFilter(FilterType.PEAK, 1_000f, 1f, 1f) },
+                ),
+            ),
+        )
+        val plan = planEngines(shed)
+        assertEquals(EqLevel.SIMPLE, plan.eqLevel)
+        assertTrue(plan.neutral)
+        assertFalse(plan.canBoost)
+        processor.params = shed
+        val first = pcm16Stereo(256) { sin(it / 7.0).toFloat() * 0.4f }
+        val copy = ByteBuffer.allocate(first.remaining()).put(first.duplicate()).apply { flip() }
+        processor.queueInput(first)
+        assertTrue(processor.effectiveNeutral)
+        assertFalse(processor.passThroughReady)
+        val out = processor.output
+        var changed = false
+        while (copy.hasRemaining()) {
+            if (copy.get() != out.get()) {
+                changed = true
+                break
+            }
+        }
+        assertTrue("the leaving limiter still shapes the first buffer", changed)
+        // Enough buffers for the 30 ms cascade fade, the limiter's 4 ms
+        // crossfade and the 20 ms preamp glide to settle; then the chain
+        // copies untouched again.
+        repeat(40) { i ->
+            processor.queueInput(pcm16Stereo(256) { sin((it + i) / 9.0).toFloat() * 0.4f })
+            processor.output
+        }
+        assertTrue(processor.passThroughReady)
+        val last = pcm16Stereo(256) { sin(it / 11.0).toFloat() * 0.4f }
+        val lastCopy = ByteBuffer.allocate(last.remaining()).put(last.duplicate()).apply { flip() }
+        processor.queueInput(last)
+        val tail = processor.output
+        assertEquals(lastCopy.remaining(), tail.remaining())
+        while (lastCopy.hasRemaining()) assertEquals(lastCopy.get(), tail.get())
     }
 
     @Test
