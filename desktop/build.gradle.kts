@@ -58,6 +58,7 @@ val sharedFromCore = listOf(
     "com/opentune/data/covers/ArtistSignatures.kt",
     // Lyrics from every source the phone asks, without the romanizer (Android's ICU).
     "com/opentune/data/lyrics/LyricsRepository.kt",
+    "com/opentune/data/lyrics/LyricsMemoryCache.kt",
     // Lyrics kept between launches, and the one-time tips (the dock's Search orb points one out).
     "com/opentune/data/lyrics/LyricsDisk.kt",
     "com/opentune/data/tips/Tips.kt",
