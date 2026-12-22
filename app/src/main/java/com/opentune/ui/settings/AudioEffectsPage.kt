@@ -779,7 +779,7 @@ private fun LoudnessCard(session: AudioEffectsSession) {
                                     LoudnessOrigin.YOUTUBE -> "YouTube's measurement"
                                     LoudnessOrigin.FILE -> "measured from the file"
                                     LoudnessOrigin.DOWNLOAD -> "measured from the download"
-                                    null -> "measured"
+                                    else -> "measured"
                                 }
                                 "This song: ${if (gain >= 0) "+" else ""}${"%.1f".format(gain)} dB, $origin"
                             }
@@ -787,7 +787,8 @@ private fun LoudnessCard(session: AudioEffectsSession) {
                             LoudnessState.UNAVAILABLE -> "This song: no loudness figure, playing at its own level"
                             LoudnessState.BYPASSED -> "Bit-perfect output: levelling stands aside"
                             LoudnessState.NO_EFFECT -> "This phone would not give its loudness effect; songs play at their own level"
-                            LoudnessState.OFF, null -> "Play a song to see its levelling here"
+                            LoudnessState.OFF -> "Play a song to see its levelling here"
+                            null -> "Play a song to see its levelling here"
                         },
                     )
                 }
