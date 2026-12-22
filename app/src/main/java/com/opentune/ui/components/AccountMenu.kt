@@ -43,7 +43,9 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
@@ -255,7 +257,13 @@ fun AccountMorphContainer(
             }
             if (state.present && nav != null) {
                 Box(
-                    Modifier.layoutId("card").testTag("account-card")
+                    Modifier.layoutId("card")
+                        // The offset leads the chain: whatever follows it
+                        // (tag, taps, dialog semantics) takes its bounds
+                        // from where the card is drawn, not from the
+                        // pill's slot it is measured in.
+                        .offset { IntOffset(if (rtl) 0 else pillSize.width - cardWidthPx, 0) }
+                        .testTag("account-card")
                         // The card container itself holds taps while
                         // open: a tap on its face — padding, the
                         // heading, between rows — goes nowhere instead
@@ -269,7 +277,6 @@ fun AccountMorphContainer(
                             if (state.open) detectTapGestures {}
                         }
                         .semantics { dialog() }
-                        .offset { IntOffset(if (rtl) 0 else pillSize.width - cardWidthPx, 0) }
                         .requiredWidth(cardWidth)
                         .heightIn(max = cardMaxHeight)
                         .graphicsLayer {
@@ -320,7 +327,15 @@ private fun morphFade(p: Float, from: Float, to: Float): Float {
     return t * t * (3f - 2f * t)
 }
 
-/** The grown card's clip at [p]: the pill's bounds easing to the card's, end-anchored. */
+/** The morph's geometry at [p], in the card's own space: the pill's bounds easing to the card's, end-anchored. */
+internal fun morphBounds(p: Float, pill: Size, card: Size, rtl: Boolean): Rect {
+    val w = pill.width + (card.width - pill.width) * p
+    val h = pill.height + (card.height - pill.height) * p
+    val left = if (rtl) 0f else card.width - w
+    return Rect(left, 0f, left + w, h)
+}
+
+/** The grown card's clip at [p]. */
 private class MorphShape : Shape {
     var p = 0f
     var pillWidth = 0f
@@ -328,12 +343,10 @@ private class MorphShape : Shape {
     var rtl = false
     var cardRadius = 0f
 
-    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val w = pillWidth + (size.width - pillWidth) * p
-        val h = pillHeight + (size.height - pillHeight) * p
-        val left = if (rtl) 0f else size.width - w
-        val radius = (pillHeight / 2f + (cardRadius - pillHeight / 2f) * p).coerceAtMost(minOf(w, h) / 2f)
-        return Outline.Rounded(RoundRect(left, 0f, left + w, h, CornerRadius(radius)))
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val bounds = morphBounds(p, Size(pillWidth, pillHeight), size, rtl)
+        val radius = (pillHeight / 2f + (cardRadius - pillHeight / 2f) * p).coerceAtMost(minOf(bounds.width, bounds.height) / 2f)
+        return Outline.Rounded(RoundRect(bounds, CornerRadius(radius)))
     }
 }
 

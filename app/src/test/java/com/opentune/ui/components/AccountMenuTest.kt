@@ -13,6 +13,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,23 +66,50 @@ class AccountMenuTest {
         assertEquals("login", went)
     }
 
-    /** Mid-morph the card is between the pill and its full width, end edge fixed. */
+    /**
+     * The morph's end states, in the composed tree: closed, no card; open,
+     * the card hangs from the pill's top end corner at its full width;
+     * closed again, it leaves. The growth between the two is geometry,
+     * checked without a clock in [theClipGrowsFromThePillsEndCorner].
+     */
     @Test fun cardGrowsOutOfThePill() {
         val nav = AccountMenuNav({}, {}, {})
         val state = AccountMorphState()
         pill(nav, state)
+        compose.waitForIdle()
         val density = compose.activity.resources.displayMetrics.density
+        assertEquals(0f, state.progress.value, 0.01f)
+        assertEquals(false, state.present)
         state.show()
-        compose.mainClock.advanceTimeBy(120)
-        // The clip is draw-only, so the morph itself is read off the state:
-        // partway at 120ms, landed after, with the card's end edge on the pill's.
-        assert(state.progress.value > 0f && state.progress.value < 1f) { "progress ${state.progress.value}" }
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
-        val full = compose.onNodeWithTag("account-card").fetchSemanticsNode().boundsInWindow
+        assertEquals(true, state.present)
         assertEquals(1f, state.progress.value, 0.01f)
+        assertEquals(true, state.settled)
+        val full = compose.onNodeWithTag("account-card").fetchSemanticsNode().boundsInWindow
+        assertEquals(16f, full.left / density, 1f)
         assertEquals((411 - 16).toFloat(), full.right / density, 1f)
         assertEquals(8f, full.top / density, 1f)
+        state.close()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertEquals(0f, state.progress.value, 0.01f)
+        assertEquals(false, state.present)
+    }
+
+    /** At rest the clip is the pill, landed it is the card, and the end edge never moves. */
+    @Test fun theClipGrowsFromThePillsEndCorner() {
+        val pill = Size(96f, 48f)
+        val card = Size(379f, 500f)
+        for (rtl in listOf(false, true)) {
+            val pillLeft = if (rtl) 0f else card.width - pill.width
+            assertEquals(Rect(Offset(pillLeft, 0f), pill), morphBounds(0f, pill, card, rtl))
+            assertEquals(Rect(Offset.Zero, card), morphBounds(1f, pill, card, rtl))
+            val half = morphBounds(0.5f, pill, card, rtl)
+            assertEquals(237.5f, half.width, 0.01f)
+            assertEquals(274f, half.height, 0.01f)
+            assertEquals(if (rtl) 0f else card.width, if (rtl) half.left else half.right, 0.01f)
+        }
     }
 
     @Test fun settingsLeadsToSettings() {
@@ -151,8 +181,9 @@ class AccountMenuTest {
         state.show()
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
-        // The card takes its taps itself, so its title's node is the whole card.
-        val card = compose.onNodeWithText("Account").fetchSemanticsNode().boundsInWindow
+        // The card's own node, by its tag: its title's node is only the
+        // title's bounds, wherever the card hangs.
+        val card = compose.onNodeWithTag("account-card").fetchSemanticsNode().boundsInWindow
         val settings = compose.onNodeWithText("Settings").fetchSemanticsNode().boundsInWindow
         val dp = { r: androidx.compose.ui.geometry.Rect -> "(${r.left / density}, ${r.top / density}, ${r.right / density}, ${r.bottom / density}) dp" }
         // Hanging from the pill's left edge, at the width of the screen less its margins.

@@ -230,7 +230,7 @@ private fun RoomCard(session: AudioEffectsSession, onOpenRoom: () -> Unit) {
     // into its own page, where the placing and shaping live.
     EffectCard(
         motion = session.motion,
-        activeWhenVisible = pb.room.enabled,
+        activeWhenVisible = true,
         still = still,
         title = "3D room",
         summary = if (pb.room.enabled) {
@@ -408,7 +408,7 @@ private fun ReverbCard(session: AudioEffectsSession) {
     }
     EffectCard(
         motion = session.motion,
-        activeWhenVisible = sound.reverb != ReverbLevel.OFF,
+        activeWhenVisible = true,
         still = still,
         title = "Reverb",
         summary = "The space the music plays in, from a small room to a hall",
@@ -954,7 +954,11 @@ private fun StudioRackCard(session: AudioEffectsSession) {
     // Each unit is its own switch in the footer, standing
     // whether the rack is on or not; the options hold the
     // main knob of every unit that is on, so the card never
-    // shows a slider for a unit that is silent.
+    // shows a slider for a unit that is silent. The footer
+    // folds like the settings groups fold: the first units
+    // stand, the rest wait behind the general "See N more"
+    // row, its count taken from the units themselves.
+    var unitsOpen by rememberSaveable { mutableStateOf(false) }
     EffectCard(
         motion = session.motion,
         activeWhenVisible = eng.studioRack,
@@ -1064,69 +1068,104 @@ private fun StudioRackCard(session: AudioEffectsSession) {
             }
         },
         footer = {
-            RowDivider()
-            ToggleRow(
-                "Gate", eng.gate,
-                { v -> updateEngines { it.copy(gate = v) } },
-                summary = "Silence under the threshold stays silent",
-                icon = ImageVector.vectorResource(AppIcons.BlurOff),
+            val units: List<@Composable () -> Unit> = listOf(
+                {
+                    ToggleRow(
+                        "Gate", eng.gate,
+                        { v -> updateEngines { it.copy(gate = v) } },
+                        summary = "Silence under the threshold stays silent",
+                        icon = ImageVector.vectorResource(AppIcons.BlurOff),
+                    )
+                },
+                {
+                    ToggleRow(
+                        "Compressor", eng.compressor,
+                        { v -> updateEngines { it.copy(compressor = v) } },
+                        summary = "Loud parts held, quiet parts lifted",
+                        icon = ImageVector.vectorResource(AppIcons.GraphicEq),
+                    )
+                },
+                {
+                    ToggleRow(
+                        "Transient", eng.transient,
+                        { v -> updateEngines { it.copy(transient = v) } },
+                        summary = "The attack of each note, sharpened or softened",
+                        icon = ImageVector.vectorResource(AppIcons.Flare),
+                    )
+                },
+                {
+                    ToggleRow(
+                        "Saturation", eng.saturation,
+                        { v -> updateEngines { it.copy(saturation = v) } },
+                        summary = "Warm drive that thickens as it rises",
+                        icon = ImageVector.vectorResource(AppIcons.Gradient),
+                    )
+                },
+                {
+                    ToggleRow(
+                        "Filter", eng.filter,
+                        { v -> updateEngines { it.copy(filter = v) } },
+                        summary = "Everything above the cutoff rolls away",
+                        icon = ImageVector.vectorResource(AppIcons.FilterAlt),
+                    )
+                },
+                {
+                    ToggleRow(
+                        "Chorus", eng.chorus,
+                        { v -> updateEngines { it.copy(chorus = v) } },
+                        summary = "A slow-moving copy thickens the sound",
+                        icon = ImageVector.vectorResource(AppIcons.Waves),
+                    )
+                },
+                {
+                    ToggleRow(
+                        "Delay", eng.delay,
+                        { v -> updateEngines { it.copy(delay = v) } },
+                        summary = "Echoes that answer each note",
+                        icon = ImageVector.vectorResource(AppIcons.Timer),
+                    )
+                },
+                {
+                    ToggleRow(
+                        "Stereo", eng.stereo,
+                        { v -> updateEngines { it.copy(stereo = v) } },
+                        summary = "How wide the two sides stand apart",
+                        icon = ImageVector.vectorResource(AppIcons.SwapHoriz),
+                    )
+                },
+                {
+                    ToggleRow(
+                        "Mono", eng.mono,
+                        { v -> updateEngines { it.copy(mono = v) } },
+                        summary = "Both sides folded into one",
+                        icon = ImageVector.vectorResource(AppIcons.Lens),
+                    )
+                },
             )
-            RowDivider()
-            ToggleRow(
-                "Compressor", eng.compressor,
-                { v -> updateEngines { it.copy(compressor = v) } },
-                summary = "Loud parts held, quiet parts lifted",
-                icon = ImageVector.vectorResource(AppIcons.GraphicEq),
-            )
-            RowDivider()
-            ToggleRow(
-                "Transient", eng.transient,
-                { v -> updateEngines { it.copy(transient = v) } },
-                summary = "The attack of each note, sharpened or softened",
-                icon = ImageVector.vectorResource(AppIcons.Flare),
-            )
-            RowDivider()
-            ToggleRow(
-                "Saturation", eng.saturation,
-                { v -> updateEngines { it.copy(saturation = v) } },
-                summary = "Warm drive that thickens as it rises",
-                icon = ImageVector.vectorResource(AppIcons.Gradient),
-            )
-            RowDivider()
-            ToggleRow(
-                "Filter", eng.filter,
-                { v -> updateEngines { it.copy(filter = v) } },
-                summary = "Everything above the cutoff rolls away",
-                icon = ImageVector.vectorResource(AppIcons.FilterAlt),
-            )
-            RowDivider()
-            ToggleRow(
-                "Chorus", eng.chorus,
-                { v -> updateEngines { it.copy(chorus = v) } },
-                summary = "A slow-moving copy thickens the sound",
-                icon = ImageVector.vectorResource(AppIcons.Waves),
-            )
-            RowDivider()
-            ToggleRow(
-                "Delay", eng.delay,
-                { v -> updateEngines { it.copy(delay = v) } },
-                summary = "Echoes that answer each note",
-                icon = ImageVector.vectorResource(AppIcons.Timer),
-            )
-            RowDivider()
-            ToggleRow(
-                "Stereo", eng.stereo,
-                { v -> updateEngines { it.copy(stereo = v) } },
-                summary = "How wide the two sides stand apart",
-                icon = ImageVector.vectorResource(AppIcons.SwapHoriz),
-            )
-            RowDivider()
-            ToggleRow(
-                "Mono", eng.mono,
-                { v -> updateEngines { it.copy(mono = v) } },
-                summary = "Both sides folded into one",
-                icon = ImageVector.vectorResource(AppIcons.Lens),
-            )
+            // The folded head the folded groups keep: three
+            // rows stand, the rest are counted, never guessed.
+            val shown = minOf(3, units.size)
+            val hidden = units.size - shown
+            units.take(shown).forEach { unit ->
+                RowDivider()
+                unit()
+            }
+            if (hidden > 0) {
+                AnimatedVisibility(
+                    visible = unitsOpen,
+                    enter = if (still) fadeIn(tween(0)) else expandVertically(tween(220)) + fadeIn(tween(220)),
+                    exit = if (still) fadeOut(tween(0)) else shrinkVertically(tween(180)) + fadeOut(tween(180)),
+                ) {
+                    Column {
+                        units.drop(shown).forEach { unit ->
+                            RowDivider()
+                            unit()
+                        }
+                    }
+                }
+                RowDivider()
+                SeeMoreRow(open = unitsOpen, hidden = hidden) { unitsOpen = !unitsOpen }
+            }
         },
     )
 }
@@ -1414,8 +1453,8 @@ private fun CrossfeedPreview(
 
         val inside = 1f - shown
         if (inside > 0.01f) {
-            drawCircle(primary.copy(alpha = 0.7f * inside), 5.dp.toPx(), Offset(head.x - r * 0.45f, head.y))
-            drawCircle(tertiary.copy(alpha = 0.7f * inside), 5.dp.toPx(), Offset(head.x + r * 0.45f, head.y))
+            drawCircle(primary.copy(alpha = 0.7f * inside), (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(), Offset(head.x - r * 0.45f, head.y))
+            drawCircle(tertiary.copy(alpha = 0.7f * inside), (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(), Offset(head.x + r * 0.45f, head.y))
         }
         if (shown <= 0.01f) return@Canvas
 
@@ -1444,8 +1483,8 @@ private fun CrossfeedPreview(
             }
             leak(earL, earR, primary)
             leak(earR, earL, tertiary)
-            drawCircle(primary.copy(alpha = 0.8f * cross), 5.dp.toPx(), Offset(earL.x - 10.dp.toPx(), earL.y))
-            drawCircle(tertiary.copy(alpha = 0.8f * cross), 5.dp.toPx(), Offset(earR.x + 10.dp.toPx(), earR.y))
+            drawCircle(primary.copy(alpha = 0.8f * cross), (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(), Offset(earL.x - 10.dp.toPx(), earL.y))
+            drawCircle(tertiary.copy(alpha = 0.8f * cross), (5f + 2f * PreviewSong.punch.floatValue).dp.toPx(), Offset(earR.x + 10.dp.toPx(), earR.y))
         }
 
         // Virtual speakers: boxes on the ring at the chosen angle.
@@ -1986,7 +2025,7 @@ private fun EffectCard(
     footer: (@Composable () -> Unit)? = null,
 ) {
     GroupCard(Modifier.padding(top = 12.dp)) {
-        EffectStage(motion, activeWhenVisible, still, onOpen, preview)
+        EffectStage(motion, activeWhenVisible, still, PreviewKinds.forCard(title), onOpen, preview)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -2074,11 +2113,12 @@ private fun EffectStage(
     motion: PreviewMotion,
     activeWhenVisible: Boolean,
     still: Boolean,
+    kind: PreviewKind,
     onOpen: (() -> Unit)?,
     preview: @Composable (PreviewFrame) -> Unit,
 ) {
     var visible by remember { mutableStateOf(false) }
-    val time = motion.rememberTime(activeWhenVisible, visible, still)
+    val time = motion.rememberTime(activeWhenVisible, visible, still, kind)
     Box(
         Modifier
             .fillMaxWidth()
@@ -2173,7 +2213,7 @@ internal fun RoomStage(session: RoomPageSession, collapse: Float) {
     val still = ui.reduceAnimation || ui.liteMode || !LocalPreviewLive.current
     val room = pb.room
     val motion = rememberPreviewMotion(still)
-    val roomTime = motion.rememberTime(room.enabled, session.stageVisible, still)
+    val roomTime = motion.rememberTime(room.enabled, session.stageVisible, still, PreviewKind.SETTING_DRIVEN)
     fun move(source: Boolean, x: Float, y: Float) =
         AppSettings.updatePlayback {
             it.copy(

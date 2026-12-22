@@ -131,6 +131,15 @@ internal val SETTINGS_CATEGORIES = listOf(
             ),
         ),
     ),
+    // Audio sources' own page, opened from the Audio sources row on the
+    // Audio quality page. A page of its own rather than settings rows, so
+    // it claims none: the sources in their order are its content, and the
+    // row that opens it stays claimed on Audio quality, where search
+    // finds it.
+    SettingsCategory(
+        "audio-sources", "Audio sources", "Lossless sources in the order they're tried", AppIcons.Extension,
+        emptyList(),
+    ),
     // Audio Lab section page, opened from Audio Lab's Transition row.
     SettingsCategory(
         "audio-transition", "Transition", "How one song becomes the next", AppIcons.Animation,
@@ -255,7 +264,7 @@ internal val SETTINGS_CATEGORIES = listOf(
  * the page that opens it. Back from a nested page returns to its parent, and
  * search names a nested setting by its parent page and its group.
  */
-internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account", "audio-equalizer" to "audio", "audio-effects" to "audio", "audio-quality" to "audio", "audio-transition" to "audio", "audio-output" to "audio", "audio-room" to "audio-effects")
+internal val NESTED_PAGES = mapOf("discordcard" to "account", "amazonmatches" to "account", "audio-equalizer" to "audio", "audio-effects" to "audio", "audio-quality" to "audio", "audio-sources" to "audio-quality", "audio-transition" to "audio", "audio-output" to "audio", "audio-room" to "audio-effects")
 
 /**
  * A page whose sections are pages of their own: parent page to its section
