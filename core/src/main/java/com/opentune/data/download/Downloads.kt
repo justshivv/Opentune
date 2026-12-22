@@ -221,8 +221,7 @@ object Downloads {
 
     /** Saves at once a change still waiting for its save. */
     fun flush() {
-        val f = saved ?: return
-        runCatching { f.write(json.encodeToString(serializer, persisted(_entries.value))) }
+        saved?.flushIfDirty { json.encodeToString(serializer, persisted(_entries.value)) }
     }
 
     /** Widens stored credits from the library's fullest known lines, under the same rule as everywhere. */
