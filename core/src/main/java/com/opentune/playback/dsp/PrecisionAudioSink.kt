@@ -388,10 +388,17 @@ class Dither16(channels: Int) {
     }
 
     fun encode(sample: Float, channel: Int): Short {
-        if (sample == 0f) { error[channel] = 0f; return 0 }
+        if (sample == 0f || !sample.isFinite()) { error[channel] = 0f; return 0 }
         val desired = sample * 32767f + error[channel]
-        val q = Math.round(desired + current).coerceIn(-32768, 32767)
-        error[channel] = desired - q
+        val rounded = Math.round(desired + current)
+        val q = rounded.coerceIn(-32768, 32767)
+        // The carried error is a rounding remainder, never more than
+        // one step: an over-range sample clamps the output, and
+        // carrying the clamped-off part forward would pin every
+        // following sample at full scale while the integrator
+        // unwound. A clamped frame therefore resets the error, and
+        // an ordinary one is clamped to one step either way.
+        error[channel] = if (q != rounded) 0f else (desired - q).coerceIn(-1f, 1f)
         return q.toShort()
     }
 }

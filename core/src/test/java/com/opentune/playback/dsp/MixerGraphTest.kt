@@ -168,6 +168,24 @@ class MixerGraphTest {
     }
 
     @Test
+    fun resetClearsBusProcessorsToo() {
+        // A processor holding state — a rack, a room — must not keep
+        // the sound it froze with when the graph is reset.
+        var resets = 0
+        val processor = object : BusProcessor {
+            override fun process(buffer: FloatArray, offset: Int, frames: Int) {}
+            override fun reset() {
+                resets++
+            }
+        }
+        val graph = MixerGraphBuilder(frames, 100)
+            .addBus(BusSpec("a", processor = processor))
+            .build()
+        graph.reset()
+        assertEquals(1, resets)
+    }
+
+    @Test
     fun unknownBusAndDuplicateIdsAreRejected() {
         assertThrows(MixerGraphException::class.java) {
             MixerGraphBuilder(frames, 100)

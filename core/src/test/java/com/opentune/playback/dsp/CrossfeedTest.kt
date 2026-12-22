@@ -192,6 +192,76 @@ class CrossfeedTest {
     }
 
     @Test
+    fun switchingOffGlidesInsteadOfSnappingToDry() {
+        // Hard-left low sound crosses audibly; switching off must
+        // fade that crossing out over the glide, not cut it to dry
+        // in the frame the switch moves.
+        val engine = Crossfeed(sampleRate)
+        val on = CrossfeedParams(mode = CrossfeedMode.CROSSFEED, amount = 1f)
+        val off = CrossfeedParams(mode = CrossfeedMode.OFF)
+        var crossed = 0f
+        repeat(sampleRate / 2) {
+            val frame = floatArrayOf(0.5f, 0f)
+            engine.process(frame, 2, on)
+            crossed = frame[1]
+        }
+        assertTrue("crossed $crossed", crossed > 0.1f)
+        assertTrue(engine.audible)
+        // The first frame after the switch still carries nearly all
+        // of the crossing; a snap would read exactly dry.
+        val first = floatArrayOf(0.5f, 0f)
+        engine.process(first, 2, off)
+        assertTrue("first ${first[1]} vs crossed $crossed", first[1] > crossed * 0.9f)
+        // And it does arrive at dry, bit for bit, once settled.
+        var settled = floatArrayOf(0f, 0f)
+        repeat(sampleRate) {
+            settled = floatArrayOf(0.5f, 0f)
+            engine.process(settled, 2, off)
+        }
+        assertEquals(0.5f, settled[0])
+        assertEquals(0f, settled[1])
+        assertFalse(engine.audible)
+    }
+
+    @Test
+    fun switchingModesCrossfadesWhatIsHeard() {
+        // Crossfeed to virtual speakers on a steady hard-left tone:
+        // the right ear's level must travel between the two modes'
+        // levels, never step to the new one in a single frame.
+        val engine = Crossfeed(sampleRate)
+        val crossfeed = CrossfeedParams(mode = CrossfeedMode.CROSSFEED, amount = 1f)
+        val speakers = CrossfeedParams(mode = CrossfeedMode.VIRTUAL_SPEAKERS, amount = 1f)
+        var before = 0f
+        repeat(sampleRate / 2) {
+            val frame = floatArrayOf(0.5f, 0f)
+            engine.process(frame, 2, crossfeed)
+            before = frame[1]
+        }
+        val first = floatArrayOf(0.5f, 0f)
+        engine.process(first, 2, speakers)
+        assertTrue(
+            "step from $before to ${first[1]}",
+            abs(first[1] - before) < 0.02f,
+        )
+        // Settled, it stands at the speakers' own level, which a
+        // fresh engine reaches without any switch.
+        var settled = 0f
+        repeat(sampleRate) {
+            val frame = floatArrayOf(0.5f, 0f)
+            engine.process(frame, 2, speakers)
+            settled = frame[1]
+        }
+        val fresh = Crossfeed(sampleRate)
+        var freshLevel = 0f
+        repeat(sampleRate) {
+            val frame = floatArrayOf(0.5f, 0f)
+            fresh.process(frame, 2, speakers)
+            freshLevel = frame[1]
+        }
+        assertEquals(freshLevel, settled, 0.01f)
+    }
+
+    @Test
     fun nonFiniteInputCannotPoisonTheStates() {
         val params = CrossfeedParams(mode = CrossfeedMode.CROSSFEED)
         val engine = Crossfeed(sampleRate)

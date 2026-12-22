@@ -99,6 +99,13 @@ internal object HubWidgets {
     private var accent: Pair<Bitmap?, Int>? = null
     private fun ids(context: Context, manager: AppWidgetManager) = manager.getAppWidgetIds(ComponentName(context, HubWidget::class.java))
 
+    /** Drops decoded covers when the system trims memory; they reload on next render. */
+    fun trimCovers() {
+        covers.evictAll()
+        failed.clear()
+        accent = null
+    }
+
     fun tab(context: Context): Tab {
         val name = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(TAB_KEY, null)
         return Tab.entries.firstOrNull { it.name == name } ?: Tab.HOME

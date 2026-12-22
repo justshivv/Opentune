@@ -247,6 +247,31 @@ class StudioRackTest {
     }
 
     @Test
+    fun aUnitSwitchedBackOnDoesNotReplayWhatItFrozeWith() {
+        // Fill the delay ring, switch the unit off until its fade is
+        // fully out, then on again over silence: the repeats from
+        // before the switch must not resurface.
+        val rack = StudioRack(sampleRate)
+        val on = StudioRackParams(
+            delay = DelayParams(enabled = true, timeMs = 100f, feedback = 0.9f, mix = 1f),
+        )
+        val off = StudioRackParams(
+            delay = DelayParams(enabled = false, timeMs = 100f, feedback = 0.9f, mix = 1f),
+        )
+        rack.configure(on)
+        settle(rack)
+        val loud = FloatArray(sampleRate * 2) { 0.8f }
+        rack.process(loud, 0, sampleRate)
+        rack.configure(off)
+        val fading = FloatArray(sampleRate * 2)
+        rack.process(fading, 0, sampleRate)
+        rack.configure(on)
+        val silence = FloatArray(sampleRate * 2)
+        rack.process(silence, 0, sampleRate)
+        assertTrue("peak ${peak(silence, 0)}", peak(silence, 0) < 0.01f)
+    }
+
+    @Test
     fun outOfRangeParametersAreClampedNotCrashing() {
         val rack = StudioRack(sampleRate)
         rack.configure(

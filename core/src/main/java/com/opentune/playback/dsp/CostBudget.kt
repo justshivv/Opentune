@@ -328,7 +328,10 @@ enum class WatchdogState {
  * A pause is measured, not blind: while paused, blocks are still
  * timed, and if the shed chain still overruns — the overrun came
  * from the older chain — the watchdog sheds the next stage at
- * once instead of re-admitting anything. There is no cycle of
+ * once instead of re-admitting anything. Each escalation also
+ * doubles the cooldown (capped at [MAX_COOLDOWN_MS]): a chain that
+ * overruns even shed waits longer before anything is re-admitted.
+ * There is no cycle of
  * engines toggling on and off against an overrun they never caused.
  *
  * Cooldown and probation are counted in audio time, from the
@@ -352,6 +355,7 @@ class CpuWatchdog(
     private val overrunLimit: Int = 4,
     private val cooldownMs: Long = 2_000,
     private val probationMs: Long = 3_000,
+    private val sustainedMs: Long = SUSTAINED_OVERRUN_MS,
     private val clockNanos: () -> Long = System::nanoTime,
 ) {
     init {
@@ -360,6 +364,7 @@ class CpuWatchdog(
         require(overrunLimit in 1..64) { "overrun limit out of range" }
         require(cooldownMs in 1..60_000) { "cooldown out of range" }
         require(probationMs in 1..60_000) { "probation out of range" }
+        require(sustainedMs in 0..60_000) { "sustained out of range" }
     }
 
     var state: WatchdogState = WatchdogState.RUNNING
@@ -389,6 +394,8 @@ class CpuWatchdog(
         private set
 
     private var consecutiveOverruns = 0
+    private var consecutiveOverrunFrames = 0L
+    private var graceFrames = 0L
     private var pausedFrames = 0L
     private var cleanFrames = 0L
     private var failedProbations = 0
@@ -403,6 +410,27 @@ class CpuWatchdog(
     private fun framesFor(ms: Long): Long = ms * sampleRate / 1_000
 
     /**
+     * Cold-start grace: the first [ms] of audio after a configure or a
+     * parameters change is not evidence of a runaway chain — JIT, first
+     * plan, first coefficient refresh and decoder contention all land
+     * there. Overruns inside the grace are ignored; cooldown and
+     * probation time still advance, so recovery is never delayed by it.
+     */
+    fun grace(ms: Long) {
+        graceFrames = max(graceFrames, framesFor(ms))
+    }
+
+    /** An overrun streak is sustained: enough buffers and enough audio time. */
+    private fun sustained(): Boolean =
+        consecutiveOverruns >= overrunLimit &&
+            consecutiveOverrunFrames >= framesFor(sustainedMs)
+
+    private fun clearStreak() {
+        consecutiveOverruns = 0
+        consecutiveOverrunFrames = 0L
+    }
+
+    /**
      * Reports one finished block. [elapsedNanos] is the measured cost of
      * processing [frames] frames. Returns the state after this block.
      */
@@ -412,22 +440,28 @@ class CpuWatchdog(
     ): WatchdogState {
         require(frames > 0) { "frames must be positive" }
         val budgetNanos = (frames.toDouble() / sampleRate * 1e9 * maxBlockFraction).toLong()
-        val overran = elapsedNanos > budgetNanos
+        val inGrace = graceFrames > 0L
+        if (inGrace) graceFrames -= frames
+        val overran = !inGrace && elapsedNanos > budgetNanos
+        if (overran) {
+            consecutiveOverruns++
+            consecutiveOverrunFrames += frames
+        }
         when (state) {
             WatchdogState.RUNNING -> {
                 if (overran) {
-                    if (++consecutiveOverruns >= overrunLimit) {
+                    if (sustained()) {
                         trip(toStage = 1)
                     }
                 } else {
-                    consecutiveOverruns = 0
+                    clearStreak()
                 }
             }
 
             WatchdogState.PAUSED -> {
                 pausedFrames += frames
                 if (overran) {
-                    if (++consecutiveOverruns >= overrunLimit) {
+                    if (sustained()) {
                         // The shed chain still cannot keep time: the
                         // overrun lives in what still stands. Shed
                         // the next stage now, re-admit nothing.
@@ -435,38 +469,38 @@ class CpuWatchdog(
                             trip(toStage = shedLevel + 1)
                         } else {
                             latched = true
-                            consecutiveOverruns = 0
+                            clearStreak()
                         }
                         return state
                     }
                 } else {
-                    consecutiveOverruns = 0
+                    clearStreak()
                 }
                 if (!latched && pausedFrames >= framesFor(currentCooldownMs)) {
                     state = WatchdogState.PROBATION
                     pausedFrames = 0
                     cleanFrames = 0
-                    consecutiveOverruns = 0
+                    clearStreak()
                 }
             }
 
             WatchdogState.PROBATION -> {
                 if (overran) {
                     cleanFrames = 0
-                    if (++consecutiveOverruns >= overrunLimit) {
+                    if (sustained()) {
                         // The re-admitted stage cannot keep time:
                         // back to the shed stage it came from, with
                         // a longer wait before the next attempt.
                         state = WatchdogState.PAUSED
                         pausedFrames = 0
-                        consecutiveOverruns = 0
+                        clearStreak()
                         currentCooldownMs = min(currentCooldownMs * 2, MAX_COOLDOWN_MS)
                         if (++failedProbations >= MAX_FAILED_PROBATIONS) {
                             latched = true
                         }
                     }
                 } else {
-                    consecutiveOverruns = 0
+                    clearStreak()
                     cleanFrames += frames
                     if (cleanFrames >= framesFor(probationMs)) {
                         // This stage is proven. Re-admit the next
@@ -491,7 +525,7 @@ class CpuWatchdog(
         tripCount++
         pausedFrames = 0
         cleanFrames = 0
-        consecutiveOverruns = 0
+        clearStreak()
         if (toStage > 1) {
             currentCooldownMs = min(currentCooldownMs * 2, MAX_COOLDOWN_MS)
         }
@@ -509,7 +543,7 @@ class CpuWatchdog(
         failedProbations = 0
         currentCooldownMs = cooldownMs
         pausedFrames = 0
-        consecutiveOverruns = 0
+        clearStreak()
         if (state == WatchdogState.RUNNING) shedLevel = 0
     }
 
@@ -526,7 +560,8 @@ class CpuWatchdog(
         state = WatchdogState.RUNNING
         shedLevel = 0
         latched = false
-        consecutiveOverruns = 0
+        clearStreak()
+        graceFrames = 0L
         pausedFrames = 0
         cleanFrames = 0
         failedProbations = 0
@@ -537,6 +572,9 @@ class CpuWatchdog(
         /** The floor stage: everything sheddable is shed. */
         const val MAX_SHED_LEVEL = 4
         const val MAX_FAILED_PROBATIONS = 3
+
+        /** Overruns must span this much audio before they trip a shed. */
+        const val SUSTAINED_OVERRUN_MS = 200L
         const val MAX_COOLDOWN_MS = 30_000L
     }
 }

@@ -48,8 +48,13 @@ internal const val CEILING = 0.98f
  * the mix, so toggling a boost neither clicks nor overshoots. While
  * idle the delay ring still records history (a few writes a frame,
  * output untouched), so engaging crossfades from the sound as it
- * stands, not from stale audio. A non-finite sample is written as
- * silence: it can neither pass nor poison the gain.
+ * stands, not from stale audio. That history is seeded into the
+ * sliding minimum as engaging starts: the last history frame leaves
+ * the delay in the same frame the engage reaches 1, where the soft
+ * limit no longer guards the mix, so its required gain must already
+ * be demanded or a loud transient just before the engage would
+ * leave un-limited. A non-finite sample is written as silence: it
+ * can neither pass nor poison the gain, idle or engaged.
  *
  * Bounded by construction: fixed rings sized by time, no allocation
  * after construction, a handful of operations a frame.
@@ -112,10 +117,14 @@ internal class LookaheadLimiter(
     ) {
         engageTarget = if (enabled) 1f else 0f
         if (idle) {
-            for (c in 0 until channels) delay[c][at] = finite(frame[c])
+            for (c in 0 until channels) {
+                frame[c] = finite(frame[c])
+                delay[c][at] = frame[c]
+            }
             at = (at + 1) % lookaheadFrames
             return
         }
+        if (engage == 0f && engageTarget > 0f) seedHistory()
         val step = 1f / lookaheadFrames
         engage =
             when {
@@ -151,12 +160,13 @@ internal class LookaheadLimiter(
         }
         for (c in 0 until channels) {
             val limited = delay[c][at] * gain
-            delay[c][at] = finite(frame[c])
+            val dry = finite(frame[c])
+            delay[c][at] = dry
             frame[c] =
                 if (engage >= 1f) {
                     limited
                 } else {
-                    softLimitSample(frame[c] + (limited - frame[c]) * engage)
+                    softLimitSample(dry + (limited - dry) * engage)
                 }
         }
         at = (at + 1) % lookaheadFrames
@@ -168,6 +178,31 @@ internal class LookaheadLimiter(
             dequeHead = 0
             dequeTail = 0
         }
+    }
+
+    /**
+     * Demands the gain the recorded history needs, as one entry
+     * standing for the last history frame: it stays in the window
+     * until that frame has left the delay, which is the frame the
+     * engage completes, so the gain has the whole engage to attack
+     * to it. The deque is empty here — cleared when the limiter
+     * last stood fully out, or by [snap] — and frames that entered
+     * while engaging, engaged or leaving were each pushed as they
+     * came, so only idle history ever needs seeding.
+     */
+    private fun seedHistory() {
+        var peak = 0f
+        for (c in 0 until channels) {
+            for (slot in delay[c]) {
+                val a = abs(slot)
+                if (a > peak) peak = a
+            }
+        }
+        if (peak <= ceiling) return
+        dequeIndex[0] = frameIndex - 1
+        dequeValue[0] = ceiling / peak
+        dequeHead = 0
+        dequeTail = 1
     }
 
     /** Enters [required] into the sliding minimum over the delay window. */

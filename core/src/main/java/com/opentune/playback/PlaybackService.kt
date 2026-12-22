@@ -175,7 +175,7 @@ class PlaybackService : MediaLibraryService() {
     private var retriedMediaId: String? = null
 
     private var soundEffects: SoundEffects? = null
-    private val dsp = DspAudioProcessor()
+    private val dsp = DspAudioProcessor().apply { reportsPlan = true }
     /** The same effects, for the bridge player that carries a song across a quality swap. */
     private val bridgeDsp = DspAudioProcessor()
     /** And for the crossfade's tail, which plays out the old song while the next one comes in. */
@@ -395,6 +395,12 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         com.opentune.data.AppInUse.started.value = true
+        // A start with no opening ahead of it (a media button, the widget,
+        // another device handing this one a song) must not leave the
+        // deferred startup work waiting on an opening that is not coming:
+        // the resolver and its neighbours are in that queue. When the
+        // opening did begin, this does nothing and the gate keeps its hold.
+        com.opentune.data.OpeningGate.openForBackgroundStart()
         super.onCreate()
         val context: Context = this
         // What Dolby this device can decode or pass on, before any add-on is asked for it.
@@ -644,7 +650,8 @@ class PlaybackService : MediaLibraryService() {
         // The stem room delays the sound by its sorting window; the
         // heard position stands that far behind the player's clock.
         PlaybackRequests.heardPosition = { (player.currentPosition - stemLatencyMs).coerceAtLeast(0L) }
-        PlaybackRequests.playing = { player.isPlaying }
+        PlaybackRequests.playing = { player.isPlaying && transportFades?.shownPlayWhenReady() != false }
+        publishSongPlaying()
 
         val effects = SoundEffects(player)
         soundEffects = effects
@@ -853,6 +860,10 @@ class PlaybackService : MediaLibraryService() {
             blend = { target, ms, fallback -> crossfade?.blendSkip(target, ms, fallback) == true },
         )
         transportFades = fades
+        // A pause or play press reaches the pictures at the
+        // press itself, not when the fade finishes moving the
+        // raw player.
+        fades.onIntentChanged = { publishSongPlaying() }
         dsp.meter = true
         // Casting: the device follows this player while one is connected; a Music Assistant
         // speaker takes the queue over instead, and the session shows the speaker (handOff).
@@ -993,6 +1004,7 @@ class PlaybackService : MediaLibraryService() {
         if (PlaybackHooks.keepRemote) scope.launch {
             com.opentune.data.connect.Connect.controlling.map { it?.state?.playing == true }.distinctUntilChanged().collect { on ->
                 remotePlaying = on
+                publishSongPlaying()
                 keepConnect(on || keepsLocal())
             }
         }
@@ -1389,6 +1401,31 @@ class PlaybackService : MediaLibraryService() {
     private fun keepsLocal(): Boolean =
         localPlaying && (PlaybackHooks.keepRemote || com.opentune.data.connect.Connect.keepInBackground.value)
 
+    /**
+     * Tells the effect pictures what the song is doing: sounding,
+     * loaded and paused, or nothing loaded at all. They settle
+     * and stand on pause and resume from the pose reached, so
+     * this is published on every change that can move it.
+     */
+    private fun publishSongPlaying() {
+        val p = mediaSession?.player
+        PlaybackRequests.publishSongPlaying(
+            when {
+                remotePlaying -> true
+                p == null || p.currentMediaItem == null -> null
+                // Pause is intent, certain at the press: the
+                // session already shows it while the fade is
+                // still letting the song down. Play is the
+                // opposite — a press on a weak connection may
+                // only be buffering, so sounding is claimed
+                // only when the player really sounds, and
+                // buffering stands held until it does.
+                !p.playWhenReady -> false
+                else -> p.isPlaying
+            },
+        )
+    }
+
     private fun keepConnect(playing: Boolean) {
         if (playing) {
             connectLetGo?.cancel()
@@ -1463,6 +1500,7 @@ class PlaybackService : MediaLibraryService() {
         remotePlayer = null
         PlaybackRequests.heardPosition = null
         PlaybackRequests.playing = null
+        PlaybackRequests.publishSongPlaying(null)
         mediaSession?.run {
             player.removeListener(playerListener)
             player.release()
@@ -1788,6 +1826,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val playerListener = object : Player.Listener {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            publishSongPlaying()
             // Another app took the sound for good (a Reel, a Short): remembered, to play on when it's done.
             // Any other change (a pause or play by hand, the song's end) forgets it.
             pausedForOthersAt = if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) SystemClock.elapsedRealtime() else 0L
@@ -1835,6 +1874,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            publishSongPlaying()
             nowPlayingId = mediaItem?.mediaId
             if (mediaItem?.mediaId != videoModeSongId) videoModeSongId = null
             // A video picked to play as a video (a Home video card): onto its picture as it starts.
@@ -1896,6 +1936,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             localPlaying = isPlaying
+            publishSongPlaying()
             keepConnect(keepsLocal() || remotePlaying)
             mediaSession?.player?.let { watchPlayed(it, isPlaying) }
             if (!isPlaying) mediaSession?.player?.let(::saveEpisodePosition)
@@ -1913,6 +1954,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            publishSongPlaying()
             watchStall(playbackState)
             watchVideoStall(playbackState)
             if (playbackState == Player.STATE_READY) {
@@ -4047,9 +4089,15 @@ class PlaybackService : MediaLibraryService() {
      * changes only when a new output actually opens, not when the mode toggles,
      * so the old sink keeps its gain right up until it is stopped.
      */
-    /** How far behind the player's clock the stem room puts the sound. */
-    @Volatile
-    private var stemLatencyMs: Long = 0L
+    /**
+     * How far behind the player's clock the stem room puts the
+     * sound, read from the processor's plan and engine in force —
+     * never from the tier that was asked for. A plan that degraded
+     * the stem tier or stood the stem room down, and a stream that
+     * is not stereo, therefore report the delay the sound really
+     * carries instead of the requested window.
+     */
+    private val stemLatencyMs: Long get() = dsp.stemLatencyMs
 
     /** The device tier, read once from its signals; Auto quality goes by it. */
     private val deviceTier: DeviceTier by lazy {
@@ -4220,15 +4268,9 @@ class PlaybackService : MediaLibraryService() {
         if (dsp.params != params) dsp.params = params
         if (bridgeDsp.params != params) bridgeDsp.params = params
         if (tailDsp.params != params) tailDsp.params = params
-        // The stem room's window, in heard time: 512 frames on the low
-        // tier, 1024 otherwise, at the rate the sink last reported.
-        stemLatencyMs = if (params.stemRoom == null) {
-            0L
-        } else {
-            val frames = if (params.stemTier == StemTier.LOW) 512L else 1024L
-            val rate = dsp.meterRate.takeIf { it > 0 } ?: 48_000
-            frames * 1_000L / rate
-        }
+        // No stem latency is stated here: it is read live from the
+        // processor (see stemLatencyMs), whose plan decides what
+        // actually stands.
     }
 
     /**
