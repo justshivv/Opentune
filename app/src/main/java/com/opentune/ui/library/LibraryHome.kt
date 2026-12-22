@@ -338,10 +338,11 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     var tappedTab by remember { mutableStateOf<Int?>(null) }
     val spotifyOn by com.opentune.ui.spotify.SpotifyConnection.connected.collectAsState()
     val spotifySync by com.opentune.data.spotify.SpotifySync.status.collectAsState()
-    // Opening Spotify's face asks Spotify what changed, behind the list already here.
+    // Opening Spotify's face lets the automatic check look when due, behind
+    // the list already here; entering the face never forces a sync.
     LaunchedEffect(tab, spotifyOn) {
         if (tab == 4 && spotifyOn) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            com.opentune.ui.spotify.SpotifyConnection.checkPlaylists()
+            com.opentune.ui.spotify.SpotifyConnection.syncIfDue()
         }
     }
     val doneCount = finished.size
@@ -1424,7 +1425,10 @@ fun DownloadsScreen(contentPadding: PaddingValues, actions: SongActions, onBack:
         }
     }
     var fileSeconds by remember { mutableStateOf(0L) }
-    LaunchedEffect(list) {
+    // Progress changes replace the entries map on every tick; only a changed file or duration
+    // should restart reading this list's lengths.
+    val fileKey = remember(list) { list.map { Triple(it.song.videoId, it.song.durationText, it.path) } }
+    LaunchedEffect(fileKey) {
         fileSeconds = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             list.sumOf { e ->
                 val likedDurations = LibraryStore.liked.value.associate { it.videoId to it.durationText }
@@ -2168,7 +2172,7 @@ private fun LikedMoreSheet(
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Download), "Download all") {
                 close()
                 com.opentune.data.tips.Tips.done(com.opentune.data.tips.Tip.DOWNLOAD)
-                songs.forEach { com.opentune.data.download.Downloads.enqueue(context, it) }
+                com.opentune.data.download.Downloads.enqueueAll(context, songs)
                 fromList?.keepWhole(songs)
                 com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Downloading {0} songs", songs.size), context)
             }
@@ -2498,7 +2502,7 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
             if (moreOpen) LocalListMoreSheet(playlist, songs, actions,
                 onRefresh = {
                     // Reading the cookie starts the WebView engine: off the main thread.
-                    if (playlist.spotifyId != null) scope.launch(kotlinx.coroutines.Dispatchers.IO) { com.opentune.ui.spotify.SpotifyConnection.checkPlaylists() }
+                    if (playlist.spotifyId != null) scope.launch(kotlinx.coroutines.Dispatchers.IO) { com.opentune.ui.spotify.SpotifyConnection.syncNow() }
                     else if (signedIn && remoteId != null) PlaylistSync.refresh(id)
                 },
                 onAddSongs = { adding = true }, onRename = { renaming = true }, onDelete = { deleting = true },
@@ -2681,7 +2685,7 @@ private fun LocalListMoreSheet(
             com.opentune.ui.components.MenuRow(ImageVector.vectorResource(AppIcons.Download), "Download all") {
                 close()
                 com.opentune.data.tips.Tips.done(com.opentune.data.tips.Tip.DOWNLOAD)
-                songs.forEach { Downloads.enqueue(context, it) }
+                Downloads.enqueueAll(context, songs)
                 fromList?.keepWhole(songs)
                 com.opentune.data.Pills.done(com.opentune.i18n.Tr.f("Downloading {0} songs", songs.size), context)
             }

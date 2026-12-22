@@ -7,6 +7,6 @@
             <size android:width="64dp" android:height="64dp" />
         </shape>
     </item>
-    <item android:drawable="@drawable/ic_widget_music" android:gravity="center"
+    <item android:drawable="@drawable/symbol_music_note_rounded" android:tint="#FFFFFFFF" android:gravity="center"
         android:width="28dp" android:height="28dp" />
 </layer-list>

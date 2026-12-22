@@ -21,9 +21,9 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.core.content.edit
 import androidx.core.view.ViewCompat
-import com.opentune.R
 import com.opentune.data.settings.AppSettings
 import com.opentune.ui.Links
+import com.opentune.ui.theme.AppIcons
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -128,7 +128,7 @@ object FloatingLyrics : LyricsOutlet {
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
+                (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
         PixelFormat.TRANSLUCENT,
     ).apply { this.gravity = gravity }
 
@@ -160,7 +160,7 @@ object FloatingLyrics : LyricsOutlet {
         val size = (56 * density).toInt()
         val view = FrameLayout(context).apply {
             val mark = ImageView(context).apply {
-                setImageResource(R.drawable.symbol_close_rounded)
+                setImageResource(AppIcons.Close)
                 setColorFilter(0xFFFFFFFF.toInt())
                 val pad = (16 * density).toInt()
                 setPadding(pad, pad, pad, pad)

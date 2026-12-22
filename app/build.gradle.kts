@@ -6,6 +6,10 @@ plugins {
 }
 
 android {
+    packaging {
+        // BouncyCastle (ML-KEM, via :shared) and jspecify both carry this OSGi manifest; neither is needed in an APK.
+        resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+    }
     lint {
         // AGP 8.10's lint can't follow the class hierarchy of classes Kotlin 2.4 compiles, so it
         // reports every Activity and Service in the manifests as not extending one. Off until the
@@ -118,7 +122,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.animation:animation")
     // Full Material 3 color schemes from one seed color: accent picker and
     // artwork-tinted themes. Also quantizes artwork into a seed.
@@ -133,6 +136,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.core:core-ktx:1.15.0")
+    // The system splash on every Android, handing over to the opening mark.
+    implementation("androidx.core:core-splashscreen:1.0.1")
+    // Installs the baseline profile below on first opens after an update.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // Services, library, settings and the player service, shared with the watch app.
@@ -174,18 +181,18 @@ dependencies {
  */
 val tdlibAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val requireTdlibEverywhere = providers.gradleProperty("requireTdlib").map { it.toBoolean() }.getOrElse(false) ||
-    providers.environmentVariable("CI").map { it == "true" }.getOrElse(false)
+        providers.environmentVariable("CI").map { it == "true" }.getOrElse(false)
 val checkTdlib = tasks.register("checkTdlibLibraries") {
     val dir = rootProject.file("third_party/tdlib/out/jniLibs")
     doLast {
         val missing = tdlibAbis.filterNot { dir.resolve("$it/libtdjsonjava.so").isFile }
         if (missing.isNotEmpty()) throw GradleException(
             "TDLib isn't built for ${missing.joinToString()}: run third_party/tdlib/build-android.sh " +
-                "(see third_party/tdlib/README.md). An APK without it would have no Telegram."
+                    "(see third_party/tdlib/README.md). An APK without it would have no Telegram."
         )
     }
 }
 // The tasks that write an APK or a bundle, nothing that unit tests or lint run.
 val packagingTasks = setOf("packageRelease", "packageReleaseBundle") +
-    (if (requireTdlibEverywhere) setOf("packageDebug", "packageDebugBundle") else emptySet())
+        (if (requireTdlibEverywhere) setOf("packageDebug", "packageDebugBundle") else emptySet())
 tasks.matching { it.name in packagingTasks }.configureEach { dependsOn(checkTdlib) }

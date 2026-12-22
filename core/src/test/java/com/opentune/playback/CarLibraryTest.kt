@@ -1,26 +1,38 @@
 package com.opentune.playback
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaConstants
+import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
 import com.opentune.data.history.History
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.model.Song
 import com.opentune.data.podcasts.PodcastEpisode
 import com.opentune.data.podcasts.PodcastShow
+import com.opentune.data.podcasts.Podcasts
+import com.opentune.data.settings.AppSettings
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @UnstableApi
 @RunWith(RobolectricTestRunner::class)
@@ -63,7 +75,7 @@ class CarLibraryTest {
         assertTrue(tiles.none { it.mediaId == CarLibrary.DOWNLOADS })
         // A grid tile with no artwork shows Android Auto's broken-image triangle.
         assertTrue(tiles.all { it.mediaMetadata.artworkUri != null })
-        assertEquals("ic_car_library", tiles.single { it.mediaMetadata.title == "Empty" }.mediaMetadata.artworkUri?.lastPathSegment)
+        assertEquals("symbol_library_music_rounded", tiles.single { it.mediaMetadata.title == "Empty" }.mediaMetadata.artworkUri?.lastPathSegment)
     }
 
     @Test
@@ -153,7 +165,67 @@ class CarLibraryTest {
         val queue = fresh.resolve(listOf(tapped), 0, 0L)
         assertEquals(listOf("epFreshNew2"), queue.mediaItems.map { it.mediaId })
         assertEquals("Part two", queue.mediaItems.single().mediaMetadata.title.toString())
-        assertTrue(com.opentune.data.podcasts.Podcasts.isEpisode("epFreshNew2"))
+        assertTrue(Podcasts.isEpisode("epFreshNew2"))
+    }
+
+    @Test
+    fun savedNewRowResumesAfterMovingToContinue() = runBlocking {
+        val fake = FakePodcasts()
+        val episode = fake.started
+        Podcasts.starting(episode)
+        Podcasts.savePosition(episode.videoId, 65_000L, 600_000L)
+        val restarted = CarLibrary(context).apply { podcasts = fake }
+        val tapped = MediaItem.Builder().setMediaId("${CarLibrary.PODCAST_NEW}|${episode.videoId}").build()
+        val queue = restarted.resolve(listOf(tapped), 0, 0L)
+        assertEquals(episode.videoId, queue.mediaItems.single().mediaId)
+        assertEquals(episode.title, queue.mediaItems.single().mediaMetadata.title.toString())
+        assertTrue(Podcasts.isEpisode(episode.videoId))
+        assertEquals(65_000L, queue.startPositionMs)
+        val initial = Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
+        assertTrue(!CarLibrary.hasExplicitEpisodeStart(queue.mediaItems.single(), initial))
+        val early = restarted.resolve(listOf(tapped), 0, 2_000L)
+        assertEquals(2_000L, early.startPositionMs)
+        assertTrue(CarLibrary.hasExplicitEpisodeStart(early.mediaItems.single(), initial))
+        assertTrue(!CarLibrary.hasExplicitEpisodeStart(early.mediaItems.single(), Player.MEDIA_ITEM_TRANSITION_REASON_SEEK))
+        assertEquals(90_000L, restarted.resolve(listOf(tapped), 0, 90_000L).startPositionMs)
+    }
+
+    @Test
+    fun playbackServiceKeepsAnExplicitStartInsideTheResumeWindow() = runBlocking {
+        AppSettings.init(context)
+        val settings = AppSettings.playback.value
+        AppSettings.updatePlayback { it.copy(autoplay = false, preloadUpcoming = false, sponsorBlock = false, pauseListeningHistory = true) }
+        val service = Robolectric.buildService(PlaybackService::class.java).create()
+        try {
+            val episode = FakePodcasts().started
+            Podcasts.starting(episode)
+            Podcasts.savePosition(episode.videoId, 65_000L, 600_000L)
+            val tapped = MediaItem.Builder().setMediaId("${CarLibrary.PODCAST_NEW}|${episode.videoId}").build()
+            val early = car.resolve(listOf(tapped), 0, 2_000L)
+            val carInfo = MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true)
+            val player = service.get().onGetSession(carInfo)!!.player
+            player.setMediaItems(early.mediaItems, early.startIndex, early.startPositionMs)
+            assertEquals(2_000L, player.currentPosition)
+        } finally {
+            service.destroy()
+            AppSettings.updatePlayback { settings }
+        }
+    }
+
+    @Test
+    fun allDestinationsRemainReachableWhenTabsAreLimited() = runBlocking {
+        val browser = MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true)
+        val all = listOf(CarLibrary.HOME, CarLibrary.LIBRARY, CarLibrary.PODCASTS, CarLibrary.DOWNLOADS)
+        for (limit in listOf(1, 2, 3, 4, 2, 0)) {
+            car.rootRequested(browser, Bundle().apply { putInt(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT, limit) })
+            val tabs = car.children(CarLibrary.ROOT, browser)
+            assertEquals(if (limit == 0) 4 else limit, tabs.size)
+            val folder = if (limit == 1) tabs.single().mediaId else CarLibrary.LIBRARY
+            val visible = (tabs + car.children(folder, browser)).map { it.mediaId }.filter { it in all }
+            assertEquals(all, visible)
+            val downloads = car.children(visible.last(), browser)
+            assertEquals(CarLibrary.DOWNLOADS_ALL, downloads.first().mediaId)
+        }
     }
 
     @Test
@@ -163,7 +235,33 @@ class CarLibraryTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun invalidArtworkIsNeverPublishedAndCanBeRetried() {
+        val file = java.io.File(context.cacheDir, "test-cover")
+        fun cache(bytes: ByteArray, type: String) =
+            bytes.toResponseBody(type.toMediaType()).use { ArtworkProvider.cacheImage(it, file) }
+        val cover = java.io.ByteArrayOutputStream().apply {
+            Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, this)
+        }.toByteArray()
+        try {
+            assertNull(cache("<html>error</html>".toByteArray(), "image/jpeg"))
+            assertNull(cache(cover.copyOf(16), "image/png"))
+            assertNull(cache(cover, "text/plain"))
+            assertTrue(!file.exists())
+            assertEquals(file, cache(cover, "application/octet-stream"))
+            assertTrue(file.readBytes().contentEquals(cover))
+            assertEquals(file, cache(cover, "image/png"))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun artworkBiggerThanTheCapIsRefused() {
+        assertTrue(ArtworkProvider.fitsCover(4096, 4096))
+        assertTrue(!ArtworkProvider.fitsCover(4097, 4096))
+        assertTrue(!ArtworkProvider.fitsCover(0, 16))
+        assertTrue(!ArtworkProvider.fitsCover(Int.MAX_VALUE, Int.MAX_VALUE))
         val out = java.io.ByteArrayOutputStream()
         assertTrue(ArtworkProvider.copyCapped(ByteArray(10).inputStream(), out, 10))
         assertEquals(10, out.size())

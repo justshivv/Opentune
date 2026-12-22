@@ -6,12 +6,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsLayoutTest {
-    /** A page left off the main list can only be reached by searching, unless a row on a listed page opens it. */
+    /**
+     * A page left off the main list can only be reached by searching, unless
+     * a row on a listed page opens it. A nested page may itself open a
+     * nested page — the 3D room opens from Audio effects, which opens from
+     * Audio Lab — so what must hold is the whole chain: following parents
+     * from any nested page reaches a listed page, through real pages only,
+     * without ever circling back.
+     */
     @Test fun everyPageIsOnTheMainList() {
         val listed = SETTINGS_HOME.flatMap { it.second }
+        val pages = SETTINGS_CATEGORIES.map { it.key }.toSet()
         assertEquals(SETTINGS_CATEGORIES.map { it.key }.sorted(), (listed + NESTED_PAGES.keys).sorted())
         assertEquals("nested pages also on the main list", emptySet<String>(), NESTED_PAGES.keys.intersect(listed.toSet()))
-        assertEquals("nested pages opened from a page that isn't listed", emptySet<String>(), NESTED_PAGES.values.toSet() - listed.toSet())
+        assertEquals("nested pages opened from a page that doesn't exist", emptySet<String>(), NESTED_PAGES.values.toSet() - pages)
+        NESTED_PAGES.keys.forEach { start ->
+            val seen = mutableSetOf<String>()
+            var page = start
+            while (page in NESTED_PAGES) {
+                assertTrue("nested pages circle back: $start", seen.add(page))
+                page = NESTED_PAGES.getValue(page)
+            }
+            assertTrue("nested page $start never reaches the main list", page in listed)
+        }
     }
 
     /** Every setting on the Settings screen has a page and a group; none falls into a "More" pile. */

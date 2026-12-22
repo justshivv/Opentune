@@ -1,4 +1,5 @@
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js';
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 
 /*
  * The Android app's room crypto (RoomCode.kt, Schnorr.kt), byte for byte, so
@@ -105,7 +106,58 @@ export class RoomCode {
   }
 }
 
-/** The key a room's own messages travel under once someone is let in. */
+/**
+ * A guest's ML-KEM-768 key pair (FIPS 203) for being let into a room, as AdmitKem on the
+ * phone: the public half rides in its knock, the host encapsulates a secret to it.
+ */
+export class AdmitKem {
+  static readonly PUBLIC_SIZE = 1184;
+  static readonly CIPHERTEXT_SIZE = 1088;
+
+  private constructor(
+    private readonly secretKey: Uint8Array,
+    readonly publicKey: Uint8Array,
+  ) {}
+
+  /** A new pair; [seed] (64 bytes, d then z) for tests. */
+  static generate(seed?: Uint8Array): AdmitKem {
+    const { secretKey, publicKey } = ml_kem768.keygen(seed);
+    return new AdmitKem(secretKey, publicKey);
+  }
+
+  /** The secret the host encapsulated in [cipherText]; null for anything that isn't one. */
+  open(cipherText: Uint8Array): Uint8Array | null {
+    if (cipherText.length !== AdmitKem.CIPHERTEXT_SIZE) return null;
+    try {
+      return ml_kem768.decapsulate(cipherText, this.secretKey);
+    } catch {
+      return null;
+    }
+  }
+
+  /** A secret encapsulated to [theirPublic]: the ciphertext to send, and the secret to keep. */
+  static encapsulate(theirPublic: Uint8Array): { cipherText: Uint8Array; secret: Uint8Array } | null {
+    if (theirPublic.length !== AdmitKem.PUBLIC_SIZE) return null;
+    try {
+      const { cipherText, sharedSecret } = ml_kem768.encapsulate(theirPublic);
+      return { cipherText, secret: sharedSecret };
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** A room key sealed for one guest: [key], and with ML-KEM the [ciphertext] the guest needs too. */
+export interface WrappedKey {
+  key: string;
+  ciphertext?: string;
+}
+
+/**
+ * The key a room's own messages travel under once someone is let in. Sealed for a guest
+ * under ECDH on secp256k1 and, when the guest sent an ML-KEM key, a secret encapsulated to
+ * it as well: both go into the sealing key (RoomKey.wrapFor on the phone).
+ */
 export class RoomKey {
   private constructor(
     private readonly bytes: Uint8Array,
@@ -125,18 +177,44 @@ export class RoomKey {
     return gcmOpen(this.key, this.tag, sealed);
   }
 
-  /** This key, sealed so only the holder of the private key matching [theirPublic] can open it. */
-  async wrapFor(myPrivate: Uint8Array, theirPublic: string): Promise<string | null> {
+  /** This key, sealed so only the holder of the private key matching [theirPublic] (and of [theirKem], if sent) can open it. */
+  async wrapFor(myPrivate: Uint8Array, theirPublic: string, theirKem?: Uint8Array): Promise<WrappedKey | null> {
     const shared = sharedSecret(myPrivate, theirPublic);
     if (!shared) return null;
-    return gcmSeal(await admitKey(shared), this.tag, toBase64(this.bytes));
+    if (!theirKem) return { key: await gcmSeal(await admitKey(shared), this.tag, toBase64(this.bytes)) };
+    const made = AdmitKem.encapsulate(theirKem);
+    if (!made) return null;
+    try {
+      const key = await admitKeyV2(shared, made.secret, fromHex(publicKeyOf(myPrivate)), fromHex(theirPublic), theirKem, made.cipherText);
+      return { key: await gcmSeal(key, this.tag, toBase64(this.bytes)), ciphertext: toBase64(made.cipherText) };
+    } finally {
+      made.secret.fill(0);
+    }
   }
 
-  /** A key [wrapFor] sealed for us, from the host whose public key is [theirPublic]. */
-  static async unwrap(wrapped: string, myPrivate: Uint8Array, theirPublic: string, tag: string): Promise<RoomKey | null> {
+  /**
+   * A key [wrapFor] sealed for us, from the host whose public key is [theirPublic]; with
+   * [ciphertext], also behind our ML-KEM key [kem]. A seal without one is only taken from a
+   * host that predates ML-KEM.
+   */
+  static async unwrap(wrapped: string, myPrivate: Uint8Array, theirPublic: string, tag: string, ciphertext?: string, kem?: AdmitKem): Promise<RoomKey | null> {
     const shared = sharedSecret(myPrivate, theirPublic);
     if (!shared) return null;
-    const plain = await gcmOpen(await admitKey(shared), tag, wrapped);
+    let key: CryptoKey;
+    if (ciphertext == null) key = await admitKey(shared);
+    else {
+      let ct: Uint8Array;
+      try {
+        ct = fromBase64(ciphertext);
+      } catch {
+        return null;
+      }
+      const secret = kem?.open(ct);
+      if (!secret || !kem) return null;
+      key = await admitKeyV2(shared, secret, fromHex(theirPublic), fromHex(publicKeyOf(myPrivate)), kem.publicKey, ct);
+      secret.fill(0);
+    }
+    const plain = await gcmOpen(key, tag, wrapped);
     if (!plain) return null;
     try {
       const bytes = fromBase64(plain);
@@ -147,12 +225,39 @@ export class RoomKey {
   }
 }
 
+/** SHA-256 over the label and ECDH's secret: a host from before ML-KEM. */
 async function admitKey(shared: Uint8Array): Promise<CryptoKey> {
   const label = enc.encode('opentune/together/admit');
-  const both = new Uint8Array(label.length + shared.length);
-  both.set(label);
-  both.set(shared, label.length);
-  return aesKey(await sha256(both));
+  const all = new Uint8Array(label.length + shared.length);
+  all.set(label);
+  all.set(shared, label.length);
+  const key = aesKey(await sha256(all));
+  all.fill(0);
+  return key;
+}
+
+/**
+ * ECDH's secret and ML-KEM's together: HKDF-SHA256 over both, its info binding the host's and the
+ * guest's public keys, the guest's ML-KEM key and the ciphertext (RoomKey.admitKey on the phone).
+ */
+async function admitKeyV2(shared: Uint8Array, kem: Uint8Array, host: Uint8Array, guest: Uint8Array, kemPublic: Uint8Array, cipherText: Uint8Array): Promise<CryptoKey> {
+  const label = enc.encode('opentune/together/admit/v2');
+  const [km, kc] = [await sha256(kemPublic), await sha256(cipherText)];
+  const info = new Uint8Array(label.length + 64 + 64);
+  info.set(label);
+  info.set(host, label.length);
+  info.set(guest, label.length + 32);
+  info.set(km, label.length + 64);
+  info.set(kc, label.length + 96);
+  const ikm = new Uint8Array(shared.length + kem.length);
+  ikm.set(shared);
+  ikm.set(kem, shared.length);
+  const base = await crypto.subtle.importKey('raw', ikm as BufferSource, 'HKDF', false, ['deriveKey']);
+  ikm.fill(0);
+  return crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32) as BufferSource, info: info as BufferSource },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+  );
 }
 
 /**

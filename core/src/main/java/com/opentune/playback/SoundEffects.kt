@@ -1,24 +1,13 @@
 package com.opentune.playback
 
-import android.media.audiofx.PresetReverb
 import androidx.annotation.OptIn
-import androidx.media3.common.AuxEffectInfo
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import com.opentune.data.DebugLog as Log
-import com.opentune.data.settings.ReverbLevel
 import com.opentune.data.settings.SoundSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * Applies the Remix settings that aren't done in [dsp.DspAudioProcessor]:
- * speed and pitch through ExoPlayer's time-stretching, and reverb through
- * Android's PresetReverb. Reverb is device-dependent; when it can't be created
- * [reverbAvailable] goes false so the UI can say so. Bass boost is a filter in
- * the app's own DSP, so it works on every phone.
- */
 /**
  * Whether a song is stretched in time: speed or pitch off normal, silence
  * skipped, or a listening room nudging its speed to keep in sync. Media3 does
@@ -27,47 +16,31 @@ import kotlinx.coroutines.flow.asStateFlow
 fun isStretched(sound: SoundSettings, skipSilence: Boolean, inRoom: Boolean): Boolean =
     kotlin.math.abs(sound.speed - 1f) > 0.001f || kotlin.math.abs(sound.pitch - 1f) > 0.001f || skipSilence || inRoom
 
+/**
+ * Applies the Remix settings that aren't done in [dsp.DspAudioProcessor]:
+ * speed and pitch through ExoPlayer's time-stretching, and nothing else.
+ * Reverb used to run here through Android's PresetReverb, a second engine
+ * beside the room's tail, device-dependent and outside the DSP chain; it
+ * now rings on that same tail engine in the chain (see
+ * [dsp.roomParams]), so it works on every phone and answers to the same
+ * bit-perfect bypass as everything else in there. Bass boost is a filter
+ * in the app's own DSP too.
+ */
 @OptIn(UnstableApi::class)
 class SoundEffects(private val player: ExoPlayer) {
 
-    private var reverb: PresetReverb? = null
-
     fun apply(settings: SoundSettings) {
         player.playbackParameters = PlaybackParameters(settings.speed, settings.pitch)
-        applyReverb(settings.reverb)
-    }
-
-    fun release() {
-        reverb?.release()
-        reverb = null
-    }
-
-    private fun applyReverb(level: ReverbLevel) {
-        if (level == ReverbLevel.OFF) {
-            reverb?.enabled = false
-            player.setAuxEffectInfo(AuxEffectInfo(AuxEffectInfo.NO_AUX_EFFECT_ID, 0f))
-            return
-        }
-        try {
-            // An auxiliary effect lives on the output mix (session 0); the
-            // player sends to it at full level.
-            val effect = reverb ?: PresetReverb(0, 0).also { reverb = it }
-            effect.preset = level.preset
-            effect.enabled = true
-            player.setAuxEffectInfo(AuxEffectInfo(effect.id, 1f))
-            _reverbAvailable.value = true
-        } catch (e: Exception) {
-            Log.w(TAG, "Reverb unavailable", e)
-            reverb?.release()
-            reverb = null
-            _reverbAvailable.value = false
-        }
     }
 
     companion object {
-        private const val TAG = "SoundEffects"
-
-        private val _reverbAvailable = MutableStateFlow(true)
-        val reverbAvailable = _reverbAvailable.asStateFlow()
+        /**
+         * Always true now: the reverb is the app's own, so no device lacks
+         * it. Kept only while the Remix sheet still asks — its
+         * unsupported branch, and this with it, goes when the sheet does
+         * in the effects-gallery slices.
+         */
+        @Deprecated("Reverb runs on the room tail engine and is always available")
+        val reverbAvailable = MutableStateFlow(true).asStateFlow()
     }
 }

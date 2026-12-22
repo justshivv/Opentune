@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,26 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.background
+import com.opentune.ui.theme.AppIcons
 import kotlin.math.roundToInt
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -58,7 +42,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -74,7 +57,6 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.FilledIconButton
-import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
@@ -170,6 +152,7 @@ fun WatchApp(player: WatchPlayer) {
                 composable(Route.SLEEP) { SleepTimerScreen(onDone = { nav.popBackStack() }) }
                 composable(Route.DOWNLOADED) { com.opentune.wear.ui.Downloaded(::play) }
             }
+            UnsealedQuestion()
         }
     }
 }
@@ -191,34 +174,34 @@ private fun Home(player: WatchPlayer, onOpen: (String) -> Unit) {
                         onClick = { onOpen(Route.PLAYING) },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.filledTonalButtonColors(),
-                        icon = { Icon(Icons.Rounded.MusicNote, null) },
+                        icon = { AppIcon(AppIcons.MusicNote, null) },
                         secondaryLabel = { Text(s.on?.let { "On $it" } ?: s.song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         label = { Text(s.song.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                 }
             }
-            item { Place("Search", Icons.Rounded.Search) { onOpen(Route.SEARCH) } }
-            item { Place("Liked songs", Icons.Rounded.Favorite) { onOpen(Route.LIKED) } }
-            item { Place("Recent", Icons.Rounded.History) { onOpen(Route.RECENT) } }
+            item { Place("Search", AppIcons.Search) { onOpen(Route.SEARCH) } }
+            item { Place("Liked songs", AppIcons.Favorite) { onOpen(Route.LIKED) } }
+            item { Place("Recent", AppIcons.History) { onOpen(Route.RECENT) } }
             item {
                 val downloads by com.opentune.data.download.Downloads.done.collectAsState(initial = emptyList())
-                Place("Downloaded", Icons.Rounded.DownloadDone, secondary = if (downloads.isEmpty()) null else "${downloads.size} on the watch") { onOpen(Route.DOWNLOADED) }
+                Place("Downloaded", AppIcons.DownloadDone, secondary = if (downloads.isEmpty()) null else "${downloads.size} on the watch") { onOpen(Route.DOWNLOADED) }
             }
-            if (signedIn) item { Place("Library", Icons.Rounded.LibraryMusic) { onOpen(Route.LIBRARY) } }
-            if (group == null) item { Place("Pair with phone", Icons.Rounded.QrCode2) { onOpen(Route.PAIR) } }
-            else item { Place("Devices", Icons.Rounded.Devices) { onOpen(Route.DEVICES) } }
-            item { Place("Settings", Icons.Rounded.Settings) { onOpen(Route.SETTINGS) } }
+            if (signedIn) item { Place("Library", AppIcons.LibraryMusic) { onOpen(Route.LIBRARY) } }
+            if (group == null) item { Place("Pair with phone", AppIcons.QrCode2) { onOpen(Route.PAIR) } }
+            else item { Place("Devices", AppIcons.Devices) { onOpen(Route.DEVICES) } }
+            item { Place("Settings", AppIcons.Settings) { onOpen(Route.SETTINGS) } }
         }
     }
 }
 
 @Composable
-internal fun Place(label: String, icon: ImageVector, secondary: String? = null, onClick: () -> Unit) {
+internal fun Place(label: String, icon: Int, secondary: String? = null, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         colors = ButtonDefaults.filledTonalButtonColors(),
-        icon = { Icon(icon, null) },
+        icon = { AppIcon(icon, null) },
         secondaryLabel = secondary?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
         label = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
     )
@@ -306,23 +289,23 @@ private fun NowPlaying(player: WatchPlayer, onOpen: (String) -> Unit) {
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                    IconButton(onClick = player::skipPrevious) { Icon(Icons.Rounded.SkipPrevious, "Previous") }
+                    IconButton(onClick = player::skipPrevious) { AppIcon(AppIcons.SkipPrevious, "Previous") }
                     FilledIconButton(onClick = player::togglePlayPause, modifier = Modifier.size(56.dp)) {
                         // Waiting on the other device too: the press is on its way, no need to press again.
                         if ((buffering && shown?.on == null) || waiting) CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                        else Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play")
+                        else AppIcon(if (playing) AppIcons.Pause else AppIcons.PlayArrow, if (playing) "Pause" else "Play")
                     }
-                    IconButton(onClick = player::skipNext, enabled = hasNext) { Icon(Icons.Rounded.SkipNext, "Next") }
+                    IconButton(onClick = player::skipNext, enabled = hasNext) { AppIcon(AppIcons.SkipNext, "Next") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     song?.let { s ->
                         val isLiked = liked.any { it.videoId == s.videoId }
                         IconButton(onClick = { LibraryStore.setLiked(s, !isLiked) }) {
-                            Icon(if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (isLiked) "Unlike" else "Like")
+                            AppIcon(if (isLiked) AppIcons.Favorite else AppIcons.FavoriteBorder, if (isLiked) "Unlike" else "Like")
                         }
                     }
-                    IconButton(onClick = { onOpen(Route.QUEUE) }) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Up next") }
-                    IconButton(onClick = { onOpen(Route.MORE) }) { Icon(Icons.Rounded.MoreHoriz, "More") }
+                    IconButton(onClick = { onOpen(Route.QUEUE) }) { AppIcon(AppIcons.QueueMusic, "Up next") }
+                    IconButton(onClick = { onOpen(Route.MORE) }) { AppIcon(AppIcons.MoreHoriz, "More") }
                 }
             }
             volume?.let { VolumeBar(it, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)) }
@@ -351,7 +334,7 @@ private fun Search(player: WatchPlayer, onPlay: (List<Song>, Int) -> Unit) {
     val list = rememberScalingLazyListState()
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
-            item { Place("Search again", Icons.Rounded.Search) { ask() } }
+            item { Place("Search again", AppIcons.Search) { ask() } }
             when (val f = found) {
                 WatchPlayer.Found.Idle -> Unit
                 WatchPlayer.Found.Searching -> item { CircularProgressIndicator(modifier = Modifier.size(32.dp)) }
@@ -390,7 +373,7 @@ internal fun SongList(title: String, songs: List<Song>, empty: String, onPlay: (
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
             item { ListHeader { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) } }
-            if (onDownloadAll != null && songs.isNotEmpty()) item { Place("Download all", Icons.Rounded.Download, secondary = "${songs.size} songs") { onDownloadAll() } }
+            if (onDownloadAll != null && songs.isNotEmpty()) item { Place("Download all", AppIcons.Download, secondary = "${songs.size} songs") { onDownloadAll() } }
             if (songs.isEmpty()) item { Message(empty) }
             items(songs.size) { i -> SongRow(songs[i], playing = i == current) { onPlay(songs, i) } }
         }
@@ -530,5 +513,30 @@ object SongTime {
     fun text(ms: Long): String {
         val s = (ms.coerceAtLeast(0) / 1000)
         return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s % 3600 / 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    }
+}
+
+/**
+ * Asked once where the keystore can't seal the key that links the devices ([com.opentune.data.connect.Connect.askUnsealed]):
+ * kept unencrypted, or only until NepTune closes. Over whatever screen is open.
+ */
+@Composable
+internal fun UnsealedQuestion() {
+    val asking by com.opentune.data.connect.Connect.askUnsealed.collectAsState()
+    if (!asking) return
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(Modifier.verticalScroll(scroll)).padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(com.opentune.i18n.Tr.t("Save your devices' key unencrypted?"), style = MaterialTheme.typography.titleSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(
+            com.opentune.i18n.Tr.t("This device can't encrypt the key that links your devices. Save it unencrypted, or keep it only until NepTune closes and link your devices again next time."),
+            style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp),
+        )
+        Button(onClick = { com.opentune.data.connect.Connect.keepUnsealed(true) }, modifier = Modifier.fillMaxWidth()) { Text(com.opentune.i18n.Tr.t("Save it")) }
+        Button(onClick = { com.opentune.data.connect.Connect.keepUnsealed(false) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp), colors = ButtonDefaults.filledTonalButtonColors()) {
+            Text(com.opentune.i18n.Tr.t("Only until it closes"))
+        }
     }
 }

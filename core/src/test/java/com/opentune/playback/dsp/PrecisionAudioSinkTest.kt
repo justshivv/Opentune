@@ -4,6 +4,9 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.audio.AudioSink
+import com.opentune.data.settings.BitPerfectOutput
+import com.opentune.playback.BitPerfectUsb
+import com.opentune.playback.nativeout.NativeOutputProvider
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -92,6 +95,75 @@ class PrecisionAudioSinkTest {
         sink.handleBuffer(pcm(6) { repeat(2) { put(0x00); put(0x00); put(0xC0.toByte()) } }, 0, 1)
         val f = ByteBuffer.wrap(d.received.single()).order(ByteOrder.nativeOrder())
         assertEquals(-0.5f, f.getFloat(), 0f)
+    }
+
+    @Test fun reusingTheSameFormatKeepsTheChainTheOutputAlreadyChose() {
+        val d = Delegate(takesFloat = false)
+        val calls = mutableListOf<Boolean>()
+        val oldHook = NativeOutputProvider.onBitPerfectDsp
+        val oldMode = NativeOutputProvider.mode
+        try {
+            NativeOutputProvider.mode = BitPerfectOutput.USB_DIRECT
+            NativeOutputProvider.onBitPerfectDsp = { calls += it }
+            val sink = PrecisionAudioSink(d.sink, DspAudioProcessor(), floatWanted = { false }, meterLevels = true)
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertEquals(listOf(true), calls)
+            // The output opened on Android's fallback instead.
+            calls.clear()
+            NativeOutputProvider.onBitPerfectDsp?.invoke(false)
+            calls.clear()
+            // Next track has the same format, so Media3 reuses the open output: keep false.
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertTrue(calls.isEmpty())
+            // A flush releases the output, so a new format predicts the mode again.
+            sink.flush()
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertEquals(listOf(true), calls)
+        } finally {
+            NativeOutputProvider.onBitPerfectDsp = oldHook
+            NativeOutputProvider.mode = oldMode
+        }
+    }
+
+    @Test fun mainSinkTracksTheDecodersIntegerDepth() {
+        val oldEncoding = BitPerfectUsb.sourceEncoding
+        val oldBits = BitPerfectUsb.sourceBits
+        try {
+            val sink = PrecisionAudioSink(Delegate(takesFloat = false).sink, DspAudioProcessor(), floatWanted = { false }, meterLevels = true)
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertEquals(24, BitPerfectUsb.sourceBits)
+            sink.configure(config(C.ENCODING_PCM_16BIT))
+            assertEquals(16, BitPerfectUsb.sourceBits)
+            assertEquals(C.ENCODING_PCM_16BIT, BitPerfectUsb.sourceEncoding)
+        } finally {
+            BitPerfectUsb.sourceEncoding = oldEncoding
+            BitPerfectUsb.sourceBits = oldBits
+        }
+    }
+
+    @Test fun floatCarrierUsesTheOfferedDepthAndDoesNotLeakItToTheNextTrack() {
+        val oldEncoding = BitPerfectUsb.sourceEncoding
+        val oldBits = BitPerfectUsb.sourceBits
+        try {
+            BitPerfectUsb.clearFloatSourceBits()
+            val sink = PrecisionAudioSink(Delegate(takesFloat = true).sink, DspAudioProcessor(), floatWanted = { true }, meterLevels = true)
+            BitPerfectUsb.offerFloatSourceBits(24)
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(24, BitPerfectUsb.sourceBits)
+            // A renderer that offers no stream info (FFmpeg for Dolby) must not inherit 24.
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(32, BitPerfectUsb.sourceBits)
+            // An integer carrier takes its depth from the encoding and consumes the offer.
+            BitPerfectUsb.offerFloatSourceBits(16)
+            sink.configure(config(C.ENCODING_PCM_24BIT))
+            assertEquals(24, BitPerfectUsb.sourceBits)
+            sink.configure(config(C.ENCODING_PCM_FLOAT))
+            assertEquals(32, BitPerfectUsb.sourceBits)
+        } finally {
+            BitPerfectUsb.clearFloatSourceBits()
+            BitPerfectUsb.sourceEncoding = oldEncoding
+            BitPerfectUsb.sourceBits = oldBits
+        }
     }
 
     @Test fun effectsRunOnTheFloatSignal() {
@@ -222,6 +294,31 @@ class PrecisionAudioSinkTest {
         val silence = pcm(4_800 * 2 * 4) { while (hasRemaining()) putFloat(0f) }
         assertTrue(feed(sink, silence, 0) > 100)
         assertEquals(4_800L, dsp.silentFrames)
+    }
+
+    @Test fun ditherErrorNeverWindsUpPastFullScale() {
+        // An over-range sample clamps the output; the clamped-off
+        // part must not be carried as noise-shaping error, or every
+        // following sample stays pinned at full scale while the
+        // integrator unwinds.
+        val dither = Dither16(1)
+        dither.nextFrame()
+        assertEquals(32767, dither.encode(2f, 0).toInt())
+        dither.nextFrame()
+        val quiet = dither.encode(0.25f, 0).toInt()
+        assertTrue("quiet $quiet", quiet in 7_000..9_500)
+        // The same on the negative rail, and non-finite is silence
+        // that leaves no error behind.
+        dither.nextFrame()
+        assertEquals(-32768, dither.encode(-2f, 0).toInt())
+        dither.nextFrame()
+        val quietNegative = dither.encode(-0.25f, 0).toInt()
+        assertTrue("quiet $quietNegative", quietNegative in -9_500..-7_000)
+        dither.nextFrame()
+        assertEquals(0, dither.encode(Float.NaN, 0).toInt())
+        dither.nextFrame()
+        val afterNan = dither.encode(0.25f, 0).toInt()
+        assertTrue("after NaN $afterNan", afterNan in 7_000..9_500)
     }
 
     @Test fun silenceCountsAsHeardOnlyOnceTheOutputReachesIt() {

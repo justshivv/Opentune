@@ -160,7 +160,7 @@ class SpotifyConnectActivity : ComponentActivity() {
         done = true
         CookieManager.getInstance().flush()
         SpotifyConnection.refresh()
-        SpotifyConnection.syncPlaylists(force = true)
+        SpotifyConnection.syncAfterSignIn()
         com.opentune.data.Pills.info("Spotify connected. Your playlists are coming over to Library", this)
         finish()
     }

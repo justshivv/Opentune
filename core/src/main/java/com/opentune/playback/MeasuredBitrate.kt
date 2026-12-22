@@ -1,8 +1,10 @@
 package com.opentune.playback
 
 import android.content.Context
+import android.media.MediaFormat
 import android.os.Handler
 import androidx.annotation.OptIn
+import androidx.media3.common.Format
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
@@ -127,6 +129,18 @@ internal class MeasuringAudioRenderer(
         settler.reset()
         MeasuredBitrate.publish(null)
         return super.onInputFormatChanged(formatHolder)
+    }
+
+    override fun onOutputFormatChanged(format: Format, mediaFormat: MediaFormat?) {
+        // The sink configures from here on the same playback thread, so the float carrier's
+        // depth stays in step with the track change instead of being written when the input
+        // format is read, which can be up to a buffer early.
+        BitPerfectUsb.offerFloatSourceBits(LosslessAudioPolicy.streamInfo(format)?.bits)
+        try {
+            super.onOutputFormatChanged(format, mediaFormat)
+        } finally {
+            BitPerfectUsb.clearFloatSourceBits()
+        }
     }
 
     override fun onPositionReset(positionUs: Long, joining: Boolean, sampleStreamWasReset: Boolean) {
