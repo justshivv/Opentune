@@ -71,6 +71,7 @@ data class CastTarget(
  * ([MusicAssistantPlayer][com.opentune.playback.MusicAssistantPlayer]).
  */
 object Cast {
+    private const val TYPE_WAIT_MS = 4_000L
     private const val TAG = "Cast"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -273,15 +274,18 @@ object Cast {
     private val streams = ConcurrentHashMap<String, Pair<String, String>>()
     @Volatile private var saidNoYouTubeMusic = false
 
+    /** With a queue of its own: the app's is shared with the covers being fetched from the same server. */
+    private val typeClient by lazy { Http.client.newBuilder().dispatcher(okhttp3.Dispatcher()).build() }
+
     /**
-     * The audio type the server gives [url], or null when it gives none or doesn't answer. Waited
-     * for only while someone is: the request is dropped with the lookup, where a blocking call ran
-     * on to its own timeouts, past the time a song is given to be ready.
+     * The audio type the server gives [url], or null when it gives none or hasn't answered within
+     * [waitMs]. The request is dropped when that's up, or with the lookup it's for: a blocking call
+     * ran on to the client's own timeouts, past the time a song is given to be ready.
      */
-    internal suspend fun audioTypeOf(url: String): String? {
-        val request = runCatching { Request.Builder().url(url).head().build() }.getOrNull() ?: return null
-        return suspendCancellableCoroutine { cont ->
-            val call = Http.client.newCall(request)
+    internal suspend fun audioTypeOf(url: String, waitMs: Long = TYPE_WAIT_MS): String? = withTimeoutOrNull(waitMs) {
+        val request = runCatching { Request.Builder().url(url).head().build() }.getOrNull() ?: return@withTimeoutOrNull null
+        suspendCancellableCoroutine { cont ->
+            val call = typeClient.newCall(request)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : okhttp3.Callback {
                 override fun onFailure(call: okhttp3.Call, e: java.io.IOException) = cont.resume(null)
@@ -399,6 +403,8 @@ object Cast {
         val found = runCatching { StreamResolver.resolveForDownload(id, maxKbps = 320, requireM4a = true).url to "audio/mp4" }
             .recoverCatching { StreamResolver.resolveForDownload(id, maxKbps = 320, requireM4a = true).url to "audio/mp4" }
             .getOrElse { StreamResolver.resolve(id) to "audio/webm" }
+        // Given up on, the AAC attempts failed for that alone: what's left isn't kept as the song's stream.
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         streams[id] = found
         return found
     }
