@@ -2,6 +2,7 @@ package com.opentune.playback.dsp
 
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import com.opentune.data.NerdStats
 import com.opentune.data.settings.EightD
 import com.opentune.data.settings.EqualizerSettings
 import com.opentune.data.settings.FilterType
@@ -949,6 +950,82 @@ class EnginesWiringTest {
         assertTrue(plan.withinBudget)
         assertTrue(plan.totalMacPerSample <= plan.budgetMacPerSample)
         assertTrue(peak(run(params)) > 0)
+    }
+
+    @Test
+    fun refusedMixerGraphDoesNotRunAnUnsentRack() {
+        // A non-finite mixer fader makes the graph builder refuse the
+        // routing. With the rack's send down the rack was not counted,
+        // so the refused graph must not sneak it into the series path.
+        fun rendered(rack: StudioRackParams): ByteArray {
+            val out = run(
+                DspParams(
+                    studioRack = rack,
+                    mixer = MixerParams(dry = Float.NaN, rackSend = 0f, roomSend = 0f),
+                    tier = DeviceTier.FLAGSHIP,
+                ),
+            )
+            return ByteArray(out.remaining()).also { out.get(it) }
+        }
+        val rackOff = rendered(StudioRackParams())
+        val rackOnUnsent = rendered(
+            StudioRackParams(saturation = SaturationParams(enabled = true, drive = 9f)),
+        )
+        assertTrue("unsent rack fed the refused mixer's fallback", rackOff.contentEquals(rackOnUnsent))
+    }
+
+    @Test
+    fun refusedMixerGraphFallsBackToTheSeriesRoomOnlyWhenSent() {
+        fun level(params: DspParams, channel: Int): Double {
+            val out = run(params, frames = 48_000)
+            var sum = 0.0
+            for (i in 24_000 until 48_000) sum += abs(out.getShort((i * 2 + channel) * 2).toInt())
+            return sum / 24_000
+        }
+        val room = RoomParams(azimuth = 1f, front = 0.2f, distance = 1f, wet = 0f)
+        val sent = DspParams(
+            room = room,
+            mixer = MixerParams(dry = Float.NaN, rackSend = 0f, roomSend = 0.5f),
+            tier = DeviceTier.FLAGSHIP,
+        )
+        val left = level(sent, 0)
+        val right = level(sent, 1)
+        assertTrue("series room fallback places right: left $left right $right", right > 3 * left)
+
+        val processor = DspAudioProcessor().apply {
+            reportsPlan = true
+            params = sent
+            configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        processor.queueInput(pcm16Stereo(4_800) { sin(it / 8.0).toFloat() * 0.5f })
+        val sentReport = NerdStats.engines.value
+        assertTrue("room falls back to series and is reported", sentReport?.roomStanding == true)
+
+        val unsent = DspParams(
+            room = room,
+            mixer = MixerParams(dry = Float.NaN, rackSend = 0f, roomSend = 0f),
+            tier = DeviceTier.FLAGSHIP,
+        )
+        val uLeft = level(unsent, 0)
+        val uRight = level(unsent, 1)
+        assertTrue(
+            "room send down keeps dry unplaced: left $uLeft right $uRight",
+            abs(uLeft / uRight - 2.0) < 0.05,
+        )
+
+        val second = DspAudioProcessor().apply {
+            reportsPlan = true
+            params = unsent
+            configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        second.queueInput(pcm16Stereo(4_800) { sin(it / 8.0).toFloat() * 0.5f })
+        val downReport = NerdStats.engines.value
+        assertTrue(
+            "room send down is reported stood down",
+            downReport != null && downReport.roomRequested && !downReport.roomStanding,
+        )
     }
 
     @Test

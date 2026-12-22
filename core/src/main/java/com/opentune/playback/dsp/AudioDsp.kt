@@ -1113,6 +1113,13 @@ class DspAudioProcessor : BaseAudioProcessor() {
         if (first) watchdog?.grace(COLD_GRACE_MS)
         val before = plan
         val beforeParams = planFor
+        // Which engines the plan being replaced actually ran, under the
+        // graph that stood for it: compared after the new plan's graph
+        // decision so a start or stop resets the right engine.
+        val rackWasRunning = rackRunning(before)
+        val seriesRoomWasRunning = seriesRoomRunning(before)
+        val mixerRoomWasRunning = mixerRoomRunning(before)
+        val placementWasRunning = mixerPlacementRunning
         val made = planEngines(p, shedLevel = shed, sampleRate = sampleRate)
         plan = made
         planFor = p
@@ -1131,6 +1138,43 @@ class DspAudioProcessor : BaseAudioProcessor() {
             stemEngine = if (sampleRate > 0) StemRoom(sampleRate, made.stemTier) else null
             stemTierApplied = made.stemTier
         }
+        // Build or drop the mixer graph before the routing below: the
+        // reset checks and the report must reflect what actually stands.
+        val mixer = made.mixer
+        if (mixer == null) {
+            mixerGraphKey = null
+            mixerGraphBuilt = false
+        } else {
+            val key = MixerGraphKey(
+                mixer = mixer,
+                room = if (mixer.roomSend > 0f && made.stemRoom == null) made.room else null,
+                rackPresent = made.rack?.anyEnabled == true && mixer.rackSend > 0f,
+                budgetMacPerSample = made.budgetMacPerSample,
+            )
+            if (key != mixerGraphKey) {
+                mixerGraphKey = key
+                val graph = buildMixerGraph(p, made, key)
+                if (graph == null) {
+                    // The graph would not build inside its budget or its
+                    // routing was refused: the rack (only while its send
+                    // is up) and the room fall back to series, each at no
+                    // more than the plan counted for it. A routing refusal
+                    // never silences a room the listener switched on.
+                    mixerSwapper = null
+                    mixerGraphBuilt = false
+                } else {
+                    mixerGraphBuilt = true
+                    val swapper = mixerSwapper
+                    if (swapper == null) {
+                        mixerSwapper = MixerGraphSwapper(graph)
+                    } else {
+                        // The retired graph is dropped here, off the sample path;
+                        // nothing on the audio thread waits for it.
+                        swapper.swap(graph)
+                    }
+                }
+            }
+        }
         // An engine that stood frozen while its plan stood it down
         // starts clean when it stands again: the tail, rings and
         // envelopes it froze with belong to an older song and must
@@ -1138,13 +1182,13 @@ class DspAudioProcessor : BaseAudioProcessor() {
         // running — the rack moving from series to a send, say —
         // keeps its state, because that sound is still being heard.
         if (made.stemRoom != null && before?.stemRoom == null) stemEngine?.reset()
-        if (rackRunning(made) && !rackRunning(before)) studioRack?.reset()
-        if (seriesRoomRunning(made) && !seriesRoomRunning(before) && roomMix <= 0.001f) {
+        if (rackRunning(made) && !rackWasRunning) studioRack?.reset()
+        if (seriesRoomRunning(made) && !seriesRoomWasRunning && roomMix <= 0.001f) {
             roomSim?.reset()
         }
-        if (mixerRoomRunning(made) && !mixerRoomRunning(before)) mixerRoomSim?.reset()
-        val placementRunning = made.mixer != null && roomInMixer(made) && made.room?.placed == true
-        if (placementRunning && !mixerPlacementRunning) mixerRoomPlacement?.reset()
+        if (mixerRoomRunning(made) && !mixerRoomWasRunning) mixerRoomSim?.reset()
+        val placementRunning = mixerRoomRunning(made) && made.room?.placed == true
+        if (placementRunning && !placementWasRunning) mixerRoomPlacement?.reset()
         mixerPlacementRunning = placementRunning
         // The orbit's two shapes freeze each other: whichever starts
         // sounding — 3D, or 8D's ear rings — starts clean, while the
@@ -1181,39 +1225,6 @@ class DspAudioProcessor : BaseAudioProcessor() {
                     sampleRate = sampleRate,
                 ),
             )
-        }
-        val mixer = made.mixer
-        if (mixer == null) {
-            mixerGraphKey = null
-            mixerGraphBuilt = false
-            return made
-        }
-        val key = MixerGraphKey(
-            mixer = mixer,
-            room = if (mixer.roomSend > 0f && made.stemRoom == null) made.room else null,
-            rackPresent = made.rack?.anyEnabled == true && mixer.rackSend > 0f,
-            budgetMacPerSample = made.budgetMacPerSample,
-        )
-        if (key == mixerGraphKey) return made
-        mixerGraphKey = key
-        val graph = buildMixerGraph(p, made, key)
-        if (graph == null) {
-            // The graph would not build inside its budget: the rack
-            // and the room fall back to series, where the room costs
-            // no more than its counted send. A routing refusal never
-            // silences a room the listener switched on.
-            mixerSwapper = null
-            mixerGraphBuilt = false
-            return made
-        }
-        mixerGraphBuilt = true
-        val swapper = mixerSwapper
-        if (swapper == null) {
-            mixerSwapper = MixerGraphSwapper(graph)
-        } else {
-            // The retired graph is dropped here, off the sample path;
-            // nothing on the audio thread waits for it.
-            swapper.swap(graph)
         }
         return made
     }
@@ -1452,11 +1463,12 @@ class DspAudioProcessor : BaseAudioProcessor() {
     /**
      * The block stages, in order: the mixer when its graph stands
      * (dry beside the rack and room sends, neither also in series),
-     * otherwise the rack in series; then the loudness gain; then the
-     * finite guard, so nothing a feedback network made can leave as a
-     * non-finite sample. A mixer whose graph would not build falls
-     * back here to the series rack alone, at its counted cost; the
-     * room stays stood down as the plan counted it.
+     * otherwise the rack in series when [rackRunning]; then the
+     * loudness gain; then the finite guard, so nothing a feedback
+     * network made can leave as a non-finite sample. A mixer whose
+     * graph would not build falls back to the series rack only while
+     * its send is up, at its counted cost; the room follows the same
+     * rule in the frame path, so nothing uncounted runs.
      */
     private fun processBlock(chunk: Int) {
         val made = plan ?: return
@@ -1464,7 +1476,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         if (graph != null) {
             block.copyInto(graph.inputBuffer(DRY_BUS), 0, 0, chunk * 2)
             graph.process(block, chunk)
-        } else if (made.rack?.anyEnabled == true) {
+        } else if (rackRunning(made)) {
             studioRack?.process(block, 0, chunk)
         }
         loudnessGain?.process(block, 0, chunk)
@@ -1472,11 +1484,10 @@ class DspAudioProcessor : BaseAudioProcessor() {
     }
 
     /**
-     * Whether the plan routes the room as a mixer send. Routing
-     * follows the plan, not whether the graph built: if building
-     * ever failed, the series room and crossfeed stay stood down
-     * exactly as counted, and only the rack falls back to series,
-     * at no more than its counted send cost.
+     * Whether the plan routes the room as a mixer send. Whether it
+     * actually stands as that send depends on the graph building
+     * ([mixerRoomRunning]); a refused graph lets the series room run
+     * when the send is up, at the same counted room cost.
      */
     private fun roomInMixer(made: EnginePlan): Boolean =
         made.mixer != null && made.mixer.roomSend > 0f && made.room != null &&
@@ -1486,15 +1497,20 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private fun rackRunning(made: EnginePlan?): Boolean =
         made?.rack?.anyEnabled == true && (made.mixer == null || made.mixer.rackSend > 0f)
 
-    /** Whether the series room engine sounds under [made]. */
+    /** Whether the series room engine sounds under [made], including a refused mixer's fallback. */
     private fun seriesRoomRunning(made: EnginePlan?): Boolean =
         made != null && made.room != null && made.stemRoom == null &&
             (made.mixer == null || (!mixerGraphBuilt && made.mixer.roomSend > 0f))
 
-    /** Whether the mixer-send room engine sounds under [made]. */
-    private fun mixerRoomRunning(made: EnginePlan?): Boolean = made != null && roomInMixer(made)
+    /** Whether the mixer-send room engine actually sounds under [made]. */
+    private fun mixerRoomRunning(made: EnginePlan?): Boolean =
+        made != null && mixerGraphBuilt && roomInMixer(made)
 
-    /** Whether the plan gives the mixer the room routing, send up or down. */
+    /**
+     * Whether a built mixer graph owns the room routing, send up or
+     * down; a refused graph leaves the series room in charge when its
+     * send is up.
+     */
     private fun mixerOwnsRoom(made: EnginePlan): Boolean = made.mixer != null && mixerGraphBuilt
 
     // Float to 16-bit is [Dither16]'s work, the same one the sink
