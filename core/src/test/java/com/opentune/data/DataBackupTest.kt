@@ -1,5 +1,8 @@
 package com.opentune.data
 
+import com.opentune.data.history.History
+import com.opentune.data.library.LibraryStore
+import com.opentune.data.model.Song
 import com.opentune.data.podcasts.PodcastFeeds
 import com.opentune.data.podcasts.PodcastShow
 import com.opentune.data.podcasts.Podcasts
@@ -114,6 +117,89 @@ class DataBackupTest {
         assertTrue(DataBackup.holdsFeed("collection:${show.browseId}"))
         val history = Json.parseToJsonElement("""[{"videoId":"$episode","title":"Ep","artist":"Show","playedAt":1}]""")
         assertEquals("[]", DataBackup.withoutFeeds(history).toString())
+    }
+
+    // The feed parser keeps any address that starts with "http", also one OkHttp can't read.
+    @Test fun anAddressNoRequestCouldBeMadeToIsStillLeftOut() {
+        for (address in listOf("https://feeds.example.com:99999/ep.mp3?key=secret", "https://exa%2Fmple.com/ep.mp3?key=secret", "HTTPS://Example.com/feed?key=secret")) {
+            assertTrue(address, DataBackup.holdsFeed(PodcastFeeds.episodeId(address)))
+            assertTrue(address, DataBackup.holdsFeed("collection:${PodcastFeeds.showId(address)}|newest"))
+        }
+        assertFalse(DataBackup.holdsFeed("pod:morning"))
+        assertFalse(DataBackup.holdsFeed(PodcastFeeds.EPISODE_PREFIX + "bm90IGFuIGFkZHJlc3M"))
+    }
+
+    @Test fun aSettingsGroupThatNamesAFeedLosesOnlyThatProperty() {
+        val settings = Json.parseToJsonElement("""{"library":{"downloadWifiOnly":false,"home":"${show.browseId}"},"listOrders":{"VLPL1":"${show.browseId}","VLPL2":"oldest"}}""")
+        assertEquals(Json.parseToJsonElement("""{"library":{"downloadWifiOnly":false},"listOrders":{"VLPL2":"oldest"}}"""), DataBackup.withoutFeeds(settings))
+    }
+
+    @Test fun aLinkTypedIntoSearchIsNeitherKeptNorExported() {
+        val links = listOf(
+            "https://example.com/private?key=secret", "example.com/private?key=secret", "listen to feed://example.com/secret",
+            "example.com:8443/secret", "192.168.1.10:8080/feed?key=secret", "10.0.0.5/secret", "localhost:4000/secret", "podserver:8080/secret",
+            "[fe80::1]:80/secret", "m\u00FCnchen.de/secret", "example.xn--p1ai/secret", "example.com./secret", "(example.com/feed?key=secret)",
+            "feed:example.com/feed?key=secret", "name:secret@example.com/feed", "name:secret@example.com",
+        )
+        val searches = listOf("daft punk", "AC/DC", "M.I.A./Diplo", "mr. brightside", "what is love?", "blink-182", "4:44", "@handle", "Re: Stacks", "R.E.M.")
+        links.forEach { assertTrue(it, AppSettings.holdsLink(it)) }
+        val before = AppSettings.exportJson()
+        try {
+            AppSettings.clearRecentSearches()
+            AppSettings.clearRecentAddonSearches()
+            (searches + links).forEach { AppSettings.addRecentSearch(it); AppSettings.addRecentAddonSearch(it) }
+            assertEquals(searches.reversed(), AppSettings.recentSearches.value)
+            assertEquals(searches.reversed(), AppSettings.recentAddonSearches.value)
+            // From a backup an earlier version made: the searches come back, the link doesn't.
+            val old = JsonObject((AppSettings.exportJson() as JsonObject) + ("recentSearches" to Json.parseToJsonElement("""["${links[0]}","queen"]""")))
+            AppSettings.importJson(old)
+            assertEquals(listOf("queen"), AppSettings.recentSearches.value)
+            for (included in listOf(true, false)) assertFalse("secret" in DataBackup.export(included).toString())
+            // Saved by an earlier version: gone once the settings are read, and from what's saved.
+            val prefs = context.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+            AppSettings.flush()
+            val key = prefs.all.entries.single { (it.value as? String)?.contains("queen") == true }.key
+            prefs.edit().putString(key, old.toString()).commit()
+            AppSettings.init(context)
+            assertEquals(listOf("queen"), AppSettings.recentSearches.value)
+            AppSettings.flush()
+            assertFalse("secret" in prefs.getString(key, null)!!)
+        } finally {
+            AppSettings.importJson(before)
+            AppSettings.flush()
+        }
+    }
+
+    // The real stores, end to end: an episode played, liked and named in a setting.
+    @Test fun leftOutPodcastsLeaveNothingOfAFeedInTheRealStores() {
+        LibraryStore.init(context)
+        History.init(context)
+        val address = "https://feeds.example.com/private/ep1.mp3?key=secret"
+        val episode = Song(PodcastFeeds.episodeId(address), "Private episode", "Feed show", null)
+        val song = Song("song1", "A song", "An artist", null)
+        val settings = AppSettings.exportJson()
+        fun leaves(id: String) = DataBackup.export(includePodcasts = false).toString().let { id !in it && address !in it }
+        try {
+            // From the history alone, there's something to ask about.
+            assertFalse(DataBackup.hasPodcasts())
+            History.record(episode, 60_000)
+            History.record(song, 60_000)
+            assertTrue(DataBackup.hasPodcasts())
+            assertTrue(episode.videoId in History.exportJson().toString())
+            LibraryStore.setLiked(episode, true)
+            LibraryStore.setLiked(song, true)
+            AppSettings.setListOrder("collection:${show.browseId}", "newest")
+            assertTrue(episode.videoId in LibraryStore.exportJson().toString())
+            assertTrue(leaves(episode.videoId) && leaves(show.browseId))
+            val kept = DataBackup.export(includePodcasts = false)
+            assertTrue("song1" in kept["history"].toString() && "song1" in kept["library"].toString())
+            assertTrue(episode.videoId in DataBackup.export(includePodcasts = true).toString())
+        } finally {
+            History.clear()
+            LibraryStore.setLiked(episode, false)
+            LibraryStore.setLiked(song, false)
+            AppSettings.importJson(settings)
+        }
     }
 
     @Test fun podcastsGoInTheExportOnlyWhenAskedFor() {

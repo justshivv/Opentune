@@ -1663,10 +1663,12 @@ object AppSettings {
         val stored = migrated?.let { runCatching { json.decodeFromJsonElement(SettingsState.serializer(), it) }.getOrNull() }
         // A state saved before the orbit and the room took turns may
         // carry both; it loads settled, the room standing.
-        publish(reconcileOrbitAndRoom(SettingsState(), stored ?: migrateLegacy(p)))
+        val loaded = stored ?: migrateLegacy(p)
+        publish(reconcileOrbitAndRoom(SettingsState(), loaded))
         // Moved to the new glass style: written back at once, so it's moved only this once
-        // and a later choice of the old default (now Frosted) is kept.
-        if (stored != null && migrated !== saved) {
+        // and a later choice of the old default (now Frosted) is kept. So is a state an earlier
+        // version saved with a link among its recent searches, now without it.
+        if (stored != null && (migrated !== saved || loaded.withoutLinks() !== loaded)) {
             dirty.set(true)
             persistJob = persistScope.launch { persistNow() }
         }
@@ -1674,8 +1676,13 @@ object AppSettings {
 
     private fun publish(stored: SettingsState) {
         // Curves saved by the seven-band equalizer are redrawn on fifteen bands.
-        val s = if (stored.equalizer.bands.size == EQ_BANDS_HZ.size) stored
+        val fifteen = if (stored.equalizer.bands.size == EQ_BANDS_HZ.size) stored
         else stored.copy(equalizer = stored.equalizer.copy(bands = resampleBands(stored.equalizer.bands)))
+        // However they came (saved by an earlier version, or from a backup), no link stays among
+        // the recent searches. Looked through only when they changed: a slider's drag comes here too.
+        val before = _state.value
+        val s = if (fifteen.recentSearches === before.recentSearches && fifteen.recentAddonSearches === before.recentAddonSearches) fifteen
+        else fifteen.withoutLinks()
         _state.value = s
         _theme.value = s.theme
         _sound.value = s.sound
@@ -1763,16 +1770,38 @@ object AppSettings {
     /** Saves [order] as the order the list under [key] opens in, from now on. */
     fun setListOrder(key: String, order: String) = update { s -> s.copy(listOrders = s.listOrders + (key to order)) }
 
-    fun addRecentSearch(query: String) = update { s ->
-        s.copy(recentSearches = (listOf(query) + s.recentSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT))
+    fun addRecentSearch(query: String) {
+        if (holdsLink(query)) return
+        update { s -> s.copy(recentSearches = (listOf(query) + s.recentSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT)) }
     }
+
+    /**
+     * Whether [text] holds a web address, with its scheme or typed without ("example.com/feed?key=…",
+     * "192.168.1.10:8080/feed"), or a login for one ("name:password@example.com"). One searched for
+     * isn't kept as a recent search, nor so in a backup: a private feed's link can hold its access
+     * key. A search that only looks like one ("will.i.am/…") isn't kept either: that costs less.
+     */
+    internal fun holdsLink(text: String): Boolean = "://" in text || BARE_LINK.containsMatchIn(text)
+
+    private val BARE_LINK = Regex(
+        // A name with dots, an IPv4 address, localhost, or any host with a port or in IPv6's brackets, and something after it.
+        """(?:(?:[\p{L}\p{N}_-]+\.)+(?:[\p{L}\p{N}-]{2,}|\d)\.?(?::\d+)?|localhost(?::\d+)?|[\p{L}\p{N}_-]+:\d{2,5}|\[[0-9a-fA-F:.]+\](?::\d+)?)[/?]\S""" +
+            """|\S:\S*@\S""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** This state without the links among its recent searches; itself when there are none. */
+    private fun SettingsState.withoutLinks(): SettingsState =
+        if (recentSearches.none(::holdsLink) && recentAddonSearches.none(::holdsLink)) this
+        else copy(recentSearches = recentSearches.filterNot(::holdsLink), recentAddonSearches = recentAddonSearches.filterNot(::holdsLink))
 
     fun removeRecentSearch(query: String) = update { it.copy(recentSearches = it.recentSearches - query) }
 
     fun clearRecentSearches() = update { it.copy(recentSearches = emptyList()) }
 
-    fun addRecentAddonSearch(query: String) = update { s ->
-        s.copy(recentAddonSearches = (listOf(query) + s.recentAddonSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT))
+    fun addRecentAddonSearch(query: String) {
+        if (holdsLink(query)) return
+        update { s -> s.copy(recentAddonSearches = (listOf(query) + s.recentAddonSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT)) }
     }
 
     fun removeRecentAddonSearch(query: String) = update { it.copy(recentAddonSearches = it.recentAddonSearches - query) }
