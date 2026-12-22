@@ -105,6 +105,17 @@ class ImpulseMeasureTest {
     }
 
     @Test
+    fun aNegativeRateAnswersEmptyInsteadOfThrowing() {
+        // The rate sizes the render, so it is judged before anything
+        // is allocated by it.
+        val params = RoomParams(placed = false)
+        assertEquals(0, ImpulseMeasure.renderRoomImpulse(params, -48_000, 1f).size)
+        assertEquals(0, ImpulseMeasure.renderRoomImpulse(params, 0, 1f).size)
+        val report = ImpulseMeasure.measureRoom(params, -48_000, 1f)
+        assertEquals(null, report.wholeSeconds)
+    }
+
+    @Test
     fun roomImpulseRingsAboutAsLongAsAsked() {
         // The current room engine, unplaced: a 1.1 s decay preset must
         // measure in that neighbourhood, not at some other length.

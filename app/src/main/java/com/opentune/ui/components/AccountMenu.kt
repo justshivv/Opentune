@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
@@ -42,7 +43,11 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -234,14 +239,44 @@ fun AccountMorphContainer(
                     Modifier.layoutId("pill")
                         .focusProperties { canFocus = !state.present }
                         .then(if (state.present) Modifier.clearAndSetSemantics {} else Modifier)
+                        // Faded out is not out of reach: while the card
+                        // stands, the pill's buttons take no touch —
+                        // taken on the way down, before they see it,
+                        // the same guard disabled setting rows wear.
+                        .pointerInput(state.present) {
+                            if (!state.present) return@pointerInput
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(PointerEventPass.Initial)
+                                        .changes.forEach { it.consume() }
+                                }
+                            }
+                        }
                         .graphicsLayer { alpha = 1f - morphFade(state.progress.value, 0.04f, 0.42f) },
                 ) { pill() }
             }
             if (state.present && nav != null) {
                 Box(
-                    Modifier.layoutId("card").testTag("account-card")
-                        .semantics { dialog() }
+                    Modifier.layoutId("card")
+                        // The offset leads the chain: whatever follows it
+                        // (tag, taps, dialog semantics) takes its bounds
+                        // from where the card is drawn, not from the
+                        // pill's slot it is measured in.
                         .offset { IntOffset(if (rtl) 0 else pillSize.width - cardWidthPx, 0) }
+                        .testTag("account-card")
+                        // The card container itself holds taps while
+                        // open: a tap on its face — padding, the
+                        // heading, between rows — goes nowhere instead
+                        // of falling through to the pill or page under
+                        // it. Its rows still win their own taps, and
+                        // while it shrinks back it holds nothing, so
+                        // the page it is leaving takes taps at once.
+                        // A tap detector, not a clickable: holding taps
+                        // must not dress the dialog up as a button.
+                        .pointerInput(state.open) {
+                            if (state.open) detectTapGestures {}
+                        }
+                        .semantics { dialog() }
                         .requiredWidth(cardWidth)
                         .heightIn(max = cardMaxHeight)
                         .graphicsLayer {
@@ -267,7 +302,7 @@ fun AccountMorphContainer(
                     )
                     Box(Modifier.graphicsLayer { alpha = morphFade(state.progress.value, 0.22f, 0.72f) }) {
                         Box(Modifier.focusRequester(cardFocus).focusable()) {
-                            AccountMenuContent(nav, enabled = state.settled, holdsTaps = state.open) { state.close() }
+                            AccountMenuContent(nav, enabled = state.settled) { state.close() }
                         }
                     }
                 }
@@ -292,7 +327,15 @@ private fun morphFade(p: Float, from: Float, to: Float): Float {
     return t * t * (3f - 2f * t)
 }
 
-/** The grown card's clip at [p]: the pill's bounds easing to the card's, end-anchored. */
+/** The morph's geometry at [p], in the card's own space: the pill's bounds easing to the card's, end-anchored. */
+internal fun morphBounds(p: Float, pill: Size, card: Size, rtl: Boolean): Rect {
+    val w = pill.width + (card.width - pill.width) * p
+    val h = pill.height + (card.height - pill.height) * p
+    val left = if (rtl) 0f else card.width - w
+    return Rect(left, 0f, left + w, h)
+}
+
+/** The grown card's clip at [p]. */
 private class MorphShape : Shape {
     var p = 0f
     var pillWidth = 0f
@@ -300,34 +343,24 @@ private class MorphShape : Shape {
     var rtl = false
     var cardRadius = 0f
 
-    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val w = pillWidth + (size.width - pillWidth) * p
-        val h = pillHeight + (size.height - pillHeight) * p
-        val left = if (rtl) 0f else size.width - w
-        val radius = (pillHeight / 2f + (cardRadius - pillHeight / 2f) * p).coerceAtMost(minOf(w, h) / 2f)
-        return Outline.Rounded(RoundRect(left, 0f, left + w, h, CornerRadius(radius)))
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val bounds = morphBounds(p, Size(pillWidth, pillHeight), size, rtl)
+        val radius = (pillHeight / 2f + (cardRadius - pillHeight / 2f) * p).coerceAtMost(minOf(bounds.width, bounds.height) / 2f)
+        return Outline.Rounded(RoundRect(bounds, CornerRadius(radius)))
     }
 }
 
 /** The account card's inside, wherever the container stands. */
 @Composable
-fun AccountMenuContent(nav: AccountMenuNav, enabled: Boolean, holdsTaps: Boolean = true, onClose: () -> Unit) {
+fun AccountMenuContent(nav: AccountMenuNav, enabled: Boolean, onClose: () -> Unit) {
     val accounts by AccountStore.accounts.collectAsState()
     val signedIn by AccountStore.signedIn.collectAsState()
-    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Column(
         Modifier
-            // The card itself is the tap owner while it is open: taps on
-            // its face go nowhere instead of falling through to the page
-            // or the dim, and its rows answer once it has landed. While
-            // it shrinks back it holds nothing, so the page it is leaving
-            // (Settings, say) takes taps at once. No separate guard sits
-            // over the card: one left composed with its clickable merely
-            // disabled kept eating the landed rows' taps.
-            .then(
-                if (holdsTaps) Modifier.clickable(interactionSource = interaction, indication = null) {}
-                else Modifier,
-            )
+            // Tap-holding lives on the card container, not here: this
+            // column is only as tall as its rows, so its face gaps
+            // used to let taps fall through to whatever stood under
+            // the card. Rows answer once the card has landed.
             .verticalScroll(rememberScrollState())
             .padding(vertical = 16.dp),
     ) {

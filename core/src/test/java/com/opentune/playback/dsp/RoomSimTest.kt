@@ -57,6 +57,44 @@ class RoomSimTest {
     }
 
     @Test
+    fun nonFiniteFramesDoNotSilenceTheRoomForGood() {
+        val room = RoomSim(sampleRate)
+        val params = RoomParams(placed = false)
+        repeat(100) {
+            val frame = floatArrayOf(Float.NaN, Float.POSITIVE_INFINITY)
+            room.process(frame, params)
+            assertTrue(frame[0].isFinite() && frame[1].isFinite())
+        }
+        // The room still answers afterwards.
+        var energy = 0.0
+        for (i in 0 until sampleRate) {
+            val v = if (i == 0) 1f else 0f
+            val frame = floatArrayOf(v, v)
+            room.process(frame, params)
+            energy += frame[0] * frame[0] + frame[1] * frame[1]
+        }
+        assertTrue("energy $energy", energy > 0.0)
+    }
+
+    @Test
+    fun nonFiniteFramesDoNotPoisonTheOrbit() {
+        val space = Space3D(sampleRate)
+        repeat(100) { i ->
+            val frame = floatArrayOf(Float.NaN, Float.NEGATIVE_INFINITY)
+            space.process(frame, i * 0.01, i * 0.003)
+            assertTrue(frame[0].isFinite() && frame[1].isFinite())
+        }
+        var energy = 0.0
+        repeat(sampleRate / 2) { i ->
+            val frame = floatArrayOf(0.5f, 0.5f)
+            space.process(frame, i * 0.01, i * 0.003)
+            assertTrue(frame[0].isFinite() && frame[1].isFinite())
+            energy += frame[0] * frame[0] + frame[1] * frame[1]
+        }
+        assertTrue("energy $energy", energy > 0.0)
+    }
+
+    @Test
     fun switchingToWetOnlyKeepsTheTailRinging() {
         // One engine, rung in series, then asked for wet only: the
         // tail it already holds keeps answering instead of cutting

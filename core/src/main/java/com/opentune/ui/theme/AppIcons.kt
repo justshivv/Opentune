@@ -99,6 +99,9 @@ object AppIcons {
     val FormatListBulleted = R.drawable.symbol_format_list_bulleted_rounded
     val FormatQuote = R.drawable.symbol_format_quote_rounded
     val FormatSize = R.drawable.symbol_format_size_rounded
+    val Forward10 = R.drawable.symbol_forward_10_rounded
+    val Forward30 = R.drawable.symbol_forward_30_rounded
+    val Forward5 = R.drawable.symbol_forward_5_rounded
     val Fullscreen = R.drawable.symbol_fullscreen_rounded
     val FullscreenExit = R.drawable.symbol_fullscreen_exit_rounded
     val Gradient = R.drawable.symbol_gradient
@@ -184,6 +187,9 @@ object AppIcons {
     val Refresh = R.drawable.symbol_refresh_rounded
     val RemoveCircleOutline = R.drawable.symbol_do_not_disturb_on_outline_rounded
     val Reorder = R.drawable.symbol_reorder_rounded
+    val Replay10 = R.drawable.symbol_replay_10_rounded
+    val Replay30 = R.drawable.symbol_replay_30_rounded
+    val Replay5 = R.drawable.symbol_replay_5_rounded
     val Repeat = R.drawable.symbol_repeat_rounded
     val RepeatOne = R.drawable.symbol_repeat_one_rounded
     val RestartAlt = R.drawable.symbol_restart_alt_rounded

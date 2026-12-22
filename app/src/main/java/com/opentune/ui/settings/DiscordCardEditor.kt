@@ -1,11 +1,9 @@
 package com.opentune.ui.settings
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,8 +20,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opentune.data.discord.DiscordCard
 import com.opentune.data.discord.DiscordRpc
-import com.opentune.ui.components.AppSwitch
 import com.opentune.ui.components.ChoiceSheet
 import com.opentune.ui.components.GroupCard
 import com.opentune.ui.components.GroupLabel
@@ -106,15 +105,32 @@ internal fun DiscordCardExample(collapse: Float) {
     val cardSub = if (light) Color(0xFF4E5058) else Color(0xFFB5BAC1)
     val cardBtn = if (light) Color(0xFFE3E5E8) else Color(0xFF4E5058)
     val live by DiscordRpc.now.collectAsState()
-    var tick by remember { mutableStateOf(0L) }
-    androidx.compose.runtime.LaunchedEffect(live?.playing, live?.videoId) {
-        tick = 0L
+    // The example's clock is anchored, never accumulated: each new
+    // position the player reports (a seek, a rate change, a pause)
+    // re-anchors position and moment together, and the shown spot
+    // is derived from that anchor at the current rate. An
+    // accumulated tick kept adding on top of a seeked position,
+    // counting the jump twice.
+    val rate by rememberUpdatedState(live?.rate ?: 1f)
+    val anchorAt = remember(live?.videoId, live?.playing, live?.positionMs) {
+        System.nanoTime() / 1_000_000
+    }
+    var nowMs by remember { mutableLongStateOf(anchorAt) }
+    androidx.compose.runtime.LaunchedEffect(live?.videoId, live?.playing, live?.positionMs) {
+        nowMs = anchorAt
         while (live?.playing == true) {
             kotlinx.coroutines.delay(500)
-            tick += (500 * (live?.rate ?: 1f)).toLong()
+            nowMs = System.nanoTime() / 1_000_000
         }
     }
-    val sample = (live?.let { it.copy(positionMs = (it.positionMs + tick).coerceAtMost(if (it.durationMs > 0) it.durationMs else Long.MAX_VALUE)) }) ?: DiscordRpc.NowPlaying(
+    val shownPosition = live?.let {
+        if (it.playing) {
+            it.positionMs + ((nowMs - anchorAt).coerceAtLeast(0L) * rate).toLong()
+        } else {
+            it.positionMs
+        }
+    }
+    val sample = (live?.let { it.copy(positionMs = (shownPosition ?: it.positionMs).coerceAtMost(if (it.durationMs > 0) it.durationMs else Long.MAX_VALUE)) }) ?: DiscordRpc.NowPlaying(
         videoId = "", title = "Tell Me Something I Don't Know", artist = "aerluc",
         album = "Single", artworkUrl = "https://i.ytimg.com/vi/4xnka1XfWOk/hqdefault.jpg", durationMs = 140_000, positionMs = 28_000,
         rate = 1f, playing = true, quality = "127 kbps · 48 kHz",

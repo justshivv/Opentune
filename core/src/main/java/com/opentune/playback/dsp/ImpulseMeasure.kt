@@ -117,9 +117,12 @@ object ImpulseMeasure {
         sampleRate: Int,
         seconds: Float,
     ): FloatArray {
+        // The rate is judged before anything is sized by it: a
+        // negative rate would otherwise size the answer negative
+        // and throw, instead of answering empty like the measures.
+        if (sampleRate <= 0 || !seconds.isFinite()) return FloatArray(0)
         val frames = (seconds.coerceIn(0.1f, MAX_SECONDS.toFloat()) * sampleRate).toInt()
         val out = FloatArray(frames * 2)
-        if (sampleRate <= 0) return out
         val room = RoomSim(sampleRate)
         val frame = FloatArray(2)
         for (i in 0 until frames) {

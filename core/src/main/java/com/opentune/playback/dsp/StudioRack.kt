@@ -40,20 +40,23 @@ import kotlin.math.tanh
 /** Smoothed knob: glides [current] toward [target] with a one-pole per sample. */
 internal class SmoothedKnob(
     initial: Float,
-    private val alpha: Float,
+    alpha: Float,
 ) {
+    // State in Double: a float one-pole stalls when alpha * delta
+    // drops below half an ulp of current, which left the delay time
+    // permanently off-target and smeared every repeat.
+    private val alphaDouble = alpha.toDouble()
     var target: Float = initial
-    var current: Float = initial
-        private set
+    private var current: Double = initial.toDouble()
 
     fun snap(value: Float) {
         target = value
-        current = value
+        current = value.toDouble()
     }
 
     fun next(): Float {
-        current += alpha * (target - current)
-        return current
+        current += alphaDouble * (target.toDouble() - current)
+        return current.toFloat()
     }
 }
 
@@ -235,6 +238,18 @@ internal abstract class RackUnit(
     }
 
     open fun reset() {}
+
+    /**
+     * Stands the unit on or off. Coming on from fully bypassed
+     * clears the state it froze with — a delay ring, an envelope —
+     * so the sound from before it was switched off never resurfaces
+     * under the fade-in. Coming on mid-fade-out keeps its state:
+     * that sound is still being heard, and clearing it would step.
+     */
+    fun setEnabled(on: Boolean) {
+        if (on && !fade.enabled && fade.mix <= 0f) reset()
+        fade.enabled = on
+    }
 }
 
 internal class GateUnit(
@@ -259,7 +274,7 @@ internal class GateUnit(
                 rangeDb = clampFinite(p.rangeDb, -90f, 0f),
             )
         threshold.target = params.thresholdDb
-        fade.enabled = p.enabled
+        setEnabled(p.enabled)
     }
 
     override fun processWet(frame: Frame) {
@@ -315,7 +330,7 @@ internal class CompressorUnit(
             )
         threshold.target = params.thresholdDb
         makeup.target = dbToLinear(params.makeupDb)
-        fade.enabled = p.enabled
+        setEnabled(p.enabled)
     }
 
     override fun processWet(frame: Frame) {
@@ -364,7 +379,7 @@ internal class TransientUnit(
             )
         attackKnob.target = params.attack
         sustainKnob.target = params.sustain
-        fade.enabled = p.enabled
+        setEnabled(p.enabled)
     }
 
     override fun processWet(frame: Frame) {
@@ -411,7 +426,7 @@ internal class SaturationUnit(
         drive.target = params.drive
         mix.target = params.mix
         output.target = dbToLinear(params.outputDb)
-        fade.enabled = p.enabled
+        setEnabled(p.enabled)
     }
 
     override fun processWet(frame: Frame) {
@@ -444,7 +459,10 @@ internal class SaturationUnit(
         x: Float,
         k: Float,
     ): Double {
-        val z = (k * x).toDouble()
+        // Formed in Double: the float32 product's rounding, divided
+        // by the small ADAA interval near a crest, breaks the tanh
+        // bound the antiderivative exists to keep.
+        val z = k.toDouble() * x.toDouble()
         val az = abs(z)
         val lnCosh = az + ln(1.0 + exp(-2.0 * az)) - ln(2.0)
         return lnCosh / k
@@ -476,7 +494,7 @@ internal class TptFilterUnit(
             )
         cutoff.target = params.cutoffHz
         resonance.target = params.resonance
-        fade.enabled = p.enabled
+        setEnabled(p.enabled)
     }
 
     override fun processWet(frame: Frame) {
@@ -586,7 +604,7 @@ internal class ChorusUnit(
         rate.target = params.rateHz
         depth.target = params.depth
         mix.target = params.mix
-        fade.enabled = p.enabled
+        setEnabled(p.enabled)
     }
 
     override fun processWet(frame: Frame) {
@@ -644,7 +662,7 @@ internal class DelayUnit(
             )
         timeMs.target = params.timeMs
         mix.target = params.mix
-        fade.enabled = p.enabled
+        setEnabled(p.enabled)
     }
 
     override fun processWet(frame: Frame) {
@@ -697,7 +715,7 @@ internal class StereoUnit(
             )
         width.target = params.width
         balance.target = params.balance
-        fade.enabled = p.enabled
+        setEnabled(p.enabled)
     }
 
     override fun processWet(frame: Frame) {
@@ -734,7 +752,7 @@ internal class UtilityUnit(
             )
         inputGain.target = dbToLinear(params.inputDb)
         outputGain.target = dbToLinear(params.outputDb)
-        fade.enabled = p.enabled
+        setEnabled(p.enabled)
     }
 
     override fun processWet(frame: Frame) {
@@ -796,15 +814,19 @@ class StudioRack(
     private val delay = DelayUnit(sampleRate)
     private val stereo = StereoUnit(sampleRate)
     private val utility = UtilityUnit(sampleRate)
-    private val units: List<RackUnit> =
-        listOf(gate, compressor, transient, saturation, filter, chorus, delay, stereo, utility)
+    private val units: Array<RackUnit> =
+        arrayOf(gate, compressor, transient, saturation, filter, chorus, delay, stereo, utility)
     private val frame = Frame()
 
     /** Gain reduction for meters; read only while a card is visible. */
     val compressorGainReductionDb: Float get() = compressor.gainReductionDb
     val gateGainReductionDb: Float get() = gate.gainReductionDb
 
-    val anyActive: Boolean get() = units.any { it.fade.active }
+    val anyActive: Boolean
+        get() {
+            for (i in units.indices) if (units[i].fade.active) return true
+            return false
+        }
 
     fun configure(params: StudioRackParams) {
         gate.configure(params.gate)
@@ -845,7 +867,9 @@ class StudioRack(
         repeat(frames) {
             frame.left = finiteOrZero(buffer[index])
             frame.right = finiteOrZero(buffer[index + 1])
-            for (unit in units) unit.process(frame)
+            // By index, never an iterator: this loop runs per frame
+            // on the audio thread and must allocate nothing.
+            for (i in units.indices) units[i].process(frame)
             buffer[index] = finiteOrZero(frame.left)
             buffer[index + 1] = finiteOrZero(frame.right)
             index += 2

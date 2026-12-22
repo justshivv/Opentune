@@ -58,8 +58,8 @@ class OrbitTurnTest {
             rate = 1.0,
         )
         val into = DoubleArray(2)
-        OrbitTurn.phaseAt(2_500L, 10f, into)
-        assertEquals(PI / 2 + PI, into[0], 1e-9)
+        OrbitTurn.phaseAt(2_500L, 20f, into)
+        assertEquals(PI / 4, into[0], 1e-9)
         OrbitTurn.phaseAt(1_250L, 5f, into)
         assertEquals(PI / 2, into[0], 1e-9)
     }

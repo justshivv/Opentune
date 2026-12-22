@@ -28,7 +28,10 @@ import kotlin.math.sqrt
  * it moves an ordinary stereo song around you.
  */
 internal class Space3D(private val sampleRate: Int) {
-    private val ear = Array(2) { FloatArray(EAR_SLOTS) }
+    // Sized by time like the room's rings: the full 0.65 ms ear lag
+    // fits at 192 kHz instead of clamping to half of it.
+    private val earSlots = maxOf(16, sampleRate * 8 / 10_000 + 4)
+    private val ear = Array(2) { FloatArray(earSlots) }
     private var earAt = 0
     private val shadow = FloatArray(2)
     private val behind = FloatArray(2)
@@ -53,6 +56,11 @@ internal class Space3D(private val sampleRate: Int) {
      * disagree with 8D's when the mode switches.
      */
     fun process(frame: FloatArray, turn: Double, tiltPhase: Double) {
+        // A non-finite sample is silence for that frame, never state:
+        // the ear ring, the shadow poles and the swept filters would
+        // otherwise carry it around the head forever.
+        if (!frame[0].isFinite()) frame[0] = 0f
+        if (!frame[1].isFinite()) frame[1] = 0f
         // The circle tilts about the left-right axis and back, once every few
         // turns: the front of the circle rises overhead while the back dips
         // below, then the other way.
@@ -81,11 +89,11 @@ internal class Space3D(private val sampleRate: Int) {
         // Far ear later.
         ear[0][earAt] = l
         ear[1][earAt] = r
-        val lag = (abs(x) * 0.00065f * sampleRate).toInt().coerceIn(0, EAR_SLOTS - 1)
-        val lagged = (earAt - lag + EAR_SLOTS) % EAR_SLOTS
+        val lag = (abs(x) * 0.00065f * sampleRate).toInt().coerceIn(0, earSlots - 1)
+        val lagged = (earAt - lag + earSlots) % earSlots
         var outL = if (x > 0) ear[0][lagged] else l
         var outR = if (x < 0) ear[1][lagged] else r
-        earAt = (earAt + 1) % EAR_SLOTS
+        earAt = (earAt + 1) % earSlots
 
         // Near ear louder (equal power), the far ear in the head's shadow.
         val angle = (x + 1f) * (PI.toFloat() / 4f)
@@ -121,6 +129,13 @@ internal class Space3D(private val sampleRate: Int) {
 
         frame[0] = outL + echoL
         frame[1] = outR + echoR
+        if (!frame[0].isFinite() || !frame[1].isFinite()) {
+            // State went non-finite anyway: silence this frame and a
+            // clean engine on the next, never poison going round.
+            reset()
+            frame[0] = 0f
+            frame[1] = 0f
+        }
     }
 
     fun reset() {
@@ -141,6 +156,12 @@ internal class Space3D(private val sampleRate: Int) {
             val y = b0 * x + z1
             z1 = b1 * x - a1 * y + z2
             z2 = b2 * x - a2 * y
+            if (!y.isFinite() || !z1.isFinite() || !z2.isFinite()) {
+                // One poisoned section is cleared alone, the way the
+                // tail clears one line; the orbit keeps turning.
+                reset()
+                return 0.0
+            }
             return y
         }
 
@@ -177,7 +198,6 @@ internal class Space3D(private val sampleRate: Int) {
     }
 
     private companion object {
-        const val EAR_SLOTS = 64
         const val ROOM_SLOTS = 8192
         /** Filters follow the sound this often, in samples. */
         const val UPDATE_EVERY = 32

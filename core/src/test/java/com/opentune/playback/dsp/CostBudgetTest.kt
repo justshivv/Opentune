@@ -117,6 +117,7 @@ class CostBudgetTest {
                 overrunLimit = 3,
                 cooldownMs = 100,
                 probationMs = 100,
+                sustainedMs = 10,
                 clockNanos = { now },
             )
         // 480 frames at 48 kHz = 10 ms; budget is 5 ms.
@@ -150,6 +151,7 @@ class CostBudgetTest {
                     overrunLimit = 1,
                     cooldownMs = 100,
                     probationMs = 100,
+                    sustainedMs = 10,
                 )
             watchdog.reportBlock(480, 9_000_000)
             assertEquals(WatchdogState.PAUSED, watchdog.state)
@@ -172,6 +174,7 @@ class CostBudgetTest {
                 overrunLimit = 2,
                 cooldownMs = 100,
                 probationMs = 100,
+                sustainedMs = 10,
             )
         repeat(2) { watchdog.reportBlock(480, 9_000_000) }
         assertEquals(1, watchdog.effectiveShedLevel)
@@ -207,14 +210,21 @@ class CostBudgetTest {
                 overrunLimit = 1,
                 cooldownMs = 10,
                 probationMs = 10,
+                sustainedMs = 10,
             )
         // Trip, then escalate twice while paused: shed to stage 3.
         watchdog.reportBlock(480, 9_000_000)
         watchdog.reportBlock(480, 9_000_000)
         watchdog.reportBlock(480, 9_000_000)
         assertEquals(3, watchdog.shedLevel)
-        // Cooldown, then each stage must prove itself for the full
-        // probation before the next one returns.
+        // Each escalation doubled the cooldown (10 -> 20 -> 40 ms):
+        // the shed chain itself could not keep time, so re-admission
+        // waits longer. 30 ms of clean audio is not enough yet.
+        repeat(3) {
+            assertEquals(WatchdogState.PAUSED, watchdog.reportBlock(480, 0))
+        }
+        // Cooldown over; each stage must then prove itself for the
+        // full probation before the next one returns.
         assertEquals(WatchdogState.PROBATION, watchdog.reportBlock(480, 0))
         assertEquals(2, watchdog.effectiveShedLevel)
         assertEquals(WatchdogState.PROBATION, watchdog.reportBlock(480, 1_000_000))
@@ -233,6 +243,7 @@ class CostBudgetTest {
                 overrunLimit = 2,
                 cooldownMs = 10,
                 probationMs = 10,
+                sustainedMs = 10,
             )
         repeat(2) { watchdog.reportBlock(480, 9_000_000) }
         repeat(CpuWatchdog.MAX_FAILED_PROBATIONS) {
@@ -251,6 +262,27 @@ class CostBudgetTest {
         watchdog.reset()
         assertEquals(WatchdogState.RUNNING, watchdog.state)
         assertFalse(watchdog.latched)
+    }
+
+    @Test
+    fun jitterBurstsNeverTripButSustainedOverrunDoes() {
+        // Default sustained window: 200 ms of consecutive overrun
+        // audio. Bursts of jitter separated by clean blocks are not
+        // evidence, however often they repeat.
+        val watchdog = CpuWatchdog(sampleRate = 48_000)
+        repeat(10) {
+            repeat(3) { watchdog.reportBlock(480, 9_000_000) }
+            watchdog.reportBlock(480, 1_000_000)
+        }
+        assertEquals(WatchdogState.RUNNING, watchdog.state)
+        assertEquals(0, watchdog.tripCount)
+        // 19 blocks of 10 ms is 190 ms: still not sustained.
+        repeat(19) {
+            assertEquals(WatchdogState.RUNNING, watchdog.reportBlock(480, 9_000_000))
+        }
+        // The 20th crosses 200 ms and sheds.
+        assertEquals(WatchdogState.PAUSED, watchdog.reportBlock(480, 9_000_000))
+        assertEquals(1, watchdog.shedLevel)
     }
 
     @Test
