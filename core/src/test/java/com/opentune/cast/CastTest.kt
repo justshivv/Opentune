@@ -195,6 +195,34 @@ class CastTest {
         }
     }
 
+    /** A song on your own server is asked its type; a server that takes the call and says nothing mustn't hold the cast. */
+    @Test fun aSilentServersTypeIsGivenUpOnWithTheLookup() {
+        ServerSocket(0).use { silent ->
+            val t0 = System.nanoTime()
+            val type = runBlocking { kotlinx.coroutines.withTimeoutOrNull(300) { Cast.audioTypeOf("http://127.0.0.1:${silent.localPort}/song") ?: "answered" } }
+            val tookMs = (System.nanoTime() - t0) / 1_000_000
+            assertNull("the wait ran out, nothing answered", type)
+            assertTrue("held for $tookMs ms", tookMs < 3_000)
+        }
+    }
+
+    @Test fun theServersTypeIsTakenOnlyWhenItsAudio() {
+        fun typeWhen(header: String?): String? = ServerSocket(0).use { server ->
+            thread(isDaemon = true) {
+                server.accept().use { sock ->
+                    val input = sock.getInputStream().bufferedReader()
+                    while (!input.readLine().isNullOrEmpty()) Unit
+                    sock.getOutputStream().write("HTTP/1.1 200 OK\r\n${header?.let { "Content-Type: $it\r\n" }.orEmpty()}Connection: close\r\n\r\n".toByteArray())
+                }
+            }
+            runBlocking { Cast.audioTypeOf("http://127.0.0.1:${server.localPort}/song") }
+        }
+        assertEquals("audio/flac", typeWhen("audio/flac; charset=binary"))
+        assertNull(typeWhen("text/xml"))
+        assertNull(typeWhen(null))
+        assertNull(runBlocking { Cast.audioTypeOf("not an address") })
+    }
+
     /** A pretend renderer: answers SOAP calls and records which ones came. */
     @Test fun drivesARenderer() {
         val calls = Collections.synchronizedList(mutableListOf<String>())
