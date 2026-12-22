@@ -886,7 +886,7 @@ export async function syncAccount(push = false): Promise<void> {
         // This group, or one it came from (where someone with a leaked secret may have moved it to a group of
         // their own): the devices there aren't brought along, and nothing goes back.
         const leaving = await cameFromLeft([...readLeft, ...useConnect.getState().saved.leftTags]);
-        void joinGroup(joined.group.encoded, !leaving, !leaving);
+        void joinGroup(joined.group.encoded, !leaving, !leaving, false, joined.left);
       }
       return;
     }
@@ -939,7 +939,9 @@ export function joinGroup(text: string, bring = true, remember = true, followed 
     const oldTag = old ? (await ConnectGroup.fromText(old))?.tag : undefined;
     const origin = followed && oldTag ? (movedFrom ?? oldTag) : remember ? movedFrom : null;
     // What was heard in the old group stays behind: only what the device letting this browser in named comes along.
-    const heardLeft = carriedLeft(knownLeft, useConnect.getState().saved.leftTags, group.tag);
+    // The group it first followed others out of stays among them when it was heard left: the device still came from it
+    // (see LeftGroups.onJoin).
+    const heardLeft = carriedLeft([...knownLeft, ...(origin && heeded.includes(origin) ? [origin] : [])], useConnect.getState().saved.leftTags, group.tag);
     // The old group's devices are told where this browser went only once the new session hears another
     // device there (ConnectSession.bring): that one may know the old group was left because its secret got
     // out, and then nothing is said under it. Not remembered, it isn't listened to at all.

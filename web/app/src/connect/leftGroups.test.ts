@@ -53,6 +53,22 @@ describe('groups told to be left', () => {
     expect(saved().movedFrom).toBeNull();
   });
 
+  it('after two moves, the group first followed out of keeps counting as left, so the old groups never get the next secret', async () => {
+    const [f, g1, g2, g3] = await Promise.all([0, 1, 2, 3].map(() => ConnectGroup.generate()));
+    reset({ secret: f!.encoded });
+    // Followed out of F to G1, and there heard that F was left.
+    expect(await joinGroup(g1!.encoded, false, true, true)).toBe(true);
+    noteHeard([f!.tag]);
+    // Moved on to G2: the heard tags stay behind, but F, where it first came from, is still named.
+    expect(await joinGroup(g2!.encoded, false, true, true)).toBe(true);
+    expect(saved().movedFrom).toBe(f!.tag);
+    expect(saved().heardLeft).toEqual([f!.tag]);
+    // A code that names nothing: G2 may be a holder of F's secret's own, so it isn't kept and told G3's secret.
+    expect(await joinGroup(g3!.encoded)).toBe(true);
+    expect(saved().secret).toBe(g3!.encoded);
+    expect(saved().former).toEqual([]);
+  });
+
   it('what was heard in the old group stays behind; only what the device letting this one in named comes along', async () => {
     const g = await ConnectGroup.generate();
     reset({ heardLeft: [tag(50), tag(51)] });

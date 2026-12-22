@@ -34,6 +34,18 @@ class LeftGroupsTest {
         assertEquals(listOf(tag(7)), LeftGroups.onJoin(listOf(joined, tag(1), tag(7)), listOf(tag(1)), joined))
     }
 
+    @Test fun theGroupFirstFollowedOutOfStaysAmongTheHeardOnesWhenItWasHeededSoALaterJoinKnowsWhereItCameFrom() {
+        // Heard left in the group before: it's carried only when the device first followed out of it.
+        assertEquals(listOf("f"), LeftGroups.onJoin(emptyList(), emptyList(), "g", origin = "f", heeded = listOf("f", "z")))
+        // Not carried when it wasn't heeded (nothing said it was left), or when there is no such group.
+        assertEquals(emptyList<String>(), LeftGroups.onJoin(emptyList(), emptyList(), "g", origin = "f", heeded = listOf("z")))
+        assertEquals(emptyList<String>(), LeftGroups.onJoin(emptyList(), emptyList(), "g", origin = null, heeded = listOf("f")))
+        // After what the device letting it in named, not twice, and never the group joined or an account's.
+        assertEquals(listOf("k", "f"), LeftGroups.onJoin(listOf("k", "f"), emptyList(), "g", origin = "f", heeded = listOf("f")))
+        assertEquals(emptyList<String>(), LeftGroups.onJoin(emptyList(), listOf("f"), "g", origin = "f", heeded = listOf("f")))
+        assertEquals(emptyList<String>(), LeftGroups.onJoin(emptyList(), emptyList(), "f", origin = "f", heeded = listOf("f")))
+    }
+
     @Test fun aFormerGroupNamedAsLeftIsNotKeptOnJoiningAnother() {
         // D came to G1 from F; a device in G1 said F was left, and D (no account) joins G2 with the heard tags dropped.
         // F must not stay a former group, or whoever holds its leaked secret would be told G2's.

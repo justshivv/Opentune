@@ -559,7 +559,7 @@ object Connect {
         prefs?.edit {
             if (origin == null) remove("moved_from") else putString("moved_from", origin)
             // What was heard in the old group stays behind: only what the device letting this one in named comes along.
-            putString("heard_left", LeftGroups.onJoin(knownLeft, leftTags(), group.tag).joinToString(","))
+            putString("heard_left", LeftGroups.onJoin(knownLeft, leftTags(), group.tag, origin, heeded).joinToString(","))
         }
         _group.value = group
         // The old group is listened to for a while longer, for its devices that were off just now.
