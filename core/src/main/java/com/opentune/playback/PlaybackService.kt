@@ -336,20 +336,25 @@ class PlaybackService : MediaLibraryService() {
      */
     /**
      * Resolves the playing song's picture ahead of time, quietly, so switching
-     * to video finds its address ready instead of asking then. Audio only:
-     * nothing is downloaded and nothing about playback changes.
+     * to video finds its address ready instead of asking then, and caches its
+     * opening so the switch starts from the phone instead of the network.
+     * Skipped on metered or saving links, and only [VIDEO_WARM_BYTES] of the
+     * picture are cached rather than the whole file. Nothing about playback
+     * changes.
      */
     private fun warmVideoPicture(id: String) {
-        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id)) return
+        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id) || !unmeteredAndFree()) return
         scope.launch(Dispatchers.IO) {
             runCatching {
+                if (!unmeteredAndFree()) return@runCatching
                 val start = com.opentune.data.innertube.VideoQuality.START
                 StreamResolver.resolveVideo(id, start)
                 // And the picture's opening into the cache, so the switch
                 // starts from the phone instead of the network.
                 val factory = preloadCache ?: return@runCatching
                 val spec = androidx.media3.datasource.DataSpec.Builder()
-                    .setUri(videoOnlyUri(id, height = start)).setPosition(0).build()
+                    .setUri(videoOnlyUri(id, height = start)).setPosition(0)
+                    .setLength(VIDEO_WARM_BYTES).build()
                 androidx.media3.datasource.cache.CacheWriter(factory.createDataSource(), spec, null, null).cache()
             }
         }
@@ -5050,6 +5055,8 @@ class PlaybackService : MediaLibraryService() {
         val ERRED_RETRY_MS = longArrayOf(4_000L, 10_000L, 20_000L, 40_000L)
         /** A source's file is pinged with a read this size... */
         const val PING_BYTES = 65_536
+        /** How much of a warmed 360p picture is cached ahead of the switch: its opening, not the whole file. */
+        const val VIDEO_WARM_BYTES = 2L * 1024 * 1024
         /** ...and counted as not answering after this long. */
         const val PING_LIMIT_MS = 8_000L
         /** An upgrade is fetched this far past the playing position before it's swapped in. */
