@@ -2504,12 +2504,13 @@ class PlaybackService : MediaLibraryService() {
                 ))
             } else {
                 // A figure gone mid-song (its download replaced, levelling turned off) eases out
-                // rather than jump, and the effect goes off once it's at 0 dB: not every phone's
-                // passes the sound through untouched there.
+                // rather than jump. With levelling off the effect goes off once it's at 0 dB: not
+                // every phone's passes the sound through untouched there. While another figure may
+                // still come it stays on, rather than go off and on again in one song.
                 // Never into bit-perfect output, which the effect must stay off.
                 val easeOut = !BitPerfectUsb.active && enhancer.enabled && id == loudnessSongId && (enhancerMb ?: 0) != 0 &&
                         player.currentPosition > LOUDNESS_EASE_AFTER_MS
-                if (easeOut) setLoudnessGain(enhancer, 0, ease = true, thenOff = true)
+                if (easeOut) setLoudnessGain(enhancer, 0, ease = true, thenOff = !pb.loudnessNormalization)
                 else {
                     loudnessRamp?.cancel()
                     enhancer.setTargetGain(0)
