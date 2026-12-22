@@ -101,6 +101,9 @@ internal class FfmpegEngine(
                     .onFailure { System.err.println("FFmpeg: initial seek to ${ms}ms failed: ${it.message}") }
                     .isSuccess
             }
+            // YouTube's Opus starts a few ms before zero, and JavaCV counts a seek from there: one to
+            // zero lands below it and fails, which lost the song.
+            val earliest = g.formatContext.start_time().takeIf { it != avutil.AV_NOPTS_VALUE && it < 0 }?.let { -it } ?: 0L
             var at = msToFrame(first ?: 0)
             var emitting = false
             var floats = FloatArray(0)
@@ -112,7 +115,7 @@ internal class FfmpegEngine(
                 }
                 seekRequest?.let { request ->
                     seekRequest = null
-                    g.setAudioTimestamp(request.coerceAtLeast(0) * 1000)
+                    g.setAudioTimestamp(maxOf(request * 1000, earliest))
                     filter?.let { f -> runCatching { f.stop(); f.release() }; filter = effects() }
                     at = msToFrame(request)
                     emitting = false
