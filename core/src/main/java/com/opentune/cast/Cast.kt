@@ -71,7 +71,6 @@ data class CastTarget(
  * ([MusicAssistantPlayer][com.opentune.playback.MusicAssistantPlayer]).
  */
 object Cast {
-    private const val TYPE_WAIT_MS = 4_000L
     private const val TAG = "Cast"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -278,13 +277,14 @@ object Cast {
     private val typeClient by lazy { Http.client.newBuilder().dispatcher(okhttp3.Dispatcher()).build() }
 
     /**
-     * The audio type the server gives [url], or null when it gives none or hasn't answered within
-     * [waitMs]. The request is dropped when that's up, or with the lookup it's for: a blocking call
-     * ran on to the client's own timeouts, past the time a song is given to be ready.
+     * The audio type the server gives [url], or null when it gives none or doesn't answer. The
+     * request is dropped with the lookup it's for: a blocking call ran on to the client's own
+     * timeouts, past the time a song is given to be ready. It has no shorter limit of its own: a
+     * server slow to wake would have its FLACs sent as MP3.
      */
-    internal suspend fun audioTypeOf(url: String, waitMs: Long = TYPE_WAIT_MS): String? = withTimeoutOrNull(waitMs) {
-        val request = runCatching { Request.Builder().url(url).head().build() }.getOrNull() ?: return@withTimeoutOrNull null
-        suspendCancellableCoroutine { cont ->
+    internal suspend fun audioTypeOf(url: String): String? {
+        val request = runCatching { Request.Builder().url(url).head().build() }.getOrNull() ?: return null
+        return suspendCancellableCoroutine { cont ->
             val call = typeClient.newCall(request)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : okhttp3.Callback {

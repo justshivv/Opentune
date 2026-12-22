@@ -196,32 +196,24 @@ class CastTest {
         }
     }
 
-    /** A server that takes the call and never answers: says when the caller has hung up. */
-    private fun silentServer(ask: (String) -> Unit) = ServerSocket(0).use { silent ->
+    /** A song on your own server is asked its type; one that takes the call and never answers doesn't hold a song given up on. */
+    @Test fun aSilentServersTypeIsGivenUpOnWithTheLookup() = ServerSocket(0).use { silent ->
+        val asked = java.util.concurrent.CountDownLatch(1)
         val hungUp = java.util.concurrent.CountDownLatch(1)
         thread(isDaemon = true) {
             silent.accept().use { sock ->
+                asked.countDown()
                 runCatching { while (sock.getInputStream().read() >= 0) Unit }
                 hungUp.countDown()
             }
         }
-        ask("http://127.0.0.1:${silent.localPort}/song")
-        assertTrue("the request was left open", hungUp.await(3, java.util.concurrent.TimeUnit.SECONDS))
-    }
-
-    /** A song on your own server is asked its type; a server that says nothing mustn't hold the cast. */
-    @Test fun aSilentServersTypeIsGivenUpOnAfterAWhile() = silentServer { url ->
-        val t0 = System.nanoTime()
-        assertNull(runBlocking { Cast.audioTypeOf(url, waitMs = 300) })
-        assertTrue((System.nanoTime() - t0) / 1_000_000 < 3_000)
-    }
-
-    @Test fun aSilentServersTypeIsGivenUpOnWithTheLookup() = silentServer { url ->
         runBlocking {
-            val lookup = launch(kotlinx.coroutines.Dispatchers.IO) { Cast.audioTypeOf(url, waitMs = 60_000) }
-            kotlinx.coroutines.delay(300)
-            kotlinx.coroutines.withTimeout(3_000) { lookup.cancel(); lookup.join() }
+            val lookup = launch(kotlinx.coroutines.Dispatchers.IO) { Cast.audioTypeOf("http://127.0.0.1:${silent.localPort}/song") }
+            assertTrue("never asked", asked.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            lookup.cancel()
+            kotlinx.coroutines.withTimeout(3_000) { lookup.join() }
         }
+        assertTrue("the request was left open", hungUp.await(5, java.util.concurrent.TimeUnit.SECONDS))
     }
 
     @Test fun theServersTypeIsTakenOnlyWhenItsAudio() {
