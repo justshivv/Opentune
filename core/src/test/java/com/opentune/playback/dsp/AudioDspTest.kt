@@ -340,6 +340,12 @@ class DspAudioProcessorTest {
     }
 
     @Test
+    fun reverbRoomParamsCarryPreDelay() {
+        assertEquals(60f, ReverbLevel.LARGE_HALL.roomParams(1f, 60f)!!.preDelayMs, 0f)
+        assertEquals(0f, ReverbLevel.LARGE_HALL.roomParams(1f, 0f)!!.preDelayMs, 0f)
+    }
+
+    @Test
     fun reverbOffOrTurnedDownIsNeutral() {
         // Nothing to hear is null, so the chain stays neutral instead
         // of running an engine that adds silence.
@@ -488,6 +494,47 @@ class DspAudioProcessorTest {
         assertEquals(1f, small.preampGain, 1e-4f)
         // Cuts never pay.
         assertEquals(1f, DspParams(EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) -3f else 0f })).preampGain, 1e-4f)
+    }
+
+    @Test
+    fun preampHeadroomOnlyPaysForStagesThatRun() {
+        val eq = EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) 6f else 0f })
+        val p = DspParams(equalizer = eq, bassBoost = 1_000, clarity = true)
+        assertEquals(
+            dbToGain(-(kotlin.math.sqrt(36f + 144f) - 3f)),
+            p.preampGain(EqLevel.FULL),
+            1e-4f,
+        )
+        assertEquals(dbToGain(-3f), p.preampGain(EqLevel.SIMPLE), 1e-4f)
+        assertEquals(1f, p.preampGain(EqLevel.OFF), 1e-4f)
+        val headphone = HeadphoneEq(
+            name = "test",
+            source = "test",
+            preampDb = -6f,
+            filters = listOf(ParametricFilter(FilterType.PEAK, 1_000f, 1f, 6f)),
+        )
+        val onlyHeadphone = DspParams(equalizer = EqualizerSettings(headphone = headphone))
+        assertEquals(dbToGain(-6f), onlyHeadphone.preampGain(EqLevel.FULL), 1e-4f)
+        assertEquals(1f, onlyHeadphone.preampGain(EqLevel.SIMPLE), 1e-4f)
+        assertEquals(1f, onlyHeadphone.preampGain(EqLevel.OFF), 1e-4f)
+    }
+
+    @Test
+    fun planShedHeadphonePreampDoesNotAttenuateTheSignal() {
+        val heavy = HeadphoneEq(
+            name = "test",
+            source = "test",
+            preampDb = -6f,
+            filters = List(100) { ParametricFilter(FilterType.PEAK, 1_000f, 1f, 1f) },
+        )
+        val params = DspParams(
+            equalizer = EqualizerSettings(headphone = heavy),
+            tier = DeviceTier.LOW,
+        )
+        assertEquals(EqLevel.SIMPLE, planEngines(params).eqLevel)
+        val out = run(configured(params), pcm16Stereo(4_800) { 0.6f })
+        val steady = out.getShort(2_400 * 2 * 2).toInt()
+        assertEquals(0.6 * 32767, steady.toDouble(), 32767 * 0.01)
     }
 
     @Test

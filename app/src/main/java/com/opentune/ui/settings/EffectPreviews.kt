@@ -1080,8 +1080,8 @@ private class ReverbWaves {
  * where the room size puts it and flashing as each wave
  * lands, echoes folding between the walls and dying. Off,
  * the wave passes straight through the wall and nothing
- * answers. The level's size, wetness and damping and the
- * amount slider drive the picture, so what is drawn is what
+ * answers. The level's size, wetness and damping, the amount
+ * and the pre-delay drive the picture, so what is drawn is what
  * is heard.
  */
 @Composable
@@ -1091,6 +1091,7 @@ internal fun ReverbPreview(
     time: State<Float>,
     modifier: Modifier = Modifier,
     reduced: Boolean = false,
+    preDelayMs: Float = 20f,
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
     val on by animateFloatAsState(
@@ -1102,6 +1103,11 @@ internal fun ReverbPreview(
         amount.coerceIn(0f, 1f),
         if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 200f),
         label = "reverbAmount",
+    )
+    val shownPreDelay by animateFloatAsState(
+        preDelayMs.coerceIn(0f, 100f),
+        if (reduced) tween(0) else spring(dampingRatio = 0.85f, stiffness = 200f),
+        label = "reverbPreDelay",
     )
     val bodyPath = remember { Path() }
     val frontPath = remember { Path() }
@@ -1147,8 +1153,9 @@ internal fun ReverbPreview(
         if (live && punch > 0.55f && t - waves.lastAt >= 0.28f) {
             waves.emit(t, strength(), live)
         }
+        val preDelay = shownPreDelay / 1000f
         for (i in waves.birth.indices) {
-            val age = t - waves.birth[i]
+            val age = t - waves.birth[i] - preDelay
             if (age < 0f || age > 8f) continue
             val born = waves.strength[i]
             val d = age * speed

@@ -4231,7 +4231,7 @@ class PlaybackService : MediaLibraryService() {
                         size = room.heardSize, wet = room.heardWet, damping = room.heardDamping,
                         decay = room.heardDecay, tail = room.heardTail,
                     )
-                } ?: sound.reverb.roomParams(sound.reverbAmount),
+                } ?: sound.reverb.roomParams(sound.reverbAmount, sound.reverbPreDelayMs),
                 crossfeed = CrossfeedParams(
                     mode = when (pb.engines.crossfeed) {
                         CrossfeedChoice.OFF -> CrossfeedMode.OFF

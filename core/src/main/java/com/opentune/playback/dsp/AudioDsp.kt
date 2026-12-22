@@ -294,35 +294,45 @@ data class DspParams(
      * in preamp. Cuts pay nothing, as before.
      */
     val preampGain: Float
-        get() {
-            var stackedSquares = 0f
-            if (eqActive) {
-                equalizer.bands.forEachIndexed { i, gain ->
-                    if (gain > 0f) {
-                        val weighted = gain * bandWeight(EQ_BANDS_HZ.getOrNull(i) ?: 1_000f)
-                        stackedSquares += weighted * weighted
-                    }
-                }
-                if (equalizer.bassDb > 0f) stackedSquares += equalizer.bassDb * equalizer.bassDb
-                if (equalizer.trebleDb > 0f) {
-                    val weighted = equalizer.trebleDb * TREBLE_WEIGHT
+        get() = preampGain(EqLevel.FULL)
+
+    /**
+     * The input gain for the stages [eqLevel] actually runs: headroom and
+     * preamps for a stage that the plan shed are not paid.
+     */
+    fun preampGain(eqLevel: EqLevel): Float {
+        var stackedSquares = 0f
+        val eqRuns = eqLevel != EqLevel.OFF && eqActive
+        if (eqRuns) {
+            equalizer.bands.forEachIndexed { i, gain ->
+                if (gain > 0f) {
+                    val weighted = gain * bandWeight(EQ_BANDS_HZ.getOrNull(i) ?: 1_000f)
                     stackedSquares += weighted * weighted
                 }
             }
+            if (equalizer.bassDb > 0f) stackedSquares += equalizer.bassDb * equalizer.bassDb
+            if (equalizer.trebleDb > 0f) {
+                val weighted = equalizer.trebleDb * TREBLE_WEIGHT
+                stackedSquares += weighted * weighted
+            }
+        }
+        if (eqLevel == EqLevel.FULL) {
             val bassBoostDb = (bassBoost / 1000.0 * MAX_BASS_BOOST_DB).toFloat()
             if (bassBoostDb > 0f) stackedSquares += bassBoostDb * bassBoostDb
-            val stacked = sqrt(stackedSquares)
-            // Clarity's headroom is its own tuned figure, already net of
-            // what limiting absorbs, so its loudness stands as measured.
-            val headroom = maxOf(
-                (stacked - LIMITER_ROOM_DB).coerceAtLeast(0f),
-                if (clarity) CLARITY_HEADROOM_DB else 0f,
-            )
-            // AutoEq's preamp already makes room for its own boosts.
-            val user = (if (eqActive) equalizer.preampDb else 0f) + (headphone?.preampDb?.coerceAtMost(0f) ?: 0f)
-            if (outputGainDb <= BitPerfectUsb.SILENT_DB) return 0f
-            return dbToGain(user - headroom + outputGainDb.coerceAtMost(0f))
         }
+        val stacked = sqrt(stackedSquares)
+        // Clarity's headroom is its own tuned figure, already net of
+        // what limiting absorbs, so its loudness stands as measured.
+        val headroom = maxOf(
+            (stacked - LIMITER_ROOM_DB).coerceAtLeast(0f),
+            if (eqLevel == EqLevel.FULL && clarity) CLARITY_HEADROOM_DB else 0f,
+        )
+        // AutoEq's preamp already makes room for its own boosts.
+        val user = (if (eqRuns) equalizer.preampDb else 0f) +
+                (if (eqLevel == EqLevel.FULL) headphone?.preampDb?.coerceAtMost(0f) ?: 0f else 0f)
+        if (outputGainDb <= BitPerfectUsb.SILENT_DB) return 0f
+        return dbToGain(user - headroom + outputGainDb.coerceAtMost(0f))
+    }
 
     /** How much a boost at [freqHz] counts toward stacked headroom. */
     private fun bandWeight(freqHz: Float): Float = when {
@@ -949,14 +959,15 @@ class DspAudioProcessor : BaseAudioProcessor() {
         val left = if (balance > 0) 1 - balance else 1f
         val right = if (balance < 0) 1 + balance else 1f
         val widen = if (made.spatialWiden) 1f else 0f
+        val preamp = p.preampGain(made.eqLevel)
         if (snap) {
             limiter?.snap(p.canBoost)
-            preampGlide?.snap(p.preampGain)
+            preampGlide?.snap(preamp)
             leftGlide?.snap(left)
             rightGlide?.snap(right)
             spatialGlide?.snap(widen)
         } else {
-            preampGlide?.aim(p.preampGain)
+            preampGlide?.aim(preamp)
             leftGlide?.aim(left)
             rightGlide?.aim(right)
             spatialGlide?.aim(widen)
@@ -1404,7 +1415,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         }
         // Every glide steps every frame, stereo or not, so none is left
         // travelling forever on a mono stream.
-        val pre = preampGlide?.next() ?: p.preampGain
+        val pre = preampGlide?.next() ?: p.preampGain(plan?.eqLevel ?: EqLevel.FULL)
         val widen = spatialGlide?.next() ?: if (p.spatial) 1f else 0f
         val leftGain = leftGlide?.next() ?: 1f
         val rightGain = rightGlide?.next() ?: 1f
@@ -1609,7 +1620,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         // A seek lands with the gains standing where they belong, not
         // gliding in from wherever the last song left them.
         applied?.let { p ->
-            preampGlide?.snap(p.preampGain)
+            preampGlide?.snap(p.preampGain(plan?.eqLevel ?: EqLevel.FULL))
             val balance = p.balance
             leftGlide?.snap(if (balance > 0) 1 - balance else 1f)
             rightGlide?.snap(if (balance < 0) 1 + balance else 1f)

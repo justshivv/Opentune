@@ -395,6 +395,7 @@ private fun ReverbCard(session: AudioEffectsSession) {
                         damping = level.damping,
                         decay = level.decay,
                         tail = level.tail,
+                        preDelayMs = sound.reverbPreDelayMs,
                         placed = false,
                     ),
                     48_000,
@@ -423,7 +424,14 @@ private fun ReverbCard(session: AudioEffectsSession) {
             }
         },
         preview = { frame ->
-            ReverbPreview(sound.reverb, sound.reverbAmount, frame.time, Modifier.fillMaxWidth().height(EffectStageHeight), reduced = frame.still)
+            ReverbPreview(
+                sound.reverb,
+                sound.reverbAmount,
+                frame.time,
+                Modifier.fillMaxWidth().height(EffectStageHeight),
+                reduced = frame.still,
+                preDelayMs = sound.reverbPreDelayMs,
+            )
         },
         options = {
             FlowRow(
