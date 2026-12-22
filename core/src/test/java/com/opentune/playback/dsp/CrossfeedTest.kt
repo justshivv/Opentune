@@ -185,6 +185,63 @@ class CrossfeedTest {
     }
 
     @Test
+    fun virtualSpeakersIgnoreCutoffAndFeed() {
+        // Virtual speakers are shaped by the speaker angle only; the
+        // cutoff and feed knobs belong to the plain crossfeed shape.
+        val defaults = CrossfeedParams(mode = CrossfeedMode.VIRTUAL_SPEAKERS)
+        val extremes = CrossfeedParams(
+            mode = CrossfeedMode.VIRTUAL_SPEAKERS,
+            cutoffHz = CrossfeedParams.MAX_CUTOFF_HZ,
+            feedDb = CrossfeedParams.MIN_FEED_DB,
+        )
+        val source = { i: Int -> floatArrayOf(if (i == 10) 1f else 0f, 0f) }
+        val a = run(defaults, 200, source)
+        val b = run(extremes, 200, source)
+        for (c in 0 until 2) {
+            assertTrue("channel $c differs", a[c].contentEquals(b[c]))
+        }
+    }
+
+    @Test
+    fun knobsClampToSharedLimits() {
+        fun rendered(params: CrossfeedParams, frames: Int = 2_000): Array<FloatArray> =
+            run(params, frames) { i ->
+                floatArrayOf(
+                    (0.5 * sin(2 * PI * 200 * i / sampleRate)).toFloat(),
+                    (0.5 * sin(2 * PI * 150 * i / sampleRate)).toFloat(),
+                )
+            }
+        val low = rendered(CrossfeedParams(mode = CrossfeedMode.CROSSFEED, feedDb = -40f, cutoffHz = 50f))
+        val min = rendered(
+            CrossfeedParams(
+                mode = CrossfeedMode.CROSSFEED,
+                feedDb = CrossfeedParams.MIN_FEED_DB,
+                cutoffHz = CrossfeedParams.MIN_CUTOFF_HZ,
+            ),
+        )
+        for (c in 0 until 2) assertTrue("feed clamp channel $c", low[c].contentEquals(min[c]))
+
+        val high = rendered(CrossfeedParams(mode = CrossfeedMode.CROSSFEED, feedDb = 6f, cutoffHz = 9_000f))
+        val max = rendered(
+            CrossfeedParams(
+                mode = CrossfeedMode.CROSSFEED,
+                feedDb = CrossfeedParams.MAX_FEED_DB,
+                cutoffHz = CrossfeedParams.MAX_CUTOFF_HZ,
+            ),
+        )
+        for (c in 0 until 2) assertTrue("feed high clamp channel $c", high[c].contentEquals(max[c]))
+
+        val narrow = rendered(CrossfeedParams(mode = CrossfeedMode.VIRTUAL_SPEAKERS, speakerAngleDeg = 1f))
+        val narrowMin = rendered(
+            CrossfeedParams(
+                mode = CrossfeedMode.VIRTUAL_SPEAKERS,
+                speakerAngleDeg = CrossfeedParams.MIN_SPEAKER_ANGLE_DEG,
+            ),
+        )
+        for (c in 0 until 2) assertTrue("angle clamp channel $c", narrow[c].contentEquals(narrowMin[c]))
+    }
+
+    @Test
     fun roomStandingStandsCrossfeedDown() {
         val params = CrossfeedParams(mode = CrossfeedMode.VIRTUAL_SPEAKERS)
         assertEquals(CrossfeedMode.OFF, params.effective(roomActive = true).mode)

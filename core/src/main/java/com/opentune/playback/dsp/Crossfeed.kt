@@ -36,6 +36,16 @@ data class CrossfeedParams(
      */
     fun effective(roomActive: Boolean): CrossfeedParams =
         if (roomActive && mode != CrossfeedMode.OFF) copy(mode = CrossfeedMode.OFF) else this
+
+    companion object {
+        /** Shared knob limits: UI, settings service and engine all clamp with these. */
+        const val MIN_CUTOFF_HZ = 100f
+        const val MAX_CUTOFF_HZ = 4_000f
+        const val MIN_FEED_DB = -18f
+        const val MAX_FEED_DB = -2f
+        const val MIN_SPEAKER_ANGLE_DEG = 10f
+        const val MAX_SPEAKER_ANGLE_DEG = 60f
+    }
 }
 
 /**
@@ -157,7 +167,9 @@ internal class Crossfeed(
             for (c in 2 until channels) frame[c] = 0f
         }
         val targetAmount = if (params.mode == CrossfeedMode.OFF) 0f else params.amount.coerceIn(0f, 1f)
-        val targetFeed = 10f.pow(params.feedDb.coerceIn(-18f, -2f) / 20f)
+        val targetFeed = 10f.pow(
+            params.feedDb.coerceIn(CrossfeedParams.MIN_FEED_DB, CrossfeedParams.MAX_FEED_DB) / 20f,
+        )
         if (!started) {
             amount = targetAmount
             feed = targetFeed
@@ -262,7 +274,8 @@ internal class Crossfeed(
         params: CrossfeedParams,
         out: FloatArray,
     ) {
-        val cutoff = params.cutoffHz.coerceIn(100f, 4_000f)
+        val cutoff =
+            params.cutoffHz.coerceIn(CrossfeedParams.MIN_CUTOFF_HZ, CrossfeedParams.MAX_CUTOFF_HZ)
         if (cutoff != crossAlphaFor) {
             crossAlphaFor = cutoff
             crossAlpha = onePoleAlpha(cutoff)
@@ -287,7 +300,10 @@ internal class Crossfeed(
         params: CrossfeedParams,
         out: FloatArray,
     ) {
-        val angleDeg = params.speakerAngleDeg.coerceIn(10f, 60f)
+        val angleDeg = params.speakerAngleDeg.coerceIn(
+            CrossfeedParams.MIN_SPEAKER_ANGLE_DEG,
+            CrossfeedParams.MAX_SPEAKER_ANGLE_DEG,
+        )
         if (angleDeg != speakerAngleFor) {
             speakerAngleFor = angleDeg
             val angleRad = angleDeg * PI.toFloat() / 180f

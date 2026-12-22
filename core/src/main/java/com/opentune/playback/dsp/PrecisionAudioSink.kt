@@ -216,7 +216,7 @@ class PrecisionAudioSink(
     private fun untouched(): Boolean =
     // A bass swap under way needs the effects, whatever else is on: skipped with them, no
         // mix traded the bass over unless an equalizer happened to be on.
-        inputEncoding == outputEncoding && dsp.params.isNeutral && dsp.bassIdle &&
+        inputEncoding == outputEncoding && dsp.passThroughReady && dsp.bassIdle &&
                 DspAudioProcessor.masterGain >= 0.999f && !DspAudioProcessor.silenced
 
     /** [input], all of it, through the effects and into [out], in the output's encoding. */

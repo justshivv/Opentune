@@ -164,6 +164,11 @@ private val PAGE_CONTENT: Map<String, @Composable (openPage: (String) -> Unit) -
     // own list, wired where the list is built, so opening it
     // composes only the cards the screen can show.
     "audio-transition" to { TransitionContent() },
+    // Audio sources is its cards the same way: the lossless order, the
+    // sources that are always there, adding your own and the community
+    // registry. Its row stays claimed on Audio quality, where search
+    // finds it and opens this page.
+    "audio-sources" to { AudioSourcesContent() },
 )
 
 private val PAGE_OWNED: Map<String, Set<String>> = mapOf(
@@ -223,7 +228,7 @@ fun SettingsScreen(
     val signedIn by AccountStore.signedIn.collectAsState()
     val account by AccountStore.account.collectAsState()
     val updatePending = com.opentune.ui.components.updatePending()
-    val sections = settingsSections({ openKey = "audio-equalizer" }, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram, onOpenAmazonImport = { amazonImportHelp = true }, onOpenDiscordCard = { openKey = "discordcard" })
+    val sections = settingsSections({ openKey = "audio-equalizer" }, onOpenReplay, onOpenWrapped, onSignIn, onOpenDownloads, onOpenSpotify, onOpenDevices, onOpenDiscord, onOpenConnect, onOpenTelegram, onOpenAmazonImport = { amazonImportHelp = true }, onOpenDiscordCard = { openKey = "discordcard" }, onOpenAudioSources = { openKey = "audio-sources" })
     val placed = remember(sections) { place(sections) }
     val open = SETTINGS_CATEGORIES.firstOrNull { it.key == openKey }
     androidx.activity.compose.BackHandler(enabled = open != null || amazonImportHelp) {
@@ -778,7 +783,7 @@ private fun ContributorsSheet(onDismiss: () -> Unit) {
 
 /** The last row of a folded subsection: "See more" with how many are tucked away, or "See less". */
 @Composable
-private fun SeeMoreRow(open: Boolean, hidden: Int, onClick: () -> Unit) {
+internal fun SeeMoreRow(open: Boolean, hidden: Int, onClick: () -> Unit) {
     val turn by animateFloatAsState(if (open) 180f else 0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow), label = "seeMore")
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 72.dp, end = 24.dp, top = 16.dp, bottom = 16.dp),
@@ -833,6 +838,7 @@ private fun settingsSections(
     onOpenTelegram: () -> Unit,
     onOpenAmazonImport: () -> Unit,
     onOpenDiscordCard: () -> Unit = {},
+    onOpenAudioSources: () -> Unit = {},
 ): List<Section> {
     // Read so a configuration pushed from the dashboard redraws the links below.
     com.opentune.data.config.RemoteConfig.state.collectAsState().value
@@ -938,8 +944,6 @@ private fun settingsSections(
     val spotifySync by com.opentune.data.spotify.SpotifySync.status.collectAsState()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { com.opentune.ui.spotify.SpotifyConnection.refresh() } }
     var qualityDialog by remember { mutableStateOf<Boolean?>(null) } // true = Wi-Fi, false = mobile
-    var audioAddons by remember { mutableStateOf(false) }
-    if (audioAddons) AudioAddonsSheet { audioAddons = false }
     if (remixOpen) {
         ChoiceSheet(
             title = "Remix",
@@ -1471,9 +1475,8 @@ private fun settingsSections(
                         summary = if (hiFi) "Paused while Hi-Fi (bit-perfect) output is on" else "Plays Dolby from add-ons that offer it, ahead of their lossless files. $dolbySupport",
                         icon = ImageVector.vectorResource(AppIcons.SurroundSound))
                 },
-                // On the main Settings page; here only so searching finds it.
                 Entry("Audio sources", "audio add-ons addons source URL manifest order priority lossless flac high res") {
-                    NavRow("Audio sources", { audioAddons = true }, summary = audioSourcesSummary(), icon = ImageVector.vectorResource(AppIcons.Extension))
+                    NavRow("Audio sources", onOpenAudioSources, summary = audioSourcesSummary(), icon = ImageVector.vectorResource(AppIcons.Extension))
                 },
                 Entry("Bit-perfect output", "dac exclusive mode usb audio player pro hiby passthrough hi-fi audiophile mixer bypass sample rate switching direct driver aaudio built-in") {
                     val usb by BitPerfectUsb.status.collectAsState()

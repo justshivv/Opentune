@@ -131,11 +131,34 @@ internal class StemRoom(
     // multiply-adds against the standing coefficients. The wet
     // level still glides per frame and multiplies the wall gains.
     private val glide = glideAlpha()
+    /** Behind dullness one-pole: 0.3 per sample at 48 kHz, the same time constant at any rate. */
+    private val behindAlpha = 1f - 0.7f.pow(48_000f / sampleRate.coerceAtLeast(1))
+    /** Tail tone one-pole: 0.7 per sample at 48 kHz, the same time constant at any rate. */
+    private val tailToneAlpha = 1f - 0.3f.pow(48_000f / sampleRate.coerceAtLeast(1))
     private var geometryPlacements: List<StemPlacement>? = null
     private var geometryWidth = Float.NaN
     private var geometryDepth = Float.NaN
     private var geometryHeight = Float.NaN
     private var geometryAbsorption = Float.NaN
+    private val targetAzimuth = FloatArray(splitter.stemCount)
+    private val targetElevation = FloatArray(splitter.stemCount)
+    private val targetDistance = FloatArray(splitter.stemCount)
+    private val currentAzimuth = FloatArray(splitter.stemCount)
+    private val currentElevation = FloatArray(splitter.stemCount)
+    private val currentDistance = FloatArray(splitter.stemCount)
+    private var targetWidth = 5f
+    private var targetDepth = 6f
+    private var targetHeight = 3f
+    private var targetAbsorption = 0.35f
+    private var currentWidth = 5f
+    private var currentDepth = 6f
+    private var currentHeight = 3f
+    private var currentAbsorption = 0.35f
+    private var geometryActive = false
+    /** Geometry refreshes about every 0.15 ms, so the glide never steps audibly. */
+    private val geometryEvery = maxOf(4, sampleRate / 6_400)
+    private var sinceGeometry = geometryEvery
+    private val fallbackPlacement = StemPlacement()
     private val placeSide = FloatArray(splitter.stemCount)
     private val placeLag = FloatArray(splitter.stemCount)
     private val placePanL = FloatArray(splitter.stemCount)
@@ -150,12 +173,13 @@ internal class StemRoom(
 
     // Per stem, per ear: the direct sound's short ring for the far
     // ear's delay, its shadow and behind dullness, its height notch.
-    private val earRing = Array(splitter.stemCount) { Array(2) { FloatArray(EAR_SLOTS) } }
+    // Sized by time so the full path around the head fits at any rate.
+    private val earSlots = maxOf(16, sampleRate * 12 / 10_000 + 4)
+    private val earRing = Array(splitter.stemCount) { Array(2) { FloatArray(earSlots) } }
     private var earAt = 0
     private val shadow = Array(splitter.stemCount) { FloatArray(2) }
     private val behind = Array(splitter.stemCount) { FloatArray(2) }
     private val notch = Array(splitter.stemCount) { Array(2) { Notch() } }
-    private var notchKey = Float.NaN
 
     // Per stem mono history for the wall reflections.
     private val echoRing = Array(splitter.stemCount) { FloatArray(echoSlots()) }
@@ -174,8 +198,11 @@ internal class StemRoom(
     private val tailTone = FloatArray(MAX_TAIL_LINES)
     private val tailDelay = FloatArray(MAX_TAIL_LINES)
     private val tailFeedback = FloatArray(MAX_TAIL_LINES)
+    private val tailDelayTarget = FloatArray(MAX_TAIL_LINES)
+    private val tailFeedbackTarget = FloatArray(MAX_TAIL_LINES)
     private var tailAt = 0
     private var tailInput = 0f
+    private var tailInputTarget = 0f
     private var shapedFor = Float.NaN
     private var sinceShape = SHAPE_EVERY
 
@@ -193,19 +220,30 @@ internal class StemRoom(
         splitter.process(finite(frame[0]), finite(frame[1]), stems)
         if (!started) {
             wet = params.wet.coerceIn(0f, 1f)
+            snapGeometry(params)
+            shapeTail(force = true)
+            for (i in 0 until tailLineCount) {
+                tailDelay[i] = tailDelayTarget[i]
+                tailFeedback[i] = tailFeedbackTarget[i]
+            }
+            tailInput = tailInputTarget
             started = true
         }
         wet += (params.wet.coerceIn(0f, 1f) - wet) * glide
-        shapeTail(params)
-        shapeNotches(params)
-        refreshGeometry(params)
+        glideGeometry(params)
+        shapeTail()
+        tailInput += (tailInputTarget - tailInput) * glide
+        for (i in 0 until tailLineCount) {
+            tailDelay[i] += (tailDelayTarget[i] - tailDelay[i]) * glide
+            tailFeedback[i] += (tailFeedbackTarget[i] - tailFeedback[i]) * glide
+        }
 
         var outL = 0f
         var outR = 0f
         var tailFeed = 0f
         for (s in 0 until splitter.stemCount) {
             if (!activeStem[s]) continue
-            val placement = params.placements.getOrNull(s) ?: StemPlacement()
+            val placement = params.placements.getOrNull(s) ?: fallbackPlacement
             val gain = placement.gain.coerceIn(0f, 2f)
             // The stem as one voice: its own stereo is where it was
             // sorted from, its placement is where it now stands.
@@ -246,8 +284,8 @@ internal class StemRoom(
 
             // Behind duller; height notched.
             val dull = placeDull[s]
-            behind[s][0] += 0.3f * (heardL - behind[s][0])
-            behind[s][1] += 0.3f * (heardR - behind[s][1])
+            behind[s][0] += behindAlpha * (heardL - behind[s][0])
+            behind[s][1] += behindAlpha * (heardR - behind[s][1])
             heardL = heardL * (1f - dull) + behind[s][0] * dull
             heardR = heardR * (1f - dull) + behind[s][1] * dull
             heardL = notch[s][0].process(heardL)
@@ -261,10 +299,10 @@ internal class StemRoom(
             outL += echoOut[0]
             outR += echoOut[1]
         }
-        earAt = (earAt + 1) % EAR_SLOTS
+        earAt = (earAt + 1) % earSlots
         echoAt = (echoAt + 1) % echoRing[0].size
 
-        runTail(tailFeed / splitter.stemCount)
+        runTail(tailFeed / voiceBudget)
         frame[0] = outL + tailOut[0] * wet
         frame[1] = outR + tailOut[1] * wet
     }
@@ -282,50 +320,136 @@ internal class StemRoom(
         earAt = 0
         echoAt = 0
         tailAt = 0
+        tailInput = 0f
+        tailInputTarget = 0f
+        tailDelay.fill(0f)
+        tailFeedback.fill(0f)
+        tailDelayTarget.fill(0f)
+        tailFeedbackTarget.fill(0f)
         started = false
         shapedFor = Float.NaN
-        notchKey = Float.NaN
+        sinceShape = SHAPE_EVERY
         geometryPlacements = null
+        geometryActive = false
+        sinceGeometry = geometryEvery
     }
 
     /**
-     * Works out the placement and wall coefficients when where the
-     * stems stand or the room's shape moves, and only then. The
-     * listener stands at the room's centre, ears [EAR_HEIGHT_M] up;
-     * each wall mirrors the stem, and the mirror's distance is the
-     * reflection's path. Level falls with path and with what the
-     * wall swallowed; the mirror's side decides the ears. Paths
-     * longer than the history holds are given no gain — a room that
-     * large is a hall, and its first reflections arrive as tail.
-     * Wall gains are stored without the wet level, which glides per
-     * frame and multiplies them as they are heard.
+     * Copies the raw placements and room shape into the glide targets
+     * when they move, returning whether anything changed. The geometry
+     * below reads the gliding values, so a dragged stem or size glides
+     * instead of stepping.
      */
-    private fun refreshGeometry(params: StemRoomParams) {
+    private fun syncGeometryTargets(params: StemRoomParams): Boolean {
         if (params.placements == geometryPlacements &&
             params.widthM == geometryWidth && params.depthM == geometryDepth &&
             params.heightM == geometryHeight && params.absorption == geometryAbsorption
         ) {
-            return
+            return false
         }
         geometryPlacements = params.placements
         geometryWidth = params.widthM
         geometryDepth = params.depthM
         geometryHeight = params.heightM
         geometryAbsorption = params.absorption
-        val width = params.widthM.coerceIn(2f, 20f)
-        val depth = params.depthM.coerceIn(2f, 20f)
-        val height = params.heightM.coerceIn(2f, 10f)
-        val absorption = params.absorption.coerceIn(0f, 1f)
+        targetWidth = params.widthM.coerceIn(2f, 20f)
+        targetDepth = params.depthM.coerceIn(2f, 20f)
+        targetHeight = params.heightM.coerceIn(2f, 10f)
+        targetAbsorption = params.absorption.coerceIn(0f, 1f)
+        for (s in 0 until splitter.stemCount) {
+            val placement = params.placements.getOrNull(s) ?: fallbackPlacement
+            targetAzimuth[s] = placement.azimuthDeg.coerceIn(-180f, 180f)
+            targetElevation[s] = placement.elevationDeg.coerceIn(-60f, 80f)
+            targetDistance[s] = placement.distanceM.coerceIn(0.3f, 12f)
+        }
+        geometryActive = true
+        return true
+    }
+
+    private fun snapGeometry(params: StemRoomParams) {
+        syncGeometryTargets(params)
+        currentWidth = targetWidth
+        currentDepth = targetDepth
+        currentHeight = targetHeight
+        currentAbsorption = targetAbsorption
+        for (s in 0 until splitter.stemCount) {
+            currentAzimuth[s] = targetAzimuth[s]
+            currentElevation[s] = targetElevation[s]
+            currentDistance[s] = targetDistance[s]
+        }
+        geometryActive = false
+        sinceGeometry = geometryEvery
+        refreshGeometry()
+    }
+
+    /** Glides the room shape and stem spots, refreshing coefficients at block pace while moving. */
+    private fun glideGeometry(params: StemRoomParams) {
+        if (syncGeometryTargets(params)) sinceGeometry = geometryEvery
+        if (!geometryActive) return
+        currentWidth += (targetWidth - currentWidth) * glide
+        currentDepth += (targetDepth - currentDepth) * glide
+        currentHeight += (targetHeight - currentHeight) * glide
+        currentAbsorption += (targetAbsorption - currentAbsorption) * glide
+        var settled =
+            abs(targetWidth - currentWidth) < GEOMETRY_EPSILON &&
+                abs(targetDepth - currentDepth) < GEOMETRY_EPSILON &&
+                abs(targetHeight - currentHeight) < GEOMETRY_EPSILON &&
+                abs(targetAbsorption - currentAbsorption) < GEOMETRY_EPSILON
+        for (s in 0 until splitter.stemCount) {
+            currentAzimuth[s] += (targetAzimuth[s] - currentAzimuth[s]) * glide
+            currentElevation[s] += (targetElevation[s] - currentElevation[s]) * glide
+            currentDistance[s] += (targetDistance[s] - currentDistance[s]) * glide
+            if (!settled) continue
+            if (abs(targetAzimuth[s] - currentAzimuth[s]) >= GEOMETRY_EPSILON ||
+                abs(targetElevation[s] - currentElevation[s]) >= GEOMETRY_EPSILON ||
+                abs(targetDistance[s] - currentDistance[s]) >= GEOMETRY_EPSILON
+            ) {
+                settled = false
+            }
+        }
+        if (settled) {
+            currentWidth = targetWidth
+            currentDepth = targetDepth
+            currentHeight = targetHeight
+            currentAbsorption = targetAbsorption
+            for (s in 0 until splitter.stemCount) {
+                currentAzimuth[s] = targetAzimuth[s]
+                currentElevation[s] = targetElevation[s]
+                currentDistance[s] = targetDistance[s]
+            }
+            geometryActive = false
+        }
+        if (settled || ++sinceGeometry >= geometryEvery) {
+            sinceGeometry = 0
+            refreshGeometry()
+        }
+    }
+
+    /**
+     * Works out the placement and wall coefficients from the gliding
+     * room shape as it stands. The listener stands at the room's
+     * centre, ears [EAR_HEIGHT_M] up; each wall mirrors the stem, and
+     * the mirror's distance is the reflection's path. Level falls with
+     * path and with what the wall swallowed; the mirror's side decides
+     * the ears. Paths longer than the history holds are given no gain —
+     * a room that large is a hall, and its first reflections arrive as
+     * tail. Wall gains are stored without the wet level, which glides
+     * per frame and multiplies them as they are heard.
+     */
+    private fun refreshGeometry() {
+        val width = currentWidth
+        val depth = currentDepth
+        val height = currentHeight
+        val absorption = currentAbsorption
         wallTone = 1f - absorption * 0.7f
         for (s in 0 until splitter.stemCount) {
             if (!activeStem[s]) continue
-            val placement = params.placements.getOrNull(s) ?: StemPlacement()
-            val azimuth = placement.azimuthDeg.coerceIn(-180f, 180f) * DEG
-            val elevation = placement.elevationDeg.coerceIn(-60f, 80f) * DEG
+            val azimuth = currentAzimuth[s] * DEG
+            val elevation = currentElevation[s] * DEG
             val horizontal = cos(elevation)
             val side = sin(azimuth) * horizontal
             val ahead = cos(azimuth) * horizontal
-            val distance = placement.distanceM.coerceIn(0.3f, 12f)
+            val distance = currentDistance[s]
             placeSide[s] = side
             placeLag[s] = HEAD_RADIUS_M / SPEED_OF_SOUND *
                     (abs(azimuth) * horizontal + abs(side)) * sampleRate
@@ -335,6 +459,13 @@ internal class StemRoom(
             placeShade[s] = abs(side) * 0.65f
             placeDull[s] = (-ahead).coerceAtLeast(0f) * 0.5f
             placeLevel[s] = 1f / (1f + 0.35f * (distance - 1f).coerceAtLeast(0f))
+            // The notch climbs with elevation, and only bites away
+            // from level, where the outer ear starts to shade.
+            val elevationDeg = currentElevation[s]
+            val notchFreq = 5_000f + 40f * elevationDeg
+            val notchDepth = -7f * abs(elevationDeg) / 80f
+            notch[s][0].shape(sampleRate, notchFreq, notchDepth)
+            notch[s][1].shape(sampleRate, notchFreq, notchDepth)
             // Stem position relative to the listener: x right, y up, z ahead.
             val sx = sin(azimuth) * cos(elevation) * distance
             val sy = EAR_HEIGHT_M + sin(elevation) * distance
@@ -397,22 +528,24 @@ internal class StemRoom(
         echoOut[1] = echoTone[stem][1]
     }
 
-    /** Sizes the tail for the room as it stands, at block pace. */
-    private fun shapeTail(params: StemRoomParams) {
-        val rt60 = sabineRt60(params.widthM, params.depthM, params.heightM, params.absorption)
-        if (++sinceShape < SHAPE_EVERY && rt60 == shapedFor) return
+    /** Sets the tail's glide targets for the gliding room as it stands, at block pace. */
+    private fun shapeTail(force: Boolean = false) {
+        if (!force && ++sinceShape < SHAPE_EVERY) return
         sinceShape = 0
+        val rt60 = sabineRt60(currentWidth, currentDepth, currentHeight, currentAbsorption)
+        if (!force && rt60 == shapedFor) return
         shapedFor = rt60
         var meanSquare = 0f
         for (i in 0 until tailLineCount) {
             val seconds = TAIL_MS[i] / 1000f
-            tailDelay[i] = seconds * sampleRate
-            tailFeedback[i] = 10f.pow(-3f * seconds / rt60)
-            meanSquare += tailFeedback[i] * tailFeedback[i] / tailLineCount
+            tailDelayTarget[i] = seconds * sampleRate
+            val feedback = 10f.pow(-3f * seconds / rt60)
+            tailFeedbackTarget[i] = feedback
+            meanSquare += feedback * feedback / tailLineCount
         }
         // A longer ring piles up more of itself; even the feed out so
         // rooms differ in length, not in a level jump.
-        tailInput = sqrt((1f - meanSquare).coerceAtLeast(0.05f))
+        tailInputTarget = sqrt((1f - meanSquare).coerceAtLeast(0.05f))
     }
 
     private fun runTail(feed: Float) {
@@ -423,7 +556,7 @@ internal class StemRoom(
             // One line gone wrong is cleared alone; the room stands.
             tailTone[i] =
                 if (raw.isFinite()) {
-                    tailTone[i] + 0.7f * (raw - tailTone[i])
+                    tailTone[i] + tailToneAlpha * (raw - tailTone[i])
                 } else {
                     tailLines[i].fill(0f)
                     0f
@@ -443,37 +576,16 @@ internal class StemRoom(
         tailOut[1] = tailR * even
     }
 
-    /** Height notches follow the placements, reshaped only when they move. */
-    private fun shapeNotches(params: StemRoomParams) {
-        var key = 0f
-        for (s in 0 until splitter.stemCount) {
-            key = key * 31f + (params.placements.getOrNull(s)?.elevationDeg ?: 0f)
-        }
-        if (key == notchKey) return
-        notchKey = key
-        for (s in 0 until splitter.stemCount) {
-            val elevation =
-                (params.placements.getOrNull(s)?.elevationDeg ?: 0f)
-                    .coerceIn(-60f, 80f)
-            // The notch climbs with elevation, and only bites away
-            // from level, where the outer ear starts to shade.
-            val freq = 5_000f + 40f * elevation
-            val depthDb = -7f * abs(elevation) / 80f
-            notch[s][0].shape(sampleRate, freq, depthDb)
-            notch[s][1].shape(sampleRate, freq, depthDb)
-        }
-    }
-
     private fun readEar(
         stem: Int,
         channel: Int,
         lag: Float,
     ): Float {
         val ring = earRing[stem][channel]
-        val whole = lag.toInt().coerceIn(0, EAR_SLOTS - 2)
+        val whole = lag.toInt().coerceIn(0, earSlots - 2)
         val frac = lag - whole
-        val a = ring[(earAt - whole + EAR_SLOTS) % EAR_SLOTS]
-        val b = ring[(earAt - whole - 1 + EAR_SLOTS) % EAR_SLOTS]
+        val a = ring[(earAt - whole + earSlots) % earSlots]
+        val b = ring[(earAt - whole - 1 + earSlots) % earSlots]
         return a + (b - a) * frac
     }
 
@@ -548,7 +660,6 @@ internal class StemRoom(
 
     private companion object {
         const val DEG = PI.toFloat() / 180f
-        const val EAR_SLOTS = 512
         const val EAR_HEIGHT_M = 1.6f
         const val HEAD_RADIUS_M = 0.0875f
         const val SPEED_OF_SOUND = 343f
@@ -557,6 +668,7 @@ internal class StemRoom(
         const val MAX_ECHO_SECONDS = 0.12f
         const val MAX_TAIL_LINES = 8
         const val SHAPE_EVERY = 256
+        const val GEOMETRY_EPSILON = 0.001f
 
         /** Unlike lengths, so the tail never rings on one note. */
         val TAIL_MS = floatArrayOf(29.7f, 37.1f, 43.9f, 53.3f, 61.7f, 71.9f, 83.3f, 97.7f)
