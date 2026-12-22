@@ -189,6 +189,11 @@ class ConnectSessionTest {
             return start(took)
         }
         fun others() = view.value.devices.map { it.id }.toSet()
+        /**
+         * Told to come over to [to], and nowhere else. Brought along, a device still speaking in its old
+         * group is told again a moment after the first time (joining the group it's in does nothing).
+         */
+        fun toldOnly(to: ConnectGroup) = movedTo.isNotEmpty() && movedTo.all { it == to.encoded }
         /** Only from the session's thread (inside [eventually]). */
         fun hearsOf(other: String) = session.heardOn(other)
     }
@@ -775,7 +780,7 @@ class ConnectSessionTest {
         Thread.sleep(300)
         assertEquals(emptyList<String>(), c.movedTo)
         Dev("b", "Chrome", g = merged).start()
-        eventually("c follows", 6_000) { c.movedTo == listOf(merged.encoded) }
+        eventually("c follows", 6_000) { c.toldOnly(merged) }
         assertTrue(a.left.isEmpty())
     }
 
@@ -820,7 +825,7 @@ class ConnectSessionTest {
         }
         Thread.sleep(3_000)
         assertEquals(emptyList<String>(), c.movedTo)
-        eventually("c follows", 30_000) { c.movedTo == listOf(merged.encoded) }
+        eventually("c follows", 30_000) { c.toldOnly(merged) }
     }
 
     @Test fun shuffleAndRepeatPressedHereArentUndoneByAReportFromBefore() {
