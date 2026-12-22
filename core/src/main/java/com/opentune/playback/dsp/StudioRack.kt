@@ -670,7 +670,7 @@ internal class DelayUnit(
         val rightSamples = leftSamples * params.rightRatio
         val echoLeft = ringLeft.read(leftSamples)
         val echoRight = ringRight.read(rightSamples)
-        val dampAlpha = 1f - params.damping * 0.9f
+        val dampAlpha = 1f - (params.damping * 0.9f).pow(48_000f / sampleRate.coerceAtLeast(1))
         dampLeft += dampAlpha * (echoLeft - dampLeft)
         dampRight += dampAlpha * (echoRight - dampRight)
         val feedback = params.feedback

@@ -143,6 +143,9 @@ internal class RoomSim(
     private var damping = 0.5f
     private var decay = 1.1f
     private var tail = 0f
+    private var preDelayMs = 20f
+    /** 1 placed, 0 unplaced; glides so switching between room and reverb crossfades. */
+    private var placedMix = 0f
     private var started = false
 
     // The placed cues and echo geometry depend only on the gliding
@@ -165,8 +168,8 @@ internal class RoomSim(
     private var coeffAirMix = 0f
     private var coeffEchoLevel = 0f
     private var coeffTone = 0f
-    private var coeffPreDelay = 1
-    private val tapDelays = IntArray(TAP_MS.size)
+    private var coeffPreDelay = 1f
+    private val tapDelays = FloatArray(TAP_MS.size)
 
     /**
      * Moves [frame] (stereo, in place) into the room at [params].
@@ -192,6 +195,8 @@ internal class RoomSim(
             elevation = params.elevation
             wet = params.wet; size = params.size; damping = params.damping
             decay = params.decay; tail = params.tail
+            preDelayMs = params.preDelayMs.coerceIn(0f, 100f)
+            placedMix = if (params.placed) 1f else 0f
             if (!placementOnly) shapeTail()
             started = true
         }
@@ -204,6 +209,10 @@ internal class RoomSim(
         damping += (params.damping - damping) * glide
         decay += (params.decay - decay) * glide
         tail += (params.tail - tail) * glide
+        preDelayMs += (params.preDelayMs.coerceIn(0f, 100f) - preDelayMs) * glide
+        val placedTarget = if (params.placed) 1f else 0f
+        placedMix += (placedTarget - placedMix) * glide
+        if (kotlin.math.abs(placedTarget - placedMix) < 0.0001f) placedMix = placedTarget
         // The tail's shape follows the gliding room, reshaped at block
         // pace and only while it is actually moving, never per sample.
         if (!placementOnly && ++sinceTailShape >= TAIL_SHAPE_EVERY) {
@@ -213,21 +222,30 @@ internal class RoomSim(
         if (++sinceCoeff >= COEFF_EVERY || coeffPlaced != params.placed) {
             sinceCoeff = 0
             coeffPlaced = params.placed
-            refreshCoefficients(params)
+            refreshCoefficients()
         }
+        // Taps and pre-delay are linear in the gliding size and
+        // pre-delay, so they follow every frame and are read
+        // fractionally instead of stepping at the coefficient refresh.
+        for (i in TAP_MS.indices) {
+            tapDelays[i] = TAP_MS[i] * size * sampleRate / 1000f
+        }
+        coeffPreDelay = (preDelayMs + 10f * size) * sampleRate / 1000f
 
         // The direct sound. Placed, it is mostly one voice standing in
         // the room, a little stereo kept, and the ear cues below move
         // it to its spot. Unplaced — reverb — it stands exactly as it
         // arrived, channel for channel, and only the room's answer is
-        // added around it further down.
+        // added around it further down. Between the two shapes the
+        // direct term crossfades over the same glide.
         val mono = (frame[0] + frame[1]) * 0.5f
         var outL = frame[0]
         var outR = frame[1]
-        if (params.placed && !wetOnly) {
-            val l = mono * 0.85f + frame[0] * 0.15f
-            val r = mono * 0.85f + frame[1] * 0.15f
-
+        val l = mono * 0.85f + frame[0] * 0.15f
+        val r = mono * 0.85f + frame[1] * 0.15f
+        ear[0][earAt] = l
+        ear[1][earAt] = r
+        if (!wetOnly && placedMix > 0.0001f) {
             // Height softens every horizontal cue by the cosine of
             // the elevation angle: straight overhead or underfoot
             // there is no left, right or behind left to hear, and
@@ -236,56 +254,57 @@ internal class RoomSim(
             val side = coeffSide
 
             // The far ear hears it later, by up to about 0.65 ms.
-            ear[0][earAt] = l
-            ear[1][earAt] = r
-            outL = if (side > 0f) readEar(0, coeffLag) else l
-            outR = if (side < 0f) readEar(1, coeffLag) else r
-            earAt = (earAt + 1) % earSlots
+            var placedL = if (side > 0f) readEar(0, coeffLag) else l
+            var placedR = if (side < 0f) readEar(1, coeffLag) else r
 
             // The near ear louder, equal power across the head.
-            outL *= coeffPanL
-            outR *= coeffPanR
+            placedL *= coeffPanL
+            placedR *= coeffPanR
 
             // The far ear in the head's shadow: duller the harder the side.
             if (coeffShade > 0.01f) {
                 val shadowAlpha = coeffShadowAlpha
                 if (side > 0f) {
-                    shadow[0] += shadowAlpha * (outL - shadow[0]); outL = shadow[0]; shadow[1] = outR
+                    shadow[0] += shadowAlpha * (placedL - shadow[0]); placedL = shadow[0]; shadow[1] = placedR
                 } else {
-                    shadow[1] += shadowAlpha * (outR - shadow[1]); outR = shadow[1]; shadow[0] = outL
+                    shadow[1] += shadowAlpha * (placedR - shadow[1]); placedR = shadow[1]; shadow[0] = placedL
                 }
             } else {
-                shadow[0] = outL; shadow[1] = outR
+                shadow[0] = placedL; shadow[1] = placedR
             }
 
             // Behind the listener: duller, deeper the further back.
             val dull = coeffDull
-            behind[0] += behindAlpha * (outL - behind[0])
-            behind[1] += behindAlpha * (outR - behind[1])
-            outL = outL * (1f - dull) + behind[0] * dull
-            outR = outR * (1f - dull) + behind[1] * dull
+            behind[0] += behindAlpha * (placedL - behind[0])
+            behind[1] += behindAlpha * (placedR - behind[1])
+            placedL = placedL * (1f - dull) + behind[0] * dull
+            placedR = placedR * (1f - dull) + behind[1] * dull
 
             // Above or below the ears: duller either way, the further
             // off level the more — ears and shoulders shade the treble
             // of a sound that is not beside them. Level, it is untouched.
             val offLevel = coeffOffLevel
-            heightTone[0] += heightAlpha * (outL - heightTone[0])
-            heightTone[1] += heightAlpha * (outR - heightTone[1])
-            outL = outL * (1f - offLevel) + heightTone[0] * offLevel
-            outR = outR * (1f - offLevel) + heightTone[1] * offLevel
+            heightTone[0] += heightAlpha * (placedL - heightTone[0])
+            heightTone[1] += heightAlpha * (placedR - heightTone[1])
+            placedL = placedL * (1f - offLevel) + heightTone[0] * offLevel
+            placedR = placedR * (1f - offLevel) + heightTone[1] * offLevel
 
             // Pinna spectral notch filter for HRTF elevation & front/back discrimination.
-            outL = pinnaNotch[0].process(outL)
-            outR = pinnaNotch[1].process(outR)
+            placedL = pinnaNotch[0].process(placedL)
+            placedR = pinnaNotch[1].process(placedR)
 
             // Distance: further is quieter and darker, closer a touch nearer.
             val level = coeffLevel
             val airMix = coeffAirMix
-            air[0] += airAlpha * (outL - air[0])
-            air[1] += airAlpha * (outR - air[1])
-            outL = (outL * (1f - airMix) + air[0] * airMix) * level
-            outR = (outR * (1f - airMix) + air[1] * airMix) * level
+            air[0] += airAlpha * (placedL - air[0])
+            air[1] += airAlpha * (placedR - air[1])
+            placedL = (placedL * (1f - airMix) + air[0] * airMix) * level
+            placedR = (placedR * (1f - airMix) + air[1] * airMix) * level
+
+            outL = frame[0] + (placedL - frame[0]) * placedMix
+            outR = frame[1] + (placedR - frame[1]) * placedMix
         }
+        earAt = (earAt + 1) % earSlots
         if (placementOnly) {
             // A placement engine stands beside a wet-only send: it
             // carries the direct term alone, the dry lane of a mixer.
@@ -304,14 +323,12 @@ internal class RoomSim(
         // away, more of what is heard is the room and less the source.
         // Placed, both rings carry the one voice; unplaced, each
         // carries its own channel, so the echoes keep the stereo.
-        room[0][roomAt] = if (params.placed) mono else frame[0]
-        room[1][roomAt] = if (params.placed) mono else frame[1]
+        room[0][roomAt] = frame[0] + (mono - frame[0]) * placedMix
+        room[1][roomAt] = frame[1] + (mono - frame[1]) * placedMix
         var echoL = 0f
         var echoR = 0f
         for (i in TAP_MS.indices) {
-            val delay = tapDelays[i]
-            val v = room[i % 2][(roomAt - delay + roomSlots) % roomSlots] *
-                    TAP_GAINS[i] * coeffEchoLevel
+            val v = readRoom(i % 2, tapDelays[i]) * TAP_GAINS[i] * coeffEchoLevel
             if (i % 2 == 0) echoL += v else echoR += v
         }
         roomAt = (roomAt + 1) % roomSlots
@@ -325,8 +342,7 @@ internal class RoomSim(
         // placed is the one voice again, exactly as before. The early
         // echoes pass through the engine's allpass diffusers on their
         // way out, so the taps arrive smeared instead of discrete.
-        val tailAtRing = (roomAt - coeffPreDelay + roomSlots) % roomSlots
-        val feed = (room[0][tailAtRing] + room[1][tailAtRing]) * 0.5f
+        val feed = (readRoom(0, coeffPreDelay) + readRoom(1, coeffPreDelay)) * 0.5f
         val tail = tailEngine ?: return
         tail.process(feed)
 
@@ -352,8 +368,8 @@ internal class RoomSim(
      * height dullness, distance level and air, the echo level and
      * tap delays, the echo tone and the tail's pre-delay.
      */
-    private fun refreshCoefficients(params: RoomParams) {
-        val placed = params.placed
+    private fun refreshCoefficients() {
+        val placed = placedMix.coerceIn(0f, 1f)
         val horizontal = sqrt((1f - elevation * elevation).coerceAtLeast(0f))
         val side = azimuth * horizontal
         val ahead = front * horizontal
@@ -371,21 +387,13 @@ internal class RoomSim(
         coeffLevel = (1f / (1f + 0.38f * far)) * (1f + 0.25f * near)
         coeffAirMix = (far * 0.22f).coerceAtMost(0.45f)
         // Placed, further away more of what is heard is the room;
-        // unplaced there is no distance, and wet means wet.
-        coeffEchoLevel = if (placed) {
-            wet * (0.55f + 0.45f * (distance / 2f).coerceAtMost(1f))
-        } else {
-            wet
-        }
-        for (i in TAP_MS.indices) {
-            tapDelays[i] = (TAP_MS[i] * size * sampleRate / 1000f).toInt()
-                .coerceIn(1, roomSlots - 1)
-        }
+        // unplaced there is no distance, and wet means wet. Between
+        // the two shapes the echo level follows the same crossfade.
+        val placedEcho = 0.55f + 0.45f * (distance / 2f).coerceAtMost(1f)
+        coeffEchoLevel = wet * (1f + (placedEcho - 1f) * placed)
         coeffTone = poleAlpha(damping.coerceIn(0f, 1f) * 0.75f)
-        coeffPreDelay = ((params.preDelayMs.coerceIn(0f, 100f) + 10f * size) * sampleRate / 1000f).toInt()
-            .coerceIn(1, roomSlots - 1)
 
-        if (placed) {
+        if (placed > 0.001f) {
             val fs = sampleRate.toDouble()
             val notchHz = (6500.0 + 2500.0 * elevation).coerceIn(4000.0, 11000.0)
             val notchDepth = if (ahead < 0f) -7.5 else -4.5 * abs(elevation).toDouble()
@@ -408,6 +416,17 @@ internal class RoomSim(
         return a + (b - a) * frac
     }
 
+    /** The room's ring [lag] samples back, read between samples so moving taps and pre-delay never click. */
+    private fun readRoom(channel: Int, lag: Float): Float {
+        val clamped = lag.coerceIn(1f, (roomSlots - 2).toFloat())
+        val whole = clamped.toInt()
+        val frac = clamped - whole
+        val ring = room[channel]
+        val a = ring[(roomAt - whole + roomSlots) % roomSlots]
+        val b = ring[(roomAt - whole - 1 + roomSlots) % roomSlots]
+        return a + (b - a) * frac
+    }
+
     fun reset() {
         ear.forEach { it.fill(0f) }
         room.forEach { it.fill(0f) }
@@ -417,6 +436,9 @@ internal class RoomSim(
         started = false
         sinceCoeff = COEFF_EVERY
         coeffPlaced = null
+        placedMix = 0f
+        preDelayMs = 20f
+        sinceTailShape = TAIL_SHAPE_EVERY
     }
 
     /** A swept pinna notch filter for 3D elevation and front/back HRTF spectral cues. */

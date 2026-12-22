@@ -121,6 +121,160 @@ class RoomSimTest {
     }
 
     @Test
+    fun roomEchoArrivalFollowsTimeAtAnyRate() {
+        for (rate in listOf(48_000, 192_000, 384_000)) {
+            val room = RoomSim(rate)
+            val params = RoomParams(placed = false, wet = 1f, damping = 0f, tail = 0f)
+            val frames = rate * 70 / 1000
+            val out = FloatArray(frames)
+            for (i in 0 until frames) {
+                val impulse = if (i == 0) 1f else 0f
+                val frame = floatArrayOf(impulse, impulse)
+                room.process(frame, params, wetOnly = true)
+                out[i] = maxOf(abs(frame[0]), abs(frame[1]))
+            }
+            var first = -1
+            for (i in out.indices) {
+                if (out[i] > 0.01f) {
+                    first = i
+                    break
+                }
+            }
+            assertTrue("rate $rate no echo", first >= 0)
+            val ms = first * 1000f / rate
+            assertTrue("rate $rate first echo at $ms ms", ms in 5.5f..7.5f)
+        }
+    }
+
+    @Test
+    fun movingPreDelayAndSizeGlidesAtAnyRate() {
+        for (rate in listOf(48_000, 192_000, 384_000)) {
+            val base =
+                RoomParams(
+                    placed = true,
+                    wet = 0.5f,
+                    damping = 0.5f,
+                    tail = 0f,
+                    size = 1f,
+                    preDelayMs = 20f,
+                )
+            fun steps(
+                start: RoomParams,
+                moved: RoomParams,
+            ): Pair<Float, Float> {
+                val room = RoomSim(rate)
+                val settle = rate / 5
+                val out = FloatArray(settle + rate / 10)
+                for (i in out.indices) {
+                    val v = (0.3 * sin(2 * PI * 220 * i / rate)).toFloat()
+                    val frame = floatArrayOf(v, v * 0.6f)
+                    room.process(frame, if (i < settle) start else moved)
+                    out[i] = frame[0]
+                }
+                var steady = 0f
+                var transition = 0f
+                for (i in 1 until out.size) {
+                    val step = abs(out[i] - out[i - 1])
+                    if (i >= settle - rate / 20 && i < settle) steady = maxOf(steady, step)
+                    if (i >= settle) transition = maxOf(transition, step)
+                }
+                return steady to transition
+            }
+            // Size moves the early echo taps; tail off isolates them.
+            val (steady, sizeStep) = steps(base, base.copy(size = 1.8f, azimuth = 0.4f))
+            // Pre-delay feeds the tail, so the tail stands for this one.
+            val tailBase = base.copy(tail = 0.42f)
+            val (_, preStep) = steps(tailBase, tailBase.copy(preDelayMs = 80f))
+            assertTrue(
+                "rate $rate pre $preStep size $sizeStep vs steady $steady",
+                preStep < maxOf(steady * 4f, 0.01f) && sizeStep < maxOf(steady * 4f, 0.01f),
+            )
+        }
+    }
+
+    @Test
+    fun togglingPlacedCrossfadesAtAnyRate() {
+        for (rate in listOf(48_000, 192_000, 384_000)) {
+            val room = RoomSim(rate)
+            val placed = RoomParams(placed = true, wet = 0.4f, damping = 0.5f)
+            val reverb = placed.copy(placed = false)
+            val settle = rate / 5
+            val outL = FloatArray(settle + rate / 10)
+            val outR = FloatArray(settle + rate / 10)
+            for (i in outL.indices) {
+                val l = (0.3 * sin(2 * PI * 220 * i / rate)).toFloat()
+                val r = (0.3 * sin(2 * PI * 330 * i / rate + 0.5)).toFloat()
+                val frame = floatArrayOf(l, r)
+                room.process(frame, if (i < settle) placed else reverb)
+                outL[i] = frame[0]
+                outR[i] = frame[1]
+            }
+            var steady = 0f
+            var transition = 0f
+            for (i in 1 until outL.size) {
+                val step = maxOf(abs(outL[i] - outL[i - 1]), abs(outR[i] - outR[i - 1]))
+                if (i >= settle - rate / 20 && i < settle) steady = maxOf(steady, step)
+                if (i >= settle) transition = maxOf(transition, step)
+            }
+            assertTrue(
+                "rate $rate step $transition vs steady $steady",
+                transition < maxOf(steady * 4f, 0.01f),
+            )
+        }
+    }
+
+    @Test
+    fun spaceRoomKeepsItsEarlyEchoesAtAnyRate() {
+        for (rate in listOf(48_000, 192_000, 384_000)) {
+            val space = Space3D(rate)
+            val frames = rate * 50 / 1000
+            val out = FloatArray(frames)
+            for (i in 0 until frames) {
+                val impulse = if (i == 0) 1f else 0f
+                val frame = floatArrayOf(impulse, impulse)
+                space.process(frame, 0.0, 0.0)
+                out[i] = maxOf(abs(frame[0]), abs(frame[1]))
+            }
+            // The last early tap is at 37.1 ms; the old fixed 8192 slots
+            // clamped it to 21.3 ms at 384 kHz and lost it.
+            val lateFrom = rate * 34 / 1000
+            val lateTo = rate * 40 / 1000
+            var late = 0f
+            for (i in lateFrom until lateTo) late = maxOf(late, out[i])
+            assertTrue("rate $rate late echo $late", late > 0.015f)
+            val earlyFrom = rate * 6 / 1000
+            val earlyTo = rate * 9 / 1000
+            var early = 0f
+            for (i in earlyFrom until earlyTo) early = maxOf(early, out[i])
+            assertTrue("rate $rate early echo $early", early > 0.01f)
+        }
+    }
+
+    @Test
+    fun spaceOrbitGlidesSmoothlyAtAnyRate() {
+        for (rate in listOf(48_000, 192_000, 384_000)) {
+            val space = Space3D(rate)
+            val frames = rate / 2
+            val out = FloatArray(frames)
+            for (i in 0 until frames) {
+                val v = (0.3 * sin(2 * PI * 220 * i / rate)).toFloat()
+                val frame = floatArrayOf(v, v)
+                val turn = 2.0 * PI * i / (rate * 4.0)
+                space.process(frame, turn, turn / 3.0)
+                out[i] = frame[0]
+            }
+            var steady = 0f
+            var worst = 0f
+            for (i in 1 until frames) {
+                val step = abs(out[i] - out[i - 1])
+                if (i >= rate / 4 && i < rate / 3) steady = maxOf(steady, step)
+                if (i >= rate / 2 - rate / 20) worst = maxOf(worst, step)
+            }
+            assertTrue("rate $rate step $worst vs steady $steady", worst < maxOf(steady * 4f, 0.01f))
+        }
+    }
+
+    @Test
     fun switchingToWetOnlyKeepsTheTailRinging() {
         // One engine, rung in series, then asked for wet only: the
         // tail it already holds keeps answering instead of cutting

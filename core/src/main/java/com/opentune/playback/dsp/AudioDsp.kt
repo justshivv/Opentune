@@ -948,6 +948,14 @@ class DspAudioProcessor : BaseAudioProcessor() {
     private var roomMixAlpha: Float = 1f
     private var lastRoomParams: RoomParams? = null
     private val roomFrame = FloatArray(2)
+    // The stem room's mix, like the room's: a fade-in/out instead of a
+    // hard switch, still feeding the engine while it glides away.
+    private var stemMix: Float = 0f
+    private var stemMixAlpha: Float = 1f
+    /** Frames the new stem engine still needs to fill its splitter window, kept dry meanwhile. */
+    private var stemWarmup: Int = 0
+    private var lastStemParams: StemRoomParams? = null
+    private val stemFrame = FloatArray(2)
     /** Bounded block the rack, mixer and loudness run over; never grown per buffer. */
     private var block = FloatArray(0)
 
@@ -1004,6 +1012,7 @@ class DspAudioProcessor : BaseAudioProcessor() {
         crossfeedEngine = if (sampleRate > 0) Crossfeed(sampleRate) else null
         stemEngine = null
         stemTierApplied = null
+        stemWarmup = 0
         // The rack, loudness gain and watchdog state their rate window;
         // outside it they stand down and the rest of the chain plays.
         val engineRate = sampleRate in 8_000..384_000
@@ -1026,6 +1035,10 @@ class DspAudioProcessor : BaseAudioProcessor() {
         roomMix = 0f
         roomMixAlpha = glideAlpha(30f, sampleRate)
         lastRoomParams = null
+        stemMix = 0f
+        stemMixAlpha = glideAlpha(30f, sampleRate)
+        stemWarmup = 0
+        lastStemParams = null
         block = FloatArray(BLOCK_FRAMES * 2)
         applied = null
         return inputAudioFormat
@@ -1137,6 +1150,10 @@ class DspAudioProcessor : BaseAudioProcessor() {
         if (made.stemRoom != null && (stemEngine == null || stemTierApplied != made.stemTier)) {
             stemEngine = if (sampleRate > 0) StemRoom(sampleRate, made.stemTier) else null
             stemTierApplied = made.stemTier
+            // A new engine starts without history: keep the dry sound
+            // until its splitter window fills, then fade it in.
+            stemMix = 0f
+            stemWarmup = 0
         }
         // Build or drop the mixer graph before the routing below: the
         // reset checks and the report must reflect what actually stands.
@@ -1181,7 +1198,11 @@ class DspAudioProcessor : BaseAudioProcessor() {
         // not resurface under the new one. An engine that kept
         // running — the rack moving from series to a send, say —
         // keeps its state, because that sound is still being heard.
-        if (made.stemRoom != null && before?.stemRoom == null) stemEngine?.reset()
+        if (made.stemRoom != null && before?.stemRoom == null) {
+            stemEngine?.reset()
+            stemMix = 0f
+            stemWarmup = 0
+        }
         if (rackRunning(made) && !rackWasRunning) studioRack?.reset()
         if (seriesRoomRunning(made) && !seriesRoomWasRunning && roomMix <= 0.001f) {
             roomSim?.reset()
@@ -1620,38 +1641,69 @@ class DspAudioProcessor : BaseAudioProcessor() {
             }
             // The stem room instead of the placed room while it stands;
             // the placed room otherwise, unless the mixer owns it as a
-            // send (or owns the routing with the send turned down).
+            // send (or owns the routing with the send turned down). The
+            // stem room fades in and out over the same 30 ms as the room
+            // and stays fed while fading out, so enabling, disabling or
+            // changing its tier never snaps the sound.
             val stem = made?.stemRoom
-            if (stem != null) {
-                stemEngine?.process(frame, stem)
+            if (stem != null) lastStemParams = stem
+            val engine = stemEngine
+            if (stem != null && engine != null && stemWarmup < engine.latencyFrames) {
+                // Fill the splitter window before fading in: the dry
+                // sound stands whole while the engine has no history,
+                // instead of fading into the window's first silence.
+                stemFrame[0] = frame[0]
+                stemFrame[1] = frame[1]
+                engine.process(stemFrame, stem)
+                stemWarmup++
                 roomMix = 0f
-            } else if (made == null || !mixerOwnsRoom(made)) {
-                val room = when {
-                    made == null -> p.room
-                    made.mixer != null && made.mixer.roomSend <= 0f -> null
-                    else -> made.room
-                }
-                if (room != null) lastRoomParams = room
-                val target = if (room != null) 1f else 0f
-                if (roomMix != target) {
-                    roomMix += (target - roomMix) * roomMixAlpha
-                    if (kotlin.math.abs(target - roomMix) < 0.001f) roomMix = target
-                }
-                val heard = room ?: lastRoomParams
-                if (heard != null && roomMix > 0f) {
-                    roomFrame[0] = frame[0]
-                    roomFrame[1] = frame[1]
-                    roomSim?.process(roomFrame, heard)
-                    if (roomMix >= 1f) {
-                        frame[0] = roomFrame[0]
-                        frame[1] = roomFrame[1]
-                    } else {
-                        frame[0] += (roomFrame[0] - frame[0]) * roomMix
-                        frame[1] += (roomFrame[1] - frame[1]) * roomMix
-                    }
-                }
             } else {
-                roomMix = 0f
+                val stemTarget = if (stem != null) 1f else 0f
+                if (stemMix != stemTarget) {
+                    stemMix += (stemTarget - stemMix) * stemMixAlpha
+                    if (kotlin.math.abs(stemTarget - stemMix) < 0.001f) stemMix = stemTarget
+                }
+                val heardStem = stem ?: lastStemParams
+                if (heardStem != null && stemMix > 0f) {
+                    stemFrame[0] = frame[0]
+                    stemFrame[1] = frame[1]
+                    engine?.process(stemFrame, heardStem)
+                    if (stemMix >= 1f) {
+                        frame[0] = stemFrame[0]
+                        frame[1] = stemFrame[1]
+                    } else {
+                        frame[0] += (stemFrame[0] - frame[0]) * stemMix
+                        frame[1] += (stemFrame[1] - frame[1]) * stemMix
+                    }
+                    roomMix = 0f
+                } else if (made == null || !mixerOwnsRoom(made)) {
+                    val room = when {
+                        made == null -> p.room
+                        made.mixer != null && made.mixer.roomSend <= 0f -> null
+                        else -> made.room
+                    }
+                    if (room != null) lastRoomParams = room
+                    val target = if (room != null) 1f else 0f
+                    if (roomMix != target) {
+                        roomMix += (target - roomMix) * roomMixAlpha
+                        if (kotlin.math.abs(target - roomMix) < 0.001f) roomMix = target
+                    }
+                    val heard = room ?: lastRoomParams
+                    if (heard != null && roomMix > 0f) {
+                        roomFrame[0] = frame[0]
+                        roomFrame[1] = frame[1]
+                        roomSim?.process(roomFrame, heard)
+                        if (roomMix >= 1f) {
+                            frame[0] = roomFrame[0]
+                            frame[1] = roomFrame[1]
+                        } else {
+                            frame[0] += (roomFrame[0] - frame[0]) * roomMix
+                            frame[1] += (roomFrame[1] - frame[1]) * roomMix
+                        }
+                    }
+                } else {
+                    roomMix = 0f
+                }
             }
             frame[0] *= leftGain
             frame[1] *= rightGain
@@ -1798,6 +1850,8 @@ class DspAudioProcessor : BaseAudioProcessor() {
         roomSim?.reset()
         crossfeedEngine?.reset()
         stemEngine?.reset()
+        stemMix = 0f
+        stemWarmup = 0
         studioRack?.reset()
         mixerRoomSim?.reset()
         mixerRoomPlacement?.reset()
@@ -1811,6 +1865,9 @@ class DspAudioProcessor : BaseAudioProcessor() {
         limiter = null
         crossfeedEngine = null
         stemEngine = null
+        lastStemParams = null
+        stemMix = 0f
+        stemWarmup = 0
         studioRack = null
         mixerRoomSim = null
         mixerRoomPlacement = null

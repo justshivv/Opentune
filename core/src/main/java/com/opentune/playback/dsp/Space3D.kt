@@ -33,14 +33,19 @@ internal class Space3D(private val sampleRate: Int) {
     private val earSlots = maxOf(16, sampleRate * 8 / 10_000 + 4)
     private val ear = Array(2) { FloatArray(earSlots) }
     private var earAt = 0
+    /** Behind dullness one-pole: 0.3 per sample at 48 kHz, the same time constant at any rate. */
+    private val behindAlpha = 1f - 0.7f.pow(48_000f / sampleRate.coerceAtLeast(1))
     private val shadow = FloatArray(2)
     private val behind = FloatArray(2)
     private val pinna = Array(2) { Swept() }
     private val air = Array(2) { Swept() }
-    private val room = FloatArray(ROOM_SLOTS)
+    // Sized by time like the room's rings: the longest 37.1 ms tap fits
+    // at 384 kHz where the fixed 8192 slots used to truncate it.
+    private val roomSlots = maxOf(1024, sampleRate * 48 / 1000)
+    private val room = FloatArray(roomSlots)
     private var roomAt = 0
     private var sinceUpdate = UPDATE_EVERY
-    private val taps = ROOM_TAPS_MS.map { (it * sampleRate / 1000f).toInt().coerceIn(1, ROOM_SLOTS - 1) }
+    private val taps = ROOM_TAPS_MS.map { (it * sampleRate / 1000f).toInt().coerceIn(1, roomSlots - 1) }
 
     /** Where the sound is now, for tests and pictures: x right, y front, z up, on a unit sphere. */
     var x = 0f; private set
@@ -108,8 +113,8 @@ internal class Space3D(private val sampleRate: Int) {
 
         // Behind: duller, the further back the more.
         val dull = (-y).coerceAtLeast(0f) * 0.5f
-        behind[0] += 0.3f * (outL - behind[0])
-        behind[1] += 0.3f * (outR - behind[1])
+        behind[0] += behindAlpha * (outL - behind[0])
+        behind[1] += behindAlpha * (outR - behind[1])
         outL = outL * (1f - dull) + behind[0] * dull
         outR = outR * (1f - dull) + behind[1] * dull
 
@@ -122,10 +127,10 @@ internal class Space3D(private val sampleRate: Int) {
         var echoL = 0f
         var echoR = 0f
         taps.forEachIndexed { i, d ->
-            val v = room[(roomAt - d + ROOM_SLOTS) % ROOM_SLOTS] * ROOM_GAINS[i]
+            val v = room[(roomAt - d + roomSlots) % roomSlots] * ROOM_GAINS[i]
             if (i % 2 == 0) echoL += v else echoR += v
         }
-        roomAt = (roomAt + 1) % ROOM_SLOTS
+        roomAt = (roomAt + 1) % roomSlots
 
         frame[0] = outL + echoL
         frame[1] = outR + echoR
@@ -198,7 +203,6 @@ internal class Space3D(private val sampleRate: Int) {
     }
 
     private companion object {
-        const val ROOM_SLOTS = 8192
         /** Filters follow the sound this often, in samples. */
         const val UPDATE_EVERY = 32
         /** How far the circle tips up and down; it swings once per three turns of the shared integrator. */
