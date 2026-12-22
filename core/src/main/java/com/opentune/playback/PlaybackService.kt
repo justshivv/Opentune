@@ -2503,12 +2503,13 @@ class PlaybackService : MediaLibraryService() {
                     gainMb / 100f, pick.origin, pick.truePeakDb, route,
                 ))
             } else {
-                // A figure gone mid-song (its download replaced, levelling turned off) eases out:
-                // the effect stays on at 0 dB for the rest of the song, rather than jump.
+                // A figure gone mid-song (its download replaced, levelling turned off) eases out
+                // rather than jump, and the effect goes off once it's at 0 dB: not every phone's
+                // passes the sound through untouched there.
                 // Never into bit-perfect output, which the effect must stay off.
                 val easeOut = !BitPerfectUsb.active && enhancer.enabled && id == loudnessSongId && (enhancerMb ?: 0) != 0 &&
                         player.currentPosition > LOUDNESS_EASE_AFTER_MS
-                if (easeOut) setLoudnessGain(enhancer, 0, ease = true)
+                if (easeOut) setLoudnessGain(enhancer, 0, ease = true, thenOff = true)
                 else {
                     loudnessRamp?.cancel()
                     enhancer.setTargetGain(0)
@@ -2535,9 +2536,15 @@ class PlaybackService : MediaLibraryService() {
      * Puts the effect at [target] millibels: at once, or with [ease] in steps of at most a
      * decibel, so a figure landing mid-song doesn't jump the level. Set only when it changed:
      * on some phones setting the gain resets the effect's compressor, a click heard each time
-     * a stream swap or a guard check re-applied the same level mid-song.
+     * a stream swap or a guard check re-applied the same level mid-song. With [thenOff] the
+     * effect is switched off once it's there.
      */
-    private fun setLoudnessGain(enhancer: LoudnessEnhancer, target: Int, ease: Boolean) {
+    private fun setLoudnessGain(enhancer: LoudnessEnhancer, target: Int, ease: Boolean, thenOff: Boolean = false) {
+        fun off() {
+            if (!thenOff) return
+            runCatching { enhancer.enabled = false }
+            enhancerMb = null
+        }
         val wasRamping = loudnessRamp?.isActive == true
         loudnessRamp?.cancel()
         if (!enhancer.enabled) {
@@ -2554,6 +2561,7 @@ class PlaybackService : MediaLibraryService() {
         if (!ease || steps < 1) {
             enhancer.setTargetGain(target)
             enhancerMb = target
+            off()
             return
         }
         loudnessRamp = scope.launch {
@@ -2563,6 +2571,7 @@ class PlaybackService : MediaLibraryService() {
                 enhancerMb = mb
                 if (step <= steps) delay(LOUDNESS_EASE_STEP_MS)
             }
+            off()
         }
     }
 
