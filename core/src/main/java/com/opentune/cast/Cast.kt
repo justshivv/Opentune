@@ -31,6 +31,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -272,6 +273,28 @@ object Cast {
     private val streams = ConcurrentHashMap<String, Pair<String, String>>()
     @Volatile private var saidNoYouTubeMusic = false
 
+    /** With a queue of its own: the app's is shared with the covers being fetched from the same server. */
+    private val typeClient by lazy { Http.client.newBuilder().dispatcher(okhttp3.Dispatcher()).build() }
+
+    /**
+     * The audio type the server gives [url], or null when it gives none or doesn't answer. The
+     * request is dropped with the lookup it's for: a blocking call ran on to the client's own
+     * timeouts, past the time a song is given to be ready. It has no shorter limit of its own: a
+     * server slow to wake would have its FLACs sent as MP3.
+     */
+    internal suspend fun audioTypeOf(url: String): String? {
+        val request = runCatching { Request.Builder().url(url).head().build() }.getOrNull() ?: return null
+        return suspendCancellableCoroutine { cont ->
+            val call = typeClient.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) = cont.resume(null)
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) =
+                    cont.resume(response.use { it.header("Content-Type") }?.substringBefore(';')?.trim()?.takeIf { it.startsWith("audio/") })
+            })
+        }
+    }
+
     /**
      * [item] as the device [receiver] should get it, or null if it can't be
      * cast. Most songs go through [CastServer]; a radio station is handed
@@ -317,9 +340,7 @@ object Cast {
         }
         if (Subsonic.isSubsonic(id)) {
             val url = Subsonic.streamUrl(id) ?: return@withContext null
-            val type = runCatching {
-                Http.client.newCall(Request.Builder().url(url).head().build()).execute().use { it.header("Content-Type") }
-            }.getOrNull()?.substringBefore(';')?.takeIf { it.startsWith("audio/") } ?: "audio/mpeg"
+            val type = audioTypeOf(url) ?: "audio/mpeg"
             return@withContext media(publish(CastServer.Source.Web(type) { url to emptyMap() }, host), type)
         }
         // Music Assistant fetches a YouTube song itself, by its id, so the phone isn't in the way.
@@ -355,6 +376,8 @@ object Cast {
         // A YouTube song: AAC in MP4, which every device plays, through the phone. Not looked up
         // yet, it's taken as that: AAC is what's asked for first.
         val type = if (!lookUpNow) "audio/mp4" else runCatching { youtube(id, fresh = false).second }.getOrElse {
+            // Given up on (another song tapped, its time up) isn't a song that can't be cast.
+            coroutineContext.ensureActive()
             Log.w(TAG, "no stream for $id", it)
             return@withContext null
         }
@@ -380,6 +403,8 @@ object Cast {
         val found = runCatching { StreamResolver.resolveForDownload(id, maxKbps = 320, requireM4a = true).url to "audio/mp4" }
             .recoverCatching { StreamResolver.resolveForDownload(id, maxKbps = 320, requireM4a = true).url to "audio/mp4" }
             .getOrElse { StreamResolver.resolve(id) to "audio/webm" }
+        // Given up on, the AAC attempts failed for that alone: what's left isn't kept as the song's stream.
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         streams[id] = found
         return found
     }
