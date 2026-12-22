@@ -116,4 +116,70 @@ class PodcastRestoreTest {
         assertTrue(Podcasts.isSubscribed(show.browseId))
         assertEquals(75_000L, Podcasts.resumeAt(ep.videoId))
     }
+
+    // As an episode plays, a moved position waits to be shared; its first and its finish don't.
+    @Test fun aPlayingEpisodesFirstPositionAndFinishAreSharedAtOnce() = runBlocking {
+        fresh()
+        val ep = PodcastEpisode("playing", "One", "Show")
+        Podcasts.starting(ep)
+        fun counts() = Podcasts.changes.value to Podcasts.playingChanges.value
+        var (changes, playing) = counts()
+        Podcasts.savePosition(ep.videoId, 60_000, 600_000, playing = true)
+        assertEquals(changes + 1 to playing, counts())
+        // A plain move waits; crossing the point it would resume from (back, then on) doesn't.
+        changes = counts().first
+        Podcasts.savePosition(ep.videoId, 90_000, 600_000, playing = true)
+        assertEquals(changes to playing + 1, counts())
+        playing = counts().second
+        Podcasts.savePosition(ep.videoId, 20_000, 600_000, playing = true)
+        assertEquals(changes + 1 to playing, counts())
+        Podcasts.savePosition(ep.videoId, 40_000, 600_000, playing = true)
+        assertEquals(changes + 2 to playing, counts())
+        changes = counts().first
+        Podcasts.savePosition(ep.videoId, 120_000, 600_000, playing = true)
+        assertEquals(changes to playing + 1, counts())
+        playing = counts().second
+        Podcasts.savePosition(ep.videoId, 599_000, 600_000, playing = true)
+        assertEquals(changes + 1 to playing, counts())
+    }
+
+    // A stop long after a pause says the same place again; a pause while still loading says
+    // nothing. Neither is a newer change, nor unmarks a finished episode.
+    @Test fun samePlaceOrNothingHeardChangesNothing() = runBlocking {
+        fresh()
+        val ep = PodcastEpisode("paused", "One", "Show")
+        Podcasts.starting(ep)
+        Podcasts.savePosition(ep.videoId, 600_000, 600_000)
+        val row = Podcasts.progress.value.getValue(ep.videoId)
+        assertTrue(row.finished)
+        val changes = Podcasts.changes.value
+        Podcasts.savePosition(ep.videoId, 600_000, 600_000)
+        Podcasts.savePosition(ep.videoId, 0, 0)
+        assertEquals(row, Podcasts.progress.value.getValue(ep.videoId))
+        assertEquals(changes, Podcasts.changes.value)
+    }
+
+    // A stall saves the place as playing (shared within a minute); a pause in it says the same
+    // place as a stop, and it's shared now.
+    @Test fun aPauseInAStallSharesTheWaitingPlaceNow() = runBlocking {
+        fresh()
+        val ep = PodcastEpisode("stalled", "One", "Show")
+        Podcasts.starting(ep)
+        Podcasts.savePosition(ep.videoId, 60_000, 600_000)
+        Podcasts.savePosition(ep.videoId, 120_000, 600_000, playing = true)
+        val changes = Podcasts.changes.value
+        val row = Podcasts.progress.value.getValue(ep.videoId)
+        Podcasts.savePosition(ep.videoId, 120_000, 600_000)
+        assertEquals(changes + 1, Podcasts.changes.value)
+        assertEquals(row, Podcasts.progress.value.getValue(ep.videoId))
+        Podcasts.savePosition(ep.videoId, 120_000, 600_000)
+        assertEquals(changes + 1, Podcasts.changes.value)
+        // Paused at 0 while loading, its length known: nothing heard, nothing saved.
+        Podcasts.savePosition(ep.videoId, 0, 700_000)
+        assertEquals(row, Podcasts.progress.value.getValue(ep.videoId))
+        // Tapped by mistake once finished, the same: still finished.
+        Podcasts.savePosition(ep.videoId, 600_000, 600_000)
+        Podcasts.savePosition(ep.videoId, 0, 600_000)
+        assertTrue(Podcasts.progress.value.getValue(ep.videoId).finished)
+    }
 }

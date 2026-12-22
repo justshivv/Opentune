@@ -78,6 +78,9 @@ object Connect {
      */
     val sendPicks: StateFlow<Boolean> = _sendPicks.asStateFlow()
 
+    private val _syncPodcasts = MutableStateFlow(false)
+    val syncPodcasts: StateFlow<Boolean> = _syncPodcasts.asStateFlow()
+
     private val _syncPlays = MutableStateFlow(true)
     /**
      * The person's devices share their plays (see [PlayMail]), sealed with the group's key, so
@@ -133,6 +136,7 @@ object Connect {
         _name.value = p.getString("name", null) ?: defaultName(context)
         _sendPicks.value = p.getBoolean("send_picks", false)
         _keepInBackground.value = p.getBoolean("keep_in_background", false)
+        _syncPodcasts.value = _group.value != null && p.getBoolean("sync_podcasts", false)
         _syncPlays.value = p.getBoolean("sync_plays", true)
         rememberWatches()
     }
@@ -276,6 +280,13 @@ object Connect {
     fun setEnabled(on: Boolean) {
         _enabled.value = on
         prefs?.edit { putBoolean("enabled", on) }
+        restart()
+    }
+
+    fun setSyncPodcasts(on: Boolean) {
+        if (_syncPodcasts.value == on || (on && _group.value == null)) return
+        _syncPodcasts.value = on
+        prefs?.edit { putBoolean("sync_podcasts", on) }
         restart()
     }
 
@@ -516,6 +527,8 @@ object Connect {
         prefs?.edit { remove("heard_left"); remove("moved_from") }
         stopSession()
         _group.value = null
+        _syncPodcasts.value = false
+        prefs?.edit { remove("sync_podcasts") }
         sealedPut("secret", null); sealedPut("former", null)
     }
 
@@ -560,8 +573,11 @@ object Connect {
             heardTags().takeIf { group.tag in it }?.let { h -> putString("heard_left", (h - group.tag).joinToString(",")) }
         }
         _group.value = group
+        // A new Connect group must get fresh consent before it can see private feeds.
+        _syncPodcasts.value = false
         // The old group is listened to for a while longer, for its devices that were off just now.
         val former = if (remember) (listOfNotNull(old?.encoded) + formerSecrets()).filter { it != group.encoded }.distinct().take(MAX_FORMER) else emptyList()
+        prefs?.edit { remove("sync_podcasts") }
         sealedPut("secret", group.encoded); sealedPut("former", former.joinToString(","))
         // The old group's devices are told where this one went only once the new session hears another
         // device there (ConnectSession's bring): that one may know the old group was left because its
@@ -877,16 +893,18 @@ object Connect {
             // seconds on a watch, and the app stood still meanwhile (the menu froze as it opened).
             // A watch keeps no history of its own to count.
             val sharing = _syncPlays.value && form != "watch"
+            val podcasts = _syncPodcasts.value && form == "phone"
             // With account sync on, the account's door is listened at on the same connections.
             // Only where someone can be asked to let a device in.
             val accountDoor = if (_accountSync.value == true && answersKnocks) ConnectInvite.forAccount(group, accountEpoch) else null
-            val (mail, pool, made) = withContext(Dispatchers.Default) {
+            val (mail, pool, made, podcastMail) = withContext(Dispatchers.Default) {
                 // The watches' mailbox rides on the same relay connections, under a filter of its own,
                 // as do the plays the devices share.
                 val mail = WatchMail(group.secret)
                 val plays = if (sharing) PlayMail(group.secret) else null
                 playMail = plays
-                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter(), accountDoor?.let { ConnectDoor.filter(listOf(it.tag)) }))
+                val podcastMail = if (podcasts) PodcastMail(group.secret) else null
+                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter(), podcastMail?.filter(), accountDoor?.let { ConnectDoor.filter(listOf(it.tag)) }))
                 val made = ConnectSession(
                     group, myId, name, form, ConnectionConnectPlayer { connection ?: player }, pool, view,
                     { template, name -> _notices.tryEmit(Tr.f(template, name)) }, main,
@@ -901,18 +919,22 @@ object Connect {
                     heardLeft = ::noteHeard,
                     bring = bringing,
                 )
-                Triple(mail, pool, made)
+                SessionParts(mail, pool, made, podcastMail)
             }
-            val box = WatchMailbox(mail, myId, isWatch = form == "watch", pool, mailStore(), mailScope(), takeRequests)
+            val jobs = mailScope()
+            val box = WatchMailbox(mail, myId, isWatch = form == "watch", pool, mailStore(), jobs, takeRequests)
             mailbox = box
             box.start()
             playMail?.let { plays ->
-                playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), mailJobs ?: mailScope()).also { it.start() }
+                playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), jobs).also { it.start() }
+            }
+            podcastMail?.let {
+                podcastSync = PodcastSync(it, myId, pool).also { sync -> sync.start(jobs) }
             }
             main.launch { box.waiting.collect { _waiting.value = it } }.also { waitingJob = it }
             accountDoorJob = accountDoor?.let { door ->
                 ConnectDoors(pool, { listOf(door) }, { _group.value }, { _name.value }, ask = { _, request -> asked(request) }, left = ::heedLeft, letIn = { _, knock -> joinedNotice(knock) })
-                    .start(mailJobs ?: mailScope())
+                    .start(jobs)
             }
             session = made.also { it.start() }
         }
@@ -998,6 +1020,14 @@ object Connect {
 
     // ---- Send to watch ---------------------------------------------------------------------
 
+    private data class SessionParts(
+        val mail: WatchMail,
+        val pool: RelayPool,
+        val session: ConnectSession,
+        val podcasts: PodcastMail?,
+    )
+
+    private var podcastSync: PodcastSync? = null
     private var mailbox: WatchMailbox? = null
     @Volatile private var playMail: PlayMail? = null
     private var playsSync: PlaysSync? = null
@@ -1074,6 +1104,8 @@ object Connect {
         session?.let { took = it.tookAt }
         mailbox?.stop()
         mailbox = null
+        podcastSync?.stop()
+        podcastSync = null
         playsSync?.stop()
         playsSync = null
         playMail = null

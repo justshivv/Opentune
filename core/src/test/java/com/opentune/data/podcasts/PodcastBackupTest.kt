@@ -59,6 +59,12 @@ class PodcastBackupTest {
         assertEquals("Invalid podcast data", result.exceptionOrNull()?.message)
     }
 
+    @Test fun aBackupMadeWhileTheClockRanFastKeepsItsShowsAndRows() {
+        val far = System.currentTimeMillis() + 2 * 24 * 60 * 60_000L
+        val ahead = PodcastBackup().subscription(show, true, far).copy(progress = listOf(row.copy(updatedAt = far)))
+        assertEquals(ahead, PodcastBackup.decode(Json.encodeToJsonElement(PodcastBackup.serializer(), ahead)))
+    }
+
     // One odd row used to make the app refuse its own backup, settings and all.
     @Test fun rowsThatDontCheckOutAreLeftOutAndTheRestImports() {
         for (invalid in listOf(
@@ -66,6 +72,7 @@ class PodcastBackupTest {
             data.copy(progress = data.progress + row.copy(episode = episode.copy(videoId = PodcastFeeds.episodeId("file:///secret")))),
             data.copy(progress = data.progress + row.copy(episode = episode.copy(videoId = "other"), positionMs = -1)),
             data.copy(topics = data.topics + ("News" to -1)),
+            data.copy(followedAt = mapOf("unknown" to 1L), removedAt = mapOf("short" to 1L)),
         )) {
             assertEquals(data, PodcastBackup.decode(Json.encodeToJsonElement(PodcastBackup.serializer(), invalid)))
         }

@@ -111,6 +111,7 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
     val waiting by Connect.waiting.collectAsState()
     val accountSync by Connect.accountSync.collectAsState()
     val sendPicks by Connect.sendPicks.collectAsState()
+    val syncPodcasts by Connect.syncPodcasts.collectAsState()
     val syncPlays by Connect.syncPlays.collectAsState()
     val keepInBackground by Connect.keepInBackground.collectAsState()
     var editingName by remember { mutableStateOf(false) }
@@ -267,6 +268,17 @@ fun ConnectScreen(contentPadding: PaddingValues, joining: String?, onBack: () ->
                 { Connect.setSyncPlays(it) },
                 summary = "Replay and Wrapped count what you play on your computer too. Plays are encrypted with your devices' key before they reach the relays.",
                 icon = ImageVector.vectorResource(AppIcons.History),
+            )
+        }
+        item {
+            ToggleRow(
+                "Share podcasts between my devices",
+                syncPodcasts,
+                { Connect.setSyncPodcasts(it) },
+                summary = "Your shows, private RSS links and where you are in each episode, on every phone where this is on. Encrypted with your devices' key before they reach the relays.",
+                icon = ImageVector.vectorResource(AppIcons.Podcasts),
+                enabled = enabled && group != null,
+                disabledReason = if (!enabled) "Turn on Connect first." else "Pair a device or sync through your YouTube account first.",
             )
         }
         item {
