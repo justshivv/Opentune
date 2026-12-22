@@ -177,6 +177,8 @@ val nativeAudio = tasks.register("nativeAudio") {
     val out = layout.buildDirectory.dir("native-audio")
     inputs.files(audio, mediaWin, mediaMac, header)
     outputs.dir(out)
+    // A build without a compiler leaves nothing here: tried again next time, not taken as done.
+    outputs.upToDateWhen { out.get().asFile.walk().any { it.isFile } }
     doLast {
         val os = System.getProperty("os.name").lowercase()
         val arm = System.getProperty("os.arch").let { it == "aarch64" || it == "arm64" }
