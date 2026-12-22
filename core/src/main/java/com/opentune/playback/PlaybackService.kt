@@ -2567,10 +2567,15 @@ class PlaybackService : MediaLibraryService() {
         loudnessRamp = scope.launch {
             for (step in 1..steps + 1) {
                 val mb = if (step > steps) target else from + (target - from) * step / (steps + 1)
-                runCatching { enhancer.setTargetGain(mb) }.onFailure { return@launch }
+                runCatching { enhancer.setTargetGain(mb) }.onFailure {
+                    // Asked to end off, it still does: not left part of the way down.
+                    off()
+                    return@launch
+                }
                 enhancerMb = mb
                 if (step <= steps) delay(LOUDNESS_EASE_STEP_MS)
             }
+            if (thenOff) delay(LOUDNESS_EASE_STEP_MS)
             off()
         }
     }
