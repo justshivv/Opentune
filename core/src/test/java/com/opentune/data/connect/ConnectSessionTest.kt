@@ -781,6 +781,9 @@ class ConnectSessionTest {
         assertEquals(emptyList<String>(), c.movedTo)
         Dev("b", "Chrome", g = merged).start()
         eventually("c follows", 6_000) { c.toldOnly(merged) }
+        // Still speaking there every 200 ms, it's told once more at most, not each time.
+        Thread.sleep(1_000)
+        assertTrue(onLoop { c.toldOnly(merged) && c.movedTo.size <= 2 })
         assertTrue(a.left.isEmpty())
     }
 
