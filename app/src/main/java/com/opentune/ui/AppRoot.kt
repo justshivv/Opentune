@@ -311,6 +311,7 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
     }
     LaunchedEffect(playbackError) { playbackError?.let { com.opentune.data.Pills.error(it) } }
     LaunchedEffect(Unit) { com.opentune.data.together.Together.notices.collect { com.opentune.data.Pills.info(it) } }
+    com.opentune.ui.cast.CastHandOffDialog()
     LaunchedEffect(Unit) { com.opentune.cast.Cast.messages.collect { com.opentune.data.Pills.info(it) } }
     // A newer pill cuts the one showing short, so a run of swipes doesn't queue up notes.
     LaunchedEffect(Unit) { com.opentune.ui.components.QueueNotices.messages.collect { com.opentune.data.Pills.done(it) } }

@@ -268,6 +268,9 @@ object Cast {
         _messages.tryEmit(message)
     }
 
+    /** Telegram audio streams through TDLib on the phone. A failed lookup alone is never proof of this. */
+    internal fun phoneOnly(item: MediaItem) = com.opentune.data.telegram.Telegram.isTelegram(item.mediaId)
+
     // ---- What to send ---------------------------------------------------------
 
     private val streams = ConcurrentHashMap<String, Pair<String, String>>()
@@ -331,8 +334,7 @@ object Cast {
         if (com.opentune.data.podcasts.PodcastFeeds.isFeedEpisode(id)) {
             return@withContext media(com.opentune.data.podcasts.PodcastFeeds.urlOf(id), "audio/mpeg")
         }
-        // Telegram songs stream through TDLib on the phone, which a cast device can't reach.
-        if (com.opentune.data.telegram.Telegram.isTelegram(id)) return@withContext null
+        if (phoneOnly(item)) return@withContext null
         if (LocalMusic.isLocal(id)) {
             val uri = trackUri(id)
             val type = context.contentResolver.getType(uri) ?: "audio/mpeg"
