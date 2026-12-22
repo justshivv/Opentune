@@ -142,6 +142,7 @@ class DataBackupTest {
             "[fe80::1]:80/secret", "m\u00FCnchen.de/secret", "example.xn--p1ai/secret", "example.com./secret", "(example.com/feed?key=secret)",
             "feed:example.com/feed?key=secret", "name:secret@example.com/feed", "name:secret@example.com",
             "podserver/feed?key=secret", "example. com/feed?key=secret", "https%3A%2F%2Fexample.com%2Ffeed%3Fkey%3Dsecret", "example.com#secret",
+            "podserver?key=secret", "secret@podserver/feed", "example.com%2Ffeed%3Fkey%3Dsecret", "https%253A%252F%252Fexample.com%252Fsecret",
             "\u0909\u0926\u093E\u0939\u0930\u0923.\u092D\u093E\u0930\u0924/secret",
         )
         val searches = listOf("daft punk", "AC/DC", "M.I.A./Diplo", "mr. brightside", "what is love?", "4:44", "@handle", "R.E.M.", "24.7/365", "vol.2/3", "Psalm 23:10/11")
@@ -173,7 +174,9 @@ class DataBackupTest {
             prefs.edit().putString(key, old.toString()).commit()
             AppSettings.init(context)
             assertEquals(listOf("queen"), AppSettings.recentSearches.value)
-            AppSettings.flush()
+            // Written back off the main thread: waited for, so it's done before what follows too.
+            val until = System.currentTimeMillis() + 5_000
+            while ("secret" in prefs.getString(key, null)!! && System.currentTimeMillis() < until) Thread.sleep(10)
             assertFalse("secret" in prefs.getString(key, null)!!)
             // The oldest version's own key for them, before there was one state.
             prefs.edit().remove(key).putString("theme_mode", "DARK").putString("recent_searches", "${links[0]}\u001Fabba").commit()

@@ -1793,15 +1793,15 @@ object AppSettings {
     private const val HOST_CHAR = """[\p{L}\p{M}\p{N}_-]"""
 
     private val LINKS = listOf(
-        // A scheme, as it is or percent-encoded.
-        """://|%3A%2F%2F""",
+        // A scheme, or a percent-encoded slash (encoded twice, too): no search has one.
+        """://|%(?:25)*2F""",
         // A host, and something after it: a name with dots ending in letters, an IPv4 address…
         """(?:(?:$HOST_CHAR+\.)+\p{L}(?:$HOST_CHAR)+|(?:\d{1,3}\.){3}\d{1,3})\.?(?::\d+)?[/?#]\S""",
         // …localhost, any name with a letter in it and a port, or an IPv6 address in its brackets.
         """(?:localhost(?::\d+)?|\p{L}$HOST_CHAR*:\d{2,5}|\[[0-9a-fA-F:.]+\](?::\d+)?)[/?#]\S""",
-        // Whatever the host looks like: a path with a query, and a login.
-        """/\S*\?\S+=\S""",
-        """\S:\S*@\S""",
+        // Whatever the host looks like: a query, and a login.
+        """\?\S+=\S""",
+        """\S:\S*@\S|\S@\S+/\S""",
     ).map { Regex(it, RegexOption.IGNORE_CASE) }
 
     /** This state without the links among its recent searches; itself when there are none. */
