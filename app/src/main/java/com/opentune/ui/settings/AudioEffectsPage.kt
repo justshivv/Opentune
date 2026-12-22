@@ -34,6 +34,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
@@ -2540,13 +2541,25 @@ private fun EffectSlider(
     val haptics = rememberHaptics()
     val mid = (range.start + range.endInclusive) / 2f
     val current by rememberUpdatedState(onChange)
-    val now by rememberUpdatedState(at)
+    val lastValue = remember { mutableStateOf(value) }
 
     val handleChange: (Float) -> Unit = { newValue ->
-        if ((now < mid && newValue >= mid) || (now > mid && newValue <= mid) || newValue == range.start || newValue == range.endInclusive) {
-            haptics.tick()
+        val span = range.endInclusive - range.start
+        val snappedValue = if (span > 0f && kotlin.math.abs(newValue - mid) < span * 0.02f) mid else newValue
+        current(snappedValue)
+    }
+
+    LaunchedEffect(value) {
+        if (value != lastValue.value) {
+            val span = range.endInclusive - range.start
+            val isMid = span > 0f && kotlin.math.abs(at - mid) < span * 0.025f
+            if (isMid || at == range.start || at == range.endInclusive) {
+                haptics.cue(com.opentune.ui.components.Haptics.Cue.CLICK)
+            } else {
+                haptics.cue(com.opentune.ui.components.Haptics.Cue.SOFT)
+            }
+            lastValue.value = value
         }
-        current(newValue)
     }
 
     Row(
