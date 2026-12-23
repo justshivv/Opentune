@@ -1,19 +1,23 @@
 import type { LocalApiState } from '@opentune/shared/bridge';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { useConnect } from '@/connect/connect';
+import type { CTrack } from '@/connect/messages';
+import { controllingOf, meant, positionAt, type Device } from '@/connect/session';
+import { lengthSec } from '@/connect/shown';
 import { searchSongs } from '@/data/music/api';
 import type { Track } from '@/data/music/types';
 import { getBridge } from '@/extension/bridge';
 import { useExtension } from '@/extension/useExtension';
 import { queryClient } from '@/lib/queryClient';
 import { lookupLyrics, type LyricsResult } from '@/lyrics/repository';
-import { getAudio, partyPlayer, usePlayer, type RepeatMode } from '@/state/player';
+import { getAudio, usePlayer, type RepeatMode } from '@/state/player';
+import { useRoom } from '@/together/room';
 import { onLocalApiRequest, respondLocalApi } from './desktop';
-
-const lyricsCache = new Map<string, LyricsResult | null>();
 
 const localApiQueryKey = ['desktop', 'localApi'] as const;
 const SOURCE = { title: 'Local API', type: 'search' as const };
+const lyricsCache = new Map<string, LyricsResult | null>();
 
 function useLocalApiBridge() {
   const extension = useExtension();
@@ -69,6 +73,37 @@ export async function copyLocalApiToken(): Promise<boolean> {
   return res.copied;
 }
 
+function controlledDevice(): Device | null {
+  return controllingOf(useConnect.getState().view);
+}
+
+function isRoomGuest(): boolean {
+  const view = useRoom.getState().view;
+  return !!view && !view.hosting && view.phase !== 'ended';
+}
+
+function isShownPlaying(): boolean {
+  const remote = controlledDevice();
+  if (remote?.state) return meant(remote.state);
+  const audio = getAudio();
+  return audio ? !audio.paused : usePlayer.getState().status === 'playing';
+}
+
+function shownShuffle(): boolean {
+  const remote = controlledDevice();
+  if (remote?.state) return !!remote.state.shuffle;
+  return usePlayer.getState().shuffle;
+}
+
+function shownRepeat(): RepeatMode {
+  const remote = controlledDevice();
+  if (remote?.state) {
+    const r = remote.state.repeat;
+    return r === 'all' || r === 'one' ? r : 'off';
+  }
+  return usePlayer.getState().repeat;
+}
+
 function formatDuration(sec: number | null | undefined): string | null {
   if (typeof sec !== 'number' || !Number.isFinite(sec) || sec <= 0) return null;
   const total = Math.floor(sec);
@@ -89,7 +124,41 @@ function serializeTrack(track: Track) {
   };
 }
 
+function serializeCTrack(track: CTrack) {
+  return {
+    videoId: track.id,
+    title: track.title,
+    artist: track.artist ?? '',
+    album: track.album ?? null,
+    duration: track.length ?? null,
+    thumbnailUrl: track.thumb ?? null,
+  };
+}
+
 function buildStatus() {
+  const remote = controlledDevice();
+  if (remote?.state) {
+    const s = remote.state;
+    const durationMs = Math.round(lengthSec(s.track?.length) * 1000);
+    const rawPos = Math.round(positionAt(remote, Date.now()));
+    const positionMs = durationMs > 0 ? Math.min(durationMs, Math.max(0, rawPos)) : Math.max(0, rawPos);
+    const wantsPlay = meant(s);
+    const repeat: RepeatMode = s.repeat === 'all' || s.repeat === 'one' ? s.repeat : 'off';
+    return {
+      app: 'neptune',
+      playing: !!s.playing,
+      wantsPlay,
+      loading: wantsPlay && !s.playing,
+      positionMs,
+      durationMs,
+      volume: typeof s.volume === 'number' ? s.volume : 1,
+      shuffle: !!s.shuffle,
+      repeat,
+      track: s.track ? serializeCTrack(s.track) : null,
+      queue: (s.queue ?? []).slice(0, 50).map(serializeCTrack),
+    };
+  }
+
   const state = usePlayer.getState();
   const audio = getAudio();
   const entry = state.queue[state.index];
@@ -130,6 +199,16 @@ function parseDurationSec(raw: unknown): number | null {
   return parts.reduce((a, b) => a * 60 + b, 0);
 }
 
+function safeHttpsUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
 async function resolveTrack(op: Record<string, unknown>): Promise<Track | null> {
   const videoId = typeof op.videoId === 'string' ? op.videoId.trim() : '';
   const query = typeof op.query === 'string' ? op.query.trim() : '';
@@ -139,7 +218,6 @@ async function resolveTrack(op: Record<string, unknown>): Promise<Track | null> 
     if (title) {
       const artist = typeof op.artist === 'string' ? op.artist.trim() : '';
       const album = typeof op.album === 'string' ? op.album.trim() : '';
-      const thumbnail = typeof op.thumbnailUrl === 'string' ? op.thumbnailUrl.trim() : '';
       return {
         videoId,
         title,
@@ -147,7 +225,7 @@ async function resolveTrack(op: Record<string, unknown>): Promise<Track | null> 
         album: album ? { name: album, id: null } : null,
         durationSec: parseDurationSec(op.duration),
         explicit: false,
-        thumbnail: thumbnail || null,
+        thumbnail: safeHttpsUrl(op.thumbnailUrl),
         index: null,
         plays: null,
       };
@@ -178,7 +256,9 @@ async function resolveTrack(op: Record<string, unknown>): Promise<Track | null> 
 
 function playResolvedTrack(track: Track, radio: boolean, replaceQueue: boolean): void {
   const player = usePlayer.getState();
-  if (radio || replaceQueue || player.queue.length === 0 || player.index < 0) {
+  // Route Connect targets and Listen Together guests through playTrack so Connect sends a single
+  // play command and room guests suggest the track without also skipping the host.
+  if (radio || replaceQueue || isRoomGuest() || !!controlledDevice() || player.queue.length === 0 || player.index < 0) {
     player.playTrack(track, SOURCE);
     return;
   }
@@ -190,11 +270,10 @@ function applyControl(action: string, value: unknown): boolean {
   const player = usePlayer.getState();
   switch (action) {
     case 'play':
-      if (getAudio()) partyPlayer.play();
-      else player.togglePlay();
+      if (!isShownPlaying()) player.togglePlay();
       return true;
     case 'pause':
-      partyPlayer.pause();
+      if (isShownPlaying()) player.togglePlay();
       return true;
     case 'toggle':
     case 'play_pause':
@@ -227,7 +306,7 @@ function applyControl(action: string, value: unknown): boolean {
         return true;
       }
       if (typeof value !== 'boolean') return false;
-      if (player.shuffle !== value) player.toggleShuffle();
+      if (shownShuffle() !== value) player.toggleShuffle();
       return true;
     case 'repeat': {
       if (value === undefined || value === null) {
@@ -237,7 +316,7 @@ function applyControl(action: string, value: unknown): boolean {
       if (typeof value !== 'string') return false;
       const mode = value.trim().toLowerCase() as RepeatMode;
       if (mode !== 'off' && mode !== 'all' && mode !== 'one') return false;
-      for (let i = 0; i < 3 && usePlayer.getState().repeat !== mode; i++) usePlayer.getState().cycleRepeat();
+      for (let i = 0; i < 3 && shownRepeat() !== mode; i++) usePlayer.getState().cycleRepeat();
       return true;
     }
     default:
@@ -251,21 +330,29 @@ async function executeOp(op: Record<string, unknown>): Promise<{ status: number;
     return { status: 200, body: buildStatus() };
   }
   if (kind === 'lyrics') {
+    const remote = controlledDevice();
+    const remoteTrack = remote?.state?.track ?? null;
     const state = usePlayer.getState();
     const entry = state.queue[state.index];
     const np = state.nowPlaying;
-    const videoId = entry?.track.videoId ?? np?.videoId ?? null;
-    const title = entry?.track.title ?? np?.title ?? '';
-    const artist = entry ? entry.track.artists.map((a) => a.name).join(', ') : (np?.artist ?? '');
+    const videoId = remote ? (remoteTrack?.id ?? null) : (entry?.track.videoId ?? np?.videoId ?? null);
+    const title = remote ? (remoteTrack?.title ?? '') : (entry?.track.title ?? np?.title ?? '');
+    const artist = remote
+      ? (remoteTrack?.artist ?? '')
+      : entry
+        ? entry.track.artists.map((a) => a.name).join(', ')
+        : (np?.artist ?? '');
+    const album = remote ? (remoteTrack?.album ?? null) : (entry?.track.album?.name ?? null);
     if (!videoId || !title) {
       return { status: 200, body: { videoId: null, synced: false, wordSynced: false, source: null, label: null, lines: [] } };
     }
     const audio = getAudio();
-    const durationSec =
-      (audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0) ||
-      entry?.track.durationSec ||
-      np?.durationSec ||
-      0;
+    const durationSec = remote
+      ? lengthSec(remoteTrack?.length)
+      : (audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0) ||
+        entry?.track.durationSec ||
+        np?.durationSec ||
+        0;
     let res = lyricsCache.get(videoId);
     if (res === undefined) {
       res = await lookupLyrics({
@@ -273,7 +360,7 @@ async function executeOp(op: Record<string, unknown>): Promise<{ status: number;
         title,
         artist,
         durationMs: Math.round(durationSec * 1000),
-        album: entry?.track.album?.name ?? null,
+        album,
       }).catch(() => null);
       if (lyricsCache.size > 30) {
         const firstKey = lyricsCache.keys().next().value;
@@ -305,20 +392,13 @@ async function executeOp(op: Record<string, unknown>): Promise<{ status: number;
   if (kind === 'search') {
     const query = String(op.query ?? '');
     const limit = typeof op.limit === 'number' ? Math.min(25, Math.max(1, op.limit)) : 10;
-    const autoplay = op.autoplay === true;
     try {
       const tracks = (await searchSongs(query)).slice(0, limit);
-      let played: ReturnType<typeof serializeTrack> | null = null;
-      if (autoplay && tracks.length > 0) {
-        playResolvedTrack(tracks[0]!, false, false);
-        played = serializeTrack(tracks[0]!);
-      }
       return {
         status: 200,
         body: {
           query,
           results: tracks.map(serializeTrack),
-          played,
         },
       };
     } catch {

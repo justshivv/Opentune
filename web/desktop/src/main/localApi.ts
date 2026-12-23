@@ -4,8 +4,7 @@ import type { LocalApiState } from '@opentune/shared/bridge';
 import type { JsonStore } from './store.ts';
 
 /**
- * Opt-in loopback-only HTTP control API (`127.0.0.1`) for NepTune Desktop (Electron).
- * Shares the exact same HTTP contract and security invariants as NepTune Classic's `DesktopLocalApi.kt`:
+ * Opt-in loopback-only HTTP control API (`127.0.0.1`) for NepTune Desktop (Electron):
  * - Disabled by default until enabled in Settings.
  * - Strictly bound to `127.0.0.1`.
  * - Requires `Authorization: Bearer <token>` verified with `timingSafeEqual`.
@@ -57,7 +56,7 @@ export interface LocalApiStatusPayload {
 export type LocalApiOp =
   | { op: 'status' }
   | { op: 'lyrics' }
-  | { op: 'search'; query: string; limit: number; autoplay: boolean }
+  | { op: 'search'; query: string; limit: number }
   | {
       op: 'play';
       videoId?: string;
@@ -131,10 +130,20 @@ export class LocalApiService {
   private server: Server | null = null;
   private boundPort: number | null = null;
   private error: string | null = null;
+  private lifecycle: Promise<void> = Promise.resolve();
   private readonly deps: LocalApiDeps;
 
   constructor(deps: LocalApiDeps) {
     this.deps = deps;
+  }
+
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.lifecycle.then(work, work);
+    this.lifecycle = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   get state(): LocalApiState {
@@ -149,36 +158,50 @@ export class LocalApiService {
     };
   }
 
-  async startIfEnabled(): Promise<LocalApiState> {
-    const cfg = this.deps.config.get();
-    if (!cfg.enabled) return this.state;
-    await this.ensureToken();
-    await this.startServer(this.safePort(cfg.port));
-    return this.emit();
+  startIfEnabled(): Promise<LocalApiState> {
+    return this.enqueue(async () => {
+      const cfg = this.deps.config.get();
+      if (!cfg.enabled) return this.state;
+      await this.ensureToken();
+      if (!this.deps.config.get().enabled) return this.emit();
+      await this.startServer(this.safePort(this.deps.config.get().port), true);
+      return this.emit();
+    });
   }
 
-  async setEnabled(enabled: boolean): Promise<LocalApiState> {
+  setEnabled(enabled: boolean): Promise<LocalApiState> {
     const port = this.safePort(this.deps.config.get().port);
     this.deps.config.set({ enabled, port });
-    if (enabled) {
-      await this.ensureToken();
-      await this.startServer(port);
-    } else {
-      await this.stop();
-      this.error = null;
-    }
-    return this.emit();
+    return this.enqueue(async () => {
+      const current = this.deps.config.get();
+      if (current.enabled) {
+        await this.ensureToken();
+        if (!this.deps.config.get().enabled) {
+          await this.closeServer();
+          this.error = null;
+          return this.emit();
+        }
+        await this.startServer(this.safePort(this.deps.config.get().port), true);
+      } else {
+        await this.closeServer();
+        this.error = null;
+      }
+      return this.emit();
+    });
   }
 
-  async setPort(port: number): Promise<LocalApiState> {
+  setPort(port: number): Promise<LocalApiState> {
     if (!Number.isInteger(port) || port < MIN_LOCAL_API_PORT || port > MAX_LOCAL_API_PORT) {
-      throw Object.assign(new Error(`Port must be between ${MIN_LOCAL_API_PORT} and ${MAX_LOCAL_API_PORT}`), { code: 'protocol' });
+      return Promise.reject(Object.assign(new Error(`Port must be between ${MIN_LOCAL_API_PORT} and ${MAX_LOCAL_API_PORT}`), { code: 'protocol' }));
     }
-    const cfg = this.deps.config.set({ port });
-    if (cfg.enabled) {
-      await this.startServer(port);
-    }
-    return this.emit();
+    this.deps.config.set({ port });
+    return this.enqueue(async () => {
+      const current = this.deps.config.get();
+      if (current.enabled) {
+        await this.startServer(this.safePort(current.port), true);
+      }
+      return this.emit();
+    });
   }
 
   async regenerateToken(): Promise<LocalApiState> {
@@ -194,7 +217,20 @@ export class LocalApiService {
     return { copied: true };
   }
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
+    return this.enqueue(() => this.closeServer());
+  }
+
+  /** Used by tests to bind an ephemeral port (0) directly. */
+  startOnPortForTest(port: number): Promise<number> {
+    return this.enqueue(async () => {
+      await this.ensureToken();
+      await this.startServer(port, false);
+      return this.boundPort ?? -1;
+    });
+  }
+
+  private async closeServer(): Promise<void> {
     const current = this.server;
     this.server = null;
     this.boundPort = null;
@@ -203,13 +239,6 @@ export class LocalApiService {
       current.close(() => resolve());
       current.closeAllConnections?.();
     });
-  }
-
-  /** Used by tests to bind an ephemeral port (0) directly. */
-  async startOnPortForTest(port: number): Promise<number> {
-    await this.ensureToken();
-    await this.startServer(port);
-    return this.boundPort ?? -1;
   }
 
   private safePort(p: number): number {
@@ -230,8 +259,9 @@ export class LocalApiService {
     return s;
   }
 
-  private async startServer(port: number): Promise<void> {
-    await this.stop();
+  private async startServer(port: number, requireEnabled: boolean): Promise<void> {
+    await this.closeServer();
+    if (requireEnabled && !this.deps.config.get().enabled) return;
     this.error = null;
     const srv = createServer((req, res) => {
       void this.handleRequest(req, res).catch((err: unknown) => {
@@ -247,6 +277,11 @@ export class LocalApiService {
         resolve();
       });
       srv.listen(port, '127.0.0.1', () => {
+        if (requireEnabled && !this.deps.config.get().enabled) {
+          srv.close(() => resolve());
+          srv.closeAllConnections?.();
+          return;
+        }
         const addr = srv.address();
         this.server = srv;
         this.boundPort = typeof addr === 'object' && addr ? addr.port : port;
@@ -303,9 +338,7 @@ export class LocalApiService {
       if (!query || query.length > MAX_QUERY_LEN) return sendJson(res, 400, { error: 'invalid_query' });
       const rawLimit = Number.parseInt(url.searchParams.get('limit') ?? '10', 10);
       const limit = Number.isFinite(rawLimit) ? Math.min(25, Math.max(1, rawLimit)) : 10;
-      const autoplayRaw = (url.searchParams.get('autoplay') ?? '').trim().toLowerCase();
-      const autoplay = autoplayRaw === '1' || autoplayRaw === 'true' || autoplayRaw === 'yes';
-      const result = await this.deps.dispatch({ op: 'search', query, limit, autoplay });
+      const result = await this.deps.dispatch({ op: 'search', query, limit });
       return sendJson(res, result.status, result.body);
     }
 
@@ -353,6 +386,21 @@ export class LocalApiService {
   }
 }
 
+function parseHttpsThumbnail(raw: unknown): string | null | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > 1024) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 function parseTrackRequest(
   body: Record<string, unknown>,
   res: ServerResponse,
@@ -364,13 +412,18 @@ function parseTrackRequest(
       sendJson(res, 400, { error: 'invalid_video_id' });
       return null;
     }
+    const thumbnailUrl = parseHttpsThumbnail(body.thumbnailUrl);
+    if (thumbnailUrl === null) {
+      sendJson(res, 400, { error: 'invalid_thumbnail_url' });
+      return null;
+    }
     return {
       videoId,
       ...(typeof body.title === 'string' && body.title.trim() ? { title: body.title.trim().slice(0, 300) } : {}),
       ...(typeof body.artist === 'string' && body.artist.trim() ? { artist: body.artist.trim().slice(0, 300) } : {}),
       ...(typeof body.album === 'string' && body.album.trim() ? { album: body.album.trim().slice(0, 300) } : {}),
       ...(typeof body.duration === 'string' && body.duration.trim() ? { duration: body.duration.trim().slice(0, 32) } : {}),
-      ...(typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim() ? { thumbnailUrl: body.thumbnailUrl.trim().slice(0, 1024) } : {}),
+      ...(thumbnailUrl ? { thumbnailUrl } : {}),
     };
   }
   if (query) {

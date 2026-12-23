@@ -43,7 +43,6 @@ function createFixture() {
             body: {
               query: op.query,
               results: [{ videoId: 'fJ9rUzIMcZQ', title: 'Bohemian Rhapsody', artist: 'Queen' }],
-              played: op.autoplay ? { videoId: 'fJ9rUzIMcZQ', title: 'Bohemian Rhapsody', artist: 'Queen' } : null,
             },
           };
         case 'play':
@@ -135,13 +134,35 @@ test('LocalApiService routes search, play, queue, control and enforces token rot
     const token = fx.getToken();
     const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
-    const search = await send(port, 'GET', '/search?q=bohemian+rhapsody&limit=5&autoplay=true', { Authorization: `Bearer ${token}` });
+    const search = await send(port, 'GET', '/search?q=bohemian+rhapsody&limit=5', { Authorization: `Bearer ${token}` });
     assert.equal(search.status, 200);
-    assert.equal(JSON.parse(search.body).played.videoId, 'fJ9rUzIMcZQ');
+    assert.equal(JSON.parse(search.body).results[0].videoId, 'fJ9rUzIMcZQ');
 
     const play = await send(port, 'POST', '/play', auth, JSON.stringify({ query: 'queen', radio: true }));
     assert.equal(play.status, 200);
     assert.equal(fx.ops.at(-1)?.op, 'play');
+
+    const playWithHttpsThumb = await send(
+      port,
+      'POST',
+      '/play',
+      auth,
+      JSON.stringify({ videoId: 'fJ9rUzIMcZQ', title: 'Bohemian Rhapsody', thumbnailUrl: 'https://lh3.googleusercontent.com/cover.jpg' }),
+    );
+    assert.equal(playWithHttpsThumb.status, 200);
+
+    // Non-https thumbnail URLs are rejected
+    for (const badThumb of ['http://example.com/a.jpg', 'javascript:alert(1)', 'file:///etc/passwd', 'data:image/png;base64,AA']) {
+      const bad = await send(
+        port,
+        'POST',
+        '/play',
+        auth,
+        JSON.stringify({ videoId: 'fJ9rUzIMcZQ', title: 'Bohemian Rhapsody', thumbnailUrl: badThumb }),
+      );
+      assert.equal(bad.status, 400);
+      assert.equal(JSON.parse(bad.body).error, 'invalid_thumbnail_url');
+    }
 
     const queue = await send(port, 'POST', '/queue', auth, JSON.stringify({ videoId: 'fJ9rUzIMcZQ', mode: 'next' }));
     assert.equal(queue.status, 200);
@@ -172,5 +193,42 @@ test('LocalApiService routes search, play, queue, control and enforces token rot
     assert.equal((await send(port, 'GET', '/status', { Authorization: `Bearer ${nextToken}` })).status, 200);
   } finally {
     await fx.cleanup();
+  }
+});
+
+test('LocalApiService disabling while token is being saved does not leave the server listening', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'neptune-local-api-race-'));
+  const config = new JsonStore<LocalApiConfig>(join(dir, 'local-api.json'), { enabled: false, port: 0 });
+  const secretsMap = new Map<string, string>();
+  let releaseSave!: () => void;
+  const saveBlocked = new Promise<void>((resolve) => {
+    releaseSave = resolve;
+  });
+
+  const service = new LocalApiService({
+    config,
+    secrets: {
+      get: (name) => secretsMap.get(name) ?? null,
+      set: async (name, value) => {
+        await saveBlocked;
+        if (value === null) secretsMap.delete(name);
+        else secretsMap.set(name, value);
+      },
+    },
+    copyToClipboard: () => undefined,
+    changed: () => undefined,
+    dispatch: async () => ({ status: 200, body: {} }),
+  });
+
+  try {
+    const enabling = service.setEnabled(true);
+    const disabling = service.setEnabled(false);
+    releaseSave();
+    await Promise.all([enabling, disabling]);
+    assert.equal(service.state.enabled, false);
+    assert.equal(service.state.boundPort, null);
+  } finally {
+    await service.stop();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
