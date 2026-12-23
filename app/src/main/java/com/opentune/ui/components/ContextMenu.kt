@@ -342,9 +342,8 @@ fun SongContextMenu(
     val fromList = com.opentune.ui.library.LocalDownloadList.current
     val context = LocalContext.current
     val liked by LibraryStore.liked.collectAsState()
-    val downloads by Downloads.entries.collectAsState()
     val isLiked = liked.any { it.videoId == song.videoId }
-    val download = downloads[song.videoId]
+    val download = remember(song) { Downloads.entry(song) }.collectAsState(Downloads.copyOf(song)).value
     val local = !isYouTubeId(song.videoId)
     val watches by com.opentune.data.connect.Connect.watches.collectAsState()
     // What follows the menu once it's gone: a playlist picker, or the full menu.
@@ -365,8 +364,8 @@ fun SongContextMenu(
         onRemoveFromPlaylist?.let { add(MenuEntry("Remove from this playlist", ImageVector.vectorResource(AppIcons.RemoveCircleOutline), 0) { it() }) }
         if (!local) add(
             when (download?.state) {
-                DownloadState.DONE -> MenuEntry("Remove download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, song.videoId) }
-                DownloadState.QUEUED, DownloadState.DOWNLOADING -> MenuEntry("Cancel download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, song.videoId) }
+                DownloadState.DONE -> MenuEntry("Remove download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, download.song.videoId) }
+                DownloadState.QUEUED, DownloadState.DOWNLOADING -> MenuEntry("Cancel download", ImageVector.vectorResource(AppIcons.DeleteOutline)) { Downloads.remove(context, download.song.videoId) }
                 DownloadState.FAILED -> MenuEntry("Retry download", ImageVector.vectorResource(AppIcons.Download)) { Downloads.retry(context, song.videoId) }
                 null -> MenuEntry("Download", ImageVector.vectorResource(AppIcons.Download)) { Downloads.enqueue(context, song); fromList?.keepPicked(listOf(song)) }
             },

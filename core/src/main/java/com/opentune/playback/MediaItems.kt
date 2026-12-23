@@ -125,8 +125,9 @@ fun cacheKeyOf(uri: Uri): String? = videoIdOf(uri)?.let { id ->
 private const val QUALITY_PARAM = "q"
 private const val QUALITY_UPGRADED = "hq"
 
-fun Song.toMediaItem(): MediaItem =
-    MediaItem.Builder()
+fun Song.toMediaItem(): MediaItem {
+    Downloads.rememberCopy(this)
+    return MediaItem.Builder()
         .setMediaId(videoId)
         .setUri(trackUri(videoId))
         .apply { if (Radio.isRadio(videoId) && Radio.station(videoId)?.hls == true) setMimeType(MimeTypes.APPLICATION_M3U8) }
@@ -160,6 +161,7 @@ fun Song.toMediaItem(): MediaItem =
                 .build(),
         )
         .build()
+}
 
 fun MediaItem.toSong(): Song =
     Song(

@@ -128,10 +128,22 @@ fun DownloadedListScreen(
     val known by produceState(emptyMap<String, Song>(), id, missingIds) {
         value = if (missingIds.isEmpty()) emptyMap() else withContext(Dispatchers.IO) { knownSongs(id, missingIds.toSet()) }
     }
-    val rows = remember(saved, entries, known) {
-        saved?.songIds.orEmpty().mapNotNull { vid -> entries[vid]?.let { DownloadedRow(it.song.toSong(), it) } ?: known[vid]?.let { DownloadedRow(it, null) } }
+    // Older lists can still name the other YouTube ID. Resolve from cached metadata offline.
+    val missing = remember(known) { known.values.toList() }
+    val matched by remember(missing) { Downloads.selections(missing) }
+        .collectAsState(remember(missing) { Downloads.currentSelection(missing) })
+    val resolved = remember(entries, matched) {
+        if (matched.owners.isEmpty()) entries else entries + matched.owners.mapNotNull { (id, owner) ->
+            if (id in entries) null else entries[owner]?.let { id to it }
+        }
     }
-    val counts = remember(saved, entries) { DownloadCounts.of(saved?.songIds.orEmpty(), entries) }
+    val rows = remember(saved, resolved, known) {
+        saved?.songIds.orEmpty().mapNotNull { vid ->
+            val entry = resolved[vid]
+            (known[vid] ?: entry?.song?.toSong())?.let { DownloadedRow(it, entry) }
+        }
+    }
+    val counts = remember(saved, resolved) { DownloadCounts.of(saved?.songIds.orEmpty(), resolved) }
     val ready = remember(rows) { rows.filter { it.done }.map { it.song } }
 
     val search = remember(id) { PlaylistSearch() }
@@ -163,7 +175,7 @@ fun DownloadedListScreen(
     // The cover the page is coloured from and shows. Covers are kept on the phone as pages are
     // looked at (LibraryArtwork); with no connection and no kept copy of the list's own, the
     // downloaded songs' covers stand in, read from their files.
-    val artKey = remember(rows) { rows.filter { it.done }.map { it.song.videoId } }
+    val artKey = remember(rows) { rows.filter { it.done }.mapNotNull { it.entry?.song?.videoId } }
     val localArt = remember(artKey) { artKey.mapNotNull { id -> Downloads.artFor(id)?.toURI()?.toString() }.distinct().take(4) }
     val cover = remember(saved?.thumbnailUrl, localArt) { pageCover(saved?.thumbnailUrl, localArt) }
     LaunchedEffect(saved?.id) {
@@ -265,7 +277,7 @@ fun DownloadedListScreen(
                     onAddToQueue = { picked -> picked.forEach(actions.addToQueue) },
                     modifier = Modifier.align(Alignment.TopCenter),
                     onRemove = { ids ->
-                        ids.forEach { Downloads.remove(context, it) }
+                        ids.mapNotNull { resolved[it]?.song?.videoId }.distinct().forEach { Downloads.remove(context, it) }
                         com.opentune.data.Pills.done(
                             if (ids.size == 1) com.opentune.i18n.Tr.t("Removed 1 download") else com.opentune.i18n.Tr.f("Removed {0} downloads", ids.size),
                             context,
