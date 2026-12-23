@@ -283,14 +283,6 @@ function UpNext({ state }: { state: PopupState | null }) {
     setMenu(null);
   }, [first]);
   const target = drag ? Math.min(rows.length - 1, Math.max(0, drag.from + Math.round(drag.dy / ROW))) : -1;
-  // Another device playing (Connect): its queue is changed there, from its own Up next.
-  if (state?.remote) {
-    return (
-      <p className="tp-empty">
-        Playing on {state.remote}. Its queue is on that device; open NepTune to see and change it.
-      </p>
-    );
-  }
   return (
     <div className="tp-list-wrap">
       <div className="tp-list" ref={list} data-scrolls onScroll={() => setMenu(null)}>

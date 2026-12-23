@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAddons } from '@/addons/client';
-import { useConnect, useControlling } from '@/connect/connect';
+import { moveQueuedRemote, playQueuedRemote, removeQueuedRemote, toggleRemoteAutoplay, useConnect, useControlling } from '@/connect/connect';
 import { controllingOf, meant, positionAt, type Device } from '@/connect/session';
-import { useShownNowPlaying } from '@/connect/shown';
+import { lengthSec, useShownNowPlaying } from '@/connect/shown';
 import { useLikeStatus, useSetLiked } from '@/data/music/queries';
 import { useLyrics } from '@/lyrics/useLyrics';
 import { qualityLabel } from '@/shell/quality';
@@ -72,8 +72,17 @@ export function useTrayPopupFeed(): void {
             ? qualityLabel(player.nowPlaying.streamInfo, addonsOn && upgrading, player.status)
             : null,
         liked,
-        // The other device's queue isn't this player's to change: Up next says where it plays instead.
-        upNext: remote ? [] : player.queue.slice(player.index + 1, player.index + 1 + UP_NEXT_LIMIT).map((e, i) => ({
+        // The other device's queue as it last sent it; changes to it go there (as in RemoteUpNext).
+        upNext: remote
+          ? (remote.state?.queue ?? []).slice(0, UP_NEXT_LIMIT).map((t, i) => ({
+              index: i,
+              entryId: `${i}:${t.id}`,
+              title: t.title,
+              artist: t.artist ?? '',
+              artworkUrl: t.thumb ?? null,
+              durationSec: lengthSec(t.length),
+            }))
+          : player.queue.slice(player.index + 1, player.index + 1 + UP_NEXT_LIMIT).map((e, i) => ({
           index: player.index + 1 + i,
           entryId: e.entryId,
           title: e.track.title,
@@ -144,13 +153,39 @@ function positionNow(remote: Device | null): number {
 
 const asRepeat = (r: string | undefined): 'off' | 'all' | 'one' => (r === 'all' || r === 'one' ? r : 'off');
 
-/** Commands that change only this player (its volume and queue): left alone while another device plays. */
-const LOCAL_ONLY = new Set<PopupCommand['kind']>(['volume', 'mute', 'jump', 'remove', 'move', 'playNext', 'autoplay']);
+/** Commands for this player's own volume: left alone while another device plays, whose volume is its own. */
+const LOCAL_ONLY = new Set<PopupCommand['kind']>(['volume', 'mute']);
+
+/** Up next's buttons for the other device's queue, sent there as the app's own Up next does. */
+function runRemote(command: PopupCommand, remote: Device): boolean {
+  const queue = remote.state?.queue ?? [];
+  const at = 'index' in command ? command.index : 'from' in command ? command.from : -1;
+  const track = queue[at];
+  switch (command.kind) {
+    case 'jump':
+      if (track) playQueuedRemote(at, track);
+      return true;
+    case 'remove':
+      if (track) removeQueuedRemote(at, track);
+      return true;
+    case 'move':
+      if (track && command.to >= 0 && command.to < queue.length) moveQueuedRemote(at, command.to, track);
+      return true;
+    case 'playNext':
+      if (track && at > 0) moveQueuedRemote(at, 0, track);
+      return true;
+    case 'autoplay':
+      if (!!remote.state?.autoplay !== (command.on === true)) toggleRemoteAutoplay();
+      return true;
+    default:
+      return false;
+  }
+}
 
 function run(command: PopupCommand, state: () => PopupState | null, like: (videoId: string, on: boolean) => void): void {
   const p = usePlayer.getState();
   const remote = controlling();
-  if (remote && LOCAL_ONLY.has(command.kind)) return;
+  if (remote && (LOCAL_ONLY.has(command.kind) || runRemote(command, remote))) return;
   switch (command.kind) {
     case 'toggle':
       return p.togglePlay();
