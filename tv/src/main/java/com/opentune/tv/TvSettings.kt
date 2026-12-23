@@ -16,24 +16,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.PauseCircle
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Cast
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.HighQuality
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.rounded.QrCode2
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.opentune.data.account.AccountStore
 import com.opentune.data.account.PairingFailed
 import com.opentune.data.account.PairingReceiver
+import com.opentune.data.connect.AddonSyncChoice
 import com.opentune.data.connect.Connect
 import com.opentune.data.model.Account
 import com.opentune.data.remote.LanNetworks
@@ -61,6 +44,7 @@ import com.opentune.data.remote.RemoteInvite
 import com.opentune.i18n.Tr
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.AudioQuality
+import com.opentune.ui.theme.AppIcons
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -88,6 +72,8 @@ fun SettingsScreen(nav: TvNav) {
     val connectOn by Connect.enabled.collectAsState()
     val view by Connect.view.collectAsState()
     val accountSync by Connect.accountSync.collectAsState()
+    val syncAddons by Connect.syncAddons.collectAsState()
+    val addonQuestion by Connect.addonQuestion.collectAsState()
 
     var panel by rememberSaveable { mutableStateOf(Panel.None) }
     var closed by remember { mutableStateOf<Panel?>(null) }
@@ -123,7 +109,7 @@ fun SettingsScreen(nav: TvNav) {
             else TvRowButton(
                 "Sign in", { panel = Panel.SignIn }, Modifier.safeSides(),
                 subtitle = "Use your phone to bring your YouTube Music account here",
-                icon = Icons.AutoMirrored.Rounded.Login, value = "Sign in",
+                icon = AppIcons.Login, value = "Sign in",
                 focusKey = "account", focusRequester = accountRow,
             )
         }
@@ -132,7 +118,7 @@ fun SettingsScreen(nav: TvNav) {
             TvRowButton(
                 "Pair with your phone", { panel = Panel.PairDevices }, Modifier.safeSides(),
                 subtitle = "One code adds this TV to your devices, can sign it in, and makes your phone its remote",
-                icon = Icons.Rounded.Devices, value = "Pair", focusKey = "devices:pair", focusRequester = devicesRow,
+                icon = AppIcons.Devices, value = "Pair", focusKey = "devices:pair", focusRequester = devicesRow,
             )
         }
         if (group != null) {
@@ -140,7 +126,7 @@ fun SettingsScreen(nav: TvNav) {
                 TvToggleRow(
                     "Connect to your devices", connectOn, { Connect.setEnabled(it) }, Modifier.safeSides(),
                     subtitle = "Your phone sees what plays on this TV, controls it, and moves music between them",
-                    icon = Icons.Rounded.Cast, focusKey = "devices:connect",
+                    icon = AppIcons.Cast, focusKey = "devices:connect",
                 )
             }
             if (connectOn) {
@@ -155,11 +141,34 @@ fun SettingsScreen(nav: TvNav) {
                         focusKey = "device:${d.id}",
                     )
                 }
+                item(key = "devices:addons") {
+                    TvToggleRow(
+                        "Sync audio add-ons", syncAddons, { Connect.setSyncAddons(it) }, Modifier.safeSides(),
+                        subtitle = "Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.",
+                        icon = AppIcons.Extension, focusKey = "devices:addons",
+                    )
+                }
+                addonQuestion?.let { q ->
+                    // The first time this TV shares its add-ons and its list isn't the others': which to keep.
+                    item(key = "devices:addons:ask") {
+                        TvNote(Tr.f("Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.", q.theirs.toString(), q.mine.toString()) +
+                            if (q.canCombine) "" else " " + Tr.t("Together they'd be more than 20 add-ons, so they can't be combined."))
+                    }
+                    item(key = "devices:addons:theirs") {
+                        TvRowButton("Use my other devices' add-ons", { Connect.answerAddons(AddonSyncChoice.THEIRS) }, Modifier.safeSides(), icon = AppIcons.Devices, focusKey = "devices:addons:theirs")
+                    }
+                    item(key = "devices:addons:mine") {
+                        TvRowButton("Use this device's add-ons everywhere", { Connect.answerAddons(AddonSyncChoice.MINE) }, Modifier.safeSides(), icon = AppIcons.Tv, focusKey = "devices:addons:mine")
+                    }
+                    if (q.canCombine) item(key = "devices:addons:both") {
+                        TvRowButton("Combine both", { Connect.answerAddons(AddonSyncChoice.BOTH) }, Modifier.safeSides(), icon = AppIcons.Sync, focusKey = "devices:addons:both")
+                    }
+                }
                 if (signedIn) item(key = "devices:sync") {
                     TvToggleRow(
                         "Sync through my YouTube account", accountSync == true, { Connect.setAccountSync(it) }, Modifier.safeSides(),
                         subtitle = "Devices signed in to the same account join by themselves. Keeps a private, empty playlist named NepTune Connect in your library.",
-                        icon = Icons.Rounded.Sync, focusKey = "devices:sync",
+                        icon = AppIcons.Sync, focusKey = "devices:sync",
                     )
                 }
             }
@@ -172,7 +181,7 @@ fun SettingsScreen(nav: TvNav) {
                     val next = all[(all.indexOf(playback.wifiQuality) + 1) % all.size]
                     AppSettings.updatePlayback { it.copy(wifiQuality = next, mobileQuality = next) }
                 }, Modifier.safeSides(),
-                subtitle = playback.wifiQuality.summary, icon = Icons.Rounded.HighQuality,
+                subtitle = playback.wifiQuality.summary, icon = AppIcons.HighQuality,
                 value = playback.wifiQuality.label, focusKey = "quality",
             )
         }
@@ -180,35 +189,35 @@ fun SettingsScreen(nav: TvNav) {
             TvToggleRow(
                 "Lossless streaming", playback.losslessStreaming,
                 { on -> AppSettings.updatePlayback { it.copy(losslessStreaming = on) } }, Modifier.safeSides(),
-                subtitle = "Better than lossy where an add-on can supply it", icon = Icons.Rounded.GraphicEq, focusKey = "lossless",
+                subtitle = "Better than lossy where an add-on can supply it", icon = AppIcons.GraphicEq, focusKey = "lossless",
             )
         }
         item(key = "loudness") {
             TvToggleRow(
                 "Even loudness", playback.loudnessNormalization,
                 { on -> AppSettings.updatePlayback { it.copy(loudnessNormalization = on) } }, Modifier.safeSides(),
-                subtitle = "Songs play at about the same volume", icon = Icons.AutoMirrored.Rounded.VolumeUp, focusKey = "loudness",
+                subtitle = "Songs play at about the same volume", icon = AppIcons.VolumeUp, focusKey = "loudness",
             )
         }
         item(key = "autoplay") {
             TvToggleRow(
                 "Autoplay", playback.autoplay,
                 { on -> AppSettings.updatePlayback { it.copy(autoplay = on) } }, Modifier.safeSides(),
-                subtitle = "Keep playing similar songs when the queue ends", icon = Icons.Rounded.PlayCircle, focusKey = "autoplay",
+                subtitle = "Keep playing similar songs when the queue ends", icon = AppIcons.PlayCircle, focusKey = "autoplay",
             )
         }
         item(key = "pause-leaving") {
             TvToggleRow(
                 "Pause when leaving NepTune", playback.pauseWhenLeaving,
                 { on -> AppSettings.updatePlayback { it.copy(pauseWhenLeaving = on) } }, Modifier.safeSides(),
-                subtitle = "Going to the TV's home screen or another app pauses the music. Off, it keeps playing", icon = Icons.Rounded.PauseCircle, focusKey = "pause-leaving",
+                subtitle = "Going to the TV's home screen or another app pauses the music. Off, it keeps playing", icon = AppIcons.PauseCircle, focusKey = "pause-leaving",
             )
         }
         item(key = "automix") {
             TvToggleRow(
                 "Automix", playback.automix,
                 { on -> AppSettings.updatePlayback { it.copy(automix = on) } }, Modifier.safeSides(),
-                subtitle = "Blend each song into the next, beat to beat", icon = Icons.Rounded.Waves, focusKey = "automix",
+                subtitle = "Blend each song into the next, beat to beat", icon = AppIcons.Waves, focusKey = "automix",
             )
         }
         if (remote != null) {
@@ -217,14 +226,14 @@ fun SettingsScreen(nav: TvNav) {
                 TvRowButton(
                     "Pair a phone", { panel = Panel.PairPhone }, Modifier.safeSides(),
                     subtitle = "Use your phone as a trackpad and remote. Scan a code to connect it once.",
-                    icon = Icons.Rounded.Add, value = "Pair", focusKey = "pair", focusRequester = pairRow,
+                    icon = AppIcons.Add, value = "Pair", focusKey = "pair", focusRequester = pairRow,
                 )
             }
             itemsIndexed(paired, key = { _, p -> "phone:${p.id}" }) { _, phone ->
                 TvRowButton(
                     phone.name, { remote.forget(phone) }, Modifier.safeSides(),
                     subtitle = if (phone.name in connected) "Connected now" else "Paired",
-                    icon = Icons.Rounded.Smartphone, value = "Remove", focusKey = "phone:${phone.id}",
+                    icon = AppIcons.Smartphone, value = "Remove", focusKey = "phone:${phone.id}",
                 )
             }
         }
@@ -232,7 +241,7 @@ fun SettingsScreen(nav: TvNav) {
         item(key = "about") {
             TvRowButton(
                 "NepTune for TV", {}, Modifier.safeSides(),
-                icon = Icons.Rounded.Info, value = com.opentune.core.BuildConfig.VERSION_NAME, focusKey = "about",
+                icon = AppIcons.Info, value = com.opentune.core.BuildConfig.VERSION_NAME, focusKey = "about",
             )
         }
     }
@@ -297,18 +306,18 @@ internal fun PhoneCodePanel(
         ) {
             when {
                 state == CodeState.Ready && link != null -> QrCode(link, Modifier.fillMaxSize())
-                state == CodeState.Done -> Icon(Icons.Rounded.CheckCircle, "Done", tint = DoneInk, modifier = Modifier.size(120.dp))
-                else -> Icon(Icons.Rounded.QrCode2, null, tint = Color(0xFFD5D8DE), modifier = Modifier.size(200.dp))
+                state == CodeState.Done -> Icon(AppIcons.CheckCircle, "Done", tint = DoneInk, modifier = Modifier.size(120.dp))
+                else -> Icon(AppIcons.QrCode2, null, tint = Color(0xFFD5D8DE), modifier = Modifier.size(200.dp))
             }
         }
         Column(Modifier.weight(1f).widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(TvSpace.L)) {
             Text(title, style = TvType.Headline)
             Text(message, style = TvType.Body, color = TvColors.TextDim)
             Row(Modifier.padding(top = TvSpace.S), horizontalArrangement = Arrangement.spacedBy(TvSpace.M)) {
-                if (expired) TvPillButton("New code", onNewCode, icon = Icons.Rounded.Refresh, primary = true, focusRequester = newCode)
+                if (expired) TvPillButton("New code", onNewCode, icon = AppIcons.Refresh, primary = true, focusRequester = newCode)
                 TvPillButton(
                     if (state == CodeState.Done) "Done" else "Cancel", onClose,
-                    icon = if (state == CodeState.Done) null else Icons.Rounded.Close,
+                    icon = if (state == CodeState.Done) null else AppIcons.Close,
                     primary = state == CodeState.Done, focusRequester = close,
                 )
             }

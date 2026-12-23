@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { chmod, copyFile, rename, rm } from 'node:fs/promises';
 import { release, type as osType } from 'node:os';
@@ -5,6 +6,7 @@ import { dirname, join } from 'node:path';
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -25,6 +27,7 @@ import { iconPath } from './icons.ts';
 import { installNetRules } from './netRules.ts';
 import { APP_ORIGIN, SCHEME, serve } from './serve.ts';
 import { buildKeys, LastFm, NO_LASTFM, type LastFmFile } from './lastfm.ts';
+import { LocalApiService, NO_LOCAL_API, type LocalApiConfig, type LocalApiDispatchResult, type LocalApiOp } from './localApi.ts';
 import { chromeAgent, useSystemProxy } from './proxy.ts';
 import { SpotifySession } from './spotify.ts';
 import { JsonStore } from './store.ts';
@@ -137,6 +140,48 @@ if (!app.requestSingleInstanceLock()) {
       changed: (data) => broadcast({ event: 'lastfm.state', data }),
     });
     void lastfm.flush();
+
+    const pendingLocalApi = new Map<string, (res: LocalApiDispatchResult) => void>();
+    ipcMain.on('local-api:response', (event, payload: unknown) => {
+      const frame = event.senderFrame;
+      if (!window || window.isDestroyed() || event.sender !== window.webContents || !frame || frame !== window.webContents.mainFrame || !isAppUrl(frame.url)) return;
+      if (!payload || typeof payload !== 'object') return;
+      const p = payload as { id?: unknown; status?: unknown; body?: unknown };
+      if (typeof p.id !== 'string') return;
+      const resolve = pendingLocalApi.get(p.id);
+      if (!resolve) return;
+      pendingLocalApi.delete(p.id);
+      const status = typeof p.status === 'number' && p.status >= 100 && p.status <= 599 ? p.status : 500;
+      const body = p.body && typeof p.body === 'object' && !Array.isArray(p.body) ? (p.body as Record<string, unknown>) : { error: 'invalid_response' };
+      resolve({ status, body });
+    });
+
+    const dispatchLocalApi = (op: LocalApiOp): Promise<LocalApiDispatchResult> => {
+      if (!window || window.isDestroyed()) {
+        return Promise.resolve({ status: 503, body: { error: 'window_unavailable' } });
+      }
+      const id = randomUUID();
+      return new Promise<LocalApiDispatchResult>((resolve) => {
+        const timer = setTimeout(() => {
+          pendingLocalApi.delete(id);
+          resolve({ status: 504, body: { error: 'player_timeout' } });
+        }, 15_000);
+        pendingLocalApi.set(id, (res) => {
+          clearTimeout(timer);
+          resolve(res);
+        });
+        window!.webContents.send('local-api:request', { id, op });
+      });
+    };
+
+    const localApi = new LocalApiService({
+      config: new JsonStore<LocalApiConfig>(join(data, 'local-api.json'), NO_LOCAL_API),
+      secrets: vault,
+      dispatch: dispatchLocalApi,
+      copyToClipboard: (text) => clipboard.writeText(text),
+      changed: (data) => broadcast({ event: 'desktop.localApi', data }),
+    });
+    void localApi.startIfEnabled();
     const spotify = new SpotifySession(vault, join(data, 'spotify.json'), session.getUserAgent(), (data) => broadcast({ event: 'spotify.authState', data }));
 
     // Telegram: TDLib's database and files, the library and the covers under userData/telegram;
@@ -186,6 +231,7 @@ if (!app.requestSingleInstanceLock()) {
       grants,
       spotify,
       lastfm,
+      localApi,
       updater,
       telegram,
       spotifySignIn: () => spotify.signIn(window),
@@ -232,6 +278,7 @@ if (!app.requestSingleInstanceLock()) {
       quitting = true;
       popup?.destroy();
       updater.stop();
+      void localApi.stop();
       void discord.shutdown();
       void telegram.shutdown();
     });

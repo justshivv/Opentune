@@ -606,6 +606,21 @@ internal fun rememberListOrder(key: String, initial: ListOrder): androidx.compos
     }
 
 /**
+ * Whether the songs of [browseId] come in an order of their own that nobody adds to: an album
+ * (`MPRE…`), or a list YouTube Music makes itself (`OLAK5uy_…`: an artist's Top songs, most played
+ * first, or an album's songs). "Recently added" means nothing there, and only turns the list round.
+ */
+internal fun hasFixedOrder(browseId: String): Boolean =
+    browseId.startsWith("MPRE") || browseId.removePrefix("VL").startsWith("OLAK5uy_")
+
+/** The order the page of [browseId] opens in: the one [saved] for it, else its own, or newest first for a playlist. */
+internal fun openingOrder(browseId: String, saved: ListOrder?): ListOrder = when {
+    !hasFixedOrder(browseId) -> saved ?: ListOrder.RECENT
+    saved == ListOrder.RECENT -> ListOrder.DEFAULT
+    else -> saved ?: ListOrder.DEFAULT
+}
+
+/**
  * [items] in this order where it is one that groups by artist, album or release; as they
  * are for the others, which each page sorts its own way. Ties keep the list's own order.
  */
@@ -1414,10 +1429,12 @@ fun CollectionScreen(
     LaunchedEffect(searching, query) {
         if (searching) listState.scrollToItem(0)
     }
-    // Albums have no "Recently added": their order stays the default. Playlists open newest first,
-    // until the listener picks an order of their own, which each list keeps.
+    // Albums and an artist's Top songs have no "Recently added": their order stays the default.
+    // Playlists open newest first, until the listener picks an order of their own, which each list keeps.
     val orderKey = "collection:$browseId"
-    var order by rememberListOrder(orderKey, if (browseId.startsWith("MPRE")) ListOrder.DEFAULT else ListOrder.RECENT)
+    var order by remember(orderKey) {
+        mutableStateOf(openingOrder(browseId, ListOrder.fromSaved(com.opentune.data.settings.AppSettings.listOrder(orderKey))))
+    }
     var sortOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     val loaded = (state as? UiState.Success)?.data
@@ -1517,8 +1534,8 @@ fun CollectionScreen(
                             }
                             Box {
                                 androidx.compose.material3.IconButton(onClick = { sortOpen = true }) { Icon(ImageVector.vectorResource(AppIcons.Sort), "Sort") }
-                                // An album's songs aren't added to it: no "Recently added" there.
-                                ListSortMenu(sortOpen, order, includeRecent = !browseId.startsWith("MPRE"), orderKey = orderKey, onPick = { order = it; sortOpen = false }, onDismiss = { sortOpen = false })
+                                // Nobody adds songs to an album or an artist's Top songs: no "Recently added" there.
+                                ListSortMenu(sortOpen, order, includeRecent = !hasFixedOrder(browseId), orderKey = orderKey, onPick = { order = it; sortOpen = false }, onDismiss = { sortOpen = false })
                             }
                             androidx.compose.material3.IconButton(onClick = { moreOpen = true }, enabled = loaded != null, modifier = Modifier.tipAnchor(downloadTip)) { Icon(ImageVector.vectorResource(AppIcons.MoreHoriz), "More") }
                         }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,13 +31,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
-import com.opentune.ui.theme.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import com.opentune.ui.theme.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -76,6 +72,7 @@ import com.opentune.ui.components.GroupCard
 import com.opentune.ui.components.GroupLabel
 import com.opentune.ui.components.NavRow
 import com.opentune.ui.components.PageHeader
+import com.opentune.ui.components.ResetTextButton
 import com.opentune.ui.components.SettingRow
 import com.opentune.ui.components.ToggleRow
 import com.opentune.ui.components.rememberHaptics
@@ -99,6 +96,20 @@ private const val HIGH_HZ = 20_000.0
  */
 @Composable
 fun EqualizerScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
+    LazyColumn(contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
+        item { PageHeader(com.opentune.ui.theme.tr("Equalizer"), onBack = onBack) }
+        item { EqualizerContent() }
+    }
+}
+
+/**
+ * The equalizer editor itself, without a page around it: the toggle, each
+ * output, the curve and faders, presets, headphone correction, the
+ * phone's own equalizer and tone. Audio Lab's Equalizer page wears it
+ * directly, so the editor lives in one page, not behind a row.
+ */
+@Composable
+fun EqualizerContent() {
     val eq by AppSettings.equalizer.collectAsState()
     val preset = EqPreset.entries.firstOrNull { it.bands == eq.bands }
     var picking by remember { mutableStateOf(false) }
@@ -110,134 +121,124 @@ fun EqualizerScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val shown = eq.bands.mapIndexed { i, g ->
         animateFloatAsState(g, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), label = "band$i").value
     }
-    val setBand: (Int, Float) -> Unit = { i, v -> AppSettings.updateEqualizer { s -> s.copy(enabled = true, bands = s.bands.toMutableList().also { it[i] = v }) } }
+    // One rule for every band editor — graph and faders alike: they
+    // answer only while the equalizer is on, and editing a band
+    // never turns it on. The switch (and picking a preset) does.
+    val setBand: (Int, Float) -> Unit = { i, v -> AppSettings.updateEqualizer { s -> s.copy(bands = s.bands.toMutableList().also { it[i] = v }) } }
 
-    LazyColumn(contentPadding = contentPadding, modifier = Modifier.fillMaxSize()) {
-        item { PageHeader(com.opentune.ui.theme.tr("Equalizer"), onBack = onBack) }
-        item {
-            GroupCard {
-                ToggleRow(
-                    "Equalizer",
-                    eq.enabled,
-                    { v -> AppSettings.updateEqualizer { it.copy(enabled = v) } },
-                    summary = "Boosts are balanced with automatic headroom, so they don't distort",
-                    icon = ImageVector.vectorResource(AppIcons.Equalizer),
-                )
-                // The output media is routed to, kept up as the route changes.
-                val output = com.opentune.playback.OutputEqualizer.output.collectAsState().value?.name
-                ToggleRow(
-                    "Each output its own",
-                    eq.perOutput,
-                    { v -> AppSettings.updateEqualizer { it.copy(perOutput = v, outputs = if (v) it.outputs else emptyMap()) } },
-                    summary = if (eq.perOutput && output != null) com.opentune.i18n.Tr.f("Now set for {0}. Headphones, each Bluetooth device, USB and the speaker keep their own settings", output)
-                        else "Headphones, each Bluetooth device, USB and the speaker keep their own settings",
-                    icon = com.opentune.ui.player.PlayerIcons.Headphones,
+    Column {
+        GroupCard {
+            ToggleRow(
+                "Equalizer",
+                eq.enabled,
+                { v -> AppSettings.updateEqualizer { it.copy(enabled = v) } },
+                summary = "Boosts are balanced with automatic headroom, so they don't distort",
+                icon = ImageVector.vectorResource(AppIcons.Equalizer),
+            )
+            // The output media is routed to, kept up as the route changes.
+            val output = com.opentune.playback.OutputEqualizer.output.collectAsState().value?.name
+            ToggleRow(
+                "Each output its own",
+                eq.perOutput,
+                { v -> AppSettings.updateEqualizer { it.copy(perOutput = v, outputs = if (v) it.outputs else emptyMap()) } },
+                summary = if (eq.perOutput && output != null) com.opentune.i18n.Tr.f("Now set for {0}. Headphones, each Bluetooth device, USB and the speaker keep their own settings", output)
+                else "Headphones, each Bluetooth device, USB and the speaker keep their own settings",
+                icon = com.opentune.ui.player.PlayerIcons.Headphones,
+            )
+        }
+        Column(
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
+                .clip(AppShapes.extraLarge)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .padding(top = 16.dp, bottom = 8.dp),
+        ) {
+            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(preset?.label ?: "Custom", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        preset?.summary?.takeIf { it.isNotBlank() } ?: "Drag the points on the curve, or the faders below",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                    )
+                }
+                ResetTextButton(
+                    changed = eq.bands.any { it != 0f } || eq.bassDb != 0f || eq.trebleDb != 0f ||
+                        eq.preampDb != 0f || eq.balance != 0f,
+                    onReset = {
+                        AppSettings.updateEqualizer {
+                            it.copy(bands = List(EQ_BANDS_HZ.size) { 0f }, bassDb = 0f, trebleDb = 0f, preampDb = 0f, balance = 0f)
+                        }
+                    },
                 )
             }
-        }
-        item {
-            Column(
-                Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
-                    .clip(AppShapes.extraLarge)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .padding(top = 16.dp, bottom = 8.dp),
+            ResponseGraph(eq, shown, onBand = setBand, Modifier.fillMaxWidth().height(230.dp).padding(horizontal = 12.dp, vertical = 12.dp))
+            // Fifteen faders don't fit across a phone, so the row scrolls.
+            Row(
+                Modifier.fillMaxWidth().height(210.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(preset?.label ?: "Custom", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-                        Text(
-                            preset?.summary?.takeIf { it.isNotBlank() } ?: "Drag the points on the curve, or the faders below",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
+                shown.forEachIndexed { i, gain ->
+                    Column(Modifier.width(46.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(formatDb(eq.bands[i]), style = MaterialTheme.typography.labelSmall.tabular, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Fader(
+                            value = gain,
+                            enabled = eq.enabled,
+                            onChange = { v -> setBand(i, v) },
+                            modifier = Modifier.weight(1f).width(36.dp).padding(vertical = 6.dp),
                         )
-                    }
-                    if (eq.bands.any { it != 0f } || eq.bassDb != 0f || eq.trebleDb != 0f || eq.preampDb != 0f) {
-                        TextButton(onClick = { AppSettings.updateEqualizer { it.copy(bands = List(EQ_BANDS_HZ.size) { 0f }, bassDb = 0f, trebleDb = 0f, preampDb = 0f) } }) {
-                            Icon(ImageVector.vectorResource(AppIcons.RestartAlt), null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Reset")
-                        }
-                    }
-                }
-                ResponseGraph(eq, shown, onBand = setBand, Modifier.fillMaxWidth().height(230.dp).padding(horizontal = 12.dp, vertical = 12.dp))
-                // Fifteen faders don't fit across a phone, so the row scrolls.
-                Row(
-                    Modifier.fillMaxWidth().height(210.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    shown.forEachIndexed { i, gain ->
-                        Column(Modifier.width(46.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(formatDb(eq.bands[i]), style = MaterialTheme.typography.labelSmall.tabular, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Fader(
-                                value = gain,
-                                enabled = eq.enabled,
-                                onChange = { v -> setBand(i, v) },
-                                modifier = Modifier.weight(1f).width(36.dp).padding(vertical = 6.dp),
-                            )
-                            Text(formatHz(EQ_BANDS_HZ[i]), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
-                        }
+                        Text(formatHz(EQ_BANDS_HZ[i]), style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                     }
                 }
             }
         }
-        item { GroupLabel("Presets") }
-        item {
-            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EqGroup.entries.forEach { g -> FilterChip(selected = g == group, onClick = { group = g }, label = { Text(g.label) }) }
+        GroupLabel("Presets")
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EqGroup.entries.forEach { g -> FilterChip(selected = g == group, onClick = { group = g }, label = { Text(g.label) }) }
+        }
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(EqPreset.entries.filter { it.group == group }, key = { it.name }) { p ->
+                PresetCard(p, selected = p == preset) { AppSettings.updateEqualizer { it.copy(enabled = true, bands = p.bands) } }
             }
         }
-        item {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(EqPreset.entries.filter { it.group == group }, key = { it.name }) { p ->
-                    PresetCard(p, selected = p == preset) { AppSettings.updateEqualizer { it.copy(enabled = true, bands = p.bands) } }
-                }
-            }
-        }
-        item { GroupLabel("Headphones") }
-        item {
-            GroupCard {
-                val hp = eq.headphone
-                NavRow(
-                    hp?.name ?: "Correct for your headphones",
-                    { picking = true },
-                    summary = hp?.let { com.opentune.i18n.Tr.f("AutoEq correction measured by {0} · {1} filters, {2} preamp", it.source, it.filters.size, formatDb(it.preampDb)) }
-                        ?: "Pick your model from AutoEq's thousands of measurements",
-                    icon = com.opentune.ui.player.PlayerIcons.Headphones,
-                )
-                if (hp != null) {
-                    SettingRow("Turn off headphone correction", icon = ImageVector.vectorResource(AppIcons.Close), onClick = { AppSettings.updateEqualizer { it.copy(headphone = null) } })
-                }
+        GroupLabel("Headphones")
+        GroupCard {
+            val hp = eq.headphone
+            NavRow(
+                hp?.name ?: "Correct for your headphones",
+                { picking = true },
+                summary = hp?.let { com.opentune.i18n.Tr.f("AutoEq correction measured by {0} · {1} filters, {2} preamp", it.source, it.filters.size, formatDb(it.preampDb)) }
+                    ?: "Pick your model from AutoEq's thousands of measurements",
+                icon = com.opentune.ui.player.PlayerIcons.Headphones,
+            )
+            if (hp != null) {
+                SettingRow("Turn off headphone correction", icon = ImageVector.vectorResource(AppIcons.Close), onClick = { AppSettings.updateEqualizer { it.copy(headphone = null) } })
             }
         }
         if (phoneEq) {
-            item { GroupLabel("Phone") }
-            item {
-                GroupCard {
-                    val effectsOn = AppSettings.playback.collectAsState().value.systemEffects
-                    NavRow(
-                        "Phone's equalizer",
-                        {
-                            // It only reaches playback while the phone's effects are let in.
-                            if (!effectsOn) AppSettings.updatePlayback { it.copy(systemEffects = true) }
-                            com.opentune.playback.PhoneEqualizer.open(context)
-                        },
-                        summary = if (effectsOn) "The equalizer that came with your phone, on top of this one"
-                        else "The equalizer that came with your phone. Opening it turns on System audio effects",
-                        icon = ImageVector.vectorResource(AppIcons.PhoneAndroid),
-                    )
-                }
+            GroupLabel("Phone")
+            GroupCard {
+                val effectsOn = AppSettings.playback.collectAsState().value.systemEffects
+                NavRow(
+                    "Phone's equalizer",
+                    {
+                        // It only reaches playback while the phone's effects are let in.
+                        if (!effectsOn) AppSettings.updatePlayback { it.copy(systemEffects = true) }
+                        com.opentune.playback.PhoneEqualizer.open(context)
+                    },
+                    summary = if (effectsOn) "The equalizer that came with your phone, on top of this one"
+                    else "The equalizer that came with your phone. Opening it turns on System audio effects",
+                    icon = ImageVector.vectorResource(AppIcons.PhoneAndroid),
+                )
             }
         }
-        item { GroupLabel("Tone") }
-        item {
-            GroupCard {
-                DbSlider("Bass", eq.bassDb, eq.enabled) { v -> AppSettings.updateEqualizer { it.copy(bassDb = v) } }
-                DbSlider("Treble", eq.trebleDb, eq.enabled) { v -> AppSettings.updateEqualizer { it.copy(trebleDb = v) } }
-                DbSlider("Preamp", eq.preampDb, eq.enabled) { v -> AppSettings.updateEqualizer { it.copy(preampDb = v) } }
-                LabeledSlider("Balance", eq.balance, -1f..1f, eq.enabled, format = ::formatBalance) { v ->
-                    AppSettings.updateEqualizer { it.copy(balance = if (abs(v) < 0.04f) 0f else v) }
-                }
+        GroupLabel("Tone")
+        GroupCard {
+            DbSlider("Bass", eq.bassDb, eq.enabled) { v -> AppSettings.updateEqualizer { it.copy(bassDb = v) } }
+            DbSlider("Treble", eq.trebleDb, eq.enabled) { v -> AppSettings.updateEqualizer { it.copy(trebleDb = v) } }
+            DbSlider("Preamp", eq.preampDb, eq.enabled) { v -> AppSettings.updateEqualizer { it.copy(preampDb = v) } }
+            LabeledSlider("Balance", eq.balance, -1f..1f, eq.enabled, format = ::formatBalance) { v ->
+                AppSettings.updateEqualizer { it.copy(balance = if (abs(v) < 0.04f) 0f else v) }
             }
         }
     }
@@ -270,14 +271,19 @@ private fun ResponseGraph(eq: EqualizerSettings, shown: List<Float>, onBand: (In
     val change by rememberUpdatedState(onBand)
     var held by remember { mutableIntStateOf(-1) }
     val range = MAX_DB * 1.25f
-    fun dbAt(y: Float, h: Float) = ((0.5f - y / h) * 2 * range).coerceIn(-MAX_DB, MAX_DB).let { (it * 2).roundToInt() / 2f }
+    fun dbAt(y: Float, h: Float) = ((0.5f - y / h) * 2 * range).coerceIn(-MAX_DB, MAX_DB).let {
+        val db = (it * 2).roundToInt() / 2f
+        if (abs(db) <= 0.4f) 0f else db
+    }
     fun bandAt(x: Float, w: Float) = EQ_BANDS_HZ.indices.minBy { abs(xOf(EQ_BANDS_HZ[it].toDouble(), w) - x) }
     Canvas(
         modifier
             .pointerInput(eq.enabled) {
+                if (!eq.enabled) return@pointerInput
                 detectTapGestures(onDoubleTap = { p -> change(bandAt(p.x, size.width.toFloat()), 0f) })
             }
             .pointerInput(eq.enabled) {
+                if (!eq.enabled) return@pointerInput
                 detectDragGestures(
                     onDragStart = { p -> held = bandAt(p.x, size.width.toFloat()); haptics.tick() },
                     onDragEnd = { held = -1 },

@@ -11,14 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.opentune.data.connect.CTrack
 import com.opentune.data.connect.Connect
@@ -39,6 +30,7 @@ import com.opentune.data.connect.WatchOffer
 import com.opentune.data.connect.WatchPairing
 import com.opentune.data.model.Song
 import com.opentune.i18n.Tr
+import com.opentune.ui.theme.AppIcons
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -61,12 +53,12 @@ internal fun doing(d: Device): String {
 internal fun canBringHere(d: Device): Boolean = d.state?.track != null && d.state?.private != true
 
 /** A device's icon by its Connect form. */
-internal fun formIcon(form: String): ImageVector = when (form) {
-    "tv" -> Icons.Rounded.Tv
-    "watch" -> Icons.Rounded.Watch
-    "desktop" -> Icons.Rounded.Computer
-    "web" -> Icons.Rounded.Language
-    else -> Icons.Rounded.Smartphone
+internal fun formIcon(form: String): Int = when (form) {
+    "tv" -> AppIcons.Tv
+    "watch" -> AppIcons.Watch
+    "desktop" -> AppIcons.Computer
+    "web" -> AppIcons.Language
+    else -> AppIcons.Smartphone
 }
 
 /** The parts of showing and controlling another device that need no Android, so tests reach them. */
@@ -171,8 +163,8 @@ private fun ConfirmPairing(offer: WatchOffer, onAnswer: (Boolean) -> Unit) {
                 style = TvType.Body, color = TvColors.TextDim,
             )
             Row(Modifier.padding(top = TvSpace.S), horizontalArrangement = Arrangement.spacedBy(TvSpace.M)) {
-                TvPillButton("Pair", { onAnswer(true) }, icon = Icons.Rounded.Check, primary = true, entryFocus = true)
-                TvPillButton("Cancel", { onAnswer(false) }, icon = Icons.Rounded.Close)
+                TvPillButton("Pair", { onAnswer(true) }, icon = AppIcons.Check, primary = true, entryFocus = true)
+                TvPillButton("Cancel", { onAnswer(false) }, icon = AppIcons.Close)
             }
         }
     }
@@ -200,7 +192,7 @@ internal fun DevicesPane(modifier: Modifier = Modifier) {
         item(key = "device:me") {
             TvRowButton(
                 Tr.t("This TV"), { Connect.transferTo(v.myId) }, Modifier.fillMaxWidth(),
-                subtitle = v.myName, icon = Icons.Rounded.Tv, value = if (here) Tr.t("Playing") else null,
+                subtitle = v.myName, icon = AppIcons.Tv, value = if (here) Tr.t("Playing") else null,
                 focusKey = "device:me", entryFocus = here,
             )
         }
@@ -236,7 +228,7 @@ internal fun PlayingElsewhere(modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(TvSpace.S)) {
         Text(Tr.f("Playing on {0}", other.name.ifBlank { Tr.t("Another device") }), style = TvType.Label, color = TvColors.Accent)
         Text(doing(other), style = TvType.Body, color = TvColors.TextDim, maxLines = 1)
-        TvPillButton("Play it here", { Connect.transferTo(v.myId) }, icon = Icons.Rounded.Tv, modifier = Modifier.padding(top = TvSpace.S))
+        TvPillButton("Play it here", { Connect.transferTo(v.myId) }, icon = AppIcons.Tv, modifier = Modifier.padding(top = TvSpace.S))
     }
 }
 

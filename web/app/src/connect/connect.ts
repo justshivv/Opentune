@@ -12,6 +12,8 @@ import type { CTrack } from './messages';
 import { ConnectSession, controllingOf, DOORS, meant, positionAt, type ConnectPlayer, type ConnectView, type Device, type Snapshot } from './session';
 import { PlayMail } from './playMail';
 import { PlaysSync } from './playsSync';
+import { AddonMail } from './addonMail';
+import { AddonsSync, dropOldAddonSync, forgetAddonSync, type AddonSyncChoice } from './addonsSync';
 import { fromPhone, isEmpty, withSources, type PhoneSettings, type WebSettings } from './sharedSettings';
 import { deviceForm, savedName } from './deviceName';
 
@@ -36,6 +38,8 @@ interface Saved {
   former: string[];
   /** Share plays with the other devices, for Replay (see playMail.ts). On unless turned off. */
   syncPlays: boolean;
+  /** Share the audio add-on list with the other devices (see addonMail.ts). Off unless turned on. */
+  syncAddons: boolean;
   /** Which of the account's invites the group uses (ConnectInvite.forAccount): a new one after newAccountInvite. */
   accountEpoch: number;
   /**
@@ -73,6 +77,7 @@ function load(): Saved {
     accountSync: saved.consent ?? null,
     former: saved.former ?? [],
     syncPlays: saved.syncPlays ?? true,
+    syncAddons: saved.syncAddons ?? false,
     accountEpoch: saved.accountEpoch ?? 0,
     secretSeenTag: saved.secretSeenTag ?? null,
     leftTags: Array.isArray(saved.leftTags) ? saved.leftTags.filter((t: unknown): t is string => typeof t === 'string') : [],
@@ -262,6 +267,7 @@ export const webPlayer: ConnectPlayer = {
 
 let session: ConnectSession | null = null;
 let playsSync: PlaysSync | null = null;
+let addonsSync: AddonsSync | null = null;
 let unsubscribe: (() => void) | null = null;
 let settle: ReturnType<typeof setTimeout> | null = null;
 /** The audio element whose stalls are being listened to; the player swaps between two for crossfades. */
@@ -293,6 +299,8 @@ let took = 0;
 function stop(): void {
   playsSync?.stop();
   playsSync = null;
+  addonsSync?.stop();
+  addonsSync = null;
   if (session) took = session.tookAt;
   session?.stop();
   session = null;
@@ -343,8 +351,27 @@ let rotating = false;
 /** The group [oldDevices] were heard in. */
 let oldDevicesIn: string | null = null;
 
+/**
+ * The heard tags this browser keeps on joining the group [joined]: only what the device letting it in named
+ * ([known]). Tags heard in the group it comes from may be anyone's (a holder of that secret can name any tag), and
+ * would be said again in the new one, where they'd stop its devices telling a group where the others went. As
+ * LeftGroups.onJoin on the phone.
+ */
+export function carriedLeft(known: string[], trusted: string[], joined: string): string[] {
+  return known.filter((t, i, a) => a.indexOf(t) === i && t !== joined && !trusted.includes(t)).slice(-8);
+}
+
+/**
+ * The former groups to keep listening to on joining another: not one named as left (heard before, by the account, or
+ * by the device letting this browser in). As LeftGroups.formerKept on the phone.
+ */
+async function formerKept(former: string[], heeded: string[]): Promise<string[]> {
+  const tags = await Promise.all(former.map(async (f) => (await ConnectGroup.fromText(f))?.tag));
+  return former.filter((_, i) => !tags[i] || !heeded.includes(tags[i]!));
+}
+
 /** Groups other devices said were left (see Saved.heardLeft). */
-function noteHeard(tags: string[]): void {
+export function noteHeard(tags: string[]): void {
   if (!tags.length) return;
   const { leftTags, heardLeft } = useConnect.getState().saved;
   // Named again, a tag is the newest: what's said last can't push out what was just said too.
@@ -353,7 +380,7 @@ function noteHeard(tags: string[]): void {
 }
 
 /** Every group known to be left, to heed and say: what others said first, the account's and this browser's own last. */
-function heedLeft(): string[] {
+export function heedLeft(): string[] {
   const { leftTags, heardLeft } = useConnect.getState().saved;
   return [...heardLeft.filter((t) => !leftTags.includes(t)), ...leftTags];
 }
@@ -470,6 +497,14 @@ function restart(): void {
       if (session === s) {
         playsSync = new PlaysSync(mail, saved.id);
         playsSync.start();
+      }
+    }
+    if (saved.syncAddons) {
+      const mail = await AddonMail.of(group.secret);
+      if (session === s) {
+        dropOldAddonSync();
+        addonsSync = new AddonsSync(mail, saved.id, { myName: () => useConnect.getState().saved.name });
+        addonsSync.start();
       }
     }
     // The player changing (a song, play/pause, the queue) goes out a moment after it settles.
@@ -638,6 +673,20 @@ export function initConnect(): void {
 export function setSyncPlays(on: boolean): void {
   update({ syncPlays: on });
   restart();
+}
+
+export function setSyncAddons(on: boolean): void {
+  if (on === useConnect.getState().saved.syncAddons) return;
+  // Turned on again, the lists are compared again: the group's may have changed meanwhile. Turned off, the
+  // add-ons held only for the other devices go too, and stop counting against the 20.
+  forgetAddonSync();
+  update({ syncAddons: on });
+  restart();
+}
+
+/** The person's pick when this browser's add-ons and the group's differed. */
+export function answerAddons(choice: AddonSyncChoice): void {
+  void addonsSync?.answer(choice);
 }
 
 export function setEnabled(on: boolean): void {
@@ -867,7 +916,7 @@ export async function syncAccount(push = false): Promise<void> {
         // This group, or one it came from (where someone with a leaked secret may have moved it to a group of
         // their own): the devices there aren't brought along, and nothing goes back.
         const leaving = await cameFromLeft([...readLeft, ...useConnect.getState().saved.leftTags]);
-        void joinGroup(joined.group.encoded, !leaving, !leaving);
+        void joinGroup(joined.group.encoded, !leaving, !leaving, false, joined.left);
       }
       return;
     }
@@ -909,7 +958,9 @@ export function joinGroup(text: string, bring = true, remember = true, followed 
     // Coming from a group known to be left, now or where it first followed others from (a holder of the leaked
     // secret can move a device on to groups of their own with a "follow me"): nothing of the old ones is brought
     // or kept. What the device letting this browser in named is heeded at once.
-    const tainted = await cameFromLeft([...heedLeft(), ...knownLeft]);
+    // What is heeded before this join changes it: the heard tags are dropped below, so the former groups they name are too.
+    const heeded = [...heedLeft(), ...knownLeft];
+    const tainted = await cameFromLeft(heeded);
     bring = bring && !tainted;
     remember = remember && !tainted;
     const former = tainted ? [] : before;
@@ -917,8 +968,10 @@ export function joinGroup(text: string, bring = true, remember = true, followed 
     // reached by following while they're kept as former ones; once they aren't, it's behind it.
     const oldTag = old ? (await ConnectGroup.fromText(old))?.tag : undefined;
     const origin = followed && oldTag ? (movedFrom ?? oldTag) : remember ? movedFrom : null;
-    // A group this browser is in isn't one it was told was left (a holder of an old secret can name any tag).
-    const heardLeft = useConnect.getState().saved.heardLeft.filter((t) => t !== group.tag);
+    // What was heard in the old group stays behind: only what the device letting this browser in named comes along.
+    // The group it first followed others out of stays among them when it was heard left: the device still came from it
+    // (see LeftGroups.onJoin).
+    const heardLeft = carriedLeft([...knownLeft, ...(origin && heeded.includes(origin) ? [origin] : [])], useConnect.getState().saved.leftTags, group.tag);
     // The old group's devices are told where this browser went only once the new session hears another
     // device there (ConnectSession.bring): that one may know the old group was left because its secret got
     // out, and then nothing is said under it. Not remembered, it isn't listened to at all.
@@ -929,7 +982,10 @@ export function joinGroup(text: string, bring = true, remember = true, followed 
       session = null;
     }
     // The old group is listened to for a while longer, for its devices that were off just now.
-    update({ secret: raw, movedFrom: origin, heardLeft, former: remember ? [...(old ? [old] : []), ...former].filter((f, i, all) => f !== raw && all.indexOf(f) === i).slice(0, MAX_FORMER) : [] });
+    // Not a former group named as left (see formerKept): the heard tags are dropped here, and one they name must not be told the new secret.
+    const kept = remember ? await formerKept([...(old ? [old] : []), ...former].filter((f, i, all) => f !== raw && all.indexOf(f) === i), heeded) : [];
+    forgetAddonSync();
+    update({ secret: raw, movedFrom: origin, heardLeft, former: kept.slice(0, MAX_FORMER) });
     restart();
     return true;
   });

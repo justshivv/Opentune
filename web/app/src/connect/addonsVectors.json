@@ -1,0 +1,33 @@
+{
+    "secret": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+    "author": "d622c1594662fafc51b8c02d2f9e282b634a4a2878dd3d4de2de3b3f3fb7676f",
+    "tag": "9574599ad3614178eeab816174ccd321",
+    "event": {
+        "id": "6a2b3946d10c4ffc76a9e8020ba9f5029870a947def9a9d73673890d577fccb8",
+        "pubkey": "d622c1594662fafc51b8c02d2f9e282b634a4a2878dd3d4de2de3b3f3fb7676f",
+        "created_at": 1765190400,
+        "kind": 30078,
+        "tags": [
+            [
+                "d",
+                "9574599ad3614178eeab816174ccd321"
+            ]
+        ],
+        "content": "GkxOUjNgJIL2uQJqSneZMAiAI49FREqhRrLEI+DCFh10aQiTbD1VRMw4qsZi3EZbUjWcWRaCIOL+Dxvx7Kzj0L/oNxlITwVBnf+elpLobpxnrvJOUpY2dh21RLOPrP8gK4+qDnbreC6Io587ELQJxL8STQGR7wd7R2KN19NgAIZBgw5pgk0XZ6ErMsS7nXukEAe0jR38w5i1NW/B84uulr4ffBZqR8ra1XfkgaOoj1Mk+DqpZhM=",
+        "sig": "12ff94c8b3396e487989360d5905bc5286bc55432ba4af1b44544ca59d80091f622037dab72f63647490603f068af21c284bba9ef479fa878072053a61dd3074"
+    },
+    "phone": {
+        "id": "1016d118b846035f38c2c9537f6252e25d293b6081e09248a05408669d934a3f",
+        "pubkey": "d622c1594662fafc51b8c02d2f9e282b634a4a2878dd3d4de2de3b3f3fb7676f",
+        "created_at": 1765190401,
+        "kind": 30078,
+        "tags": [
+            [
+                "d",
+                "9574599ad3614178eeab816174ccd321"
+            ]
+        ],
+        "content": "IUPvnxEXy4MPsqSleGN232ARdDVSpOMSnZlCYjVMlEagi0+rMHJprVPbURAaQhqzJiiYAeE72mFKPQ6hhW53Vn0hbQfno/XUXNv60xtTkTnoYGe4Pgpwl9lowfIeSMOVjZn47MPXkT/+XFoIVlBa08XjrLNg/8/MLHaYhE2GrHKFC6XdvmRr+uXANpZs+NE=",
+        "sig": "2e16398ff0c0018783f5cc5db352bcc95b58ebd7d80316f988ec92184834325910f717a304ff80956050a43ae7acf597e4162fb5ab497a968999b3af923ea155"
+    }
+}

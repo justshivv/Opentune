@@ -8,6 +8,7 @@ import com.opentune.data.model.artworkAt
 import com.opentune.data.model.durationMillis
 import kotlinx.coroutines.ensureActive
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -68,8 +69,33 @@ import com.opentune.data.model.Song
 import com.opentune.data.reco.Recommendations
 import com.opentune.data.settings.AppSettings
 import com.opentune.data.settings.bitPerfectMode
+import com.opentune.data.settings.CrossfeedChoice
+import com.opentune.data.settings.EffectsQuality
+import com.opentune.data.settings.EngineSettings
+import com.opentune.data.settings.ReplayGainChoice
+import com.opentune.playback.dsp.ChorusParams
+import com.opentune.playback.dsp.CompressorParams
+import com.opentune.playback.dsp.CrossfeedMode
+import com.opentune.playback.dsp.CrossfeedParams
+import com.opentune.playback.dsp.DelayParams
+import com.opentune.playback.dsp.DeviceTier
 import com.opentune.playback.dsp.DspAudioProcessor
 import com.opentune.playback.dsp.DspParams
+import com.opentune.playback.dsp.GateParams
+import com.opentune.playback.dsp.MixerParams
+import com.opentune.playback.dsp.ReplayGain
+import com.opentune.playback.dsp.ReplayGainMode
+import com.opentune.playback.dsp.ReplayGainTags
+import com.opentune.playback.dsp.SaturationParams
+import com.opentune.playback.dsp.StemPlacement
+import com.opentune.playback.dsp.StemRoomParams
+import com.opentune.playback.dsp.StemTier
+import com.opentune.playback.dsp.StereoParams
+import com.opentune.playback.dsp.StudioRackParams
+import com.opentune.playback.dsp.TptFilterParams
+import com.opentune.playback.dsp.TransientParams
+import com.opentune.playback.dsp.UtilityParams
+import com.opentune.playback.dsp.roomParams
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -149,7 +175,7 @@ class PlaybackService : MediaLibraryService() {
     private var retriedMediaId: String? = null
 
     private var soundEffects: SoundEffects? = null
-    private val dsp = DspAudioProcessor()
+    private val dsp = DspAudioProcessor().apply { reportsPlan = true }
     /** The same effects, for the bridge player that carries a song across a quality swap. */
     private val bridgeDsp = DspAudioProcessor()
     /** And for the crossfade's tail, which plays out the old song while the next one comes in. */
@@ -310,20 +336,25 @@ class PlaybackService : MediaLibraryService() {
      */
     /**
      * Resolves the playing song's picture ahead of time, quietly, so switching
-     * to video finds its address ready instead of asking then. Audio only:
-     * nothing is downloaded and nothing about playback changes.
+     * to video finds its address ready instead of asking then, and caches its
+     * opening so the switch starts from the phone instead of the network.
+     * Skipped on metered or saving links, and only [VIDEO_WARM_BYTES] of the
+     * picture are cached rather than the whole file. Nothing about playback
+     * changes.
      */
     private fun warmVideoPicture(id: String) {
-        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id)) return
+        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id) || !unmeteredAndFree()) return
         scope.launch(Dispatchers.IO) {
             runCatching {
+                if (!unmeteredAndFree()) return@runCatching
                 val start = com.opentune.data.innertube.VideoQuality.START
                 StreamResolver.resolveVideo(id, start)
                 // And the picture's opening into the cache, so the switch
                 // starts from the phone instead of the network.
                 val factory = preloadCache ?: return@runCatching
                 val spec = androidx.media3.datasource.DataSpec.Builder()
-                    .setUri(videoOnlyUri(id, height = start)).setPosition(0).build()
+                    .setUri(videoOnlyUri(id, height = start)).setPosition(0)
+                    .setLength(VIDEO_WARM_BYTES).build()
                 androidx.media3.datasource.cache.CacheWriter(factory.createDataSource(), spec, null, null).cache()
             }
         }
@@ -369,6 +400,12 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         com.opentune.data.AppInUse.started.value = true
+        // A start with no opening ahead of it (a media button, the widget,
+        // another device handing this one a song) must not leave the
+        // deferred startup work waiting on an opening that is not coming:
+        // the resolver and its neighbours are in that queue. When the
+        // opening did begin, this does nothing and the gate keeps its hold.
+        com.opentune.data.OpeningGate.openForBackgroundStart()
         super.onCreate()
         val context: Context = this
         // What Dolby this device can decode or pass on, before any add-on is asked for it.
@@ -613,6 +650,13 @@ class PlaybackService : MediaLibraryService() {
         }
         player.addListener(playerListener)
         player.addAnalyticsListener(PipelineTelemetry)
+        // Where the song is being heard, for pictures that move with
+        // the sound; read on the main thread, where the player lives.
+        // The stem room delays the sound by its sorting window; the
+        // heard position stands that far behind the player's clock.
+        PlaybackRequests.heardPosition = { (player.currentPosition - stemLatencyMs).coerceAtLeast(0L) }
+        PlaybackRequests.playing = { player.isPlaying && transportFades?.shownPlayWhenReady() != false }
+        publishSongPlaying()
 
         val effects = SoundEffects(player)
         soundEffects = effects
@@ -821,6 +865,10 @@ class PlaybackService : MediaLibraryService() {
             blend = { target, ms, fallback -> crossfade?.blendSkip(target, ms, fallback) == true },
         )
         transportFades = fades
+        // A pause or play press reaches the pictures at the
+        // press itself, not when the fade finishes moving the
+        // raw player.
+        fades.onIntentChanged = { publishSongPlaying() }
         dsp.meter = true
         // Casting: the device follows this player while one is connected; a Music Assistant
         // speaker takes the queue over instead, and the session shows the speaker (handOff).
@@ -961,6 +1009,7 @@ class PlaybackService : MediaLibraryService() {
         if (PlaybackHooks.keepRemote) scope.launch {
             com.opentune.data.connect.Connect.controlling.map { it?.state?.playing == true }.distinctUntilChanged().collect { on ->
                 remotePlaying = on
+                publishSongPlaying()
                 keepConnect(on || keepsLocal())
             }
         }
@@ -1357,6 +1406,31 @@ class PlaybackService : MediaLibraryService() {
     private fun keepsLocal(): Boolean =
         localPlaying && (PlaybackHooks.keepRemote || com.opentune.data.connect.Connect.keepInBackground.value)
 
+    /**
+     * Tells the effect pictures what the song is doing: sounding,
+     * loaded and paused, or nothing loaded at all. They settle
+     * and stand on pause and resume from the pose reached, so
+     * this is published on every change that can move it.
+     */
+    private fun publishSongPlaying() {
+        val p = mediaSession?.player
+        PlaybackRequests.publishSongPlaying(
+            when {
+                remotePlaying -> true
+                p == null || p.currentMediaItem == null -> null
+                // Pause is intent, certain at the press: the
+                // session already shows it while the fade is
+                // still letting the song down. Play is the
+                // opposite — a press on a weak connection may
+                // only be buffering, so sounding is claimed
+                // only when the player really sounds, and
+                // buffering stands held until it does.
+                !p.playWhenReady -> false
+                else -> p.isPlaying
+            },
+        )
+    }
+
     private fun keepConnect(playing: Boolean) {
         if (playing) {
             connectLetGo?.cancel()
@@ -1424,12 +1498,14 @@ class PlaybackService : MediaLibraryService() {
         BitPerfectUsb.setWanted(false)
         scope.cancel()
         startupSelections.clear()
-        soundEffects?.release()
         soundEffects = null
         remoteSession?.release()
         remoteSession = null
         remotePlayer?.release()
         remotePlayer = null
+        PlaybackRequests.heardPosition = null
+        PlaybackRequests.playing = null
+        PlaybackRequests.publishSongPlaying(null)
         mediaSession?.run {
             player.removeListener(playerListener)
             player.release()
@@ -1755,6 +1831,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val playerListener = object : Player.Listener {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            publishSongPlaying()
             // Another app took the sound for good (a Reel, a Short): remembered, to play on when it's done.
             // Any other change (a pause or play by hand, the song's end) forgets it.
             pausedForOthersAt = if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) SystemClock.elapsedRealtime() else 0L
@@ -1802,6 +1879,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            publishSongPlaying()
             nowPlayingId = mediaItem?.mediaId
             if (mediaItem?.mediaId != videoModeSongId) videoModeSongId = null
             // A video picked to play as a video (a Home video card): onto its picture as it starts.
@@ -1838,7 +1916,7 @@ class PlaybackService : MediaLibraryService() {
             if (mediaItem != null && !CarLibrary.hasExplicitEpisodeStart(mediaItem, reason)) {
                 val id = mediaItem.mediaId
                 val at = com.opentune.data.audiobooks.Audiobooks.resumeAt(id) ?: Podcasts.resumeAt(id)
-                    ?: com.opentune.data.library.ResumePoints.resumeAt(id)
+                ?: com.opentune.data.library.ResumePoints.resumeAt(id)
                 if (at != null) mediaSession?.player?.takeIf { it.currentPosition < RESUME_SLACK_MS }?.seekTo(at)
             }
             // The same song on a better stream is not a new listen.
@@ -1863,6 +1941,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             localPlaying = isPlaying
+            publishSongPlaying()
             keepConnect(keepsLocal() || remotePlaying)
             mediaSession?.player?.let { watchPlayed(it, isPlaying) }
             if (!isPlaying) mediaSession?.player?.let(::saveEpisodePosition)
@@ -1880,6 +1959,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            publishSongPlaying()
             watchStall(playbackState)
             watchVideoStall(playbackState)
             if (playbackState == Player.STATE_READY) {
@@ -2327,9 +2407,9 @@ class PlaybackService : MediaLibraryService() {
                 ?.takeIf { it.measuredDb == null && !it.fromYouTube && sameRecording(playing, it) }
                 ?.let { scope.launch { settle(this, Downloads.measureLoudness(id)) } }
             is PlayingRendition.Local -> if (com.opentune.data.local.LocalLoudness.checked(playing.uri.toUri())) null
-                else scope.launch {
-                    settle(this, com.opentune.data.local.LocalLoudness.prepare(applicationContext, playing.uri.toUri()))
-                }
+            else scope.launch {
+                settle(this, com.opentune.data.local.LocalLoudness.prepare(applicationContext, playing.uri.toUri()))
+            }
             else -> null
         }
     }
@@ -2357,7 +2437,7 @@ class PlaybackService : MediaLibraryService() {
         // be known yet. Look it up once, a moment in, then apply it.
         loudnessRetry?.cancel()
         val youtubeMaster = playing == PlayingRendition.YouTube ||
-            (playing is PlayingRendition.Downloaded && id != null && Downloads.downloadedLoudness(id)?.fromYouTube == true)
+                (playing is PlayingRendition.Downloaded && id != null && Downloads.downloadedLoudness(id)?.fromYouTube == true)
         val normalizing = pb.loudnessNormalization && !BitPerfectUsb.active
         /** Applies again once a figure lands, if [item] is still the recording playing. */
         // The same recording, not the same queue item: a better YouTube stream found mid-song swaps the item in.
@@ -2428,12 +2508,14 @@ class PlaybackService : MediaLibraryService() {
                     gainMb / 100f, pick.origin, pick.truePeakDb, route,
                 ))
             } else {
-                // A figure gone mid-song (its download replaced, levelling turned off) eases out:
-                // the effect stays on at 0 dB for the rest of the song, rather than jump.
+                // A figure gone mid-song (its download replaced, levelling turned off) eases out
+                // rather than jump. With levelling off the effect goes off once it's at 0 dB: not
+                // every phone's passes the sound through untouched there. While another figure may
+                // still come it stays on, rather than go off and on again in one song.
                 // Never into bit-perfect output, which the effect must stay off.
                 val easeOut = !BitPerfectUsb.active && enhancer.enabled && id == loudnessSongId && (enhancerMb ?: 0) != 0 &&
-                    player.currentPosition > LOUDNESS_EASE_AFTER_MS
-                if (easeOut) setLoudnessGain(enhancer, 0, ease = true)
+                        player.currentPosition > LOUDNESS_EASE_AFTER_MS
+                if (easeOut) setLoudnessGain(enhancer, 0, ease = true, thenOff = !pb.loudnessNormalization)
                 else {
                     loudnessRamp?.cancel()
                     enhancer.setTargetGain(0)
@@ -2460,9 +2542,15 @@ class PlaybackService : MediaLibraryService() {
      * Puts the effect at [target] millibels: at once, or with [ease] in steps of at most a
      * decibel, so a figure landing mid-song doesn't jump the level. Set only when it changed:
      * on some phones setting the gain resets the effect's compressor, a click heard each time
-     * a stream swap or a guard check re-applied the same level mid-song.
+     * a stream swap or a guard check re-applied the same level mid-song. With [thenOff] the
+     * effect is switched off once it's there.
      */
-    private fun setLoudnessGain(enhancer: LoudnessEnhancer, target: Int, ease: Boolean) {
+    private fun setLoudnessGain(enhancer: LoudnessEnhancer, target: Int, ease: Boolean, thenOff: Boolean = false) {
+        fun off() {
+            if (!thenOff) return
+            runCatching { enhancer.enabled = false }
+            enhancerMb = null
+        }
         val wasRamping = loudnessRamp?.isActive == true
         loudnessRamp?.cancel()
         if (!enhancer.enabled) {
@@ -2479,15 +2567,22 @@ class PlaybackService : MediaLibraryService() {
         if (!ease || steps < 1) {
             enhancer.setTargetGain(target)
             enhancerMb = target
+            off()
             return
         }
         loudnessRamp = scope.launch {
             for (step in 1..steps + 1) {
                 val mb = if (step > steps) target else from + (target - from) * step / (steps + 1)
-                runCatching { enhancer.setTargetGain(mb) }.onFailure { return@launch }
+                runCatching { enhancer.setTargetGain(mb) }.onFailure {
+                    // Asked to end off, it still does: not left part of the way down.
+                    off()
+                    return@launch
+                }
                 enhancerMb = mb
                 if (step <= steps) delay(LOUDNESS_EASE_STEP_MS)
             }
+            if (thenOff) delay(LOUDNESS_EASE_STEP_MS)
+            off()
         }
     }
 
@@ -4014,6 +4109,123 @@ class PlaybackService : MediaLibraryService() {
      * changes only when a new output actually opens, not when the mode toggles,
      * so the old sink keeps its gain right up until it is stopped.
      */
+    /**
+     * How far behind the player's clock the stem room puts the
+     * sound, read from the processor's plan and engine in force —
+     * never from the tier that was asked for. A plan that degraded
+     * the stem tier or stood the stem room down, and a stream that
+     * is not stereo, therefore report the delay the sound really
+     * carries instead of the requested window.
+     */
+    private val stemLatencyMs: Long get() = dsp.stemLatencyMs
+
+    /** The device tier, read once from its signals; Auto quality goes by it. */
+    private val deviceTier: DeviceTier by lazy {
+        val activityManager = getSystemService(ActivityManager::class.java)
+        val memory = ActivityManager.MemoryInfo()
+        activityManager?.getMemoryInfo(memory)
+        DeviceTier.fromSignals(
+            cores = Runtime.getRuntime().availableProcessors(),
+            totalRamMb = (memory.totalMem / (1024L * 1024L)).toInt(),
+            isLowRamDevice = activityManager?.isLowRamDevice ?: false,
+        )
+    }
+
+    /** The tier the engines may spend: the listener's quality, or the device's. */
+    private fun engineTier(engines: EngineSettings): DeviceTier = when (engines.quality) {
+        EffectsQuality.AUTO -> deviceTier
+        EffectsQuality.LOW -> DeviceTier.LOW
+        EffectsQuality.MEDIUM -> DeviceTier.MID
+        EffectsQuality.HIGH -> DeviceTier.HIGH
+    }
+
+    /**
+     * The loudness gain in dB: ReplayGain where a tag exists, plus the
+     * free preamp. No tag source reaches the service yet — neither the
+     * media item nor the stream carries ReplayGain values — so the tag
+     * side honestly reads as untagged (0 dB) and only the preamp is
+     * heard. When tag extraction lands, its tags go in here and
+     * [applyDspParams] must also run on track changes.
+     */
+    private fun loudnessDbFor(engines: EngineSettings): Float {
+        val mode = when (engines.replayGain) {
+            ReplayGainChoice.OFF -> ReplayGainMode.OFF
+            ReplayGainChoice.TRACK -> ReplayGainMode.TRACK
+            ReplayGainChoice.ALBUM -> ReplayGainMode.ALBUM
+        }
+        val replayGainDb = ReplayGain.gainDb(ReplayGainTags(), mode, engines.preventClipping)
+        return replayGainDb + engines.loudnessPreampDb.coerceIn(-15f, 15f)
+    }
+
+    /** The studio rack as its settings stand; null while the rack is off. */
+    private fun rackParamsFor(engines: EngineSettings): StudioRackParams? {
+        // Mono is a rack utility, but a listener who asks for mono
+        // alone hears mono: it does not wait for the whole rack.
+        if (!engines.studioRack && !engines.mono) return null
+        val on = engines.studioRack
+        return StudioRackParams(
+            gate = GateParams(enabled = on && engines.gate, thresholdDb = engines.gateThresholdDb),
+            compressor = CompressorParams(
+                enabled = on && engines.compressor,
+                // One knob: amount 0.5 is the rack's own tuning
+                // (-18 dB, 3:1); gentler above it, firmer below.
+                thresholdDb = -6f - 24f * engines.compressorAmount.coerceIn(0f, 1f),
+                ratio = 1f + 4f * engines.compressorAmount.coerceIn(0f, 1f),
+            ),
+            transient = TransientParams(
+                enabled = on && engines.transient,
+                attack = engines.transientAttack.coerceIn(-1f, 1f),
+            ),
+            saturation = SaturationParams(
+                enabled = on && engines.saturation,
+                drive = engines.saturationDrive.coerceIn(1f, 24f),
+            ),
+            filter = TptFilterParams(
+                enabled = on && engines.filter,
+                cutoffHz = engines.filterCutoffHz.coerceIn(40f, 18_000f),
+            ),
+            chorus = ChorusParams(
+                enabled = on && engines.chorus,
+                mix = engines.chorusMix.coerceIn(0f, 1f),
+            ),
+            delay = DelayParams(
+                enabled = on && engines.delay,
+                timeMs = engines.delayTimeMs.coerceIn(1f, 2_000f),
+                mix = engines.delayMix.coerceIn(0f, 1f),
+            ),
+            stereo = StereoParams(
+                enabled = on && engines.stereo,
+                width = engines.stereoWidth.coerceIn(0f, 2f),
+            ),
+            utility = UtilityParams(enabled = engines.mono, mono = engines.mono),
+        )
+    }
+
+    /** The stem room as its settings stand; null while it is off. */
+    private fun stemRoomParamsFor(engines: EngineSettings): StemRoomParams? {
+        if (!engines.stemRoom) return null
+        val size = engines.stemSize.coerceIn(0.4f, 2.5f)
+        val sides = engines.stemSidesAzimuth.coerceIn(0f, 90f)
+        return StemRoomParams(
+            widthM = 5f * size,
+            depthM = 6f * size,
+            heightM = 3f * size,
+            absorption = engines.stemAbsorption.coerceIn(0.05f, 1f),
+            wet = engines.stemWet.coerceIn(0f, 1f),
+            placements = listOf(
+                StemPlacement(azimuthDeg = 0f, elevationDeg = -20f, distanceM = 1.5f),
+                StemPlacement(
+                    azimuthDeg = engines.stemVoiceAzimuth.coerceIn(-90f, 90f),
+                    elevationDeg = 0f,
+                    distanceM = 1.8f,
+                ),
+                StemPlacement(azimuthDeg = 0f, elevationDeg = 5f, distanceM = 2.6f),
+                StemPlacement(azimuthDeg = -sides, elevationDeg = 0f, distanceM = 2.4f),
+                StemPlacement(azimuthDeg = sides, elevationDeg = 0f, distanceM = 2.4f),
+            ),
+        )
+    }
+
     private fun applyDspParams() {
         val pb = AppSettings.playback.value
         val sound = AppSettings.sound.value
@@ -4023,11 +4235,71 @@ class PlaybackService : MediaLibraryService() {
         } else {
             // Bit-perfect means nothing but the volume touches the samples. Saving an
             // output's settings (OutputEqualizer) doesn't change the sound.
-            DspParams(eq.forSound(), sound.bassBoost, pb.spatialAudio, pb.clarity, eightDPeriod = sound.eightD.periodSeconds, spacePeriod = sound.space.periodSeconds)
+            DspParams(
+                eq.forSound(), sound.bassBoost, pb.spatialAudio, pb.clarity,
+                eightDPeriod = sound.eightD.periodSeconds, spacePeriod = sound.space.periodSeconds,
+                // One tail engine, two ways into it: the room placed, or
+                // the reverb unplaced around the untouched direct sound.
+                // The room wins while it is on — its tail is already the
+                // reverb — and switching between them keeps the tail
+                // ringing, because the engine never stops. Bit-perfect
+                // above bypasses both, as it bypasses everything here.
+                room = pb.room.takeIf { it.enabled }?.let { room ->
+                    com.opentune.playback.dsp.RoomParams(
+                        azimuth = room.azimuth, front = room.front, distance = room.distance,
+                        elevation = room.elevation,
+                        size = room.heardSize, wet = room.heardWet, damping = room.heardDamping,
+                        decay = room.heardDecay, tail = room.heardTail,
+                    )
+                } ?: sound.reverb.roomParams(sound.reverbAmount, sound.reverbPreDelayMs),
+                crossfeed = CrossfeedParams(
+                    mode = when (pb.engines.crossfeed) {
+                        CrossfeedChoice.OFF -> CrossfeedMode.OFF
+                        CrossfeedChoice.CROSSFEED -> CrossfeedMode.CROSSFEED
+                        CrossfeedChoice.VIRTUAL_SPEAKERS -> CrossfeedMode.VIRTUAL_SPEAKERS
+                    },
+                    amount = pb.engines.crossfeedAmount.coerceIn(0f, 1f),
+                    cutoffHz = pb.engines.crossfeedCutoffHz.coerceIn(
+                        CrossfeedParams.MIN_CUTOFF_HZ,
+                        CrossfeedParams.MAX_CUTOFF_HZ,
+                    ),
+                    feedDb = pb.engines.crossfeedFeedDb.coerceIn(
+                        CrossfeedParams.MIN_FEED_DB,
+                        CrossfeedParams.MAX_FEED_DB,
+                    ),
+                    speakerAngleDeg = pb.engines.speakerAngleDeg.coerceIn(
+                        CrossfeedParams.MIN_SPEAKER_ANGLE_DEG,
+                        CrossfeedParams.MAX_SPEAKER_ANGLE_DEG,
+                    ),
+                ),
+                stemRoom = stemRoomParamsFor(pb.engines),
+                stemTier = when (engineTier(pb.engines)) {
+                    DeviceTier.LOW -> StemTier.LOW
+                    DeviceTier.MID -> StemTier.MEDIUM
+                    DeviceTier.HIGH, DeviceTier.FLAGSHIP -> StemTier.HIGH
+                },
+                studioRack = rackParamsFor(pb.engines),
+                mixer = if (pb.engines.mixer) {
+                    MixerParams(
+                        dry = pb.engines.mixerDry.coerceIn(0f, 2f),
+                        rackSend = pb.engines.mixerRackSend.coerceIn(0f, 2f),
+                        roomSend = pb.engines.mixerRoomSend.coerceIn(0f, 2f),
+                        midSide = pb.engines.mixerMidSide,
+                    )
+                } else {
+                    null
+                },
+                loudnessDb = loudnessDbFor(pb.engines),
+                tier = engineTier(pb.engines),
+                watchdog = pb.engines.watchdog,
+            )
         }
         if (dsp.params != params) dsp.params = params
         if (bridgeDsp.params != params) bridgeDsp.params = params
         if (tailDsp.params != params) tailDsp.params = params
+        // No stem latency is stated here: it is read live from the
+        // processor (see stemLatencyMs), whose plan decides what
+        // actually stands.
     }
 
     /**
@@ -4040,7 +4312,7 @@ class PlaybackService : MediaLibraryService() {
         val mode = pb.bitPerfectMode
         val directWasHeld = com.opentune.playback.nativeout.UsbDirect.status.value.let {
             it is com.opentune.playback.nativeout.UsbDirect.Status.Ready ||
-                it is com.opentune.playback.nativeout.UsbDirect.Status.Streaming
+                    it is com.opentune.playback.nativeout.UsbDirect.Status.Streaming
         }
         com.opentune.playback.nativeout.NativeOutputProvider.mode = mode
         // The jack goes the same way as a USB DAC where Android 14 offers its bit-perfect mixer for it.
@@ -4061,8 +4333,8 @@ class PlaybackService : MediaLibraryService() {
         Log.i(TAG, "Bit-perfect mode=$mode preferredUsb=${usb?.let { "${it.productName}:${it.id}" }} changed=$changed rebuild=$rebuild")
         if (rebuild) {
             val handedToAndroidUsb = directWasHeld && mode != com.opentune.data.settings.BitPerfectOutput.USB_DIRECT &&
-                mode != com.opentune.data.settings.BitPerfectOutput.BUILT_IN &&
-                mode != com.opentune.data.settings.BitPerfectOutput.HEADPHONE_JACK
+                    mode != com.opentune.data.settings.BitPerfectOutput.BUILT_IN &&
+                    mode != com.opentune.data.settings.BitPerfectOutput.HEADPHONE_JACK
             if (handedToAndroidUsb) rebuildOutputAfterUsbHandoff() else rebuildOutput(force = true)
         }
     }
@@ -4798,6 +5070,8 @@ class PlaybackService : MediaLibraryService() {
         val ERRED_RETRY_MS = longArrayOf(4_000L, 10_000L, 20_000L, 40_000L)
         /** A source's file is pinged with a read this size... */
         const val PING_BYTES = 65_536
+        /** How much of a warmed 360p picture is cached ahead of the switch: its opening, not the whole file. */
+        const val VIDEO_WARM_BYTES = 2L * 1024 * 1024
         /** ...and counted as not answering after this long. */
         const val PING_LIMIT_MS = 8_000L
         /** An upgrade is fetched this far past the playing position before it's swapped in. */

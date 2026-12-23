@@ -36,14 +36,17 @@ object SongIdentity {
     )
     private const val SAME_LENGTH_MS = 6_000L
     private val VERSION_ONLY = Regex("""(?i)(live|remix|slowed|reverb|sped up|acoustic|cover|lofi|lo-fi|instrumental|karaoke)(\s*[+&]\s*\w+)*""")
+    // Compiled once: titleKey and fold run per song over whole shelves and histories.
+    private val MARKS = Regex("\\p{M}+")
+    private val DASH = Regex("""\s+[-–—|]\s+""")
 
     /** The song's title with the upload's dressing taken off, folded for comparing. */
     fun titleKey(song: Song): String = titleKey(song.title, song.artist)
 
     fun titleKey(title: String, artist: String): String {
-        var t = Normalizer.normalize(title, Normalizer.Form.NFKD).replace(Regex("\\p{M}+"), "")
+        var t = Normalizer.normalize(title, Normalizer.Form.NFKD).replace(MARKS, "")
         // "Artist - Title" (a video's own naming): the part that isn't the artist.
-        val dash = Regex("""\s+[-–—|]\s+""").split(t)
+        val dash = DASH.split(t)
         if (dash.size >= 2) {
             val main = fold(HiddenList.mainArtist(artist))
             // Parts that only describe the upload ("Lyrical Video") aren't the title.
@@ -70,7 +73,7 @@ object SongIdentity {
      */
     fun isVersion(song: Song): Boolean {
         val asides = DRESSING.findAll(song.title).map { it.groupValues[1] } +
-            Regex("""\s+[-–—|]\s+""").split(song.title).drop(1).asSequence()
+                DASH.split(song.title).drop(1).asSequence()
         return asides.any { VERSION.containsMatchIn(it) }
     }
 
@@ -123,6 +126,6 @@ object SongIdentity {
     }
 
     private fun fold(text: String): String =
-        Normalizer.normalize(text, Normalizer.Form.NFKD).replace(Regex("\\p{M}+"), "")
+        Normalizer.normalize(text, Normalizer.Form.NFKD).replace(MARKS, "")
             .lowercase().filter { it.isLetterOrDigit() }
 }

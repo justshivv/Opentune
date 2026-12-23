@@ -7,15 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,6 +41,7 @@ import com.opentune.data.model.ShelfItem
 import com.opentune.data.model.Song
 import com.opentune.data.model.durationMillis
 import com.opentune.playback.SleepTimer
+import com.opentune.ui.theme.AppIcons
 import com.opentune.wear.Message
 import com.opentune.wear.Place
 import com.opentune.wear.Route
@@ -71,13 +63,13 @@ fun More(player: WatchPlayer, onOpen: (String) -> Unit) {
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
             item { ListHeader { Text("More") } }
-            item { Place("Lyrics", Icons.Rounded.Lyrics) { onOpen(Route.LYRICS) } }
+            item { Place("Lyrics", AppIcons.Lyrics) { onOpen(Route.LYRICS) } }
             // Also for a song playing on another device: it's kept here, for later.
             shown?.song?.takeIf { com.opentune.data.isYouTubeId(it.videoId) }?.let { s -> item { DownloadPlace(s) } }
             // The sleep timer stops this watch's player; another device keeps its own.
-            if (controlling == null) item { Place("Sleep timer", Icons.Rounded.Bedtime, secondary = SleepText.of(timer, System.currentTimeMillis())) { onOpen(Route.SLEEP) } }
-            item { Place("Devices", Icons.Rounded.Devices) { onOpen(Route.DEVICES) } }
-            item { Place("Headphones", Icons.Rounded.Headphones) { context.startActivity(WatchVolume.headphonesIntent()) } }
+            if (controlling == null) item { Place("Sleep timer", AppIcons.Bedtime, secondary = SleepText.of(timer, System.currentTimeMillis())) { onOpen(Route.SLEEP) } }
+            item { Place("Devices", AppIcons.Devices) { onOpen(Route.DEVICES) } }
+            item { Place("Headphones", AppIcons.Headphones) { context.startActivity(WatchVolume.headphonesIntent()) } }
         }
     }
 }
@@ -99,9 +91,9 @@ fun SleepTimerScreen(onDone: () -> Unit) {
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
             item { ListHeader { Text("Sleep timer") } }
             item { Message(SleepText.of(state, System.currentTimeMillis())) }
-            item { Place("Off", Icons.Rounded.Bedtime) { SleepTimer.cancel(); onDone() } }
-            listOf(15, 30, 60).forEach { m -> item { Place("$m minutes", Icons.Rounded.Bedtime) { SleepTimer.startMinutes(m); onDone() } } }
-            item { Place("End of the song", Icons.Rounded.Bedtime) { SleepTimer.endOfTrack(); onDone() } }
+            item { Place("Off", AppIcons.Bedtime) { SleepTimer.cancel(); onDone() } }
+            listOf(15, 30, 60).forEach { m -> item { Place("$m minutes", AppIcons.Bedtime) { SleepTimer.startMinutes(m); onDone() } } }
+            item { Place("End of the song", AppIcons.Bedtime) { SleepTimer.endOfTrack(); onDone() } }
         }
     }
 }
@@ -115,9 +107,9 @@ fun Library(onOpen: (LibraryKind) -> Unit) {
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
             item { ListHeader { Text("Library") } }
-            item { Place(LibraryKind.PLAYLISTS.title, Icons.AutoMirrored.Rounded.QueueMusic) { onOpen(LibraryKind.PLAYLISTS) } }
-            item { Place(LibraryKind.ALBUMS.title, Icons.Rounded.Album) { onOpen(LibraryKind.ALBUMS) } }
-            item { Place(LibraryKind.MIXES.title, Icons.Rounded.Shuffle) { onOpen(LibraryKind.MIXES) } }
+            item { Place(LibraryKind.PLAYLISTS.title, AppIcons.QueueMusic) { onOpen(LibraryKind.PLAYLISTS) } }
+            item { Place(LibraryKind.ALBUMS.title, AppIcons.Album) { onOpen(LibraryKind.ALBUMS) } }
+            item { Place(LibraryKind.MIXES.title, AppIcons.Shuffle) { onOpen(LibraryKind.MIXES) } }
         }
     }
 }
@@ -151,7 +143,7 @@ fun LibraryShelf(kind: LibraryKind, onOpen: (String, String) -> Unit) {
             when {
                 failed -> {
                     item { Message("Couldn't load. Check the watch's connection.") }
-                    item { Place("Try again", Icons.Rounded.Refresh) { attempt++ } }
+                    item { Place("Try again", AppIcons.Refresh) { attempt++ } }
                 }
                 found == null -> item { CircularProgressIndicator(modifier = Modifier.size(32.dp)) }
                 found.isEmpty() -> item { Message("Nothing here yet.") }

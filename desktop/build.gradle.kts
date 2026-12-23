@@ -58,6 +58,7 @@ val sharedFromCore = listOf(
     "com/opentune/data/covers/ArtistSignatures.kt",
     // Lyrics from every source the phone asks, without the romanizer (Android's ICU).
     "com/opentune/data/lyrics/LyricsRepository.kt",
+    "com/opentune/data/lyrics/LyricsMemoryCache.kt",
     // Lyrics kept between launches, and the one-time tips (the dock's Search orb points one out).
     "com/opentune/data/lyrics/LyricsDisk.kt",
     "com/opentune/data/tips/Tips.kt",
@@ -101,7 +102,11 @@ val sharedFromCore = listOf(
     "com/opentune/data/account/WebShare.kt",
     "com/opentune/data/connect/ConnectMessages.kt",
     "com/opentune/data/connect/ConnectSession.kt",
+    "com/opentune/data/connect/LeftGroups.kt",
 	"com/opentune/data/connect/SharedSettings.kt",
+    // The audio add-on list the person's devices share, sealed with the group's key.
+    "com/opentune/data/connect/AddonMail.kt",
+    "com/opentune/data/connect/AddonsSync.kt",
     "com/opentune/data/radio/Radio.kt",
     // A song's comments from YouTube, read as the phone reads them.
     "com/opentune/data/comments/SongComments.kt",
@@ -186,6 +191,8 @@ val nativeAudio = tasks.register("nativeAudio") {
     val out = layout.buildDirectory.dir("native-audio")
     inputs.files(audio, mediaWin, mediaMac, header)
     outputs.dir(out)
+    // A build without a compiler leaves nothing here: tried again next time, not taken as done.
+    outputs.upToDateWhen { out.get().asFile.walk().any { it.isFile } }
     doLast {
         val os = System.getProperty("os.name").lowercase()
         val arm = System.getProperty("os.arch").let { it == "aarch64" || it == "arm64" }
@@ -307,7 +314,6 @@ dependencies {
     implementation(project(":shared"))
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
-    implementation(compose.materialIconsExtended)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
 
     implementation("io.ktor:ktor-client-core:3.5.2")

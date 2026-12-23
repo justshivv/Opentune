@@ -11,6 +11,8 @@ interface DesktopHost {
   platform: string;
   windowControl?: (action: WindowAction) => void;
   onWindowState?: (listener: (state: unknown) => void) => () => void;
+  onLocalApiRequest?: (listener: (request: unknown) => void) => () => void;
+  respondLocalApi?: (response: unknown) => void;
   /** The tray's mini player; absent in an app too old to have one (see trayPopup.ts). */
   trayPopup?: TrayPopupHost;
 }
@@ -85,4 +87,22 @@ export function onDesktopCommand(listener: (command: DesktopCommand) => void): (
   return found.onCommand((command) => {
     if (typeof command === 'string' && COMMANDS.includes(command)) listener(command as DesktopCommand);
   });
+}
+
+/** Opt-in Local API requests from the desktop app's main process; a no-op outside the desktop app. */
+export function onLocalApiRequest(listener: (request: { id: string; op: Record<string, unknown> }) => void): () => void {
+  const found = host();
+  if (!found?.onLocalApiRequest) return () => {};
+  return found.onLocalApiRequest((raw) => {
+    if (raw && typeof raw === 'object') {
+      const r = raw as { id?: unknown; op?: unknown };
+      if (typeof r.id === 'string' && r.op && typeof r.op === 'object') {
+        listener({ id: r.id, op: r.op as Record<string, unknown> });
+      }
+    }
+  });
+}
+
+export function respondLocalApi(id: string, status: number, body: Record<string, unknown>): void {
+  host()?.respondLocalApi?.({ id, status, body });
 }

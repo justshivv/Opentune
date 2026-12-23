@@ -36,6 +36,7 @@ import com.opentune.data.settings.LyricsSettings
 import com.opentune.data.settings.LyricsSourceEntry
 import com.opentune.ui.components.AppSwitch
 import com.opentune.ui.components.FloatingDialog
+import com.opentune.ui.components.ResetSheetButton
 import com.opentune.ui.components.SheetButton
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -77,74 +78,74 @@ fun LyricsSourcesDialog(onDismiss: () -> Unit) {
                 )
                 HorizontalDivider()
                 order.forEachIndexed { i, entry ->
-                  // Keyed by source, so a row keeps its drag as it changes place.
-                  key(entry.source) {
-                    val isDragged = dragged == i
-                    val lift by animateFloatAsState(if (isDragged) 1.03f else 1f, label = "lift")
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(ROW)
-                            .zIndex(if (isDragged) 1f else 0f)
-                            .graphicsLayer {
-                                translationY = if (isDragged) offset else 0f
-                                scaleX = lift
-                                scaleY = lift
-                            }
-                            .clickable {
-                                save(order.mapIndexed { j, e -> if (j == i) e.copy(enabled = !e.enabled) else e })
-                            },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            ImageVector.vectorResource(AppIcons.DragHandle),
-                            "Drag to reorder",
+                    // Keyed by source, so a row keeps its drag as it changes place.
+                    key(entry.source) {
+                        val isDragged = dragged == i
+                        val lift by animateFloatAsState(if (isDragged) 1.03f else 1f, label = "lift")
+                        Row(
                             Modifier
-                                .padding(end = 12.dp)
-                                .size(24.dp)
-                                .pointerInput(entry.source) {
-                                    detectDragGestures(
-                                        onDragStart = {
-                                            haptics.press()
-                                            dragged = latest.indexOfFirst { it.source == entry.source }
-                                            offset = 0f
-                                        },
-                                        onDragEnd = { dragged = null; offset = 0f },
-                                        onDragCancel = { dragged = null; offset = 0f },
-                                    ) { change, amount ->
-                                        change.consume()
-                                        val at = dragged ?: return@detectDragGestures
-                                        offset += amount.y
-                                        val target = (at + (offset / rowPx).roundToInt()).coerceIn(0, latest.lastIndex)
-                                        if (target != at) {
-                                            save(latest.toMutableList().apply { add(target, removeAt(at)) })
-                                            offset -= (target - at) * rowPx
-                                            dragged = target
-                                            haptics.tick()
-                                        }
-                                    }
+                                .fillMaxWidth()
+                                .height(ROW)
+                                .zIndex(if (isDragged) 1f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (isDragged) offset else 0f
+                                    scaleX = lift
+                                    scaleY = lift
+                                }
+                                .clickable {
+                                    save(order.mapIndexed { j, e -> if (j == i) e.copy(enabled = !e.enabled) else e })
                                 },
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Column(Modifier.weight(1f)) {
-                            Text(entry.source.label, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                entry.source.summary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                ImageVector.vectorResource(AppIcons.DragHandle),
+                                "Drag to reorder",
+                                Modifier
+                                    .padding(end = 12.dp)
+                                    .size(24.dp)
+                                    .pointerInput(entry.source) {
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                haptics.press()
+                                                dragged = latest.indexOfFirst { it.source == entry.source }
+                                                offset = 0f
+                                            },
+                                            onDragEnd = { dragged = null; offset = 0f },
+                                            onDragCancel = { dragged = null; offset = 0f },
+                                        ) { change, amount ->
+                                            change.consume()
+                                            val at = dragged ?: return@detectDragGestures
+                                            offset += amount.y
+                                            val target = (at + (offset / rowPx).roundToInt()).coerceIn(0, latest.lastIndex)
+                                            if (target != at) {
+                                                save(latest.toMutableList().apply { add(target, removeAt(at)) })
+                                                offset -= (target - at) * rowPx
+                                                dragged = target
+                                                haptics.tick()
+                                            }
+                                        }
+                                    },
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(entry.source.label, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    entry.source.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                ImageVector.vectorResource(AppIcons.Check),
+                                if (entry.enabled) "On" else "Off",
+                                Modifier.padding(start = 12.dp).size(24.dp),
+                                tint = if (entry.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
                             )
                         }
-                        Icon(
-                            ImageVector.vectorResource(AppIcons.Check),
-                            if (entry.enabled) "On" else "Off",
-                            Modifier.padding(start = 12.dp).size(24.dp),
-                            tint = if (entry.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f),
-                        )
+                        HorizontalDivider()
                     }
-                    HorizontalDivider()
-                  }
                 }
                 Row(
                     Modifier.fillMaxWidth().clickable { AppSettings.updateLyrics { it.copy(preferWordSynced = !it.preferWordSynced) } }.padding(vertical = 14.dp),
@@ -180,14 +181,20 @@ fun LyricsSourcesDialog(onDismiss: () -> Unit) {
         },
         confirmButton = { SheetButton("Done", onClick = onDismiss, closes = true) },
         dismissButton = {
-            SheetButton("Reset to default", onClick = {
-                val defaults = LyricsSettings()
-                AppSettings.updateLyrics { it.copy(
-                    sources = defaults.sources,
-                    preferWordSynced = defaults.preferWordSynced,
-                    romanize = defaults.romanize,
-                ) }
-            })
+            ResetSheetButton(
+                changed = settings.sources != LyricsSettings().sources ||
+                        settings.preferWordSynced != LyricsSettings().preferWordSynced ||
+                        settings.romanize != LyricsSettings().romanize,
+                onReset = {
+                    val defaults = LyricsSettings()
+                    AppSettings.updateLyrics { it.copy(
+                        sources = defaults.sources,
+                        preferWordSynced = defaults.preferWordSynced,
+                        romanize = defaults.romanize,
+                    ) }
+                },
+                label = "Reset to default",
+            )
         },
     )
 }

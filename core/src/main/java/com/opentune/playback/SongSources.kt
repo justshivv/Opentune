@@ -102,7 +102,8 @@ internal fun resolveTrack(dataSpec: DataSpec): DataSpec {
 
 /**
  * Tells [StreamResolver] when googlevideo refuses a URL it handed out, so
- * the cached URL is dropped and the next attempt resolves a new one.
+ * the cached URL is dropped and the next attempt resolves a new one, and when
+ * one opens so a successful play clears any earlier video refusal count.
  */
 @OptIn(UnstableApi::class)
 private class RefusalReportingDataSource(
@@ -113,7 +114,7 @@ private class RefusalReportingDataSource(
     override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
 
     override fun open(dataSpec: DataSpec): Long = try {
-        upstream.open(dataSpec)
+        upstream.open(dataSpec).also { StreamResolver.onPlaybackOpened(dataSpec.uri.toString()) }
     } catch (e: HttpDataSource.InvalidResponseCodeException) {
         StreamResolver.onPlaybackRefused(dataSpec.uri.toString(), e.responseCode)
         throw e

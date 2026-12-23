@@ -488,6 +488,16 @@ object StreamResolver {
         links[videoId]?.let { videoRefusals.remove(it.videoId) }
     }
 
+    /**
+     * A held video URL opened successfully in playback, so the refusal episode
+     * before it is over. A later refusal — an expired URL or a network change —
+     * is a new episode and gets its own fresh resolve instead of failing fast
+     * on the previous one's count.
+     */
+    fun onPlaybackOpened(url: String) {
+        videoUrls.filterValues { it == url }.keys.forEach { videoId -> clearVideoRefusal(videoId) }
+    }
+
     /** Visible for tests: how many playback refusals have been recorded for [videoId] at [cap]. */
     internal fun videoRefusalCount(videoId: String, cap: Int): Int =
         videoRefusals[videoId]?.get(cap) ?: 0

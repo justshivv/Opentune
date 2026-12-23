@@ -5,6 +5,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.audio.AudioSink
 import com.opentune.data.settings.BitPerfectOutput
+import com.opentune.data.settings.EqualizerSettings
 import com.opentune.playback.BitPerfectUsb
 import com.opentune.playback.nativeout.NativeOutputProvider
 import java.lang.reflect.Proxy
@@ -78,6 +79,69 @@ class PrecisionAudioSinkTest {
         assertTrue(sink.handleBuffer(input, 0, 1))
         assertSame(input, d.buffers.single())
         assertEquals(listOf<Short>(1, -2, 12345, -32768), shorts(d.received.single()).toList())
+    }
+
+    @Test fun aDroppedMixerLeavesTheSignalUntouchedOncePlanned() {
+        val d = Delegate(takesFloat = false)
+        val dsp = DspAudioProcessor().apply {
+            params = DspParams(mixer = MixerParams(dry = 1f, rackSend = 0.5f))
+        }
+        val sink = PrecisionAudioSink(d.sink, dsp, floatWanted = { false })
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        // First buffer makes the plan: the mixer has nowhere to send, so it
+        // stands down and the chain is neutral.
+        assertTrue(sink.handleBuffer(pcm(8) { repeat(4) { putShort(100) } }, 0, 1))
+        assertTrue(dsp.passThroughReady)
+        val second = pcm(8) { putShort(1); putShort(-2); putShort(12345); putShort(-32768) }
+        assertTrue(sink.handleBuffer(second, 2_000, 1))
+        assertSame(second, d.buffers.last())
+        assertEquals(listOf<Short>(1, -2, 12345, -32768), shorts(d.received.last()).toList())
+    }
+
+    @Test fun aNeutralPlanLeavesWhenTheParamsStartAffecting() {
+        val d = Delegate(takesFloat = false)
+        val dsp = DspAudioProcessor().apply {
+            params = DspParams(mixer = MixerParams(dry = 1f, rackSend = 0.5f))
+        }
+        val sink = PrecisionAudioSink(d.sink, dsp, floatWanted = { false })
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        assertTrue(sink.handleBuffer(pcm(8) { repeat(4) { putShort(100) } }, 0, 1))
+        val untouched = pcm(8) { putShort(1); putShort(-2); putShort(12345); putShort(-32768) }
+        assertTrue(sink.handleBuffer(untouched, 2_000, 1))
+        assertSame(untouched, d.buffers.last())
+        // The plan was neutral for the old params; a new EQ boost must go
+        // through the chain, not inherit the old pass-through.
+        dsp.params = DspParams(
+            equalizer = EqualizerSettings(enabled = true, bands = List(15) { if (it == 0) 6f else 0f }),
+        )
+        val active = pcm(8) { repeat(4) { putShort(4_000) } }
+        assertTrue(sink.handleBuffer(active, 4_000, 1))
+        assertFalse(d.buffers.last() === active)
+        assertFalse(dsp.effectiveNeutral)
+    }
+
+    @Test fun aNeutralPlanWaitsForTheLimiterToLeaveBeforeBypassing() {
+        val d = Delegate(takesFloat = false)
+        val dsp = DspAudioProcessor().apply { params = DspParams(loudnessDb = 6f) }
+        val sink = PrecisionAudioSink(d.sink, dsp, floatWanted = { false })
+        sink.configure(config(C.ENCODING_PCM_16BIT))
+        // Enough frames for the lookahead limiter to be fully engaged.
+        assertTrue(sink.handleBuffer(pcm(256 * 4) { repeat(512) { putShort(1_200) } }, 0, 1))
+        assertFalse(dsp.effectiveNeutral)
+        assertFalse(dsp.passThroughReady)
+        // New params whose plan is neutral; the limiter leaves over its 4 ms
+        // lookahead, so the chain keeps running until the fade is done.
+        dsp.params = DspParams(mixer = MixerParams(dry = 1f, rackSend = 0.5f))
+        repeat(4) { k ->
+            val b = pcm(64 * 4) { repeat(128) { putShort(1_200) } }
+            assertTrue(sink.handleBuffer(b, 10_000L * (k + 1), 1))
+            assertFalse("buffer $k bypassed during the limiter's exit", d.buffers.last() === b)
+        }
+        assertTrue(dsp.effectiveNeutral)
+        assertTrue(dsp.passThroughReady)
+        val last = pcm(8) { putShort(1); putShort(-2); putShort(12345); putShort(-32768) }
+        assertTrue(sink.handleBuffer(last, 50_000, 1))
+        assertSame(last, d.buffers.last())
     }
 
     @Test fun decodersAreOnlyAskedForFloatWhenTheOutputIsFloat() {
@@ -294,6 +358,31 @@ class PrecisionAudioSinkTest {
         val silence = pcm(4_800 * 2 * 4) { while (hasRemaining()) putFloat(0f) }
         assertTrue(feed(sink, silence, 0) > 100)
         assertEquals(4_800L, dsp.silentFrames)
+    }
+
+    @Test fun ditherErrorNeverWindsUpPastFullScale() {
+        // An over-range sample clamps the output; the clamped-off
+        // part must not be carried as noise-shaping error, or every
+        // following sample stays pinned at full scale while the
+        // integrator unwinds.
+        val dither = Dither16(1)
+        dither.nextFrame()
+        assertEquals(32767, dither.encode(2f, 0).toInt())
+        dither.nextFrame()
+        val quiet = dither.encode(0.25f, 0).toInt()
+        assertTrue("quiet $quiet", quiet in 7_000..9_500)
+        // The same on the negative rail, and non-finite is silence
+        // that leaves no error behind.
+        dither.nextFrame()
+        assertEquals(-32768, dither.encode(-2f, 0).toInt())
+        dither.nextFrame()
+        val quietNegative = dither.encode(-0.25f, 0).toInt()
+        assertTrue("quiet $quietNegative", quietNegative in -9_500..-7_000)
+        dither.nextFrame()
+        assertEquals(0, dither.encode(Float.NaN, 0).toInt())
+        dither.nextFrame()
+        val afterNan = dither.encode(0.25f, 0).toInt()
+        assertTrue("after NaN $afterNan", afterNan in 7_000..9_500)
     }
 
     @Test fun silenceCountsAsHeardOnlyOnceTheOutputReachesIt() {
