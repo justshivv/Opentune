@@ -36,7 +36,9 @@ export type Capability =
   /** The desktop app: finds, checks and installs its own updates (`desktop.update*`). */
   | 'desktop.update'
   /** The desktop app: music from the listener's Telegram chats, read-only (`telegram.*`). */
-  | 'telegram';
+  | 'telegram'
+  /** The desktop app: opt-in loopback-only HTTP control API (`desktop.localApi*`). */
+  | 'desktop.localApi';
 
 export type BrowserFamily = 'chromium' | 'firefox';
 
@@ -410,6 +412,15 @@ export interface TelegramLibrary {
   revision: number;
 }
 
+/** Opt-in loopback-only Local API state in the desktop app; the raw Bearer token never crosses into the page. */
+export interface LocalApiState {
+  enabled: boolean;
+  port: number;
+  boundPort: number | null;
+  tokenPreview: string | null;
+  error: string | null;
+}
+
 /** Pushed by the extension over the event channel (`Bridge.subscribe`). */
 export type BridgeEvent =
   | { event: 'yt.authState'; data: YtAuthState }
@@ -419,7 +430,8 @@ export type BridgeEvent =
   | { event: 'desktop.vault'; data: VaultInfo }
   | { event: 'lastfm.state'; data: LastFmState }
   | { event: 'desktop.update'; data: DesktopUpdateState }
-  | { event: 'telegram.state'; data: TelegramInfo };
+  | { event: 'telegram.state'; data: TelegramInfo }
+  | { event: 'desktop.localApi'; data: LocalApiState };
 
 /** A signed-in request is the same exchange with `auth` set; the extension adds the session. */
 export interface YtFetchParams extends HttpRequest {
@@ -563,6 +575,13 @@ export interface BridgeMethods {
   'telegram.clearCache': { params: Record<string, never>; result: { bytes: number | null } };
   /** The queue's Telegram songs (`tg:` ids), kept out of cache clearing; [next]'s start is fetched ahead. */
   'telegram.queue': { params: { ids: string[]; playing: string | null; next: string | null }; result: Record<string, never> };
+  /** Desktop app: opt-in loopback-only HTTP Local API (`127.0.0.1` + Bearer token). */
+  'desktop.localApiState': { params: Record<string, never>; result: LocalApiState };
+  'desktop.localApiSetEnabled': { params: { enabled: boolean }; result: LocalApiState };
+  'desktop.localApiSetPort': { params: { port: number }; result: LocalApiState };
+  'desktop.localApiRegenerateToken': { params: Record<string, never>; result: LocalApiState };
+  /** Copies the Bearer token to the system clipboard inside main, keeping it out of the renderer. */
+  'desktop.localApiCopyToken': { params: Record<string, never>; result: { copied: boolean } };
 }
 
 export type BridgeMethod = keyof BridgeMethods;
