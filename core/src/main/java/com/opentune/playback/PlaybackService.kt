@@ -493,6 +493,7 @@ class PlaybackService : MediaLibraryService() {
                 }
                 if (!isYouTubeId(id) || Podcasts.isEpisode(id) || externalStreamKeyOf(uri) != null ||
                     uri.getQueryParameter("fallback") == "youtube") return sources.createMediaSource(mediaItem)
+                if (!isVideoOnlyUri(uri)) mediaItem.offlineCopy()?.let { return sources.createMediaSource(it) }
                 val token = java.util.UUID.randomUUID().toString()
                 val tagged = uri.buildUpon().appendQueryParameter("startup", token).build()
                 // Lossless for the song playing now, and for the next two readied ahead with Preload
@@ -1879,6 +1880,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            mediaItem?.let { Downloads.rememberCopy(it.toSong()) }
             publishSongPlaying()
             nowPlayingId = mediaItem?.mediaId
             if (mediaItem?.mediaId != videoModeSongId) videoModeSongId = null
@@ -4750,12 +4752,13 @@ class PlaybackService : MediaLibraryService() {
         val mediaId = item.mediaId
         val uri = item.localConfiguration?.uri?.let(::selectedUri)
         if (uri?.scheme == "file" && error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND &&
-            com.opentune.data.isYouTubeId(mediaId) && Downloads.playbackEntry(mediaId) == null) {
-            // The user removed an offline copy after it was queued. Stream it
-            // without recreating the download they deliberately removed.
+            com.opentune.data.isYouTubeId(mediaId) && Downloads.playbackEntry(mediaId)?.path != uri.path) {
+            // A removed file may have been replaced under another ID while it was queued.
+            val replacement = Downloads.fileFor(mediaId)?.let { android.net.Uri.fromFile(it) }
+                ?: streamUri(mediaId, upgraded = false)
             val index = player.currentMediaItemIndex
             val position = player.currentPosition
-            player.replaceMediaItem(index, item.buildUpon().setUri(streamUri(mediaId, upgraded = false)).setMimeType(null).build())
+            player.replaceMediaItem(index, item.buildUpon().setUri(replacement).setMimeType(null).build())
             player.seekTo(index, position)
             player.prepare()
             return

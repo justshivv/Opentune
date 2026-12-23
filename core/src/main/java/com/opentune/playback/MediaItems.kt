@@ -7,6 +7,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import com.opentune.data.download.Downloads
+import com.opentune.data.settings.AppSettings
 import com.opentune.data.innertube.UpgradedTracks
 import com.opentune.data.local.LocalMusic
 import com.opentune.data.model.QueueTier
@@ -161,6 +162,14 @@ fun Song.toMediaItem(): MediaItem {
                 .build(),
         )
         .build()
+}
+
+/** A restored queue can have a plain stream URI from before the download index was ready. */
+internal fun MediaItem.offlineCopy(): MediaItem? {
+    if (AppSettings.isOnline()) return null
+    val entry = Downloads.copyOf(toSong()) ?: return null
+    val file = Downloads.fileFor(entry.song.videoId) ?: return null
+    return buildUpon().setUri(Uri.fromFile(file)).setMimeType(null).build()
 }
 
 fun MediaItem.toSong(): Song =

@@ -29,6 +29,7 @@ import com.opentune.ui.theme.AppIcons
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -109,6 +110,8 @@ data class DownloadEntry(
     val networkWaits: Int = 0,
     /** The last FLAC search for this song found none: no stream would beat the file while it holds. */
     val losslessMiss: LosslessMiss? = null,
+    /** Missing catalogue duration. Null until probed, zero when the file gave no usable length. */
+    val fileDurationMs: Long? = null,
 )
 
 /**
@@ -170,9 +173,10 @@ object Downloads {
     private fun watchCopies() {
         if (!watchingCopies.compareAndSet(false, true)) return
         scope.launch {
-            _entries.map { rows -> rows.values.map { it.song } }.distinctUntilChanged().collect { songs ->
-                copies.value = DownloadCopies().apply { songs.forEach(::add) }
-            }
+            _entries.map { rows -> rows.values.map { it.song to it.fileDurationMs } }
+                .distinctUntilChanged().collect { songs ->
+                    copies.value = DownloadCopies().apply { songs.forEach { (song, ms) -> add(song, ms) } }
+                }
         }
     }
 
@@ -184,25 +188,29 @@ object Downloads {
             .distinctUntilChanged()
     }
 
-    // The player keeps the requested media ID. Its ID-only consumers (lyrics, artwork and
-    // stream fallback) may use this file while the very same download still owns that ID.
-    private val playingCopies = java.util.Collections.synchronizedMap(
-        object : LinkedHashMap<String, SongRef>() {
+    // The queue may be restored before the downloads have loaded, or before a file finishes.
+    // Remember the request, not the current owner. Refresh on transition for long queues.
+    private val requested = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, SongRef>(512, .75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SongRef>?) = size > 512
         }
     )
     internal fun rememberCopy(song: Song) {
-        val owner = copyOf(song)?.takeIf { it.state == DownloadState.DONE }?.song
-        if (owner == null || owner.videoId == song.videoId) playingCopies.remove(song.videoId)
-        else playingCopies[song.videoId] = owner
+        requested[song.videoId] = SongRef.of(song)
     }
 
     internal fun playbackEntry(id: String): DownloadEntry? {
         val rows = _entries.value
         rows[id]?.let { return it }
-        val owner = playingCopies.get(id) ?: return null
-        return rows[owner.videoId]?.takeIf { it.state == DownloadState.DONE && it.song == owner }
+        val song = requested[id] ?: return null
+        return copies.value.find(song, rows)?.takeIf { it.state == DownloadState.DONE }
     }
+
+    fun playlistCounts(playlists: List<com.opentune.data.library.LocalPlaylist>): Flow<Map<String, Int>> =
+        kotlinx.coroutines.flow.combine(done, copies) { finished, index ->
+            val rows = finished.associateBy { it.song.videoId }
+            playlists.associate { list -> list.id to list.songs.count { index.find(it, rows) != null } }
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     /** Finished downloads; progress on others leaves it alone. */
     val done: Flow<List<DownloadEntry>> = _entries.map(::finished).distinctUntilChanged()
@@ -229,14 +237,13 @@ object Downloads {
         // Their covers first (checked: an old download's art can be a login page), so the first
         // rows drawn with the downloads find them.
         runCatching { setCovers(coversOf(read.values)) }
-        playingCopies.clear()
         copies.value = DownloadCopies(read.values)
         _entries.value = read
         watchCopies()
         _ready.value = true
         watchCovers()
         applyArtistLines(com.opentune.data.library.LibraryStore.artistLines())
-        scope.launch {
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             _entries.drop(1)
                 .map(::persisted)
                 .distinctUntilChanged()
@@ -252,10 +259,48 @@ object Downloads {
         // right after startup is already owned by [pumpQueue] and must not be disturbed.
         val resumeFrom = _entries.value
         scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { rescheduleOrphans(app, resumeFrom) } }
+        scope.launch { fillMissingDurations(resumeFrom.values) }
         measureBacklog(app)
     }
 
     private var saved: com.opentune.data.SavedFile? = null
+
+    internal fun fileDuration(song: SongRef, file: File): Long? {
+        if (DownloadCopies.duration(song.durationText) != null) return null
+        if (!file.isFile) return null
+        return runCatching {
+            val reader = android.media.MediaMetadataRetriever()
+            try {
+                reader.setDataSource(file.path)
+                reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()?.takeIf { it > 0L }
+            } finally {
+                reader.release()
+            }
+        }.getOrNull() ?: 0L
+    }
+
+    internal suspend fun fillMissingDurations(rows: Collection<DownloadEntry>) {
+        // Probe outside the atomic update. A concurrent removal, retry or upgrade owns its own file.
+        for (batch in rows.chunked(32)) {
+            val learned = batch.mapNotNull { row ->
+                if (row.state != DownloadState.DONE || row.fileDurationMs != null || row.path == null) return@mapNotNull null
+                kotlinx.coroutines.yield()
+                fileDuration(row.song, File(row.path))?.let { row to it }
+            }
+            if (learned.isEmpty()) continue
+            _entries.update { current ->
+                val next = current.toMutableMap()
+                for ((old, ms) in learned) {
+                    val id = old.song.videoId
+                    val row = current[id] ?: continue
+                    if (row.state == DownloadState.DONE && row.path == old.path && row.bytes == old.bytes &&
+                        row.workId == old.workId && row.fileDurationMs == null) next[id] = row.copy(fileDurationMs = ms)
+                }
+                next
+            }
+        }
+    }
 
     /**
      * Progress ticks aren't worth saving: it is only a display until the file is in, and writing
@@ -305,7 +350,7 @@ object Downloads {
         val settings = AppSettings.playback.value
         val online = AppSettings.isOnline()
         val streamBetter = online && settings.streamDownloadsOnlyIfBetter &&
-                DownloadedCopy.streamBeatsFile(DownloadedCopy.fileKbps(entry, DownloadedCopy.durationMs(entry.song.durationText)), bestStreamKbps(videoId))
+                DownloadedCopy.streamBeatsFile(DownloadedCopy.fileKbps(entry, entry.fileDurationMs ?: DownloadedCopy.durationMs(entry.song.durationText)), bestStreamKbps(videoId))
         return file.takeIf {
             DownloadedCopy.playsFile(settings.downloadedPlayback, online, metered = online && AppSettings.onMeteredNetwork(),
                 onlyIfBetter = settings.streamDownloadsOnlyIfBetter, streamBetter = streamBetter)
@@ -1255,12 +1300,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val measuredNow = if (exporting && DownloadExport.compatible(target))
                 com.opentune.playback.SpectralDecoder.measuringTurn(urgent = false) { com.opentune.playback.SpectralDecoder.measure(target) }
             else null
+            val fileDuration = Downloads.fileDuration(entry.song, target)
             // Stopped while measuring: not done, so the job runs again rather than leaving a half-finished entry.
             kotlinx.coroutines.yield()
             publish {
                 it.copy(
                     state = DownloadState.DONE, progress = 1f, path = target.path, artPath = art?.path,
-                    bytes = target.length(), fromYouTube = youtube,
+                    bytes = target.length(), fromYouTube = youtube, fileDurationMs = fileDuration,
                     measured = measuredNow?.let { m -> MeasuredLoudness(m.integratedLufs, m.truePeakDb, target.length(), MeasuredLoudness.METHOD) },
                     // YouTube's figure for its own stream; any other file goes by its own.
                     loudnessDb = if (youtube) StreamResolver.loudnessDbFor(id)

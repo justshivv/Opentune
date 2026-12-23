@@ -1,6 +1,12 @@
 package com.opentune.data.download
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
+import com.opentune.data.library.LocalPlaylist
+import org.robolectric.shadows.ShadowMediaMetadataRetriever
+import org.robolectric.shadows.util.DataSource
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.WorkManager
@@ -8,6 +14,7 @@ import com.opentune.data.library.SongRef
 import com.opentune.data.model.Song
 import com.opentune.data.settings.AppSettings
 import com.opentune.playback.toMediaItem
+import com.opentune.playback.offlineCopy
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -104,5 +111,79 @@ class DownloadCopiesTest {
         assertEquals(setOf(single.videoId), Downloads.selection(listOf(single)).active)
         Downloads.cancelAll(context, listOf(single))
         assertNull(Downloads.entryNow(top.videoId))
+    }
+
+    private fun audio(name: String, ms: Long): File =
+        File(context.filesDir, name).apply {
+            writeText("audio")
+            ShadowMediaMetadataRetriever.addMetadata(DataSource.toDataSource(path),
+                MediaMetadataRetriever.METADATA_KEY_DURATION, ms.toString())
+        }
+
+    @Test fun topSongsWithoutALengthMatchesOnlyOnceTheFileSuppliesIt() = runBlocking {
+        val listing = top.copy(artist = "Taimour Baig & Raffey Anwar", durationText = null)
+        val file = audio("top.opus", 248_000)
+        val row = saved(listing).copy(path = file.path)
+        Downloads.put(listing.videoId) { row.copy(state = DownloadState.DOWNLOADING) }
+        assertNull(Downloads.copyOf(single))
+        val ms = Downloads.fileDuration(row.song, file)
+        assertEquals(248_000L, ms)
+        Downloads.put(listing.videoId) { row.copy(fileDurationMs = ms) }
+        withTimeout(5000) { Downloads.entry(single).first { it?.state == DownloadState.DONE } }
+        assertEquals(listing.videoId, Downloads.copyOf(single)?.song?.videoId)
+        assertNull(Downloads.copyOf(single.copy(durationText = null)))
+        assertNull(Downloads.copyOf(single.copy(durationText = "4:11")))
+        Downloads.enqueue(context, single)
+        assertNull(Downloads.entryNow(single.videoId))
+        val list = LocalPlaylist("list", "Playlist", listOf(row.song, SongRef.of(single),
+            SongRef.of(single.copy(videoId = "another", title = "Lajawab 2 (Live)"))))
+        assertEquals(2, Downloads.playlistCounts(listOf(list)).first()["list"])
+    }
+
+    @Test fun queuedBeforeCompletionFindsAndReplacesItsOwnerWithoutRequeueing() = runBlocking {
+        AppSettings.init(context)
+        val queued = single.toMediaItem()
+        assertNull(queued.offlineCopy())
+        assertNull(Downloads.fileFor(single.videoId))
+        val first = audio("first.opus", 248_000)
+        Downloads.put(top.videoId) { saved(top).copy(path = first.path) }
+        withTimeout(5000) { Downloads.entry(single).first { it != null } }
+        assertEquals(first, Downloads.playableFile(single.videoId))
+        Downloads.remove(context, top.videoId)
+        assertNull(Downloads.fileFor(single.videoId))
+        val replacement = top.copy(videoId = "new-owner")
+        val second = audio("second.opus", 248_000)
+        Downloads.put(replacement.videoId) { saved(replacement).copy(path = second.path) }
+        withTimeout(5000) { Downloads.entry(single).first { it?.song?.videoId == replacement.videoId } }
+        assertEquals(second, Downloads.playableFile(single.videoId))
+        assertEquals(second.path, queued.offlineCopy()?.localConfiguration?.uri?.path)
+    }
+
+    @Test fun restoreBeforeIndexLoadFindsALegacyFileOnceMeasured() = runBlocking {
+        AppSettings.init(context)
+        single.toMediaItem()
+        val file = audio("legacy.opus", 248_000)
+        val old = saved(top.copy(durationText = null)).copy(path = file.path)
+        File(context.filesDir, "downloads/index.json").writeText(Json.encodeToString(mapOf(top.videoId to old)))
+        Downloads.init(context)
+        withTimeout(5000) { Downloads.entry(single).first { it?.fileDurationMs == 248_000L } }
+        assertEquals(file, Downloads.playableFile(single.videoId))
+        val loaded = Downloads.entryNow(top.videoId)!!
+        audio("legacy.opus", 120_000)
+        Downloads.fillMissingDurations(listOf(loaded))
+        assertEquals(248_000L, Downloads.entryNow(top.videoId)?.fileDurationMs)
+    }
+
+    @Test fun anUnreadableDurationAndAReplacedFileNeverBecomeFalseMatches() = runBlocking {
+        val file = audio("unknown.opus", 0)
+        val old = saved(top.copy(durationText = null)).copy(path = file.path)
+        Downloads.put(top.videoId) { old }
+        Downloads.fillMissingDurations(listOf(old))
+        assertEquals(0L, Downloads.entryNow(top.videoId)?.fileDurationMs)
+        assertNull(Downloads.copyOf(single))
+        audio("unknown.opus", 248_000)
+        Downloads.put(top.videoId) { old.copy(workId = "replacement") }
+        Downloads.fillMissingDurations(listOf(old))
+        assertNull(Downloads.entryNow(top.videoId)?.fileDurationMs)
     }
 }
