@@ -264,6 +264,8 @@ fun AppRoot(vm: PlayerViewModel, mountStage: Int = Int.MAX_VALUE) {
         }
     }
     if (mountStage >= MOUNT_HOSTS && update == null) com.opentune.ui.connect.AccountSyncAsk()
+    if (mountStage >= MOUNT_HOSTS && update == null) com.opentune.ui.connect.AddonSyncAsk()
+    if (mountStage >= MOUNT_HOSTS) com.opentune.ui.connect.AddonArrivals()
     if (mountStage >= MOUNT_HOSTS) update?.let { r ->
         com.opentune.ui.settings.UpdateDialog(
             r,

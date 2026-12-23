@@ -12,6 +12,8 @@ import type { CTrack } from './messages';
 import { ConnectSession, controllingOf, DOORS, meant, positionAt, type ConnectPlayer, type ConnectView, type Device, type Snapshot } from './session';
 import { PlayMail } from './playMail';
 import { PlaysSync } from './playsSync';
+import { AddonMail } from './addonMail';
+import { AddonsSync, dropOldAddonSync, forgetAddonSync, type AddonSyncChoice } from './addonsSync';
 import { fromPhone, isEmpty, withSources, type PhoneSettings, type WebSettings } from './sharedSettings';
 import { deviceForm, savedName } from './deviceName';
 
@@ -36,6 +38,8 @@ interface Saved {
   former: string[];
   /** Share plays with the other devices, for Replay (see playMail.ts). On unless turned off. */
   syncPlays: boolean;
+  /** Share the audio add-on list with the other devices (see addonMail.ts). Off unless turned on. */
+  syncAddons: boolean;
   /** Which of the account's invites the group uses (ConnectInvite.forAccount): a new one after newAccountInvite. */
   accountEpoch: number;
   /**
@@ -73,6 +77,7 @@ function load(): Saved {
     accountSync: saved.consent ?? null,
     former: saved.former ?? [],
     syncPlays: saved.syncPlays ?? true,
+    syncAddons: saved.syncAddons ?? false,
     accountEpoch: saved.accountEpoch ?? 0,
     secretSeenTag: saved.secretSeenTag ?? null,
     leftTags: Array.isArray(saved.leftTags) ? saved.leftTags.filter((t: unknown): t is string => typeof t === 'string') : [],
@@ -262,6 +267,7 @@ export const webPlayer: ConnectPlayer = {
 
 let session: ConnectSession | null = null;
 let playsSync: PlaysSync | null = null;
+let addonsSync: AddonsSync | null = null;
 let unsubscribe: (() => void) | null = null;
 let settle: ReturnType<typeof setTimeout> | null = null;
 /** The audio element whose stalls are being listened to; the player swaps between two for crossfades. */
@@ -293,6 +299,8 @@ let took = 0;
 function stop(): void {
   playsSync?.stop();
   playsSync = null;
+  addonsSync?.stop();
+  addonsSync = null;
   if (session) took = session.tookAt;
   session?.stop();
   session = null;
@@ -472,6 +480,14 @@ function restart(): void {
         playsSync.start();
       }
     }
+    if (saved.syncAddons) {
+      const mail = await AddonMail.of(group.secret);
+      if (session === s) {
+        dropOldAddonSync();
+        addonsSync = new AddonsSync(mail, saved.id, { myName: () => useConnect.getState().saved.name });
+        addonsSync.start();
+      }
+    }
     // The player changing (a song, play/pause, the queue) goes out a moment after it settles.
     hearAudio();
     unsubscribe = usePlayer.subscribe((now, before) => {
@@ -638,6 +654,20 @@ export function initConnect(): void {
 export function setSyncPlays(on: boolean): void {
   update({ syncPlays: on });
   restart();
+}
+
+export function setSyncAddons(on: boolean): void {
+  if (on === useConnect.getState().saved.syncAddons) return;
+  // Turned on again, the lists are compared again: the group's may have changed meanwhile. Turned off, the
+  // add-ons held only for the other devices go too, and stop counting against the 20.
+  forgetAddonSync();
+  update({ syncAddons: on });
+  restart();
+}
+
+/** The person's pick when this browser's add-ons and the group's differed. */
+export function answerAddons(choice: AddonSyncChoice): void {
+  void addonsSync?.answer(choice);
 }
 
 export function setEnabled(on: boolean): void {
@@ -929,6 +959,7 @@ export function joinGroup(text: string, bring = true, remember = true, followed 
       session = null;
     }
     // The old group is listened to for a while longer, for its devices that were off just now.
+    forgetAddonSync();
     update({ secret: raw, movedFrom: origin, heardLeft, former: remember ? [...(old ? [old] : []), ...former].filter((f, i, all) => f !== raw && all.indexOf(f) === i).slice(0, MAX_FORMER) : [] });
     restart();
     return true;
