@@ -102,6 +102,7 @@ val sharedFromCore = listOf(
     "com/opentune/data/account/WebShare.kt",
     "com/opentune/data/connect/ConnectMessages.kt",
     "com/opentune/data/connect/ConnectSession.kt",
+    "com/opentune/data/connect/LeftGroups.kt",
 	"com/opentune/data/connect/SharedSettings.kt",
     // The audio add-on list the person's devices share, sealed with the group's key.
     "com/opentune/data/connect/AddonMail.kt",

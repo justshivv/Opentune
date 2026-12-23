@@ -321,8 +321,8 @@ internal object DesktopConnect {
             // Followed there: where it first followed others from is remembered. Joined on purpose, it goes with the
             // groups reached by following while they're kept as former ones; once they aren't, it's behind it.
             val origin = if (followed && prev != null) movedFrom ?: prev.tag else if (!tainted) movedFrom else null
-            // A group this computer is in isn't one it was told was left (a holder of an old secret can name any tag).
-            val heard = leftTags().filter { it != next.tag }
+            // What was heard in the old group stays behind: only what the device letting this one in named comes along.
+            val heard = com.opentune.data.connect.LeftGroups.onJoin(knownLeft, emptyList(), next.tag, origin, left)
             prefs.edit().apply {
                 if (origin == null) remove(KEY_MOVED_FROM) else putString(KEY_MOVED_FROM, origin)
                 putString(KEY_LEFT, heard.joinToString(","))
@@ -333,7 +333,11 @@ internal object DesktopConnect {
             bringOld = bring && !tainted && prev != null && prev != next
             stopSessionOnMain()
             // The old group is listened to for a while longer, for its devices that were off just now.
-            val former = if (tainted) emptyList() else (listOfNotNull(prev?.encoded) + formerSecrets()).filter { it != next.encoded }.distinct().take(MAX_FORMER)
+            // Not one named as left (what was heard before, or by the device letting this one in): the heard tags are
+            // dropped above, and a former group they name must not be told the new secret.
+            val former = if (tainted) emptyList() else com.opentune.data.connect.LeftGroups.formerKept(
+                (listOfNotNull(prev?.encoded) + formerSecrets()).filter { it != next.encoded }.distinct(), left,
+            ) { com.opentune.data.connect.ConnectGroup.parse(it)?.tag }.take(MAX_FORMER)
             SecretVault.write(formerFile, former.joinToString(",").ifEmpty { null })
             SecretVault.write(secretFile, next.encoded)
             if (prev != next) DesktopAddonSyncStore.forget()

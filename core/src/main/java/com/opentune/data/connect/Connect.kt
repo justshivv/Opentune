@@ -580,7 +580,9 @@ object Connect {
         // Coming from a group known to be left, now or where it first followed others from (a holder of the
         // leaked secret can move a device on to groups of their own with a "follow me"): nothing of the old
         // ones is brought or kept.
-        val tainted = cameFromLeft(heedLeft() + knownLeft)
+        // What is heeded before this join changes it: the heard tags are dropped below, so the former groups they name are too.
+        val heeded = heedLeft() + knownLeft
+        val tainted = cameFromLeft(heeded)
         val bring = bring && !tainted
         val remember = remember && !tainted
         // Followed there: where it first followed others from is remembered, however many times it follows
@@ -593,12 +595,12 @@ object Connect {
         }
         prefs?.edit {
             if (origin == null) remove("moved_from") else putString("moved_from", origin)
-            // A group this device is in isn't one it was told was left (a holder of an old secret can name any tag).
-            heardTags().takeIf { group.tag in it }?.let { h -> putString("heard_left", (h - group.tag).joinToString(",")) }
+            // What was heard in the old group stays behind: only what the device letting this one in named comes along.
+            putString("heard_left", LeftGroups.onJoin(knownLeft, leftTags(), group.tag, origin, heeded).joinToString(","))
         }
         _group.value = group
         // The old group is listened to for a while longer, for its devices that were off just now.
-        val former = if (remember) (listOfNotNull(old?.encoded) + formerSecrets()).filter { it != group.encoded }.distinct().take(MAX_FORMER) else emptyList()
+        val former = if (remember) LeftGroups.formerKept((listOfNotNull(old?.encoded) + formerSecrets()).filter { it != group.encoded }.distinct(), heeded) { ConnectGroup.parse(it)?.tag }.take(MAX_FORMER) else emptyList()
         sealedPut("secret", group.encoded); sealedPut("former", former.joinToString(","))
         prefs?.edit { forgetAddonSync() }
         // The old group's devices are told where this one went only once the new session hears another
