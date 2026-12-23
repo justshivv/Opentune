@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.opentune.data.account.AccountStore
 import com.opentune.data.account.PairingFailed
 import com.opentune.data.account.PairingReceiver
+import com.opentune.data.connect.AddonSyncChoice
 import com.opentune.data.connect.Connect
 import com.opentune.data.model.Account
 import com.opentune.data.remote.LanNetworks
@@ -71,6 +72,8 @@ fun SettingsScreen(nav: TvNav) {
     val connectOn by Connect.enabled.collectAsState()
     val view by Connect.view.collectAsState()
     val accountSync by Connect.accountSync.collectAsState()
+    val syncAddons by Connect.syncAddons.collectAsState()
+    val addonQuestion by Connect.addonQuestion.collectAsState()
 
     var panel by rememberSaveable { mutableStateOf(Panel.None) }
     var closed by remember { mutableStateOf<Panel?>(null) }
@@ -137,6 +140,29 @@ fun SettingsScreen(nav: TvNav) {
                         subtitle = doing(d), icon = formIcon(d.form), value = if (bring) "Play it here" else null,
                         focusKey = "device:${d.id}",
                     )
+                }
+                item(key = "devices:addons") {
+                    TvToggleRow(
+                        "Sync audio add-ons", syncAddons, { Connect.setSyncAddons(it) }, Modifier.safeSides(),
+                        subtitle = "Your devices keep the same add-ons, in the same order, turned on and off alike. Their addresses, with any keys in them, are encrypted with your devices' key before they reach the relays.",
+                        icon = AppIcons.Extension, focusKey = "devices:addons",
+                    )
+                }
+                addonQuestion?.let { q ->
+                    // The first time this TV shares its add-ons and its list isn't the others': which to keep.
+                    item(key = "devices:addons:ask") {
+                        TvNote(Tr.f("Add-ons on your other devices: {0}. On this one: {1}. From now on, a change on one of them reaches the others.", q.theirs.toString(), q.mine.toString()) +
+                            if (q.canCombine) "" else " " + Tr.t("Together they'd be more than 20 add-ons, so they can't be combined."))
+                    }
+                    item(key = "devices:addons:theirs") {
+                        TvRowButton("Use my other devices' add-ons", { Connect.answerAddons(AddonSyncChoice.THEIRS) }, Modifier.safeSides(), icon = AppIcons.Devices, focusKey = "devices:addons:theirs")
+                    }
+                    item(key = "devices:addons:mine") {
+                        TvRowButton("Use this device's add-ons everywhere", { Connect.answerAddons(AddonSyncChoice.MINE) }, Modifier.safeSides(), icon = AppIcons.Tv, focusKey = "devices:addons:mine")
+                    }
+                    if (q.canCombine) item(key = "devices:addons:both") {
+                        TvRowButton("Combine both", { Connect.answerAddons(AddonSyncChoice.BOTH) }, Modifier.safeSides(), icon = AppIcons.Sync, focusKey = "devices:addons:both")
+                    }
                 }
                 if (signedIn) item(key = "devices:sync") {
                     TvToggleRow(

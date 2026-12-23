@@ -221,12 +221,52 @@ class SourcesTest {
         }
     }
 
-    @Test fun theAddonListIsKeptBetweenRuns() {
-        val file = Files.createTempDirectory("opentune").resolve("sources.json").toFile()
-        Addons.useFile(file)
-        Addons.setJioSaavn(false)
-        Addons.useFile(file)
-        assertFalse(Addons.jioSaavn.value)
-        Addons.setJioSaavn(true)
+    @Test fun theAddonListIsKeptBetweenRunsSealed() {
+        val dir = Files.createTempDirectory("opentune").toFile()
+        SecretVault.start(dir, MemoryKeys())
+        val file = java.io.File(dir, "sources.json")
+        // A list from before the vault, in the clear: read, and sealed once read.
+        file.writeText("""{"sources":[{"id":"mine","name":"Mine","url":"https://mine.example/t0ken/manifest.json"}],"jioSaavn":false}""")
+        try {
+            Addons.useFile(file)
+            assertEquals(listOf("mine"), Addons.sources.value.map { it.id })
+            assertTrue(SecretVault.isSealed(file))
+            assertFalse(file.readBytes().toString(Charsets.ISO_8859_1).contains("t0ken"))
+            Addons.setJioSaavn(true)
+            Addons.useFile(file)
+            assertTrue(Addons.jioSaavn.value)
+            assertEquals(listOf("mine"), Addons.sources.value.map { it.id })
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun aSealedListThatCantBeOpenedIsntWrittenOver() {
+        val dir = Files.createTempDirectory("opentune").toFile()
+        SecretVault.start(dir, MemoryKeys())
+        val file = java.io.File(dir, "sources.json")
+        try {
+            Addons.useFile(file)
+            Addons.useFile(file.also { it.writeText("""{"sources":[{"id":"mine","name":"Mine","url":"https://mine.example/manifest.json"}],"jioSaavn":false}""") })
+            assertTrue(SecretVault.isSealed(file))
+            val sealed = file.readBytes()
+            // The next run's keyring doesn't answer: the list can't be opened, and isn't replaced by an empty one.
+            SecretVault.start(java.io.File(dir, "other").also { it.mkdirs() }, NoKeyring, waitSeconds = 1)
+            Addons.useFile(file)
+            assertTrue(Addons.unreadable)
+            Addons.setJioSaavn(true)
+            assertTrue(sealed.contentEquals(file.readBytes()))
+        } finally { dir.deleteRecursively(); SecretVault.start(Files.createTempDirectory("vault-rest").toFile(), MemoryKeys()) }
+    }
+
+    @Test fun aSessionOnlyChoiceMadeBeforeAddOnsWereNamedIsAskedAgain() {
+        val dir = Files.createTempDirectory("opentune").toFile()
+        try {
+            java.io.File(dir, "vault-choice").writeText("session")
+            SecretVault.start(dir, NoKeyring, waitSeconds = 1)
+            assertEquals(SecretVault.Mode.Undecided, SecretVault.mode.value)
+            SecretVault.choose(SecretVault.Mode.SessionOnly)
+            SecretVault.start(java.io.File(dir, "x").also { it.mkdirs() }, MemoryKeys())
+            SecretVault.start(dir, NoKeyring, waitSeconds = 1)
+            assertEquals(SecretVault.Mode.SessionOnly, SecretVault.mode.value)
+        } finally { dir.deleteRecursively(); SecretVault.start(Files.createTempDirectory("vault-rest").toFile(), MemoryKeys()) }
     }
 }
