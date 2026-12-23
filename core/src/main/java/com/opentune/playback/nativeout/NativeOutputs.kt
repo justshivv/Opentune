@@ -240,16 +240,20 @@ internal class UsbDirectOutput(
     private var reopenFailed = false
 
     init {
-        val opened = openNative(session)
-        if (opened == 0L) {
-            // Let go of the DAC and leave the reason for the Audio Pipeline instead of
-            // silently falling back while UsbDirect still says Streaming.
-            val why = com.opentune.i18n.Tr.t("The DAC wouldn't stream")
-            UsbDirect.streamFailed(session, why)
-            error(why)
+        // A seek while paused prepares a session from the parked DAC without claiming it;
+        // start() claims it when playback resumes. The stream is opened only then.
+        if (!session.prepared) {
+            val opened = openNative(session)
+            if (opened == 0L) {
+                // Let go of the DAC and leave the reason for the Audio Pipeline instead of
+                // silently falling back while UsbDirect still says Streaming.
+                val why = com.opentune.i18n.Tr.t("The DAC wouldn't stream")
+                UsbDirect.streamFailed(session, why)
+                error(why)
+            }
+            handle = opened
+            reportActive()
         }
-        handle = opened
-        reportActive()
     }
 
     private fun openNative(s: UsbDirect.Session): Long {
@@ -301,12 +305,15 @@ internal class UsbDirectOutput(
         }
         // Paused: the DAC was handed back to Android. Claim it again and put the frames
         // that were still queued in the old ring back first, so nothing is lost or repeated.
-        val reopened = UsbDirect.open(session.rate, session.channels, session.requestedBits, session.sourceBits)
-        if (reopened == null ||
-            reopened.setting.bits != session.setting.bits ||
+        val reopened = UsbDirect.claim(session)
+        if (reopened == null) {
+            onReopenFailed()
+            return
+        }
+        if (reopened.setting.bits != session.setting.bits ||
             reopened.setting.subslotBytes != session.setting.subslotBytes
         ) {
-            if (reopened != null) UsbDirect.park(reopened)
+            UsbDirect.park(reopened, remember = false)
             onReopenFailed()
             return
         }
@@ -364,13 +371,14 @@ internal class UsbDirectOutput(
     override fun close() {
         leftover = null
         leftoverBytes = 0
+        reopenFailed = false
         val h = handle
         if (h != 0L) {
             framesBefore += NativeAudio.usbState(h)[0]
             NativeAudio.usbClose(h)
             handle = 0L
         }
-        UsbDirect.idle(session)
+        if (!session.prepared) UsbDirect.idle(session)
     }
 
     override fun getBufferSizeInFrames(): Long = session.rate.toLong() * RING_MS / 1000
