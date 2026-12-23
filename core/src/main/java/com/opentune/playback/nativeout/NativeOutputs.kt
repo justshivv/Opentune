@@ -236,6 +236,8 @@ internal class UsbDirectOutput(
     /** PCM still in the ring when the DAC was handed back to Android; written first on resume. */
     private var leftover: ByteBuffer? = null
     private var leftoverBytes = 0
+    /** The DAC couldn't be reclaimed after a pause: drop audio until the service rebuilds the sink. */
+    private var reopenFailed = false
 
     init {
         val opened = openNative(session)
@@ -283,8 +285,9 @@ internal class UsbDirectOutput(
 
     override fun take(buffer: ByteBuffer, offset: Int, frames: Int): Int {
         val h = handle
-        // Reopening failed: drop audio until the service rebuilds onto Android's fallback.
-        if (h == 0L) return frames
+        // Parked while paused: apply backpressure so Media3 keeps the samples for resume.
+        // Only after reclaiming the DAC failed may they be dropped until the sink rebuilds.
+        if (h == 0L) return takeWhenClosed(reopenFailed, frames)
         val state = NativeAudio.usbState(h)
         if (state[3] == 0L) return -1
         return NativeAudio.usbWrite(h, buffer, offset, frames)
@@ -315,6 +318,7 @@ internal class UsbDirectOutput(
         }
         session = reopened
         handle = opened
+        reopenFailed = false
         val queued = leftover
         if (queued != null && leftoverBytes > 0) {
             val frames = leftoverBytes / frameBytes
@@ -372,11 +376,16 @@ internal class UsbDirectOutput(
     override fun getBufferSizeInFrames(): Long = session.rate.toLong() * RING_MS / 1000
 
     private fun onReopenFailed() {
+        reopenFailed = true
         Log.w("NativeOutput", "Couldn't reclaim the USB DAC at ${session.rate} Hz after a pause")
         NativeOutputProvider.onUsbDirectReopenFailed?.invoke()
     }
 
-    private companion object { const val RING_MS = 300 }
+    internal companion object {
+        const val RING_MS = 300
+        /** Frames [take] consumes with no native stream open: none while parked, all after a failed reopen. */
+        fun takeWhenClosed(reopenFailed: Boolean, frames: Int): Int = if (reopenFailed) frames else 0
+    }
 }
 
 /** A song on the phone's own DAC, through an AAudio stream OpenTune has to itself. */
