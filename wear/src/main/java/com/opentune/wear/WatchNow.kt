@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * What plays, for the tile and the complication, which live without the
@@ -52,6 +54,14 @@ object WatchNow {
                     runCatching { NowPlayingComplication.update(app) }
                 }
         }
+    }
+
+    private val reopening = Mutex()
+
+    /** Builds the player again, for a setting it only reads then (see [WatchSpeaker]). One at a time, and past the screen that asked. */
+    fun reopenPlayer() {
+        val p = player ?: return
+        scope.launch { reopening.withLock { p.reopen() } }
     }
 
     fun togglePlayPause() { if (!Connect.togglePlayPause()) player?.togglePlayPause() }

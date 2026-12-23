@@ -1,10 +1,13 @@
 package com.opentune.wear
 
 import android.graphics.Bitmap
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import androidx.wear.compose.material3.MaterialTheme
 import com.opentune.data.connect.CTrack
 import com.opentune.data.connect.Device
 import com.opentune.data.connect.ConnectMsg
@@ -12,17 +15,21 @@ import com.opentune.data.model.SearchResult
 import com.opentune.data.model.Song
 import com.opentune.playback.SleepTimer
 import com.opentune.wear.ui.LyricLines
+import com.opentune.wear.ui.Settings
 import com.opentune.wear.ui.SleepText
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.AudioDeviceInfoBuilder
 
 /** The watch app's home on a round watch, and the small rules behind it. */
 @RunWith(RobolectricTestRunner::class)
@@ -135,6 +142,41 @@ class WatchTest {
         assertEquals(0.5f, SongTime.fraction(60_000, 120_000), 0.001f)
         assertEquals(1f, SongTime.fraction(130_000, 120_000), 0.001f)
         assertEquals(0f, SongTime.fraction(10, 0), 0.001f)
+    }
+
+    @Test fun theWatchSpeakerIsOffUntilTurnedOnAndRemembered() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        WatchSpeaker.init(app)
+        assertFalse(WatchSpeaker.allowed.value)
+        WatchSpeaker.set(true)
+        WatchSpeaker.init(app)
+        assertTrue(WatchSpeaker.allowed.value)
+        WatchSpeaker.set(false)
+        WatchSpeaker.init(app)
+        assertFalse(WatchSpeaker.allowed.value)
+    }
+
+    @Test fun settingsOffersTheSpeakerOnAWatchThatHasOne() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        WatchSpeaker.init(app)
+        val speaker = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).build()
+        shadowOf(app.getSystemService(AudioManager::class.java)).setOutputDevices(listOf(speaker))
+        compose.setContent { MaterialTheme { Settings(onPair = {}) } }
+        compose.onNodeWithText("Off, needs headphones").assertExists()
+        save("wear-settings-speaker")
+        compose.onNodeWithText("Play on speaker").performClick()
+        compose.waitForIdle()
+        assertTrue(WatchSpeaker.allowed.value)
+        compose.onNodeWithText("Off, needs headphones").assertDoesNotExist()
+        WatchSpeaker.set(false)
+    }
+
+    @Test fun settingsLeavesTheSpeakerOutOnAWatchWithNone() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        shadowOf(app.getSystemService(AudioManager::class.java)).setOutputDevices(emptyList())
+        compose.setContent { MaterialTheme { Settings(onPair = {}) } }
+        compose.onNodeWithText("Name").assertExists()
+        compose.onNodeWithText("Play on speaker").assertDoesNotExist()
     }
 
     private fun save(name: String) {

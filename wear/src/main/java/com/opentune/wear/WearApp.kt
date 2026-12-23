@@ -41,6 +41,8 @@ class WearApp : Application(), SingletonImageLoader.Factory {
         com.opentune.playback.PlaybackHooks.sharedPlayer = { WatchNow.player(it) }
         com.opentune.playback.PlaybackHooks.steadyPosition = true
         com.opentune.playback.PlaybackHooks.keepRemote = true
+        WatchSpeaker.init(this)
+        com.opentune.playback.PlaybackHooks.watchSpeakerAllowed = { WatchSpeaker.allowed.value }
         MusicRepository.init(this)
     }
 }

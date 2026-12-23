@@ -627,9 +627,9 @@ class PlaybackService : MediaLibraryService() {
                 /* handleAudioFocus= */ true,
             )
             .setHandleAudioBecomingNoisy(true)
-            // On a watch, music waits for Bluetooth headphones rather than playing from
-            // its speaker, and Wear OS offers to connect some. Other devices are unaffected.
-            .setSuppressPlaybackOnUnsuitableOutput(true)
+            // On a watch, music waits for Bluetooth headphones rather than playing from its
+            // speaker, unless the person allowed that. Other devices are unaffected.
+            .setSuppressPlaybackOnUnsuitableOutput(PlaybackHooks.watchSpeakerAllowed?.invoke() != true)
             .build()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setPreferredAudioMimeTypes("audio/flac", "audio/alac", "audio/raw").build()
