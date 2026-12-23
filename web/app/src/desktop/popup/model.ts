@@ -41,6 +41,8 @@ export interface PopupState {
   song: PopupSong | null;
   /** "Playing from …": the album or playlist, AutoPlay, Your queue; null when nothing says. */
   from: string | null;
+  /** The other device playing, while this player controls it (Connect); its queue and volume aren't shown. */
+  remote: string | null;
   playing: boolean;
   /** The position when it was read, and when (Date.now()), so the popup can carry it forward. */
   positionSec: number;
@@ -77,6 +79,12 @@ export type PopupCommand =
 /** The mode button's next step: repeat all → repeat one → shuffle → repeat all; from off, repeat all. */
 export function nextMode(mode: PopupMode): PopupMode {
   return mode === 'all' ? 'one' : mode === 'one' ? 'shuffle' : 'all';
+}
+
+/** How many presses of repeat (off → all → one → off) take [from] to [to]. */
+export function stepsTo(from: 'off' | 'all' | 'one', to: PopupMode): number {
+  const order = ['off', 'all', 'one'];
+  return to === 'shuffle' ? 0 : (order.indexOf(to) - order.indexOf(from) + 3) % 3;
 }
 
 /** The mode the button shows for the player's repeat and shuffle. */

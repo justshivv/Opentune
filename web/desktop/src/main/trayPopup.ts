@@ -14,6 +14,8 @@ export class TrayPopup {
   private window: BrowserWindow | null = null;
   /** When it last closed by losing the focus: the click on the tray icon that took the focus mustn't open it again. */
   private closedAt = 0;
+  /** The page has loaded, so it hears the state sent when it opens. */
+  private loaded = false;
 
   private readonly options: TrayPopupOptions;
 
@@ -41,11 +43,19 @@ export class TrayPopup {
     const at = icon && icon.width > 0 ? { x: icon.x + icon.width / 2, y: icon.y + icon.height / 2 } : screen.getCursorScreenPoint();
     const display = screen.getDisplayNearestPoint(at);
     win.setBounds(placePopup(display.bounds, display.workArea, icon && icon.width > 0 ? icon : null));
-    win.show();
-    win.focus();
-    // Tells the page to play its opening animation, now that it's on screen.
-    win.webContents.send('popup:shown');
-    this.options.changed(true);
+    const open = () => {
+      if (win.isDestroyed()) return;
+      win.show();
+      win.focus();
+      // Tells the page to play its opening animation, now that it's on screen.
+      win.webContents.send('popup:shown');
+      this.options.changed(true);
+    };
+    // The first time, only once the page has loaded: the state the main window sends on
+    // opening would otherwise arrive before anything listens, and the card would say
+    // "Nothing playing" until the next tick.
+    if (this.loaded) open();
+    else win.webContents.once('did-finish-load', open);
   }
 
   close(): void {
@@ -92,8 +102,28 @@ export class TrayPopup {
     win.on('blur', () => {
       if (!this.options.pinned()) this.close();
     });
+    // Alt+F4 hides it as a click elsewhere does, so the main window stops sending its state;
+    // only destroy() (on quit) takes the window away, and that skips this event.
+    win.on('close', (event) => {
+      event.preventDefault();
+      this.close();
+    });
+    // Windows shutting down: let it go, rather than hiding it and holding up the shutdown.
+    win.on('session-end', () => this.destroy());
     win.on('closed', () => {
-      if (this.window === win) this.window = null;
+      if (this.window !== win) return;
+      this.window = null;
+      this.loaded = false;
+      this.options.changed(false);
+    });
+    win.webContents.on('did-finish-load', () => {
+      this.loaded = true;
+    });
+    // A crashed page is made again on the next open.
+    win.webContents.on('render-process-gone', () => {
+      this.close();
+      this.destroy();
+      this.loaded = false;
     });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (event) => event.preventDefault());

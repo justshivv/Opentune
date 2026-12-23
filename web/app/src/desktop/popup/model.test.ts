@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeLine, clock, modeOf, nextMode, wordFill } from './model';
+import { activeLine, clock, modeOf, nextMode, stepsTo, wordFill } from './model';
 
 describe('tray mini player model', () => {
   it('cycles the mode button through repeat all, repeat one and shuffle', () => {
@@ -9,6 +9,9 @@ describe('tray mini player model', () => {
     expect(nextMode('shuffle')).toBe('all');
     expect(modeOf('one', true)).toBe('shuffle');
     expect(modeOf('one', false)).toBe('one');
+    expect(stepsTo('one', 'all')).toBe(2);
+    expect(stepsTo('all', 'one')).toBe(1);
+    expect(stepsTo('off', 'off')).toBe(0);
   });
 
   it('finds the line being sung', () => {

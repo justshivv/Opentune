@@ -59,10 +59,10 @@ export function PopupApp() {
   const top = useMemo(() => popupTop(color?.background ?? null), [color?.background]);
   const [tab, setTab] = useState<'next' | 'lyrics'>('next');
 
-  // The wheel anywhere but a list changes the volume, in 5% steps.
+  // The wheel anywhere but a list changes the volume, in 5% steps (this computer's only).
   const onWheel = (e: React.WheelEvent) => {
     const s = latest.current;
-    if (!s || (e.target as HTMLElement).closest('[data-scrolls]')) return;
+    if (!s || s.remote || (e.target as HTMLElement).closest('[data-scrolls]')) return;
     send({ kind: 'volume', value: (s.muted ? 0 : s.volume) + (e.deltaY < 0 ? 0.05 : -0.05) });
   };
 
@@ -71,7 +71,9 @@ export function PopupApp() {
       <div className="tp-body" key={shown}>
         <header className="tp-head">
           <span className="tp-head-side" />
-          <span className="tp-from">{state?.from ? <>Playing from <b>{state.from}</b></> : 'Now playing'}</span>
+          <span className="tp-from">
+            {state?.remote ? <>Playing on <b>{state.remote}</b></> : state?.from ? <>Playing from <b>{state.from}</b></> : 'Now playing'}
+          </span>
           <button
             className="tp-icon tp-pin"
             data-on={pinned}
@@ -248,7 +250,8 @@ function Controls({ state }: { state: PopupState | null }) {
       </button>
       <button className="tp-icon tp-skip" disabled={!has} title="Next" onClick={() => send({ kind: 'next' })}><ForwardIcon size={34} /></button>
       <span className="tp-grow" />
-      <button className="tp-icon tp-side" title={level === 0 ? 'Unmute' : 'Mute (scroll to change the volume)'} onClick={() => send({ kind: 'mute' })}>
+      {/* The other device's volume is its own (Connect); the space is kept so the controls stay centred. */}
+      <button className="tp-icon tp-side" disabled={!!state?.remote} style={state?.remote ? { visibility: 'hidden' } : undefined} title={level === 0 ? 'Unmute' : 'Mute (scroll to change the volume)'} onClick={() => send({ kind: 'mute' })}>
         <VolumeIcon level={level} size={22} />
       </button>
     </div>
@@ -280,6 +283,14 @@ function UpNext({ state }: { state: PopupState | null }) {
     setMenu(null);
   }, [first]);
   const target = drag ? Math.min(rows.length - 1, Math.max(0, drag.from + Math.round(drag.dy / ROW))) : -1;
+  // Another device playing (Connect): its queue is changed there, from its own Up next.
+  if (state?.remote) {
+    return (
+      <p className="tp-empty">
+        Playing on {state.remote}. Its queue is on that device; open NepTune to see and change it.
+      </p>
+    );
+  }
   return (
     <div className="tp-list-wrap">
       <div className="tp-list" ref={list} data-scrolls onScroll={() => setMenu(null)}>

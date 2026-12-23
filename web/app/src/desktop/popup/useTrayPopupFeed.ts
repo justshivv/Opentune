@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAddons } from '@/addons/client';
+import { useConnect, useControlling } from '@/connect/connect';
+import { controllingOf, meant, positionAt, type Device } from '@/connect/session';
+import { useShownNowPlaying } from '@/connect/shown';
 import { useLikeStatus, useSetLiked } from '@/data/music/queries';
 import { useLyrics } from '@/lyrics/useLyrics';
 import { qualityLabel } from '@/shell/quality';
 import { getAudio, usePlayer } from '@/state/player';
 import { useUi } from '@/state/ui';
 import { trayPopupHost } from '../desktop';
-import { isPopupCommand, modeOf, nextMode, type PopupCommand, type PopupState } from './model';
+import { isPopupCommand, modeOf, nextMode, stepsTo, type PopupCommand, type PopupState } from './model';
 
 /** How many songs of Up next the popup gets. */
 const UP_NEXT_LIMIT = 60;
@@ -25,8 +28,12 @@ export function useTrayPopupFeed(): void {
   useEffect(() => (host ? host.onOpen((o) => setOpen(o === true)) : undefined), [host]);
 
   const player = usePlayer();
-  const entry = player.queue[player.index];
-  const videoId = player.nowPlaying?.videoId ?? null;
+  // Another of the person's devices playing (Connect): the card shows and controls that one,
+  // as the player bar does; the play, skip, seek, shuffle and repeat actions already go there.
+  const remote = useControlling();
+  const shown = useShownNowPlaying();
+  const entry = remote ? undefined : player.queue[player.index];
+  const videoId = shown?.videoId || null;
   const lyrics = useLyrics();
   const like = useLikeStatus(open ? videoId : null);
   const setLiked = useSetLiked();
@@ -39,26 +46,34 @@ export function useTrayPopupFeed(): void {
   const state: PopupState | null = !open
     ? null
     : {
-        song: player.nowPlaying
+        song: shown
           ? {
-              videoId: player.nowPlaying.videoId,
-              title: player.nowPlaying.title,
-              artist: player.nowPlaying.artist,
-              artworkUrl: player.nowPlaying.artworkUrl,
-              durationSec: player.nowPlaying.durationSec || entry?.track.durationSec || 0,
+              videoId: shown.videoId,
+              title: shown.title,
+              artist: shown.artist,
+              artworkUrl: shown.artworkUrl,
+              durationSec: shown.durationSec || entry?.track.durationSec || 0,
             }
           : null,
         from: entry?.source?.title?.trim() || (entry?.tier === 'autoplay' ? 'AutoPlay' : entry?.tier === 'user' ? 'Your queue' : null),
-        playing: player.status === 'playing' || player.status === 'buffering',
-        positionSec: getAudio()?.currentTime ?? 0,
+        remote: remote?.name ?? null,
+        playing: remote ? meant(remote.state) : player.status === 'playing' || player.status === 'buffering',
+        positionSec: positionNow(remote),
         at: Date.now(),
-        volume: player.volume,
-        muted: player.muted,
-        mode: modeOf(player.repeat, player.shuffle),
-        autoplay: player.autoplay,
-        quality: player.nowPlaying ? qualityLabel(player.nowPlaying.streamInfo, addonsOn && upgrading, player.status) : null,
+        volume: remote ? (remote.state?.volume ?? 1) : player.volume,
+        muted: remote ? false : player.muted,
+        mode: remote ? modeOf(asRepeat(remote.state?.repeat), !!remote.state?.shuffle) : modeOf(player.repeat, player.shuffle),
+        autoplay: remote ? !!remote.state?.autoplay : player.autoplay,
+        quality: remote
+          ? remote.state?.quality
+            ? { text: remote.state.quality, lossless: /lossless/i.test(remote.state.quality) }
+            : null
+          : player.nowPlaying
+            ? qualityLabel(player.nowPlaying.streamInfo, addonsOn && upgrading, player.status)
+            : null,
         liked,
-        upNext: player.queue.slice(player.index + 1, player.index + 1 + UP_NEXT_LIMIT).map((e, i) => ({
+        // The other device's queue isn't this player's to change: Up next says where it plays instead.
+        upNext: remote ? [] : player.queue.slice(player.index + 1, player.index + 1 + UP_NEXT_LIMIT).map((e, i) => ({
           index: player.index + 1 + i,
           entryId: e.entryId,
           title: e.track.title,
@@ -87,7 +102,7 @@ export function useTrayPopupFeed(): void {
     if (!open || !host) return;
     const timer = setInterval(() => {
       const s = latest.current;
-      if (s) host.sendState({ ...s, positionSec: getAudio()?.currentTime ?? s.positionSec, at: Date.now() });
+      if (s) host.sendState({ ...s, positionSec: positionNow(controlling()), at: Date.now() });
     }, TICK_MS);
     // A seek moves the position at once, not at the next tick.
     const audio = getAudio();
@@ -119,8 +134,23 @@ export function TrayPopupFeed(): null {
   return null;
 }
 
+/** The device this player controls now (Connect), or null when the music is here. */
+const controlling = (): Device | null => controllingOf(useConnect.getState().view);
+
+/** Where the song is, in seconds: the other device's, counted on from its last report, or this player's. */
+function positionNow(remote: Device | null): number {
+  return remote ? positionAt(remote, Date.now()) / 1000 : (getAudio()?.currentTime ?? 0);
+}
+
+const asRepeat = (r: string | undefined): 'off' | 'all' | 'one' => (r === 'all' || r === 'one' ? r : 'off');
+
+/** Commands that change only this player (its volume and queue): left alone while another device plays. */
+const LOCAL_ONLY = new Set<PopupCommand['kind']>(['volume', 'mute', 'jump', 'remove', 'move', 'playNext', 'autoplay']);
+
 function run(command: PopupCommand, state: () => PopupState | null, like: (videoId: string, on: boolean) => void): void {
   const p = usePlayer.getState();
+  const remote = controlling();
+  if (remote && LOCAL_ONLY.has(command.kind)) return;
   switch (command.kind) {
     case 'toggle':
       return p.togglePlay();
@@ -131,16 +161,19 @@ function run(command: PopupCommand, state: () => PopupState | null, like: (video
     case 'seek':
       return p.seek(Number(command.sec) || 0);
     case 'seekBy':
-      return p.seek((getAudio()?.currentTime ?? 0) + (Number(command.sec) || 0));
+      return p.seek(Math.max(0, positionNow(remote) + (Number(command.sec) || 0)));
     case 'mode': {
-      const target = nextMode(modeOf(p.repeat, p.shuffle));
+      // From the repeat and shuffle of whichever device plays; the actions go there too.
+      const repeat = remote ? asRepeat(remote.state?.repeat) : p.repeat;
+      const shuffle = remote ? !!remote.state?.shuffle : p.shuffle;
+      const target = nextMode(modeOf(repeat, shuffle));
       if (target === 'shuffle') {
-        if (!p.shuffle) p.toggleShuffle();
+        if (!shuffle) p.toggleShuffle();
         return;
       }
-      if (p.shuffle) usePlayer.getState().toggleShuffle();
-      // cycleRepeat goes off → all → one → off; step it round to the mode wanted.
-      for (let i = 0; i < 3 && usePlayer.getState().repeat !== target; i++) usePlayer.getState().cycleRepeat();
+      if (shuffle) p.toggleShuffle();
+      // cycleRepeat goes off → all → one → off; press it as often as it takes.
+      for (let i = 0; i < stepsTo(repeat, target); i++) p.cycleRepeat();
       return;
     }
     case 'like': {
