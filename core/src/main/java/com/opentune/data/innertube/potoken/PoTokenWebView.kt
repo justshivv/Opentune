@@ -39,7 +39,7 @@ class PoTokenWebView private constructor(
     context: Context,
     // to be used exactly once only during initialization!
     private val continuation: Continuation<PoTokenWebView>,
-) : PoTokenMinter {
+) : PoTokenMinter() {
     private val webView = WebView(context)
     private val scope = MainScope()
 
@@ -57,7 +57,7 @@ class PoTokenWebView private constructor(
     private val closed: Boolean get() = closedFlag.get()
 
     /**
-     * Set when the renderer died, a generate went unanswered for [GENERATE_TIMEOUT_MS] (whether
+     * Set when the renderer died, the whole instance stayed silent for [GENERATE_TIMEOUT_MS] (whether
      * or not its caller was still waiting), or the instance was closed. The render-gone callback
      * isn't delivered reliably enough on its own; callers check this to recreate immediately.
      */
@@ -276,6 +276,7 @@ class PoTokenWebView private constructor(
         // calls for the same videoId (player + prefetch/download) would otherwise silently
         // overwrite each other's continuation and orphan one caller into the timeout.
         val requestKey = "$identifier#${requestCounter.incrementAndGet()}"
+        val answersAtStart = answerCount
         val startedAt = System.nanoTime()
         // withTimeoutOrNull, not withTimeout + catch: a caller's own (shorter) timeout must pass
         // through as the cancellation it is, not be taken for this one and kill a live renderer.
@@ -284,17 +285,15 @@ class PoTokenWebView private constructor(
                 generatePoTokenInternal(identifier, requestKey)
             }
         } catch (e: CancellationException) {
-            // The caller left, but the renderer still owes an answer: if none comes within this
-            // request's own limit, the renderer is hung, whatever cut the caller short.
+            // The caller left. At the original deadline check for progress on any request.
             val leftMs = GENERATE_TIMEOUT_MS - (System.nanoTime() - startedAt) / 1_000_000
-            watchForAnswer(requestKey, leftMs)
+            watchForAnswer(requestKey, leftMs, answersAtStart)
             throw e
         }
         if (token == null) {
-            // A renderer that never answers is wedged/dead (safety net for providers where
-            // onRenderProcessGone doesn't fire) — drop the pending continuation and fail fast;
-            // PoTokenGenerator's retry recreates the WebView from scratch.
+            // Remove this request even when the instance is still serving other callers.
             popPoTokenContinuation(requestKey)
+            if (!retireIfSilent(answersAtStart)) throw AnswerTimeout()
             TrackLog.e(TAG, "PO-token generation timed out after ${GENERATE_TIMEOUT_MS}ms")
             // Closed, as watchForAnswer does: marks it dead and fails the other calls minting with
             // it, so they retry at once instead of each waiting out its own limit.
@@ -305,13 +304,11 @@ class PoTokenWebView private constructor(
         return token
     }
 
-    /** Closes this instance (marking it dead) if [requestKey] is still unanswered after [afterMs]. */
-    private fun watchForAnswer(requestKey: String, afterMs: Long) {
+    /** Retire only if the request and the entire instance stayed silent for the remaining time. */
+    private fun watchForAnswer(requestKey: String, afterMs: Long, answersAtStart: Long) {
         scope.launch {
             delay(afterMs.coerceAtLeast(0))
-            // Still waiting (an answer pops it): the renderer is hung. Closing it also fails the
-            // other calls still minting with it, so they retry on a new WebView at once.
-            if (popPoTokenContinuation(requestKey) != null) {
+            if (popPoTokenContinuation(requestKey) != null && retireIfSilent(answersAtStart)) {
                 TrackLog.e(TAG, "PO-token request unanswered after ${GENERATE_TIMEOUT_MS}ms; renderer taken for hung")
                 broke = true
                 close()
@@ -384,7 +381,11 @@ class PoTokenWebView private constructor(
         }
 
         TrackLog.d(TAG, "PO token decoded")
-        popPoTokenContinuation(requestKey)?.resume(poToken)
+        popPoTokenContinuation(requestKey)?.let { waiting ->
+            // The callback also proves progress when the original caller has already left.
+            answered()
+            waiting.resume(poToken)
+        }
     }
 
     override val isExpired: Boolean

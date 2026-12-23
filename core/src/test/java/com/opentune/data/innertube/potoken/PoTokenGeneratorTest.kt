@@ -1,6 +1,7 @@
 package com.opentune.data.innertube.potoken
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
@@ -32,10 +33,11 @@ class PoTokenGeneratorTest {
         private val gatedId: String? = null,
         private val gate: CompletableDeferred<Unit>? = null,
         private val failOn: String? = null,
+        private val timeoutOn: String? = null,
         private val slowId: String? = null,
         private val slowMs: Long = 0,
         private val slowPlayerMs: Long = 0,
-    ) : PoTokenMinter {
+    ) : PoTokenMinter() {
         override var isDead = false
         override var isExpired = false
         @Volatile var closed = false
@@ -45,8 +47,10 @@ class PoTokenGeneratorTest {
             if (identifier == hangOn) awaitCancellation()
             if (identifier == gatedId) gate?.await()
             if (identifier == failOn) throw PoTokenException("WebView content lost")
+            if (identifier == timeoutOn) throw AnswerTimeout()
             if (identifier == slowId) delay(slowMs)
             if (identifier.startsWith("video")) delay(slowPlayerMs)
+            answered()
             minted += identifier
             return "pot-$identifier"
         }
@@ -100,6 +104,85 @@ class PoTokenGeneratorTest {
         assertEquals(1, created.get())
         // A mint that hung for the whole call is taken for a hung renderer and that WebView closed.
         until("the hung WebView is closed") { minter.closed }
+    }
+
+    @Test
+    fun `an individual deadline on a responsive instance does not trigger replacement`() = runBlocking {
+        val created = AtomicInteger()
+        val generator = generator { created.incrementAndGet(); FakeMinter(timeoutOn = "slow") }
+        try {
+            assertNotNull(generator.getWebClientPoToken("warm", "session"))
+            assertNull(generator.getWebClientPoToken("slow", "session"))
+            assertNotNull(generator.getWebClientPoToken("next", "session"))
+            assertEquals(1, created.get())
+        } finally {
+            generator.close()
+        }
+    }
+
+    @Test
+    fun `late watchdog and queued cleanup respect progress on their own instance`() {
+        val active = FakeMinter()
+        val silent = FakeMinter()
+        val before = active.answerCount
+        active.answered()
+        assertFalse(active.retireIfSilent(before))
+        assertTrue(silent.retireIfSilent(before))
+        assertFalse(silent.retireIfSilent(before))
+        assertTrue(active.retireIfSilent(active.answerCount))
+    }
+
+    @Test
+    fun `a slow request cannot close the WebView after another request succeeds`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val created = AtomicInteger()
+        val minter = FakeMinter(hangOn = "A", gatedId = "C", gate = gate)
+        val generator = generator { created.incrementAndGet(); minter }
+        try {
+            assertNotNull(generator.getWebClientPoToken("warm", "session"))
+            val a = async(start = CoroutineStart.UNDISPATCHED) { generator.getWebClientPoToken("A", "session") }
+            assertNotNull(generator.getWebClientPoToken("B", "session"))
+            delay(TIMEOUT_MS / 2) // C has its own budget when A expires.
+            val c = async(start = CoroutineStart.UNDISPATCHED) { generator.getWebClientPoToken("C", "session") }
+            assertNull(a.await())
+            assertFalse(minter.closed)
+            gate.complete(Unit)
+            assertEquals("pot-C", c.await()?.playerRequestPoToken)
+            assertNotNull(generator.getWebClientPoToken("D", "session"))
+            assertEquals(1, created.get())
+        } finally {
+            gate.complete(Unit)
+            generator.close()
+        }
+    }
+
+    @Test
+    fun `a caller queued during the second failure cannot start a third setup`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val created = AtomicInteger()
+        val generator = generator {
+            if (created.incrementAndGet() == 2) {
+                entered.complete(Unit)
+                release.await()
+            }
+            throw BadWebViewException("SyntaxError")
+        }
+        try {
+            assertNull(generator.getWebClientPoToken("first", "session"))
+            val second = async { generator.getWebClientPoToken("second", "session") }
+            withTimeout(5000) { entered.await() }
+            val queued = async(start = CoroutineStart.UNDISPATCHED) {
+                generator.getWebClientPoToken("queued", "session")
+            }
+            release.complete(Unit)
+            assertNull(second.await())
+            assertNull(queued.await())
+            assertEquals(2, created.get())
+        } finally {
+            release.complete(Unit)
+            generator.close()
+        }
     }
 
     @Test

@@ -87,6 +87,7 @@ class PoTokenGenerator internal constructor(
         /** When the set-up this call last took finished. */
         @Volatile var takenSetUpAt = 0L
         @Volatile var mintStartedAt = 0L
+        @Volatile var answersAtStart = 0L
         @Volatile var waitingForSetUp = false
     }
 
@@ -142,14 +143,15 @@ class PoTokenGenerator internal constructor(
                 //   [NEW_FOR_TIMEOUTS] limits or more before this mint (one that sat ready). A new
                 //   one's first mint on a busy slow phone can be slow, and PoTokenWebView's own
                 //   15 s watch still closes it if it really hung;
-                // - the mint ran [mintHangMs] or more (a live renderer answers well under a second).
+                // - it has had at least [mintHangMs] and no other request succeeded in that time.
                 // Cleaned up off this call, so the fallback isn't held up behind the lock.
                 attempt.minter?.takeIf { minter ->
                     val notNew = minter === provenMinter ||
                         attempt.mintStartedAt - attempt.minterSetUpAt >= NEW_FOR_TIMEOUTS * timeoutMs * 1_000_000
-                    notNew && System.nanoTime() - attempt.mintStartedAt >= mintHangMs * 1_000_000
+                    notNew && minter.answerCount == attempt.answersAtStart &&
+                        System.nanoTime() - attempt.mintStartedAt >= mintHangMs * 1_000_000
                 }
-                    ?.let { hung -> initScope.launch { closeIfCurrent(hung) } }
+                    ?.let { hung -> initScope.launch { closeIfCurrent(hung, attempt.answersAtStart) } }
                 null
             }
         } catch (e: CancellationException) {
@@ -180,16 +182,12 @@ class PoTokenGenerator internal constructor(
         }
     }
 
-    private suspend fun closeIfCurrent(minter: PoTokenMinter) {
-        try {
-            webPoTokenGenLock.withLock {
-                if (webPoTokenGenerator === minter) clearCommitted()
-            }
-        } finally {
-            if (provenMinter === minter) provenMinter = null
-            // Not current any more: whoever replaced it closed it; closing twice is harmless.
-            closeQuietly(minter)
+    private suspend fun closeIfCurrent(minter: PoTokenMinter, answersAtStart: Long) {
+        webPoTokenGenLock.withLock {
+            if (webPoTokenGenerator !== minter || !minter.retireIfSilent(answersAtStart)) return
+            clearCommitted()
         }
+        closeQuietly(minter)
     }
 
     /** Callers hold [webPoTokenGenLock]. */
@@ -334,6 +332,8 @@ class PoTokenGenerator internal constructor(
         var justMade = false
         val (poTokenGenerator, streamingPot) =
             webPoTokenGenLock.withLock {
+                // Another setup can disable the provider while this caller waits for the lock.
+                if (webViewBadImpl) throw GaveUp("WebView unavailable")
                 if (failed != null && webPoTokenGenerator !== failed) {
                     // The failed WebView was replaced, or is being, for another session: closing that
                     // one for this retry would fail the call using it, whose retry would close ours.
@@ -391,6 +391,7 @@ class PoTokenGenerator internal constructor(
                 attempt.minterSetUpAt = committedSetUpAt
                 webPoTokenGenerator!! to webPoTokenStreamingPot!!
             }
+        attempt.answersAtStart = poTokenGenerator.answerCount
         attempt.mintStartedAt = System.nanoTime()
         attempt.minter = poTokenGenerator
 
@@ -401,6 +402,7 @@ class PoTokenGenerator internal constructor(
         } catch (throwable: Throwable) {
             // One retry at most: a retry (failed != null) never retries again. Nor does a call
             // whose WebView close() took away: it would set up a new one after the close.
+            if (throwable is AnswerTimeout) throw GaveUp("Request timed out on a responsive WebView")
             if (justMade || failed != null || attempt.closesAtStart != closes.get()) {
                 // Taken away under it (close() ran, or its WebView was closed by its owner, e.g. by
                 // another call replacing it): stand down like a timeout. Any other failure, a
