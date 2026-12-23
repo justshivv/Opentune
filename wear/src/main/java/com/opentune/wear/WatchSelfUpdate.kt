@@ -1,6 +1,8 @@
 package com.opentune.wear
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -8,8 +10,10 @@ import android.net.NetworkRequest
 import androidx.core.content.edit
 import com.opentune.core.BuildConfig
 import com.opentune.data.DebugLog as Log
+import com.opentune.data.Http
 import com.opentune.data.UpdateCheck
 import com.opentune.data.Updater
+import com.opentune.data.settings.AppSettings
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +24,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
+import okhttp3.Dns
+import okhttp3.OkHttpClient
 
 /**
  * The watch app updating itself, as the phone app does: it looks for a newer release on GitHub,
@@ -43,31 +50,27 @@ object WatchSelfUpdate {
         data class Found(val version: String) : State
         data class Downloading(val fraction: Float) : State
         data object Installing : State
+        /** The installer waits for the person's yes. */
+        data class Confirm(val version: String) : State
         data class Failed(val reason: Reason) : State
     }
 
-    enum class Reason { NO_CONNECTION, NO_WATCH_APK, NOT_ALLOWED, DOWNLOAD, INSTALL }
+    enum class Reason { NO_CONNECTION, NO_WIFI, NO_WATCH_APK, NOT_ALLOWED, DOWNLOAD, INSTALL }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
     @Volatile private var release: UpdateCheck.Release? = null
+    /** The installer's session and the confirmation it asked to be shown. */
+    @Volatile private var confirmation: Pair<Int, Intent>? = null
 
     /** Reads the newer version an earlier check found, if this one is still older than it. */
     fun init(context: Context) {
         val known = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("found", null)
         if (known != null && UpdateCheck.isNewer(known, BuildConfig.VERSION_NAME)) _state.value = State.Found(known)
         Updater.clearInstalled(context)
-        // How an install ended: a cancelled one can be started again, a failed one says so (it never leaves the screen waiting).
-        Updater.onInstallResult = { status ->
-            if (_state.value is State.Installing) {
-                val version = release?.version ?: known
-                _state.value = when {
-                    status == android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED && version != null -> State.Found(version)
-                    else -> State.Failed(Reason.INSTALL)
-                }
-            }
-        }
+        Updater.onInstallResult = ::installEnded
+        Updater.onConfirmNeeded = ::confirmNeeded
     }
 
     /** Whether [version] is newer than the installed app. */
@@ -75,6 +78,7 @@ object WatchSelfUpdate {
 
     /** The automatic check: online at most every few hours, and only while nothing else is going on. */
     fun checkIfDue(context: Context) {
+        if (!AppSettings.ui.value.checkForUpdates) return
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (System.currentTimeMillis() - prefs.getLong("checkedAt", 0) < EVERY_MS) return
         check(context)
@@ -83,7 +87,7 @@ object WatchSelfUpdate {
     /** Looks for a newer release now. */
     fun check(context: Context) {
         val busy = _state.value
-        if (busy is State.Checking || busy is State.Downloading || busy is State.Installing) return
+        if (busy is State.Checking || busy is State.Downloading || busy is State.Installing || busy is State.Confirm) return
         val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val before = _state.value
         _state.value = State.Checking
@@ -117,58 +121,116 @@ object WatchSelfUpdate {
     fun install(context: Context) {
         val app = context.applicationContext
         val busy = _state.value
-        if (busy is State.Checking || busy is State.Downloading || busy is State.Installing) return
+        if (busy is State.Checking || busy is State.Downloading || busy is State.Installing || busy is State.Confirm) return
         if (!Updater.canInstall(app)) {
             // The system's "install unknown apps" switch for this app, then back here to try again.
-            runCatching { app.startActivity(Updater.allowInstallsIntent(app).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            runCatching { app.startActivity(Updater.allowInstallsIntent(app).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             _state.value = State.Failed(Reason.NOT_ALLOWED)
             return
         }
         _state.value = State.Downloading(0f)
         scope.launch {
             try {
-                val found = release ?: (UpdateCheck.check() as? UpdateCheck.Result.Newer)?.release
-                val asset = found?.watchApk
-                if (found == null || asset == null) { _state.value = State.Failed(Reason.NO_WATCH_APK); return@launch }
-                val file = withWifi(app) { Updater.download(app, found, asset) { _state.value = State.Downloading(it) } }
+                // Gone after a restart: asked for again, and no answer is not the same as no watch app.
+                val found = release ?: UpdateCheck.check().let { result ->
+                    unavailable(result)?.let { _state.value = it; return@launch }
+                    (result as UpdateCheck.Result.Newer).release.also { release = it }
+                }
+                val asset = found.watchApk
+                if (asset == null) { _state.value = State.Failed(Reason.NO_WATCH_APK); return@launch }
+                val file = onWifi(app) { client ->
+                    Updater.download(app, found, asset, requireSum = true, client = client) { _state.value = State.Downloading(it) }
+                }
+                if (file == null) { _state.value = State.Failed(Reason.NO_WIFI); return@launch }
                 _state.value = State.Installing
                 Updater.install(app, file)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "update failed: ${e.message}")
-                _state.value = State.Failed(Reason.DOWNLOAD)
+                _state.value = State.Failed(if (_state.value is State.Installing) Reason.INSTALL else Reason.DOWNLOAD)
             }
         }
     }
 
-    /**
-     * Runs [block] with the app's connections on Wi-Fi, asked for and held meanwhile; on the
-     * watch's usual network if Wi-Fi doesn't come in 30 s.
-     */
-    private suspend fun <T> withWifi(context: Context, block: suspend () -> T): T {
-        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return block()
-        var callback: ConnectivityManager.NetworkCallback? = null
-        val wifi = withTimeoutOrNull(WIFI_WAIT_MS) {
-            suspendCancellableCoroutine<Network?> { cont ->
-                val cb = object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) { if (cont.isActive) cont.resume(network) }
-                }
-                callback = cb
-                val request = NetworkRequest.Builder()
-                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .build()
-                runCatching { cm.requestNetwork(request, cb) }.onFailure { if (cont.isActive) cont.resume(null) }
-            }
+    /** Why [result] leaves nothing to download; null when it found a newer release. */
+    internal fun unavailable(result: UpdateCheck.Result): State? = when (result) {
+        is UpdateCheck.Result.Newer -> null
+        UpdateCheck.Result.UpToDate, UpdateCheck.Result.NoReleases -> State.UpToDate
+        is UpdateCheck.Result.Failed -> State.Failed(Reason.NO_CONNECTION)
+    }
+
+    /** The installer asks to confirm: kept, to be opened again should its own try have been blocked. */
+    internal fun confirmNeeded(session: Int, intent: Intent) {
+        val now = _state.value
+        if (now !is State.Installing && now !is State.Confirm) return
+        confirmation = session to intent
+        _state.value = State.Confirm(release?.version.orEmpty())
+    }
+
+    /** How an install ended: a cancelled one can be started again, a failed one says so. */
+    internal fun installEnded(status: Int) {
+        val now = _state.value
+        if (now !is State.Installing && now !is State.Confirm) return
+        confirmation = null
+        val version = release?.version
+        _state.value = when {
+            status == PackageInstaller.STATUS_SUCCESS -> State.UpToDate
+            status == PackageInstaller.STATUS_FAILURE_ABORTED && version != null -> State.Found(version)
+            else -> State.Failed(Reason.INSTALL)
         }
-        Log.d(TAG, if (wifi != null) "on Wi-Fi" else "no Wi-Fi in 30 s; using the usual network")
-        // Downloads may hold Wi-Fi too; their binding is theirs to undo.
-        val bound = wifi != null && WatchWifi.network.value == null && cm.bindProcessToNetwork(wifi)
+    }
+
+    /** Opens the installer's confirmation again, from the screen in front. */
+    fun confirm(context: Context) {
+        val (session, intent) = confirmation ?: return
+        // Android drops a session nobody answers; then it's back to offering the update.
+        if (context.packageManager.packageInstaller.getSessionInfo(session) == null) {
+            installEnded(PackageInstaller.STATUS_FAILURE_ABORTED)
+            return
+        }
+        runCatching { context.startActivity(intent) }.onFailure { Log.w(TAG, "couldn't open the confirmation: ${it.message}") }
+    }
+
+    /** For tests: the screen's state, and the release it is about. */
+    internal fun set(state: State, about: UpdateCheck.Release? = null) {
+        release = about
+        confirmation = null
+        _state.value = state
+    }
+
+    /**
+     * Runs [block] with a client whose connections go over Wi-Fi and nothing else, asked for and
+     * held meanwhile; null, with nothing run, when Wi-Fi doesn't come in 30 s.
+     */
+    private suspend fun <T> onWifi(context: Context, block: suspend (OkHttpClient) -> T): T? {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        var callback: ConnectivityManager.NetworkCallback? = null
         return try {
-            block()
+            val wifi = withTimeoutOrNull(WIFI_WAIT_MS) {
+                suspendCancellableCoroutine<Network?> { cont ->
+                    val cb = object : ConnectivityManager.NetworkCallback() {
+                        override fun onAvailable(network: Network) { if (cont.isActive) cont.resume(network) }
+                    }
+                    callback = cb
+                    val request = NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build()
+                    runCatching { cm.requestNetwork(request, cb) }.onFailure { if (cont.isActive) cont.resume(null) }
+                }
+            } ?: return null
+            block(
+                Http.client.newBuilder()
+                    .socketFactory(wifi.socketFactory)
+                    .dns(object : Dns {
+                        override fun lookup(hostname: String) = wifi.getAllByName(hostname).toList()
+                    })
+                    // Not a connection left over from another network.
+                    .connectionPool(ConnectionPool())
+                    .build(),
+            )
         } finally {
-            if (bound) cm.bindProcessToNetwork(null)
             callback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
         }
     }

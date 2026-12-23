@@ -176,7 +176,8 @@ private fun Home(player: WatchPlayer, onOpen: (String) -> Unit) {
     ScreenScaffold(scrollState = list) { padding ->
         ScalingLazyColumn(state = list, contentPadding = padding, modifier = Modifier.fillMaxSize()) {
             item { ListHeader { Text("NepTune") } }
-            (update as? WatchSelfUpdate.State.Found)?.let { f -> item { Place("Update available", AppIcons.SystemUpdate, secondary = f.version) { onOpen(Route.UPDATE) } } }
+            val newer = (update as? WatchSelfUpdate.State.Found)?.version ?: (update as? WatchSelfUpdate.State.Confirm)?.version
+            if (newer != null) item { Place("Update available", AppIcons.SystemUpdate, secondary = newer) { onOpen(Route.UPDATE) } }
             if (signedIn && answer == null) item { AccountAsk() }
             shown?.let { s ->
                 item {
