@@ -288,6 +288,7 @@ class PlayerConnection(private val context: Context) {
         }
         newController.addListener(listener)
         controller = newController
+        SingleSongPlayback.attach(this)
         when (val out = videoView) {
             is TextureView -> newController.setVideoTextureView(out)
             is Surface -> newController.setVideoSurface(out)
@@ -337,6 +338,7 @@ class PlayerConnection(private val context: Context) {
     }
 
     fun disconnect() {
+        SingleSongPlayback.detach(this)
         scope.coroutineContext.cancelChildren()
         controller?.removeListener(listener)
         controller?.release()
@@ -448,28 +450,23 @@ class PlayerConnection(private val context: Context) {
      */
     fun play(song: Song, source: String? = null, asVideo: Boolean = false) {
         val controller = controller ?: return
-        // Anything played withdraws a video card's request still waiting, unless it is that card.
-        PlaybackRequests.startAsVideo(song.videoId.takeIf { asVideo })
+        controller.startSingleSong(song, source, asVideo)
+    }
+
+    internal fun resetForSingleSong(source: String?) {
         _error.value = null
         _source.value = source
         endSmartShuffle()
-        SmartShuffle.clear()
-        val kept = handQueued(controller)
-        beforeShuffle = null
         beforeSmart = null
-        // A long list still landing behind the last playAll stops here: its songs belong to that queue, not this one.
+        shuffleKnown.clear()
+        _shuffleEnabled.value = false
+        _shuffleMode.value = ShuffleMode.OFF
+        _smartShuffleAvailable.value = false
+        // Cancel any remaining chunks of the previous queue.
         queueStamp++
-        controller.setMediaItems((listOf(song.copy(queueTier = QueueTier.CONTEXT, queueSource = source)) + kept).map { it.toMediaItem() }, 0, 0L)
-        controller.prepare()
-        controller.play()
     }
 
     private fun tiers(controller: MediaController) = (0 until controller.mediaItemCount).map { controller.getMediaItemAt(it).queueTier }
-
-    /** The songs queued by hand still to come, which starting something else keeps. */
-    private fun handQueued(controller: MediaController): List<Song> =
-        if (controller.mediaItemCount == 0) emptyList()
-        else QueueTimeline.upcomingUser(tiers(controller), controller.currentMediaItemIndex).map { controller.getMediaItemAt(it).toSong() }
 
     /**
      * Replaces the queue with [songs], starting at [startIndex]. With
@@ -523,7 +520,7 @@ class PlayerConnection(private val context: Context) {
         }.let { o ->
             // Songs queued by hand come right after the first song. Smart shuffle
             // slots its picks by position, so it starts on the list alone.
-            val kept = if (mixing || !keepQueued) emptyList() else handQueued(controller)
+            val kept = if (mixing || !keepQueued) emptyList() else controller.handQueued()
             if (kept.isEmpty()) o else {
                 val at = (if (shuffled) 0 else startIndex.coerceIn(o.indices)) + 1
                 o.take(at) + kept + o.drop(at)
@@ -912,11 +909,7 @@ class PlayerConnection(private val context: Context) {
     /** Off, then repeat the whole queue, then repeat the current track. */
     fun cycleRepeatMode() {
         val controller = controller ?: return
-        controller.repeatMode = when (controller.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
-        }
+        controller.repeatMode = nextRepeatMode(controller.repeatMode)
     }
 
     /** Queues [song] right after the current track. */
@@ -1204,4 +1197,44 @@ object AppOnScreen {
     suspend fun awaitShown() {
         if (!shown.value) shown.first { it }
     }
+}
+
+internal fun nextRepeatMode(mode: Int): Int = when (mode) {
+    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+    else -> Player.REPEAT_MODE_OFF
+}
+
+/** The songs queued by hand still to come, which starting something else keeps. */
+private fun Player.handQueued(): List<Song> {
+    if (mediaItemCount == 0) return emptyList()
+    val tiers = (0 until mediaItemCount).map { getMediaItemAt(it).queueTier }
+    return QueueTimeline.upcomingUser(tiers, currentMediaItemIndex).map { getMediaItemAt(it).toSong() }
+}
+
+/** The car can replace the queue directly, without going through the phone controller.
+ * All connections use the player's main looper. Reset them before any queue events arrive. */
+internal object SingleSongPlayback {
+    private val connections = java.util.Collections.newSetFromMap(java.util.WeakHashMap<PlayerConnection, Boolean>())
+
+    fun attach(connection: PlayerConnection) { connections.add(connection) }
+    fun detach(connection: PlayerConnection) { connections.remove(connection) }
+
+    fun reset(source: String?, video: String?) {
+        PlaybackRequests.startAsVideo(video)
+        SmartShuffle.clear()
+        ShuffleMemory.before = null
+        connections.toList().forEach { it.resetForSingleSong(source) }
+    }
+}
+
+/** The song menu and car radio action both seed autoplay and keep hand-queued songs. */
+internal fun Player.startSingleSong(song: Song, source: String?, asVideo: Boolean = false) {
+    SingleSongPlayback.reset(source, song.videoId.takeIf { asVideo })
+    if (shuffleModeEnabled) shuffleModeEnabled = false
+    val kept = handQueued()
+    val seed = song.copy(queueTier = QueueTier.CONTEXT, queueSource = source)
+    setMediaItems((listOf(seed) + kept).map { it.toMediaItem() }, 0, 0L)
+    prepare()
+    play()
 }

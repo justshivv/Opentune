@@ -3,6 +3,7 @@ package com.opentune.playback
 import android.app.Application
 import android.graphics.Bitmap
 import android.os.Bundle
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -10,13 +11,21 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaConstants
 import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
+import com.opentune.data.audiobooks.Audiobooks
+import com.opentune.data.download.DownloadEntry
+import com.opentune.data.download.DownloadState
+import com.opentune.data.download.Downloads
 import com.opentune.data.history.History
+import com.opentune.data.library.SongRef
+import com.opentune.data.model.ShelfItem
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.model.Song
 import com.opentune.data.podcasts.PodcastEpisode
 import com.opentune.data.podcasts.PodcastShow
 import com.opentune.data.podcasts.Podcasts
 import com.opentune.data.settings.AppSettings
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -48,6 +57,8 @@ class CarLibraryTest {
 
     @Before
     fun likeSongs() {
+        car.online = { true }
+        car.loadBook = { _, _ -> throw IOException("No catalogue") }
         LibraryStore.init(context)
         // setLiked puts each newest first, so like in reverse to keep the order.
         songs.reversed().forEach { LibraryStore.setLiked(it, true) }
@@ -56,7 +67,7 @@ class CarLibraryTest {
     @Test
     fun rootHasFourTabsWithIcons() = runBlocking {
         val tabs = car.children(CarLibrary.ROOT, null)
-        assertEquals(listOf(CarLibrary.HOME, CarLibrary.LIBRARY, CarLibrary.PODCASTS, CarLibrary.DOWNLOADS), tabs.map { it.mediaId })
+        assertEquals(listOf(CarLibrary.HOME, CarLibrary.RECENT, CarLibrary.BROWSE, CarLibrary.LIBRARY), tabs.map { it.mediaId })
         assertTrue(tabs.all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.isPlayable == false })
         // Android Auto draws a tab's icon from a resource URI.
         assertTrue(tabs.all { it.mediaMetadata.artworkUri?.scheme == "android.resource" })
@@ -71,29 +82,38 @@ class CarLibraryTest {
         )
         LibraryStore.createPlaylist("Empty")
         val tiles = car.libraryItems()
-        // Downloads is a tab of its own now.
-        assertTrue(tiles.none { it.mediaId == CarLibrary.DOWNLOADS })
+        assertEquals(listOf(CarLibrary.DOWNLOADS, CarLibrary.LIKED), tiles.take(2).map { it.mediaId })
         // A grid tile with no artwork shows Android Auto's broken-image triangle.
         assertTrue(tiles.all { it.mediaMetadata.artworkUri != null })
-        assertEquals("symbol_library_music_rounded", tiles.single { it.mediaMetadata.title == "Empty" }.mediaMetadata.artworkUri?.lastPathSegment)
+        assertEquals(
+            MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_CATEGORY_GRID_ITEM,
+            tiles.single { it.mediaId == CarLibrary.PODCASTS }.mediaMetadata.extras?.getInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_SINGLE_ITEM),
+        )
+        assertTrue(tiles.any { it.mediaId == CarLibrary.PODCASTS })
+        assertTrue(tiles.any { it.mediaId == CarLibrary.BOOKS })
+        val playlists = car.children(tiles.single { it.mediaMetadata.title == "Playlists" }.mediaId, null)
+        assertTrue(playlists.none { it.mediaId == CarLibrary.LIKED })
+        assertTrue(playlists.single { it.mediaMetadata.title == "Empty" }.mediaMetadata.artworkUri != null)
     }
 
     @Test
-    fun downloadedShowsAllThenEachDownloadedList() = runBlocking {
+    fun downloadedPlaylistsShowMusicAndKeepLegacyIds() = runBlocking {
         val done = com.opentune.data.download.DownloadState.DONE
         // First and third on the phone; the second still to come.
         songs.forEachIndexed { i, s ->
             val ref = com.opentune.data.library.SongRef(s.videoId, s.title, s.artist, s.thumbnailUrl)
+            val file = java.io.File(context.cacheDir, s.videoId).apply { writeText("local audio") }
             com.opentune.data.download.Downloads.put(s.videoId) {
-                com.opentune.data.download.DownloadEntry(ref, if (i == 1) com.opentune.data.download.DownloadState.QUEUED else done, addedAt = i.toLong())
+                com.opentune.data.download.DownloadEntry(ref, if (i == 1) com.opentune.data.download.DownloadState.QUEUED else done,
+                    path = file.path, addedAt = i.toLong())
             }
         }
         com.opentune.data.download.DownloadedLists.save("PLmix", "Road trip", "", null, songs.map { it.videoId })
         // One picked on its own: too few to show as a list, as on the app's Downloads page.
         com.opentune.data.download.DownloadedLists.noteSongs("PLfew", "Few", "", null, songs.take(1).map { it.videoId })
         try {
-            val tiles = car.children(CarLibrary.DOWNLOADS, null)
-            assertEquals(listOf(CarLibrary.DOWNLOADS_ALL, "${CarLibrary.DOWNLOADED_LIST}PLmix"), tiles.map { it.mediaId })
+            val tiles = car.children(CarLibrary.DOWNLOAD_PLAYLISTS, null)
+            assertEquals(listOf(CarLibrary.DOWNLOAD_TRACKS, "${CarLibrary.DOWNLOADED_LIST}PLmix"), tiles.map { it.mediaId })
             assertTrue(tiles.all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.artworkUri != null })
             // A list opens to its downloaded songs, in its own order.
             val list = car.children("${CarLibrary.DOWNLOADED_LIST}PLmix", null)
@@ -102,7 +122,8 @@ class CarLibraryTest {
             val legacy = MediaItem.Builder().setMediaId("${CarLibrary.DOWNLOADS}|${songs[0].videoId}").build()
             val queue = CarLibrary(context).resolve(listOf(legacy), 0, 0L)
             // (Other tests may leave downloads of their own in the store, so the whole list is read from it.)
-            val all = com.opentune.data.download.Downloads.doneNow().sortedByDescending { it.addedAt }.map { it.song.videoId }
+            val all = com.opentune.data.download.Downloads.doneNow().sortedByDescending { it.addedAt }
+                .map { it.song.videoId }.filter { com.opentune.data.download.Downloads.fileFor(it) != null }
             assertEquals(all, queue.mediaItems.map { it.mediaId })
             assertTrue(all.indexOf(songs[2].videoId) < all.indexOf(songs[0].videoId))
             assertEquals(all.indexOf(songs[0].videoId), queue.startIndex)
@@ -122,7 +143,7 @@ class CarLibraryTest {
         override fun following() = shows
         override fun inProgress() = listOf(started)
         // The newest of the show is also the one under way; it's listed once, under Continue listening.
-        override suspend fun latest() = listOf(fresh, started)
+        override suspend fun latest(previous: List<PodcastEpisode>) = listOf(fresh, started)
         override suspend fun toTry() = listOf(PodcastShow("MPSPtry", "Try me"))
         override suspend fun episodesOf(browseId: String) = if (browseId == "MPSPshow") listOf(fresh, started) else emptyList()
     }
@@ -160,7 +181,10 @@ class CarLibraryTest {
     fun aNewEpisodeTappedAfterARestartStillKeepsItsPlace() = runBlocking {
         // A new CarLibrary is the app after a restart: nothing listed yet, as when Android Auto
         // plays an episode row it still shows from before.
-        val fresh = CarLibrary(context).apply { podcasts = FakePodcasts() }
+        val fresh = CarLibrary(context).apply {
+            online = { true }
+            podcasts = FakePodcasts()
+        }
         val tapped = MediaItem.Builder().setMediaId("${CarLibrary.PODCAST_NEW}|epFreshNew2").build()
         val queue = fresh.resolve(listOf(tapped), 0, 0L)
         assertEquals(listOf("epFreshNew2"), queue.mediaItems.map { it.mediaId })
@@ -215,23 +239,980 @@ class CarLibraryTest {
     @Test
     fun allDestinationsRemainReachableWhenTabsAreLimited() = runBlocking {
         val browser = MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true)
-        val all = listOf(CarLibrary.HOME, CarLibrary.LIBRARY, CarLibrary.PODCASTS, CarLibrary.DOWNLOADS)
+        val all = listOf(CarLibrary.HOME, CarLibrary.RECENT, CarLibrary.BROWSE, CarLibrary.LIBRARY)
         for (limit in listOf(1, 2, 3, 4, 2, 0)) {
             car.rootRequested(browser, Bundle().apply { putInt(MediaConstants.EXTRAS_KEY_ROOT_CHILDREN_LIMIT, limit) })
             val tabs = car.children(CarLibrary.ROOT, browser)
-            assertEquals(if (limit == 0) 4 else limit, tabs.size)
-            val folder = if (limit == 1) tabs.single().mediaId else CarLibrary.LIBRARY
-            val visible = (tabs + car.children(folder, browser)).map { it.mediaId }.filter { it in all }
-            assertEquals(all, visible)
-            val downloads = car.children(visible.last(), browser)
-            assertEquals(CarLibrary.DOWNLOADS_ALL, downloads.first().mediaId)
+            val expected = when (limit) {
+                1 -> listOf("browse")
+                2 -> listOf(CarLibrary.HOME, CarLibrary.LIBRARY)
+                3 -> listOf(CarLibrary.HOME, CarLibrary.RECENT, CarLibrary.LIBRARY)
+                else -> all
+            }
+            assertEquals(expected, tabs.map { it.mediaId })
+            if (limit == 1) assertEquals(all, car.children("browse", browser).map { it.mediaId })
+            val library = car.children(CarLibrary.LIBRARY, browser).map { it.mediaId }
+            val hidden = if (limit in 2..3) all - expected.toSet() else emptyList()
+            assertEquals(hidden + CarLibrary.DOWNLOADS, library.take(hidden.size + 1))
+            assertEquals(listOf("Playlists", "Albums", "Artists", "Podcasts"),
+                car.children(CarLibrary.DOWNLOADS, browser).map { it.mediaMetadata.title.toString() })
         }
     }
 
     @Test
-    fun theRootIsTrimmedToWhatABrowserCanShow() {
-        assertEquals(4, car.rootTabs(0).size)
-        assertEquals(listOf(CarLibrary.HOME, CarLibrary.LIBRARY, CarLibrary.PODCASTS), car.rootTabs(3).map { it.mediaId })
+    fun browseListsAllSourcesAndReusesCachedEpisodesOffline() = runBlocking {
+        val fake = FakePodcasts()
+        car.podcasts = fake
+        car.loadReleases = { listOf(com.opentune.data.model.HomeShelf("Releases",
+            listOf(ShelfItem("New", "Artist", null, songs[0].videoId, null)))) }
+        car.loadMoods = { listOf(com.opentune.data.model.MoodGenreSection("Relax",
+            listOf(com.opentune.data.model.MoodGenre("Acoustic", "FEmusic_moods", "acoustic:1")))) }
+        assertEquals(listOf(CarLibrary.RELEASES, CarLibrary.PODCAST_NEW, CarLibrary.MOODS, CarLibrary.RADIO),
+            car.children(CarLibrary.BROWSE, null).map { it.mediaId })
+        assertEquals("Acoustic", car.children(CarLibrary.MOODS, null).single().mediaMetadata.title)
+        assertEquals("New", car.children(CarLibrary.RELEASES, null).single().mediaMetadata.title)
+        assertEquals("Part two", car.children(CarLibrary.PODCAST_NEW, null).first().mediaMetadata.title)
+        withDownloadedFiles(listOf(fake.fresh.videoId, songs[0].videoId)) {
+            car.online = { false }
+            assertTrue(car.children(CarLibrary.BROWSE, null).any { it.mediaId == CarLibrary.PODCAST_NEW })
+            assertEquals("Part two", car.children(CarLibrary.PODCAST_NEW, null).first().mediaMetadata.title)
+            assertEquals("New", car.children(CarLibrary.RELEASES, null).single().mediaMetadata.title)
+        }
+    }
+
+    @Test
+    fun carRadioClearsShuffleForThePhoneAndTheSharedQueue() {
+        val phone = PlayerConnection(context)
+        SingleSongPlayback.attach(phone)
+        try {
+            SmartShuffle.startList(songs)
+            SmartShuffle.setOn(true)
+            assertTrue(SmartShuffle.on.value)
+            var queued = emptyList<MediaItem>()
+            var playing = false
+            var shuffle = true
+            val player = java.lang.reflect.Proxy.newProxyInstance(
+                Player::class.java.classLoader, arrayOf(Player::class.java),
+            ) { _, method, args ->
+                when (method.name) {
+                    "getShuffleModeEnabled" -> shuffle
+                    "setShuffleModeEnabled" -> { shuffle = args!![0] as Boolean; null }
+                    "getMediaItemCount" -> 0
+                    "setMediaItems" -> { queued = (args!![0] as List<*>).filterIsInstance<MediaItem>(); null }
+                    "prepare" -> null
+                    "play" -> { playing = true; null }
+                    else -> error(method.name)
+                }
+            } as Player
+            player.startSingleSong(songs.first(), "Test radio")
+            assertTrue(playing && !shuffle)
+            assertEquals(songs.first().videoId, queued.single().mediaId)
+            assertEquals("Test radio", phone.source.value)
+            assertEquals(ShuffleMode.OFF, phone.shuffleMode.value)
+            assertTrue(!SmartShuffle.on.value)
+            assertNull(SmartShuffle.origin.value)
+        } finally {
+            phone.disconnect()
+        }
+    }
+
+    @Test
+    fun independentlyDownloadedAlbumKeepsTiesInInsertionOrder() = runBlocking {
+        val ids = listOf("albumLater1", "albumFirst2", "albumFirst3")
+        withDownloadedFiles(ids) {
+            ids.forEachIndexed { index, id ->
+                Downloads.put(id) { entry ->
+                    val track = requireNotNull(entry)
+                    track.copy(song = track.song.copy(albumName = "Same time"), addedAt = if (index == 0) 2L else 1L)
+                }
+            }
+            val album = car.children(CarLibrary.DOWNLOAD_ALBUMS, null).single { it.mediaMetadata.title == "Same time" }
+            val rows = car.children(album.mediaId, null)
+            assertEquals(listOf(ids[1], ids[2], ids[0]), rows.map { it.mediaId.substringAfter('|') })
+        }
+    }
+
+    @Test
+    fun unvalidatedNetworkStillTriesFollowedShowsAndEmptyBooksReportsOffline() = runBlocking {
+        car.online = { false }
+        car.podcasts = FakePodcasts()
+        assertEquals(2, car.showItems(CarLibrary.PODCAST_SHOW + "MPSPshow").size)
+        assertTrue(runCatching { car.children(CarLibrary.BOOKS, null) }.exceptionOrNull() is IOException)
+    }
+
+    @Test
+    fun onlyBooksWithAFallbackUseTheShortDeadline() = runBlocking {
+        Audiobooks.init(context)
+        val calls = mutableListOf<Long>()
+        car.loadBook = { _, timeout ->
+            calls.add(timeout)
+            throw IOException("Offline")
+        }
+        runCatching { car.children(CarLibrary.BOOK_PAGE + "unopened", null) }
+        Audiobooks.save("book:cached/1", 40_000, "Book", "Author")
+        val fallback = car.children(CarLibrary.BOOK_PAGE + "cached", null).single()
+        car.resolve(listOf(fallback), 0, 0L)
+        assertEquals(listOf(0L, 3000L), calls)
+    }
+
+    @Test
+    fun releaseAndMoodShelvesKeepItemsBeyondEightAndPageBeyondOneHundred() = runBlocking {
+        val rows = (1..101).map { ShelfItem("Track $it", "Artist", null, "track$it", null) }
+        val shelf = com.opentune.data.model.HomeShelf("New", rows)
+        car.loadReleases = { listOf(shelf) }
+        car.loadMood = { _, _ -> listOf(shelf) }
+        for (parent in listOf(CarLibrary.RELEASES, "mood:calm:quiet")) {
+            val pages = car.children(parent, null)
+            assertEquals(2, pages.size)
+            assertEquals(100, car.children(pages.first().mediaId, null).size)
+            val last = car.children(pages.last().mediaId, null).single()
+            assertEquals("Track 101", last.mediaMetadata.title)
+            val cold = CarLibrary(context).apply {
+                online = { true }
+                loadReleases = car.loadReleases
+                loadMood = car.loadMood
+            }
+            val old = MediaItem.Builder().setMediaId(last.mediaId).build()
+            assertEquals("Track 101", cold.resolve(listOf(old), 0, 0L).mediaItems.single().mediaMetadata.title)
+        }
+    }
+
+    @Test
+    fun moodPagesRefreshAfterExpiryAndSurviveARefreshFailure() = runBlocking {
+        var now = 0L
+        var calls = 0
+        car.elapsedMs = { now }
+        car.loadMood = { _, _ ->
+            calls++
+            if (calls == 3) throw IOException("Weak signal")
+            listOf(com.opentune.data.model.HomeShelf("Mood", listOf(ShelfItem("Track $calls", "Artist", null, "track$calls", null))))
+        }
+        suspend fun title() = car.children("mood:calm:quiet", null).single().mediaMetadata.title
+        assertEquals("Track 1", title())
+        assertEquals("Track 1", title())
+        now += 601_000
+        assertEquals("Track 2", title())
+        now += 601_000
+        assertEquals("Track 2", title())
+        assertEquals("Track 4", title())
+    }
+
+    @Test
+    fun offlineRecentsAndShortcutsFindAnAlbumAfterMemoryIsCleared() = runBlocking {
+        val cache = com.opentune.data.library.LibraryCache
+        val store = com.opentune.data.history.ListenedCollections
+        val id = "MPREb_album"
+        val enabled = AppSettings.library.value.cachePlaylists
+        AppSettings.updateLibrary { it.copy(cachePlaylists = true) }
+        cache.init(context)
+        store.init(context)
+        try {
+            cache.save(com.opentune.data.Collection(id, "Saved", "Artist", null, songs), cache.owner())
+            cache.dropMemory()
+            val page = File(context.filesDir, "library-cache/pages").listFiles()!!.single { it.name.endsWith(".json") }
+            assertTrue(page.setLastModified(1_000_000L))
+            assertNull(cache.peek(id))
+            store.played(id, "Saved", "Artist", null)
+            car.online = { false }
+            withDownloadedFiles(listOf(songs.first().videoId)) {
+                assertTrue(car.children(CarLibrary.RECENT, null).any { it.mediaId.endsWith(id) })
+                assertNull(cache.peek(id))
+                assertEquals(1_000_000L, page.lastModified())
+                assertTrue(car.children(CarLibrary.HOME, null).any { it.mediaId.endsWith(id) })
+                assertNull(cache.peek(id))
+            }
+        } finally {
+            store.clear()
+            cache.clearPlaylists()
+            AppSettings.updateLibrary { it.copy(cachePlaylists = enabled) }
+        }
+    }
+
+    @Test
+    fun savedIdsCannotRecreateAnExplicitSongAfterFiltering() = runBlocking {
+        car.hideExplicit = { true }
+        val song = songs.first().copy(isExplicit = true)
+        LibraryStore.setLiked(song, false)
+        LibraryStore.setLiked(song, true)
+        car.loadReleases = { listOf(com.opentune.data.model.HomeShelf("New",
+            listOf(ShelfItem("Hidden", "Artist", null, song.videoId, null, explicit = true)))) }
+        // A stale download can predate the explicit label in the new listing.
+        Downloads.put(song.videoId) { DownloadEntry(SongRef.of(song.copy(isExplicit = false)), DownloadState.FAILED) }
+        for (key in listOf("liked", "releases:0")) {
+            val row = MediaItem.Builder().setMediaId("$key|${song.videoId}").build()
+            assertTrue(runCatching { car.resolve(listOf(row), 0, 0L) }.exceptionOrNull() is UnsupportedOperationException)
+        }
+    }
+
+    @Test
+    fun missingRowsNeedAnExplicitLabelToBeRejected() = runBlocking {
+        car.hideExplicit = { true }
+        val id = songs.last().videoId
+        val row = MediaItem.Builder().setMediaId("liked|$id").build()
+        LibraryStore.setLiked(songs.last(), false)
+        assertEquals(id, car.resolve(listOf(row), 0, 0L).mediaItems.single().mediaId)
+        car.online = { false }
+        val old = MediaItem.Builder().setMediaId("collection:VLmissing|$id").build()
+        LibraryStore.createPlaylist("Explicit", songs.last().copy(isExplicit = true))
+        assertTrue(runCatching { car.resolve(listOf(old), 0, 0L) }.exceptionOrNull() is UnsupportedOperationException)
+    }
+
+    @Test
+    fun hiddenRowsStayHiddenWhenOnlyHistoryOrDiskKnowsTheLabel() = runBlocking {
+        val cache = com.opentune.data.library.LibraryCache
+        val enabled = AppSettings.library.value.cachePlaylists
+        AppSettings.updateLibrary { it.copy(cachePlaylists = true) }
+        cache.init(context)
+        History.init(context)
+        car.online = { false }
+        car.hideExplicit = { true }
+        val disk = songs[0].copy(videoId = "diskHidden1", isExplicit = true)
+        val history = songs[1].copy(videoId = "pastHidden2", isExplicit = true)
+        try {
+            cache.save(com.opentune.data.Collection("VLhidden", "List", "", null, listOf(disk)), cache.owner())
+            cache.dropMemory()
+            History.record(history, 90_000)
+            for (id in listOf(disk.videoId, history.videoId)) {
+                val row = MediaItem.Builder().setMediaId("collection:VLhidden|$id").build()
+                assertTrue(runCatching { car.toQueueItem(row) }.exceptionOrNull() is UnsupportedOperationException)
+                assertTrue(runCatching { car.resolve(listOf(row), 0, 0L) }.exceptionOrNull() is UnsupportedOperationException)
+            }
+        } finally {
+            cache.clearPlaylists()
+            AppSettings.updateLibrary { it.copy(cachePlaylists = enabled) }
+        }
+    }
+
+    @Test
+    fun movedShelvesStillResolveByVideoId() = runBlocking {
+        val rows = songs.map { com.opentune.data.model.HomeShelf(it.title,
+            listOf(ShelfItem(it.title, it.artist, null, it.videoId, null))) }
+        car.loadHome = { rows }
+        car.loadReleases = { rows }
+        car.loadMood = { _, _ -> rows }
+        for (parent in listOf("home", "releases", "mood:calm:quiet")) {
+            val item = MediaItem.Builder().setMediaId("$parent:0|${songs.last().videoId}").build()
+            assertEquals("Third", car.resolve(listOf(item), 0, 0L).mediaItems.single().mediaMetadata.title)
+        }
+    }
+
+    @Test
+    fun cachedPlaylistTapImmediatelyUsesItsWholeQueue() = runBlocking {
+        val cache = com.opentune.data.library.LibraryCache
+        val enabled = AppSettings.library.value.cachePlaylists
+        AppSettings.updateLibrary { it.copy(cachePlaylists = true) }
+        cache.init(context)
+        try {
+            cache.save(com.opentune.data.Collection("VLcar", "List", "", null, songs), cache.owner())
+            cache.dropMemory()
+            withDownloadedFiles(listOf(songs[1].videoId)) {
+                car.online = { false }
+                val offline = car.children("collection:VLcar", null).single()
+                car.online = { true }
+                val restored = car.resolve(listOf(offline), 0, 0L)
+                assertEquals(songs.map { it.videoId }, restored.mediaItems.map { it.mediaId })
+                assertEquals(1, restored.startIndex)
+            }
+            val row = car.children("collection:VLcar", null)[1]
+            val resolved = kotlinx.coroutines.withTimeout(2_000) { car.resolve(listOf(row), 0, 0L) }
+            assertEquals(songs.map { it.videoId }, resolved.mediaItems.map { it.mediaId })
+            assertEquals(1, resolved.startIndex)
+        } finally {
+            cache.clearPlaylists()
+            AppSettings.updateLibrary { it.copy(cachePlaylists = enabled) }
+        }
+    }
+
+    @Test
+    fun recentsIgnoreProgressTicksWithoutVisibleChanges() = runBlocking {
+        Audiobooks.init(context)
+        Audiobooks.save("book:recent/1", 20_000, "Recent", "Author")
+        car.children(CarLibrary.RECENT, null)
+        Audiobooks.save("book:recent/1", 35_000, "Recent", "Author")
+        var notifications = 0
+        car.notifyRecents { notifications++; true }
+        Audiobooks.save("book:recent/1", 45_000, "Recent", "Author")
+        car.notifyRecents { notifications++; true }
+        assertEquals(1, notifications)
+        Audiobooks.save("book:other/1", 25_000, "Other", "Author")
+        car.notifyRecents { false }
+        car.children(CarLibrary.RECENT, null)
+        car.notifyRecents { notifications++; true }
+        assertEquals(2, notifications)
+    }
+
+    @Test
+    fun unvalidatedShowDoesNotReuseStaleNetworkRows() = runBlocking {
+        val fake = FakePodcasts()
+        car.podcasts = fake
+        val parent = CarLibrary.PODCAST_SHOW + "MPSPshow"
+        assertEquals(2, car.showItems(parent).size)
+        car.online = { false }
+        car.podcasts = object : PodcastSource by fake {
+            override suspend fun episodesOf(browseId: String): List<PodcastEpisode> = throw IOException("Offline")
+        }
+        Podcasts.starting(fake.started)
+        withDownloadedFiles(listOf(fake.started.videoId)) {
+            assertTrue(car.showItems(parent).single().mediaId.endsWith(fake.started.videoId))
+        }
+        assertTrue(runCatching { car.showItems(parent) }.exceptionOrNull() is IOException)
+    }
+
+    @Test
+    fun unvalidatedShowReturnsDownloadsThenPublishesLiveRows() = runBlocking {
+        val fake = FakePodcasts()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val changed = kotlinx.coroutines.CompletableDeferred<String>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val browser = CarLibrary(context, background = scope, onRowsChanged = { key, _ -> changed.complete(key) })
+        browser.online = { false }
+        browser.podcasts = object : PodcastSource by fake {
+            override suspend fun episodesOf(browseId: String): List<PodcastEpisode> {
+                calls.incrementAndGet()
+                release.await()
+                return fake.episodesOf(browseId)
+            }
+        }
+        val parent = CarLibrary.PODCAST_SHOW + "MPSPshow"
+        Podcasts.starting(fake.started)
+        try {
+            withDownloadedFiles(listOf(fake.started.videoId)) {
+                assertTrue(browser.showItems(parent).single().mediaId.endsWith(fake.started.videoId))
+                release.complete(Unit)
+                kotlinx.coroutines.withTimeout(5000) {
+                    while (!changed.isCompleted) {
+                        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                        kotlinx.coroutines.delay(10)
+                    }
+                }
+                assertEquals(parent, changed.await())
+                repeat(2) { assertEquals(2, browser.showItems(parent).size) }
+                assertEquals(1, calls.get())
+            }
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
+    @Test
+    fun filteredResumeStartsNextTrackAtZeroAndSkipsEmptyQueues() = runBlocking {
+        val refs = songs.map(SongRef::of).mapIndexed { i, ref -> ref.copy(explicit = i == 1) }
+        val browser = CarLibrary(context) { QueueStore.Saved(refs, 1, 35_000L) }
+        browser.hideExplicit = { true }
+        browser.online = { true }
+        val result = requireNotNull(browser.resumeQueue())
+        assertEquals(listOf(songs.first().videoId, songs.last().videoId), result.mediaItems.map { it.mediaId })
+        assertEquals(1, result.startIndex)
+        assertEquals(0L, result.startPositionMs)
+        assertEquals("Third", browser.homeResumeItems().first().mediaMetadata.subtitle)
+        val empty = CarLibrary(context) { QueueStore.Saved(listOf(refs[1]), 0, 35_000L) }
+        empty.hideExplicit = { true }
+        assertNull(empty.resumeQueue())
+    }
+
+    @Test
+    fun resumeRejectsHiddenLiveSongAndWrapsAtEnd() = runBlocking {
+        val hidden = songs.last().copy(isExplicit = true)
+        val saved = QueueStore.Saved(listOf(SongRef.of(songs.first()), SongRef.of(hidden)), 1, 48_000L)
+        val browser = CarLibrary(context) { saved }
+        browser.hideExplicit = { true }
+        browser.online = { true }
+        val tile = browser.homeResumeItems().first()
+        assertEquals("First", tile.mediaMetadata.subtitle)
+        val resumed = browser.resolve(listOf(tile), 0, 0L, currentItem = hidden.toMediaItem())
+        assertEquals(songs.first().videoId, resumed.mediaItems.single().mediaId)
+        assertEquals(0, resumed.startIndex)
+        assertEquals(0L, resumed.startPositionMs)
+    }
+
+    @Test
+    fun phoneRestartPreservesHiddenQueueWhileCarResumeSkipsIt() = runBlocking {
+        val previous = AppSettings.library.value.hideExplicit
+        QueueStore.init(context)
+        val hidden = songs.last().copy(isExplicit = true)
+        val saved = QueueStore.Saved(listOf(SongRef.of(hidden), SongRef.of(songs[1])), 0, 38_000L)
+        AppSettings.updateLibrary { it.copy(hideExplicit = true) }
+        QueueStore.save(saved)
+        try {
+            val service = Robolectric.buildService(PlaybackService::class.java).create()
+            try {
+                val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true)
+                val player = service.get().onGetSession(controller)!!.player
+                assertEquals(2, player.mediaItemCount)
+                assertEquals(hidden.videoId, player.currentMediaItem?.mediaId)
+                val tile = MediaItem.Builder().setMediaId(CarLibrary.RESUME_QUEUE).build()
+                val result = car.resolve(listOf(tile), 0, 0L, currentItem = player.currentMediaItem)
+                assertEquals(songs[1].videoId, result.mediaItems.single().mediaId)
+                assertEquals(0L, result.startPositionMs)
+            } finally {
+                service.destroy()
+            }
+            val kept = requireNotNull(QueueStore.load())
+            assertEquals(saved.songs.map { it.videoId }, kept.songs.map { it.videoId })
+            assertEquals(true, kept.songs.first().explicit)
+            assertEquals(saved.index, kept.index)
+            assertEquals(saved.positionMs, kept.positionMs)
+        } finally {
+            QueueStore.clear()
+            AppSettings.updateLibrary { it.copy(hideExplicit = previous) }
+        }
+    }
+
+    @Test
+    fun savedMixIdsUseUnfilteredDailyGenreAndDiscoverRows() = runBlocking {
+        val daily = com.opentune.data.history.DailyMixes
+        val snapshots = com.opentune.data.history.MixSnapshots
+        val old = daily.latest
+        val keys = listOf(snapshots.GENRES, snapshots.DISCOVER)
+        val before = keys.associateWith { snapshots.mixes(it).value }
+        car.hideExplicit = { true }
+        try {
+            for ((index, key) in (keys + "daily").withIndex()) {
+                val hidden = songs.first().copy(videoId = "hiddenMix0$index", isExplicit = true)
+                val mix = com.opentune.data.history.DailyMixes.Mix(key, key, "", listOf(hidden))
+                if (key == "daily") daily.publish(listOf(mix)) else snapshots.save(key, listOf(mix))
+                val row = MediaItem.Builder().setMediaId("mix:$key|${hidden.videoId}").build()
+                assertTrue(runCatching { car.resolve(listOf(row), 0, 0L) }.exceptionOrNull() is UnsupportedOperationException)
+            }
+        } finally {
+            daily.publish(old)
+            before.forEach { (key, rows) -> snapshots.save(key, rows) }
+        }
+    }
+
+    @Test
+    fun browseOfflineWithoutCacheReportsAnError() = runBlocking {
+        car.online = { false }
+        try {
+            car.children(CarLibrary.BROWSE, null)
+            throw AssertionError("No cached rows or stations")
+        } catch (_: IOException) {
+            // The service reports a recoverable I/O error.
+        }
+    }
+
+    @Test
+    fun homeOpensFromThePhoneAndOfflineSectionsOnlyListPlayableContent() = runBlocking {
+        val fake = FakePodcasts()
+        val saved = QueueStore.Saved(songs.map(SongRef::of), index = 1, positionMs = 17_000L)
+        val library = CarLibrary(context) { saved }
+        library.podcasts = fake
+        library.loadHome = { throw AssertionError("Home blocked on network") }
+        library.online = { true }
+        val online = library.children(CarLibrary.HOME, null)
+        assertEquals(CarLibrary.RESUME_QUEUE, online.first().mediaId)
+        assertTrue(online.any { it.mediaId.endsWith(fake.started.videoId) })
+        library.online = { false }
+        withDownloadedFiles(listOf(songs[1].videoId)) {
+            val offline = library.children(CarLibrary.HOME, null)
+            assertEquals(CarLibrary.RESUME_QUEUE, offline.first().mediaId)
+            assertTrue(offline.none { it.mediaId.endsWith(fake.started.videoId) })
+            assertTrue(library.children(CarLibrary.LIBRARY, null).any { it.mediaId == CarLibrary.LIKED })
+            assertEquals(listOf("liked|${songs[1].videoId}"), library.children(CarLibrary.LIKED, null).map { it.mediaId })
+            val old = MediaItem.Builder().setMediaId("home:3|${songs[1].videoId}").build()
+            assertEquals(songs[1].videoId, library.resolve(listOf(old), 0, 0).mediaItems.single().mediaId)
+        }
+    }
+
+    @Test
+    fun downloadedBookOpensBeforeTheBackgroundRefreshReturns() = runBlocking {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val library = CarLibrary(context, background = scope)
+        library.online = { true }
+        library.loadBook = { _, _ ->
+            started.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }
+        try {
+            val id = "book:local/1.mp3"
+            withDownloadedFiles(listOf(id)) {
+                val parent = CarLibrary.BOOK_PAGE + "local"
+                val row = kotlinx.coroutines.withTimeout(5000) { library.children(parent, null).single() }
+                kotlinx.coroutines.withTimeout(5000) { started.await() }
+                assertEquals("$parent|$id", row.mediaId)
+                assertEquals(id, library.resolve(listOf(row), 0, 0L).mediaItems.single().mediaId)
+            }
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
+    @Test
+    fun homeUsesExistingMixesAndKeepsOnlyLocalTracksOffline() = runBlocking {
+        val daily = com.opentune.data.history.DailyMixes
+        val original = daily.latest
+        try {
+            daily.publish(listOf(com.opentune.data.history.DailyMixes.Mix("morning", "Morning", "Daily", songs)))
+            val library = CarLibrary(context) { null }
+            library.online = { true }
+            library.loadHome = { throw AssertionError("Mix is already local") }
+            val mix = library.children(CarLibrary.HOME, null).single { it.mediaId == "mix:morning" }
+            val tracks = library.children(mix.mediaId, null)
+            assertEquals(songs.size, tracks.size)
+            assertEquals(1, library.resolve(listOf(tracks[1]), 0, 0L).startIndex)
+            withDownloadedFiles(listOf(songs.last().videoId)) {
+                library.online = { false }
+                val track = library.children(mix.mediaId, null).single()
+                assertEquals("mix:morning|${songs.last().videoId}", track.mediaId)
+            }
+        } finally {
+            daily.publish(original)
+        }
+    }
+
+    @Test
+    fun recentsMergeRepeatedCollectionsWithMusicAndKeepOnlyDownloadsOffline() = runBlocking {
+        val store = com.opentune.data.history.ListenedCollections
+        store.init(context)
+        store.clear()
+        History.init(context)
+        val now = System.currentTimeMillis()
+        History.importJson(JsonArray(listOf(songs[0], songs[1], songs[0]).mapIndexed { index, song ->
+            buildJsonObject {
+                put("videoId", song.videoId)
+                put("title", song.title)
+                put("artist", song.artist)
+                put("playedAt", now - (index + 1) * 60_000L)
+                put("listenedMs", 45_000L)
+            }
+        }))
+        store.played("VLrecent", "Recent list", "", null, now - 100)
+        store.played("VLrecent", "Recent list", "", null, now)
+        val recent = car.children(CarLibrary.RECENT, null)
+        assertEquals("Recent list", recent.first().mediaMetadata.title)
+        assertEquals(1, recent.count { it.mediaId.endsWith("VLrecent") })
+        assertEquals(1, recent.count { it.mediaId.endsWith(songs.first().videoId) })
+        assertTrue(car.children(CarLibrary.HOME, null).any { it.mediaId.endsWith("VLrecent") })
+        car.online = { false }
+        withDownloadedFiles(listOf(songs.first().videoId)) {
+            assertEquals(listOf("recent|${songs.first().videoId}"), car.children(CarLibrary.RECENT, null).map { it.mediaId })
+        }
+        store.clear()
+    }
+
+    @Test
+    fun resumeTileRestoresQueuePositionAndTiersAfterRestart() = runBlocking {
+        val saved = QueueStore.Saved(
+            songs.map(com.opentune.data.library.SongRef::of), index = 1, positionMs = 54_321L, source = "Road trip",
+            tiers = listOf(com.opentune.data.model.QueueTier.CONTEXT, com.opentune.data.model.QueueTier.USER, com.opentune.data.model.QueueTier.AUTOPLAY),
+        )
+        val browser = CarLibrary(context) { saved }.apply { online = { true } }
+        val tile = browser.homeResumeItems().first()
+        assertEquals(CarLibrary.RESUME_QUEUE, tile.mediaId)
+        val resolved = CarLibrary(context) { saved }.apply { online = { true } }.resolve(listOf(tile), 0, 0)
+        assertEquals(songs.map { it.videoId }, resolved.mediaItems.map { it.mediaId })
+        assertEquals(1, resolved.startIndex)
+        assertEquals(54_321L, resolved.startPositionMs)
+        assertEquals(saved.tiers, resolved.mediaItems.map { it.queueTier })
+        assertEquals("Road trip", resolved.mediaItems[1].queueSource)
+    }
+
+    @Test
+    fun downloadedEpisodesAndBooksPlayRealFilesAfterRestart() = runBlocking {
+        val downloads = com.opentune.data.download.Downloads
+        val episode = PodcastEpisode("carEpisode1", "An episode", "A show")
+        Podcasts.starting(episode)
+        val book = Song("book:carTest/01|extra.mp3", "Chapter one", "Reader", null, albumName = "A book")
+        val missing = Song("book:carTest/02.mp3", "Chapter two", "Reader", null, albumName = "A book")
+        val audio = listOf(episode.toSong(), book, missing)
+        val file = java.io.File(context.cacheDir, "spoken-car-test").apply { writeText("local audio") }
+        audio.forEach { song ->
+            downloads.put(song.videoId) {
+                com.opentune.data.download.DownloadEntry(
+                    com.opentune.data.library.SongRef.of(song), com.opentune.data.download.DownloadState.DONE,
+                    path = if (song == missing) null else file.path,
+                )
+            }
+        }
+        try {
+            val show = car.children(CarLibrary.DOWNLOAD_PODCASTS, null).single { it.mediaMetadata.title == "A show" }
+            val bookFolder = car.children(CarLibrary.DOWNLOAD_BOOKS, null).single { it.mediaMetadata.title == "A book" }
+            assertTrue(car.children(CarLibrary.DOWNLOAD_TRACKS, null).none { it.mediaId.endsWith(episode.videoId) || it.mediaId.endsWith(book.videoId) })
+            for ((parent, id) in listOf(show.mediaId to episode.videoId, bookFolder.mediaId to book.videoId)) {
+                val row = car.children(parent, null).single()
+                assertEquals(MediaConstants.EXTRAS_VALUE_STATUS_DOWNLOADED,
+                    row.mediaMetadata.extras?.getLong(MediaConstants.EXTRAS_KEY_DOWNLOAD_STATUS))
+                val cold = CarLibrary(context).resolve(listOf(row), 0, 0L)
+                assertEquals(id, cold.mediaItems.single().mediaId)
+                assertEquals(android.net.Uri.fromFile(file), cold.mediaItems.single().localConfiguration?.uri)
+                val added = CarLibrary(context).toQueueItem(row)
+                assertEquals(id, added.mediaId)
+                assertEquals(android.net.Uri.fromFile(file), added.localConfiguration?.uri)
+            }
+            assertEquals(book.videoId, car.toQueueItem(book.toMediaItem()).mediaId)
+        } finally {
+            file.delete()
+            audio.forEach { song -> downloads.put(song.videoId) { it!!.copy(state = com.opentune.data.download.DownloadState.FAILED) } }
+        }
+    }
+
+    @Test
+    fun downloadsPastTheFirstHundredRemainReachableAndKeepTheirQueue() = runBlocking {
+        val downloads = com.opentune.data.download.Downloads
+        val file = java.io.File(context.cacheDir, "large-car-list").apply { writeText("local audio") }
+        val ids = (1..101).map { "large-car-$it" }
+        val listId = "PL-large-car-list"
+        ids.forEach { id ->
+            downloads.put(id) {
+                com.opentune.data.download.DownloadEntry(com.opentune.data.library.SongRef(id, id, "Artist"),
+                    com.opentune.data.download.DownloadState.DONE, path = file.path)
+            }
+        }
+        com.opentune.data.download.DownloadedLists.save(listId, "Big list", "", null, ids)
+        try {
+            val pages = car.children(CarLibrary.DOWNLOADED_LIST + listId, null)
+            assertEquals(2, pages.size)
+            assertTrue(pages.all { it.mediaMetadata.isBrowsable == true })
+            val item = car.children(pages.last().mediaId, null).single()
+            val restored = CarLibrary(context).resolve(listOf(item), 0, 0)
+            assertEquals(100, restored.startIndex)
+            assertEquals(ids, restored.mediaItems.map { it.mediaId })
+            assertTrue(restored.mediaItems.all { it.localConfiguration?.uri == android.net.Uri.fromFile(file) })
+        } finally {
+            com.opentune.data.download.DownloadedLists.remove(listId)
+            file.delete()
+            ids.forEach { id -> downloads.put(id) { it!!.copy(state = com.opentune.data.download.DownloadState.FAILED) } }
+        }
+    }
+
+    @Test
+    fun continueBooksExcludesAKnownFinishedBookAfterReloadingProgress() = runBlocking {
+        val books = com.opentune.data.audiobooks.Audiobooks
+        books.init(context)
+        val first = "book:carFinished/01.mp3"
+        val last = "book:carFinished/02.mp3"
+        books.rememberChapters("carFinished", listOf(
+            com.opentune.data.audiobooks.Audiobooks.Chapter(first, 1, "First", 60_000),
+            com.opentune.data.audiobooks.Audiobooks.Chapter(last, 2, "Last", 60_000),
+        ))
+        books.save(first, 60_000L, "A book", "Reader", reachedEnd = true)
+        assertTrue(car.homeResumeItems().any { it.mediaId == "${CarLibrary.BOOK_CONTINUE}|$first" })
+        books.save(last, 60_000L, "A book", "Reader", reachedEnd = true)
+        books.init(context)
+        assertTrue(car.homeResumeItems().none { it.mediaId.startsWith("${CarLibrary.BOOK_CONTINUE}|book:carFinished/") })
+    }
+
+    @Test
+    fun finishedChapterStartsAtTheBeginningEvenWithOldSavedProgress() = runBlocking {
+        val book = "finished-book"
+        val last = "book:$book/2.mp3"
+        // A completed book saved by a build without the chapter-end fields.
+        context.getSharedPreferences("audiobooks", 0).edit().putString("progress",
+            """[{"book":"$book","chapter":"$last","pos":60000,"at":1,"title":"Book","author":"Reader","finished":true}]""")
+            .commit()
+        Audiobooks.init(context)
+        val row = MediaItem.Builder().setMediaId("${CarLibrary.BOOK_PAGE}$book|$last").build()
+        assertNull(Audiobooks.resumeAt(last))
+        assertEquals(0L, car.resolve(listOf(row), 0, 0L).startPositionMs)
+    }
+
+    @Test
+    fun chapterEndIsNeverAResumePointEvenWhenTheBookIsUnfinished() = runBlocking {
+        val book = "repeat-book"
+        val first = "book:$book/1.mp3"
+        Audiobooks.init(context)
+        Audiobooks.rememberChapters(book, listOf(
+            Audiobooks.Chapter(first, 1, "First", 60_000),
+            Audiobooks.Chapter("book:$book/2.mp3", 2, "Second", 60_000),
+        ))
+        Audiobooks.save(first, 60_000L, "Book", "Reader", reachedEnd = true)
+        Audiobooks.init(context)
+        val row = MediaItem.Builder().setMediaId("${CarLibrary.BOOK_PAGE}$book|$first").build()
+        assertEquals(false, Audiobooks.progress.value[book]?.finished)
+        assertNull(Audiobooks.resumeAt(first))
+        assertEquals(0L, car.resolve(listOf(row), 0, 0L).startPositionMs)
+        Audiobooks.save(first, 42_000L, "Book", "Reader", durationMs = 60_000L)
+        assertEquals(42_000L, Audiobooks.resumeAt(first))
+    }
+
+    @Test
+    fun continueBookResolvesTheChapterAndPositionAtTheTimeOfTheTap() = runBlocking {
+        val book = "book-progress-changes"
+        val first = "book:$book/1.mp3"
+        val latest = "book:$book/2.mp3"
+        Audiobooks.init(context)
+        Audiobooks.save(first, 45_000L, "Book", "Reader")
+        val tile = car.homeResumeItems().single { it.mediaId == "${CarLibrary.BOOK_CONTINUE}|$first" }
+        Audiobooks.save(latest, 2_000L, "Book", "Reader")
+        val queue = car.resolve(listOf(tile), 0, 45_000L)
+        assertEquals(latest, queue.mediaItems[queue.startIndex].mediaId)
+        assertEquals(2_000L, queue.startPositionMs)
+        assertTrue(CarLibrary.hasExplicitEpisodeStart(queue.mediaItems[queue.startIndex], Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED))
+    }
+
+    @Test
+    fun resumeTileKeepsTheLiveQueueIncludingItsPositionShuffleAndRepeat() = runBlocking {
+        val service = Robolectric.buildService(PlaybackService::class.java).create()
+        try {
+            val controller = MediaSession.ControllerInfo.createTestOnlyControllerInfo("car", 0, 0, 0, 0, true, Bundle.EMPTY, true)
+            val player = service.get().onGetSession(controller)!!.player
+            val live = listOf(songs[1], songs[0]).map { it.toMediaItem() }
+            player.setMediaItems(live, 1, 72_000L)
+            player.shuffleModeEnabled = true
+            player.repeatMode = Player.REPEAT_MODE_ALL
+            val queueBefore = (0 until player.mediaItemCount).map(player::getMediaItemAt)
+            assertEquals(live.map { it.mediaId }, queueBefore.map { it.mediaId })
+            val tile = MediaItem.Builder().setMediaId(CarLibrary.RESUME_QUEUE).build()
+            val resolved = CarLibrary(context) { error("The saved queue must not be read") }
+                .resolve(listOf(tile), 0, 0L, currentItem = player.currentMediaItem)
+            player.setMediaItems(resolved.mediaItems, resolved.startIndex, resolved.startPositionMs)
+            assertEquals(queueBefore, (0 until player.mediaItemCount).map(player::getMediaItemAt))
+            assertEquals(1, player.currentMediaItemIndex)
+            assertEquals(72_000L, player.currentPosition)
+            assertTrue(player.shuffleModeEnabled)
+            assertEquals(Player.REPEAT_MODE_ALL, player.repeatMode)
+        } finally {
+            service.destroy()
+        }
+    }
+
+    @Test
+    fun downloadedBookUsesChapterNumbersThenSupportsOlderFilesWithoutCatalogueData() = runBlocking {
+        Audiobooks.init(context)
+        val known = "numbered-book"
+        val old = "legacy-numbered-book"
+        val one = "book:$known/z-last-name.mp3"
+        val two = "book:$known/b-middle-name.mp3"
+        val ten = "book:$known/a-first-name.mp3"
+        Audiobooks.rememberChapters(known, listOf(
+            Audiobooks.Chapter(ten, 10, "Tenth", 60_000),
+            Audiobooks.Chapter(one, 1, "First", 60_000),
+            Audiobooks.Chapter(two, 2, "Second", 60_000),
+        ))
+        Audiobooks.init(context)
+        val older = (listOf(1, 2, 10, 11)).map { "book:$old/$it.mp3" }
+        val ranked = listOf(one, two, ten)
+        withDownloadedFiles(ranked + older) {
+            val folders = car.children(CarLibrary.DOWNLOAD_BOOKS, null)
+            val knownRows = car.children(folders.single { it.mediaId.endsWith(":$known") }.mediaId, null)
+            val oldRows = car.children(folders.single { it.mediaId.endsWith(":$old") }.mediaId, null)
+            assertEquals(ranked, knownRows.map { it.mediaId.substringAfter('|') })
+            assertEquals(older, oldRows.map { it.mediaId.substringAfter('|') })
+        }
+    }
+
+    @Test
+    fun bookInLibraryPagesAllChaptersAndOldIdsStillQueueTheWholeBook() = runBlocking {
+        val book = "long-library-book"
+        val ids = (1..101).map { "book:$book/$it.mp3" }
+        withDownloadedFiles(ids) {
+            val parent = CarLibrary.BOOK_PAGE + book
+            val pages = car.children(parent, null)
+            assertEquals(2, pages.size)
+            assertEquals(100, car.children(pages.first().mediaId, null).size)
+            val last = car.children(pages.last().mediaId, null).single()
+            assertEquals("$parent|${ids.last()}", last.mediaId)
+            val queue = CarLibrary(context).resolve(listOf(last), 0, C.TIME_UNSET)
+            assertEquals(ids, queue.mediaItems.map { it.mediaId })
+            assertEquals(100, queue.startIndex)
+        }
+    }
+
+    @Test
+    fun accountPlaylistsRefreshEvenWithCacheAndUseItOnlyWhenNeeded() = runBlocking {
+        val cached = listOf(ShelfItem("Old", "", null, null, "PLOld"))
+        val updated = listOf(ShelfItem("New", "", null, null, "PLNew"))
+        assertEquals(updated, car.accountPlaylists(cached, online = true) { updated })
+        assertEquals(emptyList<ShelfItem>(), car.accountPlaylists(cached, online = true) { emptyList() })
+        assertEquals(cached, car.accountPlaylists(cached, online = true) { throw IOException("Disconnected during refresh") })
+        assertEquals(cached, car.accountPlaylists(cached, online = false) { error("An offline browse must not fetch playlists") })
+    }
+
+    @Test
+    fun continueAfterChapterEndUsesNextDownloadedFileWithoutNetwork() = runBlocking {
+        val ids = listOf("book:timer/1.mp3", "book:timer/2.mp3")
+        Audiobooks.init(context)
+        Audiobooks.save(ids.first(), 60_000L, "Timer", "Reader", reachedEnd = true, queueChapters = ids)
+        val saved = Audiobooks.progress.value.getValue("timer")
+        assertEquals(1, saved.resumeIndex(ids))
+        withDownloadedFiles(ids) {
+            car.loadBook = { _, _ -> throw AssertionError("Unexpected network request") }
+            car.loadPopular = { throw AssertionError("Recommendations blocked local books") }
+            assertTrue(car.children(CarLibrary.BOOKS, null).any { it.mediaId == CarLibrary.BOOK_PAGE + "timer" })
+            val tile = car.homeResumeItems().single { it.mediaId.endsWith(ids.first()) }
+            val queue = car.resolve(listOf(tile), 0, 0)
+            assertEquals(ids.last(), queue.mediaItems[queue.startIndex].mediaId)
+            assertEquals("file", queue.mediaItems[queue.startIndex].localConfiguration?.uri?.scheme)
+            assertEquals(0L, queue.startPositionMs)
+        }
+    }
+
+    @Test
+    fun timerAtDurationFinishesTheLastChapterWithoutAnEndedEvent() {
+        Audiobooks.init(context)
+        val ids = listOf("book:sleep/1", "book:sleep/2")
+        Audiobooks.save(ids.last(), 30_000, "Sleep", "Author", durationMs = 30_000, queueChapters = ids)
+        assertTrue(Audiobooks.progress.value.getValue("sleep").finished)
+    }
+
+    @Test
+    fun endedChapterUsesStoredOrderAndNewlyDiscoveredLastRestarts() = runBlocking {
+        Audiobooks.init(context)
+        val ids = (1..3).map { "book:end/$it.mp3" }
+        val chapters = ids.mapIndexed { i, id -> Audiobooks.Chapter(id, i + 1, id, 30_000L) }
+        Audiobooks.save(ids.last(), 30_000, "Book", "Author", reachedEnd = true)
+        car.loadBook = { _, _ -> Audiobooks.BookPage(Audiobooks.Book("end", "Book", "Author"), null, null, chapters) }
+        fun tile(id: String) = MediaItem.Builder().setMediaId("book-continue|$id").build()
+        val restart = car.resolve(listOf(tile(ids.last())), 0, 0L)
+        assertTrue(Audiobooks.progress.value.getValue("end").finished)
+        assertEquals(ids.first(), restart.mediaItems[restart.startIndex].mediaId)
+        Audiobooks.save(ids.first(), 30_000, "Book", "Author", reachedEnd = true)
+        val cold = CarLibrary(context).apply {
+            online = { true }
+            loadBook = { _, _ -> throw IOException("Timeout") }
+        }
+        val next = cold.resolve(listOf(tile(ids.first())), 0, 0L)
+        assertEquals(ids, next.mediaItems.map { it.mediaId })
+        assertEquals(1, next.startIndex)
+    }
+
+    @Test
+    fun tappingAnAlreadyListedFallbackChapterRetriesTheBook() = runBlocking {
+        Audiobooks.init(context)
+        val ids = listOf("book:retry/1", "book:retry/2")
+        Audiobooks.save(ids.first(), 25_000, "Retry", "Reader")
+        val row = car.children(CarLibrary.BOOK_PAGE + "retry", null).single()
+        car.loadBook = { _, _ -> Audiobooks.BookPage(Audiobooks.Book("retry", "Retry", "Reader"), null, null,
+            ids.mapIndexed { i, id -> Audiobooks.Chapter(id, i + 1, id, 50_000L) }) }
+        assertEquals(ids, car.resolve(listOf(row), 0, 0L).mediaItems.map { it.mediaId })
+    }
+
+    @Test
+    fun episodeRefreshKeepsFailedShowsAndReportsCompleteFailure() = runBlocking {
+        val fixed = FakePodcasts()
+        val source = object : PodcastSource {
+            var failAll = false
+            override fun following() = fixed.shows + PodcastShow("bad", "Offline")
+            override fun inProgress() = fixed.inProgress()
+            override suspend fun toTry() = fixed.toTry()
+            override suspend fun episodesOf(browseId: String): List<PodcastEpisode> {
+                if (failAll || browseId == "bad") throw IOException("Offline")
+                return listOf(fixed.fresh)
+            }
+        }
+        val old = fixed.started.copy(showBrowseId = "bad")
+        assertEquals(listOf(fixed.fresh, old), source.latest(listOf(old)))
+        source.failAll = true
+        assertTrue(runCatching { source.latest(listOf(old)) }.exceptionOrNull() is IOException)
+    }
+
+    @Test
+    fun mergedHomeOmitsDuplicateShelvesAndOldReleaseIdsRecoverTitles() = runBlocking {
+        val shelf = com.opentune.data.model.HomeShelf("Fresh", listOf(ShelfItem("Artist song", "Artist", null, "oldId", null)))
+        assertEquals(listOf(shelf), car.mergeHome(listOf(shelf), listOf(shelf)))
+        car.loadReleases = { listOf(shelf) }
+        val row = MediaItem.Builder().setMediaId("releases:0|oldId").build()
+        assertEquals("Artist song", car.resolve(listOf(row), 0, 0L).mediaItems.single().mediaMetadata.title)
+        val fake = FakePodcasts()
+        Podcasts.starting(fake.started)
+        val recent = MediaItem.Builder().setMediaId("recent|epStarted01").build()
+        assertEquals("Part one", car.resolve(listOf(recent), 0, 0L).mediaItems.single().mediaMetadata.title)
+    }
+
+    @Test
+    fun savedShortcutLoadsItsAccountShelfEvenWithALocalQueue() = runBlocking {
+        val browser = CarLibrary(context) { QueueStore.Saved(songs.map(SongRef::of), 0, 0L) }
+        browser.online = { true }
+        browser.loadHome = { listOf(com.opentune.data.model.HomeShelf("Speed dial",
+            listOf(ShelfItem("From account", "Artist", null, "savedTrack", null)), personal = true)) }
+        val row = MediaItem.Builder().setMediaId("home:shortcuts:0|savedTrack").build()
+        val item = browser.resolve(listOf(row), 0, 0L).mediaItems.single()
+        assertEquals("From account", item.mediaMetadata.title)
+    }
+
+    @Test
+    fun savedRecentChapterKeepsItsBookWhenProgressMovedOn() = runBlocking {
+        Audiobooks.init(context)
+        Audiobooks.save("book:moved/2", 30_000, "Moved", "Reader")
+        val old = MediaItem.Builder().setMediaId("recent|book:moved/1").build()
+        val item = car.resolve(listOf(old), 0, 0L).mediaItems.single()
+        assertEquals("book:moved/1", item.mediaId)
+        assertEquals("Moved", item.mediaMetadata.albumTitle)
+        assertEquals("Reader", item.mediaMetadata.artist)
+    }
+
+    @Test
+    fun explicitSongsAreFilteredFromHistoryShortcutsMixesAndLiked() = runBlocking {
+        History.init(context)
+        val explicit = songs.first().copy(isExplicit = true)
+        LibraryStore.setLiked(explicit, false)
+        LibraryStore.setLiked(explicit, true)
+        History.record(explicit, 90_000)
+        val daily = com.opentune.data.history.DailyMixes
+        val before = daily.latest
+        try {
+            daily.publish(listOf(com.opentune.data.history.DailyMixes.Mix("test", "Test", "", listOf(explicit, songs[1]))))
+            car.hideExplicit = { true }
+            for (parent in listOf(CarLibrary.RECENT, CarLibrary.HOME, "mix:test", CarLibrary.LIKED)) {
+                assertTrue(car.children(parent, null).none { it.mediaId.endsWith(explicit.videoId) })
+            }
+            car.hideExplicit = { false }
+            assertTrue(car.children(CarLibrary.RECENT, null).any { it.mediaId.endsWith(explicit.videoId) })
+        } finally {
+            daily.publish(before)
+        }
+    }
+
+    @Test
+    fun lastChapterCanBeInferredWithoutCatalogue() = runBlocking {
+        Audiobooks.init(context)
+        val queue = listOf("book:fromQueue/one", "book:fromQueue/two")
+        Audiobooks.save(queue.last(), 40_000, "Book", "Author", reachedEnd = true, queueChapters = queue)
+        assertTrue(Audiobooks.progress.value.getValue("fromQueue").finished)
+        val files = listOf("book:fromFiles/10.mp3", "book:fromFiles/2.mp3")
+        withDownloadedFiles(files) {
+            Audiobooks.save(files.first(), 40_000, "Book", "Author", reachedEnd = true)
+            assertTrue(Audiobooks.progress.value.getValue("fromFiles").finished)
+        }
+    }
+
+    @Test
+    fun missingChapterInFallbackReloadsTheCatalogueWhenTapped() = runBlocking {
+        val id = "retried"
+        val parent = CarLibrary.BOOK_PAGE + id
+        val ids = listOf("book:retried/1.mp3", "book:retried/2.mp3")
+        withDownloadedFiles(ids.take(1)) {
+            assertEquals(1, car.children(parent, null).size)
+            car.loadBook = { _, _ -> Audiobooks.BookPage(Audiobooks.Book(id, "Title", "Author"), null, null,
+                ids.mapIndexed { index, chapter -> Audiobooks.Chapter(chapter, index + 1, chapter, 50_000L) }) }
+            val tapped = MediaItem.Builder().setMediaId("$parent|${ids.last()}").build()
+            val queue = car.resolve(listOf(tapped), 0, 0L)
+            assertEquals(ids, queue.mediaItems.map { it.mediaId })
+            assertEquals(1, queue.startIndex)
+        }
+    }
+
+    @Test
+    fun emptyFailedBookReturnsAnErrorAndRecommendationsAreCached() = runBlocking {
+        try {
+            car.children(CarLibrary.BOOK_PAGE + "absent", null)
+            throw AssertionError("Expected an I/O error")
+        } catch (_: IOException) {
+            // PlaybackService translates this into ERROR_IO.
+        }
+        Audiobooks.init(context)
+        var requests = 0
+        car.loadPopular = {
+            requests++
+            listOf(Audiobooks.Book("discover", "New title", "Author"))
+        }
+        repeat(2) { assertTrue(car.children(CarLibrary.BOOKS, null).any { it.mediaId.endsWith("discover") }) }
+        assertEquals(1, requests)
+    }
+
+    private suspend fun withDownloadedFiles(ids: List<String>, check: suspend () -> Unit) {
+        val file = File(context.cacheDir, "car-chapter.mp3").apply { writeText("local audio") }
+        ids.forEach { id ->
+            Downloads.put(id) { DownloadEntry(SongRef(id, id, "Reader"), DownloadState.DONE, path = file.path) }
+        }
+        try {
+            check()
+        } finally {
+            file.delete()
+            ids.forEach { id -> Downloads.put(id) { it!!.copy(state = DownloadState.FAILED) } }
+        }
     }
 
     @Test
@@ -292,8 +1273,7 @@ class CarLibraryTest {
     @Test
     fun libraryOpensLiked() = runBlocking {
         val library = car.children(CarLibrary.LIBRARY, null)
-        assertEquals(CarLibrary.LIKED, library.first().mediaId)
-        val liked = car.children(CarLibrary.LIKED, null)
+        val liked = car.children(library.single { it.mediaId == CarLibrary.LIKED }.mediaId, null)
         assertEquals(songs.map { "${CarLibrary.LIKED}|${it.videoId}" }, liked.map { it.mediaId })
         assertTrue(liked.all { it.mediaMetadata.isPlayable == true })
         // Artwork goes through the app's content provider, which Android Auto can read.

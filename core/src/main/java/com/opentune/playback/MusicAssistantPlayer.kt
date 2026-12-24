@@ -497,6 +497,7 @@ class MusicAssistantPlayer(
     }
 
     override fun handleSetMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> {
+        if (CarLibrary.keepsCurrentQueue(mediaItems)) return Futures.immediateVoidFuture()
         val index = if (startIndex == C.INDEX_UNSET) 0 else startIndex.coerceIn(0, (mediaItems.size - 1).coerceAtLeast(0))
         val position = if (startPositionMs == C.TIME_UNSET) 0 else startPositionMs
         // Something new picked while casting: it goes to the speaker, unless nothing's been sent yet.
