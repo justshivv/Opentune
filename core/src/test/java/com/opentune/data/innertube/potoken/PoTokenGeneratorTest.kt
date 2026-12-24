@@ -62,7 +62,10 @@ class PoTokenGeneratorTest {
     }
 
     private fun generator(timeoutMs: Long = TIMEOUT_MS, create: suspend () -> PoTokenMinter) =
-        PoTokenGenerator({ true }, create, timeoutMs, Dispatchers.Unconfined)
+        PoTokenGenerator({ true }, create, timeoutMs, Dispatchers.Unconfined, clockNs = { System.nanoTime() + sleptNs })
+
+    /** Time the phone spent asleep, which the WebView spent too. */
+    @Volatile private var sleptNs = 0L
 
     /** Polls instead of sleeping a fixed time, so a slow CI machine doesn't fail the test. */
     private suspend fun until(what: String, check: () -> Boolean) {
@@ -341,11 +344,11 @@ class PoTokenGeneratorTest {
     fun `a call that runs out just after starting to mint keeps the new WebView`() = runBlocking {
         val created = AtomicInteger()
         val gate = CompletableDeferred<Unit>()
-        val minter = FakeMinter(gatedId = "session", gate = gate, slowId = "video1", slowMs = 300)
+        val minter = FakeMinter(gatedId = "session", gate = gate, slowId = "video1", slowMs = TIMEOUT_MS)
         val generator = generator { created.incrementAndGet(); minter }
 
         // The set-up takes most of the call's time; its first mint, healthy but not instant,
-        // doesn't fit in what's left.
+        // doesn't fit in what's left (however late the call got going).
         val call = async(Dispatchers.Default) { generator.getWebClientPoToken("video1", "session") }
         delay(TIMEOUT_MS - 150)
         gate.complete(Unit)
@@ -355,6 +358,22 @@ class PoTokenGeneratorTest {
         assertFalse("a healthy WebView that just finished setting up must be kept", minter.closed)
         assertEquals("pot-video2", generator.getWebClientPoToken("video2", "session")?.playerRequestPoToken)
         assertEquals(1, created.get())
+    }
+
+    @Test
+    fun `a WebView that sat ready while the phone slept is not taken for new`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val created = AtomicInteger()
+        val first = FakeMinter(gatedId = "session", gate = gate, hangOn = "video2")
+        val generator = generator { if (created.incrementAndGet() == 1) first else FakeMinter() }
+        assertNull(generator.getWebClientPoToken("video1", "session"))
+        gate.complete(Unit)
+        until("the set-up is ready") { generator.hasReadySetUp() }
+
+        sleptNs = 3_600_000_000_000L
+        assertNull(generator.getWebClientPoToken("video2", "session"))
+        until("the hung WebView is closed") { first.closed }
+        assertEquals("pot-video3", generator.getWebClientPoToken("video3", "session")?.playerRequestPoToken)
     }
 
     @Test

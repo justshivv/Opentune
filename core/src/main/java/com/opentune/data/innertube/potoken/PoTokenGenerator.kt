@@ -28,6 +28,8 @@ class PoTokenGenerator internal constructor(
     private val timeoutMs: Long,
     // WebView calls belong on the main thread; tests run without one.
     private val mainDispatcher: CoroutineDispatcher,
+    /** Counts the time the phone sleeps too: a WebView gets old meanwhile. */
+    private val clockNs: () -> Long = android.os.SystemClock::elapsedRealtimeNanos,
 ) {
     constructor(context: Context) : this(
         checkWebView = { runCatching { CookieManager.getInstance() }.isSuccess },
@@ -48,7 +50,7 @@ class PoTokenGenerator internal constructor(
     @Volatile // also read without the lock, by a call deciding whether its WebView was taken away
     private var webPoTokenGenerator: PoTokenMinter? = null
 
-    /** When the stored WebView's set-up finished ([System.nanoTime]). Guarded by [webPoTokenGenLock]. */
+    /** When the stored WebView's set-up finished ([clockNs]). Guarded by [webPoTokenGenLock]. */
     private var committedSetUpAt = 0L
 
     /** The last WebView to give a player token: one that isn't new, so may be taken for hung. */
@@ -64,12 +66,11 @@ class PoTokenGenerator internal constructor(
      * [minter] holds the WebView from the moment it exists until a caller takes it or the
      * set-up is dropped, so whichever comes last closes it and none is leaked.
      */
-    private class Startup(val sessionId: String) {
-        val startedAt = System.nanoTime()
+    private class Startup(val sessionId: String, val startedAt: Long) {
         val minter = AtomicReference<PoTokenMinter?>(null)
         lateinit var streamingPot: Deferred<String>
 
-        /** When it finished ([System.nanoTime]), or 0 while it runs or if it failed. */
+        /** When it finished ([clockNs]), or 0 while it runs or if it failed. */
         @Volatile var finishedAt = 0L
     }
 
@@ -78,11 +79,11 @@ class PoTokenGenerator internal constructor(
 
     /** What one call is doing, so its timeout handling touches only its own WebView. */
     private inner class Attempt {
-        val startedAt = System.nanoTime()
+        val startedAt = clockNs()
         /** [closes] when the call began: a call close() cut short doesn't retry. */
         val closesAtStart = closes.get()
         @Volatile var minter: PoTokenMinter? = null
-        /** When [minter]'s set-up finished ([System.nanoTime]). */
+        /** When [minter]'s set-up finished ([clockNs]). */
         @Volatile var minterSetUpAt = 0L
         /** When the set-up this call last took finished. */
         @Volatile var takenSetUpAt = 0L
@@ -149,7 +150,7 @@ class PoTokenGenerator internal constructor(
                     val notNew = minter === provenMinter ||
                         attempt.mintStartedAt - attempt.minterSetUpAt >= NEW_FOR_TIMEOUTS * timeoutMs * 1_000_000
                     notNew && minter.answerCount == attempt.answersAtStart &&
-                        System.nanoTime() - attempt.mintStartedAt >= mintHangMs * 1_000_000
+                        clockNs() - attempt.mintStartedAt >= mintHangMs * 1_000_000
                 }
                     ?.let { hung -> initScope.launch { closeIfCurrent(hung, attempt.answersAtStart) } }
                 null
@@ -232,7 +233,7 @@ class PoTokenGenerator internal constructor(
         }
         dropPending()
         TrackLog.d(TAG, "Creating new PoTokenWebView (forceRecreate=$forceRecreate)")
-        val startup = Startup(sessionId)
+        val startup = Startup(sessionId, clockNs())
         startup.streamingPot = initScope.async {
             try {
                 val newGenerator = createMinter()
@@ -240,7 +241,7 @@ class PoTokenGenerator internal constructor(
                 // The streaming poToken needs to be generated exactly once before generating
                 // any other (player) tokens.
                 newGenerator.generatePoToken(sessionId).also {
-                    startup.finishedAt = System.nanoTime()
+                    startup.finishedAt = clockNs()
                     backgroundBadWebViews.set(0) // "in a row": a good set-up clears the count
                 }
             } catch (t: Throwable) {
@@ -392,7 +393,7 @@ class PoTokenGenerator internal constructor(
                 webPoTokenGenerator!! to webPoTokenStreamingPot!!
             }
         attempt.answersAtStart = poTokenGenerator.answerCount
-        attempt.mintStartedAt = System.nanoTime()
+        attempt.mintStartedAt = clockNs()
         attempt.minter = poTokenGenerator
 
         val playerPot = try {

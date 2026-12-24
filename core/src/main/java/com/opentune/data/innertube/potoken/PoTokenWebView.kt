@@ -363,7 +363,11 @@ class PoTokenWebView private constructor(
         // "SyntaxError" comes from Google's challenge/program data, not a broken WebView engine —
         // buildExceptionForJsError's BadWebViewException mapping would permanently disable
         // poTokens for the session in PoTokenGenerator.
-        popPoTokenContinuation(requestKey)?.resumeWithException(PoTokenException(error))
+        popPoTokenContinuation(requestKey)?.let { waiting ->
+            // An error is an answer too: the renderer is alive.
+            answered()
+            waiting.resumeWithException(PoTokenException(error))
+        }
     }
 
     /**
@@ -376,7 +380,10 @@ class PoTokenWebView private constructor(
         val poToken = try {
             u8ToBase64(poTokenU8)
         } catch (t: Throwable) {
-            popPoTokenContinuation(requestKey)?.resumeWithException(t)
+            popPoTokenContinuation(requestKey)?.let { waiting ->
+                answered()
+                waiting.resumeWithException(t)
+            }
             return
         }
 
