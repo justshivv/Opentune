@@ -332,6 +332,23 @@ class StreamLoudnessTest {
         assertEquals(start.result()!!.truePeakDb, broken.result()!!.truePeakDb, 0.01)
     }
 
+    // A decoder whose stamps wander a couple of milliseconds a buffer: still one song, measured whole.
+    @Test fun wanderingStampsStillLeaveAFigure() {
+        StreamLoudness.play("addon:wander", "p", 40_000)
+        StreamLoudness.streamOffset(first); StreamLoudness.streamPeriod("p")
+        val audio = tone(-20.0, 40)
+        var at = 0L
+        while (audio.hasRemaining()) {
+            val piece = audio.slice().apply { limit(minOf(remaining(), 4 * 1024)) }
+            StreamLoudness.feed(piece, C.ENCODING_PCM_16BIT, 2, 44_100, first + at)
+            at += piece.limit() / 4 * 1_000_000L / 44_100 + 2_000
+            audio.position(audio.position() + piece.limit())
+        }
+        StreamLoudness.play(null, "p", 0)
+        lastPeriod = null
+        assertEquals(-6.0, figure("addon:wander")!!.first, 0.3)
+    }
+
     @Test fun aPlayWellUnderWayCanStillLeaveAFigure() {
         StreamLoudness.play("addon:under-way", "p", 60_000)
         play("p", first, tone(-20.0, 40))

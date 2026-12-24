@@ -51,8 +51,6 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
     fun breakHere() {
         state.forEach { it.fill(0.0) }
         history.forEach { it.fill(0.0) }
-        stepEnergy = 0.0
-        stepFill = 0
         settling = tapsPerPhase - 1
     }
 

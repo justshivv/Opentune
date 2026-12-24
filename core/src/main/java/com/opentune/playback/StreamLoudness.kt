@@ -213,7 +213,8 @@ object StreamLoudness {
         }
         playingKey = key; playingPeriod = period; playingDurationMs = durationMs
         wanted = key != null
-        boundHeardMs = 0L
+        // Not known for the moment, the play measured goes on (see [name]), with what it has heard.
+        if (period != null) boundHeardMs = 0L
         worker.execute { name(key, period, durationMs) }
     }
 
@@ -380,6 +381,7 @@ object StreamLoudness {
         val old = bound
         if (old != null && old.period == period && old.key == key) {
             if (durationMs > 0) old.durationMs = durationMs
+            boundHeardMs = old.coverage.heardUs(old.durationMs * 1000) / 1000
             return
         }
         if (old != null) {
@@ -438,10 +440,12 @@ object StreamLoudness {
         val endUs = songUs + frames * 1_000_000L / sampleRate
         // Each moment of the song is counted once: after a seek back, only what's new is metered.
         for (part in s.coverage.add(songUs, endUs)) {
-            val from = ((part[0] - songUs) * sampleRate / 1_000_000L).toInt().coerceIn(0, frames)
-            val to = ((part[1] - songUs) * sampleRate / 1_000_000L).toInt().coerceIn(from, frames)
+            // To the nearest frame, and to the last: rounded down, most buffers lost one, a small jump each time.
+            fun frame(us: Long) = Math.round((us - songUs) * sampleRate / 1_000_000.0).toInt()
+            val from = frame(part[0]).coerceIn(0, frames)
+            val to = (if (part[1] == endUs) frames else frame(part[1])).coerceIn(from, frames)
             if (to > from) {
-                if (s.fedToUs >= 0 && kotlin.math.abs(part[0] - s.fedToUs) > JOIN_US) meter.breakHere()
+                if (s.fedToUs >= 0 && kotlin.math.abs(part[0] - s.fedToUs) > SEAM_US) meter.breakHere()
                 meter.feed(samples, from * channels, to - from)
                 s.fedToUs = part[1]
             }
@@ -520,6 +524,8 @@ object StreamLoudness {
     private const val GAP_US = 1_000_000L
     /** Two stretches this close are one: decoder stamps round to the microsecond. */
     private const val JOIN_US = 1_000L
+    /** Stretches further apart than this are from different places (a seek), not a decoder's stamps wandering. */
+    private const val SEAM_US = 50_000L
     /**
      * Copied over at each new play even with nothing being measured: in a gapless run the next
      * song reaches the sink about half a second before it's heard and named, and a stream that

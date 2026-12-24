@@ -2505,7 +2505,7 @@ class PlaybackService : MediaLibraryService() {
         // all of it: a figure from all but that is as good as it gets, and isn't measured again.
         val blendMs = AppSettings.playback.value.let {
             when {
-                it.automix -> maxOf(it.automixSeconds * 1000L, AUTOMIX_BLEND_MS)
+                it.automix -> if (it.automixSeconds > 0) it.automixSeconds * 1000L else AUTOMIX_BLEND_MS
                 it.crossfadeSeconds > 0 -> it.crossfadeSeconds * 1000L
                 else -> null
             }

@@ -270,7 +270,8 @@ object Core {
         com.opentune.data.history.ListenedCollections.flush()
         Downloads.flush()
         com.opentune.data.telegram.Telegram.flush()
-        com.opentune.playback.StreamLoudness.flush()
         com.opentune.data.settings.AppSettings.flush()
+        // Last: it may wait a moment for a figure being worked out.
+        com.opentune.playback.StreamLoudness.flush()
     }
 }
