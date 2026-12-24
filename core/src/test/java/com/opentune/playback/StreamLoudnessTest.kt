@@ -293,6 +293,90 @@ class StreamLoudnessTest {
         assertNull(peak)
     }
 
+    // The next song announced just before a skip elsewhere: every song after it used to be taken
+    // for the one before, and none was measured again.
+    @Test fun aSkipJustAfterTheNextSongIsAnnouncedLosesNoSong() {
+        StreamLoudness.play("addon:left", "a", 40_000)
+        play("a", first, tone(-6.0, 5))
+        StreamLoudness.streamPeriod("b")
+        flushed()
+        for ((n, period) in listOf("c", "d").withIndex()) {
+            StreamLoudness.play("addon:skipped-to-$period", period, 40_000)
+            play(period, first + (n + 1) * 100_000_000L, tone(-20.0, 40))
+            StreamLoudness.play(null, period, 0)
+            assertEquals(period, -6.0, figure("addon:skipped-to-$period")!!.first, 0.15)
+        }
+    }
+
+    // Started right at its end, a song's last moments come labelled with the next one.
+    @Test fun theLastMomentsOfASongLabelledWithTheNextAreNotPartOfIt() {
+        StreamLoudness.play(null, "a", 0, levelling = true)
+        play("b", first, tone(-3.0, 1), fromUs = 239_000_000L)
+        StreamLoudness.play("addon:next-song", "b", 40_000)
+        play("b", first + 240_000_000L, tone(-20.0, 40))
+        StreamLoudness.play(null, "b", 0)
+        val (db, peak) = figure("addon:next-song")!!
+        assertEquals(-6.0, db, 0.15)
+        assertEquals(-20.0, peak!!, 0.2)
+    }
+
+    // Two stretches either side of a seek, joined: the jump between them isn't a peak of the song.
+    @Test fun aSeamBetweenStretchesIsNotAPeak() {
+        fun level(v: Float, frames: Int) = FloatArray(frames * 2) { v }
+        val joined = LoudnessMeter(2, 44_100)
+        joined.feed(level(0.9f, 44_100)); joined.feed(level(-0.9f, 44_100))
+        val broken = LoudnessMeter(2, 44_100)
+        broken.feed(level(0.9f, 44_100)); broken.breakHere(); broken.feed(level(-0.9f, 44_100))
+        val start = LoudnessMeter(2, 44_100).apply { feed(level(0.9f, 44_100)) }
+        assertTrue(joined.result()!!.truePeakDb > start.result()!!.truePeakDb + 0.5)
+        assertEquals(start.result()!!.truePeakDb, broken.result()!!.truePeakDb, 0.01)
+    }
+
+    @Test fun aPlayWellUnderWayCanStillLeaveAFigure() {
+        StreamLoudness.play("addon:under-way", "p", 60_000)
+        play("p", first, tone(-20.0, 40))
+        StreamLoudness.awaitIdle()
+        // Two thirds in: too late to start measuring, not to finish.
+        assertFalse(StreamLoudness.canKeep(60_000, fromMs = 40_000))
+        assertTrue(StreamLoudness.mayKeep(60_000, 40_000))
+        StreamLoudness.play("addon:joined-late", "q", 60_000)
+        StreamLoudness.awaitIdle()
+        assertFalse(StreamLoudness.mayKeep(60_000, 40_000))
+    }
+
+    @Test fun aFigureFromHalfASongIsThinUntilABlendedPlayHasGivenAllItCan() {
+        fun heard(period: String, seconds: Int) {
+            StreamLoudness.play("addon:blended", period, 60_000)
+            play(period, first, tone(-20.0, seconds), fromUs = 6_000_000L)
+            StreamLoudness.play(null, period, 0)
+            StreamLoudness.awaitIdle()
+        }
+        assertTrue(StreamLoudness.thin("addon:blended", 60_000, 6_000))
+        heard("one", 32)
+        assertTrue(StreamLoudness.thin("addon:blended", 60_000, 6_000))
+        heard("two", 47)
+        assertFalse(StreamLoudness.thin("addon:blended", 60_000, 6_000))
+    }
+
+    // The service closes and the process may go with it: the figure is on disk by then.
+    @Test fun closingWritesTheFigureOfTheSongPlaying() {
+        val dir = java.nio.file.Files.createTempDirectory("loudness").toFile()
+        val file = StreamLoudness::class.java.getDeclaredField("file").apply { isAccessible = true }
+        val before = file.get(StreamLoudness)
+        val saved = java.io.File(dir, "stream_loudness.json")
+        file.set(StreamLoudness, saved)
+        try {
+            StreamLoudness.play("addon:closing", "p", 40_000)
+            play("p", first, tone(-20.0, 40))
+            StreamLoudness.awaitIdle()
+            StreamLoudness.stop()
+            assertTrue(saved.readText().contains("addon:closing"))
+        } finally {
+            file.set(StreamLoudness, before)
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun withLevellingOffNothingIsCopiedAhead() {
         StreamLoudness.play(null, "a", 0, levelling = false)
         play("a", first, tone(-6.0, 1))

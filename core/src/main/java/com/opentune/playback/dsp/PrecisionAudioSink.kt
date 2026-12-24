@@ -104,7 +104,7 @@ class PrecisionAudioSink(
         val format = audioSinkConfig.format
         // Configured again at each new stream, for its period: whose audio comes next. Audio this
         // sink doesn't read (passed through to a receiver) is measured as no one's.
-        if (meterLevels) com.opentune.playback.StreamLoudness.streamPeriod(audioSinkConfig.mediaPeriodId.takeIf { readable(format) })
+        if (meterLevels) loudness().streamPeriod(audioSinkConfig.mediaPeriodId.takeIf { readable(format) })
         // Consume any offered stream-info depth for this configure even when this output is
         // not a float carrier, so it cannot leak into a later track from another renderer.
         val streamBits = if (meterLevels) com.opentune.playback.BitPerfectUsb.takeFloatSourceBits() else 32
@@ -321,8 +321,14 @@ class PrecisionAudioSink(
      * configures the sink for the new stream's period; FFmpeg's may not (see StreamLoudness.streamOffset).
      */
     override fun setOutputStreamOffsetUs(outputStreamOffsetUs: Long) {
-        if (meterLevels) com.opentune.playback.StreamLoudness.streamOffset(outputStreamOffsetUs)
+        if (meterLevels) loudness().streamOffset(outputStreamOffsetUs)
         super.setOutputStreamOffsetUs(outputStreamOffsetUs)
+    }
+
+    private var metering = false
+    /** The stream meter, told once that this sink is a new one: a player closed before it may have left off mid-change. */
+    private fun loudness() = com.opentune.playback.StreamLoudness.also {
+        if (!metering) { metering = true; it.resetSink() }
     }
 
     override fun playToEndOfStream() {

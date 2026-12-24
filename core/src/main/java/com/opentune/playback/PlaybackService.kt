@@ -2500,12 +2500,21 @@ class PlaybackService : MediaLibraryService() {
         val item = player.currentMediaItem
         val normalizing = AppSettings.playback.value.loudnessNormalization && !BitPerfectUsb.active
         val external = item?.let(::playingRendition) as? PlayingRendition.External
-        // With crossfade on, the second player plays each song's start, so a play here never hears
-        // all of it: a figure from part of a play is as good as it gets, and isn't measured again.
-        val blended = AppSettings.playback.value.let { it.automix || it.crossfadeSeconds > 0 }
-        val key = external?.takeIf { normalizing }?.let { streamKeyFor(item, it) }
-            ?.takeIf { loudnessPickFor(item).let { pick -> pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null && !blended) } }
         val durationMs = player.duration.takeIf { it > 0 } ?: item?.mediaMetadata?.durationMs ?: 0L
+        // With crossfade on, the second player plays each song's start, so a play here never hears
+        // all of it: a figure from all but that is as good as it gets, and isn't measured again.
+        val blendMs = AppSettings.playback.value.let {
+            when {
+                it.automix -> maxOf(it.automixSeconds * 1000L, AUTOMIX_BLEND_MS)
+                it.crossfadeSeconds > 0 -> it.crossfadeSeconds * 1000L
+                else -> null
+            }
+        }
+        val key = external?.takeIf { normalizing }?.let { streamKeyFor(item, it) }?.takeIf { key ->
+            val pick = loudnessPickFor(item)
+            pick == null || (pick.origin == LoudnessOrigin.STREAM && pick.truePeakDb == null &&
+                (blendMs == null || StreamLoudness.thin(key, durationMs, blendMs)))
+        }
         StreamLoudness.play(key, periodPlaying(player), durationMs, levelling = normalizing)
         return key to durationMs
     }
@@ -2632,7 +2641,7 @@ class PlaybackService : MediaLibraryService() {
                         // Only a song long enough to leave a figure says it'll be levelled next time.
                         // Only while its audio is reaching the meter: not with its play still unknown.
                         streamKey != null && StreamLoudness.hearing(periodPlaying(player)) &&
-                            StreamLoudness.canKeep(streamDurationMs, player.currentPosition) -> LoudnessState.MEASURING_PLAY
+                            StreamLoudness.mayKeep(streamDurationMs, player.currentPosition) -> LoudnessState.MEASURING_PLAY
                         else -> LoudnessState.UNAVAILABLE
                     },
                     route = route,
@@ -5065,6 +5074,8 @@ class PlaybackService : MediaLibraryService() {
         const val LOUDNESS_RETRY_MS = 6_000L
         /** A change of level this far into a song is eased in; before, it's simply the song's level. */
         const val LOUDNESS_EASE_AFTER_MS = 1_500L
+        /** What AutoMix may take of a song's start and end when it picks the length itself. */
+        const val AUTOMIX_BLEND_MS = 20_000L
         /** When loudness is applied again after an output came or went: half a second on, then two seconds on. */
         val LOUDNESS_ROUTE_CHECKS_MS = listOf(500L, 1_500L)
         /** How long after a crossfade the song it carried in may still take over its level. */

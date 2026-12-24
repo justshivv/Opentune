@@ -101,6 +101,8 @@ object StreamLoudness {
         var meter: LoudnessMeter? = null
         var format: Pair<Int, Int>? = null
         val coverage = Coverage()
+        /** How far into the song the last audio metered went; -1 for none yet. */
+        var fedToUs = -1L
         /** Audio of another shape came in (another rendition swapped in): what was heard before stands. */
         var frozen = false
     }
@@ -136,6 +138,8 @@ object StreamLoudness {
     private var periodDue = false
     /** A configuration for another play came partway through a stream: the next stream's, it may be. */
     private var periodAhead: Any? = null
+    /** The play a configuration last named, and where its stream started. */
+    private var namedLast: Pair<Any, Long>? = null
     /** Audio copied over since the last new play or flush while nothing was [wanted]. */
     private var leadInUs = 0L
 
@@ -177,8 +181,19 @@ object StreamLoudness {
         kept[key]?.takeIf { it.method == METHOD }?.let { it.lufs - LoudnessCheck.REFERENCE_LUFS to it.truePeakDb }
 
     /** Whether a play of a song [durationMs] long, from [fromMs] in, could leave a figure at all. */
-    fun canKeep(durationMs: Long, fromMs: Long = 0L): Boolean =
-        durationMs >= MIN_SECONDS * 1000 && durationMs - fromMs.coerceAtLeast(0L) >= maxOf(PARTIAL * durationMs, MIN_SECONDS * 1000)
+    fun canKeep(durationMs: Long, fromMs: Long = 0L, heardMs: Long = 0L): Boolean =
+        durationMs >= MIN_SECONDS * 1000 && heardMs + durationMs - fromMs.coerceAtLeast(0L) >= maxOf(PARTIAL * durationMs, MIN_SECONDS * 1000)
+
+    /** Whether the play under way, at [positionMs], can still leave a figure, with what was heard of it so far. */
+    fun mayKeep(durationMs: Long, positionMs: Long): Boolean = canKeep(durationMs, positionMs, boundHeardMs)
+    @Volatile private var boundHeardMs = 0L
+
+    /**
+     * Whether [key]'s figure is from less than a play of a song [durationMs] long could give when
+     * [blendMs] of its start and end play elsewhere (the crossfade's players).
+     */
+    fun thin(key: String, durationMs: Long, blendMs: Long): Boolean =
+        kept[key]?.let { it.method != METHOD || it.seconds * 1000 < BLENDED * (durationMs - 2 * blendMs) } ?: true
 
     /**
      * The play under way is [period] (Media3's period for it: a new one for each play, even of
@@ -198,10 +213,14 @@ object StreamLoudness {
         }
         playingKey = key; playingPeriod = period; playingDurationMs = durationMs
         wanted = key != null
+        boundHeardMs = 0L
         worker.execute { name(key, period, durationMs) }
     }
 
-    /** Stops measuring, keeps what was heard, and writes the figures now: the service is going. */
+    /**
+     * Stops measuring, keeps what was heard, and writes the figures now: the service is going, and
+     * the process may with it, so it waits a moment for that.
+     */
     fun stop() {
         playingKey = null; playingPeriod = null; playingDurationMs = 0L
         wanted = false
@@ -213,6 +232,18 @@ object StreamLoudness {
             pending?.cancel()
             write()
         }
+        settle()
+    }
+
+    /** Writes at once a figure still waiting for its save. */
+    fun flush() {
+        if (!unsaved) return
+        worker.execute { if (unsaved) write() }
+        settle()
+    }
+
+    private fun settle() {
+        runCatching { worker.submit { }.get(STOP_WAIT_MS, TimeUnit.MILLISECONDS) }
     }
 
     /** The audio the sink takes from now on starts its song at [offsetUs] (Media3's offset for it). Playback thread. */
@@ -227,7 +258,9 @@ object StreamLoudness {
         // gapless run) leaves it unknown, and its audio unmeasured, rather than counted as the
         // song before.
         setPeriod(early)
-        periodDue = early == null
+        // One that comes before any audio still has the last word: the early one may be of a stream
+        // that never began (skipped from just then).
+        periodDue = true
     }
 
     private fun setPeriod(period: Any?) {
@@ -240,7 +273,10 @@ object StreamLoudness {
         if (periodDue) {
             // The configuration that follows a new stream names its play.
             periodDue = false
-            setPeriod(period)
+            // Named before, for a stream that began elsewhere on the clock: that was the last of the
+            // song before, labelled with the one read next. It's no part of this song.
+            if (period != null && namedLast?.first == period && namedLast?.second != offsetUs) worker.execute { startOver(period) }
+            named(period)
             return
         }
         if (period == this.period) return
@@ -252,6 +288,11 @@ object StreamLoudness {
         // this sink stops reading (passed through to a receiver) is no one's at once.
         periodAhead = period
         setPeriod(null)
+    }
+
+    private fun named(period: Any?) {
+        if (period != null) namedLast = period to offsetUs
+        setPeriod(period)
     }
 
     /** Whether the main player's sink takes the audio of the play [period]: now, or until a moment ago. */
@@ -266,10 +307,15 @@ object StreamLoudness {
         leadInUs = 0L
         // Nothing of the play before is still to be heard.
         periodBefore = null
-        worker.execute(::flush)
+        // A stream announced and not begun won't: another was gone to.
+        periodAhead = null
+        // Named again elsewhere on the clock now, a play is the same one going on (prepared again
+        // after an error), not the end of another.
+        namedLast = null
+        worker.execute(::dropUnheard)
     }
 
-    /** For tests: the sink as if new, with no stream begun. */
+    /** The main player's sink is a new one, with no stream begun: nothing the last one said holds. Playback thread. */
     internal fun resetSink() {
         offsetUs = 0L
         leadInUs = 0L
@@ -277,6 +323,7 @@ object StreamLoudness {
         periodBefore = null
         periodAhead = null
         periodDue = false
+        namedLast = null
         _heard.value = null
     }
 
@@ -294,6 +341,7 @@ object StreamLoudness {
             periodDue = false
             return
         }
+        periodDue = false
         if (channels <= 0 || sampleRate <= 0 || presentationTimeUs == androidx.media3.common.C.TIME_UNSET) return
         if (!wanted && (!ahead || leadInUs >= LEAD_IN_US)) return
         val width = when (encoding) {
@@ -353,10 +401,19 @@ object StreamLoudness {
         s.key = key
         s.durationMs = durationMs
         bound = s
+        boundHeardMs = s.coverage.heardUs(durationMs * 1000) / 1000
+    }
+
+    /** On the metering thread: what's been taken for [period] so far was another play's. */
+    private fun startOver(period: Any) {
+        val old = segments.remove(period) ?: return
+        val fresh = Segment(period).also { it.key = old.key; it.durationMs = old.durationMs }
+        segments[period] = fresh
+        if (bound === old) { bound = fresh; boundHeardMs = 0L }
     }
 
     /** On the metering thread: the sink was flushed. */
-    private fun flush() {
+    private fun dropUnheard() {
         // Audio copied ahead and not yet named was never heard; it comes again if it's played.
         segments.values.removeIf { it.key == null }
         closed.clear()
@@ -383,8 +440,13 @@ object StreamLoudness {
         for (part in s.coverage.add(songUs, endUs)) {
             val from = ((part[0] - songUs) * sampleRate / 1_000_000L).toInt().coerceIn(0, frames)
             val to = ((part[1] - songUs) * sampleRate / 1_000_000L).toInt().coerceIn(from, frames)
-            if (to > from) meter.feed(samples, from * channels, to - from)
+            if (to > from) {
+                if (s.fedToUs >= 0 && kotlin.math.abs(part[0] - s.fedToUs) > JOIN_US) meter.breakHere()
+                meter.feed(samples, from * channels, to - from)
+                s.fedToUs = part[1]
+            }
         }
+        if (s === bound) boundHeardMs = s.coverage.heardUs(s.durationMs * 1000) / 1000
     }
 
     /** On the metering thread: keeps what [s] heard, if enough. */
@@ -425,7 +487,11 @@ object StreamLoudness {
         worker.submit { }.get(10, TimeUnit.SECONDS)
     }
 
+    /** Whether a figure kept hasn't been written yet. */
+    @Volatile private var unsaved = false
+
     private fun save() {
+        unsaved = true
         pending?.cancel()
         pending = scope.launch {
             delay(3_000)
@@ -438,7 +504,7 @@ object StreamLoudness {
         runCatching {
             val tmp = File(f.parentFile, "stream_loudness.json.tmp")
             tmp.writeText(json.encodeToString(serializer, HashMap(kept)))
-            tmp.renameTo(f)
+            if (tmp.renameTo(f)) unsaved = false
         }
     }
 
@@ -446,6 +512,10 @@ object StreamLoudness {
     const val COMPLETE = 0.98
     const val PARTIAL = 0.5
     private const val MIN_SECONDS = 30.0
+    /** How much of what a crossfaded play can hear a figure needs, not to be measured again. */
+    private const val BLENDED = 0.9
+    /** The longest the service waits, closing, for the last figure to be written. */
+    private const val STOP_WAIT_MS = 500L
     /** The most of a song that may go unheard, anywhere in it, for its peak to stand. */
     private const val GAP_US = 1_000_000L
     /** Two stretches this close are one: decoder stamps round to the microsecond. */

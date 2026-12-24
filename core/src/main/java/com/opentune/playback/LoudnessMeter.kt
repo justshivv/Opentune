@@ -41,6 +41,20 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
     private val history = Array(channels) { DoubleArray(tapsPerPhase) }
     private var historyAt = 0
     private var peak = 0.0
+    /** Samples still to come before points between them can be read: after a [breakHere], the ones around them aren't neighbours. */
+    private var settling = 0
+
+    /**
+     * What's fed next doesn't follow on from what was fed last (a seek): it starts clean. Run
+     * together, the jump between the two would read as a peak neither has.
+     */
+    fun breakHere() {
+        state.forEach { it.fill(0.0) }
+        history.forEach { it.fill(0.0) }
+        stepEnergy = 0.0
+        stepFill = 0
+        settling = tapsPerPhase - 1
+    }
 
     /** Feeds [count] interleaved frames from [samples] (-1..1), starting at [offset]. */
     fun feed(samples: FloatArray, offset: Int = 0, count: Int = (samples.size - offset) / channels) {
@@ -59,6 +73,7 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
                 history[ch][historyAt] = x
                 truePeak(history[ch])
             }
+            if (settling > 0) settling--
             at += channels
             stepEnergy += energy
             if (++stepFill == stepFrames) {
@@ -77,7 +92,7 @@ class LoudnessMeter(private val channels: Int, private val sampleRateHz: Int) {
      */
     private fun truePeak(h: DoubleArray) {
         val sample = abs(h[historyAt]); if (sample > peak) peak = sample
-        if (factor == 1) return
+        if (factor == 1 || settling > 0) return
         for (phase in 0 until factor) {
             var sum = 0.0
             var index = historyAt
