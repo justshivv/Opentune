@@ -76,7 +76,16 @@ object LyricsRepository {
     private const val CLOSE_S = 2.0
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val cache = ConcurrentHashMap<String, Lyrics>()
+
+    /** Songs whose lyrics kept on disk were read this launch. */
+    private val readFromDisk = ConcurrentHashMap.newKeySet<String>()
+
+    /** A long library's lyrics are on disk; this keeps only what's recently been at hand. */
+    private const val MAX_CACHE_ENTRIES = 200
+    private val cache = LyricsMemoryCache(MAX_CACHE_ENTRIES) { key -> readFromDisk.remove(videoIdOfKey(key)) }
+
+    private fun videoIdOfKey(key: String): String =
+        if (key.startsWith("transcript|")) key.removePrefix("transcript|") else key.substringBefore('|')
 
     /** Lyrics saved with a download, so they show offline. */
     private fun offlineFile(videoId: String): File? = Downloads.lyricsFileFor(videoId)
@@ -100,7 +109,9 @@ object LyricsRepository {
     /** Fetches and keeps the lyrics for a downloaded song; called by the download job. */
     suspend fun saveOffline(videoId: String, title: String, artist: String, durationMs: Long) {
         val f = offlineFile(videoId) ?: return
-        val found = lyricsFor(videoId, title, artist, durationMs) ?: return
+        // The offline file is this song's copy: leave it out of the launch cache and disk cache,
+        // or a whole playlist's words stay in memory after the downloads are done.
+        val found = find(videoId, title, artist, durationMs, remember = false).lyrics ?: return
         withContext(Dispatchers.IO) { runCatching { f.writeText(json.encodeToString(Lyrics.serializer(), found)) } }
     }
 
@@ -184,11 +195,12 @@ object LyricsRepository {
 
     /**
      * [fresh] passes over what's kept and keeps nothing itself: the caller compares the
-     * answer with what's kept first.
+     * answer with what's kept first. [remember] false keeps nothing either, for a caller
+     * with its own copy of the lyrics (see [saveOffline]).
      */
     private suspend fun find(
         videoId: String, title: String, credited: String, durationMs: Long,
-        videoTimed: (Lyrics) -> Lyrics = { it }, fresh: Boolean = false,
+        videoTimed: (Lyrics) -> Lyrics = { it }, fresh: Boolean = false, remember: Boolean = true,
     ): Found {
         // Songs saved before the fix carry a card's "Song" or "Video" as their artist: looked up
         // under it, the lyrics found were another song's.
@@ -222,7 +234,9 @@ object LyricsRepository {
             // Kept before a source was added: still good to show at once. Word by word, they're
             // kept as these settings' too; short of it, the new source may have better.
             if (durationMs > 0) keptBefore(videoId, seconds, enabled.map { it.name }, settings.preferWordSynced, chosen)?.let { before ->
-                if (rank(before) >= target) keep(videoId, key, before) else cache[key] = before
+                if (remember) {
+                    if (rank(before) >= target) keep(videoId, key, before) else cache[key] = before
+                }
                 return kept(before, since = true)
             }
         }
@@ -231,7 +245,7 @@ object LyricsRepository {
         // A source picked for this song from the player goes first, on its own, as it comes.
         if (chosen != null) {
             answerOf(chosen, videoId, title, artist, durationMs).await().getOrNull()?.let { LyricsQuality.tidy(clocked(chosen, it), durationMs) }?.let { picked ->
-                if (durationMs > 0 && !fresh) keep(videoId, key, picked)
+                if (durationMs > 0 && !fresh && remember) keep(videoId, key, picked)
                 return Found(picked, true, key = key)
             }
         }
@@ -304,7 +318,7 @@ object LyricsRepository {
         // version's lyrics can match, timed for another cut), and only ones
         // asking again couldn't better.
         val settled = !failed || rank(result) >= target
-        if (result != null && durationMs > 0 && settled && !fresh) keep(videoId, key, result)
+        if (result != null && durationMs > 0 && settled && !fresh && remember) keep(videoId, key, result)
         return Found(result, settled, key = key)
     }
 
@@ -314,9 +328,8 @@ object LyricsRepository {
      * on now less the new ones. Null when nothing like that was kept.
      */
     private fun keptBefore(videoId: String, seconds: Long, enabled: List<String>, preferWordSynced: Boolean, chosen: LyricsSource?): Lyrics? =
-        cache.entries.firstNotNullOfOrNull { (k, v) ->
-            if (!k.startsWith("$videoId|")) return@firstNotNullOfOrNull null
-            v.takeIf { keptUnderEarlierSources(k.removePrefix("$videoId|"), seconds, enabled, preferWordSynced, chosen) }
+        cache.firstByKey { k ->
+            k.startsWith("$videoId|") && keptUnderEarlierSources(k.removePrefix("$videoId|"), seconds, enabled, preferWordSynced, chosen)
         }
 
     /** Whether a kept entry's key ([rest], after the song's id) is these settings' before sources were added. */
@@ -330,9 +343,6 @@ object LyricsRepository {
         return before.size < enabled.size && enabled.filter { it in before } == before
     }
 
-    /** Songs whose lyrics kept on disk were read this launch. */
-    private val readFromDisk = ConcurrentHashMap.newKeySet<String>()
-
     /** Remembers [lyrics] for this launch and the next ones (see [LyricsDisk]). */
     private fun keep(videoId: String, key: String, lyrics: Lyrics) {
         cache[key] = lyrics
@@ -341,7 +351,7 @@ object LyricsRepository {
 
     /** Whether lyrics for [videoId] are at hand, for this launch or kept from an earlier one. */
     fun readyFor(videoId: String): Boolean =
-        cache.keys.any { it.startsWith("$videoId|") } || LyricsDisk.has(videoId)
+        cache.hasKeyStartingWith("$videoId|") || LyricsDisk.has(videoId) || offlineFile(videoId)?.exists() == true
 
     /** A podcast episode's transcript (see [PodcastTranscripts]); asked again later when YouTube didn't answer. */
     private suspend fun transcriptOf(videoId: String, durationMs: Long): Found {

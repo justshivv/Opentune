@@ -33,7 +33,7 @@ object Podcasts {
     private const val SEARCH_EPISODES = "EgWKAQJIAWoKEAkQChAFEAMQBA=="
     internal const val MAX_PROGRESS = 300
     /** Resume only past the first half minute, and not in the last. */
-    private const val RESUME_MIN_MS = 30_000L
+    internal const val RESUME_MIN_MS = 30_000L
 
     /** Topics offered as chips, each a show search. */
     val TOPICS = listOf(
@@ -238,10 +238,11 @@ object Podcasts {
 
     /**
      * The episodes suggestions are drawn from: the last few listened to, one a show; with none
-     * yet, the newest of the subscribed shows.
+     * yet, the newest of the subscribed shows. Episodes only queued or skipped past aren't
+     * listened to: a long queue started a moment ago would otherwise be all of them.
      */
     fun seeds(all: Map<String, Progress> = _progress.value, limit: Int = 3): List<PodcastEpisode> =
-        all.values.sortedByDescending { it.updatedAt }.map { it.episode }
+        all.values.filter { it.listened }.sortedByDescending { it.updatedAt }.map { it.episode }
             .distinctBy { it.showBrowseId ?: it.showTitle }.take(limit)
 
     /** What YouTube Music lists beside [videoId] (its Related tab): similar episodes, and suggested shows. */

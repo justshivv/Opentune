@@ -336,20 +336,25 @@ class PlaybackService : MediaLibraryService() {
      */
     /**
      * Resolves the playing song's picture ahead of time, quietly, so switching
-     * to video finds its address ready instead of asking then. Audio only:
-     * nothing is downloaded and nothing about playback changes.
+     * to video finds its address ready instead of asking then, and caches its
+     * opening so the switch starts from the phone instead of the network.
+     * Skipped on metered or saving links, and only [VIDEO_WARM_BYTES] of the
+     * picture are cached rather than the whole file. Nothing about playback
+     * changes.
      */
     private fun warmVideoPicture(id: String) {
-        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id)) return
+        if (!AppSettings.playback.value.videoModeEnabled || !isYouTubeId(id) || !unmeteredAndFree()) return
         scope.launch(Dispatchers.IO) {
             runCatching {
+                if (!unmeteredAndFree()) return@runCatching
                 val start = com.opentune.data.innertube.VideoQuality.START
                 StreamResolver.resolveVideo(id, start)
                 // And the picture's opening into the cache, so the switch
                 // starts from the phone instead of the network.
                 val factory = preloadCache ?: return@runCatching
                 val spec = androidx.media3.datasource.DataSpec.Builder()
-                    .setUri(videoOnlyUri(id, height = start)).setPosition(0).build()
+                    .setUri(videoOnlyUri(id, height = start)).setPosition(0)
+                    .setLength(VIDEO_WARM_BYTES).build()
                 androidx.media3.datasource.cache.CacheWriter(factory.createDataSource(), spec, null, null).cache()
             }
         }
@@ -622,9 +627,9 @@ class PlaybackService : MediaLibraryService() {
                 /* handleAudioFocus= */ true,
             )
             .setHandleAudioBecomingNoisy(true)
-            // On a watch, music waits for Bluetooth headphones rather than playing from
-            // its speaker, and Wear OS offers to connect some. Other devices are unaffected.
-            .setSuppressPlaybackOnUnsuitableOutput(true)
+            // On a watch, music waits for Bluetooth headphones rather than playing from its
+            // speaker, unless the person allowed that. Other devices are unaffected.
+            .setSuppressPlaybackOnUnsuitableOutput(PlaybackHooks.watchSpeakerAllowed?.invoke() != true)
             .build()
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setPreferredAudioMimeTypes("audio/flac", "audio/alac", "audio/raw").build()
@@ -2602,12 +2607,14 @@ class PlaybackService : MediaLibraryService() {
                     gainMb / 100f, pick.origin, pick.truePeakDb, route,
                 ))
             } else {
-                // A figure gone mid-song (its download replaced, levelling turned off) eases out:
-                // the effect stays on at 0 dB for the rest of the song, rather than jump.
+                // A figure gone mid-song (its download replaced, levelling turned off) eases out
+                // rather than jump. With levelling off the effect goes off once it's at 0 dB: not
+                // every phone's passes the sound through untouched there. While another figure may
+                // still come it stays on, rather than go off and on again in one song.
                 // Never into bit-perfect output, which the effect must stay off.
                 val easeOut = !BitPerfectUsb.active && enhancer.enabled && id == loudnessSongId && (enhancerMb ?: 0) != 0 &&
                         player.currentPosition > LOUDNESS_EASE_AFTER_MS
-                if (easeOut) setLoudnessGain(enhancer, 0, ease = true)
+                if (easeOut) setLoudnessGain(enhancer, 0, ease = true, thenOff = !pb.loudnessNormalization)
                 else {
                     loudnessRamp?.cancel()
                     enhancer.setTargetGain(0)
@@ -2638,9 +2645,15 @@ class PlaybackService : MediaLibraryService() {
      * Puts the effect at [target] millibels: at once, or with [ease] in steps of at most a
      * decibel, so a figure landing mid-song doesn't jump the level. Set only when it changed:
      * on some phones setting the gain resets the effect's compressor, a click heard each time
-     * a stream swap or a guard check re-applied the same level mid-song.
+     * a stream swap or a guard check re-applied the same level mid-song. With [thenOff] the
+     * effect is switched off once it's there.
      */
-    private fun setLoudnessGain(enhancer: LoudnessEnhancer, target: Int, ease: Boolean) {
+    private fun setLoudnessGain(enhancer: LoudnessEnhancer, target: Int, ease: Boolean, thenOff: Boolean = false) {
+        fun off() {
+            if (!thenOff) return
+            runCatching { enhancer.enabled = false }
+            enhancerMb = null
+        }
         val wasRamping = loudnessRamp?.isActive == true
         loudnessRamp?.cancel()
         if (!enhancer.enabled) {
@@ -2657,15 +2670,22 @@ class PlaybackService : MediaLibraryService() {
         if (!ease || steps < 1) {
             enhancer.setTargetGain(target)
             enhancerMb = target
+            off()
             return
         }
         loudnessRamp = scope.launch {
             for (step in 1..steps + 1) {
                 val mb = if (step > steps) target else from + (target - from) * step / (steps + 1)
-                runCatching { enhancer.setTargetGain(mb) }.onFailure { return@launch }
+                runCatching { enhancer.setTargetGain(mb) }.onFailure {
+                    // Asked to end off, it still does: not left part of the way down.
+                    off()
+                    return@launch
+                }
                 enhancerMb = mb
                 if (step <= steps) delay(LOUDNESS_EASE_STEP_MS)
             }
+            if (thenOff) delay(LOUDNESS_EASE_STEP_MS)
+            off()
         }
     }
 
@@ -5153,6 +5173,8 @@ class PlaybackService : MediaLibraryService() {
         val ERRED_RETRY_MS = longArrayOf(4_000L, 10_000L, 20_000L, 40_000L)
         /** A source's file is pinged with a read this size... */
         const val PING_BYTES = 65_536
+        /** How much of a warmed 360p picture is cached ahead of the switch: its opening, not the whole file. */
+        const val VIDEO_WARM_BYTES = 2L * 1024 * 1024
         /** ...and counted as not answering after this long. */
         const val PING_LIMIT_MS = 8_000L
         /** An upgrade is fetched this far past the playing position before it's swapped in. */

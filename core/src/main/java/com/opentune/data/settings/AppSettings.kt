@@ -1663,12 +1663,18 @@ object AppSettings {
         val saved = p.getString(K_STATE, null)?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
         val migrated = saved?.let(::migrateGlassStyle)
         val stored = migrated?.let { runCatching { json.decodeFromJsonElement(SettingsState.serializer(), it) }.getOrNull() }
+        // The oldest version kept the searches under a key of their own, never written since.
+        p.getString(K_LEGACY_SEARCHES, null)?.split('\u001F')?.let { old ->
+            if (old.any(::holdsLink)) p.edit().putString(K_LEGACY_SEARCHES, old.filterNot(::holdsLink).joinToString("\u001F")).apply()
+        }
         // A state saved before the orbit and the room took turns may
         // carry both; it loads settled, the room standing.
-        publish(reconcileOrbitAndRoom(SettingsState(), stored ?: migrateLegacy(p)))
+        val loaded = stored ?: migrateLegacy(p)
+        publish(reconcileOrbitAndRoom(SettingsState(), loaded))
         // Moved to the new glass style: written back at once, so it's moved only this once
-        // and a later choice of the old default (now Frosted) is kept.
-        if (stored != null && migrated !== saved) {
+        // and a later choice of the old default (now Frosted) is kept. So is a state an earlier
+        // version saved with a link among its recent searches, now without it.
+        if (stored != null && (migrated !== saved || loaded.withoutLinks() !== loaded)) {
             dirty.set(true)
             persistJob = persistScope.launch { persistNow() }
         }
@@ -1676,8 +1682,13 @@ object AppSettings {
 
     private fun publish(stored: SettingsState) {
         // Curves saved by the seven-band equalizer are redrawn on fifteen bands.
-        val s = if (stored.equalizer.bands.size == EQ_BANDS_HZ.size) stored
+        val fifteen = if (stored.equalizer.bands.size == EQ_BANDS_HZ.size) stored
         else stored.copy(equalizer = stored.equalizer.copy(bands = resampleBands(stored.equalizer.bands)))
+        // However they came (saved by an earlier version, or from a backup), no link stays among
+        // the recent searches. Looked through only when they changed: a slider's drag comes here too.
+        val before = _state.value
+        val s = if (fifteen.recentSearches === before.recentSearches && fifteen.recentAddonSearches === before.recentAddonSearches) fifteen
+        else fifteen.withoutLinks()
         _state.value = s
         _theme.value = s.theme
         _sound.value = s.sound
@@ -1765,16 +1776,48 @@ object AppSettings {
     /** Saves [order] as the order the list under [key] opens in, from now on. */
     fun setListOrder(key: String, order: String) = update { s -> s.copy(listOrders = s.listOrders + (key to order)) }
 
-    fun addRecentSearch(query: String) = update { s ->
-        s.copy(recentSearches = (listOf(query) + s.recentSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT))
+    fun addRecentSearch(query: String) {
+        if (holdsLink(query)) return
+        update { s -> s.copy(recentSearches = (listOf(query) + s.recentSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT)) }
     }
+
+    /**
+     * Whether [text] holds a web address, with its scheme or typed without ("example.com/feed?key=…",
+     * "192.168.1.10:8080/feed"), or a login for one ("name:password@example.com"). One searched for
+     * isn't kept as a recent search, nor so in a backup: a private feed's link can hold its access
+     * key. A search that only looks like one ("will.i.am/…") isn't kept either: that costs less.
+     * Nor is a text too long to be a search, which could take these patterns a while to go through.
+     */
+    internal fun holdsLink(text: String): Boolean = text.length > MAX_SEARCH_CHARS || LINKS.any { it.containsMatchIn(text) }
+
+    private const val MAX_SEARCH_CHARS = 500
+
+    private const val HOST_CHAR = """[\p{L}\p{M}\p{N}_-]"""
+
+    private val LINKS = listOf(
+        // A scheme, or a percent-encoded slash (encoded twice, too): no search has one.
+        """://|%(?:25)*2F""",
+        // A host, and something after it: a name with dots ending in letters, an IPv4 address…
+        """(?:(?:$HOST_CHAR+\.)+\p{L}(?:$HOST_CHAR)+|(?:\d{1,3}\.){3}\d{1,3})\.?(?::\d+)?[/?#]\S""",
+        // …localhost, any name with a letter in it and a port, or an IPv6 address in its brackets.
+        """(?:localhost(?::\d+)?|\p{L}$HOST_CHAR*:\d{2,5}|\[[0-9a-fA-F:.]+\](?::\d+)?)[/?#]\S""",
+        // Whatever the host looks like: a query, and a login.
+        """\?\S+=\S""",
+        """\S:\S*@\S|\S@\S+/\S""",
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
+
+    /** This state without the links among its recent searches; itself when there are none. */
+    private fun SettingsState.withoutLinks(): SettingsState =
+        if (recentSearches.none(::holdsLink) && recentAddonSearches.none(::holdsLink)) this
+        else copy(recentSearches = recentSearches.filterNot(::holdsLink), recentAddonSearches = recentAddonSearches.filterNot(::holdsLink))
 
     fun removeRecentSearch(query: String) = update { it.copy(recentSearches = it.recentSearches - query) }
 
     fun clearRecentSearches() = update { it.copy(recentSearches = emptyList()) }
 
-    fun addRecentAddonSearch(query: String) = update { s ->
-        s.copy(recentAddonSearches = (listOf(query) + s.recentAddonSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT))
+    fun addRecentAddonSearch(query: String) {
+        if (holdsLink(query)) return
+        update { s -> s.copy(recentAddonSearches = (listOf(query) + s.recentAddonSearches.filterNot { it.equals(query, true) }).take(MAX_RECENT)) }
     }
 
     fun removeRecentAddonSearch(query: String) = update { it.copy(recentAddonSearches = it.recentAddonSearches - query) }
@@ -1814,11 +1857,12 @@ object AppSettings {
                 bassBoost = p.getInt("sound_bass", 0),
             ),
             playback = PlaybackSettings(autoplay = p.getBoolean("autoplay", true)),
-            recentSearches = p.getString("recent_searches", null)?.split('\u001F')?.filter { it.isNotBlank() }.orEmpty(),
+            recentSearches = p.getString(K_LEGACY_SEARCHES, null)?.split('\u001F')?.filter { it.isNotBlank() }.orEmpty(),
         )
     }
 
     private const val MAX_RECENT = 12
+    private const val K_LEGACY_SEARCHES = "recent_searches"
     private const val K_STATE = "state_v2"
 }
 

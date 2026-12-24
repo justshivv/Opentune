@@ -3,6 +3,8 @@ package com.opentune.desktop
 import com.opentune.data.Http
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import java.io.IOException
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.Executors
@@ -18,6 +20,7 @@ import okhttp3.Request
 object Relay {
     /** YouTube serves large ranges slowly; a megabyte at a time keeps it quick. */
     private const val PIECE = 1L shl 20
+    private const val TRIES = 3
 
     private val server: HttpServer by lazy {
         HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 16).apply {
@@ -61,20 +64,47 @@ object Relay {
         if (partial) exchange.responseHeaders.add("Content-Range", "bytes $from-$to/$size")
         exchange.sendResponseHeaders(if (partial) 206 else 200, to - from + 1)
         if (exchange.requestMethod == "HEAD") return
-        val out = exchange.responseBody
+        copy(stream.url, from, to, exchange.responseBody) {
+            Streams.forget(videoId)
+            // Only the same file carries on from the same byte.
+            runCatching { runBlocking { Streams.resolve(videoId, fresh = true, kind = kind) }.url.takeIf { length(it) == size } }.getOrNull()
+        }
+    }
+
+    /**
+     * Passes bytes [from] to [to] of [url] on to [out], a piece at a time. A connection lost part-way is
+     * opened again where it was, and a refused address swapped for the one [refresh] finds: hanging up
+     * instead stopped the song. Gives up after [TRIES] in a row that bring nothing.
+     */
+    internal fun copy(url: String, from: Long, to: Long, out: OutputStream, refresh: () -> String?) {
+        var address = url
         var at = from
+        var failed = 0
+        val buffer = ByteArray(64 * 1024)
         while (at <= to) {
+            val start = at
             val end = minOf(to, at + PIECE - 1)
-            val piece = Request.Builder().url(stream.url).header("Range", "bytes=$at-$end").build()
-            Http.client.newCall(piece).execute().use { r ->
-                if (!r.isSuccessful) {
-                    Streams.forget(videoId)
-                    return
+            val piece = Request.Builder().url(address).header("Range", "bytes=$at-$end").build()
+            var refused = false
+            try {
+                Http.client.newCall(piece).execute().use { r ->
+                    refused = !r.isSuccessful
+                    if (refused) return@use
+                    val body = r.body!!.byteStream()
+                    while (at <= end) {
+                        val n = body.read(buffer, 0, minOf(buffer.size.toLong(), end - at + 1).toInt())
+                        if (n < 0) break
+                        // The engine closing its connection (a seek, the next song) ends this early, which is fine.
+                        runCatching { out.write(buffer, 0, n) }.onFailure { return }
+                        at += n
+                    }
                 }
-                // The engine closing its connection (a seek, the next song) ends this early, which is fine.
-                runCatching { r.body!!.byteStream().copyTo(out) }.onFailure { return }
+            } catch (e: IOException) {
+                System.err.println("Relay: lost the stream at $at: $e")
             }
-            at = end + 1
+            if (at > start) { failed = 0; continue }
+            if (++failed >= TRIES) return
+            if (refused) address = refresh() ?: return else Thread.sleep(250L * failed)
         }
     }
 

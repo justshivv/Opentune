@@ -134,6 +134,7 @@ private fun MatchSong(item: AmazonMusicUnmatched.Item, contentPadding: PaddingVa
     var searching by remember(item.key) { mutableStateOf(false) }
     var searched by remember(item.key) { mutableStateOf(false) }
     var failure by remember(item.key) { mutableStateOf<String?>(null) }
+    var matching by remember(item.key) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     suspend fun search(text: String) {
@@ -209,9 +210,13 @@ private fun MatchSong(item: AmazonMusicUnmatched.Item, contentPadding: PaddingVa
                 item { GroupLabel("YouTube Music found") }
                 items(results, key = { it.videoId }) { song ->
                     Row(
-                        Modifier.fillMaxWidth().clickable {
-                            AmazonMusicUnmatched.match(item, song)
-                            onMatched()
+                        Modifier.fillMaxWidth().clickable(enabled = !matching) {
+                            if (matching) return@clickable
+                            matching = true
+                            scope.launch {
+                                AmazonMusicUnmatched.match(item, song)
+                                onMatched()
+                            }
                         }.padding(horizontal = 20.dp, vertical = 12.dp),
                     ) {
                         Column(Modifier.weight(1f)) {

@@ -180,7 +180,8 @@ Everything NepTune does, in detail. The short version is in the [README](../READ
   itself, over its Wi-Fi or LTE and Bluetooth headphones, with no phone
   needed. Search by voice or keyboard, play your liked and recent songs on
   the watch, skip, like, see what's up next, and turn the crown for volume.
-  It asks for headphones rather than playing from the watch's speaker.
+  Music waits for headphones; "Play on speaker" in the watch's
+  Settings (off by default) lets it play from the watch itself.
 - **Desktop (early).** A Windows, macOS and Linux app (`desktop/`, run it
   with `./gradlew :desktop:run`; CI builds an MSI, DMG and DEB). It has
   Home (moods and genres, a speed dial and daily mixes made from what you

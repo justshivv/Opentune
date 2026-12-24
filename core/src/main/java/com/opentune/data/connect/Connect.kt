@@ -85,6 +85,23 @@ object Connect {
      */
     val syncPlays: StateFlow<Boolean> = _syncPlays.asStateFlow()
 
+    private val _syncAddons = MutableStateFlow(false)
+    /**
+     * The person's devices share their audio add-on list (see [AddonMail]): which add-ons, their
+     * order and their switches, sealed with the group's key. Off unless turned on in Your devices.
+     */
+    val syncAddons: StateFlow<Boolean> = _syncAddons.asStateFlow()
+
+    private val _addonQuestion = MutableStateFlow<AddonSyncQuestion?>(null)
+    /**
+     * Set when this device starts sharing its add-ons and its list isn't the group's: the
+     * person picks which to keep ([answerAddons]); nothing is shared or taken meanwhile.
+     */
+    val addonQuestion: StateFlow<AddonSyncQuestion?> = _addonQuestion.asStateFlow()
+    private val _addonArrivals = kotlinx.coroutines.flow.MutableSharedFlow<AddonArrival>(extraBufferCapacity = 16)
+    /** The person's own add-ons that came here from another device, to tell the listener. */
+    val addonArrivals: kotlinx.coroutines.flow.SharedFlow<AddonArrival> = _addonArrivals
+
     private val _keepInBackground = MutableStateFlow(false)
     /**
      * While music plays here with the app closed, Connect keeps going, so the person's other
@@ -134,6 +151,7 @@ object Connect {
         _sendPicks.value = p.getBoolean("send_picks", false)
         _keepInBackground.value = p.getBoolean("keep_in_background", false)
         _syncPlays.value = p.getBoolean("sync_plays", true)
+        _syncAddons.value = p.getBoolean("sync_addons", false)
         rememberWatches()
     }
 
@@ -284,6 +302,25 @@ object Connect {
         _syncPlays.value = on
         prefs?.edit { putBoolean("sync_plays", on) }
         restart()
+    }
+
+    fun setSyncAddons(on: Boolean) {
+        if (_syncAddons.value == on) return
+        _syncAddons.value = on
+        // Turned on again, the lists are compared again: the group's may have changed meanwhile. Turned off,
+        // the add-ons held only for the other devices go too, and stop counting against the 20.
+        prefs?.edit { putBoolean("sync_addons", on); forgetAddonSync() }
+        restart()
+    }
+
+    /** The person's pick when [addonQuestion] asked. */
+    fun answerAddons(choice: AddonSyncChoice) {
+        _addonQuestion.value = null
+        addonsSync?.answer(choice)
+    }
+
+    private fun android.content.SharedPreferences.Editor.forgetAddonSync() {
+        listOf("addons_taken_at", "addons_said", "addons_settled", "addons_at", "addons_seen_edit", "addons_alone", "addons_alone_at", "addons_kept", "addons_fresh_said", "addons_fresh_seen").forEach(::remove)
     }
 
     fun setDeviceName(name: String) {
@@ -543,7 +580,9 @@ object Connect {
         // Coming from a group known to be left, now or where it first followed others from (a holder of the
         // leaked secret can move a device on to groups of their own with a "follow me"): nothing of the old
         // ones is brought or kept.
-        val tainted = cameFromLeft(heedLeft() + knownLeft)
+        // What is heeded before this join changes it: the heard tags are dropped below, so the former groups they name are too.
+        val heeded = heedLeft() + knownLeft
+        val tainted = cameFromLeft(heeded)
         val bring = bring && !tainted
         val remember = remember && !tainted
         // Followed there: where it first followed others from is remembered, however many times it follows
@@ -556,13 +595,14 @@ object Connect {
         }
         prefs?.edit {
             if (origin == null) remove("moved_from") else putString("moved_from", origin)
-            // A group this device is in isn't one it was told was left (a holder of an old secret can name any tag).
-            heardTags().takeIf { group.tag in it }?.let { h -> putString("heard_left", (h - group.tag).joinToString(",")) }
+            // What was heard in the old group stays behind: only what the device letting this one in named comes along.
+            putString("heard_left", LeftGroups.onJoin(knownLeft, leftTags(), group.tag, origin, heeded).joinToString(","))
         }
         _group.value = group
         // The old group is listened to for a while longer, for its devices that were off just now.
-        val former = if (remember) (listOfNotNull(old?.encoded) + formerSecrets()).filter { it != group.encoded }.distinct().take(MAX_FORMER) else emptyList()
+        val former = if (remember) LeftGroups.formerKept((listOfNotNull(old?.encoded) + formerSecrets()).filter { it != group.encoded }.distinct(), heeded) { ConnectGroup.parse(it)?.tag }.take(MAX_FORMER) else emptyList()
         sealedPut("secret", group.encoded); sealedPut("former", former.joinToString(","))
+        prefs?.edit { forgetAddonSync() }
         // The old group's devices are told where this one went only once the new session hears another
         // device there (ConnectSession's bring): that one may know the old group was left because its
         // secret got out, and then nothing is said under it. Not remembered, it isn't listened to at all.
@@ -877,6 +917,7 @@ object Connect {
             // seconds on a watch, and the app stood still meanwhile (the menu froze as it opened).
             // A watch keeps no history of its own to count.
             val sharing = _syncPlays.value && form != "watch"
+            val addonSharing = _syncAddons.value && form != "watch"
             // With account sync on, the account's door is listened at on the same connections.
             // Only where someone can be asked to let a device in.
             val accountDoor = if (_accountSync.value == true && answersKnocks) ConnectInvite.forAccount(group, accountEpoch) else null
@@ -886,7 +927,9 @@ object Connect {
                 val mail = WatchMail(group.secret)
                 val plays = if (sharing) PlayMail(group.secret) else null
                 playMail = plays
-                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter(), accountDoor?.let { ConnectDoor.filter(listOf(it.tag)) }))
+                val addons = if (addonSharing) AddonMail(group.secret) else null
+                addonMail = addons
+                val pool = RelayPool(Together.RELAYS, listOfNotNull(filter, mail.filter(), plays?.filter(), addons?.filter(), accountDoor?.let { ConnectDoor.filter(listOf(it.tag)) }))
                 val made = ConnectSession(
                     group, myId, name, form, ConnectionConnectPlayer { connection ?: player }, pool, view,
                     { template, name -> _notices.tryEmit(Tr.f(template, name)) }, main,
@@ -908,6 +951,16 @@ object Connect {
             box.start()
             playMail?.let { plays ->
                 playsSync = PlaysSync(plays, myId, pool, PrefsPlaysStore(prefs ?: error("Connect not initialised")), mailJobs ?: mailScope()).also { it.start() }
+            }
+            addonMail?.let { addons ->
+                addonsSync = AddonsSync(addons, myId, pool, com.opentune.data.addons.AddonSyncList(), PrefsAddonSyncStore(prefs ?: error("Connect not initialised")), mailJobs ?: mailScope(),
+                    myName = { _name.value }).also { sync ->
+                    sync.start()
+                    main.launch {
+                        launch { sync.arrivals.collect { _addonArrivals.emit(it) } }
+                        sync.question.collect { _addonQuestion.value = it }
+                    }.also { addonQuestionJob = it }
+                }
             }
             main.launch { box.waiting.collect { _waiting.value = it } }.also { waitingJob = it }
             accountDoorJob = accountDoor?.let { door ->
@@ -1001,6 +1054,9 @@ object Connect {
     private var mailbox: WatchMailbox? = null
     @Volatile private var playMail: PlayMail? = null
     private var playsSync: PlaysSync? = null
+    @Volatile private var addonMail: AddonMail? = null
+    private var addonsSync: AddonsSync? = null
+    private var addonQuestionJob: Job? = null
     private var waitingJob: Job? = null
     private var mailJobs: CoroutineScope? = null
     private fun mailScope(): CoroutineScope {
@@ -1077,6 +1133,12 @@ object Connect {
         playsSync?.stop()
         playsSync = null
         playMail = null
+        addonsSync?.stop()
+        addonsSync = null
+        addonMail = null
+        addonQuestionJob?.cancel()
+        addonQuestionJob = null
+        _addonQuestion.value = null
         waitingJob?.cancel()
         waitingJob = null
         session?.stop()
@@ -1203,5 +1265,43 @@ internal class ConnectionConnectPlayer(private val source: () -> PlayerConnectio
         c.playAll(songs, index, shuffle = false, source = null, startPositionMs = pos, fromList = false, keepQueued = false)
         if (!playing) c.pause()
         return true
+    }
+}
+
+/** [AddonSyncStore] in Connect's preferences. */
+internal class PrefsAddonSyncStore(private val prefs: android.content.SharedPreferences) : AddonSyncStore {
+    init { com.opentune.data.addons.AddonStore.keptForOthers = { kept.count { it.addon.url != null } } }
+    override var at: Long
+        get() = prefs.getLong("addons_at", 0L)
+        set(value) { prefs.edit().putLong("addons_at", value).apply() }
+    override var seenEdit: Long
+        get() = prefs.getLong("addons_seen_edit", 0L)
+        set(value) { prefs.edit().putLong("addons_seen_edit", value).apply() }
+    override var settled: Boolean
+        get() = prefs.getBoolean("addons_settled", false)
+        set(value) { prefs.edit().putBoolean("addons_settled", value).apply() }
+    override var alone: Boolean
+        get() = prefs.getBoolean("addons_alone", false)
+        set(value) { prefs.edit().putBoolean("addons_alone", value).apply() }
+    override var aloneAt: Long
+        get() = prefs.getLong("addons_alone_at", 0L)
+        set(value) { prefs.edit().putLong("addons_alone_at", value).apply() }
+    override var kept: List<KeptAddon>
+        get() = prefs.getString("addons_kept", null)?.let { text ->
+            runCatching { AddonMail.json.decodeFromString(KEPT, text) }.getOrNull()
+        }.orEmpty()
+        set(value) { prefs.edit().putString("addons_kept", AddonMail.json.encodeToString(KEPT, value)).apply() }
+    override var freshSaid: Set<String>
+        get() = prefs.getStringSet("addons_fresh_said", null)?.toSet().orEmpty()
+        set(value) { prefs.edit().putStringSet("addons_fresh_said", value).apply() }
+    override var freshSeen: Map<String, Long>
+        get() = prefs.getString("addons_fresh_seen", null)?.let { text ->
+            runCatching { AddonMail.json.decodeFromString(SEEN, text) }.getOrNull()
+        }.orEmpty()
+        set(value) { prefs.edit().putString("addons_fresh_seen", AddonMail.json.encodeToString(SEEN, value)).apply() }
+
+    private companion object {
+        val KEPT = kotlinx.serialization.builtins.ListSerializer(KeptAddon.serializer())
+        val SEEN = kotlinx.serialization.serializer<Map<String, Long>>()
     }
 }

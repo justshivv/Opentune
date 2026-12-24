@@ -6,6 +6,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.Collections
 import kotlin.concurrent.thread
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -193,6 +194,43 @@ class CastTest {
         } finally {
             CastServer.stop()
         }
+    }
+
+    /** A song on your own server is asked its type; one that takes the call and never answers doesn't hold a song given up on. */
+    @Test fun aSilentServersTypeIsGivenUpOnWithTheLookup() = ServerSocket(0).use { silent ->
+        val asked = java.util.concurrent.CountDownLatch(1)
+        val hungUp = java.util.concurrent.CountDownLatch(1)
+        thread(isDaemon = true) {
+            silent.accept().use { sock ->
+                asked.countDown()
+                runCatching { while (sock.getInputStream().read() >= 0) Unit }
+                hungUp.countDown()
+            }
+        }
+        runBlocking {
+            val lookup = launch(kotlinx.coroutines.Dispatchers.IO) { Cast.audioTypeOf("http://127.0.0.1:${silent.localPort}/song") }
+            assertTrue("never asked", asked.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            lookup.cancel()
+            kotlinx.coroutines.withTimeout(3_000) { lookup.join() }
+        }
+        assertTrue("the request was left open", hungUp.await(5, java.util.concurrent.TimeUnit.SECONDS))
+    }
+
+    @Test fun theServersTypeIsTakenOnlyWhenItsAudio() {
+        fun typeWhen(header: String?): String? = ServerSocket(0).use { server ->
+            thread(isDaemon = true) {
+                server.accept().use { sock ->
+                    val input = sock.getInputStream().bufferedReader()
+                    while (!input.readLine().isNullOrEmpty()) Unit
+                    sock.getOutputStream().write("HTTP/1.1 200 OK\r\n${header?.let { "Content-Type: $it\r\n" }.orEmpty()}Connection: close\r\n\r\n".toByteArray())
+                }
+            }
+            runBlocking { Cast.audioTypeOf("http://127.0.0.1:${server.localPort}/song") }
+        }
+        assertEquals("audio/flac", typeWhen("audio/flac; charset=binary"))
+        assertNull(typeWhen("text/xml"))
+        assertNull(typeWhen(null))
+        assertNull(runBlocking { Cast.audioTypeOf("not an address") })
     }
 
     /** A pretend renderer: answers SOAP calls and records which ones came. */

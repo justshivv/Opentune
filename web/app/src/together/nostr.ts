@@ -166,6 +166,8 @@ export class RelayPool {
   private sockets = new Map<string, WebSocket>();
   private open = new Set<string>();
   private seen = new Set<string>();
+  /** The open relays that have sent their EOSE since they opened. */
+  private through = new Set<string>();
   private closed = false;
   private timers = new Set<ReturnType<typeof setTimeout>>();
   /** Relays whose subscription was closed on their side: open, but heard nothing on. */
@@ -190,6 +192,8 @@ export class RelayPool {
     private readonly filter: Record<string, unknown>,
     private readonly onEvent: (event: NostrEvent) => void,
     private readonly onConnected: (count: number) => void,
+    /** How many relays are open and how many of them have sent everything they keep (their EOSE) since. */
+    private readonly onCatchUp: (open: number, done: number) => void = () => {},
   ) {}
 
   start(): void {
@@ -217,16 +221,21 @@ export class RelayPool {
       failures.delete(url);
       everOpened.add(url);
       this.open.add(url);
+      this.through.delete(url);
       this.onConnected(this.open.size);
+      this.counted();
       ws.send(this.subscription());
     };
     ws.onmessage = (m) => this.handle(url, typeof m.data === 'string' ? m.data : '');
     ws.onclose = () => {
+      this.through.delete(url);
       this.unsubscribed.delete(url);
       this.authed.delete(url);
       this.challenges.delete(url);
-      if (this.open.delete(url)) this.onConnected(this.open.size);
-      else failures.set(url, (failures.get(url) ?? 0) + 1);
+      if (this.open.delete(url)) {
+        this.onConnected(this.open.size);
+        this.counted();
+      } else failures.set(url, (failures.get(url) ?? 0) + 1);
       this.retry(url, backoff);
     };
   }
@@ -240,11 +249,24 @@ export class RelayPool {
     this.timers.add(timer);
   }
 
+  private counted(): void {
+    let done = 0;
+    for (const u of this.through) if (this.open.has(u)) done++;
+    this.onCatchUp(this.open.size, done);
+  }
+
   private handle(url: string, text: string): void {
     let msg: unknown;
     try {
       msg = JSON.parse(text);
     } catch {
+      return;
+    }
+    if (Array.isArray(msg) && msg[0] === 'EOSE') {
+      if (this.open.has(url) && !this.through.has(url)) {
+        this.through.add(url);
+        this.counted();
+      }
       return;
     }
     if (Array.isArray(msg) && msg[0] === 'OK') {

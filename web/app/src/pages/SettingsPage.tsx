@@ -13,6 +13,7 @@ import { DesktopCard } from '@/desktop/DesktopCard';
 import { isDesktop } from '@/desktop/desktop';
 import { useLastFm } from '@/desktop/lastfm';
 import { LastFmDetails, lastFmFooter, LastFmIntegration } from '@/desktop/LastFmSettings';
+import { LocalApiSection } from '@/desktop/LocalApiSettings';
 import { telegramText, useHasTelegram, useTelegram } from '@/desktop/telegram';
 import { DesktopUpdateSection } from '@/desktop/UpdateSettings';
 import { useRemoteConfig } from '@/config/remote';
@@ -358,6 +359,7 @@ export default function SettingsPage() {
               )}
             </section>
             {isDesktop && <LastFmSection />}
+            {isDesktop && <LocalApiSection />}
             <section className={`${settingsUi.group} mt-3 empty:hidden`}>
               <Toggle
                 label="Share listening activity to YouTube"

@@ -15,7 +15,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Export data and Import data in Settings: settings, history, likes and playlists in one JSON
@@ -45,12 +44,17 @@ object DataBackup {
 
     /**
      * [section] without any RSS feed show or episode: list entries that are one or directly
-     * name one, and keys and properties that are or hold one, are left out.
+     * name one, and keys and properties that are or hold one, are left out. A group of the
+     * section itself (the playback settings, say) stays, without the property that names one.
      */
-    internal fun withoutFeeds(section: JsonElement): JsonElement = when (section) {
-        is JsonArray -> JsonArray(section.filterNot(::namesFeed).map(::withoutFeeds))
-        is JsonObject -> JsonObject(section.filter { (k, v) -> !holdsFeed(k) && !namesFeed(v) }.mapValues { (_, v) -> withoutFeeds(v) })
-        else -> section
+    internal fun withoutFeeds(section: JsonElement): JsonElement =
+        if (section is JsonObject) JsonObject(section.filter { (k, v) -> !holdsFeed(k) && !isFeedString(v) }.mapValues { (_, v) -> stripped(v) })
+        else stripped(section)
+
+    private fun stripped(e: JsonElement): JsonElement = when (e) {
+        is JsonArray -> JsonArray(e.filterNot(::namesFeed).map(::stripped))
+        is JsonObject -> JsonObject(e.filter { (k, v) -> !holdsFeed(k) && !namesFeed(v) }.mapValues { (_, v) -> stripped(v) })
+        else -> e
     }
 
     private fun namesFeed(e: JsonElement): Boolean = isFeedString(e) || (e is JsonObject && e.values.any(::isFeedString))
@@ -59,17 +63,17 @@ object DataBackup {
 
     /**
      * Whether [text] holds an RSS feed's show or episode id, alone or within a longer key
-     * ("collection:rss:…"): the prefix followed by a web address, so a title such as
-     * "pod: morning" isn't taken for one.
+     * ("collection:rss:…"): the prefix followed by what decodes to an address, so a title such
+     * as "pod: morning" isn't taken for one. Any text starting with "http" is an address here,
+     * as it is to the feed parser: one no request could be made to can still hold a key.
      */
-    internal fun holdsFeed(text: String): Boolean {
-        val parts = text.split(':')
-        return parts.indices.any { i ->
-            val prefix = parts[i] + ":"
-            i + 1 < parts.size && (prefix == PodcastFeeds.SHOW_PREFIX || prefix == PodcastFeeds.EPISODE_PREFIX) &&
-                runCatching { PodcastFeeds.urlOf(PodcastFeeds.EPISODE_PREFIX + parts[i + 1]).toHttpUrlOrNull() != null }.getOrDefault(false)
-        }
+    internal fun holdsFeed(text: String): Boolean = FEED_ID.findAll(text).any { m ->
+        runCatching { PodcastFeeds.urlOf(PodcastFeeds.EPISODE_PREFIX + m.groupValues[1]) }.getOrNull()
+            ?.trimStart()?.startsWith("http", ignoreCase = true) == true
     }
+
+    // Looked ahead to, so an id right after another prefix ("pod:rss:…") is seen too.
+    private val FEED_ID = Regex("(?:${PodcastFeeds.SHOW_PREFIX}|${PodcastFeeds.EPISODE_PREFIX})(?=([A-Za-z0-9_-]+))")
 
     /**
      * Imports [doc]; true when it held podcasts, which are merged in. Every section is read and

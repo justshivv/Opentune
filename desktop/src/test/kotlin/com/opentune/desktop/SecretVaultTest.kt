@@ -119,6 +119,25 @@ class SecretVaultTest {
     }
 
     @Test
+    fun theAddOnSyncStateGoesWithTheListWhenNothingIsSaved() {
+        // No keyring, and the person chose not to save: the list lives in memory, and so does what the sync
+        // knows of it. Kept in the plain settings, it outlived the list, and the first add-on after a restart
+        // went out as the newest list, dropping the others' add-ons.
+        SecretVault.start(dir, NoKeyring)
+        SecretVault.choose(SecretVault.Mode.SessionOnly)
+        DesktopAddonSyncStore.forget()
+        DesktopAddonSyncStore.at = 5
+        DesktopAddonSyncStore.settled = true
+        assertEquals(5L, DesktopAddonSyncStore.at)
+        assertTrue(DesktopAddonSyncStore.settled)
+        SecretVault.start(File(dir, "x"), NoKeyring)
+        SecretVault.start(dir, NoKeyring)
+        // Back as a device that never shared: it merges with the group's list, or asks.
+        assertEquals(0L, DesktopAddonSyncStore.at)
+        assertFalse(DesktopAddonSyncStore.settled)
+    }
+
+    @Test
     fun theAccountsPreferencesAreSealedAndOthersAreNot() {
         SecretVault.start(dir, MemoryKeys())
         val context = android.content.Context(dir)

@@ -21,6 +21,7 @@ import type { DiscordPresence } from './discord.ts';
 import { DESKTOP_LYRIC_ORIGINS, extraLyricHeaders, isDesktopLyricOrigin, withGranted, type GrantState } from './grants.ts';
 import { PairingError, PairingReceiver, linkOf } from './pairing.ts';
 import type { LastFm } from './lastfm.ts';
+import type { LocalApiService } from './localApi.ts';
 import type { SpotifySession } from './spotify.ts';
 import type { Updater } from './updates.ts';
 import type { JsonStore } from './store.ts';
@@ -36,7 +37,7 @@ import type { YouTubeSession } from './youtube.ts';
  * tokens (presence goes through the Discord app on this computer instead).
  */
 
-const CAPABILITIES: Capability[] = ['yt', 'yt.auth', 'yt.stats', 'addon', 'lyrics', 'spotify', 'discord', 'discord.local', 'desktop.phone', 'desktop.vault', 'lastfm', 'desktop.update', 'telegram'];
+const CAPABILITIES: Capability[] = ['yt', 'yt.auth', 'yt.stats', 'addon', 'lyrics', 'spotify', 'discord', 'discord.local', 'desktop.phone', 'desktop.vault', 'lastfm', 'desktop.update', 'telegram', 'desktop.localApi'];
 const MAX_ERROR_MESSAGE = 500;
 const PASSED_THROUGH: readonly string[] = ['forbidden', 'unauthenticated', 'permission', 'network', 'protocol', 'unsupported'];
 
@@ -50,6 +51,7 @@ export interface BridgeDeps {
   grants: JsonStore<GrantState>;
   spotify: SpotifySession;
   lastfm: LastFm;
+  localApi: LocalApiService;
   updater: Updater;
   /** Telegram (telegram/telegram.ts); null leaves it out of the capabilities. */
   telegram: Telegram | null;
@@ -225,6 +227,16 @@ export class DesktopBridge {
       case 'desktop.chooseVault':
         if (params.choice !== 'plain' && params.choice !== 'session') throw coded('protocol', 'Malformed request: choice must be plain or session');
         return vault.choose(params.choice);
+      case 'desktop.localApiState':
+        return this.deps.localApi.state;
+      case 'desktop.localApiSetEnabled':
+        return this.deps.localApi.setEnabled(params.enabled === true);
+      case 'desktop.localApiSetPort':
+        return this.deps.localApi.setPort(Number(params.port));
+      case 'desktop.localApiRegenerateToken':
+        return this.deps.localApi.regenerateToken();
+      case 'desktop.localApiCopyToken':
+        return this.deps.localApi.copyToken();
       default:
         throw coded('unsupported', `${request.method} isn't available in the desktop app.`);
     }

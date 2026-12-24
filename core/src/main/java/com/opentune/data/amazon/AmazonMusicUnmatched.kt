@@ -8,9 +8,11 @@ import com.opentune.data.history.PlayRecord
 import com.opentune.data.library.LibraryStore
 import com.opentune.data.model.Song
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -112,16 +114,21 @@ object AmazonMusicUnmatched {
 
     /**
      * Puts [song] where Amazon's song would have gone — liked, in each of its
-     * playlists, and as every play it had — then takes the miss off the list.
+     * playlists (except one kept in step with Spotify, which is left whole), and
+     * as every play it had — then takes the miss off the list. Runs off the main
+     * thread, since the waiting list and match book are written here.
      */
-    fun match(item: Item, song: Song) {
+    suspend fun match(item: Item, song: Song) = withContext(Dispatchers.IO) {
         if (item.liked) LibraryStore.addLiked(listOf(song))
-        item.playlists.forEach { name ->
+        for (name in item.playlists) {
             // The same rule the import uses, so a name differing only in spaces finds
             // the playlist it already made rather than making a second one.
             val wanted = name.trim()
-            val id = LibraryStore.playlists.value.firstOrNull { it.name.trim().equals(wanted, ignoreCase = true) }?.id
-                ?: LibraryStore.createPlaylist(wanted)
+            val existing = LibraryStore.playlists.value.firstOrNull { it.name.trim().equals(wanted, ignoreCase = true) }
+            // A playlist kept in step with Spotify refuses an import's songs, since every
+            // change to it goes to Spotify, so it is left whole as the import leaves it.
+            if (existing?.spotifyId != null) continue
+            val id = existing?.id ?: LibraryStore.createPlaylist(wanted)
             LibraryStore.addAllToPlaylist(id, listOf(song))
         }
         if (item.plays.isNotEmpty()) {

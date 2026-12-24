@@ -35,6 +35,39 @@ class VideoRefusalTest {
         assertNull(StreamResolver.resolveVideo(videoId, 360))
     }
 
+    @Test fun aPlayedVideoUrlClearsTheRefusalCountForALaterFailure() = runBlocking {
+        val videoId = "played-video-clears-refusal-test"
+        val firstUrl = url("played-first")
+        StreamResolver.clearVideoRefusal(videoId)
+        StreamResolver.holdVideo(videoId, firstUrl, kbps = 3_199, cap = 360)
+
+        StreamResolver.onPlaybackRefused(firstUrl, 403)
+        assertEquals(1, StreamResolver.videoRefusalCount(videoId, 360))
+
+        // The fresh resolve's URL opens successfully, ending the refusal episode.
+        val secondUrl = url("played-second")
+        StreamResolver.holdVideo(videoId, secondUrl, kbps = 2_000, cap = 360)
+        StreamResolver.onPlaybackOpened(secondUrl)
+        assertEquals(0, StreamResolver.videoRefusalCount(videoId, 360))
+
+        // A 403 later in the same play is a fresh first refusal, not a fail-fast second one.
+        StreamResolver.onPlaybackRefused(secondUrl, 403)
+        assertEquals(1, StreamResolver.videoRefusalCount(videoId, 360))
+        assertFalse(StreamResolver.isVideoPlaybackBlocked(videoId, 360))
+    }
+
+    @Test fun openingAnotherStreamDoesNotClearAVideoRefusal() {
+        val videoId = "other-stream-clears-refusal-test"
+        val refusedUrl = url("video-url")
+        StreamResolver.clearVideoRefusal(videoId)
+        StreamResolver.holdVideo(videoId, refusedUrl, kbps = 3_199, cap = 360)
+        StreamResolver.onPlaybackRefused(refusedUrl, 403)
+
+        StreamResolver.onPlaybackOpened(url("some-audio", client = "IOS", version = "21.26.4"))
+
+        assertEquals(1, StreamResolver.videoRefusalCount(videoId, 360))
+    }
+
     @Test fun aChosenSizeRefusalDoesNotBlockTheAutoRetry() = runBlocking {
         val videoId = "auto-retry-after-chosen-refusal-test"
         val chosenUrl = url("chosen")
