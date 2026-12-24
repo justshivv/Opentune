@@ -332,21 +332,31 @@ class StreamLoudnessTest {
         assertEquals(start.result()!!.truePeakDb, broken.result()!!.truePeakDb, 0.01)
     }
 
-    // A decoder whose stamps wander a couple of milliseconds a buffer: still one song, measured whole.
+    /** [audio] in buffers of 1024 frames, the [n]th stamped [offUs] from where it is. */
+    private fun feedStamped(audio: java.nio.ByteBuffer, offUs: (n: Int) -> Long) {
+        var frame = 0L
+        var n = 0
+        while (audio.hasRemaining()) {
+            val piece = audio.slice().order(audio.order()).apply { limit(minOf(remaining(), 4 * 1024)) }
+            val frames = piece.limit() / 4
+            StreamLoudness.feed(piece, C.ENCODING_PCM_16BIT, 2, 44_100, first + frame * 1_000_000L / 44_100 + offUs(n++))
+            frame += frames
+            audio.position(audio.position() + frames * 4)
+        }
+    }
+
+    // A decoder whose stamps wander a couple of milliseconds either way: still one song, heard whole.
     @Test fun wanderingStampsStillLeaveAFigure() {
         StreamLoudness.play("addon:wander", "p", 40_000)
         StreamLoudness.streamOffset(first); StreamLoudness.streamPeriod("p")
-        val audio = tone(-20.0, 40)
-        var at = 0L
-        while (audio.hasRemaining()) {
-            val piece = audio.slice().apply { limit(minOf(remaining(), 4 * 1024)) }
-            StreamLoudness.feed(piece, C.ENCODING_PCM_16BIT, 2, 44_100, first + at)
-            at += piece.limit() / 4 * 1_000_000L / 44_100 + 2_000
-            audio.position(audio.position() + piece.limit())
-        }
+        feedStamped(tone(-20.0, 40)) { if (it % 2 == 0) 2_000L else -2_000L }
+        // Some of it heard again: nothing new.
+        feedStamped(tone(-20.0, 10)) { if (it % 2 == 0) -2_000L else 2_000L }
         StreamLoudness.play(null, "p", 0)
         lastPeriod = null
-        assertEquals(-6.0, figure("addon:wander")!!.first, 0.3)
+        val (lufs, peak) = figure("addon:wander")!!
+        assertEquals(-6.0, lufs, 0.3)
+        assertEquals("no jump was taken for a peak", -20.0, peak!!, 0.2)
     }
 
     @Test fun aPlayWellUnderWayCanStillLeaveAFigure() {

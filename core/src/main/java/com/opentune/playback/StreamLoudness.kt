@@ -103,6 +103,9 @@ object StreamLoudness {
         val coverage = Coverage()
         /** How far into the song the last audio metered went; -1 for none yet. */
         var fedToUs = -1L
+        /** Where the last buffer ended: by its own stamp, and in the song as measured (see [WANDER_US]). */
+        var stampEndUs = -1L
+        var endUs = -1L
         /** Audio of another shape came in (another rendition swapped in): what was heard before stands. */
         var frozen = false
     }
@@ -437,15 +440,21 @@ object StreamLoudness {
         if (s.format == null) { s.format = sampleRate to channels; s.meter = LoudnessMeter(channels, sampleRate) }
         val meter = s.meter ?: return
         val frames = samples.size / channels
-        val endUs = songUs + frames * 1_000_000L / sampleRate
+        val lengthUs = frames * 1_000_000L / sampleRate
+        // Stamped a little off where the last one ended, it follows on from it all the same: neither
+        // a gap nor a few frames heard twice.
+        val startUs = if (s.stampEndUs >= 0 && kotlin.math.abs(songUs - s.stampEndUs) <= WANDER_US) s.endUs else songUs
+        val endUs = startUs + lengthUs
+        s.stampEndUs = songUs + lengthUs
+        s.endUs = endUs
         // Each moment of the song is counted once: after a seek back, only what's new is metered.
-        for (part in s.coverage.add(songUs, endUs)) {
+        for (part in s.coverage.add(startUs, endUs)) {
             // To the nearest frame, and to the last: rounded down, most buffers lost one, a small jump each time.
-            fun frame(us: Long) = Math.round((us - songUs) * sampleRate / 1_000_000.0).toInt()
+            fun frame(us: Long) = Math.round((us - startUs) * sampleRate / 1_000_000.0).toInt()
             val from = frame(part[0]).coerceIn(0, frames)
             val to = (if (part[1] == endUs) frames else frame(part[1])).coerceIn(from, frames)
             if (to > from) {
-                if (s.fedToUs >= 0 && kotlin.math.abs(part[0] - s.fedToUs) > SEAM_US) meter.breakHere()
+                if (s.fedToUs >= 0 && kotlin.math.abs(part[0] - s.fedToUs) > JOIN_US) meter.breakHere()
                 meter.feed(samples, from * channels, to - from)
                 s.fedToUs = part[1]
             }
@@ -524,8 +533,8 @@ object StreamLoudness {
     private const val GAP_US = 1_000_000L
     /** Two stretches this close are one: decoder stamps round to the microsecond. */
     private const val JOIN_US = 1_000L
-    /** Stretches further apart than this are from different places (a seek), not a decoder's stamps wandering. */
-    private const val SEAM_US = 50_000L
+    /** How far a buffer's stamp may be from the last one's end and still follow it: under half a codec's frame, so one dropped is a gap. */
+    private const val WANDER_US = 10_000L
     /**
      * Copied over at each new play even with nothing being measured: in a gapless run the next
      * song reaches the sink about half a second before it's heard and named, and a stream that
