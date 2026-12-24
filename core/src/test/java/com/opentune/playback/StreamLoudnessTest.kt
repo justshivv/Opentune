@@ -359,6 +359,40 @@ class StreamLoudnessTest {
         assertEquals("no jump was taken for a peak", -20.0, peak!!, 0.2)
     }
 
+    // Durations rounded to the millisecond, always the same way: the stamps are the song's clock.
+    @Test fun stampsOffTheSameWayEachTimeStillLeaveAFigure() {
+        for ((name, stepUs) in listOf("stamped-short" to -220L, "stamped-long" to 2_000L)) {
+            val buffers = 40 * 44_100 / 1024
+            StreamLoudness.play("addon:$name", name, 40_000 + buffers * stepUs / 1000)
+            StreamLoudness.streamOffset(first); StreamLoudness.streamPeriod(name)
+            feedStamped(tone(-20.0, 40)) { it * stepUs }
+            StreamLoudness.play(null, name, 0)
+            lastPeriod = null
+            val (lufs, peak) = figure("addon:$name")!!
+            assertEquals(name, -6.0, lufs, 0.3)
+            assertEquals(name, -20.0, peak!!, 0.2)
+        }
+    }
+
+    // Back a little and on past where it had got to: the join is no peak.
+    @Test fun playingOnPastAPartHeardAgainIsNoPeak() {
+        fun part(from: Int, to: Int): java.nio.ByteBuffer {
+            val all = tone(-20.0, 40)
+            return all.apply { position(from * 4); limit(to * 4) }.slice().order(all.order())
+        }
+        // The second time each buffer starts elsewhere in the song, and is stamped a little early.
+        val back = 20 * 44_100 + 333
+        for (earlyUs in 3_000L..3_900L step 100) {
+            StreamLoudness.play("addon:back-$earlyUs", "back-$earlyUs", 40_000)
+            StreamLoudness.streamOffset(first); StreamLoudness.streamPeriod("back-$earlyUs")
+            feedStamped(part(0, 30 * 44_100)) { 0L }
+            feedStamped(part(back, 40 * 44_100)) { back * 1_000_000L / 44_100 - earlyUs }
+            StreamLoudness.play(null, "back-$earlyUs", 0)
+            lastPeriod = null
+            assertEquals("$earlyUs us early", -20.0, figure("addon:back-$earlyUs")!!.second!!, 0.02)
+        }
+    }
+
     @Test fun aPlayWellUnderWayCanStillLeaveAFigure() {
         StreamLoudness.play("addon:under-way", "p", 60_000)
         play("p", first, tone(-20.0, 40))
