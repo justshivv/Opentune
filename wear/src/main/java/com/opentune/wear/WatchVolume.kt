@@ -46,7 +46,7 @@ object WatchVolume {
 
     /**
      * Wear OS's Bluetooth picker, showing only headphones and closing once
-     * one connects. Watches play music only through Bluetooth audio.
+     * one connects. Music waits for them unless the watch's own speaker is allowed (see [WatchSpeaker]).
      */
     fun headphonesIntent(): Intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY)

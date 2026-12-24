@@ -238,7 +238,7 @@ describe('knocking at the door', () => {
   it('a knock under another device’s id is another knock', async () => {
     const group = await ConnectGroup.generate();
     const invite = await ConnectInvite.generate(group);
-    const { transport } = hub();
+    const { transport, kept } = hub();
     let now = 1_000_000;
     const asked: KnockRequest[] = [];
     const doors = door(transport, invite, group, asked, () => true, false, () => now);
@@ -246,27 +246,35 @@ describe('knocking at the door', () => {
     // Someone knocks first under an id, with keys of its own, and says no more.
     const first = await knocking(invite, 'Laptop', { ...(await freshKeys()), id: 'the-device-id-0123' });
     pool.publish(await signedEvent(newPrivateKey(), 21421, [['t', invite.tag]], first.content));
-    await sleep(200);
+    // Until the door has answered it (an offer is out), not for a guessed while: on a busy machine the
+    // KEM can take longer than any fixed sleep, and the clock moving first makes the two knocks one.
+    for (let i = 0; i < 1500 && offersIn(kept) < 1; i++) await sleep(20);
+    expect(offersIn(kept)).toBe(1);
     now += NEW_EVERY_MS;
     // The device's own knock under that id: an offer of its own, and in.
     const made = await knocking(invite, 'Laptop', { ...(await freshKeys()), id: 'the-device-id-0123' });
     const signer = newPrivateKey();
     let joined: Joined | null = null;
-    const mine = transport({}, (e) => void (async () => {
-      const n = await readOffer(invite, made, e, signer);
-      if (n) return mine.publish(n);
-      await readReveal(invite, made, e);
-      joined ??= await readAnswer(invite, made, e);
-    })(), () => {});
+    // One event at a time, in the order they came: the answer is read with what the reveal before it left,
+    // and handled alongside the reveal (as it was) it is sometimes read first, found unreadable, and lost.
+    let queue: Promise<unknown> = Promise.resolve();
+    const mine = transport({}, (e) => {
+      queue = queue.then(async () => {
+        const n = await readOffer(invite, made, e, signer);
+        if (n) return void mine.publish(n);
+        await readReveal(invite, made, e);
+        joined ??= await readAnswer(invite, made, e);
+      });
+    }, () => {});
     mine.start();
     mine.publish(await signedEvent(signer, 21421, [['t', invite.tag]], made.content));
     // Generous: the whole exchange (KEM and ECDH both ways) is slow while the rest of the suite runs.
-    for (let i = 0; i < 500 && !joined; i++) await sleep(20);
+    for (let i = 0; i < 1500 && !joined; i++) await sleep(20);
     expect((joined as Joined | null)?.group.encoded).toBe(group.encoded);
     expect(asked).toHaveLength(1);
     doors.close();
     mine.close();
-  }, 15_000);
+  }, 60_000);
 
   it('limits the knocks, one waiting at a time from one key', async () => {
     const group = await ConnectGroup.generate();

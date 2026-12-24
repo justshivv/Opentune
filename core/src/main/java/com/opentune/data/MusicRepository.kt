@@ -27,6 +27,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
@@ -37,8 +38,11 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 
 /** An album or playlist page, ready to show. */
 /** YouTube Music answered a library request as though nobody were signed in on this phone. */
@@ -124,6 +128,21 @@ object MusicRepository {
      * arrive here, page by page, while the first is already on screen.
      */
     val homeMore: StateFlow<List<HomeShelf>> = _homeMore.asStateFlow()
+
+    private val _homeSeedSnapshot = MutableStateFlow<List<HomeShelf>?>(null)
+
+    /**
+     * The saved Home as [init] decoded it, published once for the opening
+     * shell: the shell is composed before the decode lands, and this is
+     * how its sections take the saved shelves' own titles and counts
+     * while the dive is still over them. Null until the decode lands,
+     * and forever when there is no saved Home, it will not read, it was
+     * made for another country or language, or a fresh first page beat
+     * it — in each case the shell keeps the shape the configuration
+     * alone gave it. One publish, ever: the decode runs once, and the
+     * shelves are the decoded list itself, not a copy.
+     */
+    val homeSeedSnapshot: StateFlow<List<HomeShelf>?> = _homeSeedSnapshot.asStateFlow()
     private val _seeds = MutableStateFlow<List<HomeSeed.Artist>>(emptyList())
 
     /**
@@ -132,25 +151,101 @@ object MusicRepository {
      */
     val seeds: StateFlow<List<HomeSeed.Artist>> = _seeds.asStateFlow()
     private var homeMoreJob: Job? = null
+    /** Which [followHome] run owns [homeMore]; a frozen batch from an older run never lands. */
+    private val homeMoreGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+    /** The newest shelves composed while the opening held, waiting to land as one batch. */
+    @Volatile private var frozenHomeMore: Pair<Int, List<HomeShelf>>? = null
     private var libraryWarmJob: Job? = null
 
+    // The saved-Home seed's generation state. The decode now runs off the
+    // main thread while Home's first load may already be running, so who
+    // shows the seed depends on who lands first, and exactly one of them
+    // does: before any load, the screen cache (the loader opens on it);
+    // during a load, [homeMore] (the loader already exists and would never
+    // see a cache put); after a fresh first page, nobody (the fresh page
+    // supersedes the seed, and publishing it then would put last session's
+    // shelves over this session's). [seedMore] is what stays of the seed
+    // once the fresh first page arrives: its later shelves, deduplicated
+    // against that page, until the follow-up publishes its own.
+    private val seedLock = Any()
+    private var homeLoadStarted = false
+    private var freshFirstLanded = false
+    private var seedShowing = false
+    private var seedMore: List<HomeShelf> = emptyList()
+
     /**
-     * Remembers where Home is kept, and returns the first page saved last
-     * time, so the app can open on it while the fresh one loads.
+     * Remembers where Home is kept, and reads the Home saved last time off
+     * the main thread, so the app can open on it while the fresh one loads
+     * without the decode standing in front of the first frame. [onSeed] is
+     * called exactly once, on the reading thread, with the saved first page
+     * (null when there is none or it will not read), the locale it was made
+     * for, when it was saved, and whether it may go to the screen cache:
+     * only when no Home load has started yet, because a loader that already
+     * exists reads the cache once at creation and the seed reaches it
+     * through [homeMore] instead. A seed made for another country or
+     * language is not shown at all, as before.
      */
-    fun init(context: Context): List<HomeShelf>? {
+    fun init(
+        context: Context,
+        onSeed: (first: List<HomeShelf>?, locale: String?, savedAt: Long, cacheable: Boolean) -> Unit = { _, _, _, _ -> },
+    ) {
         val f = File(context.filesDir, "home.json")
         homeFile = f
-        homeSavedAt = runCatching { f.lastModified() }.getOrDefault(0L)
-        val text = runCatching { f.readText() }.getOrNull() ?: return null
-        val saved = runCatching { json.decodeFromString(SavedHome.serializer(), text) }.getOrNull()
-        // Copies saved before Home had more pages were a bare list.
-            ?: runCatching { SavedHome(json.decodeFromString(ListSerializer(HomeShelf.serializer()), text)) }.getOrNull()
-            ?: return null
-        savedHomeLocale = saved.locale ?: homeLocale()
-        homeMoreLocale = savedHomeLocale
-        _homeMore.value = saved.more
-        return saved.first
+        scope.launch {
+            val savedAt = runCatching { f.lastModified() }.getOrDefault(0L)
+            val text = runCatching { f.readText() }.getOrNull()
+            val saved = text?.let {
+                runCatching { json.decodeFromString(SavedHome.serializer(), it) }.getOrNull()
+                // Copies saved before Home had more pages were a bare list.
+                    ?: runCatching { SavedHome(json.decodeFromString(ListSerializer(HomeShelf.serializer()), it)) }.getOrNull()
+            }
+            if (saved == null) {
+                onSeed(null, null, savedAt, false)
+                return@launch
+            }
+            val locale = saved.locale ?: homeLocale()
+            var cacheable = false
+            synchronized(seedLock) {
+                // The shell's copy of the seed, under the same guard as
+                // every other seed decision: only a seed this locale
+                // would show, and only before a fresh page supersedes it.
+                if (!freshFirstLanded && locale == homeLocale()) {
+                    val seen = HashSet<String>()
+                    val snapshot = (saved.first + saved.more)
+                        .filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) }
+                    _homeSeedSnapshot.value = snapshot
+                    OpeningTrace.noteSeedSnapshot(
+                        snapshot.size,
+                        snapshot.sumOf { it.items.size },
+                    )
+                }
+                savedHomeLocale = locale
+                homeSavedAt = savedAt
+                if (!freshFirstLanded && locale != homeLocale()) {
+                    // Another country's seed never shows through homeMore,
+                    // but it still belongs in the screen cache under its own
+                    // locale: the country may only be known once the
+                    // activity sets it, and then the loader's key matches.
+                    cacheable = !homeLoadStarted
+                } else if (!freshFirstLanded) {
+                    homeMoreLocale = locale
+                    if (homeLoadStarted) {
+                        // The loader is already running on placeholders: the
+                        // whole saved page shows through homeMore, first
+                        // page and later shelves deduplicated as one list.
+                        val seen = HashSet<String>()
+                        _homeMore.value = (saved.first + saved.more)
+                            .filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) }
+                        seedMore = saved.more
+                        seedShowing = true
+                    } else {
+                        _homeMore.value = saved.more
+                        cacheable = true
+                    }
+                }
+            }
+            onSeed(saved.first, locale, savedAt, cacheable)
+        }
     }
 
     /** When the saved Home was fetched, so an open can tell a recent page from a stale one. */
@@ -193,39 +288,83 @@ object MusicRepository {
     /** The [homeLocale] [homeMore] was made for. */
     @Volatile private var homeMoreLocale: String? = null
 
-    suspend fun home(): List<HomeShelf> = io { coroutineScope {
+    suspend fun home(): List<HomeShelf> = io {
+        synchronized(seedLock) { homeLoadStarted = true }
+        // The account store reads on the startup lane now: wait for it
+        // (bounded) so this load is made with the signed-in cookie rather
+        // than as a guest and then again when the account lands. A store
+        // that never lands costs this wait once and Home loads as a guest,
+        // with the account watch reloading it if sign-in publishes later.
+        kotlinx.coroutines.withTimeoutOrNull(ACCOUNT_WAIT_MS) { Core.awaitAccountReady() }
         val locale = homeLocale()
         if (homeMoreLocale != null && homeMoreLocale != locale) {
             // Another country's shelves don't stay up while this one's load.
             homeMoreJob?.cancelAndJoin()
-            _homeMore.value = emptyList()
+            homeMoreGeneration.incrementAndGet()
+            // While the opening holds, the face on screen stays: the new
+            // country's batch replaces it whole at landing, and if the load
+            // fails the saved shelves stand rather than an empty page.
+            if (!OpeningGate.holding.value) _homeMore.value = emptyList()
+            // The seed was made for the old locale: none of it stays, not
+            // even the later shelves the fresh page would have kept.
+            synchronized(seedLock) {
+                seedShowing = false
+                seedMore = emptyList()
+            }
         }
         homeMoreLocale = locale
         if (homeRefreshRequested.getAndSet(false)) {
             // Join before invalidating, so an older load cannot repopulate stale caches.
             homeMoreJob?.cancelAndJoin()
+            homeMoreGeneration.incrementAndGet()
             extrasCache.clear()
             seedCache = null
         }
-        // Resolve personal picks alongside the feed so the page publishes one set of picks,
-        // rather than briefly restoring the old radio shelf before replacing it later.
+        // Personal picks are made alongside the feed but never hold it back:
+        // the browse shelves return as soon as they land, and the picks join
+        // through [homeMore] (their RADIO slot in [followHome]) when ready,
+        // still bounded by the same 5s cap. A refresh's picks made ahead are
+        // the same ones, so the shelf the pull showed is the shelf that stays.
         val ahead = nextPicks.also { nextPicks = null }
-        val personal = async {
+        val personal = scope.async {
             ahead?.let { kotlinx.coroutines.withTimeoutOrNull(5_000) { it.await() } }?.takeIf { it.isNotEmpty() }
-                ?.also { extrasCache[HomeSource.RADIO] = Fetched(it, System.currentTimeMillis()) }
+                ?.also {
+                    // Kept only for the locale they were asked in: a move to
+                    // another country meanwhile must not file them under it.
+                    if (homeLocale() == locale) extrasCache[HomeSource.RADIO] = Fetched(it, System.currentTimeMillis(), locale = locale)
+                }
                 ?: kotlinx.coroutines.withTimeoutOrNull(5_000) {
                     try { extraShelves(HomeSource.RADIO) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
                 }.orEmpty()
         }
-        val response = Innertube.browse("FEmusic_home")
-        val first = personal.await() + InnertubeParser.parseHome(response).filter { it.items.isNotEmpty() }
+        val response = try {
+            Innertube.browse("FEmusic_home")
+        } catch (e: Exception) {
+            // No first page, no follow-up to join: the picks don't run on alone.
+            personal.cancel()
+            throw e
+        }
+        val first = InnertubeParser.parseHome(response).filter { it.items.isNotEmpty() }
+        // The fresh first page supersedes the saved seed: what stays of it
+        // is only its later shelves, deduplicated against this page, so no
+        // shelf shows twice in the frames before the follow-up publishes.
+        // A seed still decoding after this point is dropped on arrival.
+        synchronized(seedLock) {
+            freshFirstLanded = true
+            if (seedShowing) {
+                seedShowing = false
+                val seen = first.mapTo(HashSet()) { it.dedupeKey() }
+                _homeMore.value = seedMore.filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) }
+                seedMore = emptyList()
+            }
+        }
 
         // In the exported log, so a Home that looks wrong can be compared with what YouTube sent.
         DebugLog.d("Home", "first page: " + first.joinToString { "${it.title} (${it.items.size}${if (it.personal) ", for the account" else ""})" })
         homeMoreJob?.cancel()
-        homeMoreJob = scope.launch { followHome(first, InnertubeParser.sectionListContinuation(response), locale) }
+        homeMoreJob = scope.launch { followHome(first, InnertubeParser.sectionListContinuation(response), locale, personal) }
         first
-    } }
+    }
 
     /**
      * Fills in the rest of Home while its first page is on screen.
@@ -242,17 +381,88 @@ object MusicRepository {
      * The shelves from the last load stay up until the first new batch
      * arrives, so a refresh doesn't empty the bottom of the page.
      */
-    private suspend fun followHome(first: List<HomeShelf>, token: String?, locale: String) = coroutineScope {
+    private suspend fun followHome(
+        first: List<HomeShelf>,
+        token: String?,
+        locale: String,
+        personal: kotlinx.coroutines.Deferred<List<HomeShelf>>,
+    ) = coroutineScope {
+        val generation = homeMoreGeneration.incrementAndGet()
         val lock = Any()
         val pages = mutableListOf<HomeShelf>()
         val extras = arrayOfNulls<List<HomeShelf>>(HomeSource.entries.size)
-        fun publish() = synchronized(lock) {
+        // Publishes are batched: the first lands at once, the rest at most
+        // one per [HOME_PUBLISH_BATCH_MS], so ten sources finishing together
+        // recompose Home once, not ten times in steps. A pending batch is a
+        // child of this scope, so the last one always lands before the save
+        // below reads what Home holds.
+        var lastPublishAt = 0L
+        var publishPending: Job? = null
+        var flushArmed = false
+        fun publishLocked() {
+            // A superseded run publishes nothing, frozen or not.
+            if (generation != homeMoreGeneration.get()) return
             val seen = first.mapTo(HashSet()) { it.dedupeKey() }
             // Rows of videos are kept apart, so two never sit one under the other.
-            _homeMore.value = HomeVideos.spacedApart(
+            val composed = HomeVideos.spacedApart(
                 (pages + extras.filterNotNull().flatten()).filter { it.items.isNotEmpty() && seen.add(it.dedupeKey()) },
                 after = first.lastOrNull(),
             )
+            // While the opening holds the screen, nothing publishes into its
+            // frames: pages and sources keep landing here, off the main
+            // thread, and the whole accumulation lands as one batch when the
+            // gate opens. The accumulation is bounded by construction (the
+            // capped pages plus the fixed sources), and a source that fails
+            // simply never adds its shelves, as before.
+            if (OpeningGate.holding.value && generation == homeMoreGeneration.get()) {
+                frozenHomeMore = generation to composed
+                if (!flushArmed) {
+                    flushArmed = true
+                    OpeningGate.afterOpening {
+                        synchronized(lock) {
+                            val frozen = frozenHomeMore
+                            if (frozen != null && frozen.first == generation &&
+                                generation == homeMoreGeneration.get()
+                            ) {
+                                frozenHomeMore = null
+                                lastPublishAt = System.currentTimeMillis()
+                                OpeningTrace.notePublish("homeMore")
+                                _homeMore.value = frozen.second
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            if (frozenHomeMore?.first == generation) frozenHomeMore = null
+            lastPublishAt = System.currentTimeMillis()
+            OpeningTrace.notePublish("homeMore")
+            _homeMore.value = composed
+        }
+        fun publish() {
+            synchronized(lock) {
+                // Frozen: compose the accumulation now, publish none of it.
+                if (OpeningGate.holding.value) {
+                    publishPending?.cancel()
+                    publishPending = null
+                    publishLocked()
+                    return
+                }
+                val wait = HOME_PUBLISH_BATCH_MS - (System.currentTimeMillis() - lastPublishAt)
+                if (lastPublishAt == 0L || wait <= 0) {
+                    publishPending?.cancel()
+                    publishPending = null
+                    publishLocked()
+                } else if (publishPending == null) {
+                    publishPending = launch {
+                        delay(wait)
+                        synchronized(lock) {
+                            publishPending = null
+                            publishLocked()
+                        }
+                    }
+                }
+            }
         }
         launch {
             var next = token
@@ -272,14 +482,27 @@ object MusicRepository {
                 count++
             }
         }
+        // Extra sources fetch a few at a time, in their shown order, instead
+        // of ten requests at once on a weak connection. The picks are already
+        // running (see [home]), so waiting for them holds no fetch slot; if
+        // they came back empty, the RADIO source is asked again as before.
+        val fetchGate = Semaphore(HOME_EXTRAS_PARALLEL)
         HomeSource.entries.forEach { source ->
             launch {
-                extras[source.ordinal] = extraShelves(source)
+                val shelves = if (source == HomeSource.RADIO) {
+                    personal.await().ifEmpty { fetchGate.withPermit { extraShelves(source) } }
+                } else {
+                    fetchGate.withPermit { extraShelves(source) }
+                }
+                synchronized(lock) { extras[source.ordinal] = shelves }
                 publish()
             }
         }
     }.also {
-        saveHome(SavedHome(first, _homeMore.value, locale))
+        // Still frozen at the end: save what was composed, not the older
+        // face the opening is holding; it lands on screen at the gate.
+        val frozen = frozenHomeMore?.takeIf { it.first == homeMoreGeneration.get() }?.second
+        saveHome(SavedHome(first, frozen ?: _homeMore.value, locale))
     }
 
     /** Where Home's extra shelves come from, in the order they're shown. */
@@ -370,7 +593,16 @@ object MusicRepository {
                 }
             }
         }.awaitAll().filterNotNull()
-        _seeds.value = seeds
+        // The seeds publish with the same freeze as the shelves they feed:
+        // composed during the opening, shown from the landing batch on.
+        if (OpeningGate.holding.value) {
+            val generation = homeMoreGeneration.get()
+            OpeningGate.afterOpening {
+                if (generation == homeMoreGeneration.get()) _seeds.value = seeds
+            }
+        } else {
+            _seeds.value = seeds
+        }
         val shelves = listOfNotNull(HomeSeed.quickPicks(seeds, launchShuffle + homeRefreshes.get()))
         seedCache = ids to Fetched(shelves, now)
         shelves
@@ -567,7 +799,13 @@ object MusicRepository {
         }
     }
 
+    /** How long Home's first load waits for the account store before loading as a guest. */
+    private const val ACCOUNT_WAIT_MS = 3_000L
     private const val MAX_HOME_PAGES = 8
+    /** Extra Home sources fetched at once; the rest wait their turn in shown order. */
+    private const val HOME_EXTRAS_PARALLEL = 4
+    /** The shortest gap between two [homeMore] publishes after the first. */
+    private const val HOME_PUBLISH_BATCH_MS = 150L
     private const val MIXES_TTL_MS = 30 * 60_000L
     private const val EXTRAS_FRESH_MS = 30 * 60 * 1000L
 
@@ -740,16 +978,57 @@ object MusicRepository {
         val owner = com.opentune.data.library.LibraryCache.owner()
         // A change made here while the pages are read means what's read is already out of date.
         val edits = com.opentune.data.library.LibraryCache.editMark(browseId)
-        val mixId = browseId.removePrefix("VL").takeIf { it.startsWith("RD") }
-        val response = try {
-            Innertube.browse(browseId)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // A mix whose page is refused still plays: its songs come as the player's queue.
-            mixId?.let { id -> mixCollection(browseId, id)?.let { return@io it } }
-            throw e
+        loadCollection(browseId, onPage).also { com.opentune.data.library.LibraryCache.save(it, owner, since = edits) }
+    }
+
+    private val bareRadioId = Regex("^RD[A-Za-z0-9_-]{11}$")
+
+    /**
+     * The id of an endless YouTube Music mix (a Supermix, a "My Mix" or a radio),
+     * or null for a finite playlist. Curated playlists such as `RDCLAK5uy_…` and
+     * unknown `RD` kinds have a normal finite shelf with continuations.
+     */
+    private fun endlessMixId(browseId: String): String? {
+        val id = browseId.removePrefix("VL")
+        if (id.startsWith("RDCLAK5uy_")) return null
+        val endless = id.startsWith("RDTMAK5uy_") ||
+                id.startsWith("RDAMVM") ||
+                id.startsWith("RDAMPL") ||
+                id.startsWith("RDEM") ||
+                bareRadioId.matches(id)
+        return id.takeIf { endless }
+    }
+
+    /**
+     * Reads an album, playlist or mix with the network calls injectable for tests. An
+     * endless mix (`RDTMAK5uy_…`, a radio) is a queue on YouTube Music: its playlist page
+     * never runs out, every continuation carrying new songs and a fresh token (issue #256),
+     * so read the player's queue for it instead. If that has no songs, fall back to the
+     * page's first shelf only, never its continuation.
+     */
+    internal suspend fun loadCollection(
+        browseId: String,
+        onPage: ((Collection) -> Unit)? = null,
+        browse: suspend (String) -> JsonObject = { Innertube.browse(it) },
+        browseContinuation: suspend (String) -> JsonObject = { Innertube.browseContinuation(it) },
+        mixQueue: suspend (String) -> JsonObject = { Innertube.mixQueue(it) },
+    ): Collection {
+        val mixId = endlessMixId(browseId)
+        if (mixId != null) {
+            val mix = try {
+                mixCollection(browseId, mixId, mixQueue)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DebugLog.w("MusicRepository", "Mix queue for $mixId failed; trying the playlist page", e)
+                null
+            }
+            if (mix != null) {
+                onPage?.invoke(mix)
+                return mix
+            }
         }
+        val response = browse(browseId)
         val header = InnertubeParser.parseBrowseHeader(response)
         val page = InnertubeParser.parsePlaylistShelf(response)
         // A song on two pages of the playlist, as on one, shows once.
@@ -771,23 +1050,27 @@ object MusicRepository {
             privacy = if (owned == true) InnertubeParser.parsePlaylistPrivacy(response) else null,
         )
         onPage?.invoke(snapshot())
-        var token = page?.continuation
+        var token = if (mixId == null) page?.continuation else null
         val seen = HashSet<String>()
         while (token != null && seen.add(token) && seen.size <= 100) {
             val next = kotlinx.coroutines.withTimeoutOrNull(12_000) {
-                InnertubeParser.parsePlaylistContinuation(Innertube.browseContinuation(token!!))
+                InnertubeParser.parsePlaylistContinuation(browseContinuation(token!!))
             } ?: throw java.io.IOException("Playlist page timed out")
             val known = songs.mapTo(HashSet()) { it.videoId }
             songs += next.songs.filter { known.add(it.videoId) }
             onPage?.invoke(snapshot())
             token = next.continuation
         }
-        snapshot().also { com.opentune.data.library.LibraryCache.save(it, owner, since = edits) }
+        return snapshot()
     }
 
     /** A mix read as the player's queue for it, or null when that has no songs either. */
-    private suspend fun mixCollection(browseId: String, playlistId: String): Collection? {
-        val response = Innertube.mixQueue(playlistId)
+    private suspend fun mixCollection(
+        browseId: String,
+        playlistId: String,
+        mixQueue: suspend (String) -> JsonObject = { Innertube.mixQueue(it) },
+    ): Collection? {
+        val response = mixQueue(playlistId)
         val songs = ContentFilter.songs(InnertubeParser.parseWatchQueue(response, songsOnly = com.opentune.data.settings.AppSettings.playback.value.songsOnly))
         if (songs.isEmpty()) return null
         val title = InnertubeParser.mixTitle(response)

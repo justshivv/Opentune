@@ -75,7 +75,7 @@ class CarLibraryTest {
         assertTrue(tiles.none { it.mediaId == CarLibrary.DOWNLOADS })
         // A grid tile with no artwork shows Android Auto's broken-image triangle.
         assertTrue(tiles.all { it.mediaMetadata.artworkUri != null })
-        assertEquals("ic_car_library", tiles.single { it.mediaMetadata.title == "Empty" }.mediaMetadata.artworkUri?.lastPathSegment)
+        assertEquals("symbol_library_music_rounded", tiles.single { it.mediaMetadata.title == "Empty" }.mediaMetadata.artworkUri?.lastPathSegment)
     }
 
     @Test

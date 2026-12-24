@@ -403,13 +403,13 @@ internal enum class DownloadSource {
 
 /**
  * The cover a downloaded list's page shows: its own while there's a connection or a copy of it
- * kept on the phone; otherwise null, and the page shows its downloaded songs' covers from their
+ * kept on the phone (the library's, or a downloaded song's own art for it); otherwise null, and the page shows its downloaded songs' covers from their
  * files instead ([localArt]).
  */
 private fun pageCover(url: String?, localArt: List<String>): String? {
     if (url.isNullOrBlank()) return null
     if (localArt.isEmpty() || AppSettings.isOnline()) return url
-    return url.takeIf { runCatching { LibraryArtwork.local(it) }.getOrNull() != null }
+    return url.takeIf { runCatching { LibraryArtwork.local(it) ?: com.opentune.data.download.Downloads.artForArtwork(it) }.getOrNull() != null }
 }
 
 /** [ids] of the list [id] named from what the phone has of it: the playlist made here, Liked, or its page as kept. */

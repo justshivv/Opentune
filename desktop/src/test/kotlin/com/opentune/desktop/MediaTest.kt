@@ -57,6 +57,75 @@ class MediaTest {
         assertTrue("peak $loudest", loudest in 0.25f..0.5f)
     }
 
+    @Test fun anOpusSongGoesBackToItsStart() {
+        // Opus in WebM starts a few ms before zero, and a seek to zero landed there and failed.
+        val file = Files.createTempFile("tone", ".webm").toFile().apply { deleteOnExit() }
+        FFmpegFrameRecorder(file, 2).apply {
+            format = "webm"
+            audioCodec = avcodec.AV_CODEC_ID_OPUS
+            sampleRate = 48_000
+            start()
+            recordSamples(48_000, 2, ShortBuffer.wrap(ShortArray(48_000 * 2 * 4) { ((it % 200) * 50).toShort() }))
+            stop()
+            release()
+        }
+        val device = CaptureDevice.install(paced = true)
+        val ended = CountDownLatch(1)
+        var problem: String? = null
+        val engine = FfmpegEngine(
+            file.absolutePath, startAtMs = { 0 }, autoplay = true, onReady = {}, onStarted = {}, onPlaying = {},
+            onEnd = { ended.countDown() }, onError = { problem = it; ended.countDown() },
+        )
+        try {
+            val until = System.currentTimeMillis() + 10_000
+            while (device.frames < 48_000 && System.currentTimeMillis() < until) Thread.sleep(20)
+            engine.seek(0)
+            assertTrue("it should reach the end", ended.await(20, TimeUnit.SECONDS))
+            assertEquals(null, problem)
+            assertTrue("heard ${device.frames}", device.frames >= 48_000 * 5 - 9_600)
+        } finally {
+            engine.dispose()
+            AudioBus.reset()
+        }
+    }
+
+    @Test fun theRelayCarriesOnPastARefusedAndADroppedPiece() {
+        val bytes = ByteArray(2_500_000) { (it * 31).toByte() }
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
+        server.executor = java.util.concurrent.Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
+        server.createContext("/") { x ->
+            val (from, to) = Ranges.parse(x.requestHeaders.getFirst("Range"), bytes.size.toLong())!!
+            val n = asked.getAndIncrement()
+            when {
+                x.requestURI.path == "/old" && n > 0 -> x.sendResponseHeaders(403, -1)
+                else -> {
+                    x.sendResponseHeaders(206, to - from + 1)
+                    // The third request's connection is lost part-way.
+                    val length = if (n == 2) 100_000 else (to - from + 1).toInt()
+                    x.responseBody.write(bytes, from.toInt(), length)
+                    x.responseBody.flush()
+                }
+            }
+            x.close()
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val out = java.io.ByteArrayOutputStream()
+            var refreshed = 0
+            Relay.copy("$base/old", 10, bytes.size - 1L, out) { refreshed++; "$base/new" }
+            assertTrue("${out.size()} bytes", bytes.copyOfRange(10, bytes.size).contentEquals(out.toByteArray()))
+            assertEquals(1, refreshed)
+            // Refused for good, it gives up rather than asking for ever.
+            val none = java.io.ByteArrayOutputStream()
+            Relay.copy("$base/old", 0, 99, none) { "$base/old" }
+            assertEquals(0, none.size())
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun everyPieceAFilterGivesOutIsKept() {
         assertTrue("FFmpeg should load", Ffmpeg.available)
         // A filter that gives four pieces for each frame pushed, as atempo does when it slows a song.

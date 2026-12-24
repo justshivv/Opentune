@@ -8,6 +8,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -18,6 +20,18 @@ import org.robolectric.annotation.Config
 class HomeLocaleTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val home = File(context.filesDir, "home.json")
+
+    /** The saved Home is read off the main thread now; wait for its one callback. */
+    private fun seedFirst(): List<com.opentune.data.model.HomeShelf>? {
+        val done = CountDownLatch(1)
+        var first: List<com.opentune.data.model.HomeShelf>? = null
+        MusicRepository.init(context) { saved, _, _, _ ->
+            first = saved
+            done.countDown()
+        }
+        check(done.await(5, TimeUnit.SECONDS)) { "saved Home seed never landed" }
+        return first
+    }
 
     @After fun reset() {
         Innertube.regionOverride = null
@@ -36,7 +50,7 @@ class HomeLocaleTest {
     @Test fun aSavedHomeSaysWhichCountryItWasFor() {
         home.writeText("""{"first":[{"title":"Quick picks","items":[]}],"locale":"IN-hi"}""")
         Innertube.regionOverride = "US"
-        val first = MusicRepository.init(context)
+        val first = seedFirst()
         assertEquals("Quick picks", first?.single()?.title)
         assertEquals("IN-hi", MusicRepository.savedHomeLocale)
     }
@@ -45,7 +59,7 @@ class HomeLocaleTest {
     @Test fun anOlderSavedHomeCountsAsThisLocales() {
         home.writeText("""{"first":[{"title":"Quick picks","items":[]}]}""")
         Innertube.regionOverride = "BR"
-        MusicRepository.init(context)
+        seedFirst()
         assertEquals(MusicRepository.homeLocale(), MusicRepository.savedHomeLocale)
     }
 }

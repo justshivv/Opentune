@@ -2,7 +2,9 @@ package com.opentune.ui.home
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
+import com.opentune.data.OpeningGate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 /**
@@ -43,6 +45,13 @@ internal fun <T> rememberHomeDerived(name: String, vararg keys: Any?, initial: T
         }
         val made = withContext(Dispatchers.Default) { compute() }
         HomeDerived.put(name, keyList, made)
+        // Worked out during the opening, shown after it: the value is kept
+        // above either way, but assigning it would recompose the page inside
+        // the animation's frames, one derived row at a time. Held here, the
+        // rows land together at the gate; a newer key meanwhile cancels this
+        // wait and only the newest value is ever assigned. The gate always
+        // opens (landing, skip, or its fallback), so the wait is bounded.
+        if (OpeningGate.holding.value) OpeningGate.holding.first { !it }
         value = made
     }
     return state.value

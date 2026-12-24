@@ -567,6 +567,162 @@ class MusicAssistantTest {
         }
     }
 
+    @Test fun cancellingAnUnsupportedSelectionKeepsPositionAndSpeakerQueue() {
+        val ma = FakeMa(queues = playing(), items = ITEMS)
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val player = player(kitchen, scope)
+        try {
+            val songs = listOf("aaaaaaaaaa1", "tg:selected", "bbbbbbbbbb2").map(::phoneSong)
+            player.handOff(songs, 1, 92_000)
+            val prompt = checkNotNull(kitchen.handOffPrompt.value)
+            assertEquals(MusicAssistant.HandOffPrompt.Action.PLAY_NEXT, prompt.action)
+            kitchen.answerHandOff(prompt, confirm = false)
+            kitchen.answerHandOff(prompt, confirm = true)
+            ShadowLooper.idleMainLooper()
+            assertNull(kitchen.handOffPrompt.value)
+            assertFalse(player.playWhenReady)
+            assertEquals(1, player.currentMediaItemIndex)
+            assertEquals(92_000L, player.currentPosition)
+            assertEquals(songs, (0 until player.mediaItemCount).map(player::getMediaItemAt))
+            assertTrue(ma.sent("player_queues/play_media").isEmpty())
+            assertTrue(ma.sent("player_queues/seek").isEmpty())
+        } finally {
+            player.release()
+            scope.cancel()
+        }
+    }
+
+    @Test fun playNextSkipsOnlyPhoneOnlySongsAndStartsAtZeroOnce() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val player = player(kitchen, scope)
+        try {
+            val songs = listOf("tg:selected", "tg:also", "bbbbbbbbbb2", "cccccccccc3").map(::phoneSong)
+            player.handOff(songs, 0, 92_000)
+            val prompt = checkNotNull(kitchen.handOffPrompt.value)
+            assertFalse(player.playWhenReady)
+            assertTrue(ma.sent("player_queues/play_media").isEmpty())
+            kitchen.answerHandOff(prompt, confirm = true)
+            kitchen.answerHandOff(prompt, confirm = true)
+            waitUntil { ma.sent("player_queues/play_media").size >= 2 }
+            val plays = ma.sent("player_queues/play_media")
+            assertEquals(2, plays.size)
+            assertTrue(plays.first().contains("bbbbbbbbbb2"))
+            assertTrue(plays.last().contains("cccccccccc3"))
+            assertTrue(plays.none { it.contains("tg:") })
+            assertTrue(ma.sent("player_queues/seek").isEmpty())
+            assertEquals(0L, player.currentPosition)
+            assertEquals(2, player.currentMediaItemIndex)
+            assertEquals(songs.size, player.mediaItemCount)
+            assertNull(kitchen.handOffPrompt.value)
+        } finally {
+            player.release()
+            scope.cancel()
+        }
+    }
+
+    @Test fun noCandidateStaysPausedAndNewQueueEditsReplaceThePrompt() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val player = player(kitchen, scope)
+        try {
+            val songs = listOf("aaaaaaaaaa1", "tg:one", "tg:two").map(::phoneSong)
+            player.handOff(songs, 1, 35_000)
+            val none = checkNotNull(kitchen.handOffPrompt.value)
+            assertEquals(MusicAssistant.HandOffPrompt.Action.NONE, none.action)
+            assertFalse(player.playWhenReady)
+            assertEquals(35_000L, player.currentPosition)
+            player.addMediaItem(phoneSong("bbbbbbbbbb2"))
+            val next = checkNotNull(kitchen.handOffPrompt.value)
+            assertEquals(MusicAssistant.HandOffPrompt.Action.PLAY_NEXT, next.action)
+            player.removeMediaItem(3)
+            kitchen.answerHandOff(next, confirm = true)
+            assertEquals(MusicAssistant.HandOffPrompt.Action.NONE, kitchen.handOffPrompt.value?.action)
+            player.seekTo(0, 0)
+            assertNull(kitchen.handOffPrompt.value)
+            assertTrue(ma.sent("player_queues/play_media").isEmpty())
+        } finally {
+            player.release()
+            scope.cancel()
+        }
+    }
+
+    @Test fun oldPromptCannotDriveAReplacementOrReleasedPlayer() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val player = player(kitchen, scope)
+        try {
+            val songs = listOf("tg:one", "bbbbbbbbbb2").map(::phoneSong)
+            player.handOff(songs, 0, 97_000)
+            val previous = checkNotNull(kitchen.handOffPrompt.value)
+            player.handOff(songs, 0, 30_000)
+            val latest = checkNotNull(kitchen.handOffPrompt.value)
+            kitchen.answerHandOff(previous, confirm = true)
+            assertEquals(latest, kitchen.handOffPrompt.value)
+            assertEquals(30_000L, player.currentPosition)
+            player.release()
+            kitchen.answerHandOff(latest, confirm = true)
+            assertNull(kitchen.handOffPrompt.value)
+            assertTrue(ma.sent("player_queues/play_media").isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun aTemporaryLookupFailureRetriesTheSelectedTrackAtItsLatestPosition() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        var attempt = 0
+        val player = MusicAssistantPlayer(kitchen, scope) { item, first ->
+            if (first && ++attempt == 1) throw java.io.IOException("offline")
+            media(item.mediaId)
+        }
+        try {
+            player.handOff(listOf("aaaaaaaaaa1", "bbbbbbbbbb2").map(::phoneSong), 0, 32_000)
+            val prompt = checkNotNull(kitchen.handOffPrompt.value)
+            assertEquals(MusicAssistant.HandOffPrompt.Action.RETRY, prompt.action)
+            assertTrue(ma.sent("player_queues/play_media").isEmpty())
+            player.seekTo(55_000)
+            kitchen.answerHandOff(prompt, confirm = true)
+            waitUntil { ma.sent("player_queues/play_media").isNotEmpty() }
+            assertTrue(ma.sent("player_queues/play_media").first().contains("aaaaaaaaaa1"))
+            assertEquals(55_000L, player.currentPosition)
+            assertNull(kitchen.handOffPrompt.value)
+        } finally {
+            player.release()
+            scope.cancel()
+        }
+    }
+
+    @Test fun laterTelegramTracksAreOmittedWithOneNoticeForTheBatch() {
+        val ma = FakeMa()
+        val kitchen = kitchen(ma)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val player = player(kitchen, scope)
+        val notices = mutableListOf<String>()
+        scope.launch { Cast.messages.collect { notices += it } }
+        try {
+            val ids = listOf("aaaaaaaaaa1", "tg:one", "tg:two", "bbbbbbbbbb2")
+            player.handOff(ids.map(::phoneSong), 0, 0)
+            waitUntil { ma.sent("player_queues/play_media").size >= 2 && notices.isNotEmpty() }
+            val plays = ma.sent("player_queues/play_media")
+            assertEquals(2, plays.size)
+            assertTrue(plays.first().contains("aaaaaaaaaa1"))
+            assertTrue(plays.last().contains("bbbbbbbbbb2"))
+            assertTrue(plays.none { it.contains("tg:") })
+            assertEquals(1, notices.count { it.contains("Telegram") })
+            assertNull(kitchen.handOffPrompt.value)
+        } finally {
+            player.release()
+            scope.cancel()
+        }
+    }
+
     @Test fun preparationTimeoutKeepsThePositionAndEditsForRetry() {
         val ma = FakeMa()
         val kitchen = kitchen(ma)
@@ -586,6 +742,7 @@ class MusicAssistantTest {
             waitUntil { !player.playWhenReady }
             gate.complete(Unit)
             ShadowLooper.idleMainLooper()
+            assertEquals(MusicAssistant.HandOffPrompt.Action.RETRY, kitchen.handOffPrompt.value?.action)
             assertFalse(player.playWhenReady)
             assertEquals(12_000L, player.currentPosition)
             assertEquals(selected.mediaId, player.currentMediaItem!!.mediaId)

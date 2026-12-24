@@ -44,6 +44,13 @@ internal class TransportFades(
     /** Told when what the session shows for play/pause changes without the player saying so. */
     var onShownChanged: () -> Unit = {}
 
+    /**
+     * Told on the same press, for followers that must hear the
+     * intent itself: pause is certain the moment it is pressed,
+     * long before the fade lets the raw player stop.
+     */
+    var onIntentChanged: () -> Unit = {}
+
     val active: Boolean get() = fade.phase != TransportFade.Phase.IDLE
 
     /** Play/pause as the session shows it: paused from the moment pause is pressed. */
@@ -137,7 +144,10 @@ internal class TransportFades(
         }
         if (touch) player.volume = fade.level
         if (active) tick() else job?.cancel()
-        if (shown != shownPlayWhenReady()) onShownChanged()
+        if (shown != shownPlayWhenReady()) {
+            onShownChanged()
+            onIntentChanged()
+        }
     }
 
     private fun tick() {

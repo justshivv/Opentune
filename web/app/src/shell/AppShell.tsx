@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isDesktop, onDesktopCommand } from '@/desktop/desktop';
+import { useLocalApiBridgeHandler } from '@/desktop/localApi';
 import { PhoneSignInDialog } from '@/desktop/PhoneSignIn';
 import { usePlayer } from '@/state/player';
 import { lazyRecovering } from '@/lib/staleBuild';
@@ -134,6 +135,7 @@ export function AppShell() {
   useLastFmScrobbler();
   useTelegramQueueReporter();
   useUpdateAnnouncer();
+  useLocalApiBridgeHandler();
   usePageScroll();
   const edge = useScrollEdge();
   // Plays into the account's YouTube Music history (Settings › Share Listening Activity).

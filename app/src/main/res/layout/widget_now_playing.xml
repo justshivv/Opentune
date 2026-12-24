@@ -5,8 +5,8 @@
         <TextView android:id="@+id/widget_title" style="@style/WidgetTitle" android:textSize="15sp" android:text="@string/widget_nothing_playing" />
         <TextView android:id="@+id/widget_artist" style="@style/WidgetArtist" android:text="@string/widget_open" />
     </LinearLayout>
-    <ImageButton android:id="@+id/widget_like" style="@style/WidgetButton" android:src="@drawable/ic_widget_heart" android:contentDescription="@string/widget_like" android:visibility="gone" />
-    <ImageButton android:id="@+id/widget_previous" style="@style/WidgetButton" android:src="@drawable/ic_widget_previous" android:contentDescription="@string/widget_previous" android:visibility="gone" />
-    <ImageButton android:id="@+id/widget_play" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:scaleType="fitCenter" android:background="@drawable/widget_play_background" android:src="@drawable/ic_widget_play" android:tint="#FF12151C" android:contentDescription="@string/widget_play" tools:ignore="UseAppTint" />
-    <ImageButton android:id="@+id/widget_next" style="@style/WidgetButton" android:src="@drawable/ic_widget_next" android:contentDescription="@string/widget_next" />
+    <ImageButton android:id="@+id/widget_like" style="@style/WidgetButton" android:src="@drawable/symbol_favorite_outline_rounded" android:tint="#FFFFFFFF" tools:ignore="UseAppTint" android:contentDescription="@string/widget_like" android:visibility="gone" />
+    <ImageButton android:id="@+id/widget_previous" style="@style/WidgetButton" android:src="@drawable/symbol_skip_previous_rounded" android:tint="#FFFFFFFF" tools:ignore="UseAppTint" android:contentDescription="@string/widget_previous" android:visibility="gone" />
+    <ImageButton android:id="@+id/widget_play" android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp" android:scaleType="fitCenter" android:background="@drawable/widget_play_background" android:src="@drawable/symbol_play_arrow_rounded" android:tint="#FF12151C" android:contentDescription="@string/widget_play" tools:ignore="UseAppTint" />
+    <ImageButton android:id="@+id/widget_next" style="@style/WidgetButton" android:src="@drawable/symbol_skip_next_rounded" android:tint="#FFFFFFFF" tools:ignore="UseAppTint" android:contentDescription="@string/widget_next" />
 </LinearLayout>

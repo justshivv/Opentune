@@ -28,33 +28,48 @@ import kotlin.math.sqrt
  * it moves an ordinary stereo song around you.
  */
 internal class Space3D(private val sampleRate: Int) {
-    private var turn = 0.0
-    private var clock = 0.0
-    private val ear = Array(2) { FloatArray(EAR_SLOTS) }
+    // Sized by time like the room's rings: the full 0.65 ms ear lag
+    // fits at 192 kHz instead of clamping to half of it.
+    private val earSlots = maxOf(16, sampleRate * 8 / 10_000 + 4)
+    private val ear = Array(2) { FloatArray(earSlots) }
     private var earAt = 0
+    /** Behind dullness one-pole: 0.3 per sample at 48 kHz, the same time constant at any rate. */
+    private val behindAlpha = 1f - 0.7f.pow(48_000f / sampleRate.coerceAtLeast(1))
     private val shadow = FloatArray(2)
     private val behind = FloatArray(2)
     private val pinna = Array(2) { Swept() }
     private val air = Array(2) { Swept() }
-    private val room = FloatArray(ROOM_SLOTS)
+    // Sized by time like the room's rings: the longest 37.1 ms tap fits
+    // at 384 kHz where the fixed 8192 slots used to truncate it.
+    private val roomSlots = maxOf(1024, sampleRate * 48 / 1000)
+    private val room = FloatArray(roomSlots)
     private var roomAt = 0
     private var sinceUpdate = UPDATE_EVERY
-    private val taps = ROOM_TAPS_MS.map { (it * sampleRate / 1000f).toInt().coerceIn(1, ROOM_SLOTS - 1) }
+    private val taps = ROOM_TAPS_MS.map { (it * sampleRate / 1000f).toInt().coerceIn(1, roomSlots - 1) }
 
     /** Where the sound is now, for tests and pictures: x right, y front, z up, on a unit sphere. */
     var x = 0f; private set
     var y = 1f; private set
     var z = 0f; private set
 
-    /** Moves [frame] (stereo, in place) one sample along a turn of [periodSeconds]. */
-    fun process(frame: FloatArray, periodSeconds: Float) {
-        turn += 2 * PI / (periodSeconds * sampleRate)
-        if (turn > 2 * PI) turn -= 2 * PI
-        clock += 1.0 / sampleRate
+    /**
+     * Moves [frame] (stereo, in place) to where the shared orbit
+     * integrator stands: [turn] around the head and [tiltPhase] in
+     * the circle's slow tip, both unwrapped radians. The phase is
+     * integrated once, in the processor, for both orbit modes, so
+     * this only places the sound — it keeps no clock of its own to
+     * disagree with 8D's when the mode switches.
+     */
+    fun process(frame: FloatArray, turn: Double, tiltPhase: Double) {
+        // A non-finite sample is silence for that frame, never state:
+        // the ear ring, the shadow poles and the swept filters would
+        // otherwise carry it around the head forever.
+        if (!frame[0].isFinite()) frame[0] = 0f
+        if (!frame[1].isFinite()) frame[1] = 0f
         // The circle tilts about the left-right axis and back, once every few
         // turns: the front of the circle rises overhead while the back dips
         // below, then the other way.
-        val tilt = TILT_MAX * sin(2 * PI * clock / (periodSeconds * TILT_TURNS))
+        val tilt = TILT_MAX * sin(tiltPhase)
         val ahead = cos(turn)
         x = sin(turn).toFloat()
         y = (ahead * cos(tilt)).toFloat()
@@ -79,11 +94,11 @@ internal class Space3D(private val sampleRate: Int) {
         // Far ear later.
         ear[0][earAt] = l
         ear[1][earAt] = r
-        val lag = (abs(x) * 0.00065f * sampleRate).toInt().coerceIn(0, EAR_SLOTS - 1)
-        val lagged = (earAt - lag + EAR_SLOTS) % EAR_SLOTS
+        val lag = (abs(x) * 0.00065f * sampleRate).toInt().coerceIn(0, earSlots - 1)
+        val lagged = (earAt - lag + earSlots) % earSlots
         var outL = if (x > 0) ear[0][lagged] else l
         var outR = if (x < 0) ear[1][lagged] else r
-        earAt = (earAt + 1) % EAR_SLOTS
+        earAt = (earAt + 1) % earSlots
 
         // Near ear louder (equal power), the far ear in the head's shadow.
         val angle = (x + 1f) * (PI.toFloat() / 4f)
@@ -98,8 +113,8 @@ internal class Space3D(private val sampleRate: Int) {
 
         // Behind: duller, the further back the more.
         val dull = (-y).coerceAtLeast(0f) * 0.5f
-        behind[0] += 0.3f * (outL - behind[0])
-        behind[1] += 0.3f * (outR - behind[1])
+        behind[0] += behindAlpha * (outL - behind[0])
+        behind[1] += behindAlpha * (outR - behind[1])
         outL = outL * (1f - dull) + behind[0] * dull
         outR = outR * (1f - dull) + behind[1] * dull
 
@@ -112,13 +127,20 @@ internal class Space3D(private val sampleRate: Int) {
         var echoL = 0f
         var echoR = 0f
         taps.forEachIndexed { i, d ->
-            val v = room[(roomAt - d + ROOM_SLOTS) % ROOM_SLOTS] * ROOM_GAINS[i]
+            val v = room[(roomAt - d + roomSlots) % roomSlots] * ROOM_GAINS[i]
             if (i % 2 == 0) echoL += v else echoR += v
         }
-        roomAt = (roomAt + 1) % ROOM_SLOTS
+        roomAt = (roomAt + 1) % roomSlots
 
         frame[0] = outL + echoL
         frame[1] = outR + echoR
+        if (!frame[0].isFinite() || !frame[1].isFinite()) {
+            // State went non-finite anyway: silence this frame and a
+            // clean engine on the next, never poison going round.
+            reset()
+            frame[0] = 0f
+            frame[1] = 0f
+        }
     }
 
     fun reset() {
@@ -139,6 +161,12 @@ internal class Space3D(private val sampleRate: Int) {
             val y = b0 * x + z1
             z1 = b1 * x - a1 * y + z2
             z2 = b2 * x - a2 * y
+            if (!y.isFinite() || !z1.isFinite() || !z2.isFinite()) {
+                // One poisoned section is cleared alone, the way the
+                // tail clears one line; the orbit keeps turning.
+                reset()
+                return 0.0
+            }
             return y
         }
 
@@ -175,13 +203,10 @@ internal class Space3D(private val sampleRate: Int) {
     }
 
     private companion object {
-        const val EAR_SLOTS = 64
-        const val ROOM_SLOTS = 8192
         /** Filters follow the sound this often, in samples. */
         const val UPDATE_EVERY = 32
-        /** How far the circle tips up and down, and over how many turns it swings once. */
+        /** How far the circle tips up and down; it swings once per three turns of the shared integrator. */
         val TILT_MAX = 75.0 * PI / 180
-        const val TILT_TURNS = 3.0
         val ROOM_TAPS_MS = listOf(7.3f, 11.1f, 17.9f, 23.3f, 31.7f, 37.1f)
         val ROOM_GAINS = floatArrayOf(0.13f, 0.12f, 0.09f, 0.08f, 0.05f, 0.045f)
     }

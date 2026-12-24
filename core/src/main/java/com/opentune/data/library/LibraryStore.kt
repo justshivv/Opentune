@@ -357,7 +357,10 @@ object LibraryStore {
         _hidden.value = HiddenList(d.hiddenSongs, d.hiddenArtists)
         _disliked.value = d.disliked
         _smart.value = d.smartPlaylists
-        LibraryArtwork.keep(d.liked.map { it.thumbnailUrl } + d.playlists.flatMap { p -> p.songs.map { it.thumbnailUrl } })
+        // The covers of saved albums and playlists, and Spotify's for its playlists, too: the
+        // library lists them offline, and they're no song's in it.
+        LibraryArtwork.keep(d.liked.map { it.thumbnailUrl } + d.playlists.flatMap { p -> p.songs.map { it.thumbnailUrl } } +
+            d.savedLists.map { it.thumbnailUrl } + d.playlists.map { it.coverUrl })
         // The other stores heal from the same book, whenever it grows.
         if (d.artistLines != pushedLines) {
             pushedLines = d.artistLines

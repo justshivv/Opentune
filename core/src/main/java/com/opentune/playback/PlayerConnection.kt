@@ -319,6 +319,23 @@ class PlayerConnection(private val context: Context) {
         }
     }
 
+    /**
+     * Closes the player service and starts it again, for a setting read only when the player is
+     * built. The queue and the place in it come back as they do after the app was closed (see
+     * [QueueStore]), and a song that was sounding goes on.
+     */
+    suspend fun reopen() {
+        val old = controller ?: return
+        val sounding = old.isPlaying
+        old.removeListener(listener)
+        controller = null
+        _connected.value = false
+        old.release()
+        context.stopService(android.content.Intent(context, PlaybackService::class.java))
+        connect()
+        if (sounding) play()
+    }
+
     fun disconnect() {
         scope.coroutineContext.cancelChildren()
         controller?.removeListener(listener)

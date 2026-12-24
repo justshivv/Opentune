@@ -35,4 +35,7 @@ contextBridge.exposeInMainWorld('neptuneDesktop', {
   windowControl: (action: 'close' | 'minimize' | 'zoom') => ipcRenderer.send('window:control', action),
   /** Whether the window is the front one, fills the screen, or is full screen. */
   onWindowState: (listener: (state: unknown) => void) => listen('window:state', listener),
+  /** Opt-in Local API requests forwarded from the main process to the player. */
+  onLocalApiRequest: (listener: (request: unknown) => void) => listen('local-api:request', listener),
+  respondLocalApi: (response: unknown) => ipcRenderer.send('local-api:response', response),
 });

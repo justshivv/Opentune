@@ -18,11 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -53,7 +48,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
@@ -67,6 +61,7 @@ import com.opentune.data.account.AccountStore
 import com.opentune.data.model.BrowseType
 import com.opentune.data.model.ShelfItem
 import com.opentune.data.model.Song
+import com.opentune.ui.theme.AppIcons
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -389,7 +384,7 @@ private fun TopBar(nav: TvNav, current: Dest, onBarFocused: () -> Unit) {
         Tabs.forEach { tab ->
             BarTab(
                 label = tabName(tab),
-                icon = if (tab == Dest.Search) Icons.Rounded.Search else null,
+                icon = if (tab == Dest.Search) AppIcons.Search else null,
                 selected = tab == root,
                 focusRequester = requesters.getValue(tab),
                 onFocused = onBarFocused,
@@ -406,7 +401,7 @@ private fun TopBar(nav: TvNav, current: Dest, onBarFocused: () -> Unit) {
             modifier = Modifier.size(BAR_HEIGHT).semantics { this.selected = root == Dest.Settings },
         ) { _ -> Cover(photo, Modifier.align(Alignment.Center).size(40.dp), TvShapes.Round, px = TvArt.Small) }
         else BarTab(
-            label = "Settings", icon = Icons.Rounded.Settings, selected = root == Dest.Settings,
+            label = "Settings", icon = AppIcons.Settings, selected = root == Dest.Settings,
             focusRequester = requesters.getValue(Dest.Settings), onFocused = onBarFocused,
             onClick = { nav.goTab(Dest.Settings) },
         )
@@ -431,7 +426,7 @@ private fun BarTab(
     focusRequester: FocusRequester,
     onFocused: () -> Unit,
     onClick: () -> Unit,
-    icon: ImageVector? = null,
+    icon: Int? = null,
 ) {
     TvSurface(
         onClick = onClick,
@@ -482,7 +477,7 @@ private fun NowPlayingStrip(nav: TvNav, onFocused: () -> Unit, modifier: Modifie
             modifier = Modifier.size(BAR_HEIGHT),
         ) { _ ->
             Icon(
-                if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play",
+                if (playing) AppIcons.Pause else AppIcons.PlayArrow, if (playing) "Pause" else "Play",
                 tint = TvColors.Text, modifier = Modifier.align(Alignment.Center).size(TvSizes.Icon),
             )
         }

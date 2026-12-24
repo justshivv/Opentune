@@ -29,6 +29,7 @@ import com.opentune.data.model.Song
 import com.opentune.data.model.artworkAt
 import com.opentune.data.podcasts.Podcasts
 import com.opentune.data.subsonic.Subsonic
+import com.opentune.ui.theme.AppIcons
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -44,7 +45,7 @@ import kotlinx.coroutines.coroutineScope
  *    album and playlist downloaded, as tiles;
  *  - search, typed or spoken.
  *
- * Each tab carries its own icon (res/drawable/ic_car_*).
+ * Each tab carries its own icon from the app's icon system (AppIcons).
  *
  * Albums, playlists and artists open as their own pages. A song carries the
  * list it was shown in (`<parent>|<videoId>`), so tapping it queues that list
@@ -78,16 +79,16 @@ class CarLibrary(private val context: Context) {
 
     /** With one tab, show a directory so even offline browsers can reach every destination. */
     internal fun rootTabs(limit: Int): List<MediaItem> = when (limit) {
-        1 -> listOf(tab(BROWSE, "Browse", "ic_car_library", grid = true))
+        1 -> listOf(tab(BROWSE, "Browse", AppIcons.LibraryMusic, grid = true))
         2, 3 -> destinations().take(limit)
         else -> destinations()
     }
 
     private fun destinations() = listOf(
-        tab(HOME, "Home", "ic_car_home", grid = true),
-        tab(LIBRARY, "Library", "ic_car_library", grid = true),
-        tab(PODCASTS, "Podcasts", "ic_car_podcasts", grid = true, playableGrid = false),
-        tab(DOWNLOADS, "Downloaded", "ic_car_downloads", grid = true, playableGrid = false),
+        tab(HOME, "Home", AppIcons.Home, grid = true),
+        tab(LIBRARY, "Library", AppIcons.LibraryMusic, grid = true),
+        tab(PODCASTS, "Podcasts", AppIcons.Podcasts, grid = true, playableGrid = false),
+        tab(DOWNLOADS, "Downloaded", AppIcons.Download, grid = true, playableGrid = false),
     )
 
     fun root(): MediaItem = folder(ROOT, "NepTune", browsableStyle = MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM)
@@ -270,7 +271,7 @@ class CarLibrary(private val context: Context) {
      * broken-image triangle.
      */
     internal suspend fun libraryItems(): List<MediaItem> = buildList {
-        val icon = "ic_car_library"
+        val icon = AppIcons.LibraryMusic
         val liked = LibraryStore.liked.value
         add(folder(LIKED, "Liked songs", subtitle = com.opentune.i18n.Tr.f("{0} songs", liked.size), artwork = liked.firstOrNull()?.thumbnailUrl, type = MediaMetadata.MEDIA_TYPE_PLAYLIST, fallbackIcon = icon))
         LibraryStore.playlists.value.forEach { p ->
@@ -300,7 +301,7 @@ class CarLibrary(private val context: Context) {
      * Each opens to its songs that are on the phone, in the list's own order.
      */
     internal fun downloadedItems(): List<MediaItem> {
-        val icon = "ic_car_downloads"
+        val icon = AppIcons.Download
         val done = Downloads.doneNow().sortedByDescending { it.addedAt }
         val all = folder(
             DOWNLOADS_ALL, "All downloads", subtitle = com.opentune.i18n.Tr.f("{0} songs", done.size),
@@ -375,7 +376,7 @@ class CarLibrary(private val context: Context) {
     }
 
     /** A root tab: its icon, and how its page lays out folders and songs. */
-    private fun tab(id: String, title: String, icon: String, grid: Boolean, playableGrid: Boolean = grid): MediaItem {
+    private fun tab(id: String, title: String, icon: Int, grid: Boolean, playableGrid: Boolean = grid): MediaItem {
         fun style(g: Boolean) = if (g) MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM else MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
         val built = folder(id, title, browsableStyle = style(grid))
         return built.buildUpon().setMediaMetadata(
@@ -444,7 +445,7 @@ class CarLibrary(private val context: Context) {
     }
 
     /** An album, playlist or artist: a page of its own. */
-    private fun browseFolder(browseId: String, title: String, subtitle: String, art: String?, group: String?, fallbackIcon: String? = null): MediaItem =
+    private fun browseFolder(browseId: String, title: String, subtitle: String, art: String?, group: String?, fallbackIcon: Int? = null): MediaItem =
         when (MusicRepository.typeOf(browseId)) {
             BrowseType.ARTIST -> folder("$ARTIST$browseId", title, subtitle, art, MediaMetadata.MEDIA_TYPE_ARTIST, group, fallbackIcon = fallbackIcon)
             BrowseType.ALBUM -> folder("$COLLECTION$browseId", title, subtitle, art, MediaMetadata.MEDIA_TYPE_ALBUM, group, fallbackIcon = fallbackIcon)
@@ -459,7 +460,7 @@ class CarLibrary(private val context: Context) {
         type: Int = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
         group: String? = null,
         browsableStyle: Int? = null,
-        fallbackIcon: String? = null,
+        fallbackIcon: Int? = null,
     ): MediaItem = MediaItem.Builder()
         .setMediaId(id)
         .setMediaMetadata(
@@ -481,10 +482,11 @@ class CarLibrary(private val context: Context) {
         .build()
         .also { known[id] = it }
 
-    /** One of the app's drawables, as a URI Android Auto can draw. */
-    private fun drawableUri(name: String): Uri =
+    /** One of the app's icons, as a URI Android Auto can draw. */
+    private fun drawableUri(icon: Int): Uri =
         Uri.Builder().scheme(android.content.ContentResolver.SCHEME_ANDROID_RESOURCE)
-            .authority(context.packageName).appendPath("drawable").appendPath(name).build()
+            .authority(context.packageName).appendPath("drawable")
+            .appendPath(context.resources.getResourceEntryName(icon)).build()
 
     private fun groupExtras(group: String?) = Bundle().apply {
         group?.takeIf { it.isNotBlank() }?.let { putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, it) }

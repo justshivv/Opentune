@@ -338,10 +338,11 @@ fun LibraryScreen(contentPadding: PaddingValues, actions: SongActions, nav: Libr
     var tappedTab by remember { mutableStateOf<Int?>(null) }
     val spotifyOn by com.opentune.ui.spotify.SpotifyConnection.connected.collectAsState()
     val spotifySync by com.opentune.data.spotify.SpotifySync.status.collectAsState()
-    // Opening Spotify's face asks Spotify what changed, behind the list already here.
+    // Opening Spotify's face lets the automatic check look when due, behind
+    // the list already here; entering the face never forces a sync.
     LaunchedEffect(tab, spotifyOn) {
         if (tab == 4 && spotifyOn) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            com.opentune.ui.spotify.SpotifyConnection.checkPlaylists()
+            com.opentune.ui.spotify.SpotifyConnection.syncIfDue()
         }
     }
     val doneCount = finished.size
@@ -2501,7 +2502,7 @@ fun LocalPlaylistScreen(id: String, contentPadding: PaddingValues, actions: Song
             if (moreOpen) LocalListMoreSheet(playlist, songs, actions,
                 onRefresh = {
                     // Reading the cookie starts the WebView engine: off the main thread.
-                    if (playlist.spotifyId != null) scope.launch(kotlinx.coroutines.Dispatchers.IO) { com.opentune.ui.spotify.SpotifyConnection.checkPlaylists() }
+                    if (playlist.spotifyId != null) scope.launch(kotlinx.coroutines.Dispatchers.IO) { com.opentune.ui.spotify.SpotifyConnection.syncNow() }
                     else if (signedIn && remoteId != null) PlaylistSync.refresh(id)
                 },
                 onAddSongs = { adding = true }, onRename = { renaming = true }, onDelete = { deleting = true },

@@ -90,7 +90,28 @@ object NerdStats {
     fun onStartup(ms: Long) {
         _startupMs.value = ms
     }
+
+    private val _engines = MutableStateFlow<EngineReport?>(null)
+    val engines = _engines.asStateFlow()
+    fun onEngines(report: EngineReport) { _engines.value = report }
 }
+
+/**
+ * What the effects chain is actually running, from the main
+ * processor's cost plan: whether the room was asked for, whether it
+ * stands, what the watchdog shed and what the fitting stood down.
+ * Published on plan changes only, so a room that is switched on but
+ * stood down can say so where its switch is.
+ */
+data class EngineReport(
+    val roomRequested: Boolean,
+    val roomStanding: Boolean,
+    val stemStanding: Boolean,
+    val shedLevel: Int,
+    val degraded: List<String>,
+    val channels: Int,
+    val sampleRate: Int,
+)
 
 /**
  * Loudness normalization on the song playing, for Signal Path: whether a gain is on and

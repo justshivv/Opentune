@@ -6,12 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Downloading
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,7 +20,6 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
@@ -36,6 +29,8 @@ import com.opentune.data.download.DownloadEntry
 import com.opentune.data.download.DownloadState
 import com.opentune.data.download.Downloads
 import com.opentune.data.model.Song
+import com.opentune.ui.theme.AppIcons
+import com.opentune.wear.AppIcon
 import com.opentune.wear.Message
 import com.opentune.wear.Place
 import com.opentune.wear.WatchDownloads
@@ -64,9 +59,9 @@ fun DownloadPlace(song: Song) {
         else -> "Download"
     }
     val icon = when (entry?.state) {
-        DownloadState.DONE -> Icons.Rounded.Delete
-        DownloadState.QUEUED, DownloadState.DOWNLOADING -> Icons.Rounded.Downloading
-        else -> Icons.Rounded.Download
+        DownloadState.DONE -> AppIcons.Delete
+        DownloadState.QUEUED, DownloadState.DOWNLOADING -> AppIcons.Downloading
+        else -> AppIcons.Download
     }
     Place(label, icon, secondary = DownloadText.of(entry, wifi != null)) {
         when (entry?.state) {
@@ -103,7 +98,7 @@ fun Downloaded(onPlay: (List<Song>, Int) -> Unit) {
             }
             if (songs.isNotEmpty()) {
                 item { Message("Hold a song to remove it.") }
-                item { Place("Remove all", Icons.Rounded.Delete) { WatchDownloads.removeAll() } }
+                item { Place("Remove all", AppIcons.Delete) { WatchDownloads.removeAll() } }
             }
         }
     }
@@ -137,12 +132,12 @@ private fun EntryRow(entry: DownloadEntry, wifi: Boolean, onLongClick: (() -> Un
 fun DownloadMark(videoId: String) {
     val entries by Downloads.entries.collectAsState()
     val icon = when (entries[videoId]?.state) {
-        DownloadState.DONE -> Icons.Rounded.DownloadDone
-        DownloadState.QUEUED, DownloadState.DOWNLOADING -> Icons.Rounded.Downloading
-        DownloadState.FAILED -> Icons.Rounded.ErrorOutline
+        DownloadState.DONE -> AppIcons.DownloadDone
+        DownloadState.QUEUED, DownloadState.DOWNLOADING -> AppIcons.Downloading
+        DownloadState.FAILED -> AppIcons.ErrorOutline
         null -> return
     }
-    Icon(icon, contentDescription = null, modifier = Modifier.size(12.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
+    AppIcon(icon, contentDescription = null, modifier = Modifier.size(12.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary)
 }
 
 /** A song's artist with its download mark in front. */

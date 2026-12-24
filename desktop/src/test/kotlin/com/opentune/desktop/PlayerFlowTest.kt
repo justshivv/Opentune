@@ -29,11 +29,14 @@ class PlayerFlowTest {
         AppSettings.init(appContext)
         Library.useFile(Files.createTempDirectory("flow").resolve("desktop.json").toFile())
         Player.sourceFor = { id -> files[id] }
+        // A song that fails is looked for on YouTube Music first: not the real one, whose answer can take longer than a test waits.
+        Player.searchFor = { emptyList() }
     }
 
     @After fun tearDown() {
         Player.pause()
         Player.sourceFor = null
+        Player.searchFor = null
         AppSettings.updatePlayback { it.copy(crossfadeSeconds = 0) }
         AudioBus.reset()
         AudioBus.deviceFactory = null
