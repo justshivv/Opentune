@@ -147,7 +147,8 @@ class PoTokenGenerator internal constructor(
                 // - it is the WebView this call was minting with (a set-up it was waiting for is
                 //   kept for the next play);
                 // - that WebView isn't new: it has given a player token, or its set-up finished
-                //   [NEW_FOR_TIMEOUTS] limits or more before this mint (one that sat ready). A new
+                //   [NEW_FOR_TIMEOUTS] limits or more before this mint (one that sat ready), and this
+                //   call didn't wait for it (the phone may have slept in between). A new
                 //   one's first mint on a busy slow phone can be slow, and PoTokenWebView's own
                 //   15 s watch still closes it if it really hung;
                 // - it has had at least [mintHangMs] awake, and no other request was answered (with a
@@ -402,7 +403,8 @@ class PoTokenGenerator internal constructor(
         attempt.answersAtStart = poTokenGenerator.answerCount
         attempt.mintStartedAt = clockNs()
         attempt.mintStartedAwake = awakeNs()
-        attempt.waitedForMinter = justMade
+        // Or queued behind the call that did.
+        attempt.waitedForMinter = justMade || attempt.minterSetUpAt >= attempt.startedAt
         attempt.minter = poTokenGenerator
 
         val playerPot = try {

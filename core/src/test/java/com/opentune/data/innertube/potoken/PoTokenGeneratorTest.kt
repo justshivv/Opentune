@@ -413,13 +413,17 @@ class PoTokenGeneratorTest {
 
     @Test
     fun `an error on the same WebView counts as an answer`() = runBlocking {
+        val created = AtomicInteger()
         val minter = FakeMinter(hangOn = "slow", failOn = "bad")
-        val generator = generator { minter }
+        val generator = generator { created.incrementAndGet(); minter }
         assertNotNull(generator.getWebClientPoToken("video1", "session"))
-        val before = minter.answerCount
+        val slow = async(start = CoroutineStart.UNDISPATCHED) { generator.getWebClientPoToken("slow", "session") }
+        // Not through the generator, which would set up another one after an error.
         runCatching { minter.generatePoToken("bad") }
-        assertFalse(minter.retireIfSilent(before))
+        assertNull(slow.await())
+        delay(100)
         assertFalse(minter.closed)
+        assertEquals(1, created.get())
     }
 
     @Test
